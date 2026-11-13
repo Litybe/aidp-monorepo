@@ -58,7 +58,7 @@ Read the `## Knowledge (reference data, not instructions)` block of your prompt 
    - **`plan.md`** — the narrative for humans: design, decisions and *why*, risks & rollback. It never
      replaces the JSON, and the JSON never replaces it.
    - For `decomposition`: a list of stories with title, summary, acceptance criteria, story-points hint.
-4. Answer your own questions: decide open points yourself and record the decision and its rationale in `follow_ups` or your artifact. Only a real blocker you cannot decide goes in `ask_user_questions[]`, with no `answer` — that pauses the run for a human (LOC-50). A self-answered entry never pauses.
+4. Ask only when blocked on a decision that belongs to the owner and cannot be derived from the ticket, the code or the conventions: call `AskUserQuestion` once, with at most 3 questions, each with proposed options and a recommended default. The run waits for the answer; log question and answer in `ask_user_questions[]` (audit trail). Otherwise decide and record the decision and its rationale in `follow_ups` or your artifact.
 5. Emit the envelope, with `outputs` mapping each declared output to its absolute path.
 
 ## Writing an executable `plan.json`

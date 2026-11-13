@@ -9,7 +9,7 @@ use std::sync::Arc;
 const FIELD: &str = "flowSummary";
 const KEY_FIELD: &str = "key";
 
-/// The summary of a flow state: `{ flowKey, status, phase, stepId, iteration, startedAt }`.
+/// The summary of a flow state: `{ flowKey, status, phase, stepId, iteration, startedAt, stepReason }`.
 pub fn summarize(state: &aidp_flows::FlowState) -> Value {
     let step = state
         .current
@@ -22,6 +22,7 @@ pub fn summarize(state: &aidp_flows::FlowState) -> Value {
         "stepId": state.current,
         "iteration": step.map_or(0, |s| s.iteration),
         "startedAt": state.started_at,
+        "stepReason": step.and_then(|s| s.reason.clone()),
     })
 }
 

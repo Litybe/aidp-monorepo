@@ -32,7 +32,7 @@ stages:
     effort: low
     scope: { mode: repo_wide }
     policy:
-      - "Never ask the user a question. Decide open points yourself and record them in the summary."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption. Record the assumptions in the summary."
       - "Work only in your own temporary worktree under your stage dir; never edit, switch, stash or reset the working directory of the flow."
       - "Merge the base into the head: never rebase, never `push --force`, never rewrite published commits."
       - "Never merge the PR, never mark it ready, never close it: the flow merges after you."

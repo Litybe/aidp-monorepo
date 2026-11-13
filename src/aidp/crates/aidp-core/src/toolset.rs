@@ -82,7 +82,14 @@ pub struct ToolSet {
 
 /// The read-only allowlist shared by every restricted role today. See the
 /// module doc's "Honest caveat" section for why `Bash` stays in it.
-const READ_ONLY_ALLOW: [&str; 5] = ["Read", "Grep", "Glob", "Bash", "TodoWrite"];
+const READ_ONLY_ALLOW: [&str; 6] = [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "TodoWrite",
+    "AskUserQuestion",
+];
 /// The editing tools a read-only role loses. Documentation only (`deny` is
 /// not itself sent to Claude Code — an allowlist is closed by construction),
 /// kept so the matrix names what it removes, not just what it keeps.
@@ -329,7 +336,7 @@ mod tests {
             .expect("reviewer has a matrix entry");
         assert!(out.starts_with("---\nname: aidp-reviewer-ro\n"));
         assert!(out.contains("model: sonnet\n"));
-        assert!(out.contains("tools: Read, Grep, Glob, Bash, TodoWrite\n"));
+        assert!(out.contains("tools: Read, Grep, Glob, Bash, TodoWrite, AskUserQuestion\n"));
         assert!(out.ends_with("You are the reviewer.\nBe careful.\n"));
     }
 

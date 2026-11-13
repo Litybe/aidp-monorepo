@@ -13,4 +13,7 @@ pub struct InboxItem {
     pub created_at: String,
     #[serde(default)]
     pub resolved_at: Option<String>,
+    /// The agent session whose question this item carries; replying goes to that session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
