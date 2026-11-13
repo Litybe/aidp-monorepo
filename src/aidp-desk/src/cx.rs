@@ -112,6 +112,9 @@ impl Cx<'_> {
     pub fn open_issue(&mut self, key: &str) {
         self.nav.open_issue(key);
     }
+    pub fn open_terminal(&mut self, req: crate::nav::TermRequest) {
+        self.nav.open_terminal(req);
+    }
     pub fn back(&mut self) {
         self.nav.back();
     }
