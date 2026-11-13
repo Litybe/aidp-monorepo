@@ -1,6 +1,6 @@
 //! Flow timeline logic (ports of `flowTimeline.ts`, `flowJobs.ts`, `lib/status.ts`): phases as jobs,
 //! sessions / runs of a flow. Pure, no UI.
-use crate::api::types::issue::IssueFlow;
+use crate::api::types::issue::{IssueFlow, IssueRun};
 use crate::api::types::{StepDef, StepState};
 use crate::format::parse_rfc3339;
 use crate::ui::Tone;
@@ -410,6 +410,17 @@ pub fn session_refs(flow: &IssueFlow) -> Vec<SessionRef> {
     refs
 }
 
+/// Session an activity card shows for a run: the running stage's last session, else the last stage that has one.
+pub fn run_session(run: &IssueRun) -> Option<&str> {
+    let stages = run.stages.as_deref()?;
+    let last = |s: &&crate::api::types::RunStage| !s.session_ids.is_empty();
+    stages
+        .iter()
+        .rfind(|s| s.status == "running" && last(s))
+        .or_else(|| stages.iter().rfind(last))
+        .and_then(|s| s.session_ids.last().map(String::as_str))
+}
+
 /// Step that started each run (`review:0:start_pipeline` gives `review`), first start wins.
 pub fn step_of_runs(flow: &IssueFlow) -> HashMap<&str, &str> {
     let mut out = HashMap::new();
@@ -451,6 +462,22 @@ mod tests {
                 "code": {"status": "done"},
                 "check": {"status": "failed", "detail": "boom"}}
         }))
+    }
+
+    #[test]
+    fn run_session_prefers_running_stage() {
+        let run: IssueRun = serde_json::from_value(serde_json::json!({"stages":[
+            {"name":"a","status":"running","sessionIds":["s1","s2"]},
+            {"name":"b","status":"pending","sessionIds":[]},
+            {"name":"c","status":"done","sessionIds":["s3"]}]}))
+        .unwrap();
+        assert_eq!(run_session(&run), Some("s2"));
+        let done: IssueRun = serde_json::from_value(serde_json::json!({"stages":[
+            {"name":"a","status":"done","sessionIds":["s1"]},
+            {"name":"b","status":"skipped","sessionIds":[]}]}))
+        .unwrap();
+        assert_eq!(run_session(&done), Some("s1"));
+        assert_eq!(run_session(&IssueRun::default()), None);
     }
 
     #[test]

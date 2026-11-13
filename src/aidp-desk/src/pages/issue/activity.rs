@@ -1,14 +1,15 @@
 //! « Activité »: one card per session of the flow, liveness, live feed and the reply forms.
 use super::actions::feedback;
-use super::flow::{session_refs, SessionRef};
+use super::flow::{run_session, session_refs, SessionRef};
 use super::liveness::{ago_label, liveness_of, next_flip_ms, Liveness, LivenessInput};
 use super::util::enc;
 use crate::api::client::ApiError;
-use crate::api::types::issue::SessionRec;
+use crate::api::types::issue::{IssueRun, SessionRec};
 use crate::api::types::AskQuestion;
 use crate::cx::Cx;
 use crate::format::{datetime_iso, elapsed, now_ms};
 use crate::realtime::{LineKind, StreamLine, StreamStatus};
+use crate::store::State;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
@@ -382,7 +383,27 @@ pub fn activity_tab(
     let now = now_ms();
     for (i, s) in refs.iter().enumerate() {
         let is_current = Some(s.id.as_str()) == current_id;
-        let a = load(cx, &s.id, !is_current && i == 0, true);
+        let q = cx.get::<IssueRun>(
+            &format!("runs/detail/{}/i", s.id),
+            &format!("/runs/{}", enc(&s.id)),
+        );
+        let session = match q.data.as_deref() {
+            Some(run) if run.stages.is_some() => run_session(run).map(str::to_string),
+            Some(_) => Some(s.id.clone()),
+            None if q.state == State::Loading => {
+                ui::card(ui, |ui| ui::muted(ui, "Chargement…"));
+                continue;
+            }
+            None => Some(s.id.clone()),
+        };
+        let Some(session) = session else {
+            ui::card(ui, |ui| {
+                ui.label(RichText::new(&s.step).monospace().strong());
+                ui::muted(ui, "Aucune session pour ce run.");
+            });
+            continue;
+        };
+        let a = load(cx, &session, !is_current && i == 0, true);
         schedule_flip(cx.ctx, &a, now);
         session_card(ui, cx, st, s, &a, is_current, now);
     }
