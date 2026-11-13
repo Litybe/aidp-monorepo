@@ -20,7 +20,7 @@ pub fn dot(ui: &mut Ui, ok: Option<bool>, text: &str) {
         Some(false) => ui::Tone::Danger,
         None => ui::Tone::Muted,
     };
-    ui.label(RichText::new("●").color(tone.color()));
+    ui.label(RichText::new("•").color(tone.color()));
     ui.label(text);
 }
 

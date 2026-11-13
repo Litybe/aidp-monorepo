@@ -1,7 +1,6 @@
 //! Port of `pages/inbox/groups.ts`: everything waiting for a human, in the groups of the page.
 use crate::api::types::{InboxEntry, Ticket};
 use crate::pages::home::columns::is_blocked_status;
-use crate::ui::Tone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupId {
@@ -16,7 +15,6 @@ pub enum GroupId {
 pub struct GroupDef {
     pub id: GroupId,
     pub title: &'static str,
-    pub tone: Tone,
 }
 
 /// Most urgent first; Home shows the first rows in this order.
@@ -24,32 +22,26 @@ pub const GROUPS: [GroupDef; 6] = [
     GroupDef {
         id: GroupId::Merges,
         title: "Merges à valider",
-        tone: Tone::Accent,
     },
     GroupDef {
         id: GroupId::Questions,
         title: "Questions de session",
-        tone: Tone::Warn,
     },
     GroupDef {
         id: GroupId::Budget,
         title: "Dépassements de budget",
-        tone: Tone::Danger,
     },
     GroupDef {
         id: GroupId::Decisions,
         title: "Décisions de flow",
-        tone: Tone::Human,
     },
     GroupDef {
         id: GroupId::Blocked,
         title: "Issues bloquées",
-        tone: Tone::Warn,
     },
     GroupDef {
         id: GroupId::Others,
         title: "À consulter",
-        tone: Tone::Muted,
     },
 ];
 
@@ -58,16 +50,6 @@ pub struct FlowDecision<'a> {
     pub entry: &'a InboxEntry,
     pub key: String,
     pub step_id: String,
-}
-
-impl FlowDecision<'_> {
-    /// Stable row id: the inbox item id, else `key/step`.
-    pub fn id(&self) -> String {
-        self.entry
-            .fingerprint
-            .clone()
-            .unwrap_or_else(|| format!("{}/{}", self.key, self.step_id))
-    }
 }
 
 /// Splits on `\s+/\s+` and keeps the first two parts.

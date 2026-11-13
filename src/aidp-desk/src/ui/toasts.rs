@@ -32,20 +32,11 @@ impl Toasts {
             self.items.remove(0);
         }
     }
-    pub fn info(&mut self, text: &str) {
-        self.push(text, Tone::Accent);
-    }
     pub fn ok(&mut self, text: &str) {
         self.push(text, Tone::Ok);
     }
     pub fn err(&mut self, text: &str) {
         self.push(text, Tone::Danger);
-    }
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
     }
 
     /// Bottom-right overlay; click a toast to dismiss it.
@@ -88,7 +79,7 @@ mod tests {
     #[test]
     fn bounded() {
         let mut t = Toasts::default();
-        (0..20).for_each(|i| t.info(&i.to_string()));
-        assert_eq!(t.len(), MAX_TOASTS);
+        (0..20).for_each(|i| t.ok(&i.to_string()));
+        assert_eq!(t.items.len(), MAX_TOASTS);
     }
 }

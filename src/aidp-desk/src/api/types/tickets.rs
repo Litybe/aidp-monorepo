@@ -44,6 +44,14 @@ pub struct Ticket {
     pub blocked_reason_snake: Option<String>,
     pub blocked_reason: Option<String>,
     pub updated: Option<String>,
+    pub autopilot: Option<Autopilot>,
+}
+
+/// The `autopilot` block of a ticket: the daemon keeps the blocked reason there.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Autopilot {
+    pub blocked_reason: Option<String>,
 }
 
 /// `GET /api/tickets/:key`.

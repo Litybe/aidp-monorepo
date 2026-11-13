@@ -117,11 +117,6 @@ impl Prefs {
         self.map.insert(key.into(), value.into());
         self.dirty_since = Some(Instant::now());
     }
-    pub fn remove(&mut self, key: &str) {
-        if self.map.remove(key).is_some() {
-            self.dirty_since = Some(Instant::now());
-        }
-    }
     /// `Some(map)` once the debounce elapsed (caller saves); `Err(left)` while waiting (caller schedules one repaint).
     pub fn flush(&mut self) -> Result<Option<&BTreeMap<String, String>>, Duration> {
         match self.dirty_since {

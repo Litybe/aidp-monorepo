@@ -62,10 +62,10 @@ pub fn pipeline_segments(s: &Summary) -> Vec<Segment> {
     }
     COLUMNS
         .iter()
-        .filter(|(c, _)| s.count(*c) > 0)
-        .map(|&(column, label)| Segment {
+        .filter(|c| s.count(**c) > 0)
+        .map(|&column| Segment {
             column,
-            label,
+            label: column.label(),
             count: s.count(column),
             percent: s.count(column) as f64 / s.total as f64 * 100.0,
         })

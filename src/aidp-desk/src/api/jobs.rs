@@ -1,10 +1,10 @@
-//! Fixed pool of 2 blocking workers. Results come back through an mpsc channel + `request_repaint`.
+//! Fixed pool of 4 blocking workers. Results come back through an mpsc channel + `request_repaint`.
 use super::client::{ApiError, Client};
 use std::any::Any;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-pub const WORKERS: usize = 2;
+pub const WORKERS: usize = 4;
 
 pub type Payload = Box<dyn Any + Send + Sync>;
 pub type Call = Box<dyn FnOnce(&Client) -> Result<Payload, ApiError> + Send>;

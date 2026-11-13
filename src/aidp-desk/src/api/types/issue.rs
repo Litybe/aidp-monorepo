@@ -190,6 +190,8 @@ pub struct SessionRec {
     pub status: String,
     pub model: Option<String>,
     pub template_id: Option<String>,
+    pub cwd: Option<String>,
+    pub claude_session_id: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub pending_question: Option<super::PendingQuestion>,

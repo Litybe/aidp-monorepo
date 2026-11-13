@@ -1,5 +1,5 @@
 //! Compact header: back, route, `#n title`, GitHub, pills (column, flow, liveness, PR, merge state, cost), actions.
-use super::actions::{self, ActionsState, LaunchForm};
+use super::actions::{self, ActionsState};
 use super::activity::liveness_chip;
 use super::flow::{flow_icon, flow_pill, is_active};
 use super::liveness::Liveness;
@@ -69,7 +69,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
             ui.label(RichText::new(&ticket.summary).size(20.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
-                    st.launch.get_or_insert_with(LaunchForm::default);
+                    cx.open_ticket_run_dialog(&ticket.key);
                 }
                 if let Some(url) = ticket.url.as_deref() {
                     if ui

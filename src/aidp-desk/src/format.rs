@@ -96,19 +96,6 @@ pub fn duration(ms: f64) -> String {
     }
 }
 
-/// `8,4 s`, `2 min 5 s`.
-pub fn duration_precise(ms: f64) -> String {
-    if ms < 60_000.0 {
-        format!("{} s", number(ms / 1000.0, 1))
-    } else {
-        format!(
-            "{} min {} s",
-            (ms / 60_000.0) as u64,
-            ((ms % 60_000.0) / 1000.0).round() as u64
-        )
-    }
-}
-
 /// `il y a 3 min`, `dans 2 h`, `à l'instant`.
 pub fn relative(then_ms: f64, now: f64) -> String {
     let diff = now - then_ms;
@@ -240,8 +227,6 @@ mod tests {
         assert_eq!(duration(65.0 * 60_000.0), "1 h 05");
         assert_eq!(duration((2 * 1440 + 4 * 60) as f64 * 60_000.0), "2 j 4 h");
         assert_eq!(duration(-1.0), "");
-        assert_eq!(duration_precise(8400.0), "8,4 s");
-        assert_eq!(duration_precise(125_000.0), "2 min 5 s");
     }
 
     #[test]

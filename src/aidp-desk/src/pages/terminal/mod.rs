@@ -31,6 +31,13 @@ pub enum Layout {
 }
 
 impl Layout {
+    fn id(self) -> &'static str {
+        match self {
+            Layout::One => "one",
+            Layout::Two => "two",
+            Layout::Grid => "grid",
+        }
+    }
     fn n(self) -> usize {
         match self {
             Layout::One => 1,
@@ -49,17 +56,21 @@ pub struct SavedTab {
     pub claude_session_id: Option<String>,
 }
 
-/// Terminal settings + open terminals, in `aidp-desk-terminal.json` next to the desk config
-/// (a separate file: the app rewrites `aidp-desk.json` from its own copy and would drop extra fields).
+/// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
+/// next to the desk config: a list that can exceed the prefs value limit).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Saved {
+    #[serde(skip)]
     pub layout: Layout,
     /// Lines of scrollback per terminal.
+    #[serde(skip)]
     pub scrollback: usize,
     /// Command of a Claude session (PowerShell syntax; quote a path with spaces).
+    #[serde(skip)]
     pub claude_cmd: String,
     /// Extra args appended after the command.
+    #[serde(skip)]
     pub claude_args: String,
     pub open: Vec<SavedTab>,
 }
@@ -267,15 +278,47 @@ impl TerminalPage {
         self.dirty = true;
     }
 
+    /// Settings live in `cx.prefs()` (`set` is a no-op when unchanged).
+    fn sync_prefs(&self, cx: &mut Cx) {
+        let p = cx.prefs();
+        p.set("terminal/layout", self.cfg.layout.id());
+        p.set("terminal/scrollback", &self.cfg.scrollback.to_string());
+        p.set("terminal/claudeCmd", &self.cfg.claude_cmd);
+        p.set("terminal/claudeArgs", &self.cfg.claude_args);
+    }
+
     fn init(&mut self, cx: &mut Cx) {
         if !self.inited {
             self.inited = true;
             self.cfg = Saved::load();
+            let p = cx.prefs();
+            self.cfg.layout = match p.get("terminal/layout") {
+                Some("two") => Layout::Two,
+                Some("grid") => Layout::Grid,
+                _ => Layout::One,
+            };
+            if let Some(n) = p.parse::<usize>("terminal/scrollback") {
+                self.cfg.scrollback = n.clamp(100, 100_000);
+            }
+            if let Some(c) = p.get("terminal/claudeCmd") {
+                self.cfg.claude_cmd = c.into();
+            }
+            if let Some(a) = p.get("terminal/claudeArgs") {
+                self.cfg.claude_args = a.into();
+            }
             self.offer = !self.cfg.open.is_empty();
         }
         if let Some(r) = cx.nav.pending_terminal.take() {
             match r {
-                TermRequest::New { cwd, title } => self.open_new(cx.ctx, &cwd, &title),
+                TermRequest::Shell { input } => {
+                    let cwd = self.default_cwd(cx);
+                    self.open_shell(cx.ctx, &cwd);
+                    if let (Some(i), Some(p)) =
+                        (input, self.tabs.last().and_then(|t| t.pty.as_ref()))
+                    {
+                        p.write(i.into_bytes());
+                    }
+                }
                 TermRequest::Resume { cwd, id, title } => {
                     self.open_resume(cx.ctx, &cwd, &id, &title)
                 }
@@ -285,6 +328,7 @@ impl TerminalPage {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
+        self.sync_prefs(cx);
         self.toolbar(ui, cx);
         if self.offer {
             ui::card(ui, |ui| {
@@ -349,17 +393,11 @@ impl TerminalPage {
         if self.settings {
             ui.horizontal(|ui| {
                 ui.label("Commande Claude");
-                let a = ui
-                    .add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
+                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
                 ui.label("Arguments");
-                let b = ui.add(
-                    egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
                 ui.label("Historique (lignes)");
-                let c = ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
-                if a.lost_focus() || b.lost_focus() || c.lost_focus() {
-                    self.cfg.save();
-                }
+                ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
             });
             ui::muted(ui, "L'historique s'applique aux nouveaux terminaux.");
         }
@@ -388,7 +426,7 @@ impl TerminalPage {
                             (_, Some(0)) => Tone::Muted,
                             _ => Tone::Danger,
                         };
-                        ui.label(RichText::new("●").color(tone.color()));
+                        ui.label(RichText::new("•").color(tone.color()));
                         if let Some((id, buf)) = self.rename.as_mut().filter(|(id, _)| *id == t.id)
                         {
                             let r = ui.add(egui::TextEdit::singleline(buf).desired_width(120.0));
@@ -622,7 +660,7 @@ impl TerminalPage {
                     return self.trees(ui, cx, &projects);
                 }
                 let key = format!("sessions/list/{}", self.project.as_deref().unwrap_or("all"));
-                let mut path = "/sessions?limit=200".to_string();
+                let mut path = "/sessions?limit=100".to_string();
                 if let Some(p) = &self.project {
                     path.push_str(&format!("&projectId={p}"));
                 }
