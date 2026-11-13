@@ -35,12 +35,6 @@ pub fn ticket_cost(key: &str) -> String {
 pub fn ticket_pr(key: &str) -> String {
     format!("tickets/pr/{key}")
 }
-pub fn run(id: &str) -> String {
-    format!("runs/detail/{id}")
-}
-pub fn run_files(id: &str) -> String {
-    format!("runs/files/{id}")
-}
 pub fn session(id: &str) -> String {
     format!("sessions/one/{id}")
 }

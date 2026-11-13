@@ -59,6 +59,7 @@ pub enum Cmd {
     },
     Confirm(Confirm),
     Force(String),
+    RunDialog(String),
 }
 
 pub struct Confirm {
@@ -215,26 +216,26 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                 .corner_radius(theme::RADIUS)
                 .inner_margin(PAD)
                 .show(ui, |ui| {
-                    ui.set_width(w - 2.0 * PAD - 2.0);
+                    ui.set_width((w - 2.0 * PAD - 2.0).max(0.0));
                     ui.set_height(ROW_H - 2.0 * PAD - 2.0);
                     ui.shrink_clip_rect(ui.max_rect());
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.horizontal(|ui| {
-                        ui.colored_label(icon_tone(t).color(), "●");
+                        ui.colored_label(icon_tone(t).color(), "•");
                         ui.label(
                             RichText::new(&number)
                                 .monospace()
                                 .small()
                                 .color(th.ink_faint),
                         );
-                        let (label, tone) = route_tone(&route_of(t));
+                        let (label, tone) = route_tone(route_of(t).id());
                         ui::pill(ui, label, tone).on_hover_text(format!("Route {label}"));
                         if bug {
                             ui::pill(ui, "BUG", Tone::Danger)
                                 .on_hover_text("Bug : lane dédiée, testé en priorité");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.menu_button("⋯", |ui| menu(ui, t, env, out))
+                            ui.menu_button("…", |ui| menu(ui, t, env, out))
                                 .response
                                 .on_hover_text(format!("Actions {number}"));
                         });
@@ -362,6 +363,7 @@ fn menu(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
     };
     if matches!(col, Some(Col::Ready | Col::Queued)) {
         item(ui, "Lancer maintenant", start());
+        item(ui, "Lancer un run…", Cmd::RunDialog(key.to_string()));
     }
     if col == Some(Col::Queued) {
         let queued = env.queue.iter().find(|e| e.target.as_deref() == Some(key));

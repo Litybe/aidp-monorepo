@@ -129,10 +129,6 @@ impl ImageCache {
             }
         }
     }
-
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
 }
 
 fn decode(raw: &[u8]) -> Result<ColorImage, ()> {
@@ -180,7 +176,7 @@ mod tests {
         });
         assert!(c.get("b").is_none(), "least recently used evicted");
         assert!(c.get("a").is_some() && c.get("c").is_some());
-        assert!(c.bytes() <= c.budget);
+        assert!(c.bytes <= c.budget);
         c.finish(Done {
             key: format!("{PREFIX}bad"),
             result: typed(Ok(vec![1u8, 2, 3])),

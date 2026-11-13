@@ -92,10 +92,8 @@ impl Route {
 /// A terminal to open, left by another page for the Terminal page to pick up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermRequest {
-    New {
-        cwd: String,
-        title: String,
-    },
+    /// A PowerShell tab; `input` is typed into it once open.
+    Shell { input: Option<String> },
     Resume {
         cwd: String,
         id: String,

@@ -237,13 +237,4 @@ mod tests {
             serde_json::from_str(r#"{"items":[{"id":"q","runsCount":4}]}"#).unwrap();
         assert_eq!((a.0[0].id.as_str(), b.0[0].runs_count), ("p", 4));
     }
-
-    #[test]
-    fn snake_case_flow() {
-        let f: FlowRun = serde_json::from_str(
-            r#"{"key":"K","started_at":"x","steps":{"a":{"status":"done","started_at":"y"}}}"#,
-        )
-        .unwrap();
-        assert_eq!(f.steps["a"].started_at.as_deref(), Some("y"));
-    }
 }

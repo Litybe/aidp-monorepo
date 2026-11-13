@@ -24,7 +24,6 @@ pub struct Theme {
     pub failure: Color32,
     pub running: Color32,
     pub pending: Color32,
-    pub skipped: Color32,
     pub human: Color32,
 }
 
@@ -84,7 +83,6 @@ pub fn get() -> &'static Theme {
             failure: hex(0xf8, 0x51, 0x49),
             running: hex(0xd2, 0x99, 0x22),
             pending: hex(0x8b, 0x94, 0x9e),
-            skipped: hex(0x6e, 0x76, 0x81),
             human: hex(0xa3, 0x71, 0xf7),
         }
     })
@@ -117,8 +115,11 @@ pub fn apply(ctx: &Context) {
         s.corner_radius = RADIUS.into();
     }
     w.hovered.bg_stroke = egui::Stroke::new(1.0, t.accent);
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
+    // Dark only, whatever the system theme says.
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
+    ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(GAP, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.text_styles = [

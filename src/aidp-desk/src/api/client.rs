@@ -35,9 +35,6 @@ impl ApiError {
     pub fn is_not_found(&self) -> bool {
         matches!(self.status(), Some(404 | 405))
     }
-    pub fn is_unauthorized(&self) -> bool {
-        self.status() == Some(401)
-    }
 }
 
 impl std::fmt::Display for ApiError {
@@ -53,6 +50,13 @@ impl std::fmt::Display for ApiError {
             ApiError::Parse(_) => f.write_str("réponse illisible"),
         }
     }
+}
+
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Refuses every POST / PUT / PATCH from now on (self-check mode).
+pub fn set_read_only() {
+    READ_ONLY.store(true, Ordering::Relaxed);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -187,6 +191,14 @@ impl Client {
         path: &str,
         body: Option<&Value>,
     ) -> Result<ureq::Response, ApiError> {
+        if method != Method::Get && READ_ONLY.load(Ordering::Relaxed) {
+            return Err(ApiError::Http {
+                status: 0,
+                code: None,
+                message: "mode lecture seule (AIDP_DESK_SHOTS)".into(),
+                errors: vec![],
+            });
+        }
         let (url, auth) = self.url_and_auth(path);
         let mut req = self
             .0

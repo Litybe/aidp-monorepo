@@ -42,12 +42,6 @@ impl<T> Ring<T> {
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.q.iter()
     }
-    pub fn len(&self) -> usize {
-        self.q.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.q.is_empty()
-    }
 }
 
 // ---------- SSE framing ----------
@@ -355,16 +349,10 @@ pub enum Phase {
     Unreachable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resync {
-    Restart,
-    Gap,
-}
-
 enum Msg {
     Phase(Phase, u32),
     Event(BusEvent),
-    Resync(Resync),
+    Resync,
 }
 
 #[derive(Default)]
@@ -435,7 +423,7 @@ impl Realtime {
                     }
                     self.recent.push(e);
                 }
-                Msg::Resync(_) => store.invalidate_all(),
+                Msg::Resync => store.invalidate_all(),
             }
         }
     }
@@ -486,7 +474,7 @@ fn run_stream(client: Client, ctx: egui::Context, tx: Sender<Msg>, ctl: Arc<Ctl>
             started_at = Some(status.started_at);
             if restarted {
                 tracker.reset();
-                send(Msg::Resync(Resync::Restart));
+                send(Msg::Resync);
             }
             let es = if client.has_token() {
                 let v: Value = client
@@ -557,7 +545,7 @@ fn read_events(
                     continue;
                 };
                 if seen.gap {
-                    send(Msg::Resync(Resync::Gap));
+                    send(Msg::Resync);
                 }
                 if seen.deliver {
                     send(Msg::Event(ev));
@@ -590,7 +578,6 @@ pub enum LineKind {
 
 #[derive(Clone, Debug)]
 pub struct StreamLine {
-    pub id: u64,
     pub kind: LineKind,
     pub text: String,
 }
@@ -756,9 +743,7 @@ impl SessionStream {
                         g.last_event_at = Some(g.last_event_at.map_or(at, |p| p.max(at)));
                         g.last_kind = lines.last().map(|l| l.0);
                         for (kind, text) in lines {
-                            let id = g.next_id;
-                            g.next_id += 1;
-                            g.ring.push(StreamLine { id, kind, text });
+                            g.ring.push(StreamLine { kind, text });
                         }
                         drop(g);
                         ctx.request_repaint_after(Duration::from_millis(300));

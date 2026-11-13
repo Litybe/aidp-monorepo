@@ -1,7 +1,7 @@
 //! Buttons that post to the daemon: flow actions, gate, unblock, step retry / skip, force, manual and run launch.
 use super::flow::is_active;
 use super::pr::PrFacts;
-use super::ticket::{column_of, ticket_number, FORCE_TARGETS};
+use super::ticket::{column_of, FORCE_TARGETS};
 use super::unblock::{
     can_abort, step_error_message, to_dev_body, to_test_body, FlowFacts, Recovery,
 };
@@ -30,15 +30,6 @@ pub struct ActionsState {
     pub manual_pipeline: bool,
     pub manual_name: String,
     pub force_target: Option<&'static str>,
-    pub launch: Option<LaunchForm>,
-}
-
-#[derive(Default)]
-pub struct LaunchForm {
-    pub template: bool,
-    pub name: String,
-    pub bug: bool,
-    pub force: bool,
 }
 
 fn default_msg(e: &ApiError) -> String {
@@ -423,87 +414,4 @@ pub fn force_move(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, ticket: &Tick
         }
         feedback(ui, cx, &id, "Ticket forcé", default_msg);
     });
-}
-
-/// « Lancer un run… » on one issue: a flow or a pipeline alone, track, force.
-pub fn launch_modal(cx: &mut Cx, st: &mut ActionsState, ticket: &Ticket) {
-    let Some(form) = st.launch.as_mut() else {
-        return;
-    };
-    let id = format!("launch:{}", ticket.key);
-    if cx.action_state(&id) == ActionState::Done {
-        let key = match cx.actions.take_result(&id) {
-            Some(v) => v
-                .get("flowKey")
-                .and_then(Value::as_str)
-                .unwrap_or(&ticket.key)
-                .to_string(),
-            None => ticket.key.clone(),
-        };
-        st.launch = None;
-        cx.open_issue(&key);
-        return;
-    }
-    let ctx = cx.ctx;
-    let state = cx.action_state(&id);
-    let number = ticket_number(ticket);
-    let (mut cancel, mut fire) = (false, false);
-    let esc = ui::modal(
-        ctx,
-        "launch-run",
-        &format!("Lancer un run — {number}"),
-        |ui| {
-            ui::muted(ui, &ticket.summary);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut form.template, false, "Flow");
-                ui.selectable_value(&mut form.template, true, "Pipeline seul");
-            });
-            ui.add(
-                egui::TextEdit::singleline(&mut form.name)
-                    .hint_text(if form.template {
-                        "id du pipeline"
-                    } else {
-                        "id du flow"
-                    })
-                    .desired_width(f32::INFINITY),
-            );
-            ui.horizontal(|ui| {
-                ui.label("Track");
-                ui.selectable_value(&mut form.bug, false, "standard");
-                ui.selectable_value(&mut form.bug, true, "bug");
-            });
-            ui.checkbox(
-                &mut form.force,
-                "Forcer (ticket bloqué, non prêt ou dispatcher en pause)",
-            );
-            if let ActionState::Failed(e) = &state {
-                ui.colored_label(Tone::Danger.color(), e.to_string());
-            }
-            ui.horizontal(|ui| {
-                fire = ui
-                    .add_enabled(
-                        !form.name.trim().is_empty() && state != ActionState::Pending,
-                        egui::Button::new("Lancer"),
-                    )
-                    .clicked();
-                cancel = ui.button("Annuler").clicked();
-            });
-        },
-    );
-    if fire {
-        let mut body = json!({ "track": if form.bug { "bug" } else { "standard" } });
-        body[if form.template { "template" } else { "flow" }] = json!(form.name.trim());
-        if form.force {
-            body["force"] = json!(true);
-        }
-        cx.post(
-            &id,
-            &format!("/tickets/{}/start", enc(&ticket.key)),
-            Some(body),
-            Some("Run lancé"),
-        );
-    }
-    if esc || cancel {
-        st.launch = None;
-    }
 }

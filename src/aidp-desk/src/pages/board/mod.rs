@@ -2,7 +2,6 @@
 //! Port of `aidp-studio/src/pages/board/**`; the pure rules live in `columns.rs`.
 mod card;
 pub mod columns;
-mod prefs;
 
 use crate::api::{
     keys,
@@ -12,11 +11,12 @@ use crate::cx::Cx;
 use crate::format;
 use crate::store::State;
 use crate::theme;
+use crate::tickets::COLUMNS;
 use crate::ui::{self, Tone};
 use card::{Cmd, Confirm, Cost, Env};
 use columns::{
     build_board, filter_options, force_targets_for, kind_counts, ticket_number, Col, Filters, Kind,
-    COLUMNS, ROUTES,
+    ROUTES,
 };
 use egui::{RichText, Ui};
 use serde_json::json;
@@ -47,26 +47,14 @@ enum Dialog {
     Force(String, Option<usize>),
 }
 
+#[derive(Default)]
 pub struct BoardPage {
     filters: Filters,
+    inited: bool,
     cache: Option<Cache>,
     dialog: Option<Dialog>,
     /// `(abort action id, ticket key)`: once the abort is done, the ticket goes back to test.
     chain: Option<(String, String)>,
-}
-
-impl Default for BoardPage {
-    fn default() -> Self {
-        BoardPage {
-            filters: Filters {
-                kind: prefs::load_kind(),
-                ..Default::default()
-            },
-            cache: None,
-            dialog: None,
-            chain: None,
-        }
-    }
 }
 
 fn plural(n: usize, word: &str) -> String {
@@ -75,6 +63,11 @@ fn plural(n: usize, word: &str) -> String {
 
 impl BoardPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        if !self.inited {
+            self.inited = true;
+            self.filters.kind = Kind::parse(cx.prefs().get("board/kind").unwrap_or(""));
+        }
+        cx.prefs().set("board/kind", self.filters.kind.id());
         self.run_chain(cx);
         let tickets = cx.get::<List<Ticket>>(keys::TICKET_LIST, "/tickets");
         let queue = cx.get::<List<QueueEntry>>(keys::QUEUE_LIST, "/queue");
@@ -230,7 +223,6 @@ impl BoardPage {
         let Some(c) = &self.cache else { return };
         let counts = c.counts;
         let (milestones, labels) = (c.milestones.clone(), c.labels.clone());
-        let before = self.filters.kind;
         ui.horizontal_wrapped(|ui| {
             for (i, (kind, label)) in [(Kind::All, "Tous"), (Kind::Dev, "Dev"), (Kind::Bug, "Bugs")]
                 .into_iter()
@@ -280,9 +272,6 @@ impl BoardPage {
                 self.filters = Filters::default();
             }
         });
-        if self.filters.kind != before {
-            prefs::save_kind(self.filters.kind);
-        }
         ui.add_space(theme::GAP);
     }
 
@@ -307,6 +296,7 @@ impl BoardPage {
             Cmd::Open(key) => cx.open_issue(&key),
             Cmd::Post { id, path, body, ok } => cx.post(&id, &path, body, Some(ok)),
             Cmd::Confirm(c) => self.dialog = Some(Dialog::Confirm(c)),
+            Cmd::RunDialog(key) => cx.open_ticket_run_dialog(&key),
             Cmd::Force(key) => self.dialog = Some(Dialog::Force(key, None)),
         }
     }
@@ -423,24 +413,28 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                for (n, (col, label)) in COLUMNS.iter().enumerate() {
+                for (n, col) in COLUMNS.iter().enumerate() {
+                    let label = col.label();
                     let idx = &cache.board[col.index()];
                     ui.push_id(n, |ui| {
                         if idx.is_empty() {
                             strip(ui, *col, label, h);
                             return;
                         }
-                        ui.allocate_ui(egui::vec2(COL_W, h), |ui| {
+                        // top-down: a frame inherits the row's left-to-right layout otherwise.
+                        let top_down = egui::Layout::top_down(egui::Align::Min);
+                        ui.allocate_ui_with_layout(egui::vec2(COL_W, h), top_down, |ui| {
                             egui::Frame::new()
                                 .fill(t.panel)
                                 .stroke(egui::Stroke::new(1.0, t.line))
                                 .corner_radius(theme::RADIUS)
                                 .inner_margin(6)
                                 .show(ui, |ui| {
+                                    ui.set_width(COL_W - 14.0);
                                     ui.set_height(h - 14.0);
                                     ui.horizontal(|ui| {
-                                        ui.colored_label(col.tone().color(), "●");
-                                        ui.label(RichText::new(*label).strong().small());
+                                        ui.colored_label(col.tone().color(), "•");
+                                        ui.label(RichText::new(label).strong().small());
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| ui::pill(ui, &idx.len().to_string(), Tone::Muted),
@@ -469,7 +463,7 @@ fn strip(ui: &mut Ui, col: Col, label: &str, h: f32) {
                 ui.set_width(STRIP_W - 10.0);
                 ui.set_height(h - 10.0);
                 ui.vertical_centered(|ui| {
-                    ui.colored_label(col.tone().color(), "●");
+                    ui.colored_label(col.tone().color(), "•");
                     for ch in label.chars().filter(|c| !c.is_whitespace()) {
                         ui.label(RichText::new(ch.to_string()).small().color(t.ink_faint));
                     }

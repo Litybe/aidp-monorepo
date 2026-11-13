@@ -72,10 +72,6 @@ impl Actions {
         });
     }
 
-    pub fn post(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
-        self.send(id, Method::Post, path, body, ok_msg);
-    }
-
     pub fn state(&self, id: &str) -> ActionState {
         self.slots
             .get(id)

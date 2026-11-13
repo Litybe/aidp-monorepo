@@ -54,21 +54,3 @@ pub struct FlowPr {
     pub url: Option<String>,
     pub repository: Option<String>,
 }
-
-/// `status`: running | paused | pausing | waiting_human | waiting_external | done | failed | escalated | aborted.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct FlowRun {
-    pub key: String,
-    pub def: FlowDef,
-    pub status: String,
-    pub current: Option<String>,
-    pub steps: HashMap<String, StepState>,
-    pub started_at: Option<String>,
-    pub ended_at: Option<String>,
-    pub repo: Option<String>,
-    pub inbox: Vec<FlowInboxItem>,
-    /// Effect id `<step>:<iteration>:start_pipeline` to native run id or session id.
-    pub sessions: HashMap<String, String>,
-    pub pr: Option<FlowPr>,
-}

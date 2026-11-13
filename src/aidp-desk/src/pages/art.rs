@@ -304,7 +304,7 @@ impl ArtPage {
         ui.horizontal_wrapped(|ui| {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.draft)
-                    .desired_width(240.0)
+                    .desired_width(320.0)
                     .hint_text("Rechercher (issue, run, fichier) + Entrée"),
             );
             if r.lost_focus() && self.draft.trim() != self.q {

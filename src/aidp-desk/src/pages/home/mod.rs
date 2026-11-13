@@ -1,6 +1,5 @@
 //! Page « Accueil » (port of `aidp-studio/src/pages/home`).
 pub mod columns;
-pub mod gauge;
 pub mod summary;
 
 use crate::api::types::{
@@ -13,8 +12,10 @@ use crate::pages::inbox::{
     groups::group_inbox,
     items::{all_rows, draw_row, seg, Drafts},
 };
+use crate::tickets::route_of;
+use crate::ui::gauge;
 use crate::{format, theme, ui};
-use columns::{route_icon, route_of, ticket_number, Column};
+use columns::{ticket_number, Column};
 use egui::{RichText, Sense, Ui};
 use summary::{pipeline_segments, summarize, Summary};
 use ui::Tone;
@@ -256,7 +257,7 @@ fn pipeline(ui: &mut Ui, cx: &mut Cx, s: &Summary) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for sg in &seg {
-                ui.label(RichText::new("●").color(sg.column.tone().color()));
+                ui.label(RichText::new("•").color(sg.column.tone().color()));
                 ui.label(RichText::new(sg.label).small().color(t.ink_muted));
                 ui.label(RichText::new(sg.count.to_string()).small().strong());
                 ui.add_space(6.0);
@@ -290,11 +291,11 @@ fn active_card(ui: &mut Ui, cx: &mut Cx, list: &[Ticket], s: &Summary, loading: 
             let (label, tone) = flow_status(&f.status);
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(route_icon(route_of(tk)).split(' ').next().unwrap_or(""))
+                    RichText::new(route_of(tk).glyph())
                         .monospace()
                         .color(t.ink_faint),
                 )
-                .on_hover_text(route_icon(route_of(tk)));
+                .on_hover_text(route_of(tk).label());
                 ui.label(
                     RichText::new(ticket_number(tk))
                         .monospace()
@@ -353,8 +354,8 @@ fn budget_card(ui: &mut Ui, cx: &mut Cx) {
         if ui::query_ui(ui, &budget, |_, _| {}) {
             cx.store.retry(keys::DISPATCHER_BUDGET);
         }
-        gauge::draw(ui, "5h", &inputs.five_hour, inputs.source, now);
-        gauge::draw(ui, "7j", &inputs.seven_day, inputs.source, now);
+        gauge::gauge_large(ui, "5h", inputs.source, &inputs.five_hour, now);
+        gauge::gauge_large(ui, "7j", inputs.source, &inputs.seven_day, now);
         let Some(b) = b else { return };
         let v = &b.verdict;
         let paused = v.verdict == "paused";

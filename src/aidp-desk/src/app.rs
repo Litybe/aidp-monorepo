@@ -32,6 +32,7 @@ pub struct App {
     requests: Vec<Request>,
     /// Token forgotten from Réglages / the top bar: show the login screen.
     logged_out: bool,
+    shots: Option<crate::shots::Shots>,
 }
 
 impl App {
@@ -46,6 +47,7 @@ impl App {
             prefs: Prefs::new(cfg.prefs.clone()),
             requests: Vec::new(),
             logged_out: false,
+            shots: crate::shots::Shots::from_env(),
             store: Store::new(jobs.clone()),
             actions: Actions::new(jobs.clone()),
             images: ImageCache::new(jobs.clone(), ctx.clone()),
@@ -210,6 +212,9 @@ impl eframe::App for App {
         self.flush_prefs(ctx);
         self.toasts.show(ctx);
         self.streams.sweep();
+        if let Some(s) = &mut self.shots {
+            s.step(ctx, &mut self.nav, &mut self.store);
+        }
         if self.project != self.cfg.project {
             self.cfg.project = self.project.clone();
             self.cfg.save();

@@ -1,9 +1,9 @@
 //! One PTY (ConPTY on Windows) + alacritty grid + a small egui renderer.
 //! Not `egui_term`: it clones the whole grid (history included) each frame, hardcodes 10000 lines of
 //! scrollback and panics when its channel closes.
-use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
+use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
@@ -348,11 +348,6 @@ impl Pty {
                 painter.rect_stroke(r, 0.0, (1.0, FG), egui::StrokeKind::Inside);
             }
         }
-    }
-
-    /// Cells of history + screen currently held (tests / diagnostics).
-    pub fn history(&self) -> usize {
-        self.term.lock().grid().total_lines()
     }
 }
 

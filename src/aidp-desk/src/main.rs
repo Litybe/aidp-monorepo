@@ -1,6 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Foundation API: page agents use it progressively, so unused items are expected for now.
-#![allow(dead_code, unused_imports)]
 mod actions;
 mod api;
 mod app;
@@ -15,8 +13,10 @@ mod realtime;
 mod run_dialog;
 mod shell;
 mod shortcuts;
+mod shots;
 mod store;
 mod theme;
+mod tickets;
 mod ui;
 
 fn main() -> eframe::Result {
@@ -32,7 +32,11 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AIDP Desk")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(if std::env::var_os("AIDP_DESK_SHOTS").is_some() {
+                [1400.0, 900.0]
+            } else {
+                [1280.0, 800.0]
+            })
             .with_min_inner_size([800.0, 500.0]),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,

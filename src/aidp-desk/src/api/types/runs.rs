@@ -30,30 +30,6 @@ pub struct RunStage {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub struct Assumption {
-    pub choice: Option<String>,
-    pub reason: Option<String>,
-    pub rejected: Option<String>,
-}
-
-/// `GET /api/runs/:id`; `status`: pending | running | waiting_gate | paused | done | failed | cancelled.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct RunDetail {
-    pub run_id: Option<String>,
-    pub template_id: Option<String>,
-    pub status: Option<String>,
-    pub reason: Option<String>,
-    pub pending_gate: Option<String>,
-    pub started_at: Option<String>,
-    pub ended_at: Option<String>,
-    pub stages: Vec<RunStage>,
-    pub autonomous: bool,
-    pub assumptions: Vec<Assumption>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
 pub struct AskOption {
     pub label: String,
     pub description: Option<String>,

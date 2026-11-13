@@ -175,6 +175,9 @@ impl IssuePage {
             .as_ref()
             .and_then(|a| a.rec.as_ref())
             .is_some_and(|r| r.status == "running");
+        if let Some(i) = crate::shots::forced_tab() {
+            self.tab = FLOW_TABS.get(i).copied();
+        }
         let selected = selected_tab(self.tab, flow.is_some(), running);
         let available: &[Tab] = if flow.is_some() {
             &FLOW_TABS
@@ -285,7 +288,6 @@ impl IssuePage {
                     }
                 }
             });
-        actions::launch_modal(cx, &mut self.actions, ticket);
     }
 
     #[allow(clippy::too_many_arguments)]

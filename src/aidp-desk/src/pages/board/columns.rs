@@ -1,134 +1,9 @@
 //! Pure board logic, ported from `aidp-studio/src/pages/board/columns.ts`.
 use crate::api::types::Ticket;
-use crate::ui::Tone;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Col {
-    Triage,
-    Ready,
-    Queued,
-    Realisation,
-    Review,
-    ToTest,
-    Test,
-    Merge,
-    Blocked,
-}
-
-/// The nine columns, left to right (done tickets are not on the board).
-pub const COLUMNS: [(Col, &str); 9] = [
-    (Col::Triage, "Triage"),
-    (Col::Ready, "Prêtes"),
-    (Col::Queued, "En file"),
-    (Col::Realisation, "Réalisation"),
-    (Col::Review, "Revue"),
-    (Col::ToTest, "À tester"),
-    (Col::Test, "Test Unity"),
-    (Col::Merge, "À merger"),
-    (Col::Blocked, "Bloquées"),
-];
-
-impl Col {
-    pub fn index(self) -> usize {
-        COLUMNS.iter().position(|(c, _)| *c == self).unwrap_or(0)
-    }
-    pub fn tone(self) -> Tone {
-        match self {
-            Col::Triage => Tone::Muted,
-            Col::Ready | Col::Queued => Tone::Accent,
-            Col::Realisation | Col::Review => Tone::Human,
-            Col::ToTest | Col::Test => Tone::Warn,
-            Col::Merge => Tone::Ok,
-            Col::Blocked => Tone::Danger,
-        }
-    }
-}
-
-fn has(t: &Ticket, label: &str) -> bool {
-    t.labels.iter().any(|l| l == label)
-}
-
-pub fn blocked_reason(t: &Ticket) -> Option<String> {
-    if let Some(r) = t
-        .blocked_reason_snake
-        .as_ref()
-        .or(t.blocked_reason.as_ref())
-        .filter(|r| !r.is_empty())
-    {
-        return Some(r.clone());
-    }
-    // JS `status.split(/:\s*/, 2)[1]`: the text between the first and the second colon.
-    let (_, rest) = t.status.split_once(':')?;
-    let reason = rest.trim_start().split(':').next().unwrap_or("");
-    (!reason.is_empty()).then(|| reason.to_string())
-}
-
-/// The column of a ticket, `None` for a hidden one (`done`, `cancelled`, `aidp:skip`).
-pub fn column_of(t: &Ticket) -> Option<Col> {
-    let status = t.status.as_str();
-    let flow = t.flow_summary.as_ref();
-    if status == "cancelled" || has(t, "aidp:skip") {
-        return None;
-    }
-    if status == "done" || has(t, "aidp:done") {
-        return None;
-    }
-    if status == "blocked" || status.starts_with("blocked:") || has(t, "aidp:blocked") {
-        return Some(
-            if has(t, "aidp:triage") || blocked_reason(t).as_deref() == Some("needs-refine") {
-                Col::Triage
-            } else {
-                Col::Blocked
-            },
-        );
-    }
-    if has(t, "aidp:triage") {
-        return Some(Col::Triage);
-    }
-    if flow.is_some_and(|f| matches!(f.status.as_str(), "failed" | "escalated" | "aborted")) {
-        return Some(Col::Blocked);
-    }
-    let step = flow
-        .and_then(|f| f.step_id.as_deref())
-        .unwrap_or("")
-        .to_lowercase();
-    let phase = flow
-        .and_then(|f| f.phase.as_deref())
-        .unwrap_or("")
-        .to_lowercase();
-    if has(t, "aidp:awaiting-merge")
-        || status == "in-review"
-        || (flow.is_some_and(|f| f.status == "waiting_human") && step.contains("merge"))
-    {
-        return Some(Col::Merge);
-    }
-    let own = t.phase.as_deref();
-    if has(t, "aidp:testing") || own == Some("testing") {
-        return Some(Col::Test);
-    }
-    if has(t, "aidp:to-test") || own == Some("to-test") {
-        return Some(Col::ToTest);
-    }
-    if ["test", "unity", "playtest"]
-        .iter()
-        .any(|k| phase.contains(k))
-    {
-        return Some(Col::Test);
-    }
-    if has(t, "aidp:review")
-        || has(t, "aidp:fixing")
-        || ["review", "revue", "fix"].iter().any(|k| phase.contains(k))
-    {
-        return Some(Col::Review);
-    }
-    if has(t, "aidp:in-progress") || status == "in-progress" {
-        return Some(Col::Realisation);
-    }
-    if has(t, "aidp:queued") || status == "queued" {
-        return Some(Col::Queued);
-    }
-    Some(Col::Ready)
-}
+pub use crate::tickets::{
+    blocked_reason, column_of, route_of, ticket_number, Column as Col, FORCE_TARGETS,
+};
 
 /// The daemon's `aidp/bug` tag, else its `Bug` type, else the GitHub `bug` label.
 pub fn is_bug(t: &Ticket) -> bool {
@@ -145,44 +20,6 @@ pub const ROUTES: [(&str, &str); 4] = [
     ("map", "Map"),
     ("doc", "Doc"),
 ];
-
-/// The daemon's `route`, else the first matching label, else code.
-pub fn route_of(t: &Ticket) -> String {
-    if let Some(r) = t.route.as_ref().filter(|r| !r.is_empty()) {
-        return r.clone();
-    }
-    for l in &t.labels {
-        let l = l.as_str();
-        if matches!(l, "pixelart" | "art" | "sprite")
-            || l.starts_with("pixel:")
-            || l.starts_with("asset:")
-        {
-            return "art".into();
-        }
-        if matches!(l, "map" | "ldtk" | "level" | "salle") {
-            return "map".into();
-        }
-        if matches!(l, "doc" | "bible" | "documentation") {
-            return "doc".into();
-        }
-    }
-    "code".into()
-}
-
-/// `#n`: the GitHub number, else the trailing digits of the key.
-pub fn ticket_number(t: &Ticket) -> String {
-    if let Some(n) = t.github_number.filter(|n| *n != 0) {
-        return format!("#{n}");
-    }
-    let start = t
-        .key
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |i| i + 1);
-    match &t.key[start..] {
-        "" => t.key.clone(),
-        d => format!("#{d}"),
-    }
-}
 
 /// Title without its `feat(art): ` prefix.
 pub fn display_title(summary: &str) -> &str {
@@ -258,7 +95,7 @@ pub fn matches_filters(t: &Ticket, f: &Filters, ignore_kind: bool) -> bool {
     if !ignore_kind && f.kind != Kind::All && is_bug(t) != (f.kind == Kind::Bug) {
         return false;
     }
-    if !f.route.is_empty() && route_of(t) != f.route {
+    if !f.route.is_empty() && route_of(t).id() != f.route {
         return false;
     }
     if !f.milestone.is_empty()
@@ -323,17 +160,6 @@ pub fn can_send_to_test(t: &Ticket) -> bool {
             .is_some_and(|f| matches!(f.status.as_str(), "done" | "completed"))
 }
 
-/// `(daemon target, label, column)`; `None` column: leaves the board.
-pub const FORCE_TARGETS: [(&str, &str, Option<Col>); 7] = [
-    ("ready", "Prêtes", Some(Col::Ready)),
-    ("review", "Revue", Some(Col::Review)),
-    ("to-test", "À tester", Some(Col::ToTest)),
-    ("testing", "Test Unity", Some(Col::Test)),
-    ("merge", "À merger", Some(Col::Merge)),
-    ("blocked", "Bloquées", Some(Col::Blocked)),
-    ("done", "Faites", None),
-];
-
 /// Every forced move but the ticket's own column.
 pub fn force_targets_for(t: &Ticket) -> Vec<(&'static str, &'static str)> {
     let col = column_of(t);
@@ -348,6 +174,7 @@ pub fn force_targets_for(t: &Ticket) -> Vec<(&'static str, &'static str)> {
 mod tests {
     use super::*;
     use crate::api::types::{FlowSummary, Milestone};
+    use crate::tickets::COLUMNS;
 
     fn t(status: &str, labels: &[&str]) -> Ticket {
         Ticket {
@@ -444,11 +271,11 @@ mod tests {
     fn route_and_number() {
         let mut x = t("todo", &["pixelart"]);
         x.route = Some("map".into());
-        assert_eq!(route_of(&x), "map");
-        assert_eq!(route_of(&t("todo", &["bug", "pixel:ui"])), "art");
-        assert_eq!(route_of(&t("todo", &["ldtk"])), "map");
-        assert_eq!(route_of(&t("todo", &["bible"])), "doc");
-        assert_eq!(route_of(&t("todo", &["feature"])), "code");
+        assert_eq!(route_of(&x).id(), "map");
+        assert_eq!(route_of(&t("todo", &["bug", "pixel:ui"])).id(), "art");
+        assert_eq!(route_of(&t("todo", &["ldtk"])).id(), "map");
+        assert_eq!(route_of(&t("todo", &["bible"])).id(), "doc");
+        assert_eq!(route_of(&t("todo", &["feature"])).id(), "code");
         let mut n = t("todo", &[]);
         n.github_number = Some(214);
         assert_eq!(ticket_number(&n), "#214");
@@ -493,7 +320,7 @@ mod tests {
         let board = build_board(&ts, &Filters::default());
         assert_eq!(keys(&ts, &board), ["GH-1", "GH-2"]);
         assert_eq!(board[Col::Ready.index()].len(), 2);
-        assert!(COLUMNS.iter().all(|(_, l)| *l != "Faites"));
+        assert!(COLUMNS.iter().all(|c| c.label() != "Faites"));
         let f = |g: fn(&mut Filters)| {
             let mut x = Filters::default();
             g(&mut x);
@@ -535,7 +362,7 @@ mod tests {
 
     #[test]
     fn test_lane_and_send_to_test() {
-        let at = |c| COLUMNS.iter().position(|x| x.0 == c).unwrap();
+        let at = |c: Col| c.index();
         assert_eq!(at(Col::ToTest), at(Col::Review) + 1);
         assert_eq!(at(Col::Test), at(Col::ToTest) + 1);
         let mut r = t("in-progress", &["aidp:review"]);

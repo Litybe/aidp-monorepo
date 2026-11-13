@@ -55,6 +55,11 @@ impl Store {
         }
     }
 
+    /// Some request is in flight.
+    pub fn busy(&self) -> bool {
+        self.entries.values().any(|e| e.in_flight)
+    }
+
     /// Cached `GET /api<path>` under `key`; fetches when missing / stale.
     pub fn get<T: DeserializeOwned + Send + Sync + 'static>(
         &mut self,

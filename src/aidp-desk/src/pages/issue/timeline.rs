@@ -1,5 +1,5 @@
 //! « Déroulé »: jobs of the flow, step list with nested pipeline runs, doctor incidents.
-use super::actions::{self, ActionsState};
+use super::actions::{self};
 use super::activity::{self, ActivityState};
 use super::cost::{run_cost, stage_progress};
 use super::flow::{

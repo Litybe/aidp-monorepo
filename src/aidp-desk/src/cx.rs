@@ -54,20 +54,6 @@ impl Cx<'_> {
         self.store.get(key, path)
     }
 
-    /// `get` + loading / error / data rendering. `add` gets the data (not `Cx`: it is borrowed).
-    pub fn view<T: DeserializeOwned + Send + Sync + 'static>(
-        &mut self,
-        ui: &mut egui::Ui,
-        key: &str,
-        path: &str,
-        add: impl FnOnce(&mut egui::Ui, &T),
-    ) {
-        let q = self.store.get::<T>(key, path);
-        if ui::query_ui(ui, &q, add) {
-            self.store.retry(key);
-        }
-    }
-
     pub fn invalidate(&mut self, prefix: &str) {
         self.store.invalidate(prefix);
     }
@@ -119,14 +105,8 @@ impl Cx<'_> {
         self.nav.back();
     }
 
-    pub fn toast(&mut self, text: &str) {
-        self.toasts.info(text);
-    }
     pub fn toast_ok(&mut self, text: &str) {
         self.toasts.ok(text);
-    }
-    pub fn toast_err(&mut self, text: &str) {
-        self.toasts.err(text);
     }
 
     /// Live stream of a session; reading it each frame keeps it open, a frame without reading closes it.
