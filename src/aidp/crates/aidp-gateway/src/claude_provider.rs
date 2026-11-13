@@ -176,10 +176,14 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
 /// The restricted argv of `spec`, relaying permission prompts over stdio only when its policy asks.
 fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     let mut args = restricted_claude_args(spec)?;
-    if matches!(
-        spec.permission_policy,
-        PermissionPolicy::Default | PermissionPolicy::Stdio
-    ) {
+    // Without the prompt tool a headless claude does not even offer AskUserQuestion; with it,
+    // bypass/dontAsk modes still decide every other tool themselves (no request reaches the host).
+    if spec.ask_questions
+        || matches!(
+            spec.permission_policy,
+            PermissionPolicy::Default | PermissionPolicy::Stdio
+        )
+    {
         args.extend([
             crate::models::constants::claude_permissions::PROMPT_TOOL_FLAG.to_string(),
             crate::models::constants::claude_permissions::STDIO.to_string(),

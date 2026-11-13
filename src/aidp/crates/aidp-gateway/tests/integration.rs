@@ -25,6 +25,7 @@ mod native_plan_tasks;
 mod native_runs;
 mod pr_fix_route;
 mod pr_workspace_holder_native;
+mod real_claude_question;
 mod run_files_http;
 mod scope_guard_task_writes;
 mod session_aidp_bin;
