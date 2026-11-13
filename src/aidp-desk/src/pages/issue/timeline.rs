@@ -53,9 +53,9 @@ fn dur(start: Option<&str>, end: Option<&str>, now: f64) -> String {
 
 fn chevron(open: bool) -> &'static str {
     if open {
-        "▾"
+        "v"
     } else {
-        "▸"
+        ">"
     }
 }
 
@@ -544,7 +544,7 @@ pub fn timeline(
                                 } else {
                                     t.line_strong
                                 };
-                                ui.label(RichText::new("──▶").color(c));
+                                ui.label(RichText::new("->").color(c));
                             }
                             status_dot(ui, j.status);
                             let text =

@@ -381,7 +381,7 @@ fn file_card(
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let title = RichText::new(format!("{} {}", if open { "▾" } else { "▸" }, f.filename))
+            let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .small();
             if ui.add(egui::Button::new(title).frame(false)).clicked() {

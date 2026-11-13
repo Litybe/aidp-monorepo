@@ -231,7 +231,7 @@ impl Palette {
             ui.add_space(4.0);
             crate::ui::muted(
                 ui,
-                "↑ ↓ naviguer · ↵ ouvrir · Échap fermer · g puis b/i/h… pages",
+                "Haut/Bas naviguer · Entrée ouvrir · Échap fermer · g puis b/i/h… pages",
             );
         });
         if let Some(it) = picked {

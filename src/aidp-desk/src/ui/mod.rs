@@ -79,7 +79,8 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .stroke(egui::Stroke::new(1.0, t.line))
         .corner_radius(theme::RADIUS)
         .inner_margin(theme::PAD as i8)
-        .show(ui, add)
+        // vertical: a card inside a row would otherwise lay its content out left to right.
+        .show(ui, |ui| ui.vertical(add).inner)
         .inner
 }
 

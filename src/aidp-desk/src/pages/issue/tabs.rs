@@ -95,7 +95,7 @@ pub fn artifacts_tab(
                     .stage
                     .as_deref()
                     .map_or(String::new(), |s| format!("{s}  "));
-                let title = format!("{} {stage}{}", if open { "▾" } else { "▸" }, f.path);
+                let title = format!("{} {stage}{}", if open { "v" } else { ">" }, f.path);
                 if ui.add(egui::Button::new(title).frame(false)).clicked() {
                     if open {
                         st.open.remove(&key);

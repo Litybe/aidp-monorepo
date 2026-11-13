@@ -145,7 +145,7 @@ impl Shell {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if cx.nav.can_back() && ui.button("←").clicked() {
+                    if cx.nav.can_back() && ui.button("‹").clicked() {
                         cx.back();
                     }
                     ui.label(RichText::new(cx.nav.route.title()).strong());

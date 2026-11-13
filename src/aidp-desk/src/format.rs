@@ -1,7 +1,7 @@
 //! fr-FR formatters (ports of `lib/format.ts`). Dates are UTC (no timezone database, no dependency).
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const NNBSP: char = '\u{202f}';
+const NNBSP: char = '\u{a0}'; // no-break space: U+202F (narrow) is missing from the default fonts
 const NBSP: char = '\u{a0}';
 
 pub fn now_ms() -> f64 {
@@ -208,12 +208,12 @@ mod tests {
 
     #[test]
     fn numbers() {
-        assert_eq!(int(1234567), "1\u{202f}234\u{202f}567");
+        assert_eq!(int(1234567), "1\u{a0}234\u{a0}567");
         assert_eq!(int(-12), "-12");
-        assert_eq!(number(1234.5, 2), "1\u{202f}234,5");
+        assert_eq!(number(1234.5, 2), "1\u{a0}234,5");
         assert_eq!(number(3.0, 2), "3");
         assert_eq!(number(-0.001, 2), "0");
-        assert_eq!(usd(1234.567), "1\u{202f}234,57\u{a0}$US");
+        assert_eq!(usd(1234.567), "1\u{a0}234,57\u{a0}$US");
         assert_eq!(usd(-0.5), "-0,50\u{a0}$US");
         assert_eq!(tokens(12_300.0), "12,3 k tok");
         assert_eq!(tokens(1_200_000.0), "1,2 M tok");
