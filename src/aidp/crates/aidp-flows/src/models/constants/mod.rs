@@ -1,4 +1,5 @@
 pub mod entry;
 pub mod human;
 pub mod manual;
+pub mod merge;
 pub mod resource;

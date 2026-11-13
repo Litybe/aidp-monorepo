@@ -8,14 +8,23 @@ use crate::flows::registry::ActionContext;
 use crate::models::constants::flow_actions::{
     ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE,
 };
+use crate::models::constants::project_checkout::{
+    CHECKOUT_BLOCKED_DEFAULT, CHECKOUT_BLOCKED_PREFIX, CHECKOUT_UNEXPECTED, OUTPUT_BLOCKED,
+    OUTPUT_MESSAGE, PIPELINES_WITHOUT_CHECKOUT, PROJECT_UNKNOWN, STATE_UNREADABLE,
+};
 use crate::models::ActionJob;
 use crate::unity_lock::{self, Acquire};
 use aidp_flows::models::constants::resource;
 use aidp_flows::models::enums::WorkspaceMode;
-use aidp_flows::{ActionOutcome, FlowState, StepStatus, MANUAL_PREFIX};
+use aidp_flows::{ActionOutcome, FlowState, FlowStatus, StepStatus, MANUAL_PREFIX};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+#[cfg(test)]
+#[path = "../../tests/unit/project_checkout_tests.rs"]
+mod tests;
 
 /// Marker in `effects_applied`: the checkout was given back, the resource is free.
 pub(super) const RELEASED_MARKER: &str = "project-checkout:released";
@@ -31,6 +40,69 @@ fn needs_checkout(action: &str) -> bool {
     action == ACTION_GIT_CHECKOUT || action == ACTION_GIT_PUSH
 }
 
+/// False for the pipelines that merge in their own worktree: they never wait for the resource
+/// and never touch the main checkout.
+pub(super) fn needs_main_checkout(template: &str) -> bool {
+    !PIPELINES_WITHOUT_CHECKOUT.contains(&template)
+}
+
+/// True while a run is actively executing, or finishing its step before it pauses.
+fn executing(status: FlowStatus) -> bool {
+    matches!(status, FlowStatus::Running | FlowStatus::Pausing)
+}
+
+/// True for a run that still wants the resource: not paused and not ended.
+pub(super) fn wants_resource(status: FlowStatus) -> bool {
+    !status.is_terminal() && !matches!(status, FlowStatus::Paused | FlowStatus::Pausing)
+}
+
+/// What a project run does with `key`: `(holds, waits for)`. A run that is neither executing nor
+/// parked keeps holding until the daemon has restored the checkout, then the marker frees it.
+pub(super) fn role_of(state: &FlowState, key: &str) -> (Option<String>, Option<String>) {
+    let none = (None, None);
+    if state.is_fresh() || state.effects_applied.contains(RELEASED_MARKER) {
+        return none;
+    }
+    if parked_on_resource(state) {
+        return if wants_resource(state.status) {
+            (None, Some(key.to_string()))
+        } else {
+            none
+        };
+    }
+    (Some(key.to_string()), None)
+}
+
+/// True when the daemon must give the checkout back now: the run ended, or it is paused or
+/// waiting and not actively running between `git.checkout` and `git.restore`.
+pub(super) fn must_restore(state: &FlowState) -> bool {
+    is_project_flow(state)
+        && !state.is_fresh()
+        && !state.effects_applied.contains(RELEASED_MARKER)
+        && !parked_on_resource(state)
+        && (state.status.is_terminal() || !executing(state.status))
+}
+
+/// Why a `git.checkout` outcome leaves the main checkout off the branch of the ticket.
+pub(super) fn checkout_failure(outcome: &ActionOutcome) -> Option<String> {
+    match outcome {
+        ActionOutcome::Ok(outputs) => {
+            let blocked = outputs.get(OUTPUT_BLOCKED).and_then(Value::as_bool) == Some(true);
+            blocked.then(|| {
+                let message = outputs
+                    .get(OUTPUT_MESSAGE)
+                    .and_then(Value::as_str)
+                    .unwrap_or(CHECKOUT_BLOCKED_DEFAULT);
+                format!("{CHECKOUT_BLOCKED_PREFIX}{message}")
+            })
+        }
+        ActionOutcome::TechnicalError(text) | ActionOutcome::BusinessError(text) => {
+            Some(text.clone())
+        }
+        _ => Some(CHECKOUT_UNEXPECTED.to_string()),
+    }
+}
+
 /// True when the current step of `state` is parked on a resource.
 fn parked_on_resource(state: &FlowState) -> bool {
     state
@@ -39,10 +111,10 @@ fn parked_on_resource(state: &FlowState) -> bool {
         .and_then(|rid| state.steps.get(rid))
         .is_some_and(|step| {
             step.status == StepStatus::WaitingExternal
-                && step
-                    .detail
-                    .as_deref()
-                    .is_some_and(|detail| detail.starts_with(resource::REASON_PREFIX))
+                && [step.detail.as_deref(), step.reason.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| text.starts_with(resource::REASON_PREFIX))
         })
 }
 
@@ -85,18 +157,45 @@ impl Executor {
 
     /// What a project flow does with its resource: `(holds, waits for)`.
     pub(super) fn project_role(&self, state: &FlowState) -> (Option<String>, Option<String>) {
-        let none = (None, None);
-        if state.is_fresh() || state.effects_applied.contains(RELEASED_MARKER) {
-            return none;
+        match self.project_resource(state) {
+            Some(key) => role_of(state, &key),
+            None => (None, None),
         }
-        let Some(key) = self.project_resource(state) else {
-            return none;
-        };
-        if parked_on_resource(state) {
-            (None, Some(key))
-        } else {
-            (Some(key), None)
+    }
+
+    /// True when `state` is the current holder of its project's resource: only then does its
+    /// checkout need to be given back, never the checkout another run holds.
+    fn holds_project_resource(&self, state: &FlowState) -> bool {
+        self.project_resource(state)
+            .and_then(|resource| self.resources.snapshot(&resource).0)
+            .is_some_and(|holder| holder.flow_key == state.key)
+    }
+
+    /// Drops the front of the queue of `resource` while it no longer waits for it (run ended,
+    /// paused, moved on, or unreadable), so one dead waiter never blocks the others.
+    pub(super) fn prune_stale_waiters(self: &Arc<Self>, resource: &str) {
+        loop {
+            let Some(front) = self.resources.snapshot(resource).1.into_iter().next() else {
+                return;
+            };
+            let waits = self
+                .load(&front)
+                .is_ok_and(|(_, state)| self.resource_role(&state).1.as_deref() == Some(resource));
+            if waits {
+                return;
+            }
+            let changes = self.resources.sync(&front, None, None);
+            if changes.is_empty() {
+                return;
+            }
+            self.announce(changes);
         }
+    }
+
+    /// True when `key` could take `resource` now, once stale waiters are out of the way.
+    pub(super) fn grant_ready(self: &Arc<Self>, resource: &str, key: &str) -> bool {
+        self.prune_stale_waiters(resource);
+        self.resources.can_grant(resource, key)
     }
 
     /// Before an action runs: `git.checkout` and `git.push` of a project flow take the resource.
@@ -105,11 +204,19 @@ impl Executor {
         if job.effect_id.starts_with(MANUAL_PREFIX) || !needs_checkout(&job.name) {
             return None;
         }
-        let (_, state) = self.load(&job.key).ok()?;
+        let state = match self.load(&job.key) {
+            Ok((_, state)) => state,
+            Err(error) => {
+                tracing::warn!(key = %job.key, %error, "project checkout action refused: run state unreadable");
+                return Some(ActionOutcome::TechnicalError(STATE_UNREADABLE.to_string()));
+            }
+        };
         if !is_project_flow(&state) {
             return None;
         }
-        let resource_key = self.project_resource(&state)?;
+        let Some(resource_key) = self.project_resource(&state) else {
+            return Some(ActionOutcome::TechnicalError(PROJECT_UNKNOWN.to_string()));
+        };
         let (answer, change) = self
             .resources
             .acquire(&resource_key, self.resource_holder(&state));
@@ -139,15 +246,35 @@ impl Executor {
             return None;
         }
         let outcome = self.run_registered(state, ACTION_GIT_CHECKOUT);
-        if matches!(outcome, ActionOutcome::Ok(_)) {
-            if key_lock_held {
-                self.write_released(repo, &state.key, false);
-            } else {
-                self.set_released(repo, &state.key, false);
-            }
+        if let Some(reason) = checkout_failure(&outcome) {
+            return Some(ActionOutcome::BusinessError(reason));
+        }
+        if key_lock_held {
+            self.write_released(repo, &state.key, false);
+        } else {
+            self.set_released(repo, &state.key, false);
+        }
+        None
+    }
+
+    /// Before a pipeline starts in a project flow, puts the main checkout on the branch of the
+    /// ticket: `git.checkout` does nothing on the right branch, else it switches. `Some(reason)`
+    /// when that failed: the pipeline must not start. The caller holds the key lock and the resource.
+    pub(super) fn ensure_project_checkout(
+        self: &Arc<Self>,
+        repo: &str,
+        state: &FlowState,
+        template: &str,
+    ) -> Option<String> {
+        if !is_project_flow(state) || !needs_main_checkout(template) {
             return None;
         }
-        Some(outcome)
+        let outcome = self.run_registered(state, ACTION_GIT_CHECKOUT);
+        let failure = checkout_failure(&outcome);
+        if failure.is_none() && state.effects_applied.contains(RELEASED_MARKER) {
+            self.write_released(repo, &state.key, false);
+        }
+        failure
     }
 
     fn run_registered(&self, state: &FlowState, name: &str) -> ActionOutcome {
@@ -247,13 +374,9 @@ impl Executor {
         }
     }
 
-    /// A project run that ended gives its checkout back, whatever the way it ended.
+    /// A project run that ended, paused or waits gives its checkout back, whatever the way.
     pub(super) fn end_project_checkout(self: &Arc<Self>, repo: &str, state: &FlowState) {
-        if !is_project_flow(state)
-            || !state.status.is_terminal()
-            || state.is_fresh()
-            || state.effects_applied.contains(RELEASED_MARKER)
-        {
+        if !must_restore(state) || !self.holds_project_resource(state) {
             return;
         }
         self.spawn_action(ActionJob {

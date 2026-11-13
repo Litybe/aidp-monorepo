@@ -13,6 +13,9 @@ pub enum FlowEngineError {
         message: String,
         existing: Option<Value>,
     },
+    /// The machine refused a control request; `code` is its stable machine code.
+    #[error("{message}")]
+    Refused { code: &'static str, message: String },
     #[error("{0}")]
     Config(String),
 }
@@ -21,7 +24,9 @@ impl HasErrorKind for FlowEngineError {
     fn kind(&self) -> ErrorKind {
         match self {
             FlowEngineError::NotFound(_) => ErrorKind::NotFound,
-            FlowEngineError::Conflict { .. } => ErrorKind::Conflict,
+            FlowEngineError::Conflict { .. } | FlowEngineError::Refused { .. } => {
+                ErrorKind::Conflict
+            }
             FlowEngineError::Config(_) => ErrorKind::Config,
         }
     }
