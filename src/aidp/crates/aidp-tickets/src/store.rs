@@ -10,6 +10,7 @@
 
 use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
+use crate::models::enums::StateLabel;
 use crate::{index, note, order, safe_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -138,6 +139,24 @@ impl TicketStore {
     /// at is the one this walk already found — never a fresh `path_of`
     /// lookup per candidate.
     pub(crate) fn list_with_paths(&self, filter: &ListFilter) -> Vec<(Ticket, PathBuf)> {
+        self.list_with_paths_inner(filter, None)
+    }
+
+    /// [`Self::list`] without the finished tickets: status `done` or `cancelled`, or the done state
+    /// label. Their notes are skipped on the frontmatter peek, before any full parse.
+    pub fn list_live(&self, filter: &ListFilter) -> Vec<Ticket> {
+        let done_label = StateLabel::Done.label(&self.config.github.label_prefix);
+        self.list_with_paths_inner(filter, Some(&done_label))
+            .into_iter()
+            .map(|(ticket, _)| ticket)
+            .collect()
+    }
+
+    fn list_with_paths_inner(
+        &self,
+        filter: &ListFilter,
+        done_label: Option<&str>,
+    ) -> Vec<(Ticket, PathBuf)> {
         let mut out = Vec::new();
 
         let Ok(entries) = fs::read_dir(&self.root) else {
@@ -154,17 +173,18 @@ impl TicketStore {
             if name.starts_with('_') || name.starts_with('.') {
                 continue;
             }
-            collect_notes(&path, &filter.status, &mut out);
+            collect_notes(&path, &filter.status, done_label, &mut out);
             if filter.archived {
                 let archive = path.join(ARCHIVE_DIR);
                 if archive.is_dir() {
-                    collect_notes(&archive, &filter.status, &mut out);
+                    collect_notes(&archive, &filter.status, done_label, &mut out);
                 }
             }
         }
 
         let mut out: Vec<(Ticket, PathBuf)> = out
             .into_iter()
+            .filter(|(t, _)| done_label.is_none_or(|label| !is_finished(t, label)))
             .filter(|(t, _)| filter.service.as_deref().is_none_or(|s| t.service == s))
             .filter(|(t, _)| filter.source.is_none_or(|s| t.source == s))
             .filter(|(t, _)| filter.status.is_empty() || filter.status.contains(&t.status))
@@ -592,6 +612,14 @@ pub(crate) fn write_atomic(dest: &Path, content: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Statuses of a ticket the live listing leaves out.
+const FINISHED_STATUSES: [Status; 2] = [Status::Done, Status::Cancelled];
+
+/// True for a ticket that is `done` or `cancelled`, or that carries the done state label.
+fn is_finished(ticket: &Ticket, done_label: &str) -> bool {
+    FINISHED_STATUSES.contains(&ticket.status) || ticket.labels.iter().any(|l| l == done_label)
+}
+
 /// Parse every non-`_`-prefixed `*.md` file directly inside `dir` (no
 /// recursion) as a ticket note, appending `(ticket, path)` successes to
 /// `out` — carrying the path forward is what lets [`TicketStore::archive_entries`]
@@ -611,7 +639,15 @@ pub(crate) fn write_atomic(dest: &Path, content: &str) -> anyhow::Result<()> {
 /// change which tickets a caller with an empty filter sees, and
 /// [`TicketStore::list_with_paths`]'s own post-collection status filter
 /// remains the correctness backstop for anything this hint could not peek.
-fn collect_notes(dir: &Path, status_filter: &[Status], out: &mut Vec<(Ticket, PathBuf)>) {
+///
+/// `done_label` set means finished tickets are left out: a note whose peeked status is `done` or
+/// `cancelled` is skipped like one outside `status_filter`.
+fn collect_notes(
+    dir: &Path,
+    status_filter: &[Status],
+    done_label: Option<&str>,
+    out: &mut Vec<(Ticket, PathBuf)>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -628,9 +664,11 @@ fn collect_notes(dir: &Path, status_filter: &[Status], out: &mut Vec<(Ticket, Pa
         }
         match fs::read_to_string(&path) {
             Ok(text) => {
-                if !status_filter.is_empty() {
+                if !status_filter.is_empty() || done_label.is_some() {
                     if let Some(s) = note::peek_status(&text) {
-                        if !status_filter.contains(&s) {
+                        let outside = !status_filter.is_empty() && !status_filter.contains(&s);
+                        let finished = done_label.is_some() && FINISHED_STATUSES.contains(&s);
+                        if outside || finished {
                             continue;
                         }
                     }
@@ -677,6 +715,10 @@ fn scan_max_number(dir: &Path, prefix: &str, max_n: &mut u64) {
 struct CounterFile {
     last: u64,
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/live_listing_tests.rs"]
+mod live_listing_tests;
 
 #[cfg(test)]
 mod tests {

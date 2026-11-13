@@ -33,6 +33,7 @@ const FLOW: &str = "test-flow";
 const COUNT_ACTION: &str = "count";
 const STEP_PREPARE: &str = "prepare";
 const STEP_APPROVE: &str = "approve";
+const STEP_FINISH: &str = "finish";
 /// `approve` with its first letter percent-encoded, as a browser may send any step id.
 const ENCODED_STEP_APPROVE: &str = "%61pprove";
 const ACTOR: &str = "alice";
@@ -322,6 +323,70 @@ fn it_unknown_run_unknown_flow_and_bad_bodies_map_to_typed_errors() {
         json!({ "ticket": { "key": "LOC-6" }, "flow": "missing" }),
     );
     assert_eq!(unknown_flow.status, STATUS_NOT_FOUND);
+}
+
+#[test]
+fn it_retry_and_skip_of_a_waiting_human_step_answer_and_change_the_run() {
+    let api = Api::new("flows_api_human_control");
+    api.start("LOC-20");
+    api.wait_for_run_status("LOC-20", WAITING_HUMAN);
+
+    let retried = api.post(
+        &step_path("LOC-20", STEP_APPROVE, "retry"),
+        json!({ "actor": ACTOR }),
+    );
+    assert_eq!(retried.status, STATUS_OK);
+    assert_eq!(retried.body["status"], WAITING_HUMAN);
+    assert_eq!(retried.body["steps"][STEP_APPROVE]["iteration"], 1);
+
+    let skipped = api.post(
+        &step_path("LOC-20", STEP_APPROVE, "skip"),
+        json!({ "actor": ACTOR }),
+    );
+    assert_eq!(skipped.status, STATUS_OK);
+    assert_eq!(skipped.body["steps"][STEP_APPROVE]["status"], "skipped");
+    api.wait_for_run_status("LOC-20", DONE);
+}
+
+#[test]
+fn it_a_refused_retry_or_skip_answers_a_4xx_with_a_machine_code() {
+    let api = Api::new("flows_api_refusals");
+    api.start("LOC-21");
+    api.wait_for_run_status("LOC-21", WAITING_HUMAN);
+
+    let not_current = api.post(&step_path("LOC-21", STEP_PREPARE, "retry"), json!({}));
+    assert_eq!(not_current.status, STATUS_CONFLICT);
+    assert_eq!(not_current.body["code"], "step_not_current");
+    assert!(not_current.body["error"]
+        .as_str()
+        .unwrap()
+        .contains(STEP_PREPARE));
+
+    let not_started = api.post(&step_path("LOC-21", STEP_FINISH, "skip"), json!({}));
+    assert_eq!(not_started.status, STATUS_CONFLICT);
+    assert_eq!(not_started.body["code"], "step_not_actionable");
+
+    let unknown = api.post(&step_path("LOC-21", "nowhere", "retry"), json!({}));
+    assert_eq!(unknown.status, STATUS_NOT_FOUND);
+    assert_eq!(unknown.body["code"], "not_found");
+}
+
+#[test]
+fn it_skip_of_a_human_approval_that_precedes_a_merge_is_refused() {
+    let api = Api::new("flows_api_human_gate");
+    let ticket = json!({ "key": "LOC-22", "service": SERVICE });
+    let started = api.post(
+        FLOWS_PATH,
+        json!({ "ticket": ticket, "flow": "human-merge" }),
+    );
+    assert_eq!(started.status, STATUS_CREATED);
+    api.wait_for_run_status("LOC-22", WAITING_HUMAN);
+
+    let refused = api.post(&step_path("LOC-22", STEP_APPROVE, "skip"), json!({}));
+
+    assert_eq!(refused.status, STATUS_CONFLICT);
+    assert_eq!(refused.body["code"], "human_gate_skip_refused");
+    assert_eq!(api.get(&run_path("LOC-22")).body["status"], WAITING_HUMAN);
 }
 
 #[test]

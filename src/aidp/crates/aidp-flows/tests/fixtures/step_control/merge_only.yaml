@@ -1,0 +1,6 @@
+id: merge-only
+version: 1
+steps:
+  - id: merge
+    kind: action
+    use: gh.merge
