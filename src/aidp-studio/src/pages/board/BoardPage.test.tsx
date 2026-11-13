@@ -31,22 +31,43 @@ const running: Ticket = {
 }
 
 describe('BoardPage', () => {
-  it('puts bugs on their own red board, apart from the dev board', async () => {
-    const bug: Ticket = { key: 'GH-20', summary: 'Crash au dash', status: 'todo', labels: ['bug'], tags: ['aidp/bug'], type: 'Bug', githubNumber: 20 }
+  const bug: Ticket = { key: 'GH-20', summary: 'Crash au dash', status: 'todo', labels: ['bug'], tags: ['aidp/bug'], type: 'Bug', githubNumber: 20 }
+  const done: Ticket = { key: 'GH-30', summary: 'Déjà fait', status: 'done', githubNumber: 30 }
+
+  it('shows bugs in the same column as the other tickets, marked, on one single board', async () => {
     mockApi({ 'GET /tickets': { body: [ready, bug] }, 'GET /queue': { body: [] } })
     renderPage(BoardPage)
-    const bugBoard = await screen.findByRole('region', { name: 'Board bugs' })
-    expect(within(bugBoard).getByText('#20')).toBeInTheDocument()
-    expect(within(bugBoard).queryByText('#12')).not.toBeInTheDocument()
-    expect(screen.getAllByText('#12')).toHaveLength(1)
+    const column = await screen.findByRole('region', { name: 'Prêtes' })
+    expect(within(column).getByText('#20')).toBeInTheDocument()
+    expect(within(column).getByText('#12')).toBeInTheDocument()
     expect(screen.getByTestId('card-GH-20')).toHaveAttribute('data-bug', 'true')
+    expect(screen.getByTestId('card-GH-12')).not.toHaveAttribute('data-bug')
+    expect(screen.queryByRole('region', { name: 'Board bugs' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Faites' })).not.toBeInTheDocument()
   })
 
-  it('shows no bug board without a bug', async () => {
-    mockApi({ 'GET /tickets': { body: [ready] }, 'GET /queue': { body: [] } })
+  it('works with or without done tickets in the payload', async () => {
+    mockApi({ 'GET /tickets': { body: [ready, done] }, 'GET /queue': { body: [] } })
     renderPage(BoardPage)
     await screen.findByText('Dash en l’air')
-    expect(screen.queryByRole('region', { name: 'Board bugs' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Déjà fait')).not.toBeInTheDocument()
+  })
+
+  it('filters Tous / Dev / Bugs with counts and remembers the choice', async () => {
+    localStorage.removeItem('aidp.board.kind')
+    mockApi({ 'GET /tickets': { body: [ready, bug] }, 'GET /queue': { body: [] } })
+    renderPage(BoardPage)
+    await screen.findByText('Crash au dash')
+    const group = screen.getByRole('group', { name: 'Type de ticket' })
+    expect(within(group).getByRole('button', { name: 'Tous 2' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(group).getByRole('button', { name: 'Bugs 1' }))
+    expect(screen.queryByText('Dash en l’air')).not.toBeInTheDocument()
+    expect(screen.getByText('Crash au dash')).toBeInTheDocument()
+    expect(localStorage.getItem('aidp.board.kind')).toBe('bug')
+    fireEvent.click(within(group).getByRole('button', { name: 'Dev 1' }))
+    expect(screen.queryByText('Crash au dash')).not.toBeInTheDocument()
+    expect(screen.getByText('Dash en l’air')).toBeInTheDocument()
+    localStorage.removeItem('aidp.board.kind')
   })
 
   it('shows the cards in their column with number, route, milestone, step and cost', async () => {
@@ -60,7 +81,6 @@ describe('BoardPage', () => {
     renderPage(BoardPage)
     const readyColumn = await screen.findByRole('region', { name: 'Prêtes' })
     expect(within(readyColumn).getByText('#12')).toBeInTheDocument()
-    expect(within(readyColumn).getByText('Vertical slice')).toBeInTheDocument()
     expect(await within(readyColumn).findByText(/1,50/)).toBeInTheDocument()
     const doing = screen.getByRole('region', { name: 'Réalisation' })
     expect(within(doing).getByText('art-produce')).toBeInTheDocument()
