@@ -612,6 +612,38 @@ pub fn clip(text: &str) -> String {
     }
 }
 
+/// Longest tool summary on one feed line.
+const TOOL_SUMMARY_CHARS: usize = 100;
+const TOOL_ARG_KEYS: [&str; 8] = [
+    "file_path",
+    "command",
+    "pattern",
+    "path",
+    "url",
+    "description",
+    "prompt",
+    "query",
+];
+
+/// One line for a tool call: `Read · src/a.ts` (first known argument, whitespace folded, clipped).
+pub fn summarise_tool(name: &str, input: Option<&Value>) -> String {
+    let arg = input.and_then(|i| {
+        TOOL_ARG_KEYS
+            .iter()
+            .find_map(|k| i.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()))
+    });
+    let Some(arg) = arg else {
+        return name.to_string();
+    };
+    let v = arg.split_whitespace().collect::<Vec<_>>().join(" ");
+    if v.chars().count() > TOOL_SUMMARY_CHARS {
+        let cut: String = v.chars().take(TOOL_SUMMARY_CHARS).collect();
+        format!("{name} · {cut}…")
+    } else {
+        format!("{name} · {v}")
+    }
+}
+
 /// Turns one session event (stream-json as the daemon forwards it) into display lines.
 pub fn lines_of_event(data: &Value) -> Vec<(LineKind, String)> {
     let s = |v: &Value, f: &str| v.get(f).and_then(Value::as_str).map(str::to_string);
@@ -639,14 +671,11 @@ pub fn lines_of_event(data: &Value) -> Vec<(LineKind, String)> {
                         .map(|t| (LineKind::Text, clip(&t))),
                     Some("tool_use") => {
                         let name = s(b, "name").unwrap_or("outil".into());
-                        Some((
-                            if name == "AskUserQuestion" {
-                                LineKind::Question
-                            } else {
-                                LineKind::Tool
-                            },
-                            name,
-                        ))
+                        if name == "AskUserQuestion" {
+                            Some((LineKind::Question, name))
+                        } else {
+                            Some((LineKind::Tool, summarise_tool(&name, b.get("input"))))
+                        }
                     }
                     _ => None,
                 })
@@ -663,6 +692,10 @@ struct StreamInner {
     ring: Ring<StreamLine>,
     next_id: u64,
     status: StreamStatus,
+    /// UNIX ms of the newest event (the daemon `ts`, else the receive time).
+    last_event_at: Option<f64>,
+    /// Kind of the last line of the last event (`None`: it showed no line).
+    last_kind: Option<LineKind>,
 }
 
 /// Follows `GET /api/sessions/{id}/stream`: last 300 lines of 600 chars. Dropping it stops the thread.
@@ -677,6 +710,8 @@ impl SessionStream {
             ring: Ring::new(STREAM_CAPACITY),
             next_id: 0,
             status: StreamStatus::Open,
+            last_event_at: None,
+            last_kind: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (i2, s2, path) = (
@@ -713,7 +748,13 @@ impl SessionStream {
                         };
                         let lines = lines_of_event(&v);
                         let done = lines.iter().any(|l| l.0 == LineKind::Done);
+                        let at = v
+                            .get("ts")
+                            .and_then(Value::as_f64)
+                            .unwrap_or_else(crate::format::now_ms);
                         let mut g = i2.lock().unwrap();
+                        g.last_event_at = Some(g.last_event_at.map_or(at, |p| p.max(at)));
+                        g.last_kind = lines.last().map(|l| l.0);
                         for (kind, text) in lines {
                             let id = g.next_id;
                             g.next_id += 1;
@@ -743,6 +784,12 @@ impl SessionStream {
     }
     pub fn status(&self) -> StreamStatus {
         self.inner.lock().unwrap().status
+    }
+    pub fn last_event_at(&self) -> Option<f64> {
+        self.inner.lock().unwrap().last_event_at
+    }
+    pub fn last_kind(&self) -> Option<LineKind> {
+        self.inner.lock().unwrap().last_kind
     }
 }
 
