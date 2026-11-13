@@ -1,6 +1,7 @@
 //! Serde mirrors of `src/aidp-studio/src/api/types*`. Every struct is `#[serde(default)]`: a missing
 //! field takes its default, an unknown one is ignored. Statuses stay `String` (the daemon may add some).
 mod flows;
+pub mod issue;
 mod runs;
 mod tickets;
 
