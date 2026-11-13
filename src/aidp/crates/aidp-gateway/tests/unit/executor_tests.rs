@@ -14,6 +14,7 @@ use crate::flows::{FlowEngine, FlowEngineConfig, FlowEngineError};
 use crate::models::enums::engine::Engine;
 use crate::models::enums::SessionStatus;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::PendingAgentQuestion;
 use crate::pr_workspace_holder;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
@@ -397,6 +398,7 @@ struct FakeSessions {
     sessions: Mutex<BTreeMap<String, (FakeSession, String)>>,
     launches: Mutex<Vec<PipelineLaunch>>,
     paused: Mutex<Vec<String>>,
+    question: Mutex<Option<PendingAgentQuestion>>,
 }
 
 impl FakeSessions {
@@ -492,6 +494,10 @@ impl SessionPort for FakeSessions {
         true
     }
 
+    fn pending_question(&self, _session_id: &str) -> Option<PendingAgentQuestion> {
+        self.question.lock().unwrap().clone()
+    }
+
     fn cancel(&self, session_id: &str) {
         self.finish(session_id, "cancelled");
     }
@@ -522,6 +528,7 @@ impl Harness {
                 sessions: Mutex::new(BTreeMap::new()),
                 launches: Mutex::new(Vec::new()),
                 paused: Mutex::new(Vec::new()),
+                question: Mutex::new(None),
             }),
             workspace,
             clock: Arc::new(ManualClock(AtomicI64::new(START_EPOCH_MS))),
@@ -1774,6 +1781,92 @@ fn a_merge_step_ended_on_a_conflict_keeps_the_ticket_open() {
     );
 }
 
+/// A merge that ended on a conflict, or that was not confirmed, is not a merged ticket.
+#[test]
+fn a_merge_step_that_reports_nothing_merged_keeps_the_ticket_open() {
+    let mut state = run_with_merge_outputs(false, false);
+    state.steps.get_mut(STEP_MERGE_ID).unwrap().status = StepStatus::Done;
+    assert_eq!(
+        ticket_status_of(&state),
+        Some(aidp_tickets::model::Status::InProgress)
+    );
+}
+
+fn merge_job(key: &str, effect_id: &str) -> crate::models::ActionJob {
+    crate::models::ActionJob {
+        key: key.to_string(),
+        repo: REPO.to_string(),
+        effect_id: effect_id.to_string(),
+        name: crate::models::constants::flow_actions::ACTION_GH_MERGE.to_string(),
+        with: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn it_a_merge_is_refused_until_a_human_step_of_the_run_is_approved() {
+    let harness = Harness::new("flows_merge_guard");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-80"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-80", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+    let job = merge_job("LOC-80", "merge:0:run_action");
+
+    let refused = engine.executor().merge_refusal(&job);
+
+    let Some(ActionOutcome::BusinessError(message)) = refused else {
+        panic!("a refusal was expected, got {refused:?}");
+    };
+    assert_eq!(
+        message,
+        crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+    );
+    engine.approve("LOC-80", STEP_APPROVE, ACTOR).unwrap();
+    assert!(engine.executor().merge_refusal(&job).is_none());
+}
+
+#[test]
+fn it_a_merge_asked_by_hand_is_not_held_back_by_the_guard() {
+    let harness = Harness::new("flows_merge_guard_manual");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-81"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-81", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    let refused = engine
+        .executor()
+        .merge_refusal(&merge_job("LOC-81", "manual-0:0:run_action"));
+
+    assert!(refused.is_none());
+}
+
+#[test]
+fn it_a_flow_without_any_human_step_fails_its_merge_step_and_merges_nothing() {
+    let harness = Harness::new("flows_merge_unapproved");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-82"), Some("merge-unapproved"), None)
+        .unwrap();
+
+    wait_for("the refused merge", || {
+        step_status(&engine, "LOC-82", STEP_MERGE_ID) == Some(StepStatus::Escalated)
+    });
+
+    let state = engine.get("LOC-82").unwrap();
+    let merge = &state.steps[STEP_MERGE_ID];
+    assert_eq!(merge.status, StepStatus::Escalated);
+    assert_eq!(
+        merge.detail.as_deref(),
+        Some(crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE)
+    );
+    assert_ne!(state.status, FlowStatus::Done);
+}
+
 #[test]
 fn it_a_busy_workspace_is_journaled_once_not_at_every_retry() {
     let harness = Harness::new("flows_busy_journal");
@@ -1954,4 +2047,82 @@ fn it_a_slow_restore_is_not_respawned_by_every_retry() {
         engine.retry_failed_restores();
     }
     assert_eq!(slow.0.load(Ordering::SeqCst), 2);
+}
+
+const QUESTION_SESSION: &str = "stage-session";
+const QUESTION_TEXT: &str = "Which engine? [A / B]";
+
+fn step_reason(engine: &FlowEngine, key: &str, step: &str) -> Option<String> {
+    engine.get(key).ok()?.steps.get(step)?.reason.clone()
+}
+
+#[test]
+fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
+    let harness = Harness::new("flows_agent_question");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-30"), Some("test-flow"), None)
+        .unwrap();
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    let session = harness.sessions.session_of(0);
+
+    *harness.sessions.question.lock().unwrap() = Some(PendingAgentQuestion {
+        session_id: QUESTION_SESSION.to_string(),
+        tool_use_id: "tool-1".to_string(),
+        summary: QUESTION_TEXT.to_string(),
+    });
+    tick(&engine);
+    wait_for("the question", || {
+        step_reason(&engine, "LOC-30", STEP_DEVELOP).as_deref() == Some("agent-question")
+    });
+
+    assert_eq!(
+        step_status(&engine, "LOC-30", STEP_DEVELOP),
+        Some(StepStatus::Running)
+    );
+    assert_eq!(run_status(&engine, "LOC-30"), FlowStatus::Running);
+    assert!(harness.sessions.is_running(&session));
+    assert_eq!(harness.sessions.launch_count(), 1);
+    let inbox = engine.inbox_entries();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].kind, "gate");
+    assert_eq!(inbox[0].action, "reply");
+    assert_eq!(inbox[0].session_id.as_deref(), Some(QUESTION_SESSION));
+    assert_eq!(inbox[0].title, QUESTION_TEXT);
+    assert_eq!(inbox[0].detail.as_deref(), Some("LOC-30 / develop"));
+
+    *harness.sessions.question.lock().unwrap() = None;
+    tick(&engine);
+    wait_for("the answer", || {
+        step_reason(&engine, "LOC-30", STEP_DEVELOP).is_none()
+    });
+    wait_for("the entry to resolve", || engine.inbox_entries().is_empty());
+    assert_eq!(
+        step_status(&engine, "LOC-30", STEP_DEVELOP),
+        Some(StepStatus::Running)
+    );
+    assert!(harness.sessions.is_running(&session));
+}
+
+#[test]
+fn aborting_a_step_waiting_on_a_question_cancels_the_session_and_resolves_the_entry() {
+    let harness = Harness::new("flows_agent_question_abort");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-31"), Some("test-flow"), None)
+        .unwrap();
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    let session = harness.sessions.session_of(0);
+    *harness.sessions.question.lock().unwrap() = Some(PendingAgentQuestion {
+        session_id: QUESTION_SESSION.to_string(),
+        tool_use_id: "tool-2".to_string(),
+        summary: QUESTION_TEXT.to_string(),
+    });
+    tick(&engine);
+    wait_for("the entry", || engine.inbox_entries().len() == 1);
+
+    engine.abort("LOC-31", ACTOR).unwrap();
+
+    assert!(!harness.sessions.is_running(&session));
+    wait_for("the entry to resolve", || engine.inbox_entries().is_empty());
 }

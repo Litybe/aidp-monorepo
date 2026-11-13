@@ -40,7 +40,7 @@ stages:
     scope: { mode: stage_dir_only }
     policy:
       - "Base branch: context.baseBranch is the input `base_branch` when it is not empty (a bug ticket starts from its parent's branch and its PR targets it), else the repository default branch. Never fall back to the default branch when `base_branch` is set."
-      - "Never ask the user a question. Decide open points yourself and record them as assumptions."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Read only: no git command that changes anything, no commit, no push, no GitHub write. Another run may use the working directory."
     inputs:
       issue: "{{ inputs.issue }}"

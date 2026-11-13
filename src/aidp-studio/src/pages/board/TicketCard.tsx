@@ -31,6 +31,12 @@ export const FLOW_PILL: Record<string, { label: string; tone: Tone }> = {
   aborted: { label: 'interrompu', tone: 'danger' },
 }
 
+/** The pill of a flow: a running step whose agent asked a question waits for the owner's answer. */
+export function flowPillOf(status: string, stepReason?: string | null): { label: string; tone: Tone } | undefined {
+  if (status === 'running' && stepReason === 'agent-question') return { label: 'attend ta réponse', tone: 'warn' }
+  return FLOW_PILL[status]
+}
+
 /** Elapsed time of the running flow; the label changes once a minute, so the card re-renders as rarely. */
 export function ElapsedLabel({ startedAt }: { startedAt: string }) {
   const label = useTicker((now) => elapsedLabel(startedAt, null, now))
@@ -108,7 +114,7 @@ export function CardActions({ ticket, queue }: CardProps) {
       {column === 'ready' || column === 'queued' ? (
         <ActionButton label="Lancer maintenant" tone="primary" icon="play" onRun={send(routes.ticketStart(ticket.key), {})} />
       ) : null}
-      {!flowActive && column !== 'done' ? <LaunchRunButton ticket={ticket} /> : null}
+      {!flowActive ? <LaunchRunButton ticket={ticket} /> : null}
       {column === 'queued' ? (
         <ActionButton
           label="Monter en priorité"
@@ -131,14 +137,12 @@ export function CardActions({ ticket, queue }: CardProps) {
         <ActionButton label="Relancer l'étape" tone="primary" icon="refresh" onRun={send(routes.step(flow.flowKey, flow.stepId, 'retry'))} />
       ) : null}
       <RecoveryButtons ticket={ticket} flow={factsOfSummary(ticket)} stuck={false} />
-      {column !== 'done' ? (
-        <ActionButton
-          label="Annuler"
-          tone="danger"
-          confirm={`Annuler ${ticketNumber(ticket)} ?`}
-          onRun={send(routes.ticketCancel(ticket.key), {})}
-        />
-      ) : null}
+      <ActionButton
+        label="Annuler"
+        tone="danger"
+        confirm={`Annuler ${ticketNumber(ticket)} ?`}
+        onRun={send(routes.ticketCancel(ticket.key), {})}
+      />
       <FeedbackLine feedback={post.feedback} />
       <FeedbackLine feedback={toTest.feedback} />
     </div>
@@ -150,33 +154,24 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
-  const pill = flow ? FLOW_PILL[flow.status] : undefined
+  const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
   const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
   const bug = isBug(ticket)
   const edge = bug ? 'border-l-4 border-l-red-500' : ''
   return (
     <article
-      className={`group rounded-card border bg-card p-2.5 transition-colors hover:border-line-strong ${edge} ${open ? 'border-line-strong' : 'border-line'}`}
+      className={`group rounded-card border bg-card p-2 transition-colors hover:border-line-strong ${edge} ${open ? 'border-line-strong' : 'border-line'}`}
       data-testid={`card-${ticket.key}`}
       data-bug={bug ? 'true' : undefined}
     >
-      <header className="flex items-start gap-2">
-        <span className="mt-0.5 shrink-0">
-          <StatusIcon status={ticketIconStatus(ticket)} />
-        </span>
+      <header className="flex items-center gap-1.5">
+        <StatusIcon status={ticketIconStatus(ticket)} />
+        <span className="font-mono text-xs text-ink-faint">{ticketNumber(ticket)}</span>
         <RouteBadge route={routeOf(ticket)} />
         {bug ? <BugBadge /> : null}
-        <Link
-          to="/issue/$key"
-          params={{ key: ticket.key }}
-          className="min-w-0 flex-1 leading-snug text-ink hover:text-accent"
-          title={ticket.summary}
-        >
-          <span className="font-mono text-xs text-ink-faint">{ticketNumber(ticket)}</span> {displayTitle(ticket.summary)}
-        </Link>
         <button
           type="button"
-          className={`-mr-1 -mt-1 flex size-7 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
+          className={`-mr-1 ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
           aria-expanded={open}
           aria-label={`Actions ${ticketNumber(ticket)}`}
           onClick={() => setOpen((value) => !value)}
@@ -184,8 +179,18 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
           <Icon name="dots" size={15} />
         </button>
       </header>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
-        {pill ? (
+      <Link
+        to="/issue/$key"
+        params={{ key: ticket.key }}
+        className="mt-1 line-clamp-2 block text-sm leading-snug text-ink hover:text-accent"
+        title={ticket.summary}
+      >
+        {displayTitle(ticket.summary)}
+      </Link>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+        {reason ? (
+          <Pill tone="warn">{reason}</Pill>
+        ) : pill ? (
           <Pill tone={pill.tone} dot>
             {pill.label}
           </Pill>
@@ -199,8 +204,6 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
         ) : null}
         <CostChip ticketKey={ticket.key} />
         <TurnsChip ticket={ticket} />
-        {ticket.milestone ? <span className="text-ink-faint">{ticket.milestone.title}</span> : null}
-        {reason ? <Pill tone="warn">{reason}</Pill> : null}
       </div>
       {open ? <CardActions ticket={ticket} queue={queue} /> : null}
     </article>

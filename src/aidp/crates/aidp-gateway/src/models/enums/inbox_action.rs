@@ -4,6 +4,8 @@
 pub enum InboxAction {
     Decide,
     Open,
+    /// Answer the question of an agent session.
+    Reply,
 }
 
 impl InboxAction {
@@ -12,6 +14,7 @@ impl InboxAction {
         match self {
             InboxAction::Decide => "decide",
             InboxAction::Open => "open",
+            InboxAction::Reply => "reply",
         }
     }
 }

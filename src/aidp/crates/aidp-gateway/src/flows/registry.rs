@@ -19,6 +19,7 @@ pub use crate::models::enums::{
 use crate::models::launched_run::LaunchedRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::AidpCommand;
+use crate::models::PendingAgentQuestion;
 pub use crate::models::{
     ActionContext, CachedPrStatusSource, NoPrStatusSource, PipelineLaunch, PrStatusSource,
     ProbeContext, ProbeOutcome, ProjectRef, TicketLocator,
@@ -472,6 +473,11 @@ pub trait SessionPort: Send + Sync {
 
     fn state(&self, session_id: &str) -> SessionState;
 
+    /// The question an agent of run `session_id` waits on, when one does. Its session stays running.
+    fn pending_question(&self, _session_id: &str) -> Option<PendingAgentQuestion> {
+        None
+    }
+
     fn cancel(&self, session_id: &str);
 
     /// The pending agent jobs of a run whose sessions a host launches.
@@ -804,6 +810,28 @@ impl SessionPort for ManagerSessions {
                 None => SessionState::Gone,
             },
         }
+    }
+
+    fn pending_question(&self, session_id: &str) -> Option<PendingAgentQuestion> {
+        let asking = |record: &crate::sessions::SessionRecord| {
+            let question = record.pending_question.as_ref()?;
+            Some(PendingAgentQuestion {
+                session_id: record.id.clone(),
+                tool_use_id: question.tool_use_id.clone(),
+                summary: super::agent_question::summary(&question.questions),
+            })
+        };
+        if let Some(found) = self.manager.get(session_id).as_ref().and_then(asking) {
+            return Some(found);
+        }
+        self.manager
+            .list(Some(SessionStatus::Running), None, 0)
+            .iter()
+            .filter(|record| {
+                record.origin.is(OriginKind::Run)
+                    && record.origin.r#ref.as_deref() == Some(session_id)
+            })
+            .find_map(asking)
     }
 
     fn cancel(&self, session_id: &str) {

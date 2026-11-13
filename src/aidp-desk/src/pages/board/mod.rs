@@ -1,0 +1,482 @@
+//! Page « Board »: 9 columns, kind / search / route / milestone / label filters, card actions, forced moves.
+//! Port of `aidp-studio/src/pages/board/**`; the pure rules live in `columns.rs`.
+mod card;
+pub mod columns;
+mod prefs;
+
+use crate::api::{
+    keys,
+    types::{DispatcherState, List, QueueEntry, Ticket},
+};
+use crate::cx::Cx;
+use crate::format;
+use crate::store::State;
+use crate::theme;
+use crate::ui::{self, Tone};
+use card::{Cmd, Confirm, Cost, Env};
+use columns::{
+    build_board, filter_options, force_targets_for, kind_counts, ticket_number, Col, Filters, Kind,
+    COLUMNS, ROUTES,
+};
+use egui::{RichText, Ui};
+use serde_json::json;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+const COL_W: f32 = 256.0;
+const STRIP_W: f32 = 36.0;
+const ACTIVE_FLOW: [&str; 4] = ["running", "pausing", "waiting_human", "waiting_external"];
+
+/// Everything derived from the ticket list and the filters; rebuilt only when one of them changes.
+struct Cache {
+    src: Arc<List<Ticket>>,
+    filters: Filters,
+    board: [Vec<usize>; 9],
+    counts: [usize; 3],
+    milestones: Vec<String>,
+    labels: Vec<String>,
+    shown: usize,
+    active_flows: usize,
+}
+
+enum Dialog {
+    Confirm(Confirm),
+    /// Ticket key, chosen target index (into `force_targets_for`).
+    Force(String, Option<usize>),
+}
+
+pub struct BoardPage {
+    filters: Filters,
+    cache: Option<Cache>,
+    dialog: Option<Dialog>,
+    /// `(abort action id, ticket key)`: once the abort is done, the ticket goes back to test.
+    chain: Option<(String, String)>,
+}
+
+impl Default for BoardPage {
+    fn default() -> Self {
+        BoardPage {
+            filters: Filters {
+                kind: prefs::load_kind(),
+                ..Default::default()
+            },
+            cache: None,
+            dialog: None,
+            chain: None,
+        }
+    }
+}
+
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n > 1 { "s" } else { "" })
+}
+
+impl BoardPage {
+    pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        self.run_chain(cx);
+        let tickets = cx.get::<List<Ticket>>(keys::TICKET_LIST, "/tickets");
+        let queue = cx.get::<List<QueueEntry>>(keys::QUEUE_LIST, "/queue");
+        let costs = cx.get::<HashMap<String, Cost>>("tickets/costs", "/tickets/costs");
+        let dispatcher = cx.get::<DispatcherState>(keys::DISPATCHER, "/dispatcher");
+        let paused = dispatcher
+            .data
+            .as_ref()
+            .is_some_and(|d| d.paused || d.mode == "paused");
+
+        if let Some(list) = &tickets.data {
+            self.refresh(list);
+        }
+        self.header(ui, cx, tickets.data.is_some(), paused);
+        if let Some(list) = tickets.data.as_ref().filter(|_| self.cache.is_some()) {
+            self.filter_row(ui, list);
+        }
+        if let (Some(e), State::Error) = (&tickets.error, tickets.state) {
+            ui.horizontal(|ui| {
+                ui.colored_label(Tone::Danger.color(), format!("Tickets illisibles : {e}"));
+                if ui.button("Réessayer").clicked() {
+                    cx.store.retry(keys::TICKET_LIST);
+                }
+            });
+        }
+        let mut cmds = Vec::new();
+        match (&tickets.data, &self.cache) {
+            (Some(list), Some(cache)) => {
+                let empty = HashMap::new();
+                let live = Cell::new(false);
+                let env = Env {
+                    costs: costs.data.as_deref().unwrap_or(&empty),
+                    queue: queue.data.as_deref().map_or(&[], |q| q.0.as_slice()),
+                    actions: &*cx.actions,
+                    now: format::now_ms(),
+                    live: &live,
+                };
+                columns_ui(ui, &list.0, cache, &env, &mut cmds);
+                if live.get() {
+                    // The elapsed label moves by the minute: one repaint a minute, not an animation.
+                    ui.ctx().request_repaint_after(Duration::from_secs(60));
+                }
+            }
+            (None, _) if tickets.state == State::Loading => ui::muted(ui, "Chargement…"),
+            _ => {}
+        }
+        for c in cmds {
+            self.run(cx, c);
+        }
+        self.dialogs(cx);
+    }
+
+    fn refresh(&mut self, list: &Arc<List<Ticket>>) {
+        if self
+            .cache
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(&c.src, list) && c.filters == self.filters)
+        {
+            return;
+        }
+        let t = &list.0;
+        let (milestones, labels) = filter_options(t);
+        let board = build_board(t, &self.filters);
+        self.cache = Some(Cache {
+            src: list.clone(),
+            filters: self.filters.clone(),
+            shown: board.iter().map(Vec::len).sum(),
+            counts: kind_counts(t, &self.filters),
+            board,
+            milestones,
+            labels,
+            active_flows: t
+                .iter()
+                .filter(|x| {
+                    x.flow_summary
+                        .as_ref()
+                        .is_some_and(|f| ACTIVE_FLOW.contains(&f.status.as_str()))
+                })
+                .count(),
+        });
+    }
+
+    fn header(&mut self, ui: &mut Ui, cx: &mut Cx, loaded: bool, paused: bool) {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Board");
+            if let (true, Some(c)) = (loaded, &self.cache) {
+                let filtering = if self.filters.active() {
+                    " affichés"
+                } else {
+                    ""
+                };
+                ui::muted(
+                    ui,
+                    &format!(
+                        "{}{filtering} · {} actif{}",
+                        plural(c.shown, "ticket"),
+                        plural(c.active_flows, "flow"),
+                        if c.active_flows > 1 { "s" } else { "" }
+                    ),
+                );
+            }
+            ui.add_space(theme::GAP);
+            cx.action_button(
+                ui,
+                "board:sync",
+                "Sync GitHub",
+                "/tickets/sync?source=github",
+                None,
+                Some("Synchronisation lancée"),
+            );
+            if paused {
+                cx.action_button(
+                    ui,
+                    "board:resume",
+                    "Reprendre le dispatcher",
+                    "/dispatcher/resume",
+                    None,
+                    Some("Dispatcher repris"),
+                );
+            } else {
+                cx.action_button(
+                    ui,
+                    "board:pause",
+                    "Pause du dispatcher",
+                    "/dispatcher/pause",
+                    Some(json!({ "paused": true })),
+                    Some("Dispatcher en pause"),
+                );
+            }
+            ui::pill(
+                ui,
+                if paused {
+                    "Dispatcher en pause"
+                } else {
+                    "Dispatcher actif"
+                },
+                if paused { Tone::Danger } else { Tone::Ok },
+            );
+            cx.action_button(
+                ui,
+                "board:tick",
+                "Lancer un passage",
+                "/dispatcher/tick",
+                None,
+                Some("Passage lancé"),
+            );
+        });
+        ui.add_space(4.0);
+    }
+
+    fn filter_row(&mut self, ui: &mut Ui, _list: &Arc<List<Ticket>>) {
+        let Some(c) = &self.cache else { return };
+        let counts = c.counts;
+        let (milestones, labels) = (c.milestones.clone(), c.labels.clone());
+        let before = self.filters.kind;
+        ui.horizontal_wrapped(|ui| {
+            for (i, (kind, label)) in [(Kind::All, "Tous"), (Kind::Dev, "Dev"), (Kind::Bug, "Bugs")]
+                .into_iter()
+                .enumerate()
+            {
+                if ui
+                    .selectable_label(self.filters.kind == kind, format!("{label} {}", counts[i]))
+                    .clicked()
+                {
+                    self.filters.kind = kind;
+                }
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filters.query)
+                    .hint_text("Titre ou #numéro")
+                    .desired_width(180.0),
+            );
+            let route_name = ROUTES
+                .iter()
+                .find(|r| r.0 == self.filters.route)
+                .map_or("Toutes les routes", |r| r.1);
+            pick(
+                ui,
+                "board:route",
+                route_name,
+                "Toutes les routes",
+                &mut self.filters.route,
+                ROUTES.iter().map(|r| (r.0, r.1)),
+            );
+            pick(
+                ui,
+                "board:milestone",
+                &self.filters.milestone.clone(),
+                "Tous les milestones",
+                &mut self.filters.milestone,
+                milestones.iter().map(|m| (m.as_str(), m.as_str())),
+            );
+            pick(
+                ui,
+                "board:label",
+                &self.filters.label.clone(),
+                "Tous les labels",
+                &mut self.filters.label,
+                labels.iter().map(|m| (m.as_str(), m.as_str())),
+            );
+            if self.filters.active() && ui.button("✕ Effacer les filtres").clicked() {
+                self.filters = Filters::default();
+            }
+        });
+        if self.filters.kind != before {
+            prefs::save_kind(self.filters.kind);
+        }
+        ui.add_space(theme::GAP);
+    }
+
+    /// Second half of « abort then back to test ».
+    fn run_chain(&mut self, cx: &mut Cx) {
+        use crate::actions::ActionState::{Done, Failed};
+        let Some((id, key)) = self.chain.clone() else {
+            return;
+        };
+        match cx.action_state(&id) {
+            Done => {
+                self.chain = None;
+                self.run(cx, card::status(&key, "totest", card::to_test_body()));
+            }
+            Failed(_) => self.chain = None,
+            _ => {}
+        }
+    }
+
+    fn run(&mut self, cx: &mut Cx, cmd: Cmd) {
+        match cmd {
+            Cmd::Open(key) => cx.open_issue(&key),
+            Cmd::Post { id, path, body, ok } => cx.post(&id, &path, body, Some(ok)),
+            Cmd::Confirm(c) => self.dialog = Some(Dialog::Confirm(c)),
+            Cmd::Force(key) => self.dialog = Some(Dialog::Force(key, None)),
+        }
+    }
+
+    fn dialogs(&mut self, cx: &mut Cx) {
+        let ctx = cx.ctx;
+        match self.dialog.take() {
+            Some(Dialog::Confirm(c)) => {
+                let mut answer = None;
+                let close = ui::modal(ctx, "board:confirm", "Confirmer", |ui| {
+                    ui.label(&c.text);
+                    ui.add_space(theme::GAP);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(RichText::new("Confirmer").color(Tone::Danger.color()))
+                            .clicked()
+                        {
+                            answer = Some(true);
+                        }
+                        if ui.button("Annuler").clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+                match answer {
+                    Some(true) => {
+                        cx.post(&c.id, &c.path, c.body.clone(), Some(c.ok));
+                        if let Some(key) = &c.then_to_test {
+                            self.chain = Some((c.id.clone(), key.clone()));
+                        }
+                    }
+                    Some(false) => {}
+                    None if close => {}
+                    None => self.dialog = Some(Dialog::Confirm(c)),
+                }
+            }
+            Some(Dialog::Force(key, mut chosen)) => {
+                let ticket = self
+                    .cache
+                    .as_ref()
+                    .and_then(|c| c.src.0.iter().find(|t| t.key == key));
+                let Some(ticket) = ticket else { return };
+                let number = ticket_number(ticket);
+                let options = force_targets_for(ticket);
+                let mut next = None;
+                let close = ui::modal(
+                    ctx,
+                    "board:force",
+                    &format!("Forcer {number} vers…"),
+                    |ui| {
+                        for (i, (_, label)) in options.iter().enumerate() {
+                            if ui.selectable_label(chosen == Some(i), *label).clicked() {
+                                chosen = Some(i);
+                            }
+                        }
+                        ui.add_space(theme::GAP);
+                        ui.horizontal(|ui| {
+                        if let Some((target, label)) = chosen.and_then(|i| options.get(i)) {
+                            if ui
+                                .button(RichText::new("Forcer").color(Tone::Danger.color()))
+                                .clicked()
+                            {
+                                next = Some(Confirm {
+                                    text: format!("Forcer {number} vers {label} ? Les étapes d'avant sont sautées."),
+                                    id: format!("{key}:force"),
+                                    path: format!("/tickets/{}/force", card::seg(&key)),
+                                    body: Some(json!({ "target": target, "reason": "forcée depuis le front" })),
+                                    ok: "Ticket déplacé",
+                                    then_to_test: None,
+                                });
+                            }
+                        }
+                        if ui.button("Annuler").clicked() {
+                            chosen = None;
+                            next = None;
+                        }
+                    });
+                    },
+                );
+                match next {
+                    Some(c) => self.dialog = Some(Dialog::Confirm(c)),
+                    None if close => {}
+                    None => self.dialog = Some(Dialog::Force(key, chosen)),
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// Combo with an « all » entry; `current` empty = all.
+fn pick<'a>(
+    ui: &mut Ui,
+    id: &str,
+    shown: &str,
+    all: &str,
+    current: &mut String,
+    options: impl Iterator<Item = (&'a str, &'a str)>,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(if shown.is_empty() { all } else { shown })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(current, String::new(), all);
+            for (value, label) in options {
+                ui.selectable_value(current, value.to_string(), label);
+            }
+        });
+}
+
+fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &mut Vec<Cmd>) {
+    let h = ui.available_height().max(120.0);
+    let t = theme::get();
+    egui::ScrollArea::horizontal()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                for (n, (col, label)) in COLUMNS.iter().enumerate() {
+                    let idx = &cache.board[col.index()];
+                    ui.push_id(n, |ui| {
+                        if idx.is_empty() {
+                            strip(ui, *col, label, h);
+                            return;
+                        }
+                        ui.allocate_ui(egui::vec2(COL_W, h), |ui| {
+                            egui::Frame::new()
+                                .fill(t.panel)
+                                .stroke(egui::Stroke::new(1.0, t.line))
+                                .corner_radius(theme::RADIUS)
+                                .inner_margin(6)
+                                .show(ui, |ui| {
+                                    ui.set_height(h - 14.0);
+                                    ui.horizontal(|ui| {
+                                        ui.colored_label(col.tone().color(), "●");
+                                        ui.label(RichText::new(*label).strong().small());
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| ui::pill(ui, &idx.len().to_string(), Tone::Muted),
+                                        );
+                                    });
+                                    ui::virtual_list(ui, card::ROW_H, idx.len(), |ui, i| {
+                                        card::draw(ui, &tickets[idx[i]], env, out);
+                                    });
+                                });
+                        });
+                    });
+                }
+            });
+        });
+}
+
+/// An empty column folds into a thin strip: label and zero.
+fn strip(ui: &mut Ui, col: Col, label: &str, h: f32) {
+    let t = theme::get();
+    ui.allocate_ui(egui::vec2(STRIP_W, h), |ui| {
+        egui::Frame::new()
+            .stroke(egui::Stroke::new(1.0, t.line))
+            .corner_radius(theme::RADIUS)
+            .inner_margin(4)
+            .show(ui, |ui| {
+                ui.set_width(STRIP_W - 10.0);
+                ui.set_height(h - 10.0);
+                ui.vertical_centered(|ui| {
+                    ui.colored_label(col.tone().color(), "●");
+                    for ch in label.chars().filter(|c| !c.is_whitespace()) {
+                        ui.label(RichText::new(ch.to_string()).small().color(t.ink_faint));
+                    }
+                    ui.label(RichText::new("0").small().color(t.ink_faint));
+                })
+                .response
+                .on_hover_text(label);
+            });
+    });
+}

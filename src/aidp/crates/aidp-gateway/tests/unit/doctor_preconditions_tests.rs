@@ -150,6 +150,10 @@ fn merge_state(status: StepStatus, approved: bool) -> FlowState {
         None,
     );
     if approved {
+        state
+            .def
+            .steps
+            .push(definition("approval", "human", "noop", false));
         let mut outputs = BTreeMap::new();
         outputs.insert("decision".to_string(), json!("approve"));
         outputs.insert("ok".to_string(), json!(true));

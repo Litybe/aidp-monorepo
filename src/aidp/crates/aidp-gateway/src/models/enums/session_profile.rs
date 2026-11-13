@@ -42,6 +42,18 @@ impl SessionProfile {
         tail
     }
 
+    /// The tail without the `AskUserQuestion` disallow: a stage agent of a run may ask its owner.
+    pub fn allow_questions(tail: Vec<String>) -> Vec<String> {
+        let mut allowed = tail;
+        if let Some(index) = allowed
+            .iter()
+            .position(|item| item == ASK_USER_QUESTION_TOOL)
+        {
+            allowed.remove(index);
+        }
+        allowed
+    }
+
     /// Writes `permissions.json` (atomic) into `state_dir` for autonomous sessions; a no-op otherwise.
     pub fn write_permissions(self, state_dir: &Path) -> anyhow::Result<()> {
         if self != Self::Autonomous {

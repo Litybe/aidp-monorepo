@@ -92,6 +92,9 @@ pub const UNITY_REFRESH_TIMEOUT_SECONDS: u64 = 11 * 60;
 
 pub const LOCAL_KEY_SEPARATOR: &str = "-";
 
+/// Failure of a `gh.merge` step run before a human step of the run was approved.
+pub const MERGE_NOT_APPROVED_MESSAGE: &str =
+    "gh.merge refused: no human step of this run was approved before the merge";
 /// `gh.merge` output: the pull request is merged.
 pub const OUTPUT_MERGED: &str = "merged";
 /// `gh.merge` output: the pull request conflicts with its base and was not merged.
