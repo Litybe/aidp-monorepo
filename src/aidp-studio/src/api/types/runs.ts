@@ -68,6 +68,11 @@ export interface SessionInfo {
   id: string
   status: string
   title?: string
+  model?: string | null
+  templateId?: string | null
+  startedAt?: string | null
+  endedAt?: string | null
+  eventCount?: number
   target?: string
   lastText?: string
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
@@ -79,4 +84,6 @@ export interface StreamLine {
   id: number
   kind: StreamLineKind
   text: string
+  /** Epoch ms of the event (daemon `ts`, else the time the browser received it). */
+  at?: number
 }

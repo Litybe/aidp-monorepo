@@ -4,6 +4,8 @@ import { mockApi, renderPage } from '../../test/harness'
 import IssuePage from './IssuePage'
 import { Markdown, parseMarkdown } from './markdown'
 import { linesOfEvent, STREAM_CAPACITY, StreamBuffer } from './stream'
+import { agoLabel, livenessOf, SILENT_MAX_MS, WORKING_MAX_MS } from './liveness'
+import { summariseTool } from './stream'
 import { buildTimeline, runIdsOf, sessionOfStep } from './flowTimeline'
 
 const flow: FlowRun = {
@@ -31,7 +33,7 @@ const ROUTES = {
   'GET /tickets/GH-12': { body: { ticket: { key: 'GH-12', summary: 'Dash en l’air', status: 'in-review', githubNumber: 12, route: 'code' }, body: '' } },
   'GET /flows/GH-12': { body: flow },
 }
-const render12 = () => renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-12' })
+const render12 = (tab = 'deroule') => renderPage(IssuePage, { pattern: '/issue/$key', url: `/issue/GH-12?tab=${tab}` })
 
 describe('timeline', () => {
   it('groups the steps by phase with duration, tokens and iteration', () => {
@@ -89,7 +91,6 @@ describe('IssuePage', () => {
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Dash en l’air')
     expect(await screen.findByText(/PR #40/)).toBeInTheDocument()
     expect(await screen.findByText(/2,50/)).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Forcer #12 vers' })).toBeInTheDocument()
     // The job holding the current step is open first; the others open from the job list.
     expect(screen.getByRole('region', { name: 'Phase merge' })).toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: /realisation/ }))
@@ -173,7 +174,7 @@ describe('IssuePage', () => {
       'GET /runs/run-b/files': { body: [] },
       'GET /runs/run-a/files/plan.md': { text: '# Plan\n\n- étape **un**' },
     })
-    render12()
+    render12('artefacts')
     fireEvent.click(await screen.findByRole('button', { name: /plan\.md/ }))
     expect(await screen.findByText('étape')).toBeInTheDocument()
     expect(screen.getByText('un').tagName).toBe('STRONG')
@@ -218,5 +219,95 @@ describe('IssuePage', () => {
     render12()
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Docteur' })).toBeNull()
+  })
+})
+
+class IdleSource {
+  onmessage: unknown = null
+  onerror: unknown = null
+  close() {}
+}
+
+describe('ticket tabs', () => {
+  beforeEach(() => vi.stubGlobal('EventSource', IdleSource))
+  afterEach(() => vi.unstubAllGlobals())
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+
+  it('lists the tabs, opens Résumé by default and keeps the gate above them', async () => {
+    mockApi(ROUTES)
+    render12('')
+    expect(await screen.findByRole('group', { name: 'Validation requise' })).toBeInTheDocument()
+    expect(tabNames().map((name) => name?.replace(/\(.*\)/, ''))).toEqual(['Résumé', 'Déroulé', 'Activité', 'Artefacts', 'Preuves', 'Hypothèses', 'Journal', 'Coûts'])
+    expect(screen.getByRole('tab', { name: 'Résumé' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('combobox', { name: 'Forcer #12 vers' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Déroulé/ })).toHaveAccessibleName(/Étape bloquée ou en attente de décision/)
+  })
+
+  it('moves with the arrow keys and writes the tab in the URL', async () => {
+    mockApi(ROUTES)
+    render12('')
+    const first = await screen.findByRole('tab', { name: 'Résumé' })
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Déroulé/ })).toHaveAttribute('aria-selected', 'true'))
+    expect(await screen.findByRole('region', { name: 'Phase merge' })).toBeInTheDocument()
+  })
+
+  it('opens Activité by default while a session runs and shows its liveness', async () => {
+    mockApi({
+      ...ROUTES,
+      'GET /flows/GH-12': { body: { ...flow, status: 'running', current: 'implement', steps: { ...flow.steps, implement: { status: 'running' }, merge_gate: { status: 'pending' } } } },
+      'GET /sessions/run-b': { body: { id: 'run-b', status: 'running', model: 'opus', startedAt: new Date().toISOString(), pendingQuestion: null } },
+      'GET /sessions/run-a': { body: { id: 'run-a', status: 'done', startedAt: '2026-11-06T10:00:00Z', endedAt: '2026-11-06T10:05:00Z' } },
+    })
+    render12('')
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Activité/ })).toHaveAttribute('aria-selected', 'true'))
+    expect(await screen.findByRole('region', { name: 'Session implement' })).toBeInTheDocument()
+    expect(await screen.findByText('modèle opus')).toBeInTheDocument()
+    expect((await screen.findAllByText('travaille')).length).toBeGreaterThan(0)
+    expect(await screen.findByText('terminé')).toBeInTheDocument()
+  })
+
+  it('shows the pending question with its reply form', async () => {
+    const calls = mockApi({
+      ...ROUTES,
+      'GET /flows/GH-12': { body: { ...flow, status: 'running', current: 'implement', steps: { ...flow.steps, implement: { status: 'running' } } } },
+      'GET /sessions/run-b': {
+        body: { id: 'run-b', status: 'running', startedAt: new Date().toISOString(), pendingQuestion: { toolUseId: 't', questions: [{ question: 'Quelle voie ?' }] } },
+      },
+      'POST /sessions/run-b/reply': { body: { ok: true } },
+    })
+    render12('activite')
+    expect((await screen.findAllByText('attend une réponse')).length).toBeGreaterThan(0)
+    fireEvent.change(await screen.findByLabelText('Réponse : Quelle voie ?'), { target: { value: 'la 2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
+    await waitFor(() => expect(calls.find((call) => call.path === '/sessions/run-b/reply')?.body).toEqual({ answers: { 'Quelle voie ?': { answer: 'la 2' } } }))
+  })
+})
+
+describe('liveness', () => {
+  const base = { awaitingReply: false, lastEventAt: 1_000_000, now: 1_000_000 }
+  it('classifies by the age of the last event', () => {
+    expect(livenessOf({ ...base, status: 'running', now: base.now + WORKING_MAX_MS - 1 })).toBe('working')
+    expect(livenessOf({ ...base, status: 'running', now: base.now + WORKING_MAX_MS })).toBe('silent')
+    expect(livenessOf({ ...base, status: 'running', now: base.now + SILENT_MAX_MS - 1 })).toBe('silent')
+    expect(livenessOf({ ...base, status: 'running', now: base.now + SILENT_MAX_MS })).toBe('stuck')
+  })
+  it('handles waiting, ended and unknown sessions', () => {
+    expect(livenessOf({ ...base, status: 'running', awaitingReply: true, now: base.now + SILENT_MAX_MS * 3 })).toBe('awaiting')
+    expect(livenessOf({ ...base, status: 'done' })).toBe('done')
+    expect(livenessOf({ ...base, status: 'failed' })).toBe('failed')
+    expect(livenessOf({ ...base, status: 'orphaned' })).toBe('failed')
+    expect(livenessOf({ ...base, status: undefined })).toBe('unknown')
+    expect(livenessOf({ ...base, status: 'running', lastEventAt: null, startedAt: new Date(base.now - 10_000).toISOString() })).toBe('working')
+  })
+  it('words the age and summarises a tool call on one line', () => {
+    expect(agoLabel(null, 5)).toBe('aucune')
+    expect(agoLabel(0, 12_000)).toBe('il y a 12 s')
+    expect(agoLabel(0, 3 * 60_000)).toBe('il y a 3 min')
+    expect(summariseTool('Read', { file_path: 'src/a.ts' })).toBe('Read · src/a.ts')
+    expect(summariseTool('Bash', { command: `x
+${'y'.repeat(300)}` }).length).toBeLessThan(120)
+    expect(summariseTool('TodoWrite', {})).toBe('TodoWrite')
   })
 })
