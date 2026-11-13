@@ -1,0 +1,120 @@
+//! `Cx`: everything a page needs, handed to `XPage::ui(&mut self, ui, cx)` each frame.
+use crate::actions::{ActionState, Actions};
+use crate::api::client::{Client, Method};
+use crate::nav::{Nav, Route};
+use crate::realtime::{Phase, Realtime, SessionStream, Streams};
+use crate::store::{Query, Store};
+use crate::theme::Theme;
+use crate::ui::{self, images::ImageCache, toasts::Toasts};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+pub struct Cx<'a> {
+    pub ctx: &'a egui::Context,
+    /// Query cache (`get`, `invalidate`, `retry`).
+    pub store: &'a mut Store,
+    /// POST/PUT/PATCH actions with pending/done/failed state.
+    pub actions: &'a mut Actions,
+    pub toasts: &'a mut Toasts,
+    pub nav: &'a mut Nav,
+    pub images: &'a mut ImageCache,
+    pub streams: &'a mut Streams,
+    /// Raw client, for the rare direct (blocking!) call: prefer `store` / `actions`.
+    pub client: &'a Client,
+    pub realtime: &'a Realtime,
+    /// Selected project id (top bar selector), if any.
+    pub project: &'a mut Option<String>,
+    pub theme: &'static Theme,
+}
+
+impl Cx<'_> {
+    /// Cached `GET /api<path>` under `key`; see `store::Store::get`.
+    pub fn get<T: DeserializeOwned + Send + Sync + 'static>(
+        &mut self,
+        key: &str,
+        path: &str,
+    ) -> Query<T> {
+        self.store.get(key, path)
+    }
+
+    /// `get` + loading / error / data rendering. `add` gets the data (not `Cx`: it is borrowed).
+    pub fn view<T: DeserializeOwned + Send + Sync + 'static>(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        path: &str,
+        add: impl FnOnce(&mut egui::Ui, &T),
+    ) {
+        let q = self.store.get::<T>(key, path);
+        if ui::query_ui(ui, &q, add) {
+            self.store.retry(key);
+        }
+    }
+
+    pub fn invalidate(&mut self, prefix: &str) {
+        self.store.invalidate(prefix);
+    }
+
+    pub fn post(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
+        self.actions.send(id, Method::Post, path, body, ok_msg);
+    }
+    pub fn put(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
+        self.actions.send(id, Method::Put, path, body, ok_msg);
+    }
+    pub fn patch(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
+        self.actions.send(id, Method::Patch, path, body, ok_msg);
+    }
+    pub fn action_state(&self, id: &str) -> ActionState {
+        self.actions.state(id)
+    }
+    /// Button bound to a POST (pending "…", success "✓", error toast). True when clicked.
+    pub fn action_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        label: &str,
+        path: &str,
+        body: Option<Value>,
+        ok_msg: Option<&str>,
+    ) -> bool {
+        ui::action_button(
+            ui,
+            self.actions,
+            id,
+            label,
+            Method::Post,
+            path,
+            body,
+            ok_msg,
+        )
+    }
+
+    pub fn go(&mut self, route: Route) {
+        self.nav.go(route);
+    }
+    pub fn open_issue(&mut self, key: &str) {
+        self.nav.open_issue(key);
+    }
+    pub fn back(&mut self) {
+        self.nav.back();
+    }
+
+    pub fn toast(&mut self, text: &str) {
+        self.toasts.info(text);
+    }
+    pub fn toast_ok(&mut self, text: &str) {
+        self.toasts.ok(text);
+    }
+    pub fn toast_err(&mut self, text: &str) {
+        self.toasts.err(text);
+    }
+
+    /// Live stream of a session; reading it each frame keeps it open, a frame without reading closes it.
+    pub fn session_stream(&mut self, session_id: &str) -> &SessionStream {
+        self.streams.get(session_id)
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.realtime.phase
+    }
+}
