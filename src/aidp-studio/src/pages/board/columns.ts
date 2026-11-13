@@ -6,7 +6,7 @@ export interface ColumnDef {
   label: string
 }
 
-/** The ten states of PLAN-GAMEDEV §3.1 and C13, left to right. */
+/** The nine columns of PLAN-GAMEDEV §3.1 and C13, left to right (done tickets are not on the board). */
 export const COLUMNS: readonly ColumnDef[] = [
   { id: 'triage', label: 'Triage' },
   { id: 'ready', label: 'Prêtes' },
@@ -17,7 +17,6 @@ export const COLUMNS: readonly ColumnDef[] = [
   { id: 'test', label: 'Test Unity' },
   { id: 'merge', label: 'À merger' },
   { id: 'blocked', label: 'Bloquées' },
-  { id: 'done', label: 'Faites' },
 ]
 
 const FAILED_FLOW = new Set(['failed', 'escalated', 'aborted'])
@@ -30,7 +29,7 @@ export function blockedReason(ticket: Ticket): string | null {
 }
 
 /**
- * The column of a ticket, or null for a ticket the board hides (`cancelled`, `aidp:skip`).
+ * The column of a ticket, or null for a ticket the board hides (`done`, `cancelled`, `aidp:skip`).
  * Order matters: end states first, then waiting-for-human states, then the live phase of the flow,
  * then the labels, then the bare status.
  */
@@ -39,7 +38,7 @@ export function columnOf(ticket: Ticket): ColumnId | null {
   const status = ticket.status
   const flow = ticket.flowSummary ?? null
   if (status === 'cancelled' || labels.has('aidp:skip')) return null
-  if (status === 'done' || labels.has('aidp:done')) return 'done'
+  if (status === 'done' || labels.has('aidp:done')) return null
   const blocked = status === 'blocked' || status.startsWith('blocked:') || labels.has('aidp:blocked')
   if (blocked) {
     return labels.has('aidp:triage') || blockedReason(ticket) === 'needs-refine' ? 'triage' : 'blocked'
@@ -112,11 +111,20 @@ export interface Filters {
   label: string
   /** Free text matched against the title and the `#n` (phone filter sheet). */
   query: string
+  /** `dev`: everything but bugs; `bug`: bugs only. */
+  kind: Kind
 }
 
-export const NO_FILTERS: Filters = { route: '', milestone: '', label: '', query: '' }
+export type Kind = 'all' | 'dev' | 'bug'
 
-export function matchesFilters(ticket: Ticket, filters: Filters): boolean {
+export const NO_FILTERS: Filters = { route: '', milestone: '', label: '', query: '', kind: 'all' }
+
+export function isKind(value: unknown): value is Kind {
+  return value === 'all' || value === 'dev' || value === 'bug'
+}
+
+export function matchesFilters(ticket: Ticket, filters: Filters, ignoreKind = false): boolean {
+  if (!ignoreKind && filters.kind !== 'all' && isBug(ticket) !== (filters.kind === 'bug')) return false
   if (filters.route && routeOf(ticket) !== filters.route) return false
   if (filters.milestone && (ticket.milestone?.title ?? '') !== filters.milestone) return false
   if (filters.label && !(ticket.labels ?? []).includes(filters.label)) return false
@@ -139,6 +147,17 @@ export function buildBoard(tickets: readonly Ticket[], filters: Filters = NO_FIL
   return board
 }
 
+/** Tickets on the board per kind, under the other filters (what each « Tous / Dev / Bugs » choice would show). */
+export function kindCounts(tickets: readonly Ticket[], filters: Filters = NO_FILTERS): Record<Kind, number> {
+  const counts: Record<Kind, number> = { all: 0, dev: 0, bug: 0 }
+  for (const ticket of tickets) {
+    if (!columnOf(ticket) || !matchesFilters(ticket, filters, true)) continue
+    counts.all += 1
+    counts[isBug(ticket) ? 'bug' : 'dev'] += 1
+  }
+  return counts
+}
+
 export function filterOptions(tickets: readonly Ticket[]): { milestones: string[]; labels: string[] } {
   const milestones = new Set<string>()
   const labels = new Set<string>()
@@ -156,7 +175,7 @@ export function canSendToTest(ticket: Ticket): boolean {
   return status === 'done' || status === 'completed'
 }
 
-export type StateId = 'ready' | 'dev' | 'review' | 'to-test' | 'test' | 'merge' | 'blocked' | 'done'
+export type StateId = 'ready' | 'dev' | 'review' | 'to-test' | 'test' | 'merge' | 'blocked'
 
 export interface StateDef {
   id: StateId
@@ -164,7 +183,7 @@ export interface StateDef {
   columns: readonly ColumnId[]
 }
 
-/** The phone view shows one state at a time; the ten columns fold into eight states. */
+/** The phone view shows one state at a time; the nine columns fold into seven states. */
 export const STATES: readonly StateDef[] = [
   { id: 'ready', label: 'Prêtes', columns: ['ready', 'queued'] },
   { id: 'dev', label: 'Dev', columns: ['realisation'] },
@@ -173,7 +192,6 @@ export const STATES: readonly StateDef[] = [
   { id: 'test', label: 'Test', columns: ['test'] },
   { id: 'merge', label: 'À merger', columns: ['merge'] },
   { id: 'blocked', label: 'Bloquées', columns: ['blocked', 'triage'] },
-  { id: 'done', label: 'Faites', columns: ['done'] },
 ]
 
 export function isStateId(value: unknown): value is StateId {
@@ -209,7 +227,6 @@ export const COLUMN_TONE: Record<ColumnId, Tone> = {
   test: 'warn',
   merge: 'ok',
   blocked: 'danger',
-  done: 'muted',
 }
 
 /** A column a ticket can be forced into by hand (`POST /tickets/:key/force`), skipping the steps before it. */
@@ -218,7 +235,8 @@ export type ForceTarget = 'ready' | 'review' | 'to-test' | 'testing' | 'merge' |
 export interface ForceTargetDef {
   id: ForceTarget
   label: string
-  column: ColumnId
+  /** Null: the target leaves the board (done tickets have no column). */
+  column: ColumnId | null
 }
 
 /** The forced moves, in board order. Réalisation and En file are reached by starting the ticket. */
@@ -229,7 +247,7 @@ export const FORCE_TARGETS: readonly ForceTargetDef[] = [
   { id: 'testing', label: 'Test Unity', column: 'test' },
   { id: 'merge', label: 'À merger', column: 'merge' },
   { id: 'blocked', label: 'Bloquées', column: 'blocked' },
-  { id: 'done', label: 'Faites', column: 'done' },
+  { id: 'done', label: 'Faites', column: null },
 ]
 
 /** The forced moves offered for a ticket: every target but its own column. */

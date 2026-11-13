@@ -272,6 +272,32 @@ fn merge_blocked_by_a_base_conflict_ends_the_step_with_the_conflict_output() {
 }
 
 #[test]
+fn merge_outputs_always_carry_both_flags_so_a_template_can_branch() {
+    let with = BTreeMap::from([
+        (WITH_PR.to_string(), json!(PR_NUMBER)),
+        (WITH_SHA.to_string(), json!(SHA)),
+    ]);
+    let cases = [
+        (r#"{"conflict":true}"#, false, true),
+        (r#"{"merged":true}"#, true, false),
+    ];
+    for (stdout, merged, conflict) in cases {
+        let runner = RecordingRunner::new(EXIT_OK, stdout);
+        let outcome = run_with(
+            registered(BuiltinAction::GhMerge).as_ref(),
+            &runner,
+            TICKET,
+            with.clone(),
+        );
+        let ActionOutcome::Ok(outputs) = outcome else {
+            panic!("expected a done step, got {outcome:?}");
+        };
+        assert_eq!(outputs.get(OUTPUT_MERGED), Some(&json!(merged)));
+        assert_eq!(outputs.get(OUTPUT_CONFLICT), Some(&json!(conflict)));
+    }
+}
+
+#[test]
 fn merge_that_did_not_merge_fails_the_step_with_its_outputs() {
     let runner = RecordingRunner::new(
         EXIT_OK,

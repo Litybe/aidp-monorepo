@@ -108,6 +108,17 @@ pub(crate) fn map_flow_error(error: FlowError) -> anyhow::Error {
             reason: RejectReason::InvalidChoice,
             detail,
         } => anyhow::anyhow!(detail),
+        FlowError::Rejected {
+            reason:
+                reason @ (RejectReason::NotCurrent
+                | RejectReason::NotActionable
+                | RejectReason::HumanGate),
+            detail,
+        } => FlowEngineError::Refused {
+            code: reason.code(),
+            message: detail,
+        }
+        .into(),
         FlowError::Rejected { detail, .. } => FlowEngineError::Conflict {
             message: detail,
             existing: None,
