@@ -89,9 +89,24 @@ impl Route {
     }
 }
 
+/// A terminal to open, left by another page for the Terminal page to pick up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TermRequest {
+    New {
+        cwd: String,
+        title: String,
+    },
+    Resume {
+        cwd: String,
+        id: String,
+        title: String,
+    },
+}
+
 pub struct Nav {
     pub route: Route,
     back: Vec<Route>,
+    pub pending_terminal: Option<TermRequest>,
 }
 
 const MAX_BACK: usize = 32;
@@ -101,6 +116,7 @@ impl Default for Nav {
         Nav {
             route: Route::Home,
             back: Vec::new(),
+            pending_terminal: None,
         }
     }
 }
@@ -123,6 +139,11 @@ impl Nav {
     }
     pub fn open_issue(&mut self, key: &str) {
         self.push(Route::Issue(key.to_string()));
+    }
+    /// Opens the Terminal page and queues `req` for it.
+    pub fn open_terminal(&mut self, req: TermRequest) {
+        self.pending_terminal = Some(req);
+        self.go(Route::Terminal);
     }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()

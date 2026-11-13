@@ -31,6 +31,10 @@ impl Default for Config {
     }
 }
 
+pub fn sibling(name: &str) -> PathBuf {
+    path().with_file_name(name)
+}
+
 fn path() -> PathBuf {
     let dir = std::env::var_os("AIDP_DESK_DIR")
         .map(PathBuf::from)
