@@ -125,6 +125,7 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
     let merged = state.steps.get(STEP_MERGE).is_some_and(|step| {
         step.status == StepStatus::Done
             && step.outputs.get(OUTPUT_CONFLICT).and_then(Value::as_bool) != Some(true)
+            && step.outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) != Some(false)
     });
     match state.status {
         FlowStatus::Aborted => None,
@@ -572,6 +573,23 @@ impl Executor {
         );
     }
 
+    /// Fails a `gh.merge` of an automated step when the run holds no approved human step.
+    /// A merge asked by hand (manual effect) is a human act and is not held back.
+    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
+        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
+        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+            return None;
+        }
+        let approved = self
+            .load(&job.key)
+            .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state));
+        (!approved).then(|| {
+            ActionOutcome::BusinessError(
+                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+            )
+        })
+    }
+
     /// Runs the action. `None` means the workspace stayed busy: the step
     /// stays running and the next reconcile launches the action again.
     fn execute_action(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -584,6 +602,9 @@ impl Executor {
                 job.name
             )));
         };
+        if let Some(refused) = self.merge_refusal(job) {
+            return Some(refused);
+        }
         let vault = self.store.vault_root();
         let workspace_id = workspace_key(vault, &job.repo, &job.key);
         let _guard = if action.writes() {
@@ -956,11 +977,18 @@ impl Executor {
     }
 
     fn cancel_session(&self, repo: &str, state: &FlowState, step: &str) -> anyhow::Result<()> {
-        let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let effect = effect_id(step, iteration, EffectName::StartPipeline.as_str());
+        let launches: Vec<String> = (0..=state.steps.get(step).map_or(0, |s| s.iteration))
+            .map(|iteration| effect_id(step, iteration, EffectName::StartPipeline.as_str()))
+            .collect();
         let mut runtime = self.store.load_runtime(repo, &state.key);
-        if let Some(session_id) = runtime.sessions.remove(&effect) {
-            self.ports.sessions.cancel(&session_id);
+        let mut cancelled = false;
+        for effect in launches {
+            if let Some(session_id) = runtime.sessions.remove(&effect) {
+                self.ports.sessions.cancel(&session_id);
+                cancelled = true;
+            }
+        }
+        if cancelled {
             self.store.save_runtime(repo, &state.key, &runtime)?;
         }
         Ok(())
