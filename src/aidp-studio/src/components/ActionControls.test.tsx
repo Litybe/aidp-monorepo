@@ -30,4 +30,9 @@ describe('FeedbackLine', () => {
     rerender(<FeedbackLine feedback={{ ...idle, error: 'refusé', code: 'step_running' }} />)
     expect(screen.getByRole('alert')).toHaveTextContent('refusé(step_running)')
   })
+
+  it('words the step refusal codes in French', () => {
+    render(<FeedbackLine feedback={{ ...idle, error: 'step is not current', code: 'step_not_current' }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent("Cette étape n'est plus l'étape courante du flow.(step_not_current)")
+  })
 })
