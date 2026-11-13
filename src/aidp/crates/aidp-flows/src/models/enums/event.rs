@@ -45,6 +45,17 @@ pub enum Event {
         detail: String,
         at: String,
     },
+    /// The agent of a running pipeline step asked a question: the step waits for the answer.
+    AgentQuestion {
+        step: String,
+        detail: String,
+        at: String,
+    },
+    /// The question of the agent was answered, or its session ended: the step runs again.
+    AgentAnswered {
+        step: String,
+        at: String,
+    },
     HumanDecision {
         step: String,
         decision: String,
@@ -97,6 +108,8 @@ impl Event {
             | Event::BudgetInsufficient { at, .. }
             | Event::ResourceBusy { at, .. }
             | Event::TicketBudgetExceeded { at, .. }
+            | Event::AgentQuestion { at, .. }
+            | Event::AgentAnswered { at, .. }
             | Event::HumanDecision { at, .. }
             | Event::WaitSatisfied { at, .. }
             | Event::Pause { at }
