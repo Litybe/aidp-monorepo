@@ -1,0 +1,14 @@
+id: human-merge-loop
+version: 1
+steps:
+  - id: approval
+    kind: human
+    choices: [approve, reject]
+  - id: merge_loop
+    kind: loop
+    max: 2
+    until: steps.merge.outputs.merged == true
+    body:
+      - id: merge
+        kind: action
+        use: gh.merge

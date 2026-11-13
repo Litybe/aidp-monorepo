@@ -1774,6 +1774,92 @@ fn a_merge_step_ended_on_a_conflict_keeps_the_ticket_open() {
     );
 }
 
+/// A merge that ended on a conflict, or that was not confirmed, is not a merged ticket.
+#[test]
+fn a_merge_step_that_reports_nothing_merged_keeps_the_ticket_open() {
+    let mut state = run_with_merge_outputs(false, false);
+    state.steps.get_mut(STEP_MERGE_ID).unwrap().status = StepStatus::Done;
+    assert_eq!(
+        ticket_status_of(&state),
+        Some(aidp_tickets::model::Status::InProgress)
+    );
+}
+
+fn merge_job(key: &str, effect_id: &str) -> crate::models::ActionJob {
+    crate::models::ActionJob {
+        key: key.to_string(),
+        repo: REPO.to_string(),
+        effect_id: effect_id.to_string(),
+        name: crate::models::constants::flow_actions::ACTION_GH_MERGE.to_string(),
+        with: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn it_a_merge_is_refused_until_a_human_step_of_the_run_is_approved() {
+    let harness = Harness::new("flows_merge_guard");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-80"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-80", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+    let job = merge_job("LOC-80", "merge:0:run_action");
+
+    let refused = engine.executor().merge_refusal(&job);
+
+    let Some(ActionOutcome::BusinessError(message)) = refused else {
+        panic!("a refusal was expected, got {refused:?}");
+    };
+    assert_eq!(
+        message,
+        crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE
+    );
+    engine.approve("LOC-80", STEP_APPROVE, ACTOR).unwrap();
+    assert!(engine.executor().merge_refusal(&job).is_none());
+}
+
+#[test]
+fn it_a_merge_asked_by_hand_is_not_held_back_by_the_guard() {
+    let harness = Harness::new("flows_merge_guard_manual");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-81"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-81", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    let refused = engine
+        .executor()
+        .merge_refusal(&merge_job("LOC-81", "manual-0:0:run_action"));
+
+    assert!(refused.is_none());
+}
+
+#[test]
+fn it_a_flow_without_any_human_step_fails_its_merge_step_and_merges_nothing() {
+    let harness = Harness::new("flows_merge_unapproved");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-82"), Some("merge-unapproved"), None)
+        .unwrap();
+
+    wait_for("the refused merge", || {
+        step_status(&engine, "LOC-82", STEP_MERGE_ID) == Some(StepStatus::Escalated)
+    });
+
+    let state = engine.get("LOC-82").unwrap();
+    let merge = &state.steps[STEP_MERGE_ID];
+    assert_eq!(merge.status, StepStatus::Escalated);
+    assert_eq!(
+        merge.detail.as_deref(),
+        Some(crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE)
+    );
+    assert_ne!(state.status, FlowStatus::Done);
+}
+
 #[test]
 fn it_a_busy_workspace_is_journaled_once_not_at_every_retry() {
     let harness = Harness::new("flows_busy_journal");

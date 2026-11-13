@@ -84,7 +84,11 @@ pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
     };
     let flagged = |key: &str| outputs.get(key).and_then(Value::as_bool) == Some(true);
     if flagged(OUTPUT_MERGED) || flagged(OUTPUT_CONFLICT) {
-        return outcome;
+        let merged = flagged(OUTPUT_MERGED);
+        let mut normalized = outputs.clone();
+        normalized.insert(OUTPUT_MERGED.to_string(), Value::Bool(merged));
+        normalized.insert(OUTPUT_CONFLICT.to_string(), Value::Bool(!merged));
+        return ActionOutcome::Ok(normalized);
     }
     let detail = Value::Object(outputs.clone().into_iter().collect());
     ActionOutcome::TechnicalError(format!("{NOT_MERGED_MESSAGE}: {detail}"))
