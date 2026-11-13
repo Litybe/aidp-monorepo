@@ -178,6 +178,109 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         .is_none());
 }
 
+const ASK_STREAM: &str = include_str!("../fixtures/claude_ask_user_question/stream.jsonl");
+const ASK_REQUEST_ID: &str = "a47c8cda-f0b7-4b32-96a2-21f57e1140ad";
+const ASK_QUESTION: &str = "Which colour, red or blue?";
+
+const ASK_MULTI: &str = include_str!("../fixtures/claude_ask_user_question/multi.jsonl");
+const MULTI_COLOUR: &str = "Which colour: red or blue?";
+const MULTI_FRUITS: &str = "Which fruits: apple, pear, plum?";
+
+/// Feeds the captured `stream` lines, replies with `reply`, returns the pending question and the
+/// line written on stdin.
+fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = aidp_testkit::EnvGuard::with(&[
+        (HOME_ENV, Some(workspace.path().to_str().unwrap())),
+        (USERPROFILE_ENV, Some(workspace.path().to_str().unwrap())),
+        (VAULT_ENV, Some(VAULT_DISABLED)),
+    ]);
+    let state = workspace.child(STATE_DIR);
+    let projects = Arc::new(crate::projects::Projects::load(&state));
+    let manager = Arc::new(SessionManager::load_with_runner(
+        &state,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(ScriptedProcessRunner::new()),
+    ));
+    let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
+    record.cwd = workspace.path().to_string_lossy().to_string();
+    let session_id = record.id.clone();
+    lock(&manager.index).insert(session_id.clone(), record);
+    let writer = RecordingWriter::default();
+    let live = Arc::new(Live {
+        stdin: Mutex::new(Some(Box::new(writer.clone()))),
+        handle: Mutex::new(None),
+        events: Mutex::new(Vec::new()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(session_id.clone(), live.clone());
+    for line in stream.lines() {
+        let message: Value = serde_json::from_str(line).unwrap();
+        manager.handle_message(&session_id, &live, message.clone());
+        for event in crate::claude_provider::normalized_events(&message) {
+            if let AgentEvent::PermissionRequest { id, tool, input } = event {
+                manager.queue_permission_request(&session_id, &live, id, tool, input);
+            }
+        }
+    }
+    let pending = manager.get(&session_id).unwrap().pending_question.unwrap();
+    assert!(pending.permission_request_id.is_none());
+    assert!(lock(&live.permission_requests).is_empty());
+    manager.reply(&session_id, &reply).unwrap();
+    assert!(manager.get(&session_id).unwrap().pending_question.is_none());
+    let bytes = writer.0.lock().unwrap();
+    let sent: Value = serde_json::from_str(std::str::from_utf8(&bytes).unwrap().trim()).unwrap();
+    (pending, sent)
+}
+
+/// Real `claude -p --permission-prompt-tool stdio` lines: the question is answered by a
+/// `control_response` allowing the tool with `updatedInput.answers`.
+#[test]
+fn ask_user_question_is_answered_through_its_control_response() {
+    let reply = serde_json::json!({"answers": {ASK_QUESTION: {"answer": "Blue"}}});
+    let (pending, sent) = ask_and_reply(ASK_STREAM, reply);
+    assert_eq!(pending.tool_use_id, "toolu_01Bk2br9Cu9mWBWThSs1JZjo");
+    assert_eq!(pending.control_request_id.as_deref(), Some(ASK_REQUEST_ID));
+    assert_eq!(pending.questions[0]["options"][1]["label"], "Blue");
+    assert_eq!(sent["type"], "control_response");
+    assert_eq!(sent[RESPONSE_FIELD][REQUEST_ID_FIELD], ASK_REQUEST_ID);
+    let decision = &sent[RESPONSE_FIELD][RESPONSE_FIELD];
+    assert_eq!(decision[BEHAVIOR_FIELD], ALLOW_BEHAVIOR);
+    assert_eq!(
+        decision[UPDATED_INPUT_FIELD]["answers"][ASK_QUESTION],
+        "Blue"
+    );
+    assert_eq!(
+        decision[UPDATED_INPUT_FIELD]["questions"][0]["header"],
+        "Colour"
+    );
+}
+
+/// A two-question batch with a multiSelect: claude takes one string per question, labels joined
+/// with ", " (real run: "Apple, Pear"); an array answer is joined the same way.
+#[test]
+fn multi_question_batches_send_one_string_per_question() {
+    for fruits in [
+        serde_json::json!(["Apple", "Pear"]),
+        serde_json::json!("Apple, Pear"),
+    ] {
+        let reply = serde_json::json!({"answers": {
+            MULTI_COLOUR: {"answer": "Blue"},
+            MULTI_FRUITS: {"answer": fruits},
+        }});
+        let (pending, sent) = ask_and_reply(ASK_MULTI, reply);
+        assert_eq!(pending.questions.as_array().unwrap().len(), 2);
+        let answers = &sent[RESPONSE_FIELD][RESPONSE_FIELD][UPDATED_INPUT_FIELD]["answers"];
+        assert_eq!(answers[MULTI_COLOUR], "Blue");
+        assert_eq!(answers[MULTI_FRUITS], "Apple, Pear");
+    }
+}
+
 #[test]
 fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
     for shutting_down in [false, true] {
