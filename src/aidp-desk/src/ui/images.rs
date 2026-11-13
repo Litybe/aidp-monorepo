@@ -3,7 +3,7 @@
 use crate::api::client::ApiError;
 use crate::api::jobs::{typed, Done, Jobs};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub const PREFIX: &str = "img:";
@@ -26,6 +26,8 @@ pub struct ImageCache {
     bytes: usize,
     tick: u64,
     map: HashMap<String, Slot>,
+    /// Paths drawn pixelated (nearest-neighbour), see `get_nearest`.
+    nearest: HashSet<String>,
 }
 
 impl ImageCache {
@@ -37,7 +39,16 @@ impl ImageCache {
             bytes: 0,
             tick: 0,
             map: HashMap::new(),
+            nearest: HashSet::new(),
         }
+    }
+
+    /// Like `get`, for pixel art: the texture is sampled nearest-neighbour (crisp pixels when scaled).
+    pub fn get_nearest(&mut self, path: &str) -> Option<TextureHandle> {
+        if !self.nearest.contains(path) {
+            self.nearest.insert(path.into());
+        }
+        self.get(path)
     }
 
     /// Texture of `GET /api<path>` when decoded; starts the fetch on first ask. Show a placeholder on `None`.
@@ -79,7 +90,15 @@ impl ImageCache {
                 self.bytes += bytes;
                 self.tick += 1;
                 Slot::Ready {
-                    tex: self.ctx.load_texture(path, img, TextureOptions::LINEAR),
+                    tex: self.ctx.load_texture(
+                        path,
+                        img,
+                        if self.nearest.contains(path) {
+                            TextureOptions::NEAREST
+                        } else {
+                            TextureOptions::LINEAR
+                        },
+                    ),
                     bytes,
                     used: self.tick,
                 }
@@ -104,6 +123,7 @@ impl ImageCache {
                 })
                 .min();
             let Some((_, k)) = oldest else { break };
+            self.nearest.remove(&k);
             if let Some(Slot::Ready { bytes, .. }) = self.map.remove(&k) {
                 self.bytes -= bytes;
             }
