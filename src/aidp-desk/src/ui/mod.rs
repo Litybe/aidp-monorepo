@@ -1,4 +1,5 @@
 //! Shared widgets. Nothing here animates or repaints by itself.
+pub mod gauge;
 pub mod images;
 pub mod settle;
 pub mod toasts;
