@@ -3,8 +3,8 @@ use crate::actions::{self, Actions};
 use crate::api::client::Client;
 use crate::api::jobs::Jobs;
 use crate::api::{keys, types::GatewayStatus};
-use crate::config::Config;
-use crate::cx::Cx;
+use crate::config::{Config, Prefs};
+use crate::cx::{Cx, Request};
 use crate::nav::Nav;
 use crate::pages::Pages;
 use crate::realtime::{Realtime, Streams};
@@ -28,6 +28,10 @@ pub struct App {
     shell: Shell,
     pages: Pages,
     project: Option<String>,
+    prefs: Prefs,
+    requests: Vec<Request>,
+    /// Token forgotten from Réglages / the top bar: show the login screen.
+    logged_out: bool,
 }
 
 impl App {
@@ -39,6 +43,9 @@ impl App {
         let jobs = Rc::new(Jobs::new(client.clone(), ctx.clone()));
         App {
             project: cfg.project.clone(),
+            prefs: Prefs::new(cfg.prefs.clone()),
+            requests: Vec::new(),
+            logged_out: false,
             store: Store::new(jobs.clone()),
             actions: Actions::new(jobs.clone()),
             images: ImageCache::new(jobs.clone(), ctx.clone()),
@@ -71,12 +78,58 @@ impl App {
     }
 
     fn login(&mut self, token: String, remember: bool) {
-        self.cfg.token = Some(token.clone());
+        self.connect(None, Some(token), remember);
+    }
+
+    /// New URL and/or token (`None`: keep), saved, then everything refetched.
+    fn connect(&mut self, url: Option<String>, token: Option<String>, remember: bool) {
+        if let Some(u) = url {
+            self.cfg.url = u.trim().trim_end_matches('/').to_string();
+        }
+        if token.is_some() {
+            self.cfg.token = token;
+        }
         self.cfg.remember = remember;
         self.cfg.save();
-        self.client.set_auth(&self.cfg.url, Some(token));
+        self.logged_out = false;
+        self.client.set_auth(&self.cfg.url, self.cfg.token.clone());
         self.store.invalidate_all();
         self.rt.restart();
+    }
+
+    fn logout(&mut self) {
+        self.cfg.token = None;
+        self.cfg.save();
+        self.client.set_auth(&self.cfg.url, None);
+        self.logged_out = true;
+        self.store.invalidate_all();
+    }
+
+    /// Requests raised by pages during the frame.
+    fn handle_requests(&mut self) {
+        for r in std::mem::take(&mut self.requests) {
+            match r {
+                Request::Logout => self.logout(),
+                Request::Connect {
+                    url,
+                    token,
+                    remember,
+                } => self.connect(Some(url), token, remember),
+                other => self.shell.open(other),
+            }
+        }
+    }
+
+    /// Debounced config save of the page preferences.
+    fn flush_prefs(&mut self, ctx: &egui::Context) {
+        match self.prefs.flush() {
+            Ok(Some(map)) => {
+                self.cfg.prefs = map.clone();
+                self.cfg.save();
+            }
+            Ok(None) => {}
+            Err(left) => ctx.request_repaint_after(left),
+        }
     }
 }
 
@@ -89,7 +142,8 @@ impl eframe::App for App {
         self.pump();
         self.shell.handle_keys(ctx, &mut self.nav);
 
-        if self.client.unauthorized() {
+        self.handle_requests();
+        if self.client.unauthorized() || self.logged_out {
             if let Some((token, remember)) = self.shell.login(ctx) {
                 self.login(token, remember);
             }
@@ -124,6 +178,8 @@ impl eframe::App for App {
             shell,
             project,
             client,
+            prefs,
+            requests,
             ..
         } = self;
         let mut cx = Cx {
@@ -138,6 +194,8 @@ impl eframe::App for App {
             realtime: rt,
             project,
             theme: theme::get(),
+            prefs_store: prefs,
+            requests,
         };
         shell.topbar(ctx, &mut cx);
         shell.sidebar(ctx, &mut cx);
@@ -148,7 +206,8 @@ impl eframe::App for App {
                     .inner_margin(theme::PAD as i8),
             )
             .show(ctx, |ui| pages.show(ui, &mut cx));
-        shell.palette(ctx);
+        shell.overlays(ctx, &mut cx);
+        self.flush_prefs(ctx);
         self.toasts.show(ctx);
         self.streams.sweep();
         if self.project != self.cfg.project {

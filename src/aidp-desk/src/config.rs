@@ -1,6 +1,8 @@
 //! Config: small JSON in `$AIDP_DESK_DIR`, else next to the exe. CLI `--url` / `--token` override it (not saved).
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_URL: &str = "http://127.0.0.1:3001";
 const FILE: &str = "aidp-desk.json";
@@ -13,6 +15,8 @@ pub struct Config {
     pub token: Option<String>,
     pub remember: bool,
     pub project: Option<String>,
+    /// Page preferences (`Cx::prefs`).
+    pub prefs: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -22,6 +26,7 @@ impl Default for Config {
             token: None,
             remember: false,
             project: None,
+            prefs: BTreeMap::new(),
         }
     }
 }
@@ -72,6 +77,60 @@ impl Config {
     }
 }
 
+/// Typed-ish key/value section of the config for pages. `set` marks it dirty; the app saves it once,
+/// `SAVE_DELAY` after the last change (never per frame). Bounded: `MAX_KEYS` keys, `MAX_VALUE` bytes each.
+pub struct Prefs {
+    map: BTreeMap<String, String>,
+    dirty_since: Option<Instant>,
+}
+
+pub const SAVE_DELAY: Duration = Duration::from_millis(800);
+const MAX_KEYS: usize = 64;
+const MAX_VALUE: usize = 4096;
+
+impl Prefs {
+    pub fn new(map: BTreeMap<String, String>) -> Self {
+        Prefs {
+            map,
+            dirty_since: None,
+        }
+    }
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.map.get(key).map(String::as_str)
+    }
+    /// `get` parsed (`bool`, numbers...).
+    pub fn parse<T: std::str::FromStr>(&self, key: &str) -> Option<T> {
+        self.get(key)?.parse().ok()
+    }
+    /// No-op when unchanged or over the bounds.
+    pub fn set(&mut self, key: &str, value: &str) {
+        if value.len() > MAX_VALUE
+            || self.get(key) == Some(value)
+            || (self.map.len() >= MAX_KEYS && !self.map.contains_key(key))
+        {
+            return;
+        }
+        self.map.insert(key.into(), value.into());
+        self.dirty_since = Some(Instant::now());
+    }
+    pub fn remove(&mut self, key: &str) {
+        if self.map.remove(key).is_some() {
+            self.dirty_since = Some(Instant::now());
+        }
+    }
+    /// `Some(map)` once the debounce elapsed (caller saves); `Err(left)` while waiting (caller schedules one repaint).
+    pub fn flush(&mut self) -> Result<Option<&BTreeMap<String, String>>, Duration> {
+        match self.dirty_since {
+            None => Ok(None),
+            Some(t) if t.elapsed() < SAVE_DELAY => Err(SAVE_DELAY - t.elapsed()),
+            Some(_) => {
+                self.dirty_since = None;
+                Ok(Some(&self.map))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +143,26 @@ mod tests {
         assert_eq!(cli_value(&a, "--url").as_deref(), Some("http://h:1"));
         assert_eq!(cli_value(&a, "--token").as_deref(), Some("abc"));
         assert_eq!(cli_value(&a, "--nope"), None);
+    }
+
+    #[test]
+    fn prefs_debounce_and_bounds() {
+        let mut p = Prefs::new(BTreeMap::new());
+        assert!(matches!(p.flush(), Ok(None)));
+        p.set("a", "1");
+        assert_eq!(p.parse::<u32>("a"), Some(1));
+        assert!(p.flush().is_err(), "waits");
+        p.dirty_since = Some(Instant::now() - SAVE_DELAY);
+        assert_eq!(p.flush().unwrap().unwrap()["a"], "1");
+        assert!(matches!(p.flush(), Ok(None)), "saved once");
+        p.set("a", "1");
+        assert!(matches!(p.flush(), Ok(None)), "unchanged is not dirty");
+        p.set("big", &"x".repeat(MAX_VALUE + 1));
+        assert_eq!(p.get("big"), None);
+        for i in 0..MAX_KEYS + 5 {
+            p.set(&format!("k{i}"), "v");
+        }
+        assert_eq!(p.map.len(), MAX_KEYS);
     }
 
     #[test]
