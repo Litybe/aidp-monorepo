@@ -1,0 +1,71 @@
+# Game doc delivery: BIBLE / Docs issue to merged PR.
+# Claim, doc-write, doc-review <-> doc-fix loop, no Unity test, human merge.
+# Labels `aidp:*` come from gh.issue_label, every review and test is commented on the issue
+# (gh.issue_comment). A loop that runs out of rounds sets `blocked` and ends the run `escalated` (`fail` with kind business).
+# Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_*_rounds. `until` also stops
+# the loop on settings.max_*_rounds so that the blocked label and the business `fail` run (a loop ended by
+# `max` alone escalates the run at once, nothing after it runs).
+# Start with POST /api/tickets/:key/flow {"flow": "game-doc"}.
+id: game-doc
+version: 2
+inputs:
+  ticket: { required: true }
+settings:
+  max_merge_rounds: 2
+  max_review_rounds: 2
+# Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
+# assumes `outputs` for the skipped ones, so the conditions after it hold.
+entries:
+  review: { step: review_loop, keep: [worktree, branch] }
+  merge: { step: ready, keep: [worktree, branch] }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - { id: produce, kind: pipeline, use: doc-write, phase: Réalisation, pushes: true }
+  - id: review_loop
+    kind: loop
+    phase: Revue
+    max: 2
+    until: "steps.review.outputs.verdict == 'done' || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
+    body:
+      - { id: review_label, kind: action, use: gh.issue_label, with: { state: review } }
+      - { id: review, kind: pipeline, use: doc-review, pushes: false }
+      - id: review_comment
+        kind: action
+        use: gh.issue_comment
+        with: { body: "Revue doc-review : {{ steps.review.outputs.verdict }}", cost_footer: true }
+        on_error: warn
+      # The fix stage reads the review on the PR: the report goes there (unity-review posts its own GitHub review).
+      - id: review_pr_comment
+        kind: action
+        use: gh.pr_comment
+        with: { body: "review.md", body_dir: "{{ steps.review.outputs.runDir }}" }
+        when: "steps.review.outputs.verdict == 'need-fix'"
+        on_error: warn
+      - id: fix
+        kind: pipeline
+        use: doc-fix
+        pushes: true
+        when: "steps.review.outputs.verdict == 'need-fix'"
+  - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done'" }
+  - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue épuisée : issue bloquée" }, when: "steps.review.outputs.verdict != 'done'" }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve] }
+  # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
+  # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
+  # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,
+  # run escalated. Loop `max` is a literal: keep it equal to settings.max_merge_rounds.
+  - id: merge_loop
+    kind: loop
+    phase: Merge
+    max: 2
+    until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
+    body:
+      - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
+      - { id: merge, kind: action, use: gh.merge }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

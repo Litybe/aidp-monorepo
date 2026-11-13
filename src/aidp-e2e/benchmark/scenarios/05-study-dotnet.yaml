@@ -1,0 +1,13 @@
+id: 05-study-dotnet
+category: study
+template: study
+target: "Adopting MediatR for OrderService — feasibility & impact"
+description: Technical study on whether to introduce MediatR in OrderService; analyzer should explore current patterns and produce a study with recommendation.
+expected_outputs:
+  - kind: study_doc
+    must_have_sections: ["Problem", "Constraints", "Options", "Recommendation", "ADR"]
+    must_cite_files: ["src/OrderService/Controllers/OrdersController.cs"]
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  topic: "Adopting MediatR for OrderService"
+  scope_paths: "src/OrderService/"

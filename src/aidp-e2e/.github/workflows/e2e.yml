@@ -1,0 +1,53 @@
+name: e2e
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      aidp_release:
+        description: aidp release tag to test (latest when empty)
+        required: false
+      skill_ref:
+        description: skill ref to test
+        required: false
+        default: master
+  repository_dispatch:
+    types: [aidp-e2e]
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.AIDP_REPOS_TOKEN }}
+      RELEASE: ${{ github.event.inputs.aidp_release || github.event.client_payload.aidp_release || '' }}
+      SKILL_REF: ${{ github.event.inputs.skill_ref || github.event.client_payload.skill_ref || 'master' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AlexisVuk/ai-dev-pipeline-skill
+          ref: ${{ env.SKILL_REF }}
+          token: ${{ secrets.AIDP_REPOS_TOKEN }}
+          path: skill
+      - name: Install the aidp release
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/aidp"
+          if [ -n "$RELEASE" ]; then tag="$RELEASE"; else tag=""; fi
+          gh release download $tag --repo AlexisVuk/ai-dev-pipeline-v7 --pattern 'aidp-x86_64-pc-windows-msvc.zip' --dir "$RUNNER_TEMP/aidp"
+          unzip -o "$RUNNER_TEMP/aidp/aidp-x86_64-pc-windows-msvc.zip" -d "$RUNNER_TEMP/aidp"
+          echo "AIDP_BIN=$RUNNER_TEMP/aidp/aidp.exe" >> "$GITHUB_ENV"
+          echo "AIDP_SKILL_ROOT=$GITHUB_WORKSPACE/skill" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: 1.95.0
+          override: true
+      - name: cargo test
+        run: cargo test

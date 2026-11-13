@@ -1,0 +1,13 @@
+id: 09-discovery-prd
+category: discovery
+template: discovery
+target: "docs/prd-loyalty.md"
+description: Brainstorm a backlog from a vague PRD on a "loyalty points" feature. Should produce 5-15 candidate stories with priority hints.
+expected_outputs:
+  - kind: backlog_json
+    min_stories: 5
+    max_stories: 15
+    must_have_priority_field: true
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  brief: "docs/prd-loyalty.md"

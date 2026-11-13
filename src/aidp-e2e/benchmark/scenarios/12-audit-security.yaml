@@ -1,0 +1,14 @@
+id: 12-audit-security
+category: audit
+template: audit
+target: "lambdas/refund-handler"
+description: Security + maintainability audit of refund-handler. Should surface missing idempotency, missing input validation, and missing structured logging.
+expected_outputs:
+  - kind: audit_report
+    must_flag: ["idempotency", "validation"]
+    rubric_axes: ["correctness", "security", "perf", "maintainability"]
+    min_findings: 2
+quality_axes_relevant: [correctness, scope_respect, doc_clarity]
+inputs:
+  target_path: "lambdas/refund-handler"
+  axes: "correctness,security,perf,maintainability"

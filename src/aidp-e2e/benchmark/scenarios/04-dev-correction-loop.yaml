@@ -1,0 +1,15 @@
+id: 04-dev-correction-loop
+category: dev-correction
+template: dev
+target: SQIPI-FAKE-4
+description: Same as 02, but the reviewer must surface a blocking finding (force a missing test path) on the first pass to exercise the correction loop.
+expected_outputs:
+  - kind: code_change
+    must_modify: ["src/OrderService/Controllers/OrdersController.cs", "tests/OrderService.Tests/"]
+  - kind: review_loop
+    iterations_min: 1
+    iterations_max: 2
+quality_axes_relevant: [correctness, scope_respect, test_coverage]
+inputs:
+  jira_key: SQIPI-FAKE-4
+  track: standard
