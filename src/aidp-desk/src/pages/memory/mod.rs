@@ -198,8 +198,7 @@ impl MemoryPage {
             .realtime
             .recent
             .iter()
-            .filter(|e| e.kind == MODEL_EVENT && e.id > self.model.seen)
-            .last()
+            .rfind(|e| e.kind == MODEL_EVENT && e.id > self.model.seen)
             .map(|e| (e.id, parse_model(&e.data)));
         if let Some((id, m)) = newest {
             self.model.seen = id;
