@@ -182,3 +182,13 @@ fn an_errored_or_parked_checkout_is_a_failure() {
         Some(CHECKOUT_UNEXPECTED.to_string())
     );
 }
+
+#[test]
+fn an_agent_question_wait_keeps_the_main_checkout() {
+    let mut state = project_state(FlowStatus::Running, StepStatus::Running);
+    let step = state.steps.get_mut(STEP).unwrap();
+    step.reason = Some(aidp_flows::StepReason::AgentQuestion.as_str().to_string());
+
+    assert!(!must_restore(&state));
+    assert_eq!(role_of(&state, KEY), (Some(KEY.to_string()), None));
+}

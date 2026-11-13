@@ -389,3 +389,70 @@ fn a_skipped_human_step_is_never_an_approval() {
 
     assert!(!crate::approval::holds_human_approval(&skipped.0));
 }
+
+const QUESTION: &str = "Which engine? [A / B]";
+
+fn asked(def: &FlowDef) -> Stepped {
+    let event = Event::AgentQuestion {
+        step: STEP_BUILD.to_string(),
+        detail: QUESTION.to_string(),
+        at: AT.to_string(),
+    };
+    send(def, start(def), event)
+}
+
+#[test]
+fn an_agent_question_keeps_the_step_running_and_marks_the_reason() {
+    let def = def_of(PIPELINE_THEN_NOOP);
+
+    let stepped = asked(&def);
+
+    let row = step_state(&stepped, STEP_BUILD);
+    assert_eq!(row.status, StepStatus::Running);
+    assert_eq!(row.reason.as_deref(), Some("agent-question"));
+    assert_eq!(row.detail.as_deref(), Some(QUESTION));
+    assert_eq!(stepped.0.status, FlowStatus::Running);
+}
+
+#[test]
+fn an_answer_clears_the_mark_and_resolves_the_inbox_entry() {
+    let def = def_of(PIPELINE_THEN_NOOP);
+    let event = Event::AgentAnswered {
+        step: STEP_BUILD.to_string(),
+        at: AT.to_string(),
+    };
+
+    let stepped = send(&def, asked(&def), event);
+
+    let row = step_state(&stepped, STEP_BUILD);
+    assert_eq!(row.status, StepStatus::Running);
+    assert_eq!(row.reason, None);
+    assert!(has_effect(&stepped, "build:0:resolve_inbox"));
+}
+
+#[test]
+fn retry_skip_and_abort_of_a_waiting_agent_cancel_its_session_and_resolve_the_entry() {
+    let def = def_of(PIPELINE_THEN_NOOP);
+    for event in [
+        retry_event(STEP_BUILD),
+        skip_event(STEP_BUILD),
+        Event::Abort { at: AT.to_string() },
+    ] {
+        let stepped = send(&def, asked(&def), event);
+
+        assert!(has_effect(&stepped, "build:0:cancel_session"));
+        assert!(has_effect(&stepped, "build:0:resolve_inbox"));
+    }
+}
+
+#[test]
+fn a_pipeline_ending_while_asked_clears_the_mark() {
+    let def = def_of(PIPELINE_THEN_NOOP);
+
+    let stepped = send(&def, asked(&def), pipeline_done(STEP_BUILD, 0));
+
+    let row = step_state(&stepped, STEP_BUILD);
+    assert_eq!(row.status, StepStatus::Done);
+    assert_eq!(row.reason, None);
+    assert!(has_effect(&stepped, "build:0:resolve_inbox"));
+}

@@ -105,6 +105,8 @@ impl Run<'_> {
             Event::TicketBudgetExceeded { step, detail, .. } => {
                 self.ticket_budget_exceeded(&step, &detail)
             }
+            Event::AgentQuestion { step, detail, .. } => self.agent_question(&step, &detail),
+            Event::AgentAnswered { step, .. } => self.agent_answered(&step),
             Event::HumanDecision {
                 step,
                 decision,
@@ -536,6 +538,7 @@ impl Run<'_> {
         let Some(rid) = self.state.current.clone() else {
             return;
         };
+        self.settle_question(&rid);
         if let Some(step_state) = self.state.steps.get_mut(&rid) {
             step_state.status = StepStatus::Done;
             step_state.outputs = outputs;
@@ -604,6 +607,7 @@ impl Run<'_> {
         let Some(rid) = self.state.current.clone() else {
             return;
         };
+        self.settle_question(&rid);
         let warn_only = reason != StepReason::Rejected
             && self
                 .top_step()
@@ -935,6 +939,72 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The agent of the running pipeline step asked a question. The step stays `running`, so its
+    /// session and its slot are kept; only the reason and detail tell the viewer it waits.
+    fn agent_question(&mut self, step: &str, detail: &str) -> Result<(), FlowError> {
+        let running_pipeline = self.state.current.as_deref() == Some(step)
+            && self.current_status() == Some(StepStatus::Running)
+            && self
+                .top_step()
+                .is_some_and(|top| top.kind == StepKind::Pipeline);
+        if !running_pipeline {
+            return Err(rejected(
+                RejectReason::WrongState,
+                format!("step `{step}` is not a running pipeline"),
+            ));
+        }
+        let Some(step_state) = self.state.steps.get_mut(step) else {
+            return Ok(());
+        };
+        let known = step_state.reason.as_deref() == Some(StepReason::AgentQuestion.as_str())
+            && step_state.detail.as_deref() == Some(detail);
+        step_state.reason = Some(StepReason::AgentQuestion.as_str().to_string());
+        step_state.detail = Some(detail.to_string());
+        if !known {
+            self.journal(format!("step {step} waiting for an answer: {detail}"));
+            self.emit(
+                FlowEvent::StepChanged,
+                Some(step),
+                Some(StepStatus::Running.as_wire().to_string()),
+            );
+            self.emit(FlowEvent::WaitingYou, Some(step), Some(detail.to_string()));
+        }
+        Ok(())
+    }
+
+    /// The question of the agent is over: the step is plainly running again.
+    fn agent_answered(&mut self, step: &str) -> Result<(), FlowError> {
+        if self.settle_question(step) {
+            self.journal(format!("step {step} answered"));
+            self.emit(
+                FlowEvent::StepChanged,
+                Some(step),
+                Some(StepStatus::Running.as_wire().to_string()),
+            );
+        }
+        Ok(())
+    }
+
+    /// Clears the agent-question mark of `rid` and resolves its inbox entries. False when none was set.
+    fn settle_question(&mut self, rid: &str) -> bool {
+        let Some(step_state) = self.state.steps.get_mut(rid) else {
+            return false;
+        };
+        if step_state.reason.as_deref() != Some(StepReason::AgentQuestion.as_str()) {
+            return false;
+        }
+        step_state.reason = None;
+        step_state.detail = None;
+        self.step_effect(
+            rid,
+            EffectName::ResolveInbox.as_str(),
+            EffectKind::ResolveInboxEntry {
+                step: rid.to_string(),
+            },
+        );
+        true
+    }
+
     /// Decision on a step held by the ticket ceiling: approve starts the pipeline, reject escalates.
     fn ticket_budget_decision(
         &mut self,
@@ -1067,6 +1137,7 @@ impl Run<'_> {
         if let (Some(rid), Some(step), true) = (self.state.current.clone(), self.top_step(), active)
         {
             let status = self.current_status();
+            self.settle_question(&rid);
             match (step.kind, status) {
                 (StepKind::Pipeline, Some(StepStatus::Running)) => self.step_effect(
                     &rid,
@@ -1161,6 +1232,7 @@ impl Run<'_> {
     /// A late result of the old attempt is dropped later as a stale effect.
     fn release_current(&mut self, rid: &str) {
         let status = self.state.steps.get(rid).map(|row| row.status);
+        self.settle_question(rid);
         match (self.top_step().map(|step| step.kind), status) {
             (Some(StepKind::Pipeline), Some(StepStatus::Running)) => self.step_effect(
                 rid,

@@ -2779,7 +2779,12 @@ fn route(
             let mut entries =
                 crate::inbox::build_inbox(&sessions, &runs, &attention, &crate::time::now_iso());
             if let Some(engine) = app.flows.as_ref() {
-                entries.extend(engine.inbox_entries());
+                let asked = engine.inbox_entries();
+                entries.retain(|entry| {
+                    entry.session_id.is_none()
+                        || !asked.iter().any(|ask| ask.session_id == entry.session_id)
+                });
+                entries.extend(asked);
             }
             entries.truncate(qn(QUERY_LIMIT, 50));
             Reply::Json(HTTP_OK, json!(entries))

@@ -11,6 +11,8 @@ export interface FlowSummary {
   stepId: string | null
   iteration: number
   startedAt: string | null
+  /** Reason of the current step; `agent-question` while its agent waits for an answer. */
+  stepReason?: string | null
 }
 
 export interface Milestone {
