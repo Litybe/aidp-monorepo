@@ -1,0 +1,16 @@
+id: 08-ticket-bug-create
+category: ticket
+template: ticket-create
+target: "docs/bug-report-empty-amount.md"
+description: Convert a free-text bug report into a single Jira bug ticket with reproduction steps and expected/actual behavior.
+expected_outputs:
+  - kind: jira_tickets
+    min_count: 1
+    max_count: 1
+    project_key: SQIPI
+    issuetype: Bug
+    must_have_acceptance_criteria: true
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  source: "docs/bug-report-empty-amount.md"
+  project_key: SQIPI

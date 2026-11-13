@@ -1,0 +1,14 @@
+id: 10-tech-doc-events
+category: tech-doc
+template: tech-doc
+target: "lambdas/refund-handler"
+description: Generate technical doc for the refund-handler Lambda — events in/out, idempotency notes, GDPR. Publish to mock Confluence under SQPP-TEST.
+expected_outputs:
+  - kind: confluence_page
+    space: SQPP-TEST
+    title_must_include: "refund-handler"
+    body_must_include: ["SNS", "idempotency"]
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  service_path: "lambdas/refund-handler"
+  publish: true

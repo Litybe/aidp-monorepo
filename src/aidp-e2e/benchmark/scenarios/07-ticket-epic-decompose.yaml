@@ -1,0 +1,16 @@
+id: 07-ticket-epic-decompose
+category: ticket
+template: ticket-create
+target: "docs/epic-multi-currency.md"
+description: Decompose epic "Support multi-currency orders" into 3-5 INVEST stories and create them in the mock Jira project SQIPI.
+expected_outputs:
+  - kind: jira_tickets
+    min_count: 3
+    max_count: 6
+    project_key: SQIPI
+    must_have_acceptance_criteria: true
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  source: "docs/epic-multi-currency.md"
+  project_key: SQIPI
+  parent_epic: SQIPI-EPIC-1

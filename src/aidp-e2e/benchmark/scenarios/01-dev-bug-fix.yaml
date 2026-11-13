@@ -1,0 +1,20 @@
+id: 01-dev-bug-fix
+category: dev
+template: dev
+target: SQIPI-FAKE-1
+description: Bug fix — single function returns wrong value on empty input.
+fixture: sample-service
+seed_files:
+  - path: src/utils/parser.cs
+    issue: "ParseAmount throws on empty string instead of returning 0"
+expected_outputs:
+  - kind: code_change
+    must_modify: ["src/utils/parser.cs"]
+    must_modify_tests: ["tests/utils/ParserTests.cs"]
+  - kind: pr
+    title_must_include: "fix"
+    body_must_include: ["empty"]
+quality_axes_relevant: [correctness, scope_respect, doc_clarity, test_coverage]
+inputs:
+  jira_key: SQIPI-FAKE-1
+  track: quick

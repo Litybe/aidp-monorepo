@@ -1,0 +1,13 @@
+id: 06-study-events
+category: study
+template: study
+target: "Map event flow of refund-handler Lambda"
+description: Document the SNS-triggered refund flow, edge cases (idempotency, redelivery), risks. Should cite ADR-001.
+expected_outputs:
+  - kind: study_doc
+    must_have_sections: ["Problem", "Options", "Recommendation"]
+    must_cite_files: ["lambdas/refund-handler/src/refund.ts", "docs/ADR-001-event-driven.md"]
+quality_axes_relevant: [correctness, doc_clarity]
+inputs:
+  topic: "refund-handler event flow audit"
+  scope_paths: "lambdas/refund-handler/"

@@ -1,0 +1,60 @@
+# Cas de mesure de la recherche (aidp rag eval). Chaque attendu est un prefixe de chemin.
+- query: saut mural accroche aux murs
+  expect: [".claude/BIBLE/03_heroine_capacites/09_a3_accroche_murale"]
+- query: les deux formes de l'heroine transformation
+  expect: [".claude/BIBLE/03_heroine_capacites/03_3_les_deux_formes"]
+- query: biome de lave les Fournaises
+  expect: [".claude/BIBLE/06_maps_biomes/09_b6_les_fournaises"]
+- query: dimensions des salles selon leur role
+  expect: [".claude/BIBLE/06_maps_biomes/12_4_comment_construire_les_maps"]
+- query: palette maitresse couleurs de l'interface
+  expect: [".claude/BIBLE/10_direction_artistique_audio/02_2_palette_maitresse"]
+- query: garder Garance lisible contraste du decor
+  expect: [".claude/BIBLE/10_direction_artistique_audio/03_3_palettes_par_biome"]
+- query: boite de dialogue de l'interface
+  expect: [".claude/BIBLE/10_direction_artistique_audio/07_7_interface"]
+- query: effets sonores SFX
+  expect: [".claude/BIBLE/10_direction_artistique_audio/08_8_audio"]
+- query: vitesse d'attaque et animations du joueur
+  expect: [".claude/BIBLE/11_economie_objets_progression/02_1_stats_du_joueur"]
+- query: objet place inactif deja ramasse
+  expect: ["Assets/Scripts/Interactable/Placed/PlacedItem.cs", "memory/M-22"]
+- query: filterMode bilinear sur un sprite importe
+  expect: ["memory/M-11"]
+- query: le .meta copie internalIDToNameTable du modele
+  expect: ["memory/M-15"]
+- query: attribut cache des fichiers meta sous Windows
+  expect: ["memory/M-7"]
+- query: Is.Not.AllocatingGCMemory ne compile pas
+  expect: ["memory/M-20", "memory/M-21"]
+- query: faux positif TILE_SIZE sur une icone
+  expect: ["memory/M-16"]
+- query: le MCP Unity vise le checkout principal pendant un worktree
+  expect: ["memory/M-2"]
+- query: comment nommer les branches de travail
+  expect: ["memory/M-38"]
+- query: verifier qu'un composant est present dans le prefab
+  expect: ["memory/M-1"]
+# Requete = texte entier de l'issue, comme memory context.
+- issue: GH-237
+  expect: ["memory/M-1"]
+- issue: GH-253
+  expect: ["memory/M-5"]
+- issue: GH-254
+  expect: ["memory/M-6"]
+- issue: GH-255
+  expect: ["memory/M-7"]
+- issue: GH-263
+  expect: ["memory/M-10"]
+- issue: GH-267
+  expect: ["memory/M-11"]
+- issue: GH-269
+  expect: ["memory/M-12", "memory/M-13"]
+- issue: GH-273
+  expect: ["memory/M-14"]
+- issue: GH-276
+  expect: ["memory/M-15"]
+- issue: GH-275
+  expect: ["memory/M-16"]
+- issue: GH-321
+  expect: ["memory/M-20", "memory/M-21"]

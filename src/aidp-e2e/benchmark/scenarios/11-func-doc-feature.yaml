@@ -1,0 +1,13 @@
+id: 11-func-doc-feature
+category: func-doc
+template: func-doc
+target: "Refund flow (customer-facing)"
+description: Produce a functional spec for the refund flow — user stories, parcours, edge cases. No code references or implementation detail.
+expected_outputs:
+  - kind: functional_doc
+    must_have_sections: ["Summary", "User stories", "Main parcours", "Edge cases & errors", "Out of scope"]
+    must_not_mention: ["TypeScript", "Lambda", "SNS", "DynamoDB"]
+quality_axes_relevant: [doc_clarity, scope_respect]
+inputs:
+  feature: "Refund flow"
+  jira_key: SQIPI-FAKE-11

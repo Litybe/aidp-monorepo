@@ -1,0 +1,22 @@
+﻿# build / cache / scratch
+target*/
+tmp/
+cache/
+bin/
+backup/
+wt/
+skill-wt-*/
+src/aidp-studio-cache/
+src/aidp-studio-memory-model/
+node_modules/
+dist/
+.claude/
+graphify-out/
+*.log
+.env
+.env.*
+
+# runtime state + secrets (daemon, tokens, sessions)
+gateway/
+.obsidian/
+Vault/Pipelines/

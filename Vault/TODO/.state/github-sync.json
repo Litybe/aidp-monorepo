@@ -1,0 +1,25 @@
+{
+  "source": "github",
+  "repos": [
+    "Litybe/PixelHood"
+  ],
+  "created": 0,
+  "updated": 1,
+  "cancelled": 0,
+  "unrouted": 0,
+  "triaged": 0,
+  "unchanged": 11,
+  "labels_pushed": 0,
+  "errors": [],
+  "duration_ms": 2538,
+  "labels_seen": {
+    "aidp:awaiting-merge": 1,
+    "aidp:blocked": 4,
+    "aidp:ready": 3,
+    "aidp:review": 1,
+    "aidp:testing": 1,
+    "aidp:to-test": 2
+  },
+  "dry_run": false,
+  "last_sync_at": "2026-11-13T13:38:14.513009600Z"
+}

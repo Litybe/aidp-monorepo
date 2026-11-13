@@ -1,0 +1,15 @@
+id: 02-dev-feature-single
+category: dev
+template: dev
+target: SQIPI-FAKE-2
+description: Feature — add GET /orders/by-customer/{customerId} endpoint backed by IOrderRepository.ListByCustomer (already exists, expose it).
+expected_outputs:
+  - kind: code_change
+    must_modify: ["src/OrderService/Controllers/OrdersController.cs"]
+    must_modify_tests: ["tests/OrderService.Tests/"]
+  - kind: pr
+    title_must_include: "feat"
+quality_axes_relevant: [correctness, scope_respect, doc_clarity, test_coverage]
+inputs:
+  jira_key: SQIPI-FAKE-2
+  track: standard

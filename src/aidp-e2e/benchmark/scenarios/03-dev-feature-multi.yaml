@@ -1,0 +1,17 @@
+id: 03-dev-feature-multi
+category: dev
+template: dev
+target: SQIPI-FAKE-3
+description: Feature — add Status enum, refactor Order.Status (string→enum), update controller, add idempotency-key header on POST /orders.
+expected_outputs:
+  - kind: code_change
+    must_modify:
+      - "src/OrderService/Models/"
+      - "src/OrderService/Controllers/OrdersController.cs"
+    must_modify_tests: ["tests/OrderService.Tests/"]
+  - kind: pr
+    title_must_include: "feat"
+quality_axes_relevant: [correctness, scope_respect, doc_clarity, test_coverage]
+inputs:
+  jira_key: SQIPI-FAKE-3
+  track: standard
