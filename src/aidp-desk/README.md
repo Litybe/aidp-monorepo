@@ -32,6 +32,13 @@ New type: `api/types/`. Need a new nav entry: `nav.rs` + `pages/mod.rs`.
 `go(Route)`, `open_issue(key)`, `back()`, `toast/toast_ok/toast_err`, `session_stream(id)`, `phase()`.
 Widgets (`ui::`): `Tone`, `pill`, `card`, `muted`, `page_title`, `confirm_button`, `action_button`, `tab_bar`,
 `virtual_list`, `query_ui`, `modal`. `images.get(path)` -> lazy texture. `format::{int,number,usd,tokens,bytes,duration,relative,datetime}`.
+Shell: `cx.open_run_dialog()` (« Nouveau run »), `cx.open_ticket_run_dialog(key)` (« Lancer un run… »), `cx.logout()`,
+`cx.connect(url, token, remember)`. Palette: Ctrl+K, `/`, `?` (`palette.rs`); pure logic in `palette.rs` / `forms.rs`.
+Prefs: `cx.prefs()` -> `config::Prefs`, a string key/value section of `aidp-desk.json` (max 64 keys, 4 KB each):
+```rust
+let v = cx.prefs().get("board/filter");            // Option<&str>;  cx.prefs().parse::<bool>("k")
+cx.prefs().set("board/filter", "bug");             // no-op if unchanged; saved once, 800 ms after the last change
+```
 Rules: never block the UI thread (no `client.get` in `ui`); no `request_repaint` loops; bounded buffers only.
 
 ## Run / build

@@ -1,6 +1,7 @@
 //! `Cx`: everything a page needs, handed to `XPage::ui(&mut self, ui, cx)` each frame.
 use crate::actions::{ActionState, Actions};
 use crate::api::client::{Client, Method};
+use crate::config::Prefs;
 use crate::nav::{Nav, Route};
 use crate::realtime::{Phase, Realtime, SessionStream, Streams};
 use crate::store::{Query, Store};
@@ -8,6 +9,20 @@ use crate::theme::Theme;
 use crate::ui::{self, images::ImageCache, toasts::Toasts};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+/// What a page asks of the shell; handled after the frame (dialogs by `Shell`, connection by `App`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    NewRun,
+    TicketRun(String),
+    /// Change daemon URL / token (`None`: keep the current one) and reconnect.
+    Connect {
+        url: String,
+        token: Option<String>,
+        remember: bool,
+    },
+    Logout,
+}
 
 pub struct Cx<'a> {
     pub ctx: &'a egui::Context,
@@ -25,6 +40,8 @@ pub struct Cx<'a> {
     /// Selected project id (top bar selector), if any.
     pub project: &'a mut Option<String>,
     pub theme: &'static Theme,
+    pub prefs_store: &'a mut Prefs,
+    pub requests: &'a mut Vec<Request>,
 }
 
 impl Cx<'_> {
@@ -116,5 +133,37 @@ impl Cx<'_> {
 
     pub fn phase(&self) -> Phase {
         self.realtime.phase
+    }
+
+    /// Page preferences: `get`/`parse`/`set`/`remove` by string key, saved debounced after a change.
+    pub fn prefs(&mut self) -> &mut Prefs {
+        self.prefs_store
+    }
+
+    fn request(&mut self, r: Request) {
+        if !self.requests.contains(&r) {
+            self.requests.push(r);
+        }
+        self.ctx.request_repaint();
+    }
+    /// Opens the global « Nouveau run » dialog.
+    pub fn open_run_dialog(&mut self) {
+        self.request(Request::NewRun);
+    }
+    /// Opens the « Lancer un run… » dialog of ticket `key`.
+    pub fn open_ticket_run_dialog(&mut self, key: &str) {
+        self.request(Request::TicketRun(key.into()));
+    }
+    /// Forgets the token and shows the login screen.
+    pub fn logout(&mut self) {
+        self.request(Request::Logout);
+    }
+    /// New daemon URL and/or token (`None` keeps the token); saved, then reconnects.
+    pub fn connect(&mut self, url: &str, token: Option<String>, remember: bool) {
+        self.request(Request::Connect {
+            url: url.into(),
+            token,
+            remember,
+        });
     }
 }
