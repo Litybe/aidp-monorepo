@@ -68,9 +68,10 @@ mod tests {
         c.feed("g", false, 0.0);
         assert_eq!(
             c.feed("g", false, 10.0),
-            Some(Shortcut::Chord),
-            "g g restarts"
+            Some(Shortcut::Go(Route::Agents)),
+            "g g opens the agents"
         );
+        c.feed("g", false, 0.0);
         assert_eq!(c.feed("m", false, 20.0), Some(Shortcut::Go(Route::Memory)));
     }
 

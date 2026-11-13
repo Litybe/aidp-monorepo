@@ -71,6 +71,7 @@ impl Shots {
         }));
         steps.extend((0..8).map(|tab| Step::Issue { tab, running: true }));
         steps.extend([
+            Step::Route(Route::Agents, "agents"),
             Step::Route(Route::Inbox, "inbox"),
             Step::Route(Route::Unity, "unity"),
             Step::Route(Route::Budget, "budget"),

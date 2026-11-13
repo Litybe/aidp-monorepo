@@ -3,6 +3,7 @@
 pub enum Route {
     Home,
     Board,
+    Agents,
     Issue(String),
     Inbox,
     Unity,
@@ -21,7 +22,7 @@ pub struct NavItem {
 }
 
 /// The sidebar, in order; the chord table is read from the same list.
-pub const NAV_ITEMS: [NavItem; 9] = [
+pub const NAV_ITEMS: [NavItem; 10] = [
     NavItem {
         route: Route::Home,
         label: "Accueil",
@@ -31,6 +32,11 @@ pub const NAV_ITEMS: [NavItem; 9] = [
         route: Route::Board,
         label: "Board",
         key: Some('b'),
+    },
+    NavItem {
+        route: Route::Agents,
+        label: "Agents",
+        key: Some('g'),
     },
     NavItem {
         route: Route::Inbox,

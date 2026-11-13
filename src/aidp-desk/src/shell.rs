@@ -22,6 +22,7 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
     match r {
         Route::Home => "\u{2302}",
         Route::Board => "\u{25a4}",
+        Route::Agents => "\u{25b6}",
         Route::Inbox => "\u{2709}",
         Route::Unity => "\u{25c8}",
         Route::Budget => "\u{25d4}",
