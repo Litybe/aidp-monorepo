@@ -277,7 +277,15 @@ fn validation_errors(body: &Value) -> Vec<String> {
     list.iter()
         .filter_map(|e| match e {
             Value::String(s) => Some(s.clone()),
-            Value::Object(o) => o.get("message").and_then(Value::as_str).map(str::to_string),
+            Value::Object(o) => {
+                let msg = o.get("message").and_then(Value::as_str)?;
+                // `path: message` when the daemon names the faulty field (pages split it back).
+                let path = ["path", "field"]
+                    .iter()
+                    .find_map(|k| o.get(*k).and_then(Value::as_str))
+                    .filter(|p| !p.is_empty());
+                Some(path.map_or(msg.to_string(), |p| format!("{p}: {msg}")))
+            }
             _ => None,
         })
         .collect()
