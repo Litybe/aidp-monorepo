@@ -616,3 +616,24 @@
 {"ts":"2026-11-13T13:38:56.731811600Z","key":"GH-343","from":"blocked","to":"in-progress","actor":"human","reason":"remis en test depuis le studio"}
 {"ts":"2026-11-13T13:42:48.445387300Z","key":"GH-436","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
 {"ts":"2026-11-13T13:43:01.461391100Z","key":"GH-436","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T13:46:28.540810700Z","key":"GH-437","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T13:52:21.627473300Z","key":"GH-341","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T13:55:13.936786500Z","key":"GH-227","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T13:59:55.447578900Z","key":"GH-437","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T14:00:09.668268400Z","key":"GH-437","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T14:19:20.991849300Z","key":"GH-349","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T15:07:25.058111500Z","key":"GH-335","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T15:47:20.709642400Z","key":"GH-337","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T15:56:22.380332600Z","key":"GH-341","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T16:02:34.226494Z","key":"GH-343","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T17:05:24.614046700Z","key":"GH-349","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T17:12:01.038912200Z","key":"GH-350","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T18:19:40.374896400Z","key":"GH-335","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T18:27:39.989197600Z","key":"GH-337","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T19:00:53.618270500Z","key":"GH-350","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T19:12:42.819596100Z","key":"GH-350","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T21:13:34.020757400Z","key":"GH-343","from":"blocked","to":"in-progress","actor":"human","reason":"remis en test depuis le studio"}
+{"ts":"2026-11-13T21:37:51.949183700Z","key":"GH-343","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T21:47:33.381306800Z","key":"GH-343","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T22:07:40.445576700Z","key":"GH-445","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-13T22:08:40.857757200Z","key":"GH-445","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
