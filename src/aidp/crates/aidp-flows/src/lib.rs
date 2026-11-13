@@ -1,6 +1,7 @@
 //! Pure ticket workflow engine: flow model, validation, condition
 //! evaluator and the `advance` state machine. No I/O of any kind.
 
+pub mod approval;
 pub mod error;
 pub mod expr;
 pub mod machine;

@@ -1,5 +1,5 @@
-import { Link, useParams } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useMemo } from 'react'
 import { isNotFound } from '../../api/actions'
 import { useFlow, useTicket, useTicketCost, useTicketPr } from '../../api/f1queries'
 import type { FlowRun, Ticket } from '../../api/types'
@@ -11,54 +11,66 @@ import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import { FLOW_LABEL, flowIconStatus } from '../../lib/status'
 import { COLUMN_TONE, COLUMNS, columnOf, routeOf, ticketNumber } from '../board/columns'
-import { RouteBadge } from '../board/RouteBadge'
-import { ticketIconStatus } from '../board/ticketStatus'
-import { costLabel, FLOW_PILL } from '../board/TicketCard'
-import { CostSection } from './CostSection'
 import { ForceMove } from '../board/ForceMove'
+import { RouteBadge } from '../board/RouteBadge'
+import { costLabel, FLOW_PILL } from '../board/TicketCard'
+import { ticketIconStatus } from '../board/ticketStatus'
+import { type Activity, ActivityTab, HeaderLiveness, sessionRefs, useLiveness, useSessionActivity } from './activity'
+import { CostSection } from './CostSection'
 import { DoctorPanel } from './DoctorPanel'
+import { runIdsOf } from './flowTimeline'
 import { IssueActions } from './IssueActions'
+import { NEEDS_ATTENTION } from './liveness'
+import { isMergePending, MergeOverview } from './merge/MergeOverview'
 import { MergeStateBadge } from './MergeStateBadge'
-import { UnblockBlock } from './Unblock'
+import { type TabDef, TabBar, TabPanel } from './TabBar'
 import { ArtifactsTab, AssumptionsTab, JournalTab, ProofsTab } from './tabs'
 import { Duration } from './StepList'
 import { GateCard, Timeline } from './Timeline'
-import { isMergePending, MergeOverview } from './merge/MergeOverview'
-import { runIdsOf } from './flowTimeline'
+import { UnblockBlock, useRecovery } from './Unblock'
 
 const ACTIVE_FLOW = new Set(['running', 'pausing', 'waiting_human', 'waiting_external'])
 
-type TabId = 'artifacts' | 'proofs' | 'assumptions' | 'journal'
-const TABS: readonly { id: TabId; label: string }[] = [
-  { id: 'artifacts', label: 'Artefacts' },
-  { id: 'proofs', label: 'Preuves' },
-  { id: 'assumptions', label: 'Hypothèses' },
-  { id: 'journal', label: 'Journal' },
-]
+export type IssueTabId = 'resume' | 'deroule' | 'activite' | 'artefacts' | 'preuves' | 'hypotheses' | 'journal' | 'couts'
 
-function Header({
-  ticket,
-  flow,
-}: {
-  ticket: Ticket
-  flow: FlowRun | undefined
-}) {
-  const cost = useTicketCost(ticket.key).data
+const TAB_LABEL: Record<IssueTabId, string> = {
+  resume: 'Résumé',
+  deroule: 'Déroulé',
+  activite: 'Activité',
+  artefacts: 'Artefacts',
+  preuves: 'Preuves',
+  hypotheses: 'Hypothèses',
+  journal: 'Journal',
+  couts: 'Coûts',
+}
+const FLOW_TABS: readonly IssueTabId[] = ['resume', 'deroule', 'activite', 'artefacts', 'preuves', 'hypotheses', 'journal', 'couts']
+const NO_FLOW_TABS: readonly IssueTabId[] = ['resume', 'couts']
+const PANEL_PREFIX = 'issue'
+
+const isTabId = (value: unknown): value is IssueTabId => typeof value === 'string' && value in TAB_LABEL
+
+const BLOCKED_STEP = new Set(['failed', 'escalated'])
+
+/** Step needing a human: failed, escalated or waiting for a decision. */
+function hasBlockedStep(flow: FlowRun | undefined): boolean {
+  return flow ? Object.values(flow.steps).some((step) => BLOCKED_STEP.has(step.status) || step.status === 'waiting_human') : false
+}
+
+function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | undefined; activity: Activity }) {
   const pr = useTicketPr(ticket.key, true).data
+  const total = costLabel(useTicketCost(ticket.key).data)
   const flowPr = flow?.pr ?? null
   const flowActive = flow ? ACTIVE_FLOW.has(flow.status) : false
   const prNumber = pr?.number ?? flowPr?.number
   const prUrl = pr?.url ?? flowPr?.url ?? undefined
-  const total = costLabel(cost)
   const prRepo = pr?.repo ?? flowPr?.repository ?? ''
   const updatable = prNumber !== undefined && prRepo !== '' && !/merged|closed/i.test(pr?.state ?? '')
-  const lane = ticket.phase === 'to-test' || ticket.phase === 'testing' ? 'test' : ticket.phase === 'dev' ? 'dev' : null
   const status = flow ? flowIconStatus(flow.status) : ticketIconStatus(ticket)
   const column = columnOf(ticket)
   const columnLabel = COLUMNS.find((entry) => entry.id === column)?.label
   const flowPill = flow ? FLOW_PILL[flow.status] : undefined
   return (
-    <header className="space-y-3 rounded-card border border-line bg-card p-4">
+    <header className="space-y-2 rounded-card border border-line bg-card p-3">
       <Link to="/board" className="-my-2 inline-flex min-h-10 items-center gap-1 text-xs text-ink-faint hover:text-ink-muted">
         <Icon name="chevronLeft" size={12} />
         Board
@@ -94,6 +106,38 @@ function Header({
           </Pill>
         ) : null}
         {flowPill ? <Pill tone={flowPill.tone}>{flowPill.label}</Pill> : null}
+        <HeaderLiveness activity={activity} />
+        {prNumber !== undefined ? (
+          <Pill tone="accent">
+            <Icon name="merge" size={12} />
+            {prUrl ? (
+              <a href={prUrl} target="_blank" rel="noreferrer noopener" className="hover:underline">
+                PR #{prNumber}
+              </a>
+            ) : (
+              `PR #${prNumber}`
+            )}
+          </Pill>
+        ) : null}
+        <MergeStateBadge pr={pr} />
+        {total ? (
+          <span className="flex items-center gap-1" title="Coût total">
+            <Icon name="budget" size={12} className="text-ink-faint" />
+            {total}
+          </span>
+        ) : null}
+      </div>
+      {flow ? <IssueActions flow={flow} ticket={ticket} pr={updatable ? { repo: prRepo, number: prNumber } : null} /> : null}
+    </header>
+  )
+}
+
+function Summary({ ticket, body, flow }: { ticket: Ticket; body: string | undefined; flow: FlowRun | undefined }) {
+  const pr = useTicketPr(ticket.key, true).data
+  const lane = ticket.phase === 'to-test' || ticket.phase === 'testing' ? 'test' : ticket.phase === 'dev' ? 'dev' : null
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
         {flow ? <span className="font-mono text-ink-soft">{flow.def.id}</span> : null}
         {flow ? <span>{FLOW_LABEL[flow.status] ?? flow.status}</span> : <span className="font-mono text-ink-faint">{ticket.status}</span>}
         {lane ? <span className="rounded border border-line px-1.5">{`voie ${lane}`}</span> : null}
@@ -104,68 +148,78 @@ function Header({
           </span>
         ) : null}
         {ticket.milestone ? <span>{ticket.milestone.title}</span> : null}
-        {prNumber !== undefined ? (
-          <span className="flex items-center gap-1">
-            <Icon name="merge" size={12} className="text-ink-faint" />
-            {prUrl ? (
-              <a href={prUrl} target="_blank" rel="noreferrer noopener" className="-my-3 inline-block py-3 text-accent hover:underline">
-                PR #{prNumber}
-              </a>
-            ) : (
-              `PR #${prNumber}`
-            )}
-            {pr?.state ? ` · ${pr.state}` : ''}
-            {typeof pr?.additions === 'number' ? ` · +${pr.additions} −${pr.deletions ?? 0}` : ''}
-            {typeof pr?.changedFiles === 'number' ? ` · ${pr.changedFiles} fichiers` : ''}
-          </span>
-        ) : null}
-        <MergeStateBadge pr={pr} />
-        {total ? (
-          <span className="flex items-center gap-1" title="Coût total">
-            <Icon name="budget" size={12} className="text-ink-faint" />
-            {total}
+        {pr?.number !== undefined ? (
+          <span>
+            {pr.state ? `PR ${pr.state}` : ''}
+            {typeof pr.additions === 'number' ? ` · +${pr.additions} −${pr.deletions ?? 0}` : ''}
+            {typeof pr.changedFiles === 'number' ? ` · ${pr.changedFiles} fichiers` : ''}
           </span>
         ) : null}
       </div>
       <UnblockBlock ticket={ticket} flow={flow} />
       <ForceMove ticket={ticket} />
-      {flow ? (
-        <IssueActions
-          flow={flow}
-          ticket={ticket}
-          pr={updatable ? { repo: prRepo, number: prNumber } : null}
-        />
+      {flow && (isMergePending(flow) || columnOf(ticket) === 'merge') ? <MergeOverview ticket={ticket} flow={flow} body={body ?? ""} /> : null}
+      {body ? (
+        <section aria-label="Description de l'issue" className="rounded-card border border-line bg-card text-sm text-ink-muted">
+          <h2 className="px-4 pt-2 text-sm font-medium text-ink">Description de l'issue</h2>
+          <pre className="px-4 py-3 text-xs whitespace-pre-wrap">{body}</pre>
+        </section>
       ) : null}
-    </header>
+    </>
   )
 }
 
-function FlowDetails({ flow, runIds, showGate }: { flow: FlowRun; runIds: readonly string[]; showGate: boolean }) {
-  const [tab, setTab] = useState<TabId>('artifacts')
+interface ViewProps {
+  ticket: Ticket
+  body: string | undefined
+  flow: FlowRun | undefined
+  flowError: string | null
+}
+
+function IssueView({ ticket, body, flow, flowError }: ViewProps) {
+  const runIds = useMemo(() => runIdsOf(flow), [flow])
+  const refs = useMemo(() => (flow ? sessionRefs(flow) : []), [flow])
+  const currentId = refs[0]?.id ?? null
+  const activity = useSessionActivity(currentId)
+  const liveness = useLiveness(activity)
+  const { recovery } = useRecovery(ticket, flow)
+  const search = useSearch({ strict: false }) as { tab?: unknown }
+  const navigate = useNavigate()
+
+  const available = flow ? FLOW_TABS : NO_FLOW_TABS
+  const fallback: IssueTabId = flow && activity.info?.status === 'running' ? 'activite' : 'resume'
+  const selected = isTabId(search.tab) && available.includes(search.tab) ? search.tab : fallback
+  const select = (tab: IssueTabId) => {
+    void navigate({ to: '.', search: ((previous: Record<string, unknown>) => ({ ...previous, tab })) as never, replace: true })
+  }
+
+  const attention: Partial<Record<IssueTabId, string>> = {}
+  if (recovery.needed) attention.resume = 'À débloquer'
+  if (hasBlockedStep(flow)) attention.deroule = 'Étape bloquée ou en attente de décision'
+  if (NEEDS_ATTENTION.has(liveness)) attention.activite = activity.awaitingReply ? "L'agent attend une réponse" : 'Session à vérifier'
+  const tabs: TabDef<IssueTabId>[] = available.map((id) => ({ id, label: TAB_LABEL[id], attention: attention[id] }))
+
   return (
     <>
-      <Timeline key={flow.key} flow={flow} showGate={showGate} />
-      <DoctorPanel flowKey={flow.key} />
-      <div>
-        <div role="tablist" className="mb-3 inline-flex max-w-full overflow-x-auto rounded-md border border-line bg-canvas p-0.5">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === entry.id}
-              className={`min-h-10 rounded px-3 text-xs font-medium ${tab === entry.id ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink'}`}
-              onClick={() => setTab(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-        {tab === 'artifacts' ? <ArtifactsTab runIds={runIds} /> : null}
-        {tab === 'proofs' ? <ProofsTab runIds={runIds} /> : null}
-        {tab === 'assumptions' ? <AssumptionsTab runIds={runIds} /> : null}
-        {tab === 'journal' ? <JournalTab flowKey={flow.key} /> : null}
-      </div>
+      <Header ticket={ticket} flow={flow} activity={activity} />
+      {flowError ? <p className={`text-sm ${flowError.startsWith('Pas de flow') ? 'text-ink-faint' : 'text-rose-400'}`}>{flowError}</p> : null}
+      {flow ? <GateCard flow={flow} /> : null}
+      <TabBar tabs={tabs} selected={selected} onSelect={select} label="Sections de l'issue" idPrefix={PANEL_PREFIX} />
+      <TabPanel idPrefix={PANEL_PREFIX} id={selected}>
+        {selected === 'resume' ? <Summary ticket={ticket} body={body} flow={flow} /> : null}
+        {flow && selected === 'deroule' ? (
+          <>
+            <Timeline key={flow.key} flow={flow} showGate={false} />
+            <DoctorPanel flowKey={flow.key} />
+          </>
+        ) : null}
+        {flow && selected === 'activite' ? <ActivityTab flow={flow} currentId={currentId} currentActivity={activity} /> : null}
+        {flow && selected === 'artefacts' ? <ArtifactsTab runIds={runIds} /> : null}
+        {flow && selected === 'preuves' ? <ProofsTab runIds={runIds} /> : null}
+        {flow && selected === 'hypotheses' ? <AssumptionsTab runIds={runIds} /> : null}
+        {flow && selected === 'journal' ? <JournalTab flowKey={flow.key} /> : null}
+        {selected === 'couts' ? <CostSection ticketKey={ticket.key} /> : null}
+      </TabPanel>
     </>
   )
 }
@@ -174,8 +228,6 @@ export default function IssuePage() {
   const { key = '' } = useParams({ strict: false })
   const ticket = useTicket(key)
   const flow = useFlow(key)
-  const flowData = flow.data
-  const runIds = useMemo(() => runIdsOf(flowData), [flowData])
 
   if (ticket.isPending) return <p className="text-ink-faint">Chargement…</p>
   if (ticket.isError) {
@@ -187,40 +239,10 @@ export default function IssuePage() {
       <p className="text-rose-400">Issue illisible : {ticket.error.message}</p>
     )
   }
-
+  const flowError = flow.isError ? (isNotFound(flow.error) ? 'Pas de flow actif pour cette issue.' : `Flow illisible : ${flow.error.message}`) : null
   return (
     <section className="mx-auto max-w-7xl space-y-4">
-      <Header ticket={ticket.data.ticket} flow={flowData} />
-      {flow.isError ? (
-        isNotFound(flow.error) ? (
-          <p className="text-sm text-ink-faint">Pas de flow actif pour cette issue.</p>
-        ) : (
-          <p className="text-sm text-rose-400">Flow illisible : {flow.error.message}</p>
-        )
-      ) : null}
-      {flowData && (isMergePending(flowData) || columnOf(ticket.data.ticket) === 'merge') ? (
-        <>
-          <GateCard flow={flowData} />
-          <MergeOverview ticket={ticket.data.ticket} flow={flowData} body={ticket.data.body} />
-          <details className="rounded-card border border-line bg-card">
-            <summary className="min-h-10 cursor-pointer px-4 py-2 text-sm font-medium text-ink select-none">
-              Déroulé du flow, artefacts et journal
-            </summary>
-            <div className="p-3">
-              <FlowDetails flow={flowData} runIds={runIds} showGate={false} />
-            </div>
-          </details>
-        </>
-      ) : flowData ? (
-        <FlowDetails flow={flowData} runIds={runIds} showGate />
-      ) : null}
-      <CostSection ticketKey={ticket.data.ticket.key} />
-      {ticket.data.body ? (
-        <details className="rounded-card border border-line bg-card text-sm text-ink-muted">
-          <summary className="min-h-10 cursor-pointer px-4 py-2 font-medium text-ink">Description de l'issue</summary>
-          <pre className="border-t border-line px-4 py-3 text-xs whitespace-pre-wrap">{ticket.data.body}</pre>
-        </details>
-      ) : null}
+      <IssueView ticket={ticket.data.ticket} body={ticket.data.body} flow={flow.data} flowError={flowError} />
     </section>
   )
 }

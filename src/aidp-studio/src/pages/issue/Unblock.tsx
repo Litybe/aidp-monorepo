@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
@@ -21,15 +22,22 @@ export function factsOfSummary(ticket: Ticket): FlowFacts | null {
 /** Retry / skip of one step; the skip asks first. */
 export function StepActions({ flowKey, stepId }: { flowKey: string; stepId: string }) {
   const post = useApiAction((path: string) => apiPost(path))
+  const pending = post.feedback.pending
+  const [verb, setVerb] = useState<'retry' | 'skip'>('retry')
+  const run = (next: 'retry' | 'skip') => {
+    setVerb(next)
+    post.run(routes.step(flowKey, stepId, next))
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <ActionButton label="Relancer l'étape" tone="primary" icon="refresh" onRun={() => post.run(routes.step(flowKey, stepId, 'retry'))} />
+      <ActionButton label="Relancer l'étape" tone="primary" icon="refresh" disabled={pending} onRun={() => run('retry')} />
       <ActionButton
         label="Passer l'étape"
         confirm={`Passer l'étape ${stepId} ?`}
-        onRun={() => post.run(routes.step(flowKey, stepId, 'skip'))}
+        disabled={pending}
+        onRun={() => run('skip')}
       />
-      <FeedbackLine feedback={post.feedback} />
+      <FeedbackLine feedback={post.feedback} doneLabel={verb === 'retry' ? 'Étape relancée' : 'Étape passée'} />
     </div>
   )
 }

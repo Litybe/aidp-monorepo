@@ -7,7 +7,7 @@
 # `max` alone escalates the run at once, nothing after it runs).
 # Start with POST /api/tickets/:key/flow {"flow": "game-doc"}.
 id: game-doc
-version: 2
+version: 3
 inputs:
   ticket: { required: true }
 settings:
@@ -67,5 +67,5 @@ steps:
       - { id: merge, kind: action, use: gh.merge }
   - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
   - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
-  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge, when: "steps.merge.outputs.merged == true" }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
