@@ -1,5 +1,6 @@
 //! Shared widgets. Nothing here animates or repaints by itself.
 pub mod images;
+pub mod settle;
 pub mod toasts;
 
 use crate::actions::{ActionState, Actions};
