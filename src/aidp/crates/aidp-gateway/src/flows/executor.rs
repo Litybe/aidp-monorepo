@@ -956,11 +956,18 @@ impl Executor {
     }
 
     fn cancel_session(&self, repo: &str, state: &FlowState, step: &str) -> anyhow::Result<()> {
-        let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let effect = effect_id(step, iteration, EffectName::StartPipeline.as_str());
+        let launches: Vec<String> = (0..=state.steps.get(step).map_or(0, |s| s.iteration))
+            .map(|iteration| effect_id(step, iteration, EffectName::StartPipeline.as_str()))
+            .collect();
         let mut runtime = self.store.load_runtime(repo, &state.key);
-        if let Some(session_id) = runtime.sessions.remove(&effect) {
-            self.ports.sessions.cancel(&session_id);
+        let mut cancelled = false;
+        for effect in launches {
+            if let Some(session_id) = runtime.sessions.remove(&effect) {
+                self.ports.sessions.cancel(&session_id);
+                cancelled = true;
+            }
+        }
+        if cancelled {
             self.store.save_runtime(repo, &state.key, &runtime)?;
         }
         Ok(())
