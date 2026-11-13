@@ -10,6 +10,8 @@ use std::time::Duration;
 pub enum ApiError {
     /// No answer (network error, or a non-JSON 5xx).
     Unreachable,
+    /// The daemon accepted the connection but did not answer in time.
+    Timeout,
     /// The daemon answered an error. `errors` lists the 400 validation messages, when any.
     Http {
         status: u16,
@@ -41,6 +43,7 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ApiError::Unreachable => f.write_str("daemon injoignable"),
+            ApiError::Timeout => f.write_str("daemon lent, réessayer"),
             ApiError::Http {
                 message, errors, ..
             } if !errors.is_empty() => {
@@ -94,6 +97,21 @@ struct Inner {
 pub struct Client(Arc<Inner>);
 
 const MAX_BODY: u64 = 16 * 1024 * 1024;
+const GET_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn is_timeout(e: &ureq::Error) -> bool {
+    let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
+    while let Some(s) = src {
+        if let Some(io) = s.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            );
+        }
+        src = s.source();
+    }
+    false
+}
 
 impl Client {
     pub fn new(base: &str, token: Option<String>) -> Self {
@@ -181,6 +199,7 @@ impl Client {
                     errors: validation_errors(&body),
                 }
             }
+            ureq::Error::Transport(_) if is_timeout(&e) => ApiError::Timeout,
             ureq::Error::Transport(_) => ApiError::Unreachable,
         }
     }
@@ -209,7 +228,7 @@ impl Client {
             req = req.set("Authorization", &a);
         }
         let res = match (method, body) {
-            (Method::Get, _) => req.call(),
+            (Method::Get, _) => req.timeout(GET_TIMEOUT).call(),
             (_, Some(b)) => req
                 .set("Content-Type", "application/json")
                 .send_string(&b.to_string()),
@@ -312,6 +331,12 @@ mod tests {
         let b: Value = serde_json::json!({"error":"bad","errors":["a",{"message":"b"},3]});
         assert_eq!(validation_errors(&b), vec!["a", "b"]);
         assert!(validation_errors(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn timeout_message() {
+        assert_eq!(ApiError::Timeout.to_string(), "daemon lent, réessayer");
+        assert!(!ApiError::Timeout.is_unreachable());
     }
 
     #[test]

@@ -340,11 +340,15 @@ impl MemoryPage {
                         let pad = vec2(12.0, 4.0);
                         let inner = rect.shrink2(pad);
                         let p = ui.painter().with_clip_rect(rect);
-                        let title = p.layout_no_wrap(
+                        let mut tj = LayoutJob::simple_singleline(
                             m.title.clone(),
                             egui::TextStyle::Body.resolve(ui.style()),
                             t.ink,
                         );
+                        tj.wrap.max_width = inner.width();
+                        tj.wrap.max_rows = 1;
+                        tj.wrap.break_anywhere = true;
+                        let title = p.layout_job(tj);
                         p.galley(inner.left_top(), title, t.ink);
                         let meta = meta_job(m, inner.width());
                         let g = p.layout_job(meta);
