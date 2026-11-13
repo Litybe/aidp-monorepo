@@ -56,7 +56,7 @@ impl UnityPage {
                 queue::card(ui, cx);
                 ui::card(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Scénarios et recordings").strong());
+                    ui.label(RichText::new("Scénarios et recordings").family(crate::theme::bold_family()));
                     ui.label(
                         RichText::new(
                             "P7 : bibliothèque de scénarios, non-régression et enregistrement de repro.",
@@ -145,7 +145,7 @@ impl UnityPage {
 fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(title).family(crate::theme::bold_family()));
         add(ui);
     });
     ui.add_space(theme::GAP);

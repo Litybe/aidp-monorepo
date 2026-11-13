@@ -257,9 +257,14 @@ impl ArtPage {
                         ui.add_space(theme::GAP);
                         ui.horizontal(|ui| {
                             if ticket.is_empty() {
-                                ui.label(RichText::new("Sans issue").strong());
+                                ui.label(
+                                    RichText::new("Sans issue").family(crate::theme::bold_family()),
+                                );
                             } else if ui
-                                .link(RichText::new(ticket_label(ticket)).strong())
+                                .link(
+                                    RichText::new(ticket_label(ticket))
+                                        .family(crate::theme::bold_family()),
+                                )
                                 .clicked()
                             {
                                 cx.open_issue(ticket);
@@ -302,10 +307,11 @@ impl ArtPage {
 
     fn filters(&mut self, ui: &mut Ui, tickets: &[&Ticket], title_of: &dyn Fn(&str) -> String) {
         ui.horizontal_wrapped(|ui| {
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.draft)
-                    .desired_width(320.0)
-                    .hint_text("Rechercher (issue, run, fichier) + Entrée"),
+            let r = ui::search_field(
+                ui,
+                &mut self.draft,
+                "Rechercher (issue, run, fichier) + Entrée",
+                300.0,
             );
             if r.lost_focus() && self.draft.trim() != self.q {
                 self.q = self.draft.trim().to_string();
@@ -461,7 +467,10 @@ impl ArtPage {
         ui::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(title_of(run.ticket.as_deref().unwrap_or(""))).strong());
+                ui.label(
+                    RichText::new(title_of(run.ticket.as_deref().unwrap_or("")))
+                        .family(crate::theme::bold_family()),
+                );
                 ui::muted(
                     ui,
                     &format!(

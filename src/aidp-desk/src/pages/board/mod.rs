@@ -153,7 +153,6 @@ impl BoardPage {
     fn header(&mut self, ui: &mut Ui, cx: &mut Cx, loaded: bool, paused: bool) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Board");
             if let (true, Some(c)) = (loaded, &self.cache) {
                 let filtering = if self.filters.active() {
                     " affichés"
@@ -235,11 +234,7 @@ impl BoardPage {
                     self.filters.kind = kind;
                 }
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filters.query)
-                    .hint_text("Titre ou #numéro")
-                    .desired_width(180.0),
-            );
+            ui::search_field(ui, &mut self.filters.query, "Titre ou #numéro", 140.0);
             let route_name = ROUTES
                 .iter()
                 .find(|r| r.0 == self.filters.route)
@@ -408,10 +403,10 @@ fn pick<'a>(
 
 fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &mut Vec<Cmd>) {
     let h = ui.available_height().max(120.0);
-    let t = theme::get();
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = theme::CARD_GAP;
             ui.horizontal_top(|ui| {
                 for (n, col) in COLUMNS.iter().enumerate() {
                     let label = col.label();
@@ -421,29 +416,22 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
                             strip(ui, *col, label, h);
                             return;
                         }
-                        // top-down: a frame inherits the row's left-to-right layout otherwise.
                         let top_down = egui::Layout::top_down(egui::Align::Min);
                         ui.allocate_ui_with_layout(egui::vec2(COL_W, h), top_down, |ui| {
-                            egui::Frame::new()
-                                .fill(t.panel)
-                                .stroke(egui::Stroke::new(1.0, t.line))
-                                .corner_radius(theme::RADIUS)
-                                .inner_margin(6)
-                                .show(ui, |ui| {
-                                    ui.set_width(COL_W - 14.0);
-                                    ui.set_height(h - 14.0);
-                                    ui.horizontal(|ui| {
-                                        ui.colored_label(col.tone().color(), "•");
-                                        ui.label(RichText::new(label).strong().small());
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| ui::pill(ui, &idx.len().to_string(), Tone::Muted),
-                                        );
-                                    });
-                                    ui::virtual_list(ui, card::ROW_H, idx.len(), |ui, i| {
-                                        card::draw(ui, &tickets[idx[i]], env, out);
-                                    });
-                                });
+                            ui.set_width(COL_W);
+                            ui.horizontal(|ui| {
+                                ui.add_space(2.0);
+                                ui::dot(ui, col.tone());
+                                ui.label(
+                                    RichText::new(label).small().color(theme::get().ink_muted),
+                                );
+                                ui::count_pill(ui, idx.len());
+                            });
+                            ui.add_space(2.0);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            ui::virtual_list(ui, card::ROW_H, idx.len(), |ui, i| {
+                                card::draw(ui, &tickets[idx[i]], env, out);
+                            });
                         });
                     });
                 }
@@ -451,26 +439,28 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
         });
 }
 
-/// An empty column folds into a thin strip: label and zero.
+/// An empty column folds into a thin rail: dot and the label written upwards.
 fn strip(ui: &mut Ui, col: Col, label: &str, h: f32) {
     let t = theme::get();
-    ui.allocate_ui(egui::vec2(STRIP_W, h), |ui| {
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0, t.line))
-            .corner_radius(theme::RADIUS)
-            .inner_margin(4)
-            .show(ui, |ui| {
-                ui.set_width(STRIP_W - 10.0);
-                ui.set_height(h - 10.0);
-                ui.vertical_centered(|ui| {
-                    ui.colored_label(col.tone().color(), "•");
-                    for ch in label.chars().filter(|c| !c.is_whitespace()) {
-                        ui.label(RichText::new(ch.to_string()).small().color(t.ink_faint));
-                    }
-                    ui.label(RichText::new("0").small().color(t.ink_faint));
-                })
-                .response
-                .on_hover_text(label);
-            });
-    });
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(STRIP_W, h), egui::Sense::hover());
+    ui.painter().rect_filled(rect, theme::RADIUS, t.panel);
+    ui.painter().circle_filled(
+        egui::pos2(rect.center().x, rect.top() + 14.0),
+        3.0,
+        col.tone().color(),
+    );
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(theme::SIZE_SMALL),
+        t.ink_faint,
+    );
+    let pos = egui::pos2(
+        rect.center().x - galley.size().y / 2.0,
+        rect.top() + 28.0 + galley.size().x,
+    );
+    ui.painter().add(
+        egui::epaint::TextShape::new(pos, galley, t.ink_faint)
+            .with_angle(-std::f32::consts::FRAC_PI_2),
+    );
+    r.on_hover_text(label);
 }

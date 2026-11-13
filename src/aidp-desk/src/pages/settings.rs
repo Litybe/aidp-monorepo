@@ -143,7 +143,7 @@ fn saved_text(reply: &Value) -> String {
 fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(title).family(crate::theme::bold_family()));
         ui.add_space(4.0);
         add(ui);
     });
@@ -185,7 +185,6 @@ impl SettingsPage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(900.0);
                 self.routing_card(ui, cx);
                 self.models_card(ui, cx);
                 slots_card(ui, cx);

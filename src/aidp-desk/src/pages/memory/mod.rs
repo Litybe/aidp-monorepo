@@ -177,7 +177,6 @@ impl MemoryPage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(1000.0);
                 ui::muted(
                     ui,
                     "Faits, préférences et propositions apprises par les runs.",
@@ -267,11 +266,7 @@ impl MemoryPage {
                         ui.selectable_value(kind, k.to_string(), kind_label(k));
                     }
                 });
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.draft)
-                    .desired_width(200.0)
-                    .hint_text("texte, titre, tag"),
-            );
+            let r = ui::search_field(ui, &mut self.draft, "texte, titre, tag", 180.0);
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button("Filtrer").clicked() || enter {
                 self.q = self.draft.trim().to_string();
@@ -394,7 +389,7 @@ impl MemoryPage {
         }
         ui::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(&m.title).strong());
+            ui.label(RichText::new(&m.title).family(crate::theme::bold_family()));
             let mut meta = format!(
                 "{} · {} · {}",
                 m.id,
@@ -543,15 +538,12 @@ impl MemoryPage {
         ui::card(ui, |ui| {
             ui.label(
                 RichText::new("Recherche dans le corpus")
-                    .strong()
+                    .family(crate::theme::bold_family())
                     .size(15.0),
             );
             ui.horizontal_wrapped(|ui| {
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.search_draft)
-                        .desired_width(300.0)
-                        .hint_text("vitesse du Rigidbody2D"),
-                );
+                let r =
+                    ui::search_field(ui, &mut self.search_draft, "vitesse du Rigidbody2D", 280.0);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let source = &mut self.source;
                 egui::ComboBox::from_id_salt("rag-source")

@@ -67,6 +67,7 @@ pub struct Pty {
     seen: Arc<AtomicU64>,
     size: (u16, u16, u16, u16), // cols, lines, cell w, cell h
     scroll_px: f32,
+    was_focused: bool,
 }
 
 impl Drop for Pty {
@@ -75,7 +76,7 @@ impl Drop for Pty {
     }
 }
 
-const FONT: f32 = 14.0;
+const FONT: f32 = 13.0;
 
 impl Pty {
     pub fn spawn(
@@ -123,6 +124,7 @@ impl Pty {
             seen,
             size: (100, 30, 8, 16),
             scroll_px: 0.0,
+            was_focused: false,
         })
     }
 
@@ -151,12 +153,9 @@ impl Pty {
         let ctx = ui.ctx().clone();
         self.seen.store(ctx.cumulative_pass_nr(), Ordering::Relaxed);
         let font = FontId::monospace(FONT);
-        let (cw, ch) = ui.fonts(|f| {
-            (
-                f.glyph_width(&font, 'M').round().max(1.0),
-                f.row_height(&font).round(),
-            )
-        });
+        let ppp = ctx.pixels_per_point();
+        let snap = |v: f32| (v * ppp).round().max(1.0) / ppp;
+        let (cw, ch) = ui.fonts(|f| (snap(f.glyph_width(&font, 'M')), snap(f.row_height(&font))));
         self.resize(
             (rect.width() / cw) as u16,
             (rect.height() / ch) as u16,
@@ -185,10 +184,23 @@ impl Pty {
             });
         }
         let has_focus = resp.has_focus();
+        let mode = *self.term.lock().mode();
+        if mode.contains(TermMode::FOCUS_IN_OUT) && has_focus != self.was_focused {
+            self.write(if has_focus {
+                b"[I".to_vec()
+            } else {
+                b"[O".to_vec()
+            });
+        }
+        self.was_focused = has_focus;
+        let reporting = mode.intersects(TermMode::MOUSE_MODE) && !ctx.input(|i| i.modifiers.shift);
+        if reporting && resp.hovered() {
+            self.report_mouse(&ctx, rect, cw, ch);
+        }
         if has_focus {
             self.input(&ctx);
         }
-        if resp.hovered() {
+        if resp.hovered() && !reporting {
             self.scroll_px += ctx.input(|i| i.smooth_scroll_delta.y);
             let n = (self.scroll_px / ch).trunc();
             if n != 0.0 {
@@ -208,9 +220,68 @@ impl Pty {
                 }
             }
         }
-        self.mouse(&resp, rect, cw, ch);
+        if !reporting {
+            self.mouse(&resp, rect, cw, ch);
+        }
         self.paint(ui, rect, cw, ch, has_focus || focused);
         resp.clicked() || resp.drag_started()
+    }
+
+    fn report_mouse(&mut self, ctx: &egui::Context, rect: Rect, cw: f32, ch: f32) {
+        let mode = *self.term.lock().mode();
+        let drag = mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION);
+        let (cols, lines, ..) = self.size;
+        let cell = |p: Pos2| {
+            let x = (((p.x - rect.min.x).max(0.0) / cw) as usize).min(cols as usize - 1) + 1;
+            let y = (((p.y - rect.min.y).max(0.0) / ch) as usize).min(lines as usize - 1) + 1;
+            (x, y)
+        };
+        let events = ctx.input(|i| i.events.clone());
+        for e in events {
+            let (b, pos, press) = match e {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    ..
+                } if rect.contains(pos) => {
+                    let b = match button {
+                        egui::PointerButton::Primary => 0,
+                        egui::PointerButton::Middle => 1,
+                        egui::PointerButton::Secondary => 2,
+                        _ => continue,
+                    };
+                    (b, pos, pressed)
+                }
+                egui::Event::PointerMoved(pos)
+                    if drag && rect.contains(pos) && ctx.input(|i| i.pointer.any_down()) =>
+                {
+                    (32, pos, true)
+                }
+                egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => {
+                    let Some(pos) = ctx.pointer_hover_pos().filter(|p| rect.contains(*p)) else {
+                        continue;
+                    };
+                    (if delta.y > 0.0 { 64 } else { 65 }, pos, true)
+                }
+                _ => continue,
+            };
+            let (x, y) = cell(pos);
+            let seq = if mode.contains(TermMode::SGR_MOUSE) {
+                format!("\x1b[<{b};{x};{y}{}", if press { 'M' } else { 'm' }).into_bytes()
+            } else {
+                let b = if press { b } else { 3 };
+                vec![
+                    0x1b,
+                    b'[',
+                    b'M',
+                    32 + b as u8,
+                    32 + x.min(223) as u8,
+                    32 + y.min(223) as u8,
+                ]
+            };
+            self.write(seq);
+        }
     }
 
     fn point(&self, p: Pos2, rect: Rect, cw: f32, ch: f32) -> (Point, Side) {
@@ -297,14 +368,29 @@ impl Pty {
         let t = self.term.lock();
         let c = t.renderable_content();
         let off = c.display_offset as i32;
+        let sel_bg = crate::theme::alpha(crate::theme::get().accent, 70);
+        let mut run: Option<(f32, f32, f32, Color32)> = None;
+        let mut glyphs = Vec::new();
+        let flush = |run: &mut Option<(f32, f32, f32, Color32)>| {
+            if let Some((x0, x1, y, col)) = run.take() {
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + ch)),
+                    0.0,
+                    col,
+                );
+            }
+        };
         for cell in c.display_iter {
             let f = cell.flags;
             if f.contains(Flags::WIDE_CHAR_SPACER) || f.contains(Flags::HIDDEN) {
                 continue;
             }
             let (mut fg, mut bg) = (color(cell.fg, true), color(cell.bg, false));
-            if f.contains(Flags::INVERSE) != c.selection.is_some_and(|s| s.contains(cell.point)) {
+            if f.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
+            }
+            if c.selection.is_some_and(|s| s.contains(cell.point)) {
+                bg = sel_bg;
             }
             if f.intersects(Flags::DIM | Flags::DIM_BOLD) {
                 fg = fg.linear_multiply(0.7);
@@ -318,15 +404,25 @@ impl Pty {
             } else {
                 cw
             };
-            if bg != BG {
-                painter.rect_filled(
-                    Rect::from_min_size(pos, Vec2::new(w + 0.5, ch + 0.5)),
-                    0.0,
-                    bg,
-                );
+            match &mut run {
+                Some((_, x1, y, col))
+                    if *y == pos.y && *col == bg && (*x1 - pos.x).abs() < 0.01 =>
+                {
+                    *x1 = pos.x + w;
+                }
+                _ => {
+                    flush(&mut run);
+                    if bg != BG {
+                        run = Some((pos.x, pos.x + w, pos.y, bg));
+                    }
+                }
             }
-            if cell.c != ' ' && cell.c != '\0' {
-                painter.text(pos, egui::Align2::LEFT_TOP, cell.c, font.clone(), fg);
+            glyphs.push((pos, w, cell.c, fg, f));
+        }
+        flush(&mut run);
+        for (pos, w, c, fg, f) in glyphs {
+            if c != ' ' && c != '\0' && !draw_block(&painter, c, pos, w, ch, fg) {
+                painter.text(pos, egui::Align2::LEFT_TOP, c, font.clone(), fg);
             }
             if f.intersects(Flags::UNDERLINE | Flags::DOUBLE_UNDERLINE) {
                 let y = pos.y + ch - 1.0;
@@ -342,21 +438,93 @@ impl Pty {
                 ),
                 Vec2::new(cw, ch),
             );
-            if focused {
-                painter.rect_filled(r, 0.0, FG.linear_multiply(0.6));
-            } else {
+            let (bar, under) = (
+                c.cursor.shape == alacritty_terminal::vte::ansi::CursorShape::Beam,
+                c.cursor.shape == alacritty_terminal::vte::ansi::CursorShape::Underline,
+            );
+            if !focused {
                 painter.rect_stroke(r, 0.0, (1.0, FG), egui::StrokeKind::Inside);
+            } else if bar {
+                painter.rect_filled(Rect::from_min_size(r.min, Vec2::new(2.0, ch)), 0.0, FG);
+            } else if under {
+                painter.rect_filled(
+                    Rect::from_min_max(Pos2::new(r.min.x, r.max.y - 2.0), r.max),
+                    0.0,
+                    FG,
+                );
+            } else {
+                painter.rect_filled(r, 0.0, FG.linear_multiply(0.6));
             }
         }
     }
 }
 
-const BG: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
-const FG: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xd8);
+const BG: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0f);
+const FG: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 const ANSI: [u32; 16] = [
-    0x181818, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666,
-    0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
+    0x1c1c1f, 0xf0554d, 0x3fb950, 0xe5a13a, 0x5b9dff, 0xb48ef0, 0x4cc2c4, 0xc4c4c8, 0x5a5a60,
+    0xff7b72, 0x56d364, 0xf0c060, 0x79b8ff, 0xd2a8ff, 0x76e3ea, 0xededed,
 ];
+
+const HEAVY: &str =
+    "\u{2501}\u{2503}\u{250f}\u{2513}\u{2517}\u{251b}\u{2523}\u{252b}\u{2533}\u{253b}\u{254b}";
+
+/// Box-drawing and block characters drawn as rects so neighbouring cells join without gaps.
+fn draw_block(p: &egui::Painter, c: char, pos: Pos2, w: f32, h: f32, fg: Color32) -> bool {
+    let cx = pos.x + (w / 2.0).floor();
+    let cy = pos.y + (h / 2.0).floor();
+    let (x1, y1) = (pos.x + w, pos.y + h);
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32, col: Color32| {
+        p.rect_filled(
+            Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)),
+            0.0,
+            col,
+        );
+    };
+    match c {
+        '\u{2588}' => rect(pos.x, pos.y, x1, y1, fg),
+        '\u{2580}' => rect(pos.x, pos.y, x1, cy, fg),
+        '\u{2584}' => rect(pos.x, cy, x1, y1, fg),
+        '\u{258c}' => rect(pos.x, pos.y, cx, y1, fg),
+        '\u{2590}' => rect(cx, pos.y, x1, y1, fg),
+        '\u{2591}'..='\u{2593}' => {
+            let a = [60, 120, 180][c as usize - 0x2591];
+            rect(pos.x, pos.y, x1, y1, crate::theme::alpha(fg, a));
+        }
+        '\u{2500}'..='\u{257f}' => {
+            let (l, r, u, d) = match c {
+                '\u{2500}' | '\u{2501}' | '\u{2550}' => (1, 1, 0, 0),
+                '\u{2502}' | '\u{2503}' | '\u{2551}' => (0, 0, 1, 1),
+                '\u{250c}' | '\u{256d}' | '\u{250f}' | '\u{2554}' => (0, 1, 0, 1),
+                '\u{2510}' | '\u{256e}' | '\u{2513}' | '\u{2557}' => (1, 0, 0, 1),
+                '\u{2514}' | '\u{2570}' | '\u{2517}' | '\u{255a}' => (0, 1, 1, 0),
+                '\u{2518}' | '\u{256f}' | '\u{251b}' | '\u{255d}' => (1, 0, 1, 0),
+                '\u{251c}' | '\u{2523}' | '\u{2560}' => (0, 1, 1, 1),
+                '\u{2524}' | '\u{252b}' | '\u{2563}' => (1, 0, 1, 1),
+                '\u{252c}' | '\u{2533}' | '\u{2566}' => (1, 1, 0, 1),
+                '\u{2534}' | '\u{253b}' | '\u{2569}' => (1, 1, 1, 0),
+                '\u{253c}' | '\u{254b}' | '\u{256c}' => (1, 1, 1, 1),
+                _ => return false,
+            };
+            let t: f32 = if HEAVY.contains(c) { 2.0 } else { 1.0 };
+            let (hx, hy) = (cx - (t / 2.0).floor(), cy - (t / 2.0).floor());
+            if l == 1 {
+                rect(pos.x, hy, hx + t, hy + t, fg);
+            }
+            if r == 1 {
+                rect(hx, hy, x1, hy + t, fg);
+            }
+            if u == 1 {
+                rect(hx, pos.y, hx + t, hy + t, fg);
+            }
+            if d == 1 {
+                rect(hx, hy, hx + t, y1, fg);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
 
 fn hex(h: u32) -> Color32 {
     Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8)
@@ -443,6 +611,12 @@ pub fn key_bytes(key: Key, m: Modifiers, app: bool) -> Option<Vec<u8>> {
         Key::F11 => tilde(23),
         Key::F12 => tilde(24),
         // Ctrl+letter -> C0 control; Alt+letter -> ESC prefix (no Text event on Windows with Alt).
+        k if m.alt && !m.ctrl => {
+            let n = k.name();
+            let c = n.chars().next().filter(|_| n.len() == 1)?;
+            let c = if m.shift { c } else { c.to_ascii_lowercase() };
+            format!("{c}").into_bytes()
+        }
         k if m.ctrl && !m.alt => {
             let n = k.name();
             let c = n

@@ -204,7 +204,12 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let c = if m.level == Level::Ok { t.ink } else { color };
-                    ui.label(RichText::new(pct.clone()).size(18.0).strong().color(c));
+                    ui.label(
+                        RichText::new(pct.clone())
+                            .size(18.0)
+                            .family(crate::theme::bold_family())
+                            .color(c),
+                    );
                 });
             });
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
@@ -239,6 +244,49 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
     ));
     if let Some(r) = input.resets_at_ms.filter(|r| *r > now_ms) {
         // One-shot: next minute boundary of the countdown.
+        let wait = ((r - now_ms) % MINUTE_MS) as u64 + 50;
+        ui.ctx().request_repaint_after(Duration::from_millis(wait));
+    }
+}
+
+/// Status bar gauge: label, thin bar, percent. Reads the same inputs as `gauge_large`.
+pub const MINI_W: f32 = 112.0;
+
+pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, now_ms: f64) {
+    let t = theme::get();
+    let expired = is_expired(input.resets_at_ms, now_ms);
+    let m = compute_gauge(input, expired);
+    let color = tone(m.level).color();
+    let pct = m
+        .percent
+        .map_or("\u{2014}".to_string(), |p| format!("{p}%"));
+    let resp = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new(label).small().color(t.ink_faint));
+            let (rect, _) = ui.allocate_exact_size(vec2(56.0, 4.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 2.0, t.raised);
+            if let Some(pc) = m.percent {
+                let w = rect.width() * pc as f32 / 100.0;
+                p.rect_filled(
+                    Rect::from_min_size(rect.min, vec2(w, rect.height())),
+                    2.0,
+                    color,
+                );
+            }
+            ui.label(RichText::new(&pct).small().color(t.ink_muted));
+        })
+        .response;
+    let reset_txt = input.resets_at_ms.map_or("reset inconnu".to_string(), |r| {
+        format!("reset le {}", format::datetime(r))
+    });
+    resp.on_hover_text(format!(
+        "{label} : {pct} (seuil {}%) \u{b7} {reset_txt} \u{b7} {}",
+        (input.limit * 100.0).round(),
+        source.label()
+    ));
+    if let Some(r) = input.resets_at_ms.filter(|r| *r > now_ms) {
         let wait = ((r - now_ms) % MINUTE_MS) as u64 + 50;
         ui.ctx().request_repaint_after(Duration::from_millis(wait));
     }

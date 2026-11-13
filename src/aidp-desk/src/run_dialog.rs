@@ -110,7 +110,7 @@ impl RunDialog {
         let st = cx.action_state(&self.id);
         let resp = egui::Modal::new(egui::Id::new("run-dialog")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.heading("Nouveau run");
+            crate::ui::section_title(ui, "Nouveau run");
             ui.add_space(theme::GAP);
             let list = templates.data.as_deref().map(|l| &l.0[..]);
             let Some(list) = list else {
@@ -293,7 +293,7 @@ impl RunDialog {
         let mut send = None;
         let resp = egui::Modal::new(egui::Id::new("run-dialog")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.heading(format!("Lancer un run — {number}"));
+            crate::ui::section_title(ui, &format!("Lancer un run — {number}"));
             if let Some(t) = ticket {
                 ui::muted(ui, &t.summary);
             }
