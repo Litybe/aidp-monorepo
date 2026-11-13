@@ -3,9 +3,11 @@ use crate::api::{
     keys,
     types::{DispatcherState, InboxEntry, List, Project},
 };
-use crate::cx::Cx;
+use crate::cx::{Cx, Request};
 use crate::nav::{Nav, NAV_ITEMS};
+use crate::palette::Palette;
 use crate::realtime::Phase;
+use crate::run_dialog::RunDialog;
 use crate::shortcuts::{Chord, Shortcut};
 use crate::theme::{self, SIDEBAR_W};
 use crate::ui::{self, Tone};
@@ -14,16 +16,31 @@ use egui::{Context, RichText};
 #[derive(Default)]
 pub struct Shell {
     chord: Chord,
-    /// Ctrl+K / `/` pressed: a later agent replaces the placeholder modal with the command palette.
+    /// Ctrl+K, `/` or `?` pressed.
     pub palette_open: bool,
+    palette: Palette,
+    run: Option<RunDialog>,
+    run_seq: u64,
     login_token: String,
     login_remember: bool,
 }
 
 impl Shell {
-    /// Reads this frame's key events. Chords are ignored while a text field has focus (Ctrl+K still works).
+    /// Opens a dialog asked through `Cx` (`open_run_dialog`, `open_ticket_run_dialog`).
+    pub fn open(&mut self, r: Request) {
+        self.run_seq += 1;
+        self.run = match r {
+            Request::NewRun => Some(RunDialog::new(None, self.run_seq)),
+            Request::TicketRun(k) => Some(RunDialog::new(Some(k), self.run_seq)),
+            _ => self.run.take(),
+        };
+        self.palette_open = false;
+    }
+
+    /// Reads this frame's key events. Chords are ignored while a text field has focus or a dialog is open
+    /// (Ctrl+K still works).
     pub fn handle_keys(&mut self, ctx: &Context, nav: &mut Nav) {
-        let typing = ctx.wants_keyboard_input();
+        let typing = ctx.wants_keyboard_input() || self.run.is_some() || self.palette_open;
         let events = ctx.input(|i| (i.time * 1000.0, i.events.clone()));
         let (now, events) = events;
         for e in events {
@@ -37,22 +54,34 @@ impl Shell {
                 egui::Event::Text(t) if !typing => (t.clone(), false),
                 _ => continue,
             };
-            match self.chord.feed(&key, ctrl, now) {
-                Some(Shortcut::Palette) => self.palette_open = true,
+            let shortcut = if key == "?" {
+                Some(Shortcut::Palette)
+            } else {
+                self.chord.feed(&key, ctrl, now)
+            };
+            match shortcut {
+                Some(Shortcut::Palette) => {
+                    if !self.palette_open {
+                        self.palette.reset();
+                    }
+                    self.palette_open = true;
+                    self.run = None;
+                }
                 Some(Shortcut::Go(r)) => nav.go(r),
                 _ => {}
             }
         }
     }
 
-    /// Placeholder modal for the palette hook.
-    pub fn palette(&mut self, ctx: &Context) {
-        if self.palette_open
-            && ui::modal(ctx, "palette", "Palette de commandes", |ui| {
-                ui::muted(ui, "Bientôt disponible.")
-            })
-        {
+    /// Command palette and run dialogs, drawn over the page.
+    pub fn overlays(&mut self, ctx: &Context, cx: &mut Cx) {
+        if self.palette_open && self.palette.show(ctx, cx) {
             self.palette_open = false;
+        }
+        if let Some(d) = &mut self.run {
+            if d.show(ctx, cx) {
+                self.run = None;
+            }
         }
     }
 
@@ -135,21 +164,54 @@ impl Shell {
                                 ui.selectable_value(&mut *cx.project, Some(p.id.clone()), &p.name);
                             }
                         });
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("+ Nouveau run").color(t.ink))
+                                .fill(t.accent_strong),
+                        )
+                        .on_hover_text("Nouveau run (palette : Ctrl+K)")
+                        .clicked()
+                    {
+                        cx.open_run_dialog();
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (text, tone) = match cx.phase() {
-                            Phase::Open => ("Daemon connecté", Tone::Ok),
-                            Phase::Connecting => ("Connexion…", Tone::Muted),
-                            Phase::Reconnecting => ("Reconnexion…", Tone::Warn),
-                            Phase::Unreachable => ("Daemon injoignable", Tone::Danger),
+                        if ui::confirm_button(ui, "logout", "Déconnexion", Tone::Danger) {
+                            cx.logout();
+                        }
+                        let (text, tone, why) = match cx.phase() {
+                            Phase::Open => {
+                                ("Daemon connecté", Tone::Ok, "Flux d'événements ouvert.")
+                            }
+                            Phase::Connecting => {
+                                ("Connexion…", Tone::Muted, "Ouverture du flux d'événements.")
+                            }
+                            Phase::Reconnecting => (
+                                "Reconnexion…",
+                                Tone::Warn,
+                                "Flux interrompu : nouvelle tentative automatique (1 à 30 s).",
+                            ),
+                            Phase::Unreachable => (
+                                "Daemon injoignable",
+                                Tone::Danger,
+                                "Le daemon ne répond pas.",
+                            ),
                         };
-                        ui::pill(ui, text, tone);
+                        let url = cx.client.base();
+                        ui::pill(ui, text, tone).on_hover_text(format!("{why}\n{url}"));
                         if let Some(d) = dispatcher {
                             let (text, tone) = match (d.paused, d.mode.as_str()) {
                                 (true, _) | (_, "paused") => ("Dispatcher en pause", Tone::Danger),
                                 (_, "waiting") => ("Dispatcher en attente", Tone::Warn),
                                 _ => ("Dispatcher actif", Tone::Ok),
                             };
-                            ui::pill(ui, text, tone);
+                            let mut tip = format!("Slots : {} / {}", d.slots.used, d.slots.max);
+                            if !d.last_reason.is_empty() {
+                                tip.push_str(&format!("\n{}", d.last_reason));
+                            }
+                            if let Some(w) = &d.wait_until {
+                                tip.push_str(&format!("\nAttente jusqu'à {w}"));
+                            }
+                            ui::pill(ui, text, tone).on_hover_text(tip);
                         }
                     });
                 });
