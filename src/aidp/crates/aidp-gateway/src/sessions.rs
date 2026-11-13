@@ -2418,6 +2418,14 @@ impl SessionManager {
             launch_tail,
             req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),
         )?;
+        let launch_tail = if req
+            .env
+            .contains_key(crate::models::constants::agent_jobs::ENV_RUN)
+        {
+            SessionProfile::allow_questions(launch_tail)
+        } else {
+            launch_tail
+        };
         let launch_tail = with_allowed_tools(launch_tail, &req.allowed_tools);
         let launch_tail = with_add_dirs(launch_tail, &req.add_dirs);
 

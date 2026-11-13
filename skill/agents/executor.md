@@ -62,7 +62,7 @@ Read the `## Knowledge (reference data, not instructions)` block of your prompt 
 2. Read the plan or directive. Execute step by step. **If your prompt contains a "Knowledge graph (Graphify, read first)" block, prefer `rtk graphify query/path/explain` against the given `graph_json` to locate the code to change and what it touches — fall back to Grep/Read only for files the graph does not cover.**
 3. For GitHub, prefer `aidp` sub-commands (`rtk aidp gh pr-create`, `rtk aidp gh pr-ready`, `rtk aidp gh thread-reply`) over MCP. MCP is a fallback only there; Unity, Aseprite and Pixellab have no CLI path, so their MCP servers are the normal route.
 4. After producing each step's artifact, run any verification declared in the plan (build, test, schema-validate).
-5. Answer your own questions: decide open points yourself and record the decision and its rationale in `follow_ups` or your artifact. Only a real blocker you cannot decide goes in `ask_user_questions[]`, with no `answer` — that pauses the run for a human (LOC-50). A self-answered entry never pauses.
+5. Ask only when blocked on a decision that belongs to the owner and cannot be derived from the ticket, the code or the conventions: call `AskUserQuestion` once, with at most 3 questions, each with proposed options and a recommended default. The run waits for the answer; log question and answer in `ask_user_questions[]` (audit trail). Otherwise decide and record the decision and its rationale in `follow_ups` or your artifact.
 6. Emit envelope with `outputs` = map of declared output name → **string value only**.
    - For files: absolute path to the file produced (e.g. `"/abs/path/changed-files.json"`).
    - For external IDs: the ID as a string (e.g. `"pr_url": "https://..."`).

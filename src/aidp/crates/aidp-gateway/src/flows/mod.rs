@@ -3,6 +3,7 @@
 
 pub mod action_processes;
 pub mod actions;
+mod agent_question;
 pub mod events;
 pub mod executor;
 pub mod external;
@@ -638,12 +639,25 @@ impl FlowEngine {
                 .into_iter()
                 .filter(|item| item.resolved_at.is_none())
             {
+                let asking = item.session_id.is_some();
                 entries.push(InboxEntry {
-                    kind: InboxKind::Human.as_str().to_string(),
-                    action: InboxAction::Decide.as_str().to_string(),
+                    kind: if asking {
+                        InboxKind::Gate
+                    } else {
+                        InboxKind::Human
+                    }
+                    .as_str()
+                    .to_string(),
+                    action: if asking {
+                        InboxAction::Reply
+                    } else {
+                        InboxAction::Decide
+                    }
+                    .as_str()
+                    .to_string(),
                     title: item.prompt.clone().unwrap_or_else(|| item.step.clone()),
                     detail: Some(format!("{} / {}", entry.key, item.step)),
-                    session_id: None,
+                    session_id: item.session_id.clone(),
                     fingerprint: Some(item.id),
                     automation_id: None,
                     project_id: None,

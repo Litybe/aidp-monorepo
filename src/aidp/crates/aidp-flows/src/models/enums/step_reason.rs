@@ -25,6 +25,8 @@ pub enum StepReason {
     Forced,
     /// A run reached its end while its last merge had reported a conflict.
     MergeNotDone,
+    /// A running pipeline step waits for the answer to a question its agent asked. Its session keeps its slot.
+    AgentQuestion,
 }
 
 impl StepReason {
@@ -49,6 +51,7 @@ impl StepReason {
             StepReason::TicketBudget => "ticket-budget",
             StepReason::Forced => "forced",
             StepReason::MergeNotDone => "merge-not-done",
+            StepReason::AgentQuestion => "agent-question",
         }
     }
 }

@@ -521,6 +521,25 @@ Five kinds, most urgent first:
 
 The waiting `human` steps of flows follow, as `flow.human` entries.
 
+### Agent questions in a flow
+
+A stage agent of a flow step may ask its owner (`AskUserQuestion`, one batch of at most 3
+questions). While it waits:
+
+- The session stays `running` and its process stays alive on stdin: nothing is killed or restarted,
+  the dispatcher slot, the lane slot and the `unity-editor` checkout stay held. No idle, stall or
+  doctor timer applies, because the step and the run stay `running`.
+- The step stays `running` with `reason: "agent-question"` and `detail` = one line per question,
+  its option labels between brackets (`GET /api/flows/:key`, `steps.<id>`); `flowSummary.stepReason`
+  carries the same reason. The flow emits `flow.waiting_you` and `flow.step_changed`.
+- `GET /api/inbox` carries one entry `{ kind: "gate", action: "reply", sessionId, title: <questions>,
+  detail: "<ticket key> / <step>" }`, which replaces the generic `gate` entry of that session. Reply
+  with `POST /api/sessions/:sessionId/reply` (`{answers}`); the entry resolves and the step is plainly
+  `running` again (`reason` cleared).
+- Retry, skip and abort of the step cancel the session and resolve the entry. After a daemon restart
+  the session is gone: the step fails with `reason: "orphaned"`.
+
+
 Ties within the same urgency band are broken by `at`, most recent first. A `gate` entry is never
 also counted as a `runningSession` — a running session with a pending question surfaces once, as
 `gate`. The recurrence rule for `skippedAutomation` is exact and was an open product question until

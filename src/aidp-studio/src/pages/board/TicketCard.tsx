@@ -31,6 +31,12 @@ export const FLOW_PILL: Record<string, { label: string; tone: Tone }> = {
   aborted: { label: 'interrompu', tone: 'danger' },
 }
 
+/** The pill of a flow: a running step whose agent asked a question waits for the owner's answer. */
+export function flowPillOf(status: string, stepReason?: string | null): { label: string; tone: Tone } | undefined {
+  if (status === 'running' && stepReason === 'agent-question') return { label: 'attend ta réponse', tone: 'warn' }
+  return FLOW_PILL[status]
+}
+
 /** Elapsed time of the running flow; the label changes once a minute, so the card re-renders as rarely. */
 export function ElapsedLabel({ startedAt }: { startedAt: string }) {
   const label = useTicker((now) => elapsedLabel(startedAt, null, now))
@@ -148,7 +154,7 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
-  const pill = flow ? FLOW_PILL[flow.status] : undefined
+  const pill = flow ? flowPillOf(flow.status, flow.stepReason) : undefined
   const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
   const bug = isBug(ticket)
   const edge = bug ? 'border-l-4 border-l-red-500' : ''

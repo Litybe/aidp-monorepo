@@ -13,7 +13,7 @@ import { FLOW_LABEL, flowIconStatus } from '../../lib/status'
 import { COLUMN_TONE, COLUMNS, columnOf, routeOf, ticketNumber } from '../board/columns'
 import { ForceMove } from '../board/ForceMove'
 import { RouteBadge } from '../board/RouteBadge'
-import { costLabel, FLOW_PILL } from '../board/TicketCard'
+import { costLabel, flowPillOf } from '../board/TicketCard'
 import { ticketIconStatus } from '../board/ticketStatus'
 import { type Activity, ActivityTab, HeaderLiveness, sessionRefs, useLiveness, useSessionActivity } from './activity'
 import { CostSection } from './CostSection'
@@ -68,7 +68,7 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
   const status = flow ? flowIconStatus(flow.status) : ticketIconStatus(ticket)
   const column = columnOf(ticket)
   const columnLabel = COLUMNS.find((entry) => entry.id === column)?.label
-  const flowPill = flow ? FLOW_PILL[flow.status] : undefined
+  const flowPill = flow ? flowPillOf(flow.status, flow.current ? flow.steps[flow.current]?.reason : null) : undefined
   return (
     <header className="space-y-2 rounded-card border border-line bg-card p-3">
       <Link to="/board" className="-my-2 inline-flex min-h-10 items-center gap-1 text-xs text-ink-faint hover:text-ink-muted">

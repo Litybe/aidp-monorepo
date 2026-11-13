@@ -23,6 +23,7 @@ use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
 use crate::models::{ActionJob, ExternalManualEntry};
 use crate::pr_workspace_holder;
@@ -1090,6 +1091,7 @@ impl Executor {
             choices,
             created_at: self.now(),
             resolved_at: None,
+            session_id: None,
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1449,7 +1451,9 @@ impl Executor {
             return self.start_pipeline(repo, state, &effect, step_id, &template, &step.with);
         };
         let event = match self.ports.sessions.state(session_id) {
-            SessionState::Running => return Ok(()),
+            SessionState::Running => {
+                return self.sync_agent_question(repo, state, step_id, session_id)
+            }
             SessionState::Ended {
                 run_status,
                 outputs,
@@ -1465,6 +1469,82 @@ impl Executor {
             },
         };
         self.deliver_locked(key, event).map(|_| ())
+    }
+
+    /// Mirrors the question of the agent of a running step: the step keeps running and its slot,
+    /// shows the question and gets an inbox entry; the answer clears both.
+    fn sync_agent_question(
+        self: &Arc<Self>,
+        repo: &str,
+        state: &FlowState,
+        step_id: &str,
+        session_id: &str,
+    ) -> anyhow::Result<()> {
+        let key = state.key.as_str();
+        let row = state.steps.get(step_id);
+        let waiting = row
+            .is_some_and(|row| row.reason.as_deref() == Some(StepReason::AgentQuestion.as_str()));
+        match self.ports.sessions.pending_question(session_id) {
+            Some(question) => {
+                self.create_question_inbox(repo, state, step_id, &question)?;
+                let known = waiting
+                    && row.is_some_and(|row| row.detail.as_deref() == Some(&question.summary));
+                if known {
+                    return Ok(());
+                }
+                self.deliver_locked(
+                    key,
+                    Event::AgentQuestion {
+                        step: step_id.to_string(),
+                        detail: question.summary,
+                        at: self.now(),
+                    },
+                )
+                .map(|_| ())
+            }
+            None if waiting => self
+                .deliver_locked(
+                    key,
+                    Event::AgentAnswered {
+                        step: step_id.to_string(),
+                        at: self.now(),
+                    },
+                )
+                .map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    fn create_question_inbox(
+        &self,
+        repo: &str,
+        state: &FlowState,
+        step: &str,
+        question: &PendingAgentQuestion,
+    ) -> anyhow::Result<()> {
+        let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
+        let id = [
+            state.key.as_str(),
+            step,
+            &iteration.to_string(),
+            &question.tool_use_id,
+        ]
+        .join(ID_SEPARATOR);
+        let mut runtime = self.store.load_runtime(repo, &state.key);
+        if runtime.inbox.iter().any(|item| item.id == id) {
+            return Ok(());
+        }
+        runtime.inbox.push(InboxItem {
+            id,
+            step: step.to_string(),
+            iteration,
+            prompt: Some(question.summary.clone()),
+            choices: Vec::new(),
+            created_at: self.now(),
+            resolved_at: None,
+            session_id: Some(question.session_id.clone()),
+        });
+        self.store.save_runtime(repo, &state.key, &runtime)
     }
 
     /// Retries a step waiting for a resource once the resource can go to it.

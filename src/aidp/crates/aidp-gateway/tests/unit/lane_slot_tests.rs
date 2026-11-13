@@ -57,3 +57,13 @@ fn a_running_flow_without_a_current_step_keeps_its_slot() {
     state.current = None;
     assert!(!waits_on_merge(&state));
 }
+
+#[test]
+fn a_flow_waiting_for_an_agent_answer_keeps_its_slot() {
+    let mut state = parked(FlowStatus::Running, "Code");
+    let row = state.steps.get_mut("merge_approval").unwrap();
+    row.status = aidp_flows::StepStatus::Running;
+    row.reason = Some(aidp_flows::StepReason::AgentQuestion.as_str().to_string());
+
+    assert!(!waits_on_merge(&state));
+}
