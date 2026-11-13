@@ -190,6 +190,7 @@ impl SettingsPage {
                 slots_card(ui, cx);
                 project_card(ui, cx);
                 catalog_card(ui, cx);
+                notify_card(ui, cx);
                 self.connection_card(ui, cx);
             });
     }
@@ -540,6 +541,26 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
         r.raw_open = false;
     }
     ui.add_space(theme::GAP);
+}
+
+fn notify_card(ui: &mut Ui, cx: &mut Cx) {
+    section(ui, "Notifications Windows", |ui| {
+        for (key, label) in [
+            (
+                crate::notify::PREF_WAIT,
+                "Un agent ou un flow attend ma réponse (question, merge à approuver)",
+            ),
+            (
+                crate::notify::PREF_DONE,
+                "Un flow ou un ticket est terminé (échec et escalade inclus)",
+            ),
+        ] {
+            let mut on = cx.prefs().parse::<bool>(key).unwrap_or(true);
+            if ui.checkbox(&mut on, label).changed() {
+                cx.prefs().set(key, &on.to_string());
+            }
+        }
+    });
 }
 
 fn slots_card(ui: &mut Ui, cx: &mut Cx) {

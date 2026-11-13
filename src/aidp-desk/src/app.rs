@@ -33,6 +33,7 @@ pub struct App {
     /// Token forgotten from Réglages / the top bar: show the login screen.
     logged_out: bool,
     shots: Option<crate::shots::Shots>,
+    notifier: crate::notify::Notifier,
 }
 
 impl App {
@@ -47,6 +48,7 @@ impl App {
             prefs: Prefs::new(cfg.prefs.clone()),
             requests: Vec::new(),
             logged_out: false,
+            notifier: Default::default(),
             shots: crate::shots::Shots::from_env(),
             store: Store::new(jobs.clone()),
             actions: Actions::new(jobs.clone()),
@@ -81,6 +83,49 @@ impl App {
         self.store.gc();
         self.actions.gc();
         self.rt.poll(&mut self.store);
+    }
+
+    /// Live events that deserve a Windows toast (and a taskbar flash when the window is in the background).
+    fn notify(&mut self, ctx: &egui::Context) {
+        use crate::notify::{self as n, PREF_DONE, PREF_WAIT};
+        let fresh = self.rt.take_fresh();
+        if self.shots.is_some() {
+            return;
+        }
+        let focused = ctx.input(|i| i.focused);
+        let wait_on = self.prefs.parse(PREF_WAIT).unwrap_or(true);
+        let done_on = self.prefs.parse(PREF_DONE).unwrap_or(true);
+        let now = crate::format::now_ms();
+        for e in fresh {
+            let shown = self.nav.issue_key().map(str::to_string);
+            let Some(note) =
+                self.notifier
+                    .decide(&e, wait_on, done_on, now, focused, shown.as_deref())
+            else {
+                continue;
+            };
+            let summary = note.key.as_deref().and_then(|k| {
+                let q = self
+                    .store
+                    .get::<crate::api::types::List<crate::api::types::Ticket>>(
+                        keys::TICKET_LIST,
+                        "/tickets",
+                    );
+                let t = q.data?.0.iter().find(|t| t.key == k)?.summary.clone();
+                Some(t)
+            });
+            let head = match (&note.key, summary) {
+                (Some(k), Some(s)) => format!("{k} · {s}"),
+                (Some(k), None) => k.clone(),
+                _ => "AIDP Desk".to_string(),
+            };
+            n::toast(&head, &note.what, note.key.as_deref().unwrap_or("aidp"));
+            if !focused {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
     }
 
     fn login(&mut self, token: String, remember: bool) {
@@ -146,6 +191,7 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.pump();
+        self.notify(ctx);
         self.shell.handle_keys(ctx, &mut self.nav);
 
         self.handle_requests();

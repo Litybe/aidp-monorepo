@@ -5,7 +5,7 @@ mod activity;
 mod cost;
 mod flow;
 mod header;
-mod liveness;
+pub mod liveness;
 mod merge;
 mod merge_ui;
 mod pr;
@@ -13,7 +13,7 @@ mod tabs;
 mod ticket;
 mod timeline;
 mod unblock;
-mod util;
+pub mod util;
 
 use crate::api::types::issue::{IssueFlow, TicketCostSummary, TicketPr};
 use crate::api::types::TicketDetail;

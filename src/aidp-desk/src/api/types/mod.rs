@@ -3,11 +3,13 @@
 mod flows;
 pub mod issue;
 mod runs;
+mod sessions;
 mod tickets;
 mod unity;
 
 pub use flows::*;
 pub use runs::*;
+pub use sessions::*;
 pub use tickets::*;
 pub use unity::*;
 

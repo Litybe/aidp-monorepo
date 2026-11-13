@@ -1,4 +1,5 @@
 //! One module per page; registered here once. A page agent only edits its own file(s).
+pub mod agents;
 pub mod art;
 pub mod board;
 pub mod budget;
@@ -17,6 +18,7 @@ use crate::nav::Route;
 pub struct Pages {
     home: home::HomePage,
     board: board::BoardPage,
+    agents: agents::AgentsPage,
     issue: issue::IssuePage,
     inbox: inbox::InboxPage,
     unity: unity::UnityPage,
@@ -32,6 +34,9 @@ impl Pages {
         match cx.nav.route {
             Route::Home => crate::ui::centered(ui, 1120.0, |ui| self.home.ui(ui, cx)),
             Route::Board => self.board.ui(ui, cx),
+            Route::Agents => {
+                crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.agents.ui(ui, cx))
+            }
             Route::Issue(_) => {
                 crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.issue.ui(ui, cx))
             }
