@@ -2156,7 +2156,9 @@ status cache entry and publishes its bus event.
 `merge` recomputes the gate uncached and refuses while it is closed. It squashes with
 `--match-head-commit expectedHeadSha`, then deletes the remote branch through the git refs API.
 A merge moves the linked ticket to `done` with actor `human` and reason `merged-from-viewer`; the
-merge probe does not replay that transition.
+merge probe does not replay that transition. This route is the direct human click of the viewer; the daemon
+never calls it, and its automated merges (flow `gh.merge`) need an approved human step, see
+[`gh.merge` guard](#ghmerge-guard).
 
 ## PR comments — Lot 14a
 
