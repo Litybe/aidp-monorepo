@@ -10,8 +10,6 @@ use crate::models::constants::flow_actions::{ACTION_GH_MERGE, ACTION_UNITY_REFRE
 use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepReason, StepState, StepStatus};
 use serde_json::Value;
 
-const OUTPUT_DECISION: &str = "decision";
-const OUTPUT_OK: &str = "ok";
 const MILLIS_PER_SECOND: i64 = 1000;
 const SECONDS_PER_MINUTE: i64 = 60;
 
@@ -102,13 +100,9 @@ pub fn skip_optional(state: &FlowState, step: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// True when the flow already holds a human approval: a human step answered `approve`, `ok` or `click`.
+/// True when a human step of the flow was answered `approve`: the approval `gh.merge` itself requires.
 pub fn holds_approval(state: &FlowState) -> bool {
-    state.steps.values().any(|row| {
-        row.status == StepStatus::Done
-            && row.outputs.contains_key(OUTPUT_DECISION)
-            && row.outputs.get(OUTPUT_OK) == Some(&Value::Bool(true))
-    })
+    aidp_flows::approval::holds_human_approval(state)
 }
 
 /// True when the live PR status says the pull request merges.

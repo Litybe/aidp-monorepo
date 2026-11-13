@@ -16,6 +16,7 @@ import {
   filterOptions,
   groupByState,
   isStateId,
+  kindCounts,
   NO_FILTERS,
   ROUTE_ICON,
   routeOf,
@@ -27,7 +28,7 @@ import {
 import { VIRTUALIZE_ABOVE } from './Column'
 import { ticketIconStatus } from './ticketStatus'
 import { ACTIVE_FLOW, CardActions, ElapsedLabel } from './TicketCard'
-import { Toolbar } from './Toolbar'
+import { KindFilter, Toolbar, useStoredKind } from './Toolbar'
 
 const NO_QUEUE: never[] = []
 const ROW_ESTIMATE_PX = 52
@@ -224,11 +225,14 @@ export default function BoardMobile() {
   const queue = useQueue().data ?? NO_QUEUE
   const navigate = useNavigate()
   const search = useSearch({ strict: false }) as { s?: unknown }
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const [kind, setKind] = useStoredKind()
+  const [other, setFilters] = useState<Filters>(NO_FILTERS)
+  const filters = useMemo(() => ({ ...other, kind }), [other, kind])
   const [sheet, setSheet] = useState<'filters' | 'menu' | null>(null)
   const [cardMenu, setCardMenu] = useState<Ticket | null>(null)
   const data = tickets.data
   const options = useMemo(() => filterOptions(data ?? []), [data])
+  const counts = useMemo(() => kindCounts(data ?? [], filters), [data, filters])
   const grouped = useMemo(() => groupByState(buildBoard(data ?? [], filters)), [data, filters])
   const active: StateId = isStateId(search.s) ? search.s : defaultState(grouped)
   const patch = (change: Partial<Filters>) => setFilters((current) => ({ ...current, ...change }))
@@ -269,6 +273,7 @@ export default function BoardMobile() {
           ⋯
         </button>
       </div>
+      <KindFilter value={kind} counts={counts} onChange={setKind} />
       {tickets.isPending ? <p className="text-ink0">Chargement…</p> : null}
       {tickets.isError ? <p className="text-rose-400">Tickets illisibles : {tickets.error.message}</p> : null}
       {data ? (

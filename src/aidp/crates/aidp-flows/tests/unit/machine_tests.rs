@@ -531,16 +531,16 @@ steps:
 }
 
 #[test]
-fn retry_of_a_step_that_did_not_fail_is_rejected() {
-    let def = def_with(vec![action("a", NOOP)]);
-    let stepped = start(&def);
+fn retry_of_a_step_that_is_not_the_current_one_is_rejected() {
+    let def = def_with(vec![action("a", NOOP), action("b", NOOP)]);
+    let stepped = send(&def, start(&def), finish("a", 0));
 
     let event = Event::Retry {
         step: "a".to_string(),
         at: AT.to_string(),
     };
 
-    assert_eq!(rejection(&def, stepped.0, event), RejectReason::WrongState);
+    assert_eq!(rejection(&def, stepped.0, event), RejectReason::NotCurrent);
 }
 
 #[test]
@@ -1397,7 +1397,7 @@ fn deploy_gate_refuses_click_and_verdict_decisions() {
                 at: AT.to_string()
             }
         ),
-        RejectReason::WrongState
+        RejectReason::HumanGate
     );
 }
 
