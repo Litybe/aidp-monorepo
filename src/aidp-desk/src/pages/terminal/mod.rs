@@ -307,6 +307,10 @@ impl TerminalPage {
                 self.cfg.claude_args = a.into();
             }
             self.offer = !self.cfg.open.is_empty();
+            let cwd = self.default_cwd(cx);
+            for _ in 0..crate::shots::Shots::terms() {
+                self.open_shell(cx.ctx, &cwd);
+            }
         }
         if let Some(r) = cx.nav.pending_terminal.take() {
             match r {

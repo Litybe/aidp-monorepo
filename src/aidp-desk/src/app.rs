@@ -54,7 +54,11 @@ impl App {
             streams: Streams::new(client.clone(), ctx.clone()),
             rt: Realtime::start(client.clone(), ctx),
             toasts: Toasts::default(),
-            nav: Nav::default(),
+            nav: {
+                let mut n = Nav::default();
+                crate::shots::Shots::apply_start(&mut n);
+                n
+            },
             shell: Shell::default(),
             pages: Pages::default(),
             jobs,

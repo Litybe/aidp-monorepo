@@ -3,7 +3,7 @@
 use crate::api::{keys, types::List, types::Ticket};
 use crate::nav::{Nav, Route, TermRequest};
 use crate::store::Store;
-use crate::tickets::{column_of, COLUMNS};
+use crate::tickets::{column_of, Column, COLUMNS};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -101,12 +101,46 @@ impl Shots {
                         .as_ref()
                         .is_some_and(|f| f.status == "running")
                 })
+                // else a blocked / to-merge one: it still has a flow to show.
+                .or_else(|| {
+                    list.iter()
+                        .find(|t| matches!(column_of(t), Some(Column::Blocked | Column::Merge)))
+                })
                 .map(|t| t.key.clone());
         }
         COLUMNS
             .iter()
             .find_map(|c| list.iter().find(|t| column_of(t) == Some(*c)))
             .map(|t| t.key.clone())
+    }
+
+    /// `AIDP_DESK_START=board|issue:<key>|terminal` (measurements): the route shown at startup.
+    pub fn apply_start(nav: &mut Nav) {
+        if let Some(t) = std::env::var("AIDP_DESK_TAB")
+            .ok()
+            .and_then(|t| t.parse().ok())
+        {
+            TAB.store(t, Ordering::Relaxed);
+        }
+        match std::env::var("AIDP_DESK_START").as_deref() {
+            Ok("board") => nav.go(Route::Board),
+            Ok("terminal") => nav.go(Route::Terminal),
+            Ok(s) => {
+                if let Some(k) = s.strip_prefix("issue:") {
+                    nav.go(Route::Board);
+                    nav.open_issue(k);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// `AIDP_DESK_TERMS=<n>` (measurements): shells opened with the Terminal page.
+    pub fn terms() -> usize {
+        std::env::var("AIDP_DESK_TERMS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
     }
 
     /// Call at the end of each frame.
