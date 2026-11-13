@@ -802,7 +802,8 @@ mod tests {
             ..Default::default()
         };
         let back: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert_eq!(back, s);
+        // Settings live in `cx.prefs()`; only the open tabs go to the file.
+        assert_eq!(back.open, s.open);
         let d: Saved = serde_json::from_str("{}").unwrap();
         assert_eq!(
             (d.scrollback, d.claude_cmd.as_str(), d.layout),
