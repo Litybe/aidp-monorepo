@@ -30,15 +30,25 @@ pub struct Pages {
 impl Pages {
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         match cx.nav.route {
-            Route::Home => self.home.ui(ui, cx),
+            Route::Home => crate::ui::centered(ui, 1120.0, |ui| self.home.ui(ui, cx)),
             Route::Board => self.board.ui(ui, cx),
-            Route::Issue(_) => self.issue.ui(ui, cx),
-            Route::Inbox => self.inbox.ui(ui, cx),
-            Route::Unity => self.unity.ui(ui, cx),
-            Route::Budget => self.budget.ui(ui, cx),
-            Route::Memory => self.memory.ui(ui, cx),
-            Route::Art => self.art.ui(ui, cx),
-            Route::Settings => self.settings.ui(ui, cx),
+            Route::Issue(_) => {
+                crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.issue.ui(ui, cx))
+            }
+            Route::Inbox => {
+                crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.inbox.ui(ui, cx))
+            }
+            Route::Unity => {
+                crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.unity.ui(ui, cx))
+            }
+            Route::Budget => {
+                crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.budget.ui(ui, cx))
+            }
+            Route::Memory => crate::ui::centered(ui, 1120.0, |ui| self.memory.ui(ui, cx)),
+            Route::Art => crate::ui::centered(ui, 1120.0, |ui| self.art.ui(ui, cx)),
+            Route::Settings => crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| {
+                self.settings.ui(ui, cx)
+            }),
             Route::Terminal => self.terminal.ui(ui, cx),
         }
     }

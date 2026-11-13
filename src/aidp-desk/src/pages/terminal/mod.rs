@@ -7,6 +7,7 @@ use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
 use crate::nav::{Route, TermRequest};
+use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{Rect, RichText, Vec2};
 use pty::Pty;
@@ -333,7 +334,7 @@ impl TerminalPage {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
         self.sync_prefs(cx);
-        self.toolbar(ui, cx);
+        self.toolbar(ui);
         if self.offer {
             ui::card(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -362,7 +363,7 @@ impl TerminalPage {
                 .frame(egui::Frame::new())
                 .show_inside(ui, |ui| self.panel(ui, cx));
         }
-        self.tab_strip(ui);
+        self.tab_strip(ui, cx);
         self.panes(ui, cx);
         self.confirm(cx);
         if self.dirty {
@@ -372,11 +373,9 @@ impl TerminalPage {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui::page_title(ui, "Terminal");
             ui.toggle_value(&mut self.side, "Sessions");
-            ui.separator();
             for (l, label) in [
                 (Layout::One, "1"),
                 (Layout::Two, "2 côte à côte"),
@@ -386,11 +385,6 @@ impl TerminalPage {
                     self.cfg.layout = l;
                     self.dirty = true;
                 }
-            }
-            ui.separator();
-            let cwd = self.default_cwd(cx);
-            if ui.button("+ Shell").clicked() {
-                self.open_shell(cx.ctx, &cwd);
             }
             ui.toggle_value(&mut self.settings, "Réglages");
         });
@@ -417,20 +411,23 @@ impl TerminalPage {
             .map_or_else(|| ".".into(), |p| p.path.clone())
     }
 
-    fn tab_strip(&mut self, ui: &mut egui::Ui) {
+    fn tab_strip(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let th = theme::get();
+        let cwd = self.default_cwd(cx);
         let mut close = None;
         let mut rename_done = None;
+        let mut open = false;
         egui::ScrollArea::horizontal()
             .id_salt("term_tabs")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     for t in &self.tabs {
                         let tone = match (t.alive(), t.exit()) {
                             (true, _) => Tone::Ok,
                             (_, Some(0)) => Tone::Muted,
                             _ => Tone::Danger,
                         };
-                        ui.label(RichText::new("•").color(tone.color()));
                         if let Some((id, buf)) = self.rename.as_mut().filter(|(id, _)| *id == t.id)
                         {
                             let r = ui.add(egui::TextEdit::singleline(buf).desired_width(120.0));
@@ -442,25 +439,89 @@ impl TerminalPage {
                                     rename_done = Some((*id, String::new()));
                                 }
                             }
+                            continue;
+                        }
+                        let selected = self.active == t.id;
+                        let font = egui::FontId::proportional(theme::SIZE_BODY);
+                        let tw = ui
+                            .painter()
+                            .layout_no_wrap(t.saved.title.clone(), font.clone(), th.ink)
+                            .size()
+                            .x;
+                        let (rect, r) = ui
+                            .allocate_exact_size(egui::vec2(tw + 56.0, 30.0), egui::Sense::click());
+                        let fill = if selected {
+                            th.canvas
+                        } else if r.hovered() {
+                            th.raised
                         } else {
-                            let r =
-                                ui.selectable_label(self.active == t.id, t.saved.title.as_str());
-                            if r.clicked() {
-                                self.active = t.id;
-                                self.grab = true;
+                            egui::Color32::TRANSPARENT
+                        };
+                        let top = egui::CornerRadius {
+                            nw: theme::RADIUS_BTN,
+                            ne: theme::RADIUS_BTN,
+                            sw: 0,
+                            se: 0,
+                        };
+                        ui.painter().rect_filled(rect, top, fill);
+                        let cy = rect.center().y;
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.left() + 12.0, cy),
+                            3.0,
+                            tone.color(),
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 22.0, cy),
+                            egui::Align2::LEFT_CENTER,
+                            &t.saved.title,
+                            font,
+                            if selected { th.ink } else { th.ink_muted },
+                        );
+                        let xr = egui::Rect::from_center_size(
+                            egui::pos2(rect.right() - 14.0, cy),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        let show_x = selected || r.hovered();
+                        let xresp =
+                            ui.interact(xr, ui.id().with(("tab_x", t.id)), egui::Sense::click());
+                        if show_x {
+                            if xresp.hovered() {
+                                ui.painter().rect_filled(xr, 4.0, th.selected);
                             }
-                            if r.double_clicked() {
-                                self.rename = Some((t.id, t.saved.title.clone()));
-                            }
-                            r.on_hover_text(format!("{}\nDouble-clic : renommer", t.saved.cwd));
+                            ui.painter().text(
+                                xr.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "\u{00d7}",
+                                egui::FontId::proportional(14.0),
+                                if xresp.hovered() {
+                                    th.ink
+                                } else {
+                                    th.ink_muted
+                                },
+                            );
                         }
-                        if ui.small_button("×").clicked() {
+                        if xresp.clicked() {
                             close = Some(t.id);
+                        } else if r.clicked() {
+                            self.active = t.id;
+                            self.grab = true;
                         }
-                        ui.add_space(8.0);
+                        if r.double_clicked() {
+                            self.rename = Some((t.id, t.saved.title.clone()));
+                        }
+                        r.on_hover_text(format!("{}\nDouble-clic : renommer", t.saved.cwd));
+                    }
+                    if ui::ghost_button(ui, "+")
+                        .on_hover_text("Nouveau shell")
+                        .clicked()
+                    {
+                        open = true;
                     }
                 });
             });
+        if open {
+            self.open_shell(cx.ctx, &cwd);
+        }
         if let Some((id, name)) = rename_done {
             self.rename = None;
             if let (false, Some(t)) = (
@@ -574,12 +635,13 @@ impl TerminalPage {
                     restart = Some(first + k);
                 }
             }
+            ui.painter().rect_filled(body, 0.0, theme::get().canvas);
             if let Some(p) = t.pty.as_mut() {
-                if p.show(ui, body, focused, focused && self.grab) {
+                if p.show(ui, body.shrink(8.0), focused, focused && self.grab) {
                     act = Some(t.id);
                 }
             }
-            if focused {
+            if focused && n > 1 {
                 ui.painter().rect_stroke(
                     rect,
                     0.0,
@@ -611,11 +673,8 @@ impl TerminalPage {
                 (Src::Trees, "Worktrees"),
             ],
         );
-        ui.add(
-            egui::TextEdit::singleline(&mut self.q)
-                .hint_text("Rechercher…")
-                .desired_width(f32::INFINITY),
-        );
+        let w = ui.available_width() - 40.0;
+        ui::search_field(ui, &mut self.q, "Rechercher…", w);
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
         let pname = |id: &Option<String>| {
@@ -703,7 +762,7 @@ impl TerminalPage {
     fn row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, i: usize, r: &sessions::Row) {
         ui::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&r.title).strong());
+                ui.label(RichText::new(&r.title).family(crate::theme::bold_family()));
                 if !r.status.is_empty() {
                     ui::pill(ui, &r.status, Tone::of_status(&r.status));
                 }
@@ -764,7 +823,7 @@ impl TerminalPage {
         }
         for (title, sub, path) in targets {
             ui::card(ui, |ui| {
-                ui.label(RichText::new(&title).strong());
+                ui.label(RichText::new(&title).family(crate::theme::bold_family()));
                 ui::muted(ui, &sub);
                 ui.horizontal(|ui| {
                     if ui.button("Nouvelle session Claude").clicked() {

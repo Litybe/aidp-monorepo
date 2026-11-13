@@ -79,7 +79,7 @@ fn criteria_table(ui: &mut Ui, rows: &[CriterionRow]) {
                 ui.label(
                     RichText::new(h.to_uppercase())
                         .small()
-                        .strong()
+                        .family(crate::theme::bold_family())
                         .color(t.ink_faint),
                 );
             }
@@ -183,7 +183,11 @@ fn criteria_results(
 
 fn section(ui: &mut Ui, title: &str, hint: Option<String>, add: impl FnOnce(&mut Ui)) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(title).strong().size(16.0));
+        ui.label(
+            RichText::new(title)
+                .family(crate::theme::bold_family())
+                .size(16.0),
+        );
         if let Some(h) = hint {
             ui.label(RichText::new(h).small().color(theme::get().ink_faint));
         }
@@ -223,7 +227,11 @@ pub fn merge_overview(
 
     ui::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(route.label()).strong().color(t.ink_soft));
+            ui.label(
+                RichText::new(route.label())
+                    .family(crate::theme::bold_family())
+                    .color(t.ink_soft),
+            );
             criteria_summary(ui, &rows);
         });
     });

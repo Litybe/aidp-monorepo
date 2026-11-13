@@ -203,14 +203,13 @@ impl eframe::App for App {
             prefs_store: prefs,
             requests,
         };
-        shell.topbar(ctx, &mut cx);
+        shell.statusbar(ctx, &mut cx);
         shell.sidebar(ctx, &mut cx);
+        shell.topbar(ctx, &mut cx);
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::get().canvas)
-                    .inner_margin(theme::PAD as i8),
-            )
+            .frame(egui::Frame::new().fill(theme::get().canvas).inner_margin(
+                egui::Margin::symmetric(theme::PAGE_MARGIN, theme::PAD as i8),
+            ))
             .show(ctx, |ui| pages.show(ui, &mut cx));
         shell.overlays(ctx, &mut cx);
         self.flush_prefs(ctx);

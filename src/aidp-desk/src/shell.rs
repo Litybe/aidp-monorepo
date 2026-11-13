@@ -1,17 +1,179 @@
 //! App chrome: sidebar, top bar, login and unreachable screens, global shortcuts.
 use crate::api::{
     keys,
-    types::{DispatcherState, InboxEntry, List, Project},
+    types::{
+        DispatcherBudget, DispatcherState, InboxEntry, List, Project, RateLimitSnapshot, Ticket,
+    },
 };
 use crate::cx::{Cx, Request};
-use crate::nav::{Nav, NAV_ITEMS};
+use crate::nav::{Nav, Route, NAV_ITEMS};
 use crate::palette::Palette;
 use crate::realtime::Phase;
 use crate::run_dialog::RunDialog;
 use crate::shortcuts::{Chord, Shortcut};
 use crate::theme::{self, SIDEBAR_W};
-use crate::ui::{self, Tone};
-use egui::{Context, RichText};
+use crate::ui::{self, gauge, Tone};
+use egui::{Context, Response, RichText, Ui};
+
+const RUNNING_SHOWN: usize = 6;
+
+fn icon_of(r: &crate::nav::Route) -> &'static str {
+    use crate::nav::Route;
+    match r {
+        Route::Home => "\u{2302}",
+        Route::Board => "\u{25a4}",
+        Route::Inbox => "\u{2709}",
+        Route::Unity => "\u{25c8}",
+        Route::Budget => "\u{25d4}",
+        Route::Memory => "\u{270e}",
+        Route::Art => "\u{2756}",
+        Route::Settings => "\u{2699}",
+        Route::Terminal => "\u{276f}",
+        Route::Issue(_) => "",
+    }
+}
+
+fn row_frame(ui: &mut Ui, h: f32, selected: bool) -> (egui::Rect, Response) {
+    let t = theme::get();
+    let (rect, r) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
+    let fill = if selected {
+        t.selected
+    } else if r.hovered() {
+        t.raised
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, theme::RADIUS_BTN, fill);
+    (rect, r)
+}
+
+fn nav_row(
+    ui: &mut Ui,
+    icon: &str,
+    label: &str,
+    selected: bool,
+    badge: Option<String>,
+) -> Response {
+    let t = theme::get();
+    let (rect, r) = row_frame(ui, theme::NAV_ROW_H, selected);
+    let color = if selected { t.ink } else { t.ink_muted };
+    let p = ui.painter();
+    let cy = rect.center().y;
+    p.text(
+        egui::pos2(rect.left() + 20.0, cy),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(14.0),
+        if selected { t.accent } else { t.ink_faint },
+    );
+    p.text(
+        egui::pos2(rect.left() + 38.0, cy),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::SIZE_BODY),
+        color,
+    );
+    if let Some(b) = badge {
+        let g = p.layout_no_wrap(
+            b,
+            egui::FontId::proportional(theme::SIZE_SMALL),
+            t.on_accent,
+        );
+        let pill = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 16.0, cy),
+            egui::vec2((g.size().x + 10.0).max(18.0), 16.0),
+        );
+        p.rect_filled(pill, 8.0, t.accent);
+        p.galley(pill.center() - g.size() / 2.0, g, t.on_accent);
+    }
+    r
+}
+
+fn run_row(ui: &mut Ui, key: &str, summary: &str) -> Response {
+    let t = theme::get();
+    let (rect, r) = row_frame(ui, 26.0, false);
+    let p = ui.painter();
+    let cy = rect.center().y;
+    p.circle_filled(egui::pos2(rect.left() + 14.0, cy), 3.0, t.accent);
+    let font = egui::FontId::proportional(theme::SIZE_SMALL);
+    let kg = p.layout_no_wrap(key.to_string(), font.clone(), t.ink_soft);
+    let kw = kg.size().x;
+    p.galley(
+        egui::pos2(rect.left() + 26.0, cy - kg.size().y / 2.0),
+        kg,
+        t.ink_soft,
+    );
+    let room = (rect.width() - 26.0 - kw - 14.0).max(0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(summary.to_string(), font, t.ink_faint);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let sg = p.layout_job(job);
+    p.galley(
+        egui::pos2(rect.left() + 26.0 + kw + 6.0, cy - sg.size().y / 2.0),
+        sg,
+        t.ink_faint,
+    );
+    r.on_hover_text(format!("{key} {summary}"))
+}
+
+fn logout_row(ui: &mut Ui) -> bool {
+    let t = theme::get();
+    let (rect, r) = row_frame(ui, theme::NAV_ROW_H, false);
+    let p = ui.painter();
+    let cy = rect.center().y;
+    p.text(
+        egui::pos2(rect.left() + 20.0, cy),
+        egui::Align2::CENTER_CENTER,
+        "\u{23fb}",
+        egui::FontId::proportional(14.0),
+        t.ink_faint,
+    );
+    p.text(
+        egui::pos2(rect.left() + 38.0, cy),
+        egui::Align2::LEFT_CENTER,
+        "Déconnexion",
+        egui::FontId::proportional(theme::SIZE_BODY),
+        if r.hovered() { t.failure } else { t.ink_muted },
+    );
+    r.clicked()
+}
+
+fn palette_field(ui: &mut Ui) -> Response {
+    let t = theme::get();
+    let (rect, r) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    let p = ui.painter();
+    p.rect(
+        rect,
+        theme::RADIUS,
+        t.canvas,
+        egui::Stroke::new(1.0, if r.hovered() { t.line_strong } else { t.line }),
+        egui::StrokeKind::Inside,
+    );
+    let cy = rect.center().y;
+    p.text(
+        egui::pos2(rect.left() + 14.0, cy),
+        egui::Align2::CENTER_CENTER,
+        "\u{2315}",
+        egui::FontId::proportional(14.0),
+        t.ink_faint,
+    );
+    p.text(
+        egui::pos2(rect.left() + 28.0, cy),
+        egui::Align2::LEFT_CENTER,
+        "Rechercher…",
+        egui::FontId::proportional(theme::SIZE_BODY),
+        t.ink_faint,
+    );
+    p.text(
+        egui::pos2(rect.right() - 8.0, cy),
+        egui::Align2::RIGHT_CENTER,
+        "Ctrl K",
+        egui::FontId::proportional(theme::SIZE_SMALL),
+        t.ink_faint,
+    );
+    r.on_hover_text("Palette de commandes (Ctrl+K)")
+}
 
 #[derive(Default)]
 pub struct Shell {
@@ -86,69 +248,149 @@ impl Shell {
     }
 
     pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
+        let t = theme::get();
         let inbox = cx
             .get::<List<InboxEntry>>(keys::INBOX, "/inbox")
             .data
             .map_or(0, |l| {
                 l.0.iter().filter(|e| e.kind != "runningSession").count()
             });
+        let running: Vec<(String, String)> = cx
+            .get::<List<Ticket>>(keys::TICKET_LIST, "/tickets")
+            .data
+            .map(|l| {
+                l.0.iter()
+                    .filter(|t| {
+                        t.flow_summary
+                            .as_ref()
+                            .is_some_and(|f| f.status == "running")
+                            || t.status == "in-progress"
+                    })
+                    .take(RUNNING_SHOWN)
+                    .map(|t| (t.key.clone(), t.summary.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
         egui::SidePanel::left("sidebar")
             .exact_width(SIDEBAR_W)
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::get().panel)
-                    .inner_margin(theme::GAP as i8),
+                    .fill(t.panel)
+                    .inner_margin(egui::Margin::symmetric(10, 12)),
             )
             .show(ctx, |ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("AIDP Desk")
-                        .strong()
-                        .size(16.0)
-                        .color(theme::get().accent),
+                let full = ui.max_rect();
+                ui.painter().vline(
+                    full.right() + 9.5,
+                    full.y_range().expand(12.0),
+                    egui::Stroke::new(1.0, t.line),
                 );
-                ui.add_space(theme::GAP);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 4.0, t.accent);
+                    ui.label(RichText::new("AIDP Desk").font(theme::bold(14.0)));
+                });
+                ui.add_space(10.0);
+                if palette_field(ui).clicked() {
+                    self.palette.reset();
+                    self.palette_open = true;
+                    self.run = None;
+                }
+                ui.add_space(8.0);
                 let section = cx.nav.route.section();
-                for item in &NAV_ITEMS {
-                    let label = if item.route == crate::nav::Route::Inbox && inbox > 0 {
-                        format!("{} ({inbox})", item.label)
-                    } else {
-                        item.label.to_string()
-                    };
+                for item in NAV_ITEMS.iter().filter(|i| i.route != Route::Settings) {
+                    let badge =
+                        (item.route == Route::Inbox && inbox > 0).then(|| inbox.to_string());
                     let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 28.0],
-                            egui::SelectableLabel::new(section == item.route, label),
-                        )
-                        .on_hover_text(hint)
-                        .clicked()
+                    if nav_row(
+                        ui,
+                        icon_of(&item.route),
+                        item.label,
+                        section == item.route,
+                        badge,
+                    )
+                    .on_hover_text(hint)
+                    .clicked()
                     {
                         cx.go(item.route.clone());
                     }
                 }
+                if !running.is_empty() {
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui::section_label(ui, "En cours");
+                    });
+                    ui.add_space(2.0);
+                    for (key, summary) in &running {
+                        if run_row(ui, key, summary).clicked() {
+                            cx.open_issue(key);
+                        }
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if logout_row(ui) {
+                        cx.logout();
+                    }
+                    if let Some(item) = NAV_ITEMS.iter().find(|i| i.route == Route::Settings) {
+                        let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
+                        if nav_row(
+                            ui,
+                            icon_of(&item.route),
+                            item.label,
+                            section == item.route,
+                            None,
+                        )
+                        .on_hover_text(hint)
+                        .clicked()
+                        {
+                            cx.go(item.route.clone());
+                        }
+                    }
+                });
             });
     }
 
     pub fn topbar(&mut self, ctx: &Context, cx: &mut Cx) {
         let t = theme::get();
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
-        let dispatcher = cx
-            .get::<DispatcherState>(keys::DISPATCHER, "/dispatcher")
-            .data;
         egui::TopBottomPanel::top("topbar")
+            .exact_height(theme::TOPBAR_H)
             .frame(
                 egui::Frame::new()
-                    .fill(t.panel)
-                    .inner_margin(egui::Margin::symmetric(theme::PAD as i8, 6)),
+                    .fill(t.canvas)
+                    .inner_margin(egui::Margin::symmetric(theme::PAGE_MARGIN, 0)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if cx.nav.can_back() && ui.button("‹").clicked() {
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    r.x_range().expand(theme::PAGE_MARGIN as f32),
+                    r.bottom(),
+                    egui::Stroke::new(1.0, t.line),
+                );
+                ui.horizontal_centered(|ui| {
+                    if cx.nav.can_back() && ui::ghost_button(ui, "\u{2039}").clicked() {
                         cx.back();
                     }
-                    ui.label(RichText::new(cx.nav.route.title()).strong());
+                    if let Route::Issue(k) = cx.nav.route.clone() {
+                        if ui::ghost_button(ui, RichText::new("Board").color(t.ink_muted)).clicked()
+                        {
+                            if cx.nav.can_back() {
+                                cx.back();
+                            } else {
+                                cx.go(Route::Board);
+                            }
+                        }
+                        ui.label(RichText::new("\u{203a}").color(t.ink_faint));
+                        ui.label(RichText::new(&k).font(theme::bold(14.0)));
+                    } else {
+                        ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
+                    }
                     ui.add_space(theme::PAD);
                     let names = projects.as_deref().map(|l| &l.0[..]).unwrap_or(&[]);
                     let shown = cx
@@ -164,56 +406,92 @@ impl Shell {
                                 ui.selectable_value(&mut *cx.project, Some(p.id.clone()), &p.name);
                             }
                         });
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("+ Nouveau run").color(t.ink))
-                                .fill(t.accent_strong),
-                        )
-                        .on_hover_text("Nouveau run (palette : Ctrl+K)")
-                        .clicked()
-                    {
-                        cx.open_run_dialog();
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::confirm_button(ui, "logout", "Déconnexion", Tone::Danger) {
-                            cx.logout();
-                        }
-                        let (text, tone, why) = match cx.phase() {
-                            Phase::Open => {
-                                ("Daemon connecté", Tone::Ok, "Flux d'événements ouvert.")
-                            }
-                            Phase::Connecting => {
-                                ("Connexion…", Tone::Muted, "Ouverture du flux d'événements.")
-                            }
-                            Phase::Reconnecting => (
-                                "Reconnexion…",
-                                Tone::Warn,
-                                "Flux interrompu : nouvelle tentative automatique (1 à 30 s).",
-                            ),
-                            Phase::Unreachable => (
-                                "Daemon injoignable",
-                                Tone::Danger,
-                                "Le daemon ne répond pas.",
-                            ),
-                        };
-                        let url = cx.client.base();
-                        ui::pill(ui, text, tone).on_hover_text(format!("{why}\n{url}"));
-                        if let Some(d) = dispatcher {
-                            let (text, tone) = match (d.paused, d.mode.as_str()) {
-                                (true, _) | (_, "paused") => ("Dispatcher en pause", Tone::Danger),
-                                (_, "waiting") => ("Dispatcher en attente", Tone::Warn),
-                                _ => ("Dispatcher actif", Tone::Ok),
-                            };
-                            let mut tip = format!("Slots : {} / {}", d.slots.used, d.slots.max);
-                            if !d.last_reason.is_empty() {
-                                tip.push_str(&format!("\n{}", d.last_reason));
-                            }
-                            if let Some(w) = &d.wait_until {
-                                tip.push_str(&format!("\nAttente jusqu'à {w}"));
-                            }
-                            ui::pill(ui, text, tone).on_hover_text(tip);
+                        if ui::primary_button(ui, "+ Nouveau run")
+                            .on_hover_text("Nouveau run (palette : Ctrl+K)")
+                            .clicked()
+                        {
+                            cx.open_run_dialog();
                         }
                     });
+                });
+            });
+    }
+
+    pub fn statusbar(&mut self, ctx: &Context, cx: &mut Cx) {
+        let t = theme::get();
+        let dispatcher = cx
+            .get::<DispatcherState>(keys::DISPATCHER, "/dispatcher")
+            .data;
+        let budget = cx.get::<DispatcherBudget>(keys::DISPATCHER_BUDGET, "/dispatcher/budget");
+        let needs_history = budget.data.as_deref().is_some_and(|b| b.live.is_none());
+        let history = needs_history.then(|| {
+            cx.get::<List<RateLimitSnapshot>>("usage/rate-limit-last", "/usage/rate-limit?limit=1")
+        });
+        let inputs = gauge::gauge_inputs(
+            budget.data.as_deref(),
+            history
+                .as_ref()
+                .and_then(|h| h.data.as_deref())
+                .and_then(|l| l.0.first()),
+        );
+        let now = crate::format::now_ms();
+        let (text, tone, why) = match cx.phase() {
+            Phase::Open => ("Daemon connecté", Tone::Ok, "Flux d'événements ouvert."),
+            Phase::Connecting => ("Connexion…", Tone::Muted, "Ouverture du flux d'événements."),
+            Phase::Reconnecting => (
+                "Reconnexion…",
+                Tone::Warn,
+                "Flux interrompu : nouvelle tentative automatique (1 à 30 s).",
+            ),
+            Phase::Unreachable => (
+                "Daemon injoignable",
+                Tone::Danger,
+                "Le daemon ne répond pas.",
+            ),
+        };
+        let url = cx.client.base().to_string();
+        egui::TopBottomPanel::bottom("statusbar")
+            .exact_height(theme::STATUSBAR_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .inner_margin(egui::Margin::symmetric(14, 0)),
+            )
+            .show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    r.x_range().expand(14.0),
+                    r.top(),
+                    egui::Stroke::new(1.0, t.line),
+                );
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui::dot(ui, tone);
+                    ui.label(RichText::new(text).small().color(t.ink_muted))
+                        .on_hover_text(format!("{why}\n{url}"));
+                    if let Some(d) = dispatcher {
+                        ui.add_space(10.0);
+                        let (text, tone) = match (d.paused, d.mode.as_str()) {
+                            (true, _) | (_, "paused") => ("Dispatcher en pause", Tone::Danger),
+                            (_, "waiting") => ("Dispatcher en attente", Tone::Warn),
+                            _ => ("Dispatcher actif", Tone::Ok),
+                        };
+                        let mut tip = format!("Slots : {} / {}", d.slots.used, d.slots.max);
+                        if !d.last_reason.is_empty() {
+                            tip.push_str(&format!("\n{}", d.last_reason));
+                        }
+                        if let Some(w) = &d.wait_until {
+                            tip.push_str(&format!("\nAttente jusqu'à {w}"));
+                        }
+                        ui::dot(ui, tone);
+                        ui.label(RichText::new(text).small().color(t.ink_muted))
+                            .on_hover_text(tip);
+                    }
+                    ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
+                    gauge::gauge_mini(ui, "5h", &inputs.five_hour, inputs.source, now);
+                    ui.add_space(8.0);
+                    gauge::gauge_mini(ui, "7j", &inputs.seven_day, inputs.source, now);
                 });
             });
     }

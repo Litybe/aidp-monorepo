@@ -366,26 +366,27 @@ impl IssuePage {
         if !body.is_empty() {
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Description de l'issue").strong());
+                ui.label(
+                    RichText::new("Description de l'issue").family(crate::theme::bold_family()),
+                );
                 util::markdown(ui, &mut self.md, body);
             });
         }
     }
 }
 
-/// Segmented tab bar; a dot marks a tab that needs a human. Writes the pick into `picked`.
+/// Underline tab bar; a dot marks a tab that needs a human. Writes the pick into `picked`.
 fn tab_bar(
     ui: &mut Ui,
     picked: &mut Option<Tab>,
     selected: Tab,
     tabs: &[(Tab, Option<&'static str>)],
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
         for (tab, attention) in tabs {
-            let r = ui.selectable_label(*tab == selected, tab.label());
+            let r = ui::tab_item(ui, *tab == selected, tab.label(), attention.is_some());
             if let Some(why) = attention {
-                let c = r.rect.right_top() + egui::vec2(-3.0, 4.0);
-                ui.painter().circle_filled(c, 3.5, theme::get().running);
                 r.clone().on_hover_text(*why);
             }
             if r.clicked() {
@@ -393,6 +394,7 @@ fn tab_bar(
             }
         }
     });
+    ui::tab_rule(ui, row.response.rect.bottom());
 }
 
 #[cfg(test)]

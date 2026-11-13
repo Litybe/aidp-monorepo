@@ -202,7 +202,11 @@ fn soft_ui<T>(ui: &mut Ui, q: &Query<T>, soft400: bool, add: impl FnOnce(&mut Ui
 }
 
 fn section_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).strong().size(15.0));
+    ui.label(
+        RichText::new(text)
+            .family(crate::theme::bold_family())
+            .size(15.0),
+    );
     ui.add_space(4.0);
 }
 
@@ -281,7 +285,6 @@ impl BudgetPage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(900.0);
                 self.gauges(ui, cx);
                 ui.add_space(theme::GAP);
                 self.chart(ui, cx, "Tokens par jour", "day", Kind::Days);

@@ -191,7 +191,10 @@ impl Shots {
                     Step::Terminal => {
                         TAB.store(usize::MAX, Ordering::Relaxed);
                         nav.open_terminal(TermRequest::Shell {
-                            input: Some("echo ok\r".into()),
+                            input: Some(
+                                std::env::var("AIDP_DESK_TERM_INPUT")
+                                    .unwrap_or_else(|_| "echo ok\r".into()),
+                            ),
                         });
                         self.name = "terminal".into();
                     }
