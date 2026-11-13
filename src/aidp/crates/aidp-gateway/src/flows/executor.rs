@@ -57,7 +57,6 @@ const PANIC_MESSAGE: &str = "action panicked";
 const UNKNOWN_ACTION_PREFIX: &str = "unknown action";
 /// Bus event published when a ticket reaches its token or Pixellab ceiling.
 pub const TICKET_BUDGET_EVENT: &str = "ticket.budget_exceeded";
-const NO_CHECKOUT_MESSAGE: &str = "the branch of the ticket could not be checked out again";
 const NO_PROJECT_MESSAGE: &str = "no project matches the ticket";
 
 pub struct Executor {
@@ -734,12 +733,10 @@ impl Executor {
                 )
                 .map(|_| ());
         }
-        if let Some(failure) = self.reenter_project_checkout(repo, state, true) {
-            let reason = match failure {
-                ActionOutcome::TechnicalError(text) | ActionOutcome::BusinessError(text) => text,
-                _ => NO_CHECKOUT_MESSAGE.to_string(),
-            };
-            return self.pipeline_start_failed(key, effect, reason);
+        if !step.starts_with(MANUAL_PREFIX) {
+            if let Some(reason) = self.ensure_project_checkout(repo, state, template) {
+                return self.pipeline_start_failed(key, effect, reason);
+            }
         }
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
         if self.resume_previous_run(repo, key, effect, step, iteration)? {
@@ -1193,8 +1190,11 @@ impl Executor {
     /// The resource key (`unity-editor:<project id>`) and name a step of `state` needs.
     fn resource_of(&self, state: &FlowState, step: &Step) -> Option<(String, String)> {
         let name = step.resource.clone().or_else(|| {
-            (project_checkout::is_project_flow(state) && step.kind == StepKind::Pipeline)
-                .then(|| resource::UNITY_EDITOR.to_string())
+            let template = step.use_.as_deref().unwrap_or_default();
+            (project_checkout::is_project_flow(state)
+                && step.kind == StepKind::Pipeline
+                && project_checkout::needs_main_checkout(template))
+            .then(|| resource::UNITY_EDITOR.to_string())
         })?;
         let project = self.ports.sessions.project_for(&state.ticket)?;
         Some((unity_lock::resource_key(&name, &project.id), name))
@@ -1222,10 +1222,11 @@ impl Executor {
         match step_state.status {
             StepStatus::Running => (Some(key), None),
             StepStatus::WaitingExternal
-                if step_state
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                if project_checkout::wants_resource(state.status)
+                    && step_state
+                        .reason
+                        .as_deref()
+                        .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
             {
                 (None, Some(key))
             }
@@ -1333,6 +1334,7 @@ impl Executor {
         let guard = self.key_lock(key);
         let _held = lock(&guard);
         let (repo, state) = self.load(key)?;
+        self.end_project_checkout(&repo, &state);
         self.reconcile_manual(&repo, key)?;
         let Some(step_id) = state.current.clone() else {
             return Ok(());
@@ -1445,7 +1447,7 @@ impl Executor {
         step: &Step,
     ) -> anyhow::Result<()> {
         if let Some((resource, _)) = self.resource_of(state, step) {
-            if !self.resources.can_grant(&resource, &state.key) {
+            if !self.grant_ready(&resource, &state.key) {
                 return Ok(());
             }
         }
@@ -1465,7 +1467,7 @@ impl Executor {
         step_id: &str,
     ) -> anyhow::Result<()> {
         if let Some(resource) = self.project_resource(state) {
-            if !self.resources.can_grant(&resource, &state.key) {
+            if !self.grant_ready(&resource, &state.key) {
                 return Ok(());
             }
         }
