@@ -351,17 +351,21 @@ fn session_card(
                     );
                 }
             });
-            if let (false, Some(cid)) = (r.status == "running", r.claude_session_id.as_deref()) {
-                let cwd = r.cwd.as_deref().unwrap_or("");
-                let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
-                if ui.button("Reprendre en terminal").clicked() {
-                    cx.open_terminal(crate::nav::TermRequest::Resume {
-                        cwd: cwd.into(),
-                        id: cid.into(),
-                        title: s.step.clone(),
-                    });
+            ui.horizontal_wrapped(|ui| {
+                if let (false, Some(cid)) = (r.status == "running", r.claude_session_id.as_deref())
+                {
+                    let cwd = r.cwd.as_deref().unwrap_or("");
+                    let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
+                    if ui.button("Reprendre en terminal").clicked() {
+                        cx.open_terminal(crate::nav::TermRequest::Resume {
+                            cwd: cwd.into(),
+                            id: cid.into(),
+                            title: s.step.clone(),
+                        });
+                    }
                 }
-            }
+                crate::session_actions::buttons(ui, cx, &a.id, &r.status);
+            });
         }
         activity_body(ui, cx, st, a, false);
     });
