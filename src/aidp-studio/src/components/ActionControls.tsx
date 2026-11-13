@@ -84,12 +84,19 @@ function SuccessLine({ label }: { label: string }) {
   ) : null
 }
 
+/** French wording of the daemon refusals of a step retry or skip, by machine code. */
+const REFUSAL_MESSAGES: Record<string, string> = {
+  step_not_current: "Cette étape n'est plus l'étape courante du flow.",
+  step_not_actionable: "Cette étape ne peut être ni relancée ni passée dans son état actuel.",
+  human_gate_skip_refused: "Une validation humaine avant un merge ne peut pas être passée : approuvez-la ou rejetez-la.",
+}
+
 export function FeedbackLine({ feedback, doneLabel }: { feedback: ActionFeedback; doneLabel?: string }) {
   if (feedback.soon) return <Soon />
   if (feedback.error) {
     return (
       <p className="text-xs text-rose-400" role="alert">
-        {feedback.error}
+        {(feedback.code && REFUSAL_MESSAGES[feedback.code]) || feedback.error}
         {feedback.code ? <span className="ml-1 font-mono text-rose-300">({feedback.code})</span> : null}
       </p>
     )
