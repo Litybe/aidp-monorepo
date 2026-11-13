@@ -1,0 +1,6 @@
+id: wait-only
+version: 1
+steps:
+  - id: hold
+    kind: wait
+    use: timer

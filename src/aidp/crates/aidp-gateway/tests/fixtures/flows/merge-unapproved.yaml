@@ -1,0 +1,9 @@
+id: merge-unapproved
+version: 1
+steps:
+  - id: prepare
+    kind: action
+    use: count
+  - id: merge
+    kind: action
+    use: gh.merge
