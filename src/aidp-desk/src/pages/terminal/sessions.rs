@@ -81,7 +81,7 @@ pub fn merge(
                 .collect::<Vec<_>>()
                 .join(" · "),
             status: s.status.clone(),
-            cwd: s.cwd.clone(),
+            cwd: s.cwd.strip_prefix("\\\\?\\").unwrap_or(&s.cwd).to_string(),
             claude_id: s.claude_session_id.clone(),
             driven: !resume_allowed(&s.status),
             ticket: s.ticket_key.clone(),
