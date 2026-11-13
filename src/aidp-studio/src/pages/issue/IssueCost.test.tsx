@@ -117,7 +117,7 @@ describe('IssuePage cost and conflicts', () => {
       'GET /tickets/GH-12/pr': { body: { number: 40, state: 'open', mergeable: 'conflicting', mergeStateStatus: 'dirty', behindBy: 2 } },
       'GET /tickets/GH-12/cost/detail': { body: COST },
     })
-    renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-12' })
+    renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-12?tab=couts' })
     expect(await screen.findByText('Conflits')).toBeInTheDocument()
     expect(await screen.findByText('En retard de 2 commits')).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: 'Coût' })).toBeInTheDocument()
