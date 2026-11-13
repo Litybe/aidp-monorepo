@@ -1,5 +1,5 @@
 import type { Ticket } from '../../api/types'
-import { buildBoard, canSendToTest, columnOf, COLUMNS, displayTitle, forceTargetsFor, isBug, routeOf, ticketNumber } from './columns'
+import { buildBoard, canSendToTest, columnOf, COLUMNS, displayTitle, forceTargetsFor, isBug, kindCounts, NO_FILTERS, routeOf, ticketNumber } from './columns'
 
 describe('displayTitle', () => {
   it.each([
@@ -36,7 +36,8 @@ describe('columnOf', () => {
     [{ status: 'in-progress', labels: ['aidp:to-test', 'aidp:review'] }, 'to-test'],
     [{ status: 'in-review', labels: ['aidp:awaiting-merge'] }, 'merge'],
     [{ status: 'in-review' }, 'merge'],
-    [{ status: 'done', labels: ['aidp:done'] }, 'done'],
+    [{ status: 'done', labels: ['aidp:done'] }, null],
+    [{ status: 'done' }, null],
     [{ status: 'cancelled' }, null],
     [{ status: 'todo', labels: ['aidp:skip'] }, null],
   ] as [Partial<Ticket>, string | null][])('%j goes to %s', (over, column) => {
@@ -90,14 +91,28 @@ describe('buildBoard', () => {
   it('groups by column and hides cancelled tickets', () => {
     const board = buildBoard(tickets)
     expect(board.ready.map((x) => x.key)).toEqual(['GH-1', 'GH-2'])
-    expect(board.done.map((x) => x.key)).toEqual(['GH-3'])
-    expect(Object.values(board).flat()).toHaveLength(3)
+    expect(Object.values(board).flat().map((x) => x.key)).toEqual(['GH-1', 'GH-2'])
+    expect(COLUMNS.map((column) => column.id)).not.toContain('done')
   })
 
   it('filters by route, milestone and label', () => {
-    expect(buildBoard(tickets, { route: 'art', milestone: '', label: '', query: '' }).ready.map((x) => x.key)).toEqual(['GH-2'])
-    expect(buildBoard(tickets, { route: '', milestone: 'M1', label: '', query: '' }).ready.map((x) => x.key)).toEqual(['GH-1'])
-    expect(buildBoard(tickets, { route: '', milestone: '', label: 'feature', query: '' }).ready.map((x) => x.key)).toEqual(['GH-1'])
+    expect(buildBoard(tickets, { ...NO_FILTERS, route: 'art' }).ready.map((x) => x.key)).toEqual(['GH-2'])
+    expect(buildBoard(tickets, { ...NO_FILTERS, milestone: 'M1' }).ready.map((x) => x.key)).toEqual(['GH-1'])
+    expect(buildBoard(tickets, { ...NO_FILTERS, label: 'feature' }).ready.map((x) => x.key)).toEqual(['GH-1'])
+  })
+
+  it('filters by kind and counts each kind under the other filters', () => {
+    const mixed = [
+      t({ key: 'GH-1', status: 'todo', route: 'art' }),
+      t({ key: 'GH-2', status: 'todo', tags: ['aidp/bug'] }),
+      t({ key: 'GH-3', status: 'in-progress', labels: ['bug', 'aidp:in-progress'] }),
+      t({ key: 'GH-4', status: 'done', tags: ['aidp/bug'] }),
+    ]
+    const keys = (board: ReturnType<typeof buildBoard>) => Object.values(board).flat().map((x) => x.key)
+    expect(keys(buildBoard(mixed, { ...NO_FILTERS, kind: 'bug' }))).toEqual(['GH-2', 'GH-3'])
+    expect(keys(buildBoard(mixed, { ...NO_FILTERS, kind: 'dev' }))).toEqual(['GH-1'])
+    expect(kindCounts(mixed)).toEqual({ all: 3, dev: 1, bug: 2 })
+    expect(kindCounts(mixed, { ...NO_FILTERS, kind: 'dev', route: 'art' })).toEqual({ all: 1, dev: 1, bug: 0 })
   })
 })
 
