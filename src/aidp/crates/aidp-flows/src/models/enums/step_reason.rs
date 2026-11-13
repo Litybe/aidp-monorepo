@@ -23,6 +23,8 @@ pub enum StepReason {
     TicketBudget,
     /// A top-level step before the entry a run was started from by hand.
     Forced,
+    /// A run reached its end while its last merge had reported a conflict.
+    MergeNotDone,
 }
 
 impl StepReason {
@@ -46,6 +48,7 @@ impl StepReason {
             StepReason::Rejected => "rejected",
             StepReason::TicketBudget => "ticket-budget",
             StepReason::Forced => "forced",
+            StepReason::MergeNotDone => "merge-not-done",
         }
     }
 }

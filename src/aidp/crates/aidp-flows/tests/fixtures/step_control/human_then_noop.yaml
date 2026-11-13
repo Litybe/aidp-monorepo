@@ -1,0 +1,9 @@
+id: human-then-noop
+version: 1
+steps:
+  - id: approval
+    kind: human
+    choices: [approve, reject]
+  - id: after
+    kind: action
+    use: noop

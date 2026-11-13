@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useDispatcherPaused } from '../../api/queries'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DispatcherIndicator } from '../../components/DispatcherIndicator'
 import { NewRunButton } from '../../components/run/LaunchButtons'
+import { isKind, type Kind } from './columns'
 
 /** Global board actions: Sync GitHub, dispatcher pause/resume, and « Nouveau run » on request. */
 export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
@@ -25,6 +27,52 @@ export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
       <FeedbackLine feedback={sync.feedback} />
       <FeedbackLine feedback={dispatcher.feedback} />
       <FeedbackLine feedback={tick.feedback} />
+    </div>
+  )
+}
+
+const KIND_KEY = 'aidp.board.kind'
+const KINDS: readonly { id: Kind; label: string }[] = [
+  { id: 'all', label: 'Tous' },
+  { id: 'dev', label: 'Dev' },
+  { id: 'bug', label: 'Bugs' },
+]
+
+/** « Tous / Dev / Bugs », remembered in localStorage (which may be missing or throw). */
+export function useStoredKind(): [Kind, (kind: Kind) => void] {
+  const [kind, setKind] = useState<Kind>(() => {
+    try {
+      const stored = localStorage.getItem(KIND_KEY)
+      return isKind(stored) ? stored : 'all'
+    } catch {
+      return 'all'
+    }
+  })
+  const choose = (next: Kind) => {
+    setKind(next)
+    try {
+      localStorage.setItem(KIND_KEY, next)
+    } catch {
+      // Private window or blocked storage: the choice just is not kept.
+    }
+  }
+  return [kind, choose]
+}
+
+export function KindFilter({ value, counts, onChange }: { value: Kind; counts: Record<Kind, number>; onChange: (kind: Kind) => void }) {
+  return (
+    <div role="group" aria-label="Type de ticket" className="inline-flex overflow-hidden rounded-md border border-line-strong text-sm">
+      {KINDS.map((kind) => (
+        <button
+          key={kind.id}
+          type="button"
+          aria-pressed={value === kind.id}
+          className={`px-3 py-1 max-sm:min-h-10 ${value === kind.id ? 'bg-accent-soft text-ink' : 'text-ink-soft hover:bg-raised'}`}
+          onClick={() => onChange(kind.id)}
+        >
+          {kind.label} <span className="tabular-nums text-ink-muted">{counts[kind.id]}</span>
+        </button>
+      ))}
     </div>
   )
 }

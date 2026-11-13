@@ -93,7 +93,11 @@ fn error_reply(error: &anyhow::Error) -> FlowReply {
         None => (ApiError::from(error).status, None),
     };
     let message = engine_error.map_or_else(|| error.to_string(), ToString::to_string);
-    let mut body = json!({ BODY_ERROR: message, BODY_CODE: status.code() });
+    let code = match engine_error {
+        Some(FlowEngineError::Refused { code, .. }) => *code,
+        _ => status.code(),
+    };
+    let mut body = json!({ BODY_ERROR: message, BODY_CODE: code });
     if let Some(existing) = existing {
         body[BODY_EXISTING] = existing;
     }
