@@ -163,12 +163,16 @@ impl Executor {
         }
     }
 
-    /// True when `state` is the current holder of its project's resource: only then does its
-    /// checkout need to be given back, never the checkout another run holds.
+    /// True when `state` may give the checkout back: it holds the project's resource, or nobody
+    /// does and the run ended. Never the checkout another run holds.
     fn holds_project_resource(&self, state: &FlowState) -> bool {
-        self.project_resource(state)
-            .and_then(|resource| self.resources.snapshot(&resource).0)
-            .is_some_and(|holder| holder.flow_key == state.key)
+        let holder = self
+            .project_resource(state)
+            .and_then(|resource| self.resources.snapshot(&resource).0);
+        match holder {
+            Some(holder) => holder.flow_key == state.key,
+            None => state.status.is_terminal(),
+        }
     }
 
     /// Drops the front of the queue of `resource` while it no longer waits for it (run ended,
