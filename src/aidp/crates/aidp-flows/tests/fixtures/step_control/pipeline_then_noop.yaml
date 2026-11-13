@@ -1,0 +1,9 @@
+id: pipeline-then-noop
+version: 1
+steps:
+  - id: build
+    kind: pipeline
+    use: dev
+  - id: after
+    kind: action
+    use: noop

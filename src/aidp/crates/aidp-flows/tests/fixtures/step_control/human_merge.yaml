@@ -1,0 +1,9 @@
+id: human-merge
+version: 1
+steps:
+  - id: approval
+    kind: human
+    choices: [approve, reject]
+  - id: merge
+    kind: action
+    use: gh.merge
