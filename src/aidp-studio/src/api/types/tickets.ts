@@ -11,6 +11,8 @@ export interface FlowSummary {
   stepId: string | null
   iteration: number
   startedAt: string | null
+  /** Reason of the current step; `agent-question` while its agent waits for an answer. */
+  stepReason?: string | null
 }
 
 export interface Milestone {
@@ -64,7 +66,7 @@ export interface TicketCost {
   testTurns?: number | null
 }
 
-/** The ten columns of the board (PLAN-GAMEDEV §3.1). */
+/** The nine columns of the board (PLAN-GAMEDEV §3.1); done tickets have no column. */
 export type ColumnId =
   | 'triage'
   | 'ready'
@@ -75,7 +77,6 @@ export type ColumnId =
   | 'test'
   | 'merge'
   | 'blocked'
-  | 'done'
 
 /** `GET /api/queue` entry. */
 export interface QueueEntry {

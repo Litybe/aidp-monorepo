@@ -192,6 +192,9 @@ pub struct PendingQuestion {
     pub questions: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_request_id: Option<String>,
+    /// The `can_use_tool` control request of an `AskUserQuestion`: its answers reply to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_request_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1501,6 +1504,39 @@ impl SessionManager {
         tool: String,
         input: Value,
     ) {
+        // Real `claude -p --permission-prompt-tool stdio` asks permission for AskUserQuestion itself
+        // (`requires_user_interaction`); the owner's answers go back in that control response.
+        if tool == ASK_USER_QUESTION_TOOL {
+            let known = self
+                .snapshot(id)
+                .is_some_and(|record| record.pending_question.is_some());
+            if known {
+                self.update(id, |record| {
+                    if let Some(question) = record.pending_question.as_mut() {
+                        question.control_request_id = Some(request_id.clone());
+                    }
+                });
+            } else {
+                let questions = input.get("questions").cloned().unwrap_or(json!([]));
+                self.update(id, |record| {
+                    record.pending_question = Some(PendingQuestion {
+                        tool_use_id: request_id.clone(),
+                        questions: questions.clone(),
+                        permission_request_id: None,
+                        control_request_id: Some(request_id.clone()),
+                    })
+                });
+                self.push_event(
+                    id,
+                    live,
+                    json!({ "kind": SessionEventKind::Question, "toolUseId": request_id, "questions": questions }),
+                );
+                if let Some(record) = self.snapshot(id) {
+                    self.bus.emit(EVENT_QUESTION, Self::summary(&record));
+                }
+            }
+            return;
+        }
         lock(&live.permission_requests).push_back(
             crate::models::hosted_permission_request::HostedPermissionRequest {
                 id: request_id,
@@ -1545,6 +1581,7 @@ impl SessionManager {
                 tool_use_id: request.id.clone(),
                 questions: questions.clone(),
                 permission_request_id: Some(request.id.clone()),
+                control_request_id: None,
             })
         });
         self.push_event(id, live, json!({ "kind": SessionEventKind::Question, "toolUseId": request.id, "questions": questions }));
@@ -1625,6 +1662,7 @@ impl SessionManager {
                                         tool_use_id: tid,
                                         questions: q2,
                                         permission_request_id: None,
+                                        control_request_id: None,
                                     })
                                 });
                                 self.push_event(
@@ -2418,6 +2456,14 @@ impl SessionManager {
             launch_tail,
             req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),
         )?;
+        let ask_questions = req
+            .env
+            .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
+        let launch_tail = if ask_questions {
+            SessionProfile::allow_questions(launch_tail)
+        } else {
+            launch_tail
+        };
         let launch_tail = with_allowed_tools(launch_tail, &req.allowed_tools);
         let launch_tail = with_add_dirs(launch_tail, &req.add_dirs);
 
@@ -2517,6 +2563,7 @@ impl SessionManager {
             denied_shell_commands: req.denied_shell_commands.clone(),
             denied_mcp_tools: req.denied_mcp_tools.clone(),
             permission_policy: permission_policy(&mode, req.headless),
+            ask_questions,
             ..AgentSpec::default()
         };
         let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
@@ -2815,17 +2862,60 @@ impl SessionManager {
                     }
                 })
                 .collect();
-            self.write_line(
-                &live,
-                json!({
-                    "type": StreamMessageType::User,
-                    "message": { "role": MessageRole::User, "content": [{
-                        "type": BLOCK_TOOL_RESULT,
-                        "tool_use_id": pq.tool_use_id,
-                        "content": format!("User answers:\n{}", lines.join("\n")),
-                    }] }
-                }),
-            )?;
+            if let Some(request_id) = &pq.control_request_id {
+                // Real claude: allow the tool with `updatedInput.answers` ({question: label}).
+                let chosen: serde_json::Map<String, Value> = pq
+                    .questions
+                    .as_array()
+                    .unwrap_or(&empty)
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, q)| {
+                        let qt = q["question"].as_str()?;
+                        let a = answers.get(qt).or_else(|| answers.get(i.to_string()))?;
+                        // multiSelect: claude expects the labels joined with ", ".
+                        let text = match &a["answer"] {
+                            Value::Array(labels) => labels
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            other => other.as_str().unwrap_or_default().to_string(),
+                        };
+                        let text = match a["note"].as_str() {
+                            Some(note) => format!("{text} ({note})"),
+                            None => text,
+                        };
+                        Some((qt.to_string(), Value::String(text)))
+                    })
+                    .collect();
+                self.write_line(
+                    &live,
+                    json!({
+                        "type": StreamMessageType::ControlResponse,
+                        "response": {
+                            "subtype": "success",
+                            "request_id": request_id,
+                            "response": {
+                                "behavior": "allow",
+                                "updatedInput": { "questions": pq.questions, "answers": chosen },
+                            },
+                        },
+                    }),
+                )?;
+            } else {
+                self.write_line(
+                    &live,
+                    json!({
+                        "type": StreamMessageType::User,
+                        "message": { "role": MessageRole::User, "content": [{
+                            "type": BLOCK_TOOL_RESULT,
+                            "tool_use_id": pq.tool_use_id,
+                            "content": format!("User answers:\n{}", lines.join("\n")),
+                        }] }
+                    }),
+                )?;
+            }
             self.push_event(
                 id,
                 &live,

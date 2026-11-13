@@ -1006,7 +1006,7 @@ unless turned on. `settings.tool_enforcement: strict|off`, default **`off`**: in
 changes — a stage's `agentType` is emitted as the bare role (`executor`, `reviewer`, …), exactly as
 today. In `strict`, `analyzer`, `planner` and `reviewer` stages get a specialized `agentType`
 (`aidp-analyzer-ro`, `aidp-planner-ro`, `aidp-reviewer-ro`) carrying an allowlist
-`[Read, Grep, Glob, Bash, TodoWrite]` and a denylist `[Edit, Write, MultiEdit, NotebookEdit]`, resolved
+`[Read, Grep, Glob, Bash, TodoWrite, AskUserQuestion]` and a denylist `[Edit, Write, MultiEdit, NotebookEdit]`, resolved
 from `~/.claude/agents/` — written there by `rtk aidp setup agents [--dest <dir>] [--force]`, which refuses
 to overwrite an existing file without `--force` (that registry is shared with the user's other agents).
 **`executor` is never restricted, at any scope** — restricting the only agent that changes the world

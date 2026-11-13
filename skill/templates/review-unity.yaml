@@ -32,7 +32,7 @@ stages:
     model: haiku
     scope: { mode: stage_dir_only }
     policy:
-      - "Never ask the user a question. Decide open points yourself and record them as assumptions."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Read only: no commit, no push, no branch switch, no GitHub write."
     inputs:
       issue: "{{ inputs.issue }}"
