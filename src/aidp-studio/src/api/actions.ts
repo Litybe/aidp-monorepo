@@ -73,6 +73,8 @@ export interface ActionFeedback {
   pending: boolean
   /** Message of a failed action. */
   error: string | null
+  /** Machine code of the refusal (`ApiError.code`), when the daemon gave one. */
+  code: string | null
   /** The route is not in the daemon yet. */
   soon: boolean
   done: boolean
@@ -84,6 +86,7 @@ export function useApiAction<V = void>(send: (variables: V) => Promise<unknown>)
   const feedback: ActionFeedback = {
     pending: mutation.isPending,
     error: mutation.error && !isNotFound(mutation.error) ? mutation.error.message : null,
+    code: mutation.error instanceof ApiError && !isNotFound(mutation.error) ? mutation.error.code : null,
     soon: isNotFound(mutation.error),
     done: mutation.isSuccess,
   }

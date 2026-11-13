@@ -18,6 +18,25 @@ interface Block {
   input?: unknown
 }
 
+/** Longest tool summary shown on one feed line. */
+export const TOOL_SUMMARY_CHARS = 100
+const TOOL_ARG_KEYS = ['file_path', 'command', 'pattern', 'path', 'url', 'description', 'prompt', 'query']
+
+/** One line for a tool call: `Read · src/a.ts`, the first known argument clipped. */
+export function summariseTool(name: string, input: unknown): string {
+  const args = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+  const key = TOOL_ARG_KEYS.find((candidate) => typeof args[candidate] === 'string' && args[candidate] !== '')
+  if (!key) return name
+  const value = String(args[key]).replace(/\s+/g, ' ').trim()
+  return `${name} · ${value.length > TOOL_SUMMARY_CHARS ? `${value.slice(0, TOOL_SUMMARY_CHARS)}…` : value}`
+}
+
+/** Epoch ms of a session event: the daemon stamps `ts` on every event it records. */
+export function eventTime(data: unknown, fallback: number): number {
+  const ts = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['ts'] : undefined
+  return typeof ts === 'number' && Number.isFinite(ts) ? ts : fallback
+}
+
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
 
@@ -39,7 +58,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
       if (raw.type === 'text' && raw.text) out.push({ kind: 'text', text: clip(raw.text) })
       else if (raw.type === 'tool_use') {
         const kind: StreamLineKind = raw.name === 'AskUserQuestion' ? 'question' : 'tool'
-        out.push({ kind, text: raw.name ?? 'outil' })
+        out.push({ kind, text: kind === 'tool' ? summariseTool(raw.name ?? 'outil', raw.input) : (raw.name ?? 'outil') })
       }
     }
     return out
@@ -68,6 +87,10 @@ export class StreamBuffer {
 
 export interface StreamState {
   lines: StreamLine[]
+  /** Epoch ms of the last event received (null before the first). */
+  lastEventAt: number | null
+  /** Kind of the last event (null when it shows no line, e.g. a tool result): `question` means the agent waits for an answer. */
+  lastKind: StreamLineKind | null
   status: 'idle' | 'open' | 'ended' | 'unavailable'
 }
 
@@ -79,7 +102,7 @@ const FLUSH_MS = 300
  * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
-  const [state, setState] = useState<StreamState>({ lines: [], status: 'idle' })
+  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, status: 'idle' })
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
@@ -87,10 +110,12 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     let timer: ReturnType<typeof setTimeout> | null = null
     let status: StreamState['status'] = 'open'
     let buffer = new StreamBuffer()
+    let lastEventAt: number | null = null
+    let lastKind: StreamLineKind | null = null
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), status })
+      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
@@ -101,12 +126,18 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     }
     const open = () => {
       buffer = new StreamBuffer()
-        status = 'open'
+      lastEventAt = null
+      lastKind = null
+      status = 'open'
       source = new EventSource(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/stream`)
       source.onmessage = (message: MessageEvent<string>) => {
         try {
-          const lines = linesOfEvent(JSON.parse(message.data) as unknown)
+          const data = JSON.parse(message.data) as unknown
+          const at = eventTime(data, Date.now())
+          lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
+          const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
           buffer.push(lines)
+          lastKind = lines.at(-1)?.kind ?? null
           if (lines.some((line) => line.kind === 'done')) {
             status = 'ended'
             close()
