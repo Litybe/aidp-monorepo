@@ -84,6 +84,26 @@ fn asking_sessions_keep_only_the_host_deny_rules() {
     }
 }
 
+/// A stage that may ask relays prompts over stdio in bypass and headless modes too (real claude
+/// offers AskUserQuestion only then), keeping the mode and the deny rules.
+#[test]
+fn question_sessions_relay_prompts_in_every_mode() {
+    for (mode, policy) in [
+        (PermissionMode::BypassPermissions, PermissionPolicy::Bypass),
+        (PermissionMode::DontAsk, PermissionPolicy::Headless),
+    ] {
+        let mut spec = restricted_spec(mode, policy);
+        spec.ask_questions = true;
+        let args = claude_session_args(&spec).unwrap();
+        assert_eq!(flag_value(&args, PERMISSION_MODE_FLAG), Some(mode.as_str()));
+        assert_eq!(
+            flag_value(&args, claude_permissions::PROMPT_TOOL_FLAG),
+            Some(claude_permissions::STDIO)
+        );
+        assert!(args.contains(&EXPECTED_SHELL_RULE.to_string()), "{args:?}");
+    }
+}
+
 /// A launch that may ask still relays its prompts over stdio, deny rules included.
 #[test]
 fn default_sessions_still_relay_prompts_over_stdio() {

@@ -2456,10 +2456,10 @@ impl SessionManager {
             launch_tail,
             req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),
         )?;
-        let launch_tail = if req
+        let ask_questions = req
             .env
-            .contains_key(crate::models::constants::agent_jobs::ENV_RUN)
-        {
+            .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
+        let launch_tail = if ask_questions {
             SessionProfile::allow_questions(launch_tail)
         } else {
             launch_tail
@@ -2563,6 +2563,7 @@ impl SessionManager {
             denied_shell_commands: req.denied_shell_commands.clone(),
             denied_mcp_tools: req.denied_mcp_tools.clone(),
             permission_policy: permission_policy(&mode, req.headless),
+            ask_questions,
             ..AgentSpec::default()
         };
         let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
@@ -2872,10 +2873,18 @@ impl SessionManager {
                     .filter_map(|(i, q)| {
                         let qt = q["question"].as_str()?;
                         let a = answers.get(qt).or_else(|| answers.get(i.to_string()))?;
-                        let text = a["answer"].as_str().unwrap_or_default();
+                        // multiSelect: claude expects the labels joined with ", ".
+                        let text = match &a["answer"] {
+                            Value::Array(labels) => labels
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            other => other.as_str().unwrap_or_default().to_string(),
+                        };
                         let text = match a["note"].as_str() {
                             Some(note) => format!("{text} ({note})"),
-                            None => text.to_string(),
+                            None => text,
                         };
                         Some((qt.to_string(), Value::String(text)))
                     })
