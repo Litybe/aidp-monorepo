@@ -316,6 +316,15 @@ impl Executor {
         if outcome.is_probe() != (target.kind == ExternalJobKind::Probe) {
             return Err(conflict(KIND_MISMATCH.to_string()));
         }
+        let unapproved_merge = target.kind == ExternalJobKind::Action
+            && !target.manual
+            && target.name == crate::models::constants::flow_actions::ACTION_GH_MERGE
+            && !aidp_flows::approval::holds_human_approval(&state);
+        if unapproved_merge {
+            return Err(conflict(
+                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+            ));
+        }
         let at = self.now();
         let replay = match target.kind {
             ExternalJobKind::Action => {

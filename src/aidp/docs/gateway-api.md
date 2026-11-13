@@ -521,6 +521,25 @@ Five kinds, most urgent first:
 
 The waiting `human` steps of flows follow, as `flow.human` entries.
 
+### Agent questions in a flow
+
+A stage agent of a flow step may ask its owner (`AskUserQuestion`, one batch of at most 3
+questions). While it waits:
+
+- The session stays `running` and its process stays alive on stdin: nothing is killed or restarted,
+  the dispatcher slot, the lane slot and the `unity-editor` checkout stay held. No idle, stall or
+  doctor timer applies, because the step and the run stay `running`.
+- The step stays `running` with `reason: "agent-question"` and `detail` = one line per question,
+  its option labels between brackets (`GET /api/flows/:key`, `steps.<id>`); `flowSummary.stepReason`
+  carries the same reason. The flow emits `flow.waiting_you` and `flow.step_changed`.
+- `GET /api/inbox` carries one entry `{ kind: "gate", action: "reply", sessionId, title: <questions>,
+  detail: "<ticket key> / <step>" }`, which replaces the generic `gate` entry of that session. Reply
+  with `POST /api/sessions/:sessionId/reply` (`{answers}`); the entry resolves and the step is plainly
+  `running` again (`reason` cleared).
+- Retry, skip and abort of the step cancel the session and resolve the entry. After a daemon restart
+  the session is gone: the step fails with `reason: "orphaned"`.
+
+
 Ties within the same urgency band are broken by `at`, most recent first. A `gate` entry is never
 also counted as a `runningSession` — a running session with a pending question surfaces once, as
 `gate`. The recurrence rule for `skippedAutomation` is exact and was an open product question until
@@ -1224,7 +1243,7 @@ Gains `sessions.queued` — the total queue depth across every project — along
 |---|---|
 | `GET /api/tickets?status=&service=&source=` | Bare array of public ticket frontmatter (no body), in dequeue order. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` carries `flowSummary` as in the list. |
-| `GET /api/tickets?status=&service=&source=` | Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
+| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` has the same fields as a list element. |
 | `POST /api/tickets/sync?source=github` | Mirrors the open issues of `github.repos` now: the work of `aidp ticket sync`. Optional `repo=owner/name`, `limit=N`, `dry_run=1`. `200` the report `{source, repos, created, updated, cancelled, unrouted, triaged, unchanged, labels_pushed, errors, labels_seen, dry_run, duration_ms}`; `400` an unknown `source` or no configured repository; `503` no vault. The daemon also runs it every `github.sync_minutes` and writes the state labels back after each dispatcher tick. |
 | `POST /api/tickets` | Create a local ticket — the body of `aidp ticket new`. |
@@ -1600,8 +1619,8 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `POST /api/flows/:key/pause` | none | `200`. The current step finishes, then the run stops. |
 | `POST /api/flows/:key/resume` | none | `200`. |
 | `POST /api/flows/:key/abort` | none | `200`. Cancels the running session; worktree and PR are kept. |
-| `POST /api/flows/:key/steps/:id/retry` | none | `200`. `409` when the step is not retryable. |
-| `POST /api/flows/:key/steps/:id/skip` | none | `200`. |
+| `POST /api/flows/:key/steps/:id/retry` | none | `200` the run. Acts on the current step when it is `failed`, `escalated`, `running`, `waiting_external` or `waiting_human`: a running pipeline session is cancelled and an open inbox entry resolved, then the step runs again (new iteration). `:id` may also name a running loop or block around the current step: the current step inside it is retried. See [Retry and skip refusals](#retry-and-skip-refusals). |
+| `POST /api/flows/:key/steps/:id/skip` | none | `200` the run. Same steps and cancellation as `retry`, then the step is `skipped` (reason `manual-skip`) and the run goes on. |
 | `POST /api/flows/:key/steps/:id/approve` | none | `200`. `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/reject` | none | `200`. Escalates with reason `rejected` and actor detail; following steps do not run. `409` when the step is not `waiting_human`. |
 | `POST /api/flows/:key/steps/:id/click` | none | `200`. `409` when the step is not `waiting_human`. |
@@ -1614,6 +1633,32 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 
 A rejected human gate remains current and escalated, including expanded block IDs. Retry creates a fresh inbox entry; Skip returns `409`.
 See [rejected gates](flows.md#rejected-gates).
+
+#### Retry and skip refusals
+
+A refused `retry` or `skip` never answers `200`: the body is `{error, code}` and the run is left as it was.
+
+| Status | `code` | Cause |
+|---|---|---|
+| `404` | `not_found` | Unknown run or unknown step id. |
+| `409` | `step_not_current` | The step is not the one the run is on. |
+| `409` | `step_not_actionable` | The step has not run yet, or is `done`, `skipped` or `pending`; or a finished run has nothing left to run again. |
+| `409` | `human_gate_skip_refused` | `skip` of a `human` step followed (or looped back to) by a `gh.merge` step or a `deploy.*` action: a skip never replaces the human approval they need. |
+| `409` | `conflict` | Any other refusal (run closed, rejected gate skipped). |
+
+A success emits `flow.step_changed` on the bus. A late result of the cancelled attempt is dropped. A deterministic action
+already running as a subprocess is not killed: its result is ignored.
+
+#### `gh.merge` guard
+
+A `gh.merge` step of a flow runs only when the run holds a `human` step finished `done` on an explicit `approve` decision
+(not skipped, rejected, clicked or marked passed). Otherwise the step ends `escalated` with
+`gh.merge refused: no human step of this run was approved before the merge` and nothing is merged. This also covers the
+doctor `retry_merge_step` action and external executors (their result for an unapproved merge answers `409`). A merge
+asked by hand through `POST /api/flows/:key/manual` is a human act and is not held back.
+The step outputs always carry both flags: `merged: true, conflict: false` on a merge, `merged: false, conflict: true`
+on a base conflict (the step is `done` so that a template loop can branch on it). A run that reaches its end while its
+last merge ended on a conflict does not finish `done`: the merge step becomes `escalated` with reason `merge-not-done`.
 
 Manual launches preserve the run's execution policy. Busy launches are not queued: the journal records `manual-<n> not started: workspace busy`. See [manual publishing and refusals](flows.md#manual-publishing-and-refusals) for completion and publication journal entries.
 
@@ -2130,7 +2175,9 @@ status cache entry and publishes its bus event.
 `merge` recomputes the gate uncached and refuses while it is closed. It squashes with
 `--match-head-commit expectedHeadSha`, then deletes the remote branch through the git refs API.
 A merge moves the linked ticket to `done` with actor `human` and reason `merged-from-viewer`; the
-merge probe does not replay that transition.
+merge probe does not replay that transition. This route is the direct human click of the viewer; the daemon
+never calls it, and its automated merges (flow `gh.merge`) need an approved human step, see
+[`gh.merge` guard](#ghmerge-guard).
 
 ## PR comments — Lot 14a
 

@@ -859,7 +859,7 @@ fn expected_escalations(reply: &str) -> Vec<Escalation> {
 }
 
 #[test]
-fn autonomy_session_env_carries_the_switch_and_the_launch_disallows_questions() {
+fn autonomy_session_env_carries_the_switch_and_the_launch_lets_the_stage_agent_ask() {
     let harness = plain_harness("native-auto-env", |_| Behaviour::ok());
     let run_id = harness.start_autonomous(&autonomy_template());
     assert_done(&harness.finish(&run_id));
@@ -871,12 +871,14 @@ fn autonomy_session_env_carries_the_switch_and_the_launch_disallows_questions() 
             spec.env.get(AUTONOMOUS_ENV).map(String::as_str),
             Some(AUTONOMOUS_ENABLED)
         );
-        let flag = spec
+        assert!(spec
             .extra_args
             .iter()
-            .position(|argument| argument == DISALLOWED_TOOLS_FLAG)
-            .expect("the launch carries the disallowed tools flag");
-        assert_eq!(spec.extra_args[flag + 1], ASK_USER_QUESTION_TOOL);
+            .any(|argument| argument == DISALLOWED_TOOLS_FLAG));
+        assert!(!spec
+            .extra_args
+            .iter()
+            .any(|argument| argument == ASK_USER_QUESTION_TOOL));
     }
 }
 

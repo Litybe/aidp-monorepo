@@ -33,6 +33,7 @@ fn summary_carries_the_current_step() {
             "stepId": "review",
             "iteration": 2,
             "startedAt": "2026-11-06T10:00:00Z",
+            "stepReason": null,
         })
     );
 }

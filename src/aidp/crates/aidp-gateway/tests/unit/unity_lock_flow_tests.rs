@@ -264,3 +264,25 @@ fn it_lock_change_events_carry_the_holder_and_the_waiters() {
     engine.abort("LOC-1", ACTOR).unwrap();
     engine.abort("LOC-2", ACTOR).unwrap();
 }
+
+#[test]
+fn project_gate_never_runs_a_checkout_unlocked_when_the_run_state_is_unreadable() {
+    let harness = Harness::new("unity_lock_gate_unreadable");
+    let engine = harness.engine();
+    let job = crate::models::ActionJob {
+        key: "GONE-1".to_string(),
+        repo: REPO.to_string(),
+        effect_id: "checkout:0:run_action".to_string(),
+        name: crate::models::constants::flow_actions::ACTION_GIT_CHECKOUT.to_string(),
+        with: BTreeMap::new(),
+    };
+
+    let outcome = engine.executor().project_gate(&job);
+
+    assert_eq!(
+        outcome,
+        Some(ActionOutcome::TechnicalError(
+            crate::models::constants::project_checkout::STATE_UNREADABLE.to_string()
+        ))
+    );
+}

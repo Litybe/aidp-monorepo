@@ -1,0 +1,131 @@
+//! Compact header: back, route, `#n title`, GitHub, pills (column, flow, liveness, PR, merge state, cost), actions.
+use super::actions::{self, ActionsState};
+use super::activity::liveness_chip;
+use super::flow::{flow_icon, flow_pill, is_active};
+use super::liveness::Liveness;
+use super::pr::{behind_label, merge_badge, pr_facts};
+use super::ticket::{column_of, route_of, ticket_icon, ticket_number, Route};
+use super::unblock::Recovery;
+use super::util::{open_in_browser, status_dot};
+use crate::api::types::issue::{IssueFlow, TicketPr};
+use crate::api::types::Ticket;
+use crate::cx::Cx;
+use crate::nav::Route as NavRoute;
+use crate::theme;
+use crate::ui::{self, Tone};
+use egui::{RichText, Ui};
+
+pub struct HeaderIn<'a> {
+    pub ticket: &'a Ticket,
+    pub flow: Option<&'a IssueFlow>,
+    /// `None` when the daemon has no record of the current session.
+    pub liveness: Option<Liveness>,
+    pub pr: Option<&'a TicketPr>,
+    pub cost: String,
+    pub recovery: &'a Recovery,
+}
+
+fn route_tone(r: Route) -> Tone {
+    match r {
+        Route::Code => Tone::Accent,
+        Route::Art => Tone::Human,
+        Route::Map => Tone::Ok,
+        Route::Doc => Tone::Warn,
+    }
+}
+
+pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
+    let t = theme::get();
+    let ticket = h.ticket;
+    let flow_active = h.flow.is_some_and(|f| is_active(&f.status));
+    let facts = pr_facts(h.pr, h.flow);
+    ui::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if ui
+            .add(
+                egui::Button::new(RichText::new("‹ Board").small().color(t.ink_faint)).frame(false),
+            )
+            .clicked()
+        {
+            if cx.nav.can_back() {
+                cx.back();
+            } else {
+                cx.go(NavRoute::Board);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            let route = route_of(ticket);
+            ui::pill(ui, route.glyph(), route_tone(route)).on_hover_text(route.label());
+            status_dot(
+                ui,
+                h.flow
+                    .map_or_else(|| ticket_icon(ticket), |f| flow_icon(&f.status)),
+            );
+            ui.label(
+                RichText::new(ticket_number(ticket))
+                    .monospace()
+                    .color(t.ink_faint),
+            );
+            ui.label(RichText::new(&ticket.summary).size(20.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !flow_active && ui.button("▶ Lancer un run…").clicked() {
+                    cx.open_ticket_run_dialog(&ticket.key);
+                }
+                if let Some(url) = ticket.url.as_deref() {
+                    if ui
+                        .button("GitHub ↗")
+                        .on_hover_text("Ouvrir sur GitHub")
+                        .clicked()
+                    {
+                        open_in_browser(url);
+                    }
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if let Some(c) = column_of(ticket) {
+                ui::pill(ui, c.label(), c.tone());
+            }
+            if let Some((label, tone)) = h.flow.and_then(|f| flow_pill(&f.status)) {
+                ui::pill(ui, label, tone);
+            }
+            if let Some(l) = h.liveness {
+                liveness_chip(ui, l);
+            }
+            if let Some(n) = facts.number {
+                egui::Frame::new()
+                    .fill(Tone::Accent.soft())
+                    .corner_radius(99)
+                    .inner_margin(egui::Margin::symmetric(8, 1))
+                    .show(ui, |ui| match &facts.url {
+                        Some(url) => {
+                            if ui.link(RichText::new(format!("PR #{n}")).small()).clicked() {
+                                open_in_browser(url);
+                            }
+                        }
+                        None => {
+                            ui.label(RichText::new(format!("PR #{n}")).small().color(t.accent));
+                        }
+                    });
+            }
+            if let Some(b) = merge_badge(h.pr) {
+                ui::pill(ui, b.label, b.tone).on_hover_text(b.title);
+                if let Some(behind) = behind_label(h.pr) {
+                    ui::pill(ui, &behind, Tone::Warn)
+                        .on_hover_text("La branche de base a avancé depuis la création de la PR");
+                }
+            }
+            if !h.cost.is_empty() {
+                ui.label(
+                    RichText::new(format!("$ {}", h.cost))
+                        .small()
+                        .color(t.ink_muted),
+                )
+                .on_hover_text("Coût total");
+            }
+        });
+        if let Some(f) = h.flow {
+            actions::issue_actions(ui, cx, st, f, h.recovery, &facts);
+        }
+    });
+}

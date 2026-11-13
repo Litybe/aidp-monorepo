@@ -31,6 +31,7 @@ pub mod pr_fix_recipe;
 pub mod pr_status_keys;
 pub mod pr_workspace_holder;
 pub mod process;
+pub mod project_checkout;
 pub mod question_reply;
 pub mod runtime_api;
 pub mod session_profile;
