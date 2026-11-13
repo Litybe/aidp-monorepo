@@ -47,7 +47,7 @@ stages:
     skills: [pixellab, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     scope: { mode: stage_dir_only }
     policy:
-      - "Never ask the user a question; decide open points and record them as assumptions."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "No paid Pixellab call and no sprite edit: only free tools (get_balance, get_pro_flash_capabilities, get_*, pixelart_workbench inspect/score)."
       - "The priced plan must fit max_cost; if even the minimal plan does not, report blocked with the cheapest viable plan."
     inputs:
@@ -78,7 +78,7 @@ stages:
     skills: [pixellab, pixel-art, pixel-palette, pixel-character, pixel-tileset]
     scope: { mode: production }
     policy:
-      - "Never ask the user a question; decide open points and record them as assumptions. max_cost is the approval: no cost confirmation is needed below it."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption. max_cost is the approval: no cost confirmation is needed below it."
       - "Use the brief's Pixellab plan and the pixellab skill's best tools; never standard, pixflux, bitforge or legacy endpoints."
       - "Price every call before submitting it; never exceed max_cost in total. Wait with wait_for_jobs; retry a failed or unusable job at most once."
       - "Pass images as references (upload:, URLs, character:/object:/job:), never long base64; read palette data URLs from the assets file."
@@ -107,7 +107,7 @@ stages:
     skills: [pixel-animation, pixellab, pixel-art, pixel-palette]
     scope: { mode: production }
     policy:
-      - "Never ask the user a question; record choices as assumptions."
+      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Static asset_kind (no _animation suffix): write asset.json from generation.json with animated false and call no tool."
       - "Spend only what is left of max_cost after the generate stage. Every animation ends on the palette, with ms timings, holds, a stable anchor and a clean loop."
     inputs:

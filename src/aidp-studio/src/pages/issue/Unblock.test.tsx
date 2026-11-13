@@ -41,7 +41,7 @@ const routesFor = (flow: FlowRun, t: Ticket = ticket()) => ({
   'POST /tickets/GH-227/status': { body: { ok: true } },
   'POST /prs/update-branch': { body: { ok: true } },
 })
-const renderIssue = () => renderPage(IssuePage, { pattern: '/issue/$key', url: '/issue/GH-227' })
+const renderIssue = (tab = 'resume') => renderPage(IssuePage, { pattern: '/issue/$key', url: `/issue/GH-227?tab=${tab}` })
 const posts = (calls: { method: string; path: string; body: unknown }[]) => calls.filter((call) => call.method === 'POST')
 
 describe('unblock state', () => {
@@ -73,7 +73,7 @@ describe('unblock state', () => {
 describe('IssuePage unblock', () => {
   it('retries a step without a body and skips it only after confirmation', async () => {
     const calls = mockApi(routesFor(flowOf('escalated')))
-    renderIssue()
+    renderIssue('deroule')
     const row = (await screen.findByText('implement')).closest('li') as HTMLElement
     fireEvent.click(within(row).getByRole('button', { name: "Relancer l'étape" }))
     await waitFor(() => expect(posts(calls)).toContainEqual({ method: 'POST', path: '/flows/GH-227/steps/implement/retry', body: undefined }))
@@ -180,5 +180,27 @@ describe('Board card unblock', () => {
     expect(screen.queryByRole('button', { name: 'Annuler le flow' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Lancer un passage' }))
     await waitFor(() => expect(posts(calls)).toContainEqual({ method: 'POST', path: '/dispatcher/tick', body: undefined }))
+  })
+
+  it('confirms a retry with a success line', async () => {
+    const calls = mockApi(routesFor(flowOf('escalated')))
+    renderIssue('deroule')
+    const row = (await screen.findByText('implement')).closest('li') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: "Relancer l'étape" }))
+    expect(await within(row).findByText('Étape relancée')).toBeInTheDocument()
+    expect(posts(calls).length).toBeGreaterThan(0)
+  })
+
+  it('keeps the daemon refusal visible, with its code, and re-enables the buttons', async () => {
+    mockApi({
+      ...routesFor(flowOf('escalated')),
+      'POST /flows/GH-227/steps/implement/retry': { status: 409, body: { error: 'step is running', code: 'step_running' } },
+    })
+    renderIssue('deroule')
+    const row = (await screen.findByText('implement')).closest('li') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: "Relancer l'étape" }))
+    expect(await within(row).findByText('step is running')).toBeInTheDocument()
+    expect(within(row).getByText('(step_running)')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: "Relancer l'étape" })).toBeEnabled()
   })
 })

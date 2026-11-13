@@ -23,6 +23,7 @@ use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
 use crate::models::{ActionJob, ExternalManualEntry};
 use crate::pr_workspace_holder;
@@ -57,7 +58,6 @@ const PANIC_MESSAGE: &str = "action panicked";
 const UNKNOWN_ACTION_PREFIX: &str = "unknown action";
 /// Bus event published when a ticket reaches its token or Pixellab ceiling.
 pub const TICKET_BUDGET_EVENT: &str = "ticket.budget_exceeded";
-const NO_CHECKOUT_MESSAGE: &str = "the branch of the ticket could not be checked out again";
 const NO_PROJECT_MESSAGE: &str = "no project matches the ticket";
 
 pub struct Executor {
@@ -125,6 +125,7 @@ pub(crate) fn ticket_status_of(state: &FlowState) -> Option<Status> {
     let merged = state.steps.get(STEP_MERGE).is_some_and(|step| {
         step.status == StepStatus::Done
             && step.outputs.get(OUTPUT_CONFLICT).and_then(Value::as_bool) != Some(true)
+            && step.outputs.get(OUTPUT_MERGED).and_then(Value::as_bool) != Some(false)
     });
     match state.status {
         FlowStatus::Aborted => None,
@@ -572,6 +573,23 @@ impl Executor {
         );
     }
 
+    /// Fails a `gh.merge` of an automated step when the run holds no approved human step.
+    /// A merge asked by hand (manual effect) is a human act and is not held back.
+    fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
+        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
+        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+            return None;
+        }
+        let approved = self
+            .load(&job.key)
+            .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state));
+        (!approved).then(|| {
+            ActionOutcome::BusinessError(
+                crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
+            )
+        })
+    }
+
     /// Runs the action. `None` means the workspace stayed busy: the step
     /// stays running and the next reconcile launches the action again.
     fn execute_action(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -584,6 +602,9 @@ impl Executor {
                 job.name
             )));
         };
+        if let Some(refused) = self.merge_refusal(job) {
+            return Some(refused);
+        }
         let vault = self.store.vault_root();
         let workspace_id = workspace_key(vault, &job.repo, &job.key);
         let _guard = if action.writes() {
@@ -734,12 +755,10 @@ impl Executor {
                 )
                 .map(|_| ());
         }
-        if let Some(failure) = self.reenter_project_checkout(repo, state, true) {
-            let reason = match failure {
-                ActionOutcome::TechnicalError(text) | ActionOutcome::BusinessError(text) => text,
-                _ => NO_CHECKOUT_MESSAGE.to_string(),
-            };
-            return self.pipeline_start_failed(key, effect, reason);
+        if !step.starts_with(MANUAL_PREFIX) {
+            if let Some(reason) = self.ensure_project_checkout(repo, state, template) {
+                return self.pipeline_start_failed(key, effect, reason);
+            }
         }
         let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
         if self.resume_previous_run(repo, key, effect, step, iteration)? {
@@ -956,11 +975,18 @@ impl Executor {
     }
 
     fn cancel_session(&self, repo: &str, state: &FlowState, step: &str) -> anyhow::Result<()> {
-        let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
-        let effect = effect_id(step, iteration, EffectName::StartPipeline.as_str());
+        let launches: Vec<String> = (0..=state.steps.get(step).map_or(0, |s| s.iteration))
+            .map(|iteration| effect_id(step, iteration, EffectName::StartPipeline.as_str()))
+            .collect();
         let mut runtime = self.store.load_runtime(repo, &state.key);
-        if let Some(session_id) = runtime.sessions.remove(&effect) {
-            self.ports.sessions.cancel(&session_id);
+        let mut cancelled = false;
+        for effect in launches {
+            if let Some(session_id) = runtime.sessions.remove(&effect) {
+                self.ports.sessions.cancel(&session_id);
+                cancelled = true;
+            }
+        }
+        if cancelled {
             self.store.save_runtime(repo, &state.key, &runtime)?;
         }
         Ok(())
@@ -1065,6 +1091,7 @@ impl Executor {
             choices,
             created_at: self.now(),
             resolved_at: None,
+            session_id: None,
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1193,8 +1220,11 @@ impl Executor {
     /// The resource key (`unity-editor:<project id>`) and name a step of `state` needs.
     fn resource_of(&self, state: &FlowState, step: &Step) -> Option<(String, String)> {
         let name = step.resource.clone().or_else(|| {
-            (project_checkout::is_project_flow(state) && step.kind == StepKind::Pipeline)
-                .then(|| resource::UNITY_EDITOR.to_string())
+            let template = step.use_.as_deref().unwrap_or_default();
+            (project_checkout::is_project_flow(state)
+                && step.kind == StepKind::Pipeline
+                && project_checkout::needs_main_checkout(template))
+            .then(|| resource::UNITY_EDITOR.to_string())
         })?;
         let project = self.ports.sessions.project_for(&state.ticket)?;
         Some((unity_lock::resource_key(&name, &project.id), name))
@@ -1222,10 +1252,11 @@ impl Executor {
         match step_state.status {
             StepStatus::Running => (Some(key), None),
             StepStatus::WaitingExternal
-                if step_state
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
+                if project_checkout::wants_resource(state.status)
+                    && step_state
+                        .reason
+                        .as_deref()
+                        .is_some_and(|reason| reason.starts_with(resource::REASON_PREFIX)) =>
             {
                 (None, Some(key))
             }
@@ -1333,6 +1364,7 @@ impl Executor {
         let guard = self.key_lock(key);
         let _held = lock(&guard);
         let (repo, state) = self.load(key)?;
+        self.end_project_checkout(&repo, &state);
         self.reconcile_manual(&repo, key)?;
         let Some(step_id) = state.current.clone() else {
             return Ok(());
@@ -1419,7 +1451,9 @@ impl Executor {
             return self.start_pipeline(repo, state, &effect, step_id, &template, &step.with);
         };
         let event = match self.ports.sessions.state(session_id) {
-            SessionState::Running => return Ok(()),
+            SessionState::Running => {
+                return self.sync_agent_question(repo, state, step_id, session_id)
+            }
             SessionState::Ended {
                 run_status,
                 outputs,
@@ -1437,6 +1471,82 @@ impl Executor {
         self.deliver_locked(key, event).map(|_| ())
     }
 
+    /// Mirrors the question of the agent of a running step: the step keeps running and its slot,
+    /// shows the question and gets an inbox entry; the answer clears both.
+    fn sync_agent_question(
+        self: &Arc<Self>,
+        repo: &str,
+        state: &FlowState,
+        step_id: &str,
+        session_id: &str,
+    ) -> anyhow::Result<()> {
+        let key = state.key.as_str();
+        let row = state.steps.get(step_id);
+        let waiting = row
+            .is_some_and(|row| row.reason.as_deref() == Some(StepReason::AgentQuestion.as_str()));
+        match self.ports.sessions.pending_question(session_id) {
+            Some(question) => {
+                self.create_question_inbox(repo, state, step_id, &question)?;
+                let known = waiting
+                    && row.is_some_and(|row| row.detail.as_deref() == Some(&question.summary));
+                if known {
+                    return Ok(());
+                }
+                self.deliver_locked(
+                    key,
+                    Event::AgentQuestion {
+                        step: step_id.to_string(),
+                        detail: question.summary,
+                        at: self.now(),
+                    },
+                )
+                .map(|_| ())
+            }
+            None if waiting => self
+                .deliver_locked(
+                    key,
+                    Event::AgentAnswered {
+                        step: step_id.to_string(),
+                        at: self.now(),
+                    },
+                )
+                .map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    fn create_question_inbox(
+        &self,
+        repo: &str,
+        state: &FlowState,
+        step: &str,
+        question: &PendingAgentQuestion,
+    ) -> anyhow::Result<()> {
+        let iteration = state.steps.get(step).map_or(0, |s| s.iteration);
+        let id = [
+            state.key.as_str(),
+            step,
+            &iteration.to_string(),
+            &question.tool_use_id,
+        ]
+        .join(ID_SEPARATOR);
+        let mut runtime = self.store.load_runtime(repo, &state.key);
+        if runtime.inbox.iter().any(|item| item.id == id) {
+            return Ok(());
+        }
+        runtime.inbox.push(InboxItem {
+            id,
+            step: step.to_string(),
+            iteration,
+            prompt: Some(question.summary.clone()),
+            choices: Vec::new(),
+            created_at: self.now(),
+            resolved_at: None,
+            session_id: Some(question.session_id.clone()),
+        });
+        self.store.save_runtime(repo, &state.key, &runtime)
+    }
+
     /// Retries a step waiting for a resource once the resource can go to it.
     fn retry_when_resource_free(
         self: &Arc<Self>,
@@ -1445,7 +1555,7 @@ impl Executor {
         step: &Step,
     ) -> anyhow::Result<()> {
         if let Some((resource, _)) = self.resource_of(state, step) {
-            if !self.resources.can_grant(&resource, &state.key) {
+            if !self.grant_ready(&resource, &state.key) {
                 return Ok(());
             }
         }
@@ -1465,7 +1575,7 @@ impl Executor {
         step_id: &str,
     ) -> anyhow::Result<()> {
         if let Some(resource) = self.project_resource(state) {
-            if !self.resources.can_grant(&resource, &state.key) {
+            if !self.grant_ready(&resource, &state.key) {
                 return Ok(());
             }
         }

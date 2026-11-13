@@ -133,6 +133,8 @@ const QUERY_ES: &str = "es";
 const QUERY_SINCE: &str = "since";
 const QUERY_LIMIT: &str = "limit";
 const QUERY_STATUS: &str = "status";
+const QUERY_INCLUDE_DONE: &str = "include_done";
+const QUERY_INCLUDE_DONE_ON: &str = "true";
 const QUERY_PROJECT_ID: &str = "projectId";
 const QUERY_PROJECT: &str = "project";
 const QUERY_TEXT: &str = "q";
@@ -2777,7 +2779,12 @@ fn route(
             let mut entries =
                 crate::inbox::build_inbox(&sessions, &runs, &attention, &crate::time::now_iso());
             if let Some(engine) = app.flows.as_ref() {
-                entries.extend(engine.inbox_entries());
+                let asked = engine.inbox_entries();
+                entries.retain(|entry| {
+                    entry.session_id.is_none()
+                        || !asked.iter().any(|ask| ask.session_id == entry.session_id)
+                });
+                entries.extend(asked);
             }
             entries.truncate(qn(QUERY_LIMIT, 50));
             Reply::Json(HTTP_OK, json!(entries))
@@ -3156,7 +3163,16 @@ fn route(
                 source,
                 archived: false,
             };
-            let mut tickets = store.list(&filter);
+            let names_finished = filter
+                .status
+                .iter()
+                .any(|status| matches!(status, Status::Done | Status::Cancelled));
+            let include_done = qs(QUERY_INCLUDE_DONE).is_some_and(|v| v == QUERY_INCLUDE_DONE_ON);
+            let mut tickets = if include_done || names_finished {
+                store.list(&filter)
+            } else {
+                store.list_live(&filter)
+            };
             order_to_test_lane(&mut tickets);
             tickets.truncate(qn(QUERY_LIMIT, 200));
             let views: Vec<Value> = tickets
