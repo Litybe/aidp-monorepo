@@ -361,7 +361,7 @@ fn session_card(
                     let cwd = r.cwd.as_deref().unwrap_or("");
                     let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
                     if ui.button("Reprendre en terminal").clicked() {
-                        cx.open_terminal(crate::nav::TermRequest::Resume {
+                        cx.open_terminal_beside(crate::nav::TermRequest::Resume {
                             cwd: cwd.into(),
                             id: cid.into(),
                             title: s.step.clone(),
