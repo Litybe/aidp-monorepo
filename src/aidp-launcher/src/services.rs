@@ -128,10 +128,10 @@ impl Services {
         match cmd.spawn() {
             Ok(mut child) => {
                 if let Some(o) = child.stdout.take() {
-                    pump(o, tag, tx.clone());
+                    pump(o, tag, tx.clone(), None);
                 }
                 if let Some(e) = child.stderr.take() {
-                    pump(e, tag, tx.clone());
+                    pump(e, tag, tx.clone(), None);
                 }
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
             }
