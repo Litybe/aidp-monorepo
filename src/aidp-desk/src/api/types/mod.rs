@@ -2,6 +2,7 @@
 //! field takes its default, an unknown one is ignored. Statuses stay `String` (the daemon may add some).
 mod flows;
 pub mod issue;
+pub mod pr;
 mod runs;
 mod sessions;
 mod tickets;

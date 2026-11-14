@@ -82,6 +82,8 @@ pub struct PrFileEntry {
     pub deletions: u64,
     pub patch: Option<String>,
     pub previous_filename: Option<String>,
+    pub sha: Option<String>,
+    pub viewed: bool,
 }
 
 /// `GET /api/prs/files`: first page of 100.

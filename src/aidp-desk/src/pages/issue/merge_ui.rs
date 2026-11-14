@@ -29,6 +29,7 @@ pub struct MergeState {
     pub all_files: bool,
     pub all_images: bool,
     pub all_lines: HashSet<String>,
+    pub viewed: HashMap<String, bool>,
 }
 
 fn criterion_icon(s: CriterionStatus) -> IconStatus {
@@ -293,6 +294,31 @@ pub fn merge_overview(
     });
 }
 
+/// Files of the PR tab: the same list and diffs as the merge overview.
+pub fn files_section(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    st: &mut MergeState,
+    repo: &str,
+    number: u64,
+    sha: &str,
+) {
+    let q = cx.get::<PrFilesPage>(
+        &format!("merge/files/{repo}/{number}/{sha}"),
+        &format!("/prs/files?repo={}&number={number}", enc(repo)),
+    );
+    match (&q.data, &q.error) {
+        (Some(page), _) => code_changes(ui, cx, st, &page.files, page.has_more, repo, number, sha),
+        (None, Some(e)) => {
+            ui.colored_label(
+                Tone::Danger.color(),
+                format!("Fichiers de la PR illisibles : {e}"),
+            );
+        }
+        _ => ui::muted(ui, "Chargement des fichiers de la PR…"),
+    }
+}
+
 // ---------- code ----------
 
 #[allow(clippy::too_many_arguments)]
@@ -389,6 +415,21 @@ fn file_card(
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
+            if let Some(blob) = f.sha.as_deref() {
+                let mut on = st.viewed.get(&f.filename).copied().unwrap_or(f.viewed);
+                if ui.checkbox(&mut on, "").on_hover_text("Vu").changed() {
+                    st.viewed.insert(f.filename.clone(), on);
+                    cx.post(
+                        &format!("viewed:{}", f.filename),
+                        "/prs/viewed",
+                        Some(serde_json::json!({
+                            "repo": repo, "number": number, "path": f.filename,
+                            "blobSha": blob, "viewed": on
+                        })),
+                        None,
+                    );
+                }
+            }
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .small();
