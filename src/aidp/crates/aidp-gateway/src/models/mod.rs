@@ -153,6 +153,7 @@ pub mod thread_reply_request;
 pub mod threads_resolve_request;
 pub mod threads_resolved_result;
 pub mod ticket_flow_request;
+pub mod ticket_terminal_response;
 pub mod ticket_force_reply;
 pub mod ticket_force_request;
 pub mod ticket_locator;

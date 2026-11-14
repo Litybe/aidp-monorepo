@@ -1,6 +1,7 @@
 //! `POST /api/worktrees/ensure` and `/remove` over a real git repository.
 
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use aidp_gateway::models::ticket_terminal_response::TicketTerminalResponse;
 use aidp_gateway::models::worktree_ensure_response::WorktreeEnsureResponse;
 use aidp_gateway::models::worktree_key_request::WorktreeKeyRequest;
 use aidp_gateway::models::worktree_remove_response::WorktreeRemoveResponse;
@@ -259,4 +260,25 @@ fn remove_without_a_worktree_reports_not_removed() {
 
     assert!(!response.removed);
     assert_eq!(response.salvaged_ref, None);
+}
+
+/// The terminal route creates the worktree without opening a console.
+#[test]
+fn terminal_route_ensures_the_worktree() {
+    let fixture = Fixture::start(None);
+    let url = format!(
+        "http://127.0.0.1:{}{API_BASE}/tickets/{FIRST_KEY}/terminal",
+        fixture.port
+    );
+
+    let response: TicketTerminalResponse = ureq::post(&url)
+        .send_json(serde_json::json!({}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+
+    assert!(response.created);
+    assert!(!response.opened);
+    assert_eq!(response.branch, format!("feat/{FIRST_KEY}"));
+    assert!(PathBuf::from(response.path).join(README_FILE).exists());
 }
