@@ -78,6 +78,7 @@ impl BoardPage {
         let queue = cx.get::<List<QueueEntry>>(keys::QUEUE_LIST, "/queue");
         let costs = cx.get::<HashMap<String, Cost>>("tickets/costs", "/tickets/costs");
         let dispatcher = cx.get::<DispatcherState>(keys::DISPATCHER, "/dispatcher");
+        let attention = crate::pages::issue::board_attention(cx);
         let paused = dispatcher
             .data
             .as_ref()
@@ -104,6 +105,7 @@ impl BoardPage {
                 let empty = HashMap::new();
                 let live = Cell::new(false);
                 let env = Env {
+                    attention: &attention,
                     costs: costs.data.as_deref().unwrap_or(&empty),
                     queue: queue.data.as_deref().map_or(&[], |q| q.0.as_slice()),
                     actions: &*cx.actions,

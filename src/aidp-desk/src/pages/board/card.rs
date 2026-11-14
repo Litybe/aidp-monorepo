@@ -42,6 +42,7 @@ struct Totals {
 pub struct Env<'a> {
     pub costs: &'a HashMap<String, Cost>,
     pub queue: &'a [QueueEntry],
+    pub attention: &'a std::collections::HashSet<String>,
     pub actions: &'a Actions,
     pub now: f64,
     /// Set when a card shows an elapsed time (the page then repaints once a minute).
@@ -228,6 +229,10 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                     ui.spacing_mut().interact_size.y = 20.0;
                     ui.horizontal(|ui| {
                         ui::dot(ui, icon_tone(t));
+                        if env.attention.contains(&t.key) {
+                            ui::pill(ui, "PR", Tone::Warn)
+                                .on_hover_text("La PR demande votre attention");
+                        }
                         ui.label(
                             RichText::new(&number)
                                 .monospace()
