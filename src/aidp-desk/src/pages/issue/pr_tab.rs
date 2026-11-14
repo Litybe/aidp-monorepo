@@ -142,6 +142,14 @@ pub fn pr_tab(
     }
     let status = &detail.status;
     let acts = actions_for(status);
+    merge.review.can_fix = acts.fix;
+    merge.review.detail = Some(detail.clone());
+    if std::env::var_os("AIDP_DESK_SHOTS_ANNOTATE").is_some() {
+        if let Some(sha) = status.head.sha.as_deref().filter(|s| !s.is_empty()) {
+            files_section(ui, cx, merge, repo, number, sha);
+        }
+        return;
+    }
     header(
         ui,
         cx,
@@ -809,11 +817,21 @@ fn fix_panel(
             ui.colored_label(Tone::Danger.color(), e.to_string());
         }
     }
+    fix_session_row(ui, cx, repo, number, st.fix_session.as_deref());
+}
+
+pub(super) fn fix_session_row(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    repo: &str,
+    number: u64,
+    fallback: Option<&str>,
+) {
     let live = latest_fix(cx.realtime.recent.iter(), repo, number);
     let sess = live
         .as_ref()
         .map(|f| f.session_id.clone())
-        .or_else(|| st.fix_session.clone());
+        .or_else(|| fallback.map(str::to_string));
     if let Some(sid) = sess {
         ui.horizontal_wrapped(|ui| {
             let (txt, tone) = match &live {
