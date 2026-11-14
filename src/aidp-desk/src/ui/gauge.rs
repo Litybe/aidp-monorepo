@@ -204,7 +204,12 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let c = if m.level == Level::Ok { t.ink } else { color };
-                    ui.label(RichText::new(pct.clone()).size(18.0).strong().color(c));
+                    ui.label(
+                        RichText::new(pct.clone())
+                            .size(18.0)
+                            .family(crate::theme::bold_family())
+                            .color(c),
+                    );
                 });
             });
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
@@ -239,6 +244,72 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
     ));
     if let Some(r) = input.resets_at_ms.filter(|r| *r > now_ms) {
         // One-shot: next minute boundary of the countdown.
+        let wait = ((r - now_ms) % MINUTE_MS) as u64 + 50;
+        ui.ctx().request_repaint_after(Duration::from_millis(wait));
+    }
+}
+
+/// Status bar gauge: label, thin bar, percent. Reads the same inputs as `gauge_large`.
+pub const MINI_W: f32 = 200.0;
+/// Utilization from which a status bar window shows its warning chip.
+pub const QUOTA_WARN: f64 = 0.8;
+
+/// The two windows, the tightest (highest utilization, unknown last) first.
+pub fn tightest_first(inputs: &GaugeInputs) -> [(&'static str, GaugeInput); 2] {
+    let pair = [("5h", inputs.five_hour), ("7j", inputs.seven_day)];
+    let key = |i: &GaugeInput| i.utilization.unwrap_or(-1.0);
+    if key(&pair[1].1) > key(&pair[0].1) {
+        [pair[1], pair[0]]
+    } else {
+        pair
+    }
+}
+
+pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, now_ms: f64) {
+    let t = theme::get();
+    let expired = is_expired(input.resets_at_ms, now_ms);
+    let m = compute_gauge(input, expired);
+    let color = tone(m.level).color();
+    let pct = m
+        .percent
+        .map_or("\u{2014}".to_string(), |p| format!("{p}%"));
+    let resp = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new(label).small().color(t.ink_faint));
+            let (rect, _) = ui.allocate_exact_size(vec2(56.0, 4.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 2.0, t.raised);
+            if let Some(pc) = m.percent {
+                let w = rect.width() * pc as f32 / 100.0;
+                p.rect_filled(
+                    Rect::from_min_size(rect.min, vec2(w, rect.height())),
+                    2.0,
+                    color,
+                );
+            }
+            ui.label(RichText::new(&pct).small().color(t.ink_muted));
+            if input.resets_at_ms.is_some() && !expired {
+                ui.label(
+                    RichText::new(reset_label(input.resets_at_ms, now_ms))
+                        .small()
+                        .color(t.ink_faint),
+                );
+            }
+            if !expired && input.utilization.is_some_and(|u| u >= QUOTA_WARN) {
+                super::pill(ui, "quota", Tone::Warn);
+            }
+        })
+        .response;
+    let reset_txt = input.resets_at_ms.map_or("reset inconnu".to_string(), |r| {
+        format!("reset le {}", format::datetime(r))
+    });
+    resp.on_hover_text(format!(
+        "{label} : {pct} (seuil {}%) \u{b7} {reset_txt} \u{b7} {}",
+        (input.limit * 100.0).round(),
+        source.label()
+    ));
+    if let Some(r) = input.resets_at_ms.filter(|r| *r > now_ms) {
         let wait = ((r - now_ms) % MINUTE_MS) as u64 + 50;
         ui.ctx().request_repaint_after(Duration::from_millis(wait));
     }
@@ -330,6 +401,22 @@ mod tests {
             reset_label(Some(r), NOW),
             reset_label(Some(r), NOW + 20_000.0)
         );
+    }
+
+    #[test]
+    fn tightest_window_comes_first() {
+        let i = |u: Option<f64>| GaugeInput {
+            utilization: u,
+            ..Default::default()
+        };
+        let mut inputs = GaugeInputs {
+            source: Source::Live,
+            five_hour: i(Some(0.1)),
+            seven_day: i(Some(0.72)),
+        };
+        assert_eq!(tightest_first(&inputs)[0].0, "7j");
+        inputs.seven_day = i(None);
+        assert_eq!(tightest_first(&inputs)[0].0, "5h");
     }
 
     #[test]

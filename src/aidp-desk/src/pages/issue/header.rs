@@ -10,7 +10,6 @@ use super::util::{open_in_browser, status_dot};
 use crate::api::types::issue::{IssueFlow, TicketPr};
 use crate::api::types::Ticket;
 use crate::cx::Cx;
-use crate::nav::Route as NavRoute;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
@@ -41,18 +40,6 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
     let facts = pr_facts(h.pr, h.flow);
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        if ui
-            .add(
-                egui::Button::new(RichText::new("‹ Board").small().color(t.ink_faint)).frame(false),
-            )
-            .clicked()
-        {
-            if cx.nav.can_back() {
-                cx.back();
-            } else {
-                cx.go(NavRoute::Board);
-            }
-        }
         ui.horizontal_wrapped(|ui| {
             let route = route_of(ticket);
             ui::pill(ui, route.glyph(), route_tone(route)).on_hover_text(route.label());
@@ -66,7 +53,11 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                     .monospace()
                     .color(t.ink_faint),
             );
-            ui.label(RichText::new(&ticket.summary).size(20.0).strong());
+            ui.label(
+                RichText::new(&ticket.summary)
+                    .size(20.0)
+                    .family(crate::theme::bold_family()),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
                     cx.open_ticket_run_dialog(&ticket.key);

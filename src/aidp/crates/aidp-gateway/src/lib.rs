@@ -67,6 +67,7 @@ pub mod route_caches;
 pub mod routes;
 pub mod run_files;
 pub mod runs;
+pub mod session_context;
 pub mod session_error;
 pub mod sessions;
 pub mod settings_routes;

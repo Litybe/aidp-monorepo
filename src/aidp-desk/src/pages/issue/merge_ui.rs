@@ -12,7 +12,7 @@ use crate::store::State;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// The ticket waits for the merge decision: the human step `merge_approval` is the current one.
 pub fn is_merge_pending(flow: &IssueFlow) -> bool {
@@ -28,7 +28,8 @@ pub struct MergeState {
     pub open: HashMap<String, bool>,
     pub all_files: bool,
     pub all_images: bool,
-    pub all_lines: HashSet<String>,
+    pub viewed: HashMap<String, bool>,
+    pub review: super::diff_view::ReviewState,
 }
 
 fn criterion_icon(s: CriterionStatus) -> IconStatus {
@@ -79,7 +80,7 @@ fn criteria_table(ui: &mut Ui, rows: &[CriterionRow]) {
                 ui.label(
                     RichText::new(h.to_uppercase())
                         .small()
-                        .strong()
+                        .family(crate::theme::bold_family())
                         .color(t.ink_faint),
                 );
             }
@@ -183,7 +184,11 @@ fn criteria_results(
 
 fn section(ui: &mut Ui, title: &str, hint: Option<String>, add: impl FnOnce(&mut Ui)) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(title).strong().size(16.0));
+        ui.label(
+            RichText::new(title)
+                .family(crate::theme::bold_family())
+                .size(16.0),
+        );
         if let Some(h) = hint {
             ui.label(RichText::new(h).small().color(theme::get().ink_faint));
         }
@@ -223,7 +228,11 @@ pub fn merge_overview(
 
     ui::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(route.label()).strong().color(t.ink_soft));
+            ui.label(
+                RichText::new(route.label())
+                    .family(crate::theme::bold_family())
+                    .color(t.ink_soft),
+            );
             criteria_summary(ui, &rows);
         });
     });
@@ -285,6 +294,34 @@ pub fn merge_overview(
     });
 }
 
+/// Files of the PR tab: the same list and diffs as the merge overview.
+pub fn files_section(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    st: &mut MergeState,
+    repo: &str,
+    number: u64,
+    sha: &str,
+) {
+    let q = cx.get::<PrFilesPage>(
+        &format!("merge/files/{repo}/{number}/{sha}"),
+        &format!("/prs/files?repo={}&number={number}", enc(repo)),
+    );
+    match (&q.data, &q.error) {
+        (Some(page), _) => {
+            code_changes(ui, cx, st, &page.files, page.has_more, repo, number, sha);
+            super::diff_view::batch_bar(ui, cx, &mut st.review, repo, number);
+        }
+        (None, Some(e)) => {
+            ui.colored_label(
+                Tone::Danger.color(),
+                format!("Fichiers de la PR illisibles : {e}"),
+            );
+        }
+        _ => ui::muted(ui, "Chargement des fichiers de la PR…"),
+    }
+}
+
 // ---------- code ----------
 
 #[allow(clippy::too_many_arguments)]
@@ -298,6 +335,7 @@ fn code_changes(
     number: u64,
     sha: &str,
 ) {
+    st.review.bind(cx, repo, number);
     if files.is_empty() {
         return ui::muted(ui, "La PR ne change aucun fichier.");
     }
@@ -359,6 +397,7 @@ fn code_changes(
     {
         st.all_files = true;
     }
+    st.review.flush(cx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,6 +420,21 @@ fn file_card(
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
+            if let Some(blob) = f.sha.as_deref() {
+                let mut on = st.viewed.get(&f.filename).copied().unwrap_or(f.viewed);
+                if ui.checkbox(&mut on, "").on_hover_text("Vu").changed() {
+                    st.viewed.insert(f.filename.clone(), on);
+                    cx.post(
+                        &format!("viewed:{}", f.filename),
+                        "/prs/viewed",
+                        Some(serde_json::json!({
+                            "repo": repo, "number": number, "path": f.filename,
+                            "blobSha": blob, "viewed": on
+                        })),
+                        None,
+                    );
+                }
+            }
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .small();
@@ -445,52 +499,9 @@ fn file_card(
 }
 
 fn diff_body(ui: &mut Ui, st: &mut MergeState, name: &str, patch: &str) {
-    let t = theme::get();
-    let lines = parse_diff(patch);
-    let all = st.all_lines.contains(name);
-    let shown = if all {
-        lines.len()
-    } else {
-        lines.len().min(DIFF_LINE_CAP)
-    };
-    let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
-    egui::ScrollArea::both()
-        .id_salt(("diff", name))
-        .max_height(420.0)
-        .auto_shrink([false, true])
-        .show_rows(ui, row_h, shown, |ui, range| {
-            for (kind, text) in &lines[range] {
-                let (fill, color) = match kind {
-                    DiffKind::Add => (Tone::Ok.soft(), t.ink),
-                    DiffKind::Del => (Tone::Danger.soft(), t.ink),
-                    DiffKind::Hunk => (t.raised, t.accent),
-                    DiffKind::Ctx => (egui::Color32::TRANSPARENT, t.ink_soft),
-                    DiffKind::Note => (egui::Color32::TRANSPARENT, t.ink_faint),
-                };
-                egui::Frame::new().fill(fill).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(if text.is_empty() { " " } else { *text })
-                                .monospace()
-                                .small()
-                                .color(color),
-                        )
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                    );
-                });
-            }
-        });
-    if lines.len() > shown
-        && ui
-            .button(format!(
-                "Afficher les {} lignes suivantes",
-                lines.len() - shown
-            ))
-            .clicked()
-    {
-        st.all_lines.insert(name.to_string());
-    }
+    let detail = st.review.detail.clone();
+    let threads = detail.as_ref().map_or(&[][..], |d| d.threads.as_slice());
+    super::diff_view::show(ui, &mut st.review, name, patch, threads);
 }
 
 // ---------- visual result ----------

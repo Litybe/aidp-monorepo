@@ -195,7 +195,7 @@ fn pipeline_view(
             ui.label(
                 RichText::new("PIPELINE")
                     .small()
-                    .strong()
+                    .family(crate::theme::bold_family())
                     .color(t.ink_faint),
             );
             ui.label(RichText::new(name).monospace().strong());
@@ -500,7 +500,9 @@ pub fn timeline(
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     status_dot(ui, flow_icon(&flow.status));
-                    ui.label(RichText::new(flow_label(&flow.status)).strong());
+                    ui.label(
+                        RichText::new(flow_label(&flow.status)).family(crate::theme::bold_family()),
+                    );
                 });
                 let total: usize = jobs.iter().map(|j| j.steps.len()).sum();
                 let finished: usize = jobs.iter().map(|j| j.finished).sum();
@@ -520,7 +522,12 @@ pub fn timeline(
                     }
                 });
                 ui.separator();
-                ui.label(RichText::new("JOBS").small().strong().color(t.ink_faint));
+                ui.label(
+                    RichText::new("JOBS")
+                        .small()
+                        .family(crate::theme::bold_family())
+                        .color(t.ink_faint),
+                );
                 for j in &jobs {
                     ui.horizontal(|ui| {
                         status_dot(ui, j.status);
@@ -608,7 +615,7 @@ pub fn doctor_panel(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
     let t = theme::get();
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Docteur").strong());
+        ui.label(RichText::new("Docteur").family(crate::theme::bold_family()));
         for inc in &d.incidents {
             ui.separator();
             let (label, tone) = doctor_status(&inc.status);
@@ -624,38 +631,40 @@ pub fn doctor_panel(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
                         .color(t.ink_faint),
                 );
             });
-            egui::Grid::new(("incident", &inc.id)).show(ui, |ui| {
-                let k = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).color(t.ink_faint));
-                k(ui, "Cause");
-                let cause = inc
-                    .diagnosis
-                    .as_ref()
-                    .map(|d| d.cause.as_str())
-                    .filter(|c| !c.is_empty());
-                ui.label(cause.unwrap_or(&inc.detail));
-                ui.end_row();
-                if let Some(d) = &inc.diagnosis {
-                    k(ui, "Diagnostic");
-                    ui.label(format!(
-                        "{} · confiance {} %",
-                        d.category,
-                        (d.confidence * 100.0).round()
-                    ));
+            egui::Grid::new(("incident", &inc.id))
+                .max_col_width((ui.available_width() - 110.0).max(240.0))
+                .show(ui, |ui| {
+                    let k = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).color(t.ink_faint));
+                    k(ui, "Cause");
+                    let cause = inc
+                        .diagnosis
+                        .as_ref()
+                        .map(|d| d.cause.as_str())
+                        .filter(|c| !c.is_empty());
+                    ui.label(cause.unwrap_or(&inc.detail));
                     ui.end_row();
-                }
-                k(ui, "Action");
-                match (&inc.outcome, &inc.diagnosis) {
-                    (Some(o), _) => ui.label(format!("{} — {}", o.action, o.detail)),
-                    (None, Some(d)) => ui.label(&d.action),
-                    _ => ui.label("—"),
-                };
-                ui.end_row();
-                if let Some(n) = &inc.note {
-                    k(ui, "Résultat");
-                    ui.label(n);
+                    if let Some(d) = &inc.diagnosis {
+                        k(ui, "Diagnostic");
+                        ui.label(format!(
+                            "{} · confiance {} %",
+                            d.category,
+                            (d.confidence * 100.0).round()
+                        ));
+                        ui.end_row();
+                    }
+                    k(ui, "Action");
+                    match (&inc.outcome, &inc.diagnosis) {
+                        (Some(o), _) => ui.label(format!("{} — {}", o.action, o.detail)),
+                        (None, Some(d)) => ui.label(&d.action),
+                        _ => ui.label("—"),
+                    };
                     ui.end_row();
-                }
-            });
+                    if let Some(n) = &inc.note {
+                        k(ui, "Résultat");
+                        ui.label(n);
+                        ui.end_row();
+                    }
+                });
             if let Some(p) = inc
                 .diagnosis
                 .as_ref()

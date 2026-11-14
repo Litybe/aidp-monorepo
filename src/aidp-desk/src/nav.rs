@@ -3,6 +3,7 @@
 pub enum Route {
     Home,
     Board,
+    Agents,
     Issue(String),
     Inbox,
     Unity,
@@ -21,7 +22,7 @@ pub struct NavItem {
 }
 
 /// The sidebar, in order; the chord table is read from the same list.
-pub const NAV_ITEMS: [NavItem; 9] = [
+pub const NAV_ITEMS: [NavItem; 10] = [
     NavItem {
         route: Route::Home,
         label: "Accueil",
@@ -31,6 +32,11 @@ pub const NAV_ITEMS: [NavItem; 9] = [
         route: Route::Board,
         label: "Board",
         key: Some('b'),
+    },
+    NavItem {
+        route: Route::Agents,
+        label: "Agents",
+        key: Some('g'),
     },
     NavItem {
         route: Route::Inbox,
@@ -75,6 +81,23 @@ impl Route {
         match self {
             Route::Issue(_) => Route::Board,
             r => r.clone(),
+        }
+    }
+    /// Persisted form: the label (`Board`), or `issue:<key>`.
+    pub fn to_pref(&self) -> String {
+        match self {
+            Route::Issue(k) => format!("issue:{k}"),
+            r => r.title(),
+        }
+    }
+    /// Inverse of `to_pref`; anything unknown is the board.
+    pub fn from_pref(s: &str) -> Route {
+        match s.strip_prefix("issue:") {
+            Some(k) if !k.is_empty() => Route::Issue(k.to_string()),
+            _ => NAV_ITEMS
+                .iter()
+                .find(|i| i.label == s)
+                .map_or(Route::Board, |i| i.route.clone()),
         }
     }
     pub fn title(&self) -> String {

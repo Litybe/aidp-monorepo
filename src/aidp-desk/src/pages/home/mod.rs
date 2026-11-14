@@ -30,34 +30,36 @@ pub struct HomePage {
 
 fn tile(ui: &mut Ui, label: &str, value: usize, tone: Tone, hint: &str) -> bool {
     let t = theme::get();
-    let r =
-        egui::Frame::new()
-            .fill(t.card)
-            .stroke(egui::Stroke::new(1.0, t.line))
-            .corner_radius(theme::RADIUS)
-            .inner_margin(theme::PAD as i8)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(label).small().color(t.ink_faint));
-                ui.label(RichText::new(value.to_string()).size(24.0).strong().color(
-                    if value == 0 {
+    let r = egui::Frame::new()
+        .fill(t.card)
+        .stroke(egui::Stroke::new(1.0, t.line))
+        .corner_radius(theme::RADIUS)
+        .inner_margin(theme::PAD as i8)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(label).small().color(t.ink_faint));
+            ui.label(
+                RichText::new(value.to_string())
+                    .size(24.0)
+                    .family(crate::theme::bold_family())
+                    .color(if value == 0 {
                         t.ink_faint
                     } else {
                         tone.color()
-                    },
-                ));
-                ui.label(RichText::new(hint).small().color(t.ink_faint));
-            })
-            .response
-            .interact(Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }),
+            );
+            ui.label(RichText::new(hint).small().color(t.ink_faint));
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     r.clicked()
 }
 
 fn card_head(ui: &mut Ui, title: &str, aside: &str) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(title).family(crate::theme::bold_family()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             clicked = ui.link(RichText::new(aside).small()).clicked();
         });
@@ -110,7 +112,6 @@ impl HomePage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(1150.0);
                 ui::page_title(ui, "Accueil");
                 ui::muted(ui, &subtitle);
                 ui.add_space(theme::GAP);
@@ -259,7 +260,11 @@ fn pipeline(ui: &mut Ui, cx: &mut Cx, s: &Summary) {
             for sg in &seg {
                 ui.label(RichText::new("•").color(sg.column.tone().color()));
                 ui.label(RichText::new(sg.label).small().color(t.ink_muted));
-                ui.label(RichText::new(sg.count.to_string()).small().strong());
+                ui.label(
+                    RichText::new(sg.count.to_string())
+                        .small()
+                        .family(crate::theme::bold_family()),
+                );
                 ui.add_space(6.0);
             }
         });
@@ -272,7 +277,7 @@ fn active_card(ui: &mut Ui, cx: &mut Cx, list: &[Ticket], s: &Summary, loading: 
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("En cours").strong());
+            ui.label(RichText::new("En cours").family(crate::theme::bold_family()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui::muted(ui, &s.active.len().to_string());
             });
