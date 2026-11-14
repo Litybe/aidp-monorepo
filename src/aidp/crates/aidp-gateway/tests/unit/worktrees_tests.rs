@@ -57,8 +57,14 @@ impl ProcessRunner for FakeRunner {
         let line = spec.args.join(" ");
         self.calls.lock().unwrap().push(line.clone());
         let rule = self.rules.iter().find(|rule| line.contains(rule.needle));
-        let (code, stdout) =
-            rule.map_or((0, String::new()), |rule| (rule.code, rule.stdout.clone()));
+        let toplevel = line
+            .contains("--show-toplevel")
+            .then(|| spec.args[1].clone());
+        let (code, stdout) = match (rule, toplevel) {
+            (Some(rule), _) => (rule.code, rule.stdout.clone()),
+            (None, Some(dir)) => (0, dir),
+            (None, None) => (0, String::new()),
+        };
         Ok(Output {
             status: status(code),
             stdout: stdout.into_bytes(),
