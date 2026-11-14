@@ -16,6 +16,7 @@ use crate::models::pr_detail_query::PrDetailQuery;
 use crate::models::pr_mark_request::PrMarkRequest;
 use crate::models::squad_prs_query::SquadPrsQuery;
 use crate::models::ticket_flow_request::TicketFlowRequest;
+use crate::models::ticket_terminal_response::TicketTerminalResponse;
 use crate::models::worktree_ensure_response::WorktreeEnsureResponse;
 use crate::models::worktree_key_request::WorktreeKeyRequest;
 use crate::models::worktree_remove_response::WorktreeRemoveResponse;
@@ -2314,6 +2315,28 @@ fn ticket_worktree(app: &App, store: &TicketStore, ticket: &Ticket) -> TicketWor
     }
 }
 
+/// `POST /api/tickets/:key/terminal`: ensures the ticket worktree; the desk opens the terminal.
+fn ticket_terminal(
+    app: &App,
+    store: &TicketStore,
+    ticket: &Ticket,
+) -> Result<TicketTerminalResponse, ApiError> {
+    let existed = ticket_worktree(app, store, ticket).exists;
+    let ensured = ensure_worktree(app, store, &ticket.key)?;
+    let Some(path) = ensured.path else {
+        return Err(ApiError {
+            status: ApiStatus::Conflict,
+            message: ensured.reason.unwrap_or_default(),
+        });
+    };
+    Ok(TicketTerminalResponse {
+        path,
+        branch: crate::worktrees::branch_for(&ticket.key),
+        created: !existed,
+        opened: false,
+    })
+}
+
 /// Creates a local ticket from a request body, over the public store and note API,
 /// as `aidp ticket new` does from its flags.
 fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Value> {
@@ -3472,6 +3495,19 @@ fn route(
             match store.get(key) {
                 Ok((ticket, _body, _extra)) => {
                     Reply::Json(HTTP_OK, json!(ticket_worktree(app, &store, &ticket)))
+                }
+                Err(e) => err(HTTP_NOT_FOUND, e),
+            }
+        }
+        (Method::Post, ["tickets", key, "terminal"]) => {
+            app.route_caches.worktrees.clear();
+            let store = ticket_store_or_503!(app);
+            match store.get(key) {
+                Ok((ticket, _body, _extra)) => {
+                    match ticket_terminal(app, &store, &ticket) {
+                        Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                        Err(error) => api_err(error),
+                    }
                 }
                 Err(e) => err(HTTP_NOT_FOUND, e),
             }
