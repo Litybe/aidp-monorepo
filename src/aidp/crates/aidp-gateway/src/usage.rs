@@ -310,6 +310,8 @@ mod tests {
             workspace: None,
             warnings: Vec::new(),
             headless: false,
+            context: None,
+            tasks: Vec::new(),
         }
     }
 

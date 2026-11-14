@@ -204,10 +204,25 @@ fn compact_row(ui: &mut Ui, cx: &mut Cx, a: &Agent, key: Option<&str>, title: &s
             );
             ui.label(RichText::new(info).small().color(t.ink_muted));
             ui::pill(ui, a.live.label(), session_tone(a.live));
+            meters(ui, r);
             resume_button(ui, cx, r, key);
             session_actions::buttons(ui, cx, &r.id, &r.status);
         });
     });
+}
+
+/// Context gauge and `3/7 · item` of one session; nothing when the daemon sends neither.
+fn meters(ui: &mut Ui, r: &SessionRow) {
+    if let Some(c) = &r.context {
+        ui::session_meter::context_gauge(ui, c);
+    }
+    if let Some(s) = ui::session_meter::task_summary(&r.tasks) {
+        ui.label(
+            RichText::new(clip_chars(&s, 80))
+                .small()
+                .color(theme::get().ink_muted),
+        );
+    }
 }
 
 fn agent_card(
@@ -273,6 +288,7 @@ fn agent_card(
                 );
             }
         });
+        ui.horizontal_wrapped(|ui| meters(ui, r));
         if expanded {
             if let Some(q) = r
                 .pending_question

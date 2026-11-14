@@ -250,7 +250,20 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
 }
 
 /// Status bar gauge: label, thin bar, percent. Reads the same inputs as `gauge_large`.
-pub const MINI_W: f32 = 112.0;
+pub const MINI_W: f32 = 200.0;
+/// Utilization from which a status bar window shows its warning chip.
+pub const QUOTA_WARN: f64 = 0.8;
+
+/// The two windows, the tightest (highest utilization, unknown last) first.
+pub fn tightest_first(inputs: &GaugeInputs) -> [(&'static str, GaugeInput); 2] {
+    let pair = [("5h", inputs.five_hour), ("7j", inputs.seven_day)];
+    let key = |i: &GaugeInput| i.utilization.unwrap_or(-1.0);
+    if key(&pair[1].1) > key(&pair[0].1) {
+        [pair[1], pair[0]]
+    } else {
+        pair
+    }
+}
 
 pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, now_ms: f64) {
     let t = theme::get();
@@ -276,6 +289,16 @@ pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, 
                 );
             }
             ui.label(RichText::new(&pct).small().color(t.ink_muted));
+            if input.resets_at_ms.is_some() && !expired {
+                ui.label(
+                    RichText::new(reset_label(input.resets_at_ms, now_ms))
+                        .small()
+                        .color(t.ink_faint),
+                );
+            }
+            if !expired && input.utilization.is_some_and(|u| u >= QUOTA_WARN) {
+                super::pill(ui, "quota", Tone::Warn);
+            }
         })
         .response;
     let reset_txt = input.resets_at_ms.map_or("reset inconnu".to_string(), |r| {
@@ -378,6 +401,22 @@ mod tests {
             reset_label(Some(r), NOW),
             reset_label(Some(r), NOW + 20_000.0)
         );
+    }
+
+    #[test]
+    fn tightest_window_comes_first() {
+        let i = |u: Option<f64>| GaugeInput {
+            utilization: u,
+            ..Default::default()
+        };
+        let mut inputs = GaugeInputs {
+            source: Source::Live,
+            five_hour: i(Some(0.1)),
+            seven_day: i(Some(0.72)),
+        };
+        assert_eq!(tightest_first(&inputs)[0].0, "7j");
+        inputs.seven_day = i(None);
+        assert_eq!(tightest_first(&inputs)[0].0, "5h");
     }
 
     #[test]

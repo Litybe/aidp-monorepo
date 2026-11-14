@@ -351,6 +351,10 @@ fn session_card(
                     );
                 }
             });
+            if let Some(c) = &r.context {
+                ui::session_meter::context_gauge(ui, c);
+            }
+            ui::session_meter::task_checklist(ui, &r.tasks);
             ui.horizontal_wrapped(|ui| {
                 if let (false, Some(cid)) = (r.status == "running", r.claude_session_id.as_deref())
                 {
