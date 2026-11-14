@@ -1,0 +1,23 @@
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+mod app;
+mod builder;
+mod config;
+mod git;
+mod jobs;
+mod proc_util;
+mod services;
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("AIDP Launcher")
+            .with_inner_size([900.0, 650.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "AIDP Launcher",
+        options,
+        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+    )
+}

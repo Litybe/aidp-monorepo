@@ -1,0 +1,148 @@
+use crate::config::Config;
+use crate::jobs::{log, run_streamed, step, Tx};
+use crate::proc_util;
+use crate::services::{Kind, Services};
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+/// What must be rebuilt.
+#[derive(Clone, Copy, Default)]
+pub struct Targets {
+    pub daemon: bool,
+    pub desk: bool,
+    pub web: bool,
+    pub npm_ci: bool,
+}
+
+impl Targets {
+    /// Everything.
+    pub fn all() -> Self {
+        Self {
+            daemon: true,
+            desk: true,
+            web: true,
+            npm_ci: false,
+        }
+    }
+
+    /// Derives targets from changed repository paths.
+    pub fn from_paths(paths: &[String]) -> Self {
+        let mut t = Targets::default();
+        for p in paths {
+            let p = p.replace('\\', "/");
+            if p.starts_with("src/aidp/") {
+                t.daemon = true;
+            } else if p.starts_with("src/aidp-desk/") {
+                t.desk = true;
+            } else if p.starts_with("src/aidp-studio/") {
+                t.web = true;
+                if p.ends_with("package.json") || p.ends_with("package-lock.json") {
+                    t.npm_ci = true;
+                }
+            }
+        }
+        t
+    }
+
+    /// True when nothing needs rebuilding.
+    pub fn is_empty(&self) -> bool {
+        !(self.daemon || self.desk || self.web)
+    }
+}
+
+fn cargo_build(dir: &Path, args: &[&str], tag: &'static str, tx: &Tx) -> bool {
+    let mut c = proc_util::command("cargo");
+    c.args(args).current_dir(dir);
+    run_streamed(&mut c, tag, tx)
+}
+
+fn install(src: &Path, dst_dir: &str, name: &str, tx: &Tx) -> bool {
+    let dst = Path::new(dst_dir).join(name);
+    if let Err(e) = std::fs::create_dir_all(dst_dir) {
+        log(tx, format!("[build] mkdir failed: {e}"));
+        return false;
+    }
+    match std::fs::copy(src, &dst) {
+        Ok(_) => {
+            log(tx, format!("[build] installed {}", dst.display()));
+            true
+        }
+        Err(e) => {
+            log(tx, format!("[build] copy to {} failed: {e}", dst.display()));
+            false
+        }
+    }
+}
+
+/// Stops affected services, rebuilds the targets, then restarts what was running.
+pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
+    let before = svc.all_status(cfg);
+    let affected = [
+        (Kind::Daemon, t.daemon),
+        (Kind::Web, t.web),
+        (Kind::Desk, t.desk),
+    ];
+    for (k, on) in affected {
+        if on && before[k.idx()] {
+            step(tx, format!("Stopping {}", k.label()));
+            svc.stop(k, cfg, tx);
+        }
+    }
+    thread::sleep(Duration::from_millis(800));
+    let root = Path::new(&cfg.repo_root);
+    let mut ok = true;
+    if t.daemon && ok {
+        step(tx, "Building daemon (cargo build --release -p aidp-cli)");
+        let dir = root.join("src").join("aidp");
+        ok = cargo_build(&dir, &["build", "--release", "-p", "aidp-cli"], "build", tx)
+            && install(
+                &dir.join("target")
+                    .join("release")
+                    .join(proc_util::exe_name("aidp")),
+                &cfg.bin_dir,
+                &proc_util::exe_name("aidp"),
+                tx,
+            );
+    }
+    if t.desk && ok {
+        step(tx, "Building desk (cargo build --release)");
+        let dir = root.join("src").join("aidp-desk");
+        ok = cargo_build(&dir, &["build", "--release"], "build", tx)
+            && install(
+                &dir.join("target")
+                    .join("release")
+                    .join(proc_util::exe_name("aidp-desk")),
+                &cfg.bin_dir,
+                &proc_util::exe_name("aidp-desk"),
+                tx,
+            );
+    }
+    if t.web && ok {
+        let dir = root.join("src").join("aidp-studio");
+        if t.npm_ci {
+            step(tx, "npm ci");
+            ok = run_streamed(proc_util::shell("npm ci").current_dir(&dir), "build", tx);
+        }
+        if ok {
+            step(tx, "npm run build");
+            ok = run_streamed(
+                proc_util::shell("npm run build").current_dir(&dir),
+                "build",
+                tx,
+            );
+        }
+    }
+    if ok {
+        log(tx, "[build] success");
+    } else {
+        log(tx, "[build] FAILED");
+    }
+    for k in Kind::ALL {
+        let was_stopped_by_us = affected.iter().any(|(a, on)| *a == k && *on) && before[k.idx()];
+        if was_stopped_by_us {
+            step(tx, format!("Restarting {}", k.label()));
+            svc.start(k, cfg, tx);
+        }
+    }
+}
