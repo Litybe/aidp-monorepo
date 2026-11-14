@@ -14,13 +14,16 @@ use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
 use std::collections::HashMap;
 
-/// The ticket waits for the merge decision: the human step `merge_approval` is the current one.
+/// The current step when it is a merge gate (id contains "merge") waiting on a human.
+pub fn pending_merge_step(flow: &IssueFlow) -> Option<&str> {
+    let cur = flow.current.as_deref()?;
+    (cur.contains("merge") && flow.steps.get(cur).is_some_and(|s| s.status == "waiting_human"))
+        .then_some(cur)
+}
+
+/// The ticket waits for the merge decision.
 pub fn is_merge_pending(flow: &IssueFlow) -> bool {
-    flow.current.as_deref() == Some("merge_approval")
-        && flow
-            .steps
-            .get("merge_approval")
-            .is_some_and(|s| s.status == "waiting_human")
+    pending_merge_step(flow).is_some()
 }
 
 #[derive(Default)]

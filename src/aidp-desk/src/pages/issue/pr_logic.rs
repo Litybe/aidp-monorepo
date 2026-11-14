@@ -1,5 +1,5 @@
 //! Pure rules of the PR tab: thread order, check summary, enabled actions, merge gating, fix payload, attention.
-use super::merge_ui::is_merge_pending;
+use super::merge_ui::pending_merge_step;
 use crate::api::types::issue::IssueFlow;
 use crate::api::types::pr::{
     AttentionItem, CheckRun, PrComment, PrPoint, PrStatus, PrThread, SquadPr,
@@ -137,7 +137,7 @@ pub fn gate_label(id: &str) -> &'static str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeRoute {
     /// The ticket flow waits on this human step: the button approves the step, never `prs/merge`.
-    Flow(&'static str),
+    Flow(String),
     /// No pending merge step: `prs/merge` behind an explicit confirm.
     Direct,
     Blocked(String),
@@ -147,8 +147,8 @@ pub fn merge_route(flow: Option<&IssueFlow>, st: &PrStatus) -> MergeRoute {
     if st.state != "open" {
         return MergeRoute::Blocked("La PR n'est plus ouverte.".into());
     }
-    if flow.is_some_and(is_merge_pending) {
-        return MergeRoute::Flow("merge_approval");
+    if let Some(step) = flow.and_then(pending_merge_step) {
+        return MergeRoute::Flow(step.to_string());
     }
     if st.is_draft {
         return MergeRoute::Blocked(
@@ -385,14 +385,22 @@ mod tests {
         let mut p = open_pr();
         assert_eq!(
             merge_route(Some(&flow), &p),
-            MergeRoute::Flow("merge_approval")
+            MergeRoute::Flow("merge_approval".into())
         );
         p.gate.ok = false;
         assert_eq!(
             merge_route(Some(&flow), &p),
-            MergeRoute::Flow("merge_approval")
+            MergeRoute::Flow("merge_approval".into())
         );
         assert!(matches!(merge_route(None, &p), MergeRoute::Blocked(_)));
+        let mut other = pending_flow();
+        other.current = Some("human_merge".into());
+        let st = other.steps.remove("merge_approval").unwrap();
+        other.steps.insert("human_merge".into(), st);
+        assert_eq!(
+            merge_route(Some(&other), &p),
+            MergeRoute::Flow("human_merge".into())
+        );
     }
 
     #[test]

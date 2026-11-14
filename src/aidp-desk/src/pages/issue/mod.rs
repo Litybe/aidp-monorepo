@@ -382,6 +382,13 @@ impl IssuePage {
         actions::force_move(ui, cx, &mut self.actions, ticket);
         ui.add_space(theme::GAP);
         if let Some(f) = flow {
+            if let Some(cur) = f.current.as_deref() {
+                let st = f.steps.get(cur).map(|s| s.status.as_str());
+                if unblock::is_step_unblockable(&f.status, st) {
+                    actions::step_actions(ui, cx, &f.key, cur);
+                    ui.add_space(theme::GAP);
+                }
+            }
             if merge_ui::is_merge_pending(f)
                 || ticket::column_of(ticket) == Some(ticket::Column::Merge)
             {

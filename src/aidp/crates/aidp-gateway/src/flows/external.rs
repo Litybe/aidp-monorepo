@@ -319,7 +319,8 @@ impl Executor {
         let unapproved_merge = target.kind == ExternalJobKind::Action
             && !target.manual
             && target.name == crate::models::constants::flow_actions::ACTION_GH_MERGE
-            && !aidp_flows::approval::holds_human_approval(&state);
+            && !aidp_flows::approval::holds_human_approval(&state)
+            && !self.pr_already_merged(key);
         if unapproved_merge {
             return Err(conflict(
                 crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
