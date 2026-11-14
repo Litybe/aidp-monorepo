@@ -1,6 +1,7 @@
 //! Keys of the PR status document the probes read.
 
 pub const KEY_HEAD: &str = "head";
+pub const KEY_STATE: &str = "state";
 pub const KEY_NUMBER: &str = "number";
 pub const KEY_URL: &str = "url";
 pub const KEY_REPO: &str = "repo";
