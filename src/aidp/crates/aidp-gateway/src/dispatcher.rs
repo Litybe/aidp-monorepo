@@ -337,9 +337,9 @@ enum WorktreeRemoval {
 fn remove_failure(path: &Path, key: &str, error: &worktrees::RemoveError) -> WorktreeRemoveFailure {
     let attempts = match error {
         worktrees::RemoveError::Locked { attempts, .. } => *attempts,
-        worktrees::RemoveError::Git(_) | worktrees::RemoveError::InvalidKey(_) => {
-            WORKTREE_SALVAGE_ATTEMPTS
-        }
+        worktrees::RemoveError::Git(_)
+        | worktrees::RemoveError::InvalidKey(_)
+        | worktrees::RemoveError::Stale { .. } => WORKTREE_SALVAGE_ATTEMPTS,
     };
     WorktreeRemoveFailure {
         key: key.to_string(),
