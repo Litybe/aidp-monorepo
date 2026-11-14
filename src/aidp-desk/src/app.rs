@@ -6,7 +6,7 @@ use crate::api::{keys, types::GatewayStatus};
 use crate::config::{Config, Prefs};
 use crate::cx::{Cx, Request};
 use crate::nav::Nav;
-use crate::pages::Pages;
+use crate::panes::{self, Panes};
 use crate::realtime::{Realtime, Streams};
 use crate::shell::Shell;
 use crate::store::{State, Store};
@@ -26,7 +26,7 @@ pub struct App {
     streams: Streams,
     rt: Realtime,
     shell: Shell,
-    pages: Pages,
+    panes: Panes,
     project: Option<String>,
     prefs: Prefs,
     requests: Vec<Request>,
@@ -43,26 +43,28 @@ impl App {
         theme::apply(&ctx);
         let client = Client::new(&cfg.url, cfg.token.clone());
         let jobs = Rc::new(Jobs::new(client.clone(), ctx.clone()));
+        let shots = crate::shots::Shots::from_env();
+        let mut nav = Nav::default();
+        crate::shots::Shots::apply_start(&mut nav);
+        let prefs = Prefs::new(cfg.prefs.clone());
+        let saved = prefs.get(panes::PREF).filter(|_| shots.is_none());
+        let panes = Panes::restore(saved, &mut nav);
         App {
             project: cfg.project.clone(),
-            prefs: Prefs::new(cfg.prefs.clone()),
+            prefs,
+            panes,
             requests: Vec::new(),
             logged_out: false,
             notifier: Default::default(),
-            shots: crate::shots::Shots::from_env(),
+            shots,
             store: Store::new(jobs.clone()),
             actions: Actions::new(jobs.clone()),
             images: ImageCache::new(jobs.clone(), ctx.clone()),
             streams: Streams::new(client.clone(), ctx.clone()),
             rt: Realtime::start(client.clone(), ctx),
             toasts: Toasts::default(),
-            nav: {
-                let mut n = Nav::default();
-                crate::shots::Shots::apply_start(&mut n);
-                n
-            },
+            nav,
             shell: Shell::default(),
-            pages: Pages::default(),
             jobs,
             client,
             cfg,
@@ -166,6 +168,11 @@ impl App {
                     token,
                     remember,
                 } => self.connect(Some(url), token, remember),
+                Request::Pane(c) => self.panes.run(c, &mut self.nav),
+                Request::Beside { route, term } => {
+                    self.panes
+                        .open(panes::Dir::Right, route, term, &mut self.nav)
+                }
                 other => self.shell.open(other),
             }
         }
@@ -194,6 +201,9 @@ impl eframe::App for App {
         self.notify(ctx);
         self.shell.handle_keys(ctx, &mut self.nav);
 
+        for c in std::mem::take(&mut self.shell.pane_cmds) {
+            self.panes.run(c, &mut self.nav);
+        }
         self.handle_requests();
         if self.client.unauthorized() || self.logged_out {
             if let Some((token, remember)) = self.shell.login(ctx) {
@@ -218,8 +228,9 @@ impl eframe::App for App {
             return;
         }
 
+        self.shell.panes = self.panes.len();
         let App {
-            pages,
+            panes,
             store,
             actions,
             toasts,
@@ -253,16 +264,18 @@ impl eframe::App for App {
         shell.sidebar(ctx, &mut cx);
         shell.topbar(ctx, &mut cx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::get().canvas).inner_margin(
-                egui::Margin::symmetric(theme::PAGE_MARGIN, theme::PAD as i8),
-            ))
-            .show(ctx, |ui| pages.show(ui, &mut cx));
+            .frame(egui::Frame::new().fill(theme::get().canvas))
+            .show(ctx, |ui| panes.show(ui, &mut cx));
         shell.overlays(ctx, &mut cx);
+        if self.shots.is_none() {
+            let layout = self.panes.snapshot(&self.nav);
+            self.prefs.set(panes::PREF, &layout);
+        }
         self.flush_prefs(ctx);
         self.toasts.show(ctx);
         self.streams.sweep();
         if let Some(s) = &mut self.shots {
-            s.step(ctx, &mut self.nav, &mut self.store);
+            s.step(ctx, &mut self.nav, &mut self.store, &mut self.panes);
         }
         if self.project != self.cfg.project {
             self.cfg.project = self.project.clone();

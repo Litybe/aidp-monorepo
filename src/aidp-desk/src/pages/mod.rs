@@ -14,7 +14,6 @@ pub mod unity;
 use crate::cx::Cx;
 use crate::nav::Route;
 
-#[derive(Default)]
 pub struct Pages {
     home: home::HomePage,
     board: board::BoardPage,
@@ -30,6 +29,23 @@ pub struct Pages {
 }
 
 impl Pages {
+    /// `slot`: the pane owning these pages (terminal files are per slot).
+    pub fn new(slot: u32) -> Self {
+        Pages {
+            home: Default::default(),
+            board: Default::default(),
+            agents: Default::default(),
+            issue: Default::default(),
+            inbox: Default::default(),
+            unity: Default::default(),
+            budget: Default::default(),
+            memory: Default::default(),
+            art: Default::default(),
+            settings: Default::default(),
+            terminal: terminal::TerminalPage::new(slot),
+        }
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         match cx.nav.route {
             Route::Home => crate::ui::centered(ui, 1120.0, |ui| self.home.ui(ui, cx)),

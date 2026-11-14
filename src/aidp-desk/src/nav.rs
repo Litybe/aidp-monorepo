@@ -83,6 +83,23 @@ impl Route {
             r => r.clone(),
         }
     }
+    /// Persisted form: the label (`Board`), or `issue:<key>`.
+    pub fn to_pref(&self) -> String {
+        match self {
+            Route::Issue(k) => format!("issue:{k}"),
+            r => r.title(),
+        }
+    }
+    /// Inverse of `to_pref`; anything unknown is the board.
+    pub fn from_pref(s: &str) -> Route {
+        match s.strip_prefix("issue:") {
+            Some(k) if !k.is_empty() => Route::Issue(k.to_string()),
+            _ => NAV_ITEMS
+                .iter()
+                .find(|i| i.label == s)
+                .map_or(Route::Board, |i| i.route.clone()),
+        }
+    }
     pub fn title(&self) -> String {
         match self {
             Route::Issue(k) => k.clone(),
