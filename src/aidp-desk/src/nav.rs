@@ -122,6 +122,8 @@ pub enum TermRequest {
         id: String,
         title: String,
     },
+    /// A new Claude session in `cwd`.
+    Claude { cwd: String, title: String },
 }
 
 pub struct Nav {
