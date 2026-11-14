@@ -1,7 +1,7 @@
 ---
 aidp: ticket-board
 service: PixelHood
-updated: 2026-11-13T22:08:43
+updated: 2026-11-13T22:36:16
 tags: [aidp/ticket-board, service/PixelHood]
 ---
 
@@ -9,16 +9,16 @@ tags: [aidp/ticket-board, service/PixelHood]
 
 ## Dispatcher
 
-**Mode** : `normal` · **Créneaux** : 0/1 · **Dernier tick** : 2026-11-13T22:08:40.883+00:00 · **Raison** : timer
+**Mode** : `normal` · **Créneaux** : 0/1 · **Dernier tick** : 2026-11-13T22:36:15.977+00:00 · **Raison** : timer
 
 **Budget**
 
 | Fenêtre | Utilisation | Seuil | Réserve | Reset |
 |---|---|---|---|---|
-| 5 h | 6 % | 95 % | 0,01 | 2026-11-14T01:10:00+00:00 |
-| 7 j | 71 % | 95 % | 0,01 | — |
+| 5 h | 9 % | 95 % | 0,01 | 2026-11-14T01:10:00+00:00 |
+| 7 j | 72 % | 95 % | 0,01 | — |
 
-Verdict : `allow` · 24 lancement · sessions non reflétées : 0
+Verdict : `allow` · 22 lancement · sessions non reflétées : 0
 
 **En cours**
 
@@ -26,7 +26,7 @@ _Aucune session en cours._
 
 **Dernier plan**
 
-Lancés : GH-445
+_Aucun ticket lancé._
 
 | Ticket | Raison |
 |---|---|
@@ -44,7 +44,6 @@ Lancés : GH-445
 | Clé | Source | Priorité | Service | Résumé | Âge |
 |---|---|---|---|---|---|
 | [[TODO/PixelHood/GH-343|GH-343]] | github | Medium | PixelHood | feat(npc): Animator du Veneur et coupure en posture assise (RM-1.A5) | 4j |
-| [[TODO/PixelHood/GH-445|GH-445]] | github | Medium | PixelHood | fix(GH-343): Garder la posture assise du Veneur face a la reevaluation de presence | 1m |
 
 ## En revue
 
@@ -56,6 +55,7 @@ _Aucun ticket._
 |---|---|---|---|---|---|
 | [[TODO/PixelHood/GH-282|GH-282]] | github | PixelHood | feat(ui): sprites finaux pour la vie et la Faim fêlée (RM-1.A4) | flow escalated | 10h |
 | [[TODO/PixelHood/GH-339|GH-339]] | github | PixelHood | feat(boss): états d'arène par phase via LDtk (RM-1.21) | flow failed | 11h |
+| [[TODO/PixelHood/GH-445|GH-445]] | github | PixelHood | fix(GH-343): Garder la posture assise du Veneur face a la reevaluation de presence | flow escalated | 0m |
 
 ## Terminés (7 j)
 
@@ -65,7 +65,7 @@ _Aucun ticket._
 | [[TODO/PixelHood/GH-256|GH-256]] | github | PixelHood | feat(art): icône d'or du HUD 8x8 (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-263|GH-263]] | github | PixelHood | feat(art): buste 32x32 de Macaire (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-265|GH-265]] | github | PixelHood | feat(art): buste 32x32 de Aubin (RM-1.A4) | 4j |
-| [[TODO/PixelHood/GH-349|GH-349]] | github | PixelHood | feat(audio): piloter tension et combat selon les ennemis (RM-1.23) | 4h |
+| [[TODO/PixelHood/GH-349|GH-349]] | github | PixelHood | feat(audio): piloter tension et combat selon les ennemis (RM-1.23) | 5h |
 | [[TODO/PixelHood/GH-227|GH-227]] | github | PixelHood | feat(combat): composant Spectral lié à la forme du joueur (RM-1.19 B) | 8h |
 | [[TODO/PixelHood/GH-240|GH-240]] | github | PixelHood | fix(combat): reformer StoneArmor au repos d'un ennemi vivant (R1-02, suite #226) | 3j |
 | [[TODO/PixelHood/GH-252|GH-252]] | github | PixelHood | feat(art): barre de Faim fêlée et vide 32x8 (RM-1.A4) | 5j |
@@ -79,7 +79,7 @@ _Aucun ticket._
 | [[TODO/PixelHood/GH-261|GH-261]] | github | PixelHood | feat(art): buste 32x32 de Jehanne (RM-1.A4) | 5j |
 | [[TODO/PixelHood/GH-262|GH-262]] | github | PixelHood | feat(art): buste 32x32 de Barnabé (RM-1.A4) | 5j |
 | [[TODO/PixelHood/GH-264|GH-264]] | github | PixelHood | feat(art): buste 32x32 de Perrine (RM-1.A4) | 5j |
-| [[TODO/PixelHood/GH-266|GH-266]] | github | PixelHood | feat(art): buste 32x32 de Odile (RM-1.A4) | 4j |
+| [[TODO/PixelHood/GH-266|GH-266]] | github | PixelHood | feat(art): buste 32x32 de Odile (RM-1.A4) | 5j |
 | [[TODO/PixelHood/GH-267|GH-267]] | github | PixelHood | feat(art): buste 32x32 de Colin (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-268|GH-268]] | github | PixelHood | feat(art): buste 32x32 de Gaucher (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-269|GH-269]] | github | PixelHood | feat(art): buste 32x32 de Aiguille (RM-1.A4) | 4j |
@@ -95,18 +95,18 @@ _Aucun ticket._
 | [[TODO/PixelHood/GH-279|GH-279]] | github | PixelHood | feat(art): cadre du menu pause 24x24 en 9-slice (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-280|GH-280]] | github | PixelHood | feat(art): curseur épingle du menu pause 8x8 (RM-1.A4) | 4j |
 | [[TODO/PixelHood/GH-283|GH-283]] | github | PixelHood | feat(ui): cadre final de la boîte de dialogue et bustes (RM-1.A4) | 3j |
-| [[TODO/PixelHood/GH-284|GH-284]] | github | PixelHood | feat(ui): icônes finales de la carte parchemin (RM-1.A4) | 9h |
+| [[TODO/PixelHood/GH-284|GH-284]] | github | PixelHood | feat(ui): icônes finales de la carte parchemin (RM-1.A4) | 10h |
 | [[TODO/PixelHood/GH-321|GH-321]] | github | PixelHood | feat(combat): pool de jetons d'attaque par salle (RM-1.20) | 3j |
 | [[TODO/PixelHood/GH-322|GH-322]] | github | PixelHood | feat(combat): soumettre les ennemis au jeton d'attaque (RM-1.20) | 3j |
 | [[TODO/PixelHood/GH-323|GH-323]] | github | PixelHood | feat(combat): compter les mini-boss dans le jeton (RM-1.20) | 3j |
 | [[TODO/PixelHood/GH-328|GH-328]] | github | PixelHood | feat(loot): or des ennemis par fourchette et respawn réduit (RM-1.22) | 3j |
-| [[TODO/PixelHood/GH-329|GH-329]] | github | PixelHood | feat(art): silhouette de Perrine 32x32 (RM-1.A5) | 3j |
+| [[TODO/PixelHood/GH-329|GH-329]] | github | PixelHood | feat(art): silhouette de Perrine 32x32 (RM-1.A5) | 4j |
 | [[TODO/PixelHood/GH-330|GH-330]] | github | PixelHood | feat(boss): phases multiples par seuils de PV (RM-1.21) | 3j |
 | [[TODO/PixelHood/GH-331|GH-331]] | github | PixelHood | feat(art): animation idle de Perrine 4 f (RM-1.A5) | 3j |
-| [[TODO/PixelHood/GH-332|GH-332]] | github | PixelHood | feat(boss): transition de phase invulnérable (RM-1.21) | 9h |
+| [[TODO/PixelHood/GH-332|GH-332]] | github | PixelHood | feat(boss): transition de phase invulnérable (RM-1.21) | 10h |
 | [[TODO/PixelHood/GH-333|GH-333]] | github | PixelHood | feat(art): animation se cacher de Perrine 4 f (RM-1.A5) | 3j |
 | [[TODO/PixelHood/GH-334|GH-334]] | github | PixelHood | feat(ui): barre de boss en haut, segmentée par phase (RM-1.21) | 11h |
-| [[TODO/PixelHood/GH-335|GH-335]] | github | PixelHood | feat(loot): Œil de Bzou à 8 % sur les porteurs (RM-1.22) | 3h |
+| [[TODO/PixelHood/GH-335|GH-335]] | github | PixelHood | feat(loot): Œil de Bzou à 8 % sur les porteurs (RM-1.22) | 4h |
 | [[TODO/PixelHood/GH-336|GH-336]] | github | PixelHood | feat(art): animation tendre la main de Perrine 3 f (RM-1.A5) | 3j |
 | [[TODO/PixelHood/GH-337|GH-337]] | github | PixelHood | feat(boss): portes d'arène liées au combat (RM-1.21) | 3h |
 | [[TODO/PixelHood/GH-338|GH-338]] | github | PixelHood | feat(art): animation parler de Perrine 4 f (RM-1.A5) | 3j |
@@ -118,7 +118,7 @@ _Aucun ticket._
 | [[TODO/PixelHood/GH-346|GH-346]] | github | PixelHood | feat(audio): router dialogues, beats et Veneur vers les bus (RM-1.23) | 3j |
 | [[TODO/PixelHood/GH-347|GH-347]] | github | PixelHood | feat(audio): MusicManager à 3 stems et catalogue MUS-xx (RM-1.23) | 3j |
 | [[TODO/PixelHood/GH-348|GH-348]] | github | PixelHood | feat(audio): musique par salle et bascule aux sas (RM-1.23) | 3j |
-| [[TODO/PixelHood/GH-350|GH-350]] | github | PixelHood | feat(audio): couches de musique par lieu (RM-1.23) | 2h |
+| [[TODO/PixelHood/GH-350|GH-350]] | github | PixelHood | feat(audio): couches de musique par lieu (RM-1.23) | 3h |
 | [[TODO/PixelHood/GH-355|GH-355]] | github | PixelHood | fix(GH-282): test en échec | 4j |
 | [[TODO/PixelHood/GH-357|GH-357]] | github | PixelHood | fix(GH-283): test en échec | 3j |
 | [[TODO/PixelHood/GH-358|GH-358]] | github | PixelHood | fix(GH-328): test en échec | 3j |
@@ -147,17 +147,17 @@ _Aucun ticket._
 | [[TODO/PixelHood/GH-418|GH-418]] | github | PixelHood | fix(GH-330): test en échec | 3j |
 | [[TODO/PixelHood/GH-423|GH-423]] | github | PixelHood | fix(GH-343): GH-343 / PR #420: VeneurFixture.prefab is missing and Level_test.unity is not wired (R1-1/R2-1, Asse | 1j |
 | [[TODO/PixelHood/GH-425|GH-425]] | github | PixelHood | fix(GH-349): Corriger les membres dupliqués de PlaytestNames qui cassent la compilation | 2j |
-| [[TODO/PixelHood/GH-428|GH-428]] | github | PixelHood | fix(GH-227): feat/GH-227 does not compile (CS0246: type 'Spectral' not found at EnemieDamageManager.cs:16), a def | 10h |
-| [[TODO/PixelHood/GH-432|GH-432]] | github | PixelHood | fix(GH-332): Aligner test EditMode Stagger et scénario issue-330-ca2 sur la transition | 9h |
+| [[TODO/PixelHood/GH-428|GH-428]] | github | PixelHood | fix(GH-227): feat/GH-227 does not compile (CS0246: type 'Spectral' not found at EnemieDamageManager.cs:16), a def | 11h |
+| [[TODO/PixelHood/GH-432|GH-432]] | github | PixelHood | fix(GH-332): Aligner test EditMode Stagger et scénario issue-330-ca2 sur la transition | 10h |
 | [[TODO/PixelHood/GH-433|GH-433]] | github | PixelHood | fix(GH-349): Réinitialiser l'intensité musicale au changement de scène | 9h |
 | [[TODO/PixelHood/GH-436|GH-436]] | github | PixelHood | fix(GH-335): Corriger les overrides DropHandler de WereWorlf.prefab | 8h |
-| [[TODO/PixelHood/GH-437|GH-437]] | github | PixelHood | fix(GH-337): Isoler le reset du ré-engagement dans le scénario issue-337-ca4 | 7h |
+| [[TODO/PixelHood/GH-437|GH-437]] | github | PixelHood | fix(GH-337): Isoler le reset du ré-engagement dans le scénario issue-337-ca4 | 8h |
 
 ## Par service
 
 | Service | À faire | En cours | En revue | Bloqués | Terminés |
 |---|---|---|---|---|---|
-| PixelHood | 1 | 2 | 0 | 2 | 91 |
+| PixelHood | 1 | 1 | 0 | 3 | 91 |
 
 ## Légende
 

@@ -637,3 +637,5 @@
 {"ts":"2026-11-13T21:47:33.381306800Z","key":"GH-343","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
 {"ts":"2026-11-13T22:07:40.445576700Z","key":"GH-445","to":"todo","actor":"sync","reason":"github: ready"}
 {"ts":"2026-11-13T22:08:40.857757200Z","key":"GH-445","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T22:32:02.066193600Z","key":"GH-445","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-13T22:32:02.161279100Z","key":"GH-445","from":"in-review","to":"blocked","actor":"flow","reason":"flow-progress"}

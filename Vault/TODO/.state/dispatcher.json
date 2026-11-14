@@ -2,14 +2,14 @@
   "mode": "normal",
   "paused": false,
   "waitUntil": null,
-  "lastTickAt": "2026-11-13T22:10:42.678Z",
+  "lastTickAt": "2026-11-14T02:36:48.366Z",
   "lastReason": "timer",
   "slots": {
     "used": 0,
     "max": 1,
     "testUsed": 0,
     "testMax": 1,
-    "bugUsed": 1,
+    "bugUsed": 0,
     "bugMax": 1
   },
   "running": [],
@@ -28,10 +28,10 @@
   },
   "budget": {
     "verdict": "allow",
-    "maxLaunches": 24,
+    "maxLaunches": 95,
     "why": "",
-    "utilization5h": 0.06,
-    "utilization7d": 0.71,
+    "utilization5h": 0.1,
+    "utilization7d": 0.72,
     "limit5h": 0.95,
     "limit7d": 0.95,
     "reserve5h": 0.01,
@@ -39,6 +39,6 @@
     "unreflected": 0,
     "resetsAt5h": "2026-11-14T01:10:00.000Z",
     "waitWindow": null,
-    "observedAt": "2026-11-13T22:09:48.749Z"
+    "observedAt": "2026-11-13T22:40:56.128Z"
   }
 }
