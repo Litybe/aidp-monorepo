@@ -60,6 +60,8 @@ fn session_started_at(started_at: &str) -> SessionRecord {
         workspace: None,
         warnings: Vec::new(),
         headless: false,
+        context: None,
+        tasks: Vec::new(),
     }
 }
 
