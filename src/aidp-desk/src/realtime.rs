@@ -261,7 +261,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         pattern: "pr.*",
-        keys: always!(k::PRS),
+        keys: always!(k::PRS, k::TICKET_PR),
     },
     Rule {
         pattern: "pr.attention",

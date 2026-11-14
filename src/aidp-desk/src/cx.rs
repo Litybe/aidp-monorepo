@@ -73,6 +73,9 @@ impl Cx<'_> {
     pub fn patch(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
         self.actions.send(id, Method::Patch, path, body, ok_msg);
     }
+    pub fn delete(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
+        self.actions.send(id, Method::Delete, path, body, ok_msg);
+    }
     pub fn action_state(&self, id: &str) -> ActionState {
         self.actions.state(id)
     }
