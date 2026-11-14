@@ -24,6 +24,7 @@ pub struct App {
     branches: Vec<Branch>,
     selected: String,
     busy: Option<String>,
+    svc_busy: [bool; 3],
     lines: Vec<String>,
     stop_on_exit: bool,
     show_settings: bool,
@@ -58,6 +59,7 @@ impl App {
             branches: Vec::new(),
             selected: String::new(),
             busy: None,
+            svc_busy: [false; 3],
             lines: Vec::new(),
             stop_on_exit: false,
             show_settings: false,
@@ -99,6 +101,22 @@ impl App {
         });
     }
 
+    /// Runs a service action in its own thread, independent of the global job lock.
+    fn service_action<F>(&mut self, k: Kind, f: F)
+    where
+        F: FnOnce(&Config, &Services, &Tx) + Send + 'static,
+    {
+        if self.svc_busy[k.idx()] {
+            return;
+        }
+        self.svc_busy[k.idx()] = true;
+        let (cfg, svc, tx) = (self.config(), self.services.clone(), self.tx.clone());
+        thread::spawn(move || {
+            f(&cfg, &svc, &tx);
+            let _ = tx.send(Msg::ServiceDone(k.idx()));
+        });
+    }
+
     fn refresh_git(&self) {
         let (root, tx) = (self.config().repo_root, self.tx.clone());
         thread::spawn(move || {
@@ -121,6 +139,7 @@ impl App {
                     self.busy = None;
                     self.refresh_git();
                 }
+                Msg::ServiceDone(i) => self.svc_busy[i] = false,
                 Msg::Status(s) => self.status = s,
                 Msg::Git(g) => self.git = g,
                 Msg::Branches(b) => {
@@ -146,17 +165,21 @@ impl App {
                 };
                 ui.label(format!("{:<7}", k.label()));
                 ui.colored_label(col, txt);
-                ui.add_enabled_ui(idle, |ui| {
-                    if ui.button("Start").clicked() {
-                        self.job("Start", move |c, s, tx| s.start(k, c, tx));
+                let free = idle && !self.svc_busy[k.idx()];
+                ui.add_enabled_ui(free, |ui| {
+                    if ui.add_enabled(!up, egui::Button::new("Start")).clicked() {
+                        self.service_action(k, move |c, s, tx| s.start(k, c, tx));
                     }
-                    if ui.button("Stop").clicked() {
-                        self.job("Stop", move |c, s, tx| s.stop(k, c, tx));
+                    if ui.add_enabled(up, egui::Button::new("Stop")).clicked() {
+                        self.service_action(k, move |c, s, tx| s.stop(k, c, tx));
                     }
                     if ui.button("Restart").clicked() {
-                        self.job("Restart", move |c, s, tx| s.restart(k, c, tx));
+                        self.service_action(k, move |c, s, tx| s.restart(k, c, tx));
                     }
                 });
+                if self.svc_busy[k.idx()] {
+                    ui.spinner();
+                }
             });
         }
         ui.horizontal(|ui| {

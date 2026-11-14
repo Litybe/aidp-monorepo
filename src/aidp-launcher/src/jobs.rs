@@ -1,14 +1,19 @@
 use crate::git::{Branch, GitInfo};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
+
+/// Max time to wait for output pipes to close once the process has exited.
+const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Messages sent from background threads to the UI.
 pub enum Msg {
     Log(String),
     Step(String),
     Done,
+    ServiceDone(usize),
     Status([bool; 3]),
     Git(GitInfo),
     Branches(Vec<Branch>),
@@ -34,8 +39,10 @@ pub fn pump<R: Read + Send + 'static>(
     reader: R,
     tag: &'static str,
     tx: Tx,
+    done: Option<Sender<()>>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
+        let _done = done;
         let mut r = BufReader::new(reader);
         let mut buf = Vec::new();
         loop {
@@ -63,13 +70,14 @@ pub fn run_streamed(cmd: &mut Command, tag: &'static str, tx: &Tx) -> bool {
             return false;
         }
     };
-    let mut handles = Vec::new();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
     if let Some(o) = child.stdout.take() {
-        handles.push(pump(o, tag, tx.clone()));
+        pump(o, tag, tx.clone(), Some(done_tx.clone()));
     }
     if let Some(e) = child.stderr.take() {
-        handles.push(pump(e, tag, tx.clone()));
+        pump(e, tag, tx.clone(), Some(done_tx.clone()));
     }
+    drop(done_tx);
     let ok = match child.wait() {
         Ok(s) => {
             if !s.success() {
@@ -82,8 +90,15 @@ pub fn run_streamed(cmd: &mut Command, tag: &'static str, tx: &Tx) -> bool {
             false
         }
     };
-    for h in handles {
-        let _ = h.join();
+    let deadline = Instant::now() + PIPE_DRAIN_TIMEOUT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match done_rx.recv_timeout(left) {
+            Err(mpsc::RecvTimeoutError::Disconnected) | Err(mpsc::RecvTimeoutError::Timeout) => {
+                break
+            }
+            Ok(()) => {}
+        }
     }
     ok
 }
