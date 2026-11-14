@@ -14,6 +14,7 @@ pub const QUEUE: &str = "queue";
 pub const QUEUE_LIST: &str = "queue/list";
 pub const USAGE: &str = "usage";
 pub const PRS: &str = "prs";
+pub const TICKET_PR: &str = "tickets/pr";
 pub const AUTOMATIONS: &str = "automations";
 pub const RUNS: &str = "runs";
 pub const WORKTREES: &str = "worktrees";
@@ -64,6 +65,8 @@ pub fn keys_after_action(path: &str) -> Vec<String> {
         v.push(TICKET_LIST.into());
         v.push(QUEUE_LIST.into());
         v
+    } else if path.starts_with("/prs/") {
+        vec![PRS.into(), TICKET_PR.into()]
     } else if path.starts_with("/queue/") {
         vec![QUEUE_LIST.into()]
     } else if path.starts_with("/dispatcher/") {

@@ -18,10 +18,11 @@ pub fn forced_tab() -> Option<usize> {
 
 const MIN_WAIT: Duration = Duration::from_millis(900);
 const MAX_WAIT: Duration = Duration::from_secs(5);
-const TAB_NAMES: [&str; 8] = [
+const TAB_NAMES: [&str; 9] = [
     "resume",
     "deroule",
     "activite",
+    "pr",
     "artefacts",
     "preuves",
     "hypotheses",
@@ -68,11 +69,11 @@ impl Shots {
             Step::Route(Route::Board, "board"),
         ];
         // The first board ticket may have no flow (only 2 tabs); the running one has all 8.
-        steps.extend([0, 7].map(|tab| Step::Issue {
+        steps.extend([0, 8].map(|tab| Step::Issue {
             tab,
             running: false,
         }));
-        steps.extend((0..8).map(|tab| Step::Issue { tab, running: true }));
+        steps.extend((0..9).map(|tab| Step::Issue { tab, running: true }));
         steps.extend([
             Step::Route(Route::Agents, "agents"),
             Step::Route(Route::Inbox, "inbox"),
@@ -97,6 +98,9 @@ impl Shots {
     }
 
     fn ticket(store: &mut Store, running: bool) -> Option<String> {
+        if let Ok(k) = std::env::var("AIDP_DESK_SHOTS_TICKET") {
+            return Some(k);
+        }
         let q = store.get::<List<Ticket>>(keys::TICKET_LIST, "/tickets");
         let list = &q.data.as_ref()?.0;
         if running {
