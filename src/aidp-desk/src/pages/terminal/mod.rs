@@ -369,6 +369,7 @@ impl TerminalPage {
                 TermRequest::Resume { cwd, id, title } => {
                     self.open_resume(cx.ctx, &cwd, &id, &title)
                 }
+                TermRequest::Claude { cwd, title } => self.open_new(cx.ctx, &cwd, &title),
             }
         }
     }
