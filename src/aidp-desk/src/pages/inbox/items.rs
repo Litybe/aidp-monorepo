@@ -77,7 +77,7 @@ pub fn draw_row(ui: &mut Ui, cx: &mut Cx, drafts: &mut Drafts, row: &Row) {
         Row::Question(e) => question(ui, cx, drafts, e),
         Row::Blocked(t) => blocked(ui, cx, t),
         Row::Other(e) => item(ui, Tone::Muted, |ui| {
-            ui.label(RichText::new(&e.title).strong());
+            ui.label(RichText::new(&e.title).family(crate::theme::bold_family()));
             if let Some(d) = &e.detail {
                 ui.label(
                     RichText::new(d)
@@ -101,7 +101,14 @@ fn decision(ui: &mut Ui, cx: &mut Cx, d: &super::groups::FlowDecision, group: Gr
     item(ui, tone, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                if ui.link(RichText::new(&d.entry.title).strong()).clicked() {
+                if ui
+                    .link(
+                        RichText::new(&d.entry.title)
+                            .family(crate::theme::bold_family())
+                            .color(crate::theme::get().ink),
+                    )
+                    .clicked()
+                {
                     cx.open_issue(&d.key);
                 }
                 ui.label(
@@ -139,7 +146,14 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
                             .small()
                             .color(crate::theme::get().ink_faint),
                     );
-                    if ui.link(RichText::new(&t.summary).strong()).clicked() {
+                    if ui
+                        .link(
+                            RichText::new(&t.summary)
+                                .family(crate::theme::bold_family())
+                                .color(crate::theme::get().ink),
+                        )
+                        .clicked()
+                    {
                         cx.open_issue(&t.key);
                     }
                 });
@@ -173,7 +187,7 @@ pub fn answers_body(answers: &[(&str, &str)]) -> serde_json::Value {
 
 fn question(ui: &mut Ui, cx: &mut Cx, drafts: &mut Drafts, e: &InboxEntry) {
     item(ui, Tone::Warn, |ui| {
-        ui.label(RichText::new(&e.title).strong());
+        ui.label(RichText::new(&e.title).family(crate::theme::bold_family()));
         if let Some(d) = &e.detail {
             ui.label(
                 RichText::new(d)

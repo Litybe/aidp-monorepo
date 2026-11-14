@@ -54,7 +54,7 @@ fn counters(ui: &mut Ui, a: &CostAmount) {
     for v in [a.input, a.output, a.cache_read, a.cache_create] {
         ui.label(int(v as i64));
     }
-    ui.label(RichText::new(usd(a.cost_usd)).strong());
+    ui.label(RichText::new(usd(a.cost_usd)).family(crate::theme::bold_family()));
 }
 
 fn head(ui: &mut Ui, first: &str) {
@@ -73,7 +73,11 @@ fn group_table(
     if rows.is_empty() {
         return;
     }
-    ui.label(RichText::new(title).small().strong());
+    ui.label(
+        RichText::new(title)
+            .small()
+            .family(crate::theme::bold_family()),
+    );
     egui::Grid::new(("cost", title))
         .striped(true)
         .show(ui, |ui| {
@@ -98,7 +102,7 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
     };
     ui::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Coût");
+            crate::ui::section_title(ui, "Coût");
             if !is_empty(c) {
                 ui::muted(
                     ui,
@@ -134,7 +138,11 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
             );
         }
         if !c.runs.is_empty() {
-            ui.label(RichText::new("Par run").small().strong());
+            ui.label(
+                RichText::new("Par run")
+                    .small()
+                    .family(crate::theme::bold_family()),
+            );
             for r in &c.runs {
                 let title = format!(
                     "{}  {}  {}  {} tok  {}",

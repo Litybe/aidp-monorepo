@@ -6,7 +6,7 @@ use crate::api::{keys, types::GatewayStatus};
 use crate::config::{Config, Prefs};
 use crate::cx::{Cx, Request};
 use crate::nav::Nav;
-use crate::pages::Pages;
+use crate::panes::{self, Panes};
 use crate::realtime::{Realtime, Streams};
 use crate::shell::Shell;
 use crate::store::{State, Store};
@@ -26,13 +26,14 @@ pub struct App {
     streams: Streams,
     rt: Realtime,
     shell: Shell,
-    pages: Pages,
+    panes: Panes,
     project: Option<String>,
     prefs: Prefs,
     requests: Vec<Request>,
     /// Token forgotten from Réglages / the top bar: show the login screen.
     logged_out: bool,
     shots: Option<crate::shots::Shots>,
+    notifier: crate::notify::Notifier,
 }
 
 impl App {
@@ -42,25 +43,28 @@ impl App {
         theme::apply(&ctx);
         let client = Client::new(&cfg.url, cfg.token.clone());
         let jobs = Rc::new(Jobs::new(client.clone(), ctx.clone()));
+        let shots = crate::shots::Shots::from_env();
+        let mut nav = Nav::default();
+        crate::shots::Shots::apply_start(&mut nav);
+        let prefs = Prefs::new(cfg.prefs.clone());
+        let saved = prefs.get(panes::PREF).filter(|_| shots.is_none());
+        let panes = Panes::restore(saved, &mut nav);
         App {
             project: cfg.project.clone(),
-            prefs: Prefs::new(cfg.prefs.clone()),
+            prefs,
+            panes,
             requests: Vec::new(),
             logged_out: false,
-            shots: crate::shots::Shots::from_env(),
+            notifier: Default::default(),
+            shots,
             store: Store::new(jobs.clone()),
             actions: Actions::new(jobs.clone()),
             images: ImageCache::new(jobs.clone(), ctx.clone()),
             streams: Streams::new(client.clone(), ctx.clone()),
             rt: Realtime::start(client.clone(), ctx),
             toasts: Toasts::default(),
-            nav: {
-                let mut n = Nav::default();
-                crate::shots::Shots::apply_start(&mut n);
-                n
-            },
+            nav,
             shell: Shell::default(),
-            pages: Pages::default(),
             jobs,
             client,
             cfg,
@@ -81,6 +85,49 @@ impl App {
         self.store.gc();
         self.actions.gc();
         self.rt.poll(&mut self.store);
+    }
+
+    /// Live events that deserve a Windows toast (and a taskbar flash when the window is in the background).
+    fn notify(&mut self, ctx: &egui::Context) {
+        use crate::notify::{self as n, PREF_DONE, PREF_WAIT};
+        let fresh = self.rt.take_fresh();
+        if self.shots.is_some() {
+            return;
+        }
+        let focused = ctx.input(|i| i.focused);
+        let wait_on = self.prefs.parse(PREF_WAIT).unwrap_or(true);
+        let done_on = self.prefs.parse(PREF_DONE).unwrap_or(true);
+        let now = crate::format::now_ms();
+        for e in fresh {
+            let shown = self.nav.issue_key().map(str::to_string);
+            let Some(note) =
+                self.notifier
+                    .decide(&e, wait_on, done_on, now, focused, shown.as_deref())
+            else {
+                continue;
+            };
+            let summary = note.key.as_deref().and_then(|k| {
+                let q = self
+                    .store
+                    .get::<crate::api::types::List<crate::api::types::Ticket>>(
+                        keys::TICKET_LIST,
+                        "/tickets",
+                    );
+                let t = q.data?.0.iter().find(|t| t.key == k)?.summary.clone();
+                Some(t)
+            });
+            let head = match (&note.key, summary) {
+                (Some(k), Some(s)) => format!("{k} · {s}"),
+                (Some(k), None) => k.clone(),
+                _ => "AIDP Desk".to_string(),
+            };
+            n::toast(&head, &note.what, note.key.as_deref().unwrap_or("aidp"));
+            if !focused {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
     }
 
     fn login(&mut self, token: String, remember: bool) {
@@ -121,6 +168,11 @@ impl App {
                     token,
                     remember,
                 } => self.connect(Some(url), token, remember),
+                Request::Pane(c) => self.panes.run(c, &mut self.nav),
+                Request::Beside { route, term } => {
+                    self.panes
+                        .open(panes::Dir::Right, route, term, &mut self.nav)
+                }
                 other => self.shell.open(other),
             }
         }
@@ -146,8 +198,12 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.pump();
+        self.notify(ctx);
         self.shell.handle_keys(ctx, &mut self.nav);
 
+        for c in std::mem::take(&mut self.shell.pane_cmds) {
+            self.panes.run(c, &mut self.nav);
+        }
         self.handle_requests();
         if self.client.unauthorized() || self.logged_out {
             if let Some((token, remember)) = self.shell.login(ctx) {
@@ -172,8 +228,9 @@ impl eframe::App for App {
             return;
         }
 
+        self.shell.panes = self.panes.len();
         let App {
-            pages,
+            panes,
             store,
             actions,
             toasts,
@@ -203,21 +260,22 @@ impl eframe::App for App {
             prefs_store: prefs,
             requests,
         };
-        shell.topbar(ctx, &mut cx);
+        shell.statusbar(ctx, &mut cx);
         shell.sidebar(ctx, &mut cx);
+        shell.topbar(ctx, &mut cx);
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::get().canvas)
-                    .inner_margin(theme::PAD as i8),
-            )
-            .show(ctx, |ui| pages.show(ui, &mut cx));
+            .frame(egui::Frame::new().fill(theme::get().canvas))
+            .show(ctx, |ui| panes.show(ui, &mut cx));
         shell.overlays(ctx, &mut cx);
+        if self.shots.is_none() {
+            let layout = self.panes.snapshot(&self.nav);
+            self.prefs.set(panes::PREF, &layout);
+        }
         self.flush_prefs(ctx);
         self.toasts.show(ctx);
         self.streams.sweep();
         if let Some(s) = &mut self.shots {
-            s.step(ctx, &mut self.nav, &mut self.store);
+            s.step(ctx, &mut self.nav, &mut self.store, &mut self.panes);
         }
         if self.project != self.cfg.project {
             self.cfg.project = self.project.clone();

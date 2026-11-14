@@ -60,7 +60,7 @@ impl InboxPage {
                         continue;
                     }
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(g.title).strong());
+                        ui.label(egui::RichText::new(g.title).family(crate::theme::bold_family()));
                         ui::pill(ui, &n.to_string(), ui::Tone::Muted);
                     });
                     for row in group_rows(&groups, g.id) {

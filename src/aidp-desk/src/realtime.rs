@@ -39,7 +39,7 @@ impl<T> Ring<T> {
         }
         self.q.push_back(v);
     }
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> {
         self.q.iter()
     }
 }
@@ -261,7 +261,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         pattern: "pr.*",
-        keys: always!(k::PRS),
+        keys: always!(k::PRS, k::TICKET_PR),
     },
     Rule {
         pattern: "pr.attention",
@@ -389,9 +389,15 @@ pub struct Realtime {
     pub attempts: u32,
     /// Last events, for diagnostics (bounded).
     pub recent: Ring<BusEvent>,
+    /// Events delivered since the last `take_fresh` (the app turns some into notifications).
+    fresh: Vec<BusEvent>,
 }
 
 impl Realtime {
+    pub fn take_fresh(&mut self) -> Vec<BusEvent> {
+        std::mem::take(&mut self.fresh)
+    }
+
     pub fn start(client: Client, ctx: egui::Context) -> Self {
         let (tx, rx) = channel();
         let ctl = Arc::new(Ctl::default());
@@ -403,6 +409,7 @@ impl Realtime {
             phase: Phase::Connecting,
             attempts: 0,
             recent: Ring::new(RECENT_CAPACITY),
+            fresh: Vec::new(),
         }
     }
 
@@ -421,6 +428,7 @@ impl Realtime {
                     for key in keys_for_event(&e) {
                         store.invalidate(&key);
                     }
+                    self.fresh.push(e.clone());
                     self.recent.push(e);
                 }
                 Msg::Resync => store.invalidate_all(),
@@ -766,6 +774,9 @@ impl SessionStream {
 
     pub fn lines(&self) -> Vec<StreamLine> {
         self.inner.lock().unwrap().ring.iter().cloned().collect()
+    }
+    pub fn last_line(&self) -> Option<StreamLine> {
+        self.inner.lock().unwrap().ring.iter().next_back().cloned()
     }
     pub fn status(&self) -> StreamStatus {
         self.inner.lock().unwrap().status

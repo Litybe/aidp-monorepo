@@ -46,7 +46,7 @@ pub fn card(ui: &mut egui::Ui, cx: &mut Cx) {
     let faint = crate::theme::get().ink_faint;
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("File de test").strong());
+        ui.label(RichText::new("File de test").family(crate::theme::bold_family()));
         if let Some(c) = q.current {
             ui.horizontal_wrapped(|ui| {
                 ui::muted(ui, "En cours");

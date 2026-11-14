@@ -448,17 +448,6 @@ pub fn count_statuses(rows: &[CriterionRow]) -> [usize; 4] {
 
 // ---------- diff ----------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DiffKind {
-    Add,
-    Del,
-    Hunk,
-    Ctx,
-    Note,
-}
-
-/// Lines shown before the « afficher tout » button.
-pub const DIFF_LINE_CAP: usize = 400;
 /// A file with more changed lines than this starts folded.
 pub const FOLD_ABOVE_LINES: u64 = 80;
 /// Changed lines shown open in total; the files after that start folded.
@@ -467,33 +456,6 @@ pub const OPEN_BUDGET_LINES: u64 = 300;
 pub const FILE_CAP: usize = 60;
 /// Result images shown before the « afficher les autres » button.
 pub const IMAGE_CAP: usize = 8;
-
-pub fn parse_diff(patch: &str) -> Vec<(DiffKind, &str)> {
-    let mut lines: Vec<&str> = patch
-        .split('\n')
-        .map(|l| l.trim_end_matches('\r'))
-        .collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    lines
-        .into_iter()
-        .map(|t| {
-            let kind = if t.starts_with("@@") {
-                DiffKind::Hunk
-            } else if t.starts_with('\\') {
-                DiffKind::Note
-            } else if t.starts_with('+') {
-                DiffKind::Add
-            } else if t.starts_with('-') {
-                DiffKind::Del
-            } else {
-                DiffKind::Ctx
-            };
-            (kind, t)
-        })
-        .collect()
-}
 
 /// Which files start open: small ones, until the open budget is spent.
 pub fn initial_open(sizes: &[(u64, u64)]) -> Vec<bool> {
@@ -743,24 +705,6 @@ mod tests {
         );
         assert_eq!(rows[1].proof, "");
         assert_eq!(count_statuses(&rows), [2, 1, 0, 2]);
-    }
-
-    #[test]
-    fn diff_lines_are_typed() {
-        let k: Vec<_> = parse_diff("@@ -1,2 +1,2 @@\n a\n-b\n+c\n\\ No newline at end of file\n")
-            .into_iter()
-            .map(|l| l.0)
-            .collect();
-        assert_eq!(
-            k,
-            vec![
-                DiffKind::Hunk,
-                DiffKind::Ctx,
-                DiffKind::Del,
-                DiffKind::Add,
-                DiffKind::Note
-            ]
-        );
     }
 
     #[test]
