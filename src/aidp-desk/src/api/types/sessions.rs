@@ -8,6 +8,25 @@ pub struct SessionOrigin {
     pub label: Option<String>,
 }
 
+/// `context` of a session record: fill of the context window.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ContextUsage {
+    pub tokens: f64,
+    pub window: f64,
+    pub percent: f64,
+    pub compactions: u32,
+}
+
+/// One item of the agent's own task list (`status`: pending, in_progress, completed).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AgentTask {
+    pub id: String,
+    pub subject: String,
+    pub status: String,
+}
+
 /// One row of `GET /api/sessions`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -25,4 +44,6 @@ pub struct SessionRow {
     pub last_text: Option<String>,
     pub origin: Option<SessionOrigin>,
     pub pending_question: Option<PendingQuestion>,
+    pub context: Option<ContextUsage>,
+    pub tasks: Vec<AgentTask>,
 }

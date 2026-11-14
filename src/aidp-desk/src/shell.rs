@@ -490,9 +490,10 @@ impl Shell {
                             .on_hover_text(tip);
                     }
                     ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
-                    gauge::gauge_mini(ui, "5h", &inputs.five_hour, inputs.source, now);
+                    let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
+                    gauge::gauge_mini(ui, first, &a, inputs.source, now);
                     ui.add_space(8.0);
-                    gauge::gauge_mini(ui, "7j", &inputs.seven_day, inputs.source, now);
+                    gauge::gauge_mini(ui, second, &b, inputs.source, now);
                 });
             });
     }
