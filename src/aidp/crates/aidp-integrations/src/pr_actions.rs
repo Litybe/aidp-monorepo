@@ -227,6 +227,12 @@ pub fn pr_merge_polling(
     poll: MergeablePoll,
 ) -> Result<MergeOutcome, IntegrationError> {
     let status = pr_status(repo, Some(pr), None)?;
+    if status.state == PrState::Merged {
+        return Ok(MergeOutcome {
+            merged: true,
+            ..MergeOutcome::default()
+        });
+    }
     if !status.gate.ok {
         let reason = status.gate.reason.clone().unwrap_or_default();
         if closed_by_conflict_only(&status.gate) {

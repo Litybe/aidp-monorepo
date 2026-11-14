@@ -285,14 +285,14 @@ fn merge_block(
             ) {
                 cx.post(
                     &id,
-                    &format!("/flows/{}/steps/{}/approve", enc(key), enc(step)),
+                    &format!("/flows/{}/steps/{}/approve", enc(key), enc(&step)),
                     None,
                     Some("Merge approuvé"),
                 );
             }
             ui::muted(
                 ui,
-                "Validation humaine : passe par l'étape « merge_approval » du flow.",
+                &format!("Validation humaine : passe par l'étape « {step} » du flow."),
             );
         }
         MergeRoute::Direct => match s.head.sha.as_deref().filter(|h| !h.is_empty()) {
