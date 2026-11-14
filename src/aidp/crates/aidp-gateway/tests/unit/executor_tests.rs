@@ -2126,3 +2126,12 @@ fn aborting_a_step_waiting_on_a_question_cancels_the_session_and_resolves_the_en
     assert!(!harness.sessions.is_running(&session));
     wait_for("the entry to resolve", || engine.inbox_entries().is_empty());
 }
+
+#[test]
+fn a_status_document_is_merged_only_in_the_merged_state() {
+    use crate::flows::executor::status_is_merged;
+    assert!(status_is_merged(&json!({ "state": "merged" })));
+    assert!(status_is_merged(&json!({ "state": "MERGED" })));
+    assert!(!status_is_merged(&json!({ "state": "open" })));
+    assert!(!status_is_merged(&json!({})));
+}
