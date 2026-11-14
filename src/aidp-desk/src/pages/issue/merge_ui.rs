@@ -12,7 +12,7 @@ use crate::store::State;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// The ticket waits for the merge decision: the human step `merge_approval` is the current one.
 pub fn is_merge_pending(flow: &IssueFlow) -> bool {
@@ -28,8 +28,8 @@ pub struct MergeState {
     pub open: HashMap<String, bool>,
     pub all_files: bool,
     pub all_images: bool,
-    pub all_lines: HashSet<String>,
     pub viewed: HashMap<String, bool>,
+    pub review: super::diff_view::ReviewState,
 }
 
 fn criterion_icon(s: CriterionStatus) -> IconStatus {
@@ -308,7 +308,10 @@ pub fn files_section(
         &format!("/prs/files?repo={}&number={number}", enc(repo)),
     );
     match (&q.data, &q.error) {
-        (Some(page), _) => code_changes(ui, cx, st, &page.files, page.has_more, repo, number, sha),
+        (Some(page), _) => {
+            code_changes(ui, cx, st, &page.files, page.has_more, repo, number, sha);
+            super::diff_view::batch_bar(ui, cx, &mut st.review, repo, number);
+        }
         (None, Some(e)) => {
             ui.colored_label(
                 Tone::Danger.color(),
@@ -332,6 +335,7 @@ fn code_changes(
     number: u64,
     sha: &str,
 ) {
+    st.review.bind(cx, repo, number);
     if files.is_empty() {
         return ui::muted(ui, "La PR ne change aucun fichier.");
     }
@@ -393,6 +397,7 @@ fn code_changes(
     {
         st.all_files = true;
     }
+    st.review.flush(cx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -494,52 +499,9 @@ fn file_card(
 }
 
 fn diff_body(ui: &mut Ui, st: &mut MergeState, name: &str, patch: &str) {
-    let t = theme::get();
-    let lines = parse_diff(patch);
-    let all = st.all_lines.contains(name);
-    let shown = if all {
-        lines.len()
-    } else {
-        lines.len().min(DIFF_LINE_CAP)
-    };
-    let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
-    egui::ScrollArea::both()
-        .id_salt(("diff", name))
-        .max_height(420.0)
-        .auto_shrink([false, true])
-        .show_rows(ui, row_h, shown, |ui, range| {
-            for (kind, text) in &lines[range] {
-                let (fill, color) = match kind {
-                    DiffKind::Add => (Tone::Ok.soft(), t.ink),
-                    DiffKind::Del => (Tone::Danger.soft(), t.ink),
-                    DiffKind::Hunk => (t.raised, t.accent),
-                    DiffKind::Ctx => (egui::Color32::TRANSPARENT, t.ink_soft),
-                    DiffKind::Note => (egui::Color32::TRANSPARENT, t.ink_faint),
-                };
-                egui::Frame::new().fill(fill).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(if text.is_empty() { " " } else { *text })
-                                .monospace()
-                                .small()
-                                .color(color),
-                        )
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                    );
-                });
-            }
-        });
-    if lines.len() > shown
-        && ui
-            .button(format!(
-                "Afficher les {} lignes suivantes",
-                lines.len() - shown
-            ))
-            .clicked()
-    {
-        st.all_lines.insert(name.to_string());
-    }
+    let detail = st.review.detail.clone();
+    let threads = detail.as_ref().map_or(&[][..], |d| d.threads.as_slice());
+    super::diff_view::show(ui, &mut st.review, name, patch, threads);
 }
 
 // ---------- visual result ----------
