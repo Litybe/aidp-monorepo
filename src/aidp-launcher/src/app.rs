@@ -1,0 +1,420 @@
+use crate::builder::{self, Targets};
+use crate::config::Config;
+use crate::git::{self, Branch, GitInfo};
+use crate::jobs::{log, step, Msg, Tx};
+use crate::services::{Kind, Services};
+use eframe::egui;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+const MAX_LOG: usize = 5000;
+
+/// Launcher application state.
+pub struct App {
+    cfg: Arc<Mutex<Config>>,
+    draft: Config,
+    draft_args: String,
+    services: Arc<Services>,
+    tx: Tx,
+    rx: Receiver<Msg>,
+    status: [bool; 3],
+    git: GitInfo,
+    branches: Vec<Branch>,
+    selected: String,
+    busy: Option<String>,
+    lines: Vec<String>,
+    stop_on_exit: bool,
+    show_settings: bool,
+}
+
+impl App {
+    /// Builds the app, starts the status poller and autostarts services.
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let cfg = Config::load();
+        let (tx, rx) = channel();
+        let services = Arc::new(Services::default());
+        let shared = Arc::new(Mutex::new(cfg.clone()));
+        {
+            let (shared, services, tx) = (shared.clone(), services.clone(), tx.clone());
+            thread::spawn(move || loop {
+                let c = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if tx.send(Msg::Status(services.all_status(&c))).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(2));
+            });
+        }
+        let mut app = App {
+            draft_args: cfg.desk_args.join(" "),
+            draft: cfg.clone(),
+            cfg: shared,
+            services,
+            tx,
+            rx,
+            status: [false; 3],
+            git: GitInfo::default(),
+            branches: Vec::new(),
+            selected: String::new(),
+            busy: None,
+            lines: Vec::new(),
+            stop_on_exit: false,
+            show_settings: false,
+        };
+        app.refresh_git();
+        let a = cfg.autostart.clone();
+        app.job("Autostart", move |c, s, tx| {
+            for (k, on) in [
+                (Kind::Daemon, a.daemon),
+                (Kind::Web, a.web),
+                (Kind::Desk, a.desk),
+            ] {
+                if on {
+                    step(tx, format!("Starting {}", k.label()));
+                    s.start(k, c, tx);
+                    thread::sleep(Duration::from_millis(1500));
+                }
+            }
+        });
+        app
+    }
+
+    fn config(&self) -> Config {
+        self.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn job<F>(&mut self, name: &str, f: F)
+    where
+        F: FnOnce(&Config, &Services, &Tx) + Send + 'static,
+    {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(name.to_string());
+        let (cfg, svc, tx) = (self.config(), self.services.clone(), self.tx.clone());
+        thread::spawn(move || {
+            f(&cfg, &svc, &tx);
+            let _ = tx.send(Msg::Done);
+        });
+    }
+
+    fn refresh_git(&self) {
+        let (root, tx) = (self.config().repo_root, self.tx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Git(git::info(&root)));
+            let _ = tx.send(Msg::Branches(git::branches(&root)));
+        });
+    }
+
+    fn drain(&mut self) {
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Log(l) => {
+                    self.lines.push(l);
+                    if self.lines.len() > MAX_LOG {
+                        self.lines.drain(..MAX_LOG / 5);
+                    }
+                }
+                Msg::Step(s) => self.busy = Some(s),
+                Msg::Done => {
+                    self.busy = None;
+                    self.refresh_git();
+                }
+                Msg::Status(s) => self.status = s,
+                Msg::Git(g) => self.git = g,
+                Msg::Branches(b) => {
+                    if self.selected.is_empty() || !b.iter().any(|x| x.name == self.selected) {
+                        self.selected = self.git.branch.clone();
+                    }
+                    self.branches = b;
+                }
+            }
+        }
+    }
+
+    fn services_ui(&mut self, ui: &mut egui::Ui) {
+        let idle = self.busy.is_none();
+        ui.heading("Services");
+        for k in Kind::ALL {
+            ui.horizontal(|ui| {
+                let up = self.status[k.idx()];
+                let (txt, col) = if up {
+                    ("running", egui::Color32::from_rgb(60, 180, 75))
+                } else {
+                    ("stopped", egui::Color32::from_rgb(200, 70, 70))
+                };
+                ui.label(format!("{:<7}", k.label()));
+                ui.colored_label(col, txt);
+                ui.add_enabled_ui(idle, |ui| {
+                    if ui.button("Start").clicked() {
+                        self.job("Start", move |c, s, tx| s.start(k, c, tx));
+                    }
+                    if ui.button("Stop").clicked() {
+                        self.job("Stop", move |c, s, tx| s.stop(k, c, tx));
+                    }
+                    if ui.button("Restart").clicked() {
+                        self.job("Restart", move |c, s, tx| s.restart(k, c, tx));
+                    }
+                });
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button("Start all").clicked() {
+                    self.job("Start all", |c, s, tx| {
+                        for k in Kind::ALL {
+                            s.start(k, c, tx);
+                        }
+                    });
+                }
+                if ui.button("Stop all").clicked() {
+                    self.job("Stop all", |c, s, tx| {
+                        for k in Kind::ALL.iter().rev() {
+                            s.stop(*k, c, tx);
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    fn git_ui(&mut self, ui: &mut egui::Ui) {
+        let idle = self.busy.is_none();
+        ui.heading("Git");
+        if let Some(e) = &self.git.error {
+            ui.colored_label(egui::Color32::LIGHT_RED, e);
+        } else {
+            ui.label(format!(
+                "branch {} @ {}  {}  ahead {} / behind {}",
+                self.git.branch,
+                self.git.head,
+                if self.git.dirty { "[dirty]" } else { "[clean]" },
+                self.git.ahead,
+                self.git.behind
+            ));
+        }
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button("Fetch").clicked() {
+                    self.job("Fetch", |c, _, tx| {
+                        step(tx, "git fetch");
+                        git::fetch(&c.repo_root, tx);
+                    });
+                }
+                if ui.button("Update (pull --ff-only)").clicked() {
+                    self.job("Update", update_job);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("branches")
+                .selected_text(self.selected.clone())
+                .show_ui(ui, |ui| {
+                    for b in &self.branches {
+                        let label = if b.local {
+                            b.name.clone()
+                        } else {
+                            format!("{} (remote)", b.name)
+                        };
+                        ui.selectable_value(&mut self.selected, b.name.clone(), label);
+                    }
+                });
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button("Switch").clicked() {
+                    if let Some(b) = self
+                        .branches
+                        .iter()
+                        .find(|b| b.name == self.selected)
+                        .cloned()
+                    {
+                        self.job("Switch", move |c, s, tx| switch_job(c, s, tx, &b));
+                    }
+                }
+            });
+        });
+    }
+
+    fn build_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Rebuild");
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(self.busy.is_none(), |ui| {
+                let t = [
+                    (
+                        "Rebuild daemon",
+                        Targets {
+                            daemon: true,
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "Rebuild desk",
+                        Targets {
+                            desk: true,
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "Rebuild web",
+                        Targets {
+                            web: true,
+                            ..Default::default()
+                        },
+                    ),
+                    ("Rebuild all", Targets::all()),
+                ];
+                for (label, targets) in t {
+                    if ui.button(label).clicked() {
+                        self.job(label, move |c, s, tx| builder::rebuild(targets, c, s, tx));
+                    }
+                }
+            });
+        });
+        if let Some(b) = &self.busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(b);
+            });
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let d = &mut self.draft;
+        for (label, val) in [
+            ("repo_root", &mut d.repo_root),
+            ("daemon_script", &mut d.daemon_script),
+            ("daemon_pid_file", &mut d.daemon_pid_file),
+            ("bin_dir", &mut d.bin_dir),
+            ("daemon_url", &mut d.daemon_url),
+            ("web_cmd", &mut d.web_cmd),
+            ("web_url", &mut d.web_url),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(format!("{label:<16}"));
+                ui.text_edit_singleline(val);
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("desk_args       ");
+            ui.text_edit_singleline(&mut self.draft_args);
+        });
+        ui.horizontal(|ui| {
+            ui.label("autostart");
+            ui.checkbox(&mut d.autostart.daemon, "daemon");
+            ui.checkbox(&mut d.autostart.web, "web");
+            ui.checkbox(&mut d.autostart.desk, "desk");
+        });
+        if ui.button("Save settings").clicked() {
+            self.draft.desk_args = self
+                .draft_args
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            match self.draft.save() {
+                Ok(()) => log(&self.tx, "[launcher] settings saved"),
+                Err(e) => log(&self.tx, format!("[launcher] save failed: {e}")),
+            }
+            *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = self.draft.clone();
+            self.refresh_git();
+        }
+    }
+}
+
+fn update_job(c: &Config, s: &Services, tx: &Tx) {
+    let root = &c.repo_root;
+    if git::info(root).dirty {
+        log(tx, "[git] working tree is dirty: update refused");
+        return;
+    }
+    let old = git::head(root);
+    step(tx, "git pull --ff-only");
+    if !git::pull(root, tx) {
+        return;
+    }
+    after_move(c, s, tx, &old);
+}
+
+fn switch_job(c: &Config, s: &Services, tx: &Tx, b: &Branch) {
+    let root = &c.repo_root;
+    if git::info(root).dirty {
+        log(tx, "[git] working tree is dirty: switch refused");
+        return;
+    }
+    let old = git::head(root);
+    step(tx, format!("git checkout {}", b.name));
+    if !git::checkout(root, b, tx) {
+        return;
+    }
+    after_move(c, s, tx, &old);
+}
+
+fn after_move(c: &Config, s: &Services, tx: &Tx, old: &str) {
+    let new = git::head(&c.repo_root);
+    if old == new || old.is_empty() {
+        log(tx, "[git] HEAD unchanged");
+        return;
+    }
+    let paths = git::changed(&c.repo_root, old, &new);
+    log(tx, format!("[git] {} file(s) changed", paths.len()));
+    let t = Targets::from_paths(&paths);
+    if t.is_empty() {
+        log(tx, "[git] nothing to rebuild");
+    } else {
+        builder::rebuild(t, c, s, tx);
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain();
+        ctx.request_repaint_after(Duration::from_millis(250));
+        egui::TopBottomPanel::top("top").show(ctx, |ui| {
+            ui.add_space(4.0);
+            self.services_ui(ui);
+            ui.separator();
+            self.git_ui(ui);
+            ui.separator();
+            self.build_ui(ui);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.stop_on_exit, "stop services on exit");
+                if ui.button("Settings").clicked() {
+                    self.show_settings = !self.show_settings;
+                }
+                if ui.button("Clear log").clicked() {
+                    self.lines.clear();
+                }
+                if ui.button("Quit launcher").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            if self.show_settings {
+                ui.separator();
+                self.settings_ui(ui);
+            }
+            ui.add_space(4.0);
+        });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::both()
+                .auto_shrink([false; 2])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for l in &self.lines {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(l).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    }
+                });
+        });
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.stop_on_exit {
+            let cfg = self.config();
+            for k in Kind::ALL {
+                self.services.stop(k, &cfg, &self.tx);
+            }
+        }
+    }
+}
