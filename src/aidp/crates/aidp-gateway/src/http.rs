@@ -2183,7 +2183,8 @@ fn remove_error(error: crate::worktrees::RemoveError) -> ApiError {
     let status = match error {
         crate::worktrees::RemoveError::InvalidKey(_) => ApiStatus::BadRequest,
         crate::worktrees::RemoveError::Git(_) => ApiStatus::Upstream,
-        crate::worktrees::RemoveError::Locked { .. } => ApiStatus::Conflict,
+        crate::worktrees::RemoveError::Locked { .. }
+        | crate::worktrees::RemoveError::Stale { .. } => ApiStatus::Conflict,
     };
     ApiError {
         status,

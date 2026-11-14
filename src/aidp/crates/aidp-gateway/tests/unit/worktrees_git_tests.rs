@@ -422,3 +422,88 @@ fn it_other_git_failures_are_not_retried() {
     assert!(error.contains("something else"), "{error}");
     assert_eq!(runner.adds.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+const WIP_MESSAGE: &str = "wip(LOC-1): sauvegarde avant suppression";
+
+fn stale_dir_in_outer_repo(fx: &Fixture) -> PathBuf {
+    let path = crate::worktrees::worktree_path(&fx.project.join("vault"), REPO, KEY);
+    std::fs::create_dir_all(path.join(".claude")).unwrap();
+    std::fs::write(path.join(".claude/settings.local.json"), "{}").unwrap();
+    std::fs::write(fx.project.join("dirty.txt"), "outer work").unwrap();
+    path
+}
+
+#[test]
+fn it_stale_dir_nested_in_another_repo_never_commits_there_and_is_cleaned() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    let path = stale_dir_in_outer_repo(&fx);
+    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let removed = remove(&OsProcessRunner, &no_sleep, &fx.project, &path, KEY).unwrap();
+    assert_eq!(removed.salvaged_ref, None);
+    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert!(fx.project.join("dirty.txt").exists());
+    assert!(!path.exists());
+}
+
+#[test]
+fn it_stale_dir_with_foreign_files_is_kept_without_any_commit() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    let path = stale_dir_in_outer_repo(&fx);
+    std::fs::write(path.join("notes.md"), "mine").unwrap();
+    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let error = remove(&OsProcessRunner, &no_sleep, &fx.project, &path, KEY).unwrap_err();
+    assert!(matches!(error, crate::worktrees::RemoveError::Stale { .. }));
+    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert!(path.join("notes.md").exists());
+    assert_eq!(modified_count(&OsProcessRunner, &path), 0);
+}
+
+#[test]
+fn it_dirty_worktree_wip_commit_lands_on_its_own_branch() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    let path = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[])
+        .unwrap()
+        .workspace
+        .path;
+    std::fs::write(path.join("work.txt"), "wip").unwrap();
+    let head = run_git(&fx.project, &["rev-parse", "HEAD"]);
+    let removed = remove(&OsProcessRunner, &no_sleep, &fx.project, &path, KEY).unwrap();
+    let reference = removed.salvaged_ref.unwrap();
+    assert_eq!(run_git(&fx.project, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        run_git(&fx.project, &["log", "-1", "--format=%s", &reference]),
+        WIP_MESSAGE
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn it_unlisted_leftover_dir_is_cleaned_and_registration_pruned() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    let path = ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[])
+        .unwrap()
+        .workspace
+        .path;
+    std::fs::remove_dir_all(&path).unwrap();
+    std::fs::create_dir_all(path.join(".claude")).unwrap();
+    remove(&OsProcessRunner, &no_sleep, &fx.project, &path, KEY).unwrap();
+    assert!(!path.exists());
+    let list = run_git(&fx.project, &["worktree", "list", "--porcelain"]);
+    assert!(!list.contains("LOC-1"), "{list}");
+}

@@ -92,6 +92,8 @@ const FLAG_ERROR_UNMATCH: &str = "--error-unmatch";
 const REV_HEAD: &str = "HEAD";
 const FLAG_ABBREV_REF: &str = "--abbrev-ref";
 const GIT_DIR_ENTRY: &str = ".git";
+const FLAG_SHOW_TOPLEVEL: &str = "--show-toplevel";
+const OWNED_LEFTOVERS: [&str; 2] = [".claude", ".aidp"];
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +151,8 @@ pub enum RemoveError {
     Git(String),
     #[error("invalid ticket key: {0}")]
     InvalidKey(String),
+    #[error("{} is not a git worktree and holds other files: left in place", path.display())]
+    Stale { path: PathBuf },
     #[error("worktree {} still in use after {attempts} attempts: {detail}", path.display())]
     Locked {
         path: PathBuf,
@@ -328,6 +332,28 @@ fn git_checked(runner: &dyn ProcessRunner, dir: &Path, args: &[&str]) -> Result<
     }
 }
 
+/// True when `path` is itself the root of a git worktree, not a folder nested in another repository.
+pub fn is_worktree_root(runner: &dyn ProcessRunner, path: &Path) -> bool {
+    git(runner, path, &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL])
+        .ok()
+        .filter(|output| output.success)
+        .is_some_and(|output| {
+            normalize_path(Path::new(output.stdout.trim())) == normalize_path(path)
+        })
+}
+
+/// `git_checked` run in a worktree; refuses when git would walk up to another repository.
+fn git_in_worktree(
+    runner: &dyn ProcessRunner,
+    path: &Path,
+    args: &[&str],
+) -> Result<GitOutput, String> {
+    if !is_worktree_root(runner, path) {
+        return Err(format!("{} is not a git worktree", path.display()));
+    }
+    git_checked(runner, path, args)
+}
+
 /// Attempts made on a git command that meets a lock held by another git process.
 pub const LOCK_ATTEMPTS: u32 = 6;
 /// Pause before the first retry on a held lock; it grows with each attempt.
@@ -443,9 +469,8 @@ pub fn list(runner: &dyn ProcessRunner, project: &Path, vault: &Path) -> Vec<Wor
 
 /// Number of changed or untracked, non-ignored paths in a worktree.
 pub fn modified_count(runner: &dyn ProcessRunner, path: &Path) -> usize {
-    git(runner, path, &[GIT_STATUS, FLAG_PORCELAIN])
+    git_in_worktree(runner, path, &[GIT_STATUS, FLAG_PORCELAIN])
         .ok()
-        .filter(|output| output.success)
         .map(|output| {
             output
                 .stdout
@@ -674,7 +699,7 @@ pub fn ensure_pr_worktree(
     if ref_exists(runner, project, &format!("{HEADS_REF_PREFIX}{branch}")) {
         git_checked(runner, project, &[GIT_WORKTREE, GIT_ADD, &path_arg, branch])
             .map_err(EnsureError::Git)?;
-        let _ = git(runner, &path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
+        let _ = git_in_worktree(runner, &path, &[GIT_MERGE, FLAG_FF_ONLY, &remote_branch]);
     } else {
         git_checked(
             runner,
@@ -729,8 +754,8 @@ pub fn base_sha_from(
         return base_sha(runner, project, path);
     };
     let reference = format!("{ORIGIN_REMOTE}/{own}");
-    let output = git_checked(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &reference])
-        .or_else(|_| git_checked(runner, path, &[GIT_REV_PARSE, REV_HEAD]))?;
+    let output = git_in_worktree(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &reference])
+        .or_else(|_| git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD]))?;
     Ok(output.stdout.trim().to_string())
 }
 
@@ -738,10 +763,10 @@ pub fn base_sha_from(
 pub fn base_sha(runner: &dyn ProcessRunner, project: &Path, path: &Path) -> Result<String, String> {
     let merge_base = resolve_base(runner, project)
         .ok()
-        .and_then(|base| git_checked(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &base]).ok());
+        .and_then(|base| git_in_worktree(runner, path, &[GIT_MERGE_BASE, REV_HEAD, &base]).ok());
     let output = match merge_base {
         Some(output) => output,
-        None => git_checked(runner, path, &[GIT_REV_PARSE, REV_HEAD])?,
+        None => git_in_worktree(runner, path, &[GIT_REV_PARSE, REV_HEAD])?,
     };
     Ok(output.stdout.trim().to_string())
 }
@@ -944,6 +969,9 @@ pub fn salvage(
     key: &str,
 ) -> Result<Option<String>, RemoveError> {
     safe_name::check(KEY_FIELD, key).map_err(|error| RemoveError::InvalidKey(error.to_string()))?;
+    if !is_worktree_root(runner, path) {
+        return Ok(None);
+    }
     let status =
         git_checked(runner, path, &[GIT_STATUS, FLAG_PORCELAIN]).map_err(RemoveError::Git)?;
     if !needs_salvage(&status.stdout) {
@@ -973,6 +1001,9 @@ fn delete_worktree(
     path: &Path,
     branch: Option<&str>,
 ) -> Result<(), RemoveError> {
+    if !is_worktree_root(runner, path) {
+        return remove_stale(runner, project, path);
+    }
     let path_arg = path.to_string_lossy().to_string();
     let mut last_detail = String::new();
     let mut deleted = false;
@@ -1004,6 +1035,41 @@ fn delete_worktree(
     }
     git_checked(runner, project, &[GIT_WORKTREE, GIT_PRUNE]).map_err(RemoveError::Git)?;
     Ok(())
+}
+
+/// A directory that is no worktree: prune the repository's registrations, then delete the directory
+/// when it is empty or holds only what the daemon copies in. The branch is kept.
+fn remove_stale(
+    runner: &dyn ProcessRunner,
+    project: &Path,
+    path: &Path,
+) -> Result<(), RemoveError> {
+    let _ = git(runner, project, &[GIT_WORKTREE, GIT_PRUNE]);
+    if !path.exists() {
+        return Ok(());
+    }
+    if !only_owned_leftovers(path) {
+        return Err(RemoveError::Stale {
+            path: path.to_path_buf(),
+        });
+    }
+    std::fs::remove_dir_all(path).map_err(|error| RemoveError::Locked {
+        path: path.to_path_buf(),
+        attempts: 1,
+        detail: error.to_string(),
+    })
+}
+
+fn only_owned_leftovers(path: &Path) -> bool {
+    let Ok(read) = std::fs::read_dir(path) else {
+        return false;
+    };
+    read.flatten().all(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        OWNED_LEFTOVERS.contains(&name.as_ref())
+            || (name == GIT_DIR_ENTRY && entry.path().is_file())
+    })
 }
 
 /// Save unsaved work, then delete the worktree and its branch.
