@@ -1544,7 +1544,10 @@ entry saved without a workspace key waits on its project id.
   the owning ticket is `done`, `cancelled` or unknown.
 - `GET /api/tickets/:key/worktree` returns `{path, branch, exists, modified}`, and `404` for an
   unknown ticket.
-- Both answer `503` when no vault resolves.
+- `POST /api/tickets/:key/terminal` (body ignored) ensures the ticket worktree and returns
+  `{path, branch, created, opened}`; `opened` is always `false`, the desk opens the terminal.
+  `404` for an unknown ticket, `409` when the worktree cap is reached.
+- All answer `503` when no vault resolves.
 
 **Cleanup.** A merged PR (the `probe_reviews` probe or a `pr.merged` event) or a cancelled ticket
 saves any unsaved work, then removes the worktree and its branch (see

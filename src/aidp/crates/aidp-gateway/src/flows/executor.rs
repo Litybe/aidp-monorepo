@@ -18,6 +18,7 @@ use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
+use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY, TICKETS_DIR};
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
@@ -38,6 +39,7 @@ use aidp_flows::{
     MANUAL_PREFIX,
 };
 use aidp_tickets::ledger;
+use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::store::TicketStore;
 use serde_json::Value;
@@ -573,6 +575,12 @@ impl Executor {
         );
     }
 
+    /// True when the live status of the run's pull request is merged: a human merged it by hand.
+    pub(super) fn pr_already_merged(&self, key: &str) -> bool {
+        facts::refresh_within(self.registry.pr_status_source(), key, LIVE_STATUS_TIMEOUT)
+            .is_some_and(|status| status_is_merged(&status))
+    }
+
     /// Fails a `gh.merge` of an automated step when the run holds no approved human step.
     /// A merge asked by hand (manual effect) is a human act and is not held back.
     fn merge_refusal(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -583,7 +591,7 @@ impl Executor {
         let approved = self
             .load(&job.key)
             .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state));
-        (!approved).then(|| {
+        (!approved && !self.pr_already_merged(&job.key)).then(|| {
             ActionOutcome::BusinessError(
                 crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),
             )
@@ -1668,6 +1676,15 @@ impl Executor {
         }
         Ok(())
     }
+}
+
+/// Whether a pull request status document reports the `merged` state.
+pub(super) fn status_is_merged(status: &Value) -> bool {
+    status
+        .get(KEY_STATE)
+        .and_then(Value::as_str)
+        .and_then(PrState::from_wire)
+        == Some(PrState::Merged)
 }
 
 #[cfg(test)]
