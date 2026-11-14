@@ -88,18 +88,31 @@ impl Default for Saved {
     }
 }
 
-const FILE: &str = "aidp-desk-terminal.json";
+/// Open terminals of pane `slot` (the first pane keeps the historical file name).
+fn file(slot: u32) -> String {
+    match slot {
+        0 => "aidp-desk-terminal.json".into(),
+        n => format!("aidp-desk-terminal-{n}.json"),
+    }
+}
+
+/// A closed pane forgets its saved terminals.
+pub fn forget_slot(slot: u32) {
+    if slot != 0 {
+        let _ = std::fs::remove_file(crate::config::sibling(&file(slot)));
+    }
+}
 
 impl Saved {
-    fn load() -> Self {
-        std::fs::read_to_string(crate::config::sibling(FILE))
+    fn load(slot: u32) -> Self {
+        std::fs::read_to_string(crate::config::sibling(&file(slot)))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
-    fn save(&self) {
+    fn save(&self, slot: u32) {
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(crate::config::sibling(FILE), s);
+            let _ = std::fs::write(crate::config::sibling(&file(slot)), s);
         }
     }
 }
@@ -150,6 +163,9 @@ fn claude_line(cfg: &Saved, resume: Option<&str>) -> String {
 }
 
 pub struct TerminalPage {
+    slot: u32,
+    /// Settings last written to the prefs (several terminal panes must not overwrite each other every frame).
+    synced: Option<(Layout, usize, String, String)>,
     cfg: Saved,
     tabs: Vec<Tab>,
     next: u64,
@@ -168,9 +184,11 @@ pub struct TerminalPage {
     settings: bool,
 }
 
-impl Default for TerminalPage {
-    fn default() -> Self {
+impl TerminalPage {
+    pub fn new(slot: u32) -> Self {
         TerminalPage {
+            slot,
+            synced: None,
             cfg: Saved::default(),
             tabs: Vec::new(),
             next: 1,
@@ -188,6 +206,12 @@ impl Default for TerminalPage {
             confirm_close: None,
             settings: false,
         }
+    }
+}
+
+impl Default for TerminalPage {
+    fn default() -> Self {
+        Self::new(0)
     }
 }
 
@@ -279,21 +303,39 @@ impl TerminalPage {
         self.dirty = true;
     }
 
-    /// Settings live in `cx.prefs()` (`set` is a no-op when unchanged).
-    fn sync_prefs(&self, cx: &mut Cx) {
+    fn layout_key(&self) -> String {
+        match self.slot {
+            0 => "terminal/layout".into(),
+            n => format!("terminal/layout.{n}"),
+        }
+    }
+
+    /// Settings live in `cx.prefs()`, written once per change.
+    fn sync_prefs(&mut self, cx: &mut Cx) {
+        let now = (
+            self.cfg.layout,
+            self.cfg.scrollback,
+            self.cfg.claude_cmd.clone(),
+            self.cfg.claude_args.clone(),
+        );
+        if self.synced.as_ref() == Some(&now) {
+            return;
+        }
         let p = cx.prefs();
-        p.set("terminal/layout", self.cfg.layout.id());
-        p.set("terminal/scrollback", &self.cfg.scrollback.to_string());
-        p.set("terminal/claudeCmd", &self.cfg.claude_cmd);
-        p.set("terminal/claudeArgs", &self.cfg.claude_args);
+        p.set(&self.layout_key(), self.cfg.layout.id());
+        p.set("terminal/scrollback", &now.1.to_string());
+        p.set("terminal/claudeCmd", &now.2);
+        p.set("terminal/claudeArgs", &now.3);
+        self.synced = Some(now);
     }
 
     fn init(&mut self, cx: &mut Cx) {
         if !self.inited {
             self.inited = true;
-            self.cfg = Saved::load();
+            self.cfg = Saved::load(self.slot);
+            let layout_key = self.layout_key();
             let p = cx.prefs();
-            self.cfg.layout = match p.get("terminal/layout") {
+            self.cfg.layout = match p.get(&layout_key) {
                 Some("two") => Layout::Two,
                 Some("grid") => Layout::Grid,
                 _ => Layout::One,
@@ -357,7 +399,7 @@ impl TerminalPage {
             });
         }
         if self.side {
-            egui::SidePanel::left("term_side")
+            egui::SidePanel::left(ui.id().with("term_side"))
                 .resizable(true)
                 .default_width(300.0)
                 .frame(egui::Frame::new())
@@ -368,7 +410,7 @@ impl TerminalPage {
         self.confirm(cx);
         if self.dirty {
             self.cfg.open = self.tabs.iter().map(|t| t.saved.clone()).collect();
-            self.cfg.save();
+            self.cfg.save(self.slot);
             self.dirty = false;
         }
     }

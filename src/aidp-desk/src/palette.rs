@@ -6,6 +6,7 @@ use crate::api::{
 use crate::cx::Cx;
 use crate::forms::ticket_number;
 use crate::nav::{Route, NAV_ITEMS};
+use crate::panes::{Dir, PaneCmd};
 use crate::theme;
 use egui::{Context, Key, Modifiers, RichText};
 
@@ -16,6 +17,7 @@ pub enum Action {
     NewRun,
     Sync,
     Dispatcher,
+    Pane(crate::panes::PaneCmd),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +74,7 @@ fn page_items() -> impl Iterator<Item = Item> {
     })
 }
 
-fn action_items(paused: bool) -> [Item; 3] {
+fn action_items(paused: bool) -> [Item; 6] {
     let a = |label: &str, action| Item {
         kind: Kind::Action,
         label: label.into(),
@@ -90,6 +92,15 @@ fn action_items(paused: bool) -> [Item; 3] {
             },
             Action::Dispatcher,
         ),
+        a(
+            "Scinder à droite (Ctrl+\\)",
+            Action::Pane(PaneCmd::Split(Dir::Right)),
+        ),
+        a(
+            "Scinder vers le bas (Ctrl+Maj+\\)",
+            Action::Pane(PaneCmd::Split(Dir::Down)),
+        ),
+        a("Fermer le volet (Ctrl+Maj+W)", Action::Pane(PaneCmd::Close)),
     ]
 }
 
@@ -246,6 +257,7 @@ impl Palette {
             Target::Page(r) => cx.go(r),
             Target::Ticket(k) => cx.open_issue(&k),
             Target::Action(Action::NewRun) => cx.open_run_dialog(),
+            Target::Action(Action::Pane(c)) => cx.pane(c),
             Target::Action(Action::Sync) => cx.post(
                 "palette:sync",
                 "/tickets/sync?source=github",
@@ -306,7 +318,10 @@ mod tests {
             [
                 "Nouveau run…",
                 "Synchroniser GitHub",
-                "Mettre le dispatcher en pause"
+                "Mettre le dispatcher en pause",
+                "Scinder à droite (Ctrl+\\)",
+                "Scinder vers le bas (Ctrl+Maj+\\)",
+                "Fermer le volet (Ctrl+Maj+W)"
             ]
         );
         assert!(of(&items, Kind::Ticket).is_empty());

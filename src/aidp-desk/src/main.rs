@@ -10,6 +10,7 @@ mod nav;
 mod notify;
 mod pages;
 mod palette;
+mod panes;
 mod realtime;
 mod run_dialog;
 mod session_actions;

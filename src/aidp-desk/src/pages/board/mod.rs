@@ -51,6 +51,7 @@ enum Dialog {
 pub struct BoardPage {
     filters: Filters,
     inited: bool,
+    kind_saved: Kind,
     cache: Option<Cache>,
     dialog: Option<Dialog>,
     /// `(abort action id, ticket key)`: once the abort is done, the ticket goes back to test.
@@ -66,8 +67,12 @@ impl BoardPage {
         if !self.inited {
             self.inited = true;
             self.filters.kind = Kind::parse(cx.prefs().get("board/kind").unwrap_or(""));
+            self.kind_saved = self.filters.kind;
         }
-        cx.prefs().set("board/kind", self.filters.kind.id());
+        if self.kind_saved != self.filters.kind {
+            self.kind_saved = self.filters.kind;
+            cx.prefs().set("board/kind", self.filters.kind.id());
+        }
         self.run_chain(cx);
         let tickets = cx.get::<List<Ticket>>(keys::TICKET_LIST, "/tickets");
         let queue = cx.get::<List<QueueEntry>>(keys::QUEUE_LIST, "/queue");
@@ -289,6 +294,7 @@ impl BoardPage {
     fn run(&mut self, cx: &mut Cx, cmd: Cmd) {
         match cmd {
             Cmd::Open(key) => cx.open_issue(&key),
+            Cmd::OpenBeside(key) => cx.open_issue_beside(&key),
             Cmd::Post { id, path, body, ok } => cx.post(&id, &path, body, Some(ok)),
             Cmd::Confirm(c) => self.dialog = Some(Dialog::Confirm(c)),
             Cmd::RunDialog(key) => cx.open_ticket_run_dialog(&key),
