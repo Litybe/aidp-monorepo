@@ -1,6 +1,7 @@
 //! Shared widgets. Nothing here animates or repaints by itself.
 pub mod gauge;
 pub mod images;
+pub mod session_meter;
 pub mod settle;
 pub mod toasts;
 
@@ -8,7 +9,7 @@ use crate::actions::{ActionState, Actions};
 use crate::api::client::Method;
 use crate::store::{Query, State};
 use crate::theme;
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, FontId, RichText, Ui};
 use serde_json::Value;
 
 /// The four semantic tones of the app, plus accent and the human-step purple.
@@ -53,10 +54,27 @@ impl Tone {
     }
 }
 
-pub fn page_title(ui: &mut Ui, title: &str) {
+/// The page title lives in the top bar: only the breathing space stays.
+pub fn page_title(ui: &mut Ui, _title: &str) {
     ui.add_space(4.0);
-    ui.heading(title);
-    ui.add_space(theme::GAP);
+}
+
+pub fn section_title(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(theme::bold(theme::SIZE_SECTION)));
+}
+
+pub fn section_label(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text.to_uppercase())
+            .size(10.5)
+            .extra_letter_spacing(0.8)
+            .color(theme::get().ink_faint),
+    );
+}
+
+pub fn dot(ui: &mut Ui, tone: Tone) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, tone.color());
 }
 
 /// Rounded badge with a tone.
@@ -71,6 +89,18 @@ pub fn pill(ui: &mut Ui, text: &str, tone: Tone) -> egui::Response {
         .response
 }
 
+/// Neutral count badge.
+pub fn count_pill(ui: &mut Ui, n: usize) {
+    let t = theme::get();
+    egui::Frame::new()
+        .fill(t.raised)
+        .corner_radius(99)
+        .inner_margin(egui::Margin::symmetric(7, 0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(n.to_string()).small().color(t.ink_muted))
+        });
+}
+
 /// Padded surface.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let t = theme::get();
@@ -78,9 +108,111 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(t.card)
         .stroke(egui::Stroke::new(1.0, t.line))
         .corner_radius(theme::RADIUS)
-        .inner_margin(theme::PAD as i8)
+        .inner_margin(theme::CARD_PAD)
         // vertical: a card inside a row would otherwise lay its content out left to right.
         .show(ui, |ui| ui.vertical(add).inner)
+        .inner
+}
+
+/// The one accent-filled action of a view.
+pub fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
+    let t = theme::get();
+    ui.add(
+        egui::Button::new(
+            RichText::new(text)
+                .color(t.on_accent)
+                .font(theme::bold(13.0)),
+        )
+        .fill(t.accent)
+        .stroke(egui::Stroke::NONE)
+        .min_size(egui::vec2(0.0, theme::BTN_H)),
+    )
+}
+
+/// Flat button: no fill or stroke until hovered.
+pub fn ghost_button(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(
+        egui::Button::new(text)
+            .fill(Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE),
+    )
+}
+
+/// One underline tab; `badge` paints a small accent dot at its top right.
+pub fn tab_item(ui: &mut Ui, selected: bool, label: &str, badge: bool) -> egui::Response {
+    let t = theme::get();
+    let font = FontId::new(theme::SIZE_BODY, egui::FontFamily::Proportional);
+    let w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), t.ink)
+        .size()
+        .x;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(w + 4.0, 32.0), egui::Sense::click());
+    let color = if selected {
+        t.ink
+    } else if r.hovered() {
+        t.ink_soft
+    } else {
+        t.ink_muted
+    };
+    let p = ui.painter();
+    p.text(
+        rect.center() - egui::vec2(0.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        color,
+    );
+    if selected {
+        p.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.bottom() - 2.0),
+                rect.right_bottom(),
+            ),
+            1.0,
+            t.accent,
+        );
+    }
+    if badge {
+        p.circle_filled(rect.right_top() + egui::vec2(3.0, 8.0), 3.0, t.accent);
+    }
+    r
+}
+
+/// Hairline under a row of `tab_item`s.
+pub fn tab_rule(ui: &mut Ui, y: f32) {
+    let r = ui.max_rect();
+    ui.painter()
+        .hline(r.x_range(), y, egui::Stroke::new(1.0, theme::get().line));
+}
+
+/// Search box: magnifier, frameless input, 1px ring that turns accent on focus.
+pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
+    let t = theme::get();
+    let id = ui.make_persistent_id(("search", hint));
+    let focused = ui.memory(|m| m.has_focus(id));
+    egui::Frame::new()
+        .fill(t.panel)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if focused { t.accent } else { t.line },
+        ))
+        .corner_radius(theme::RADIUS)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new("\u{2315}").color(t.ink_faint));
+                ui.add(
+                    egui::TextEdit::singleline(text)
+                        .id(id)
+                        .frame(false)
+                        .hint_text(hint)
+                        .desired_width(width),
+                )
+            })
+            .inner
+        })
         .inner
 }
 
@@ -147,18 +279,39 @@ pub fn action_button(
     clicked
 }
 
-/// Segmented tab bar over `(value, label)` pairs; true when the selection changed.
+/// Underline tab bar over `(value, label)` pairs; true when the selection changed.
 pub fn tab_bar<T: PartialEq + Clone>(ui: &mut Ui, current: &mut T, tabs: &[(T, &str)]) -> bool {
     let mut changed = false;
-    ui.horizontal(|ui| {
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
         for (value, label) in tabs {
-            if ui.selectable_label(current == value, *label).clicked() && current != value {
+            if tab_item(ui, current == value, label, false).clicked() && current != value {
                 *current = value.clone();
                 changed = true;
             }
         }
     });
+    tab_rule(ui, row.response.rect.bottom());
     changed
+}
+
+/// Content column of at most `max_w`, centred in the available width.
+pub fn centered<R>(ui: &mut Ui, max_w: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let avail = ui.available_width();
+    let w = avail.min(max_w);
+    let side = ((avail - w) / 2.0).max(0.0);
+    let gap = ui.spacing().item_spacing.x;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(side);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.set_width(w);
+            add(ui)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// Long list: only the visible rows are laid out (`ScrollArea::show_rows`).
@@ -206,7 +359,7 @@ pub fn modal(ctx: &egui::Context, id: &str, title: &str, add: impl FnOnce(&mut U
     egui::Modal::new(egui::Id::new(id))
         .show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.heading(title);
+            section_title(ui, title);
             ui.add_space(theme::GAP);
             add(ui);
         })

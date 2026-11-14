@@ -143,7 +143,7 @@ fn saved_text(reply: &Value) -> String {
 fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(title).family(crate::theme::bold_family()));
         ui.add_space(4.0);
         add(ui);
     });
@@ -185,12 +185,12 @@ impl SettingsPage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(900.0);
                 self.routing_card(ui, cx);
                 self.models_card(ui, cx);
                 slots_card(ui, cx);
                 project_card(ui, cx);
                 catalog_card(ui, cx);
+                notify_card(ui, cx);
                 self.connection_card(ui, cx);
             });
     }
@@ -541,6 +541,26 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
         r.raw_open = false;
     }
     ui.add_space(theme::GAP);
+}
+
+fn notify_card(ui: &mut Ui, cx: &mut Cx) {
+    section(ui, "Notifications Windows", |ui| {
+        for (key, label) in [
+            (
+                crate::notify::PREF_WAIT,
+                "Un agent ou un flow attend ma réponse (question, merge à approuver)",
+            ),
+            (
+                crate::notify::PREF_DONE,
+                "Un flow ou un ticket est terminé (échec et escalade inclus)",
+            ),
+        ] {
+            let mut on = cx.prefs().parse::<bool>(key).unwrap_or(true);
+            if ui.checkbox(&mut on, label).changed() {
+                cx.prefs().set(key, &on.to_string());
+            }
+        }
+    });
 }
 
 fn slots_card(ui: &mut Ui, cx: &mut Cx) {

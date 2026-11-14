@@ -189,6 +189,8 @@ fn body(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
             ui.add(
                 egui::ProgressBar::new(embedded_percent(c.embedded, c.total) as f32 / 100.0)
                     .desired_width(140.0)
+                    .desired_height(8.0)
+                    .fill(t.success)
                     .animate(false),
             );
         });
@@ -278,7 +280,11 @@ pub fn card(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState) {
     st.was_fetching = q.fetching;
     st.settle(cx);
     let retry = ui::card(ui, |ui| {
-        ui.label(RichText::new("Modèle d'embeddings").strong().size(15.0));
+        ui.label(
+            RichText::new("Modèle d'embeddings")
+                .family(crate::theme::bold_family())
+                .size(15.0),
+        );
         ui.add_space(4.0);
         let live = st.live.clone();
         ui::query_ui(ui, &q, |ui, fetched| {

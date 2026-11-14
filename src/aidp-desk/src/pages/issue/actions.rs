@@ -236,7 +236,9 @@ pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 super::util::status_dot(ui, super::flow::IconStatus::Human);
-                ui.label(RichText::new("Validation requise : ").strong());
+                ui.label(
+                    RichText::new("Validation requise : ").family(crate::theme::bold_family()),
+                );
                 ui.label(RichText::new(current).monospace());
             });
             if let Some(p) = prompt {
@@ -378,7 +380,7 @@ pub fn unblock_block(
         .inner_margin(theme::PAD as i8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Débloquer").strong());
+            ui.label(RichText::new("Débloquer").family(crate::theme::bold_family()));
             ui::muted(ui, "Un flow mort empêche le dispatcher de reprendre le ticket tant qu'il existe : annule-le, puis remets le ticket dans la bonne voie.");
             recovery_buttons(ui, cx, st, ticket, facts, r);
         });

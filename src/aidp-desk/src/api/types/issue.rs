@@ -82,6 +82,8 @@ pub struct PrFileEntry {
     pub deletions: u64,
     pub patch: Option<String>,
     pub previous_filename: Option<String>,
+    pub sha: Option<String>,
+    pub viewed: bool,
 }
 
 /// `GET /api/prs/files`: first page of 100.
@@ -195,6 +197,8 @@ pub struct SessionRec {
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub pending_question: Option<super::PendingQuestion>,
+    pub context: Option<super::ContextUsage>,
+    pub tasks: Vec<super::AgentTask>,
 }
 
 /// A run as the issue page reads it: `stages` is `None` for a plain session id.

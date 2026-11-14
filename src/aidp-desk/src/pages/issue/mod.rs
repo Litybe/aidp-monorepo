@@ -3,17 +3,22 @@
 mod actions;
 mod activity;
 mod cost;
+mod diff_logic;
+mod diff_view;
 mod flow;
 mod header;
-mod liveness;
+pub mod liveness;
 mod merge;
 mod merge_ui;
 mod pr;
+mod pr_logic;
+mod pr_tab;
+pub use pr_tab::board_attention;
 mod tabs;
 mod ticket;
 mod timeline;
 mod unblock;
-mod util;
+pub mod util;
 
 use crate::api::types::issue::{IssueFlow, TicketCostSummary, TicketPr};
 use crate::api::types::TicketDetail;
@@ -32,6 +37,7 @@ pub enum Tab {
     Resume,
     Deroule,
     Activite,
+    Pr,
     Artefacts,
     Preuves,
     Hypotheses,
@@ -45,6 +51,7 @@ impl Tab {
             Tab::Resume => "Résumé",
             Tab::Deroule => "Déroulé",
             Tab::Activite => "Activité",
+            Tab::Pr => "PR",
             Tab::Artefacts => "Artefacts",
             Tab::Preuves => "Preuves",
             Tab::Hypotheses => "Hypothèses",
@@ -54,17 +61,18 @@ impl Tab {
     }
 }
 
-const FLOW_TABS: [Tab; 8] = [
+const FLOW_TABS: [Tab; 9] = [
     Tab::Resume,
     Tab::Deroule,
     Tab::Activite,
+    Tab::Pr,
     Tab::Artefacts,
     Tab::Preuves,
     Tab::Hypotheses,
     Tab::Journal,
     Tab::Couts,
 ];
-const NO_FLOW_TABS: [Tab; 2] = [Tab::Resume, Tab::Couts];
+const NO_FLOW_TABS: [Tab; 3] = [Tab::Resume, Tab::Pr, Tab::Couts];
 
 /// The tab shown while the user has not picked one: the live session when the agent runs, else the summary.
 pub fn default_tab(has_flow: bool, session_running: bool) -> Tab {
@@ -93,6 +101,7 @@ pub struct IssuePage {
     activity: activity::ActivityState,
     tabs: tabs::TabsState,
     merge: merge_ui::MergeState,
+    pr_tab: pr_tab::PrTabState,
 }
 
 impl IssuePage {
@@ -148,6 +157,11 @@ impl IssuePage {
             &format!("/tickets/{enc}/cost"),
         );
         let pr = pr_q.data.clone();
+        let pr_facts = pr::pr_facts(pr.as_deref(), flow.as_deref());
+        let pr_attention = pr_facts.number.is_some_and(|n| {
+            !pr_logic::pr_fingerprints(&pr_tab::attention_query(cx).items, &pr_facts.repo, n)
+                .is_empty()
+        });
         let now = now_ms();
 
         // Current session: liveness for the header and the default tab.
@@ -231,6 +245,7 @@ impl IssuePage {
                                 "Session à vérifier"
                             })
                         }
+                        Tab::Pr if pr_attention => Some("La PR demande votre attention"),
                         _ => None,
                     }
                 };
@@ -251,6 +266,16 @@ impl IssuePage {
                         &recovery,
                     ),
                     Tab::Couts => cost::cost_tab(ui, cx, &key),
+                    Tab::Pr => pr_tab::pr_tab(
+                        ui,
+                        cx,
+                        &mut self.pr_tab,
+                        &mut self.md,
+                        &mut self.merge,
+                        &key,
+                        flow.as_deref(),
+                        &pr_facts,
+                    ),
                     tab => {
                         let Some(f) = flow.as_deref() else { return };
                         match tab {
@@ -283,7 +308,7 @@ impl IssuePage {
                             Tab::Preuves => tabs::proofs_tab(ui, cx, &flow::run_ids_of(f)),
                             Tab::Hypotheses => tabs::assumptions_tab(ui, cx, &flow::run_ids_of(f)),
                             Tab::Journal => tabs::journal_tab(ui, cx, &f.key),
-                            Tab::Resume | Tab::Couts => {}
+                            Tab::Resume | Tab::Couts | Tab::Pr => {}
                         }
                     }
                 }
@@ -366,26 +391,27 @@ impl IssuePage {
         if !body.is_empty() {
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Description de l'issue").strong());
+                ui.label(
+                    RichText::new("Description de l'issue").family(crate::theme::bold_family()),
+                );
                 util::markdown(ui, &mut self.md, body);
             });
         }
     }
 }
 
-/// Segmented tab bar; a dot marks a tab that needs a human. Writes the pick into `picked`.
+/// Underline tab bar; a dot marks a tab that needs a human. Writes the pick into `picked`.
 fn tab_bar(
     ui: &mut Ui,
     picked: &mut Option<Tab>,
     selected: Tab,
     tabs: &[(Tab, Option<&'static str>)],
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
         for (tab, attention) in tabs {
-            let r = ui.selectable_label(*tab == selected, tab.label());
+            let r = ui::tab_item(ui, *tab == selected, tab.label(), attention.is_some());
             if let Some(why) = attention {
-                let c = r.rect.right_top() + egui::vec2(-3.0, 4.0);
-                ui.painter().circle_filled(c, 3.5, theme::get().running);
                 r.clone().on_hover_text(*why);
             }
             if r.clicked() {
@@ -393,6 +419,7 @@ fn tab_bar(
             }
         }
     });
+    ui::tab_rule(ui, row.response.rect.bottom());
 }
 
 #[cfg(test)]
@@ -412,6 +439,6 @@ mod tests {
         assert_eq!(selected_tab(Some(Tab::Journal), false, false), Tab::Resume);
         assert_eq!(selected_tab(Some(Tab::Couts), false, true), Tab::Couts);
         assert_eq!(selected_tab(None, true, true), Tab::Activite);
-        assert_eq!(FLOW_TABS.map(Tab::label)[7], "Coûts");
+        assert_eq!(FLOW_TABS.map(Tab::label)[8], "Coûts");
     }
 }

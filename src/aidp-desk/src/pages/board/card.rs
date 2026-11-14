@@ -15,8 +15,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 /// Fixed card height: `virtual_list` lays out only the visible rows.
-pub const ROW_H: f32 = 96.0;
-const PAD: f32 = 8.0;
+pub const ROW_H: f32 = 112.0;
+const PAD: f32 = 10.0;
 
 const ACTIVE_FLOW: [&str; 4] = ["running", "pausing", "waiting_human", "waiting_external"];
 
@@ -42,6 +42,7 @@ struct Totals {
 pub struct Env<'a> {
     pub costs: &'a HashMap<String, Cost>,
     pub queue: &'a [QueueEntry],
+    pub attention: &'a std::collections::HashSet<String>,
     pub actions: &'a Actions,
     pub now: f64,
     /// Set when a card shows an elapsed time (the page then repaints once a minute).
@@ -51,6 +52,7 @@ pub struct Env<'a> {
 /// What a card asks the page to do (the page owns `Cx`).
 pub enum Cmd {
     Open(String),
+    OpenBeside(String),
     Post {
         id: String,
         path: String,
@@ -199,7 +201,7 @@ fn route_tone(route: &str) -> (&'static str, Tone) {
         "art" => ("Art", Tone::Human),
         "map" => ("Map", Tone::Ok),
         "doc" => ("Doc", Tone::Warn),
-        _ => ("Code", Tone::Accent),
+        _ => ("Code", Tone::Muted),
     }
 }
 
@@ -208,10 +210,14 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
     let w = ui.available_width();
     let bug = is_bug(t);
     let number = ticket_number(t);
+    let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+        ui.cursor().min,
+        egui::vec2(w, ROW_H),
+    ));
     let resp = ui
         .allocate_ui(egui::vec2(w, ROW_H), |ui| {
             egui::Frame::new()
-                .fill(th.card)
+                .fill(if hovered { th.raised } else { th.card })
                 .stroke(egui::Stroke::new(1.0, th.line))
                 .corner_radius(theme::RADIUS)
                 .inner_margin(PAD)
@@ -220,8 +226,13 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                     ui.set_height(ROW_H - 2.0 * PAD - 2.0);
                     ui.shrink_clip_rect(ui.max_rect());
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().interact_size.y = 20.0;
                     ui.horizontal(|ui| {
-                        ui.colored_label(icon_tone(t).color(), "•");
+                        ui::dot(ui, icon_tone(t));
+                        if env.attention.contains(&t.key) {
+                            ui::pill(ui, "PR", Tone::Warn)
+                                .on_hover_text("La PR demande votre attention");
+                        }
                         ui.label(
                             RichText::new(&number)
                                 .monospace()
@@ -235,9 +246,14 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                                 .on_hover_text("Bug : lane dédiée, testé en priorité");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.menu_button("…", |ui| menu(ui, t, env, out))
-                                .response
-                                .on_hover_text(format!("Actions {number}"));
+                            ui.spacing_mut().interact_size.y = 20.0;
+                            ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                            ui.menu_button("…", |ui| {
+                                ui.spacing_mut().interact_size.y = theme::BTN_H;
+                                menu(ui, t, env, out)
+                            })
+                            .response
+                            .on_hover_text(format!("Actions {number}"));
                         });
                     });
                     title(ui, t, out);
@@ -276,8 +292,19 @@ fn title(ui: &mut Ui, t: &Ticket, out: &mut Vec<Cmd>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(&t.summary);
     if r.clicked() {
-        out.push(Cmd::Open(t.key.clone()));
+        let beside = ui.input(|i| i.modifiers.command);
+        out.push(if beside {
+            Cmd::OpenBeside(t.key.clone())
+        } else {
+            Cmd::Open(t.key.clone())
+        });
     }
+    r.context_menu(|ui| {
+        if ui.button("Ouvrir à côté").clicked() {
+            out.push(Cmd::OpenBeside(t.key.clone()));
+            ui.close_menu();
+        }
+    });
 }
 
 fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {
