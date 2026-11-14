@@ -34,6 +34,7 @@ pub mod process;
 pub mod project_checkout;
 pub mod question_reply;
 pub mod runtime_api;
+pub mod session_context;
 pub mod session_profile;
 pub mod session_resume;
 pub mod skill_paths;

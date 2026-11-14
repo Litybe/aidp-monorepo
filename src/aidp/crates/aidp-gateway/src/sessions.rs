@@ -9,6 +9,7 @@ use crate::claude_runner::ClaudeProcessRunner;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
+use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
@@ -19,13 +20,16 @@ use crate::models::enums::{
 };
 use crate::models::Workspace;
 use crate::models::{
-    ApiRefusal, ContentBlock, LogSessionEvent, ProjectRef, ReplyContent, TextBlock,
-    UserMessageBody, UserMessageEvent, UserStreamMessage, WorkspaceRequest,
+    AgentTask, ApiRefusal, ContentBlock, ContextUsage, LogSessionEvent, ProjectRef, ReplyContent,
+    TextBlock, UserMessageBody, UserMessageEvent, UserStreamMessage, WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
 use crate::projects::Projects;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
+use crate::session_context::{
+    apply_task_result, apply_task_tool_use, context_usage, record_compaction,
+};
 use crate::store::{append_jsonl, ensure_dir, read_json, read_jsonl, write_json};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
@@ -292,6 +296,12 @@ pub struct SessionRecord {
     /// The session was launched headless; a resume of it stays headless.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
+    /// Context fill of the latest assistant message, plus compactions seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUsage>,
+    /// The agent's own task list, bounded to the last `MAX_AGENT_TASKS` items.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<AgentTask>,
 }
 
 impl SessionRecord {
@@ -1376,7 +1386,15 @@ impl SessionManager {
             "pinned": rec.pinned,
             "archived": rec.archived,
             "unread": rec.unread,
+            "context": rec.context,
+            "tasks": rec.tasks,
         })
+    }
+
+    fn emit_updated(&self, id: &str) {
+        if let Some(rec) = self.snapshot(id) {
+            self.bus.emit(EVENT_UPDATED, Self::summary(&rec));
+        }
     }
 
     pub fn rate_limit(&self) -> Option<RateLimitInfo> {
@@ -1617,8 +1635,22 @@ impl SessionManager {
                     event[FIELD_PERMISSION_MODE] = mode.clone();
                 }
                 self.push_event(id, live, event);
+                if msg["subtype"] == SUBTYPE_COMPACT_BOUNDARY {
+                    self.update(id, |r| record_compaction(&mut r.context, now_ms()));
+                    self.emit_updated(id);
+                }
             }
             MSG_ASSISTANT => {
+                let mut changed = self
+                    .update(id, |r| {
+                        let next = context_usage(&msg, r.model.as_deref(), r.context.as_ref());
+                        let changed = next.is_some() && next != r.context;
+                        if next.is_some() {
+                            r.context = next;
+                        }
+                        changed
+                    })
+                    .unwrap_or(false);
                 let blocks = msg
                     .pointer("/message/content")
                     .and_then(|c| c.as_array())
@@ -1683,6 +1715,17 @@ impl SessionManager {
                                 if b["name"] == WORKFLOW_TOOL {
                                     lock(&live.workflow_tool_uses).insert(tool_id.clone());
                                 }
+                                let tool_name = b["name"].as_str().unwrap_or_default();
+                                changed |= self
+                                    .update(id, |r| {
+                                        apply_task_tool_use(
+                                            &mut r.tasks,
+                                            tool_name,
+                                            &tool_id,
+                                            &b["input"],
+                                        )
+                                    })
+                                    .unwrap_or(false);
                                 self.push_event(
                                     id,
                                     live,
@@ -1692,6 +1735,9 @@ impl SessionManager {
                         }
                         _ => {}
                     }
+                }
+                if changed {
+                    self.emit_updated(id);
                 }
             }
             MSG_USER => {
@@ -1720,6 +1766,14 @@ impl SessionManager {
                             }
 
                             if let Some(tool_use_id) = b["tool_use_id"].as_str() {
+                                let renamed = self
+                                    .update(id, |r| {
+                                        apply_task_result(&mut r.tasks, tool_use_id, &content)
+                                    })
+                                    .unwrap_or(false);
+                                if renamed {
+                                    self.emit_updated(id);
+                                }
                                 let is_workflow_tool_use =
                                     lock(&live.workflow_tool_uses).contains(tool_use_id);
                                 if is_workflow_tool_use {
@@ -2613,6 +2667,8 @@ impl SessionManager {
             workspace: Some(workspace),
             warnings: resolved.warnings,
             headless: req.headless,
+            context: None,
+            tasks: Vec::new(),
         };
         let live = Arc::new(Live {
             stdin: Mutex::new(None),

@@ -465,6 +465,8 @@ Lot; every other field predates it.
 | `eventCount` | number | Number of events recorded so far. |
 | `autoClose` | bool | End the process after the first completed turn with no pending question. |
 | `usage` | object? | Cumulative `{input, output, cacheRead, cacheCreate}` token counts. |
+| `context` | object? | `{tokens, window, percent, compactions, lastCompactedAt?}`: context fill from the latest main-thread assistant message (`input + cache_read + cache_creation` tokens). `window` is 200000, or 1000000 when the model name has a `[1m]`/`-1m` marker. `compactions` counts `compact_boundary` system messages; `lastCompactedAt` is UNIX ms. Absent until the first assistant message. Also in `session.updated` events. |
+| `tasks` | array | The agent's own task list from `TaskCreate`/`TaskUpdate`/`TodoWrite`: `[{id, subject, status: pending\|in_progress\|completed}]`, last 50, omitted when empty. A `TaskCreate` id is the `Task #N` of its tool result. Also in `session.updated` events. |
 | `title` | string? | **Lot 1a.** User-editable label shown in the viewer sidebar. |
 | `pinned` | bool | **Lot 1a.** Default `false`. |
 | `archived` | bool | **Lot 1a.** Default `false`. |
