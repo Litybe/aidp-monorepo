@@ -3,6 +3,8 @@
 mod actions;
 mod activity;
 mod cost;
+mod diff_logic;
+mod diff_view;
 mod flow;
 mod header;
 pub mod liveness;
