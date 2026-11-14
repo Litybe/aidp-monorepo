@@ -202,9 +202,14 @@ impl ProcessRunner for RecordingRunner {
         assert_eq!(spec.program, GIT_PROGRAM);
         self.calls.lock().unwrap().push(spec.args.clone());
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG);
+        let stdout = if spec.args.iter().any(|arg| arg == "--show-toplevel") {
+            spec.args[1].clone().into_bytes()
+        } else {
+            Vec::new()
+        };
         Ok(Output {
             status: exit_status(i32::from(missing_ref)),
-            stdout: Vec::new(),
+            stdout,
             stderr: Vec::new(),
         })
     }
