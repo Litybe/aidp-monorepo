@@ -176,6 +176,22 @@ fn palette_field(ui: &mut Ui) -> Response {
     r.on_hover_text("Palette de commandes (Ctrl+K)")
 }
 
+/// Ctrl+\ split right, Ctrl+Shift+\ split down, Ctrl+Shift+W close, Ctrl+Alt+arrows move the focus.
+fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
+    use crate::panes::{Dir, PaneCmd, Side};
+    use egui::Key;
+    Some(match key {
+        Key::Backslash if m.shift => PaneCmd::Split(Dir::Down),
+        Key::Backslash => PaneCmd::Split(Dir::Right),
+        Key::W if m.shift => PaneCmd::Close,
+        Key::ArrowLeft if m.alt => PaneCmd::Focus(Side::Left),
+        Key::ArrowRight if m.alt => PaneCmd::Focus(Side::Right),
+        Key::ArrowUp if m.alt => PaneCmd::Focus(Side::Up),
+        Key::ArrowDown if m.alt => PaneCmd::Focus(Side::Down),
+        _ => return None,
+    })
+}
+
 #[derive(Default)]
 pub struct Shell {
     chord: Chord,
@@ -186,6 +202,10 @@ pub struct Shell {
     run_seq: u64,
     login_token: String,
     login_remember: bool,
+    /// Number of panes (the close button only shows with 2 or more).
+    pub panes: usize,
+    /// Pane commands raised by shortcuts this frame.
+    pub pane_cmds: Vec<crate::panes::PaneCmd>,
 }
 
 impl Shell {
@@ -214,6 +234,17 @@ impl Shell {
                     modifiers,
                     ..
                 } if modifiers.command => ("k".to_string(), true),
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command => {
+                    if let Some(c) = pane_shortcut(*key, modifiers) {
+                        self.pane_cmds.push(c);
+                    }
+                    continue;
+                }
                 egui::Event::Text(t) if !typing => (t.clone(), false),
                 _ => continue,
             };
@@ -413,6 +444,26 @@ impl Shell {
                             .clicked()
                         {
                             cx.open_run_dialog();
+                        }
+                        use crate::panes::{Dir, PaneCmd};
+                        if self.panes > 1
+                            && ui::ghost_button(ui, "\u{2715}")
+                                .on_hover_text("Fermer le volet (Ctrl+Maj+W)")
+                                .clicked()
+                        {
+                            cx.pane(PaneCmd::Close);
+                        }
+                        if ui::ghost_button(ui, "\u{2b13}")
+                            .on_hover_text("Scinder vers le bas (Ctrl+Maj+\\)")
+                            .clicked()
+                        {
+                            cx.pane(PaneCmd::Split(Dir::Down));
+                        }
+                        if ui::ghost_button(ui, "\u{2b12}")
+                            .on_hover_text("Scinder à droite (Ctrl+\\)")
+                            .clicked()
+                        {
+                            cx.pane(PaneCmd::Split(Dir::Right));
                         }
                     });
                 });

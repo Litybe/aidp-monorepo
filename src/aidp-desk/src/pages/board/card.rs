@@ -51,6 +51,7 @@ pub struct Env<'a> {
 /// What a card asks the page to do (the page owns `Cx`).
 pub enum Cmd {
     Open(String),
+    OpenBeside(String),
     Post {
         id: String,
         path: String,
@@ -286,8 +287,19 @@ fn title(ui: &mut Ui, t: &Ticket, out: &mut Vec<Cmd>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(&t.summary);
     if r.clicked() {
-        out.push(Cmd::Open(t.key.clone()));
+        let beside = ui.input(|i| i.modifiers.command);
+        out.push(if beside {
+            Cmd::OpenBeside(t.key.clone())
+        } else {
+            Cmd::Open(t.key.clone())
+        });
     }
+    r.context_menu(|ui| {
+        if ui.button("Ouvrir à côté").clicked() {
+            out.push(Cmd::OpenBeside(t.key.clone()));
+            ui.close_menu();
+        }
+    });
 }
 
 fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {

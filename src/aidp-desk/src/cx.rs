@@ -22,6 +22,12 @@ pub enum Request {
         remember: bool,
     },
     Logout,
+    Pane(crate::panes::PaneCmd),
+    /// Open `route` in a new pane to the right of the focused one (`term`: queued for its Terminal page).
+    Beside {
+        route: Route,
+        term: Option<crate::nav::TermRequest>,
+    },
 }
 
 pub struct Cx<'a> {
@@ -98,8 +104,20 @@ impl Cx<'_> {
     pub fn open_issue(&mut self, key: &str) {
         self.nav.open_issue(key);
     }
-    pub fn open_terminal(&mut self, req: crate::nav::TermRequest) {
-        self.nav.open_terminal(req);
+    pub fn open_issue_beside(&mut self, key: &str) {
+        self.request(Request::Beside {
+            route: Route::Issue(key.into()),
+            term: None,
+        });
+    }
+    pub fn open_terminal_beside(&mut self, req: crate::nav::TermRequest) {
+        self.request(Request::Beside {
+            route: Route::Terminal,
+            term: Some(req),
+        });
+    }
+    pub fn pane(&mut self, cmd: crate::panes::PaneCmd) {
+        self.request(Request::Pane(cmd));
     }
     pub fn back(&mut self) {
         self.nav.back();

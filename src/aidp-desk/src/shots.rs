@@ -2,6 +2,7 @@
 //! Read-only: `api::client::set_read_only` makes the client refuse POST / PUT / PATCH.
 use crate::api::{keys, types::List, types::Ticket};
 use crate::nav::{Nav, Route, TermRequest};
+use crate::panes::{Dir, Panes};
 use crate::store::Store;
 use crate::tickets::{column_of, Column, COLUMNS};
 use std::path::PathBuf;
@@ -36,6 +37,8 @@ enum Step {
         running: bool,
     },
     Terminal,
+    /// 2 panes (board | issue) or 3 (issue | terminal over agents).
+    Panes(usize),
 }
 
 enum Phase {
@@ -79,6 +82,8 @@ impl Shots {
             Step::Route(Route::Art, "art"),
             Step::Route(Route::Settings, "settings"),
             Step::Terminal,
+            Step::Panes(2),
+            Step::Panes(3),
         ]);
         Some(Shots {
             dir,
@@ -145,7 +150,13 @@ impl Shots {
     }
 
     /// Call at the end of each frame.
-    pub fn step(&mut self, ctx: &egui::Context, nav: &mut Nav, store: &mut Store) {
+    pub fn step(
+        &mut self,
+        ctx: &egui::Context,
+        nav: &mut Nav,
+        store: &mut Store,
+        panes: &mut Panes,
+    ) {
         ctx.request_repaint_after(Duration::from_millis(100));
         let Some(step) = self.steps.get(self.i) else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -157,6 +168,7 @@ impl Shots {
                     Step::Route(_, n) => n,
                     Step::Issue { .. } => "issue",
                     Step::Terminal => "terminal",
+                    Step::Panes(_) => "panes",
                 };
                 if self
                     .only
@@ -189,6 +201,27 @@ impl Shots {
                             TAB_NAMES[*tab]
                         );
                     }
+                    Step::Panes(n) => {
+                        let Some(key) = Self::ticket(store, true) else {
+                            return;
+                        };
+                        TAB.store(usize::MAX, Ordering::Relaxed);
+                        *nav = Nav::default();
+                        *panes = Panes::restore(None, nav);
+                        if *n == 2 {
+                            nav.go(Route::Board);
+                            panes.open(Dir::Right, Route::Issue(key), None, nav);
+                        } else {
+                            nav.go(Route::Board);
+                            nav.open_issue(&key);
+                            let sh = TermRequest::Shell {
+                                input: Some("echo ok\r".into()),
+                            };
+                            panes.open(Dir::Right, Route::Terminal, Some(sh), nav);
+                            panes.open(Dir::Down, Route::Agents, None, nav);
+                        }
+                        self.name = format!("panes{n}");
+                    }
                     Step::Terminal => {
                         TAB.store(usize::MAX, Ordering::Relaxed);
                         nav.open_terminal(TermRequest::Shell {
@@ -203,7 +236,7 @@ impl Shots {
                 self.phase = Phase::Wait(Instant::now());
             }
             Phase::Wait(t0) => {
-                let min = if matches!(step, Step::Terminal) {
+                let min = if matches!(step, Step::Terminal | Step::Panes(_)) {
                     Duration::from_millis(3000)
                 } else {
                     MIN_WAIT
