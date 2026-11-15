@@ -7,6 +7,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct NativeRunEvent {
     pub run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket_key: Option<String>,
     pub template_id: String,
     pub status: NativeRunStatus,
     #[serde(skip_serializing_if = "Option::is_none")]

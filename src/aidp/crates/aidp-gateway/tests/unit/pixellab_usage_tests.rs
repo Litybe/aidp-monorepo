@@ -108,7 +108,8 @@ fn the_latest_balance_is_the_newest_after_balance_of_the_vault() {
         "generate",
         usage(9.0, 6.5, 1, "2026-11-06T12:00:00Z"),
     );
-    let balance = scan_latest_balance(vault.path()).expect("a balance");
+    forget_balance(vault.path());
+    let balance = latest_balance(vault.path()).expect("a balance");
     assert_eq!(balance.amount, Some(6.5));
     assert_eq!(balance.recorded_at, "2026-11-06T12:00:00Z");
     assert_eq!(balance.run_id, "run-b");
@@ -119,7 +120,8 @@ fn the_latest_balance_is_the_newest_after_balance_of_the_vault() {
 #[test]
 fn no_usage_files_mean_no_balance() {
     let vault = TempWorkspace::new("pixellab-none");
-    assert_eq!(scan_latest_balance(vault.path()), None);
+    forget_balance(vault.path());
+    assert_eq!(latest_balance(vault.path()), None);
 }
 
 #[test]
@@ -136,7 +138,8 @@ fn a_usage_file_with_only_a_before_balance_still_counts() {
         "generate",
         json!({ "balanceBefore": { "credits": 4 }, "generations": 0, "recordedAt": "2026-11-06T10:00:00Z" }),
     );
-    assert_eq!(scan_latest_balance(vault.path()).unwrap().amount, Some(4.0));
+    forget_balance(vault.path());
+    assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(4.0));
 }
 
 #[test]
