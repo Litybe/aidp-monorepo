@@ -67,7 +67,7 @@ impl Actions {
             },
         );
         let path = path.to_string();
-        self.jobs.request(format!("{PREFIX}{id}"), move |c| {
+        self.jobs.action(format!("{PREFIX}{id}"), move |c| {
             typed(c.send::<Value>(method, &path, body.as_ref()))
         });
     }

@@ -9,6 +9,7 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
+use crate::models::constants::vault_index::EVENT_TICKET_KEY;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -899,8 +900,8 @@ fn spawn_inbox_refresh(app: &Arc<App>) {
     });
 }
 
-/// Drops the cached reads a bus event outdates: memory listings on a memory event, and the run
-/// index of the vault on a native run event.
+/// Drops the cached reads a bus event outdates: memory listings on a memory event, and the runs
+/// of the event's ticket in the vault index on a run event.
 fn spawn_cache_invalidator(app: &Arc<App>) {
     let events = app.bus.subscribe();
     let app = Arc::clone(app);
@@ -911,8 +912,10 @@ fn spawn_cache_invalidator(app: &Arc<App>) {
                 let kind = event["type"].as_str().unwrap_or_default();
                 if kind.starts_with(MEMORY_EVENT_PREFIX) {
                     app.route_caches.memory.clear();
-                } else if RUN_EVENTS.contains(&kind) {
-                    crate::vault_index::invalidate(&app.vault_root);
+                } else if RUN_EVENTS.contains(&kind) || kind == crate::runs::SESSION_RUN_EVENT {
+                    if let Some(key) = event[EVENT_TICKET_KEY].as_str() {
+                        crate::vault_index::refresh_ticket_changed(&app.vault_root, key);
+                    }
                 }
             }
         });
@@ -1599,7 +1602,7 @@ fn handle(app: Arc<App>, mut req: Request) {
             }
         }
     };
-    record_access(&reply, started);
+    record_access(&reply, started, &method, &path);
     let mut cors: Vec<Header> = Vec::new();
     if origin_allowed {
         cors.push(hdr(HEADER_ALLOW_ORIGIN, &origin_hdr));
@@ -1681,10 +1684,15 @@ fn reply_status(reply: &Reply) -> u16 {
 }
 
 /// Emits the access-log event with status and duration.
-fn record_access(reply: &Reply, started: Instant) {
+fn record_access(reply: &Reply, started: Instant, method: &Method, path: &str) {
     let status = reply_status(reply);
     let duration_ms = started.elapsed().as_millis() as u64;
     info!(status, duration_ms, "request handled");
+    if duration_ms >= crate::models::constants::slow_request::SLOW_REQUEST_THRESHOLD_MS
+        && !matches!(reply, Reply::Stream(_))
+    {
+        tracing::warn!(%method, path, status, elapsed_ms = duration_ms, "slow request");
+    }
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -3503,12 +3511,10 @@ fn route(
             app.route_caches.worktrees.clear();
             let store = ticket_store_or_503!(app);
             match store.get(key) {
-                Ok((ticket, _body, _extra)) => {
-                    match ticket_terminal(app, &store, &ticket) {
-                        Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
-                        Err(error) => api_err(error),
-                    }
-                }
+                Ok((ticket, _body, _extra)) => match ticket_terminal(app, &store, &ticket) {
+                    Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                    Err(error) => api_err(error),
+                },
                 Err(e) => err(HTTP_NOT_FOUND, e),
             }
         }

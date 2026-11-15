@@ -1,11 +1,10 @@
 use super::*;
 use crate::models::constants::pixellab::USAGE_FILE;
 use crate::models::constants::vault_index::SCHEMA_VERSION;
-use crate::pixellab_usage::{aggregate_ticket, scan_latest_balance};
+use crate::pixellab_usage::aggregate_ticket;
 use crate::ticket_cost::load_stage_rows;
 use aidp_testkit::TempWorkspace;
 use serde_json::json;
-use std::time::Duration;
 
 const REPO: &str = "Repo";
 const OTHER_REPO: &str = "Other";
@@ -22,8 +21,6 @@ const ROUTE_CODE: &str = "code";
 const STAGE: &str = "implement";
 const ART_STAGE: &str = "generate";
 const STATE_FILE: &str = "run-state.json";
-const WAIT_LIMIT: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(10);
 const BIG_TOKENS: u64 = 123_456;
 
 fn run_dir(vault: &Path, repo: &str, ticket: &str, run: &str) -> PathBuf {
@@ -112,13 +109,6 @@ fn pick(index: &VaultSnapshot, run: &str) -> Arc<RunSummary> {
         .unwrap()
 }
 
-fn wait_for_runs(vault: &Path, count: usize) {
-    let deadline = std::time::Instant::now() + WAIT_LIMIT;
-    while snapshot(vault).run_count() < count && std::time::Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
-}
-
 #[test]
 fn a_ticket_lists_its_runs_newest_first_across_repos() {
     let vault = seeded_vault();
@@ -161,10 +151,6 @@ fn the_index_answers_what_the_vault_walks_answer() {
         assert_eq!(indexed, walked);
         assert_eq!(index.pixellab_of(key), aggregate_ticket(vault.path(), key));
     }
-    assert_eq!(
-        index.latest_balance().cloned(),
-        scan_latest_balance(vault.path())
-    );
     assert_eq!(index.latest_balance().unwrap().run_id, OLD_RUN);
 }
 
@@ -220,6 +206,31 @@ fn refresh_ticket_reads_a_ticket_again_even_when_its_run_state_did_not_change() 
 }
 
 #[test]
+fn refresh_ticket_changed_reuses_unchanged_runs_and_reads_changed_ones() {
+    let vault = seeded_vault();
+    let before = snapshot(vault.path());
+    let reused = refresh_ticket_changed(vault.path(), TICKET);
+    assert!(Arc::ptr_eq(
+        &pick(&before, OLD_RUN),
+        &pick(&reused, OLD_RUN)
+    ));
+    write_state(
+        vault.path(),
+        REPO,
+        TICKET,
+        NEW_RUN,
+        ART_PIPELINE,
+        BIG_TOKENS,
+    );
+    let changed = refresh_ticket_changed(vault.path(), TICKET);
+    assert!(Arc::ptr_eq(
+        &pick(&before, OLD_RUN),
+        &pick(&changed, OLD_RUN)
+    ));
+    assert_eq!(pick(&changed, NEW_RUN).stages[0].tokens.input, BIG_TOKENS);
+}
+
+#[test]
 fn forget_makes_the_next_read_rebuild() {
     let vault = TempWorkspace::new("vault-index-forget");
     write_state(vault.path(), REPO, TICKET, NEW_RUN, ART_PIPELINE, 1);
@@ -230,14 +241,23 @@ fn forget_makes_the_next_read_rebuild() {
 }
 
 #[test]
-fn invalidate_refreshes_in_the_background() {
-    let vault = TempWorkspace::new("vault-index-invalidate");
+fn a_built_snapshot_is_never_rescanned_until_its_ticket_is_refreshed() {
+    let vault = TempWorkspace::new("vault-index-no-rescan");
     write_state(vault.path(), REPO, TICKET, NEW_RUN, ART_PIPELINE, 1);
     assert_eq!(snapshot(vault.path()).run_count(), 1);
     write_state(vault.path(), REPO, TICKET, OLD_RUN, ART_PIPELINE, 1);
-    invalidate(vault.path());
-    wait_for_runs(vault.path(), 2);
+    write_state(vault.path(), REPO, OTHER_TICKET, OLD_RUN, ART_PIPELINE, 1);
+    assert_eq!(snapshot(vault.path()).run_count(), 1);
+    assert_eq!(refresh_ticket(vault.path(), TICKET).run_count(), 2);
     assert_eq!(snapshot(vault.path()).run_count(), 2);
+    assert_eq!(refresh_ticket(vault.path(), OTHER_TICKET).run_count(), 3);
+}
+
+#[test]
+fn the_ticket_key_is_the_parent_of_the_run_directory() {
+    let dir = run_dir(Path::new("vault"), REPO, TICKET, NEW_RUN);
+    assert_eq!(ticket_key_of_run_dir(&dir).as_deref(), Some(TICKET));
+    assert_eq!(ticket_key_of_run_dir(Path::new("")), None);
 }
 
 #[test]
@@ -269,13 +289,6 @@ fn database_in(dir: &TempWorkspace) -> PathBuf {
 
 fn forget_memory(vault: &Path) {
     *lock(&slot_of(vault).current) = None;
-}
-
-fn wait_until(condition: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + WAIT_LIMIT;
-    while !condition() && std::time::Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
 }
 
 fn stored_runs_of(database: &Path, vault: &Path) -> Vec<StoredRun> {
@@ -325,7 +338,7 @@ fn a_stored_index_loads_without_walking_the_vault() {
 }
 
 #[test]
-fn a_restart_serves_the_database_at_once_then_refreshes_in_the_background() {
+fn a_restart_serves_the_database_and_reads_only_the_refreshed_ticket() {
     let vault = seeded_vault();
     let dir = TempWorkspace::new("vault-index-restart");
     let database = database_in(&dir);
@@ -347,14 +360,10 @@ fn a_restart_serves_the_database_at_once_then_refreshes_in_the_background() {
     assert_eq!(at_once.run_count(), 4);
     assert_ne!(pick(&at_once, NEW_RUN).stages[0].tokens.input, BIG_TOKENS);
 
-    wait_until(|| {
-        stored_runs_of(&database, vault.path()).len() == 3
-            && stored_big_tokens(&database, vault.path())
-    });
-    let refreshed = snapshot(vault.path());
-    assert_eq!(refreshed.run_count(), 3);
+    assert!(!stored_big_tokens(&database, vault.path()));
+    let refreshed = refresh_ticket(vault.path(), TICKET);
+    assert_eq!(refreshed.run_count(), 4);
     assert_eq!(pick(&refreshed, NEW_RUN).stages[0].tokens.input, BIG_TOKENS);
-    assert_eq!(stored_runs_of(&database, vault.path()).len(), 3);
     assert!(stored_big_tokens(&database, vault.path()));
 }
 
@@ -373,11 +382,13 @@ fn a_changed_run_state_is_stored_again_and_an_unchanged_run_is_kept() {
         ART_PIPELINE,
         BIG_TOKENS,
     );
-    invalidate(vault.path());
-    wait_until(|| stored_big_tokens(&database, vault.path()));
+    refresh_ticket(vault.path(), TICKET);
     assert!(stored_big_tokens(&database, vault.path()));
     let second = snapshot(vault.path());
-    assert!(Arc::ptr_eq(&pick(&first, OLD_RUN), &pick(&second, OLD_RUN)));
+    assert!(Arc::ptr_eq(
+        &first.runs_of(OTHER_TICKET)[0],
+        &second.runs_of(OTHER_TICKET)[0]
+    ));
 }
 
 #[test]

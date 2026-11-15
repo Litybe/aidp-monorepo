@@ -3,7 +3,7 @@
 //! Precedence per stage: CLI override, then the policy, then the template's `model:`.
 
 use crate::models::enums::ModelTier;
-use crate::pipeline::Pipeline;
+use crate::pipeline::{Pipeline, Stage};
 use crate::run::RunState;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -87,6 +87,15 @@ pub fn apply(
     state.model_overrides.len()
 }
 
+/// The tier `stage` runs on once `overrides` are applied.
+pub fn effective_tier(stage: &Stage, overrides: &BTreeMap<String, ModelTier>) -> ModelTier {
+    overrides
+        .get(&stage.name)
+        .copied()
+        .or(stage.model)
+        .unwrap_or_else(|| stage.agent_role().default_model())
+}
+
 /// The tier each top-level stage of `pipe` runs on once `overrides` are applied.
 pub fn effective_tiers(
     pipe: &Pipeline,
@@ -94,14 +103,7 @@ pub fn effective_tiers(
 ) -> Vec<(String, ModelTier)> {
     pipe.stages
         .iter()
-        .map(|stage| {
-            let tier = overrides
-                .get(&stage.name)
-                .copied()
-                .or(stage.model)
-                .unwrap_or_else(|| stage.agent_role().default_model());
-            (stage.name.clone(), tier)
-        })
+        .map(|stage| (stage.name.clone(), effective_tier(stage, overrides)))
         .collect()
 }
 

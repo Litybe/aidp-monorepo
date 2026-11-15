@@ -17,8 +17,12 @@ use std::collections::HashMap;
 /// The current step when it is a merge gate (id contains "merge") waiting on a human.
 pub fn pending_merge_step(flow: &IssueFlow) -> Option<&str> {
     let cur = flow.current.as_deref()?;
-    (cur.contains("merge") && flow.steps.get(cur).is_some_and(|s| s.status == "waiting_human"))
-        .then_some(cur)
+    (cur.contains("merge")
+        && flow
+            .steps
+            .get(cur)
+            .is_some_and(|s| s.status == "waiting_human"))
+    .then_some(cur)
 }
 
 /// The ticket waits for the merge decision.

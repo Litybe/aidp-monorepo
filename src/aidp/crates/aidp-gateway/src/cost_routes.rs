@@ -124,7 +124,7 @@ pub fn ticket_cost_report(
     if !has_sessions && !has_note {
         return None;
     }
-    let index = vault_index::snapshot(vault);
+    let index = vault_index::refresh_ticket_changed(vault, key);
     let stages = index.stage_rows(key);
     let route = route_of_key_in(&index, vault, key, records);
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);

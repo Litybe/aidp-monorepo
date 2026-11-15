@@ -177,7 +177,7 @@ mod tests {
         c.budget = 2 * 32 * 32 * 4 + 10; // two 32x32 images fit
         let tick = |c: &ImageCache| {
             for _ in 0..2 {
-                c.ctx.run(Default::default(), |_| {});
+                let _ = c.ctx.run(Default::default(), |_| {});
             }
         };
         for name in ["a", "b"] {
