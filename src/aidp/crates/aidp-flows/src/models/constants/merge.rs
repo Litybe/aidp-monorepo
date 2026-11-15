@@ -10,3 +10,9 @@ pub const OUTPUT_CONFLICT: &str = "conflict";
 pub const OUTPUT_DECISION: &str = "decision";
 /// Detail of a run that would end `done` while its last merge reported a conflict.
 pub const MERGE_NOT_DONE_DETAIL: &str = "gh.merge reported a conflict and nothing was merged";
+/// Ticket field holding the GitHub metadata of a mirror.
+pub const TICKET_GITHUB: &str = "github";
+/// Field of the GitHub metadata naming the branch the ticket's pull request targets.
+pub const GITHUB_BASE_BRANCH: &str = "base_branch";
+/// Branch names a merge into which always needs a human approval.
+pub const DEFAULT_BRANCH_NAMES: [&str; 2] = ["main", "master"];

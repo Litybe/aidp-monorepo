@@ -1,0 +1,10 @@
+id: bug-merge
+version: 1
+steps:
+  - id: approval
+    kind: human
+    choices: [approve]
+    when: "!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master'"
+  - id: merge
+    kind: action
+    use: gh.merge
