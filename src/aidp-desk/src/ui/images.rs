@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub const PREFIX: &str = "img:";
+/// Larger images are downscaled so memory stays bounded and textures fit the GPU.
+const MAX_SIDE: u32 = 2048;
 pub const DEFAULT_BUDGET: usize = 48 * 1024 * 1024;
 
 enum Slot {
@@ -16,6 +18,8 @@ enum Slot {
         tex: TextureHandle,
         bytes: usize,
         used: u64,
+        /// egui pass in which it was last drawn (or finished); never evicted for 2 passes.
+        frame: u64,
     },
 }
 
@@ -54,9 +58,13 @@ impl ImageCache {
     /// Texture of `GET /api<path>` when decoded; starts the fetch on first ask. Show a placeholder on `None`.
     pub fn get(&mut self, path: &str) -> Option<TextureHandle> {
         self.tick += 1;
+        let now = self.ctx.cumulative_pass_nr();
         match self.map.get_mut(path) {
-            Some(Slot::Ready { tex, used, .. }) => {
+            Some(Slot::Ready {
+                tex, used, frame, ..
+            }) => {
                 *used = self.tick;
+                *frame = now;
                 Some(tex.clone())
             }
             Some(_) => None,
@@ -101,6 +109,7 @@ impl ImageCache {
                     ),
                     bytes,
                     used: self.tick,
+                    frame: self.ctx.cumulative_pass_nr(),
                 }
             }
             Err(()) => Slot::Failed,
@@ -110,13 +119,14 @@ impl ImageCache {
     }
 
     fn evict(&mut self) {
+        let now = self.ctx.cumulative_pass_nr();
         while self.bytes > self.budget {
             let oldest = self
                 .map
                 .iter()
                 .filter_map(|(k, s)| {
-                    if let Slot::Ready { used, .. } = s {
-                        Some((*used, k.clone()))
+                    if let Slot::Ready { used, frame, .. } = s {
+                        (frame.saturating_add(1) < now).then_some((*used, k.clone()))
                     } else {
                         None
                     }
@@ -132,7 +142,11 @@ impl ImageCache {
 }
 
 fn decode(raw: &[u8]) -> Result<ColorImage, ()> {
-    let img = image::load_from_memory(raw).map_err(|_| ())?.to_rgba8();
+    let mut img = image::load_from_memory(raw).map_err(|_| ())?;
+    if img.width().max(img.height()) > MAX_SIDE {
+        img = img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
+    }
+    let img = img.to_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied(
         [img.width() as usize, img.height() as usize],
         img.as_raw(),
@@ -161,6 +175,11 @@ mod tests {
         ));
         let mut c = ImageCache::new(jobs, ctx);
         c.budget = 2 * 32 * 32 * 4 + 10; // two 32x32 images fit
+        let tick = |c: &ImageCache| {
+            for _ in 0..2 {
+                c.ctx.run(Default::default(), |_| {});
+            }
+        };
         for name in ["a", "b"] {
             c.map.insert(name.into(), Slot::Loading);
             c.finish(Done {
@@ -168,6 +187,7 @@ mod tests {
                 result: typed(Ok(png(32))),
             });
         }
+        tick(&c);
         assert!(c.get("a").is_some()); // a becomes more recent than b
         c.map.insert("c".into(), Slot::Loading);
         c.finish(Done {
@@ -182,5 +202,28 @@ mod tests {
             result: typed(Ok(vec![1u8, 2, 3])),
         });
         assert!(c.failed("bad"));
+    }
+
+    #[test]
+    fn just_used_image_survives_budget() {
+        let ctx = Context::default();
+        let jobs = Rc::new(Jobs::new(
+            Client::new("http://127.0.0.1:1", None),
+            ctx.clone(),
+        ));
+        let mut c = ImageCache::new(jobs, ctx);
+        c.budget = 1; // smaller than any image
+        c.map.insert("a".into(), Slot::Loading);
+        c.finish(Done {
+            key: format!("{PREFIX}a"),
+            result: typed(Ok(png(32))),
+        });
+        assert!(c.get("a").is_some(), "drawn this frame, not evicted");
+    }
+
+    #[test]
+    fn decode_downscales() {
+        let img = decode(&png(MAX_SIDE + 100)).unwrap();
+        assert_eq!(img.size, [MAX_SIDE as usize; 2]);
     }
 }
