@@ -1,7 +1,7 @@
 ---
 id: M-88
 kind: gotcha
-status: proposed
+status: active
 route: map
 paths:
 - Map1.ldtk
@@ -16,7 +16,7 @@ refs:
 confidence: 0.6
 evidence: 1
 created: 2026-11-14T22:44:42Z
-updated: 2026-11-14T22:44:42Z
+updated: 2026-11-15T14:37:40Z
 ---
 
 # Fusion LDtk : uids d'entités en conflit entre deux branches

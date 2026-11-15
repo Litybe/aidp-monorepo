@@ -695,3 +695,6 @@
 {"ts":"2026-11-15T14:00:46.080468900Z","key":"GH-447","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
 {"ts":"2026-11-15T14:01:03.349116400Z","key":"GH-447","from":"in-progress","to":"todo","actor":"human","reason":"remis en dev depuis le studio"}
 {"ts":"2026-11-15T14:01:29.484919600Z","key":"GH-447","from":"todo","to":"todo","actor":"human","reason":"forced:ready forcée depuis le front"}
+{"ts":"2026-11-15T14:15:49.959036300Z","key":"GH-447","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T15:17:59.393054300Z","key":"GH-447","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T15:22:42.203875300Z","key":"GH-447","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
