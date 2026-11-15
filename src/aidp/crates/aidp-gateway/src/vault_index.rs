@@ -1,17 +1,15 @@
 //! In-memory index of the pipeline runs under `<vault>/Pipelines/<repo>/<ticket>/<run>/`: for each
 //! run its route, its stage token rows and its Pixellab usage and balance. It is built once, then
-//! refreshed incrementally on a background thread: a run is read again only when its
+//! refreshed one ticket at a time: a run is read again only when its
 //! `run-state.json` or its directory changed. The cost, usage and Pixellab routes read it instead
 //! of walking the vault. When the daemon gives it a database ([`warm`]), the index is also kept in
-//! SQLite ([`crate::vault_index_store`]): a restart loads it at once and refreshes it in the
-//! background. Reads always go to the in-memory structures; the database is only persistence.
+//! SQLite ([`crate::vault_index_store`]), the source of truth: the vault is walked once, when the
+//! database never scanned it, then one ticket at a time ([`refresh_ticket`]).
 
 use crate::cost_routes::route_of_state;
 use crate::models::constants::pixellab::{MAX_RUNS_PER_TICKET, PIPELINES_DIR};
 use crate::models::constants::vault_index::INDEX_DB_FILE;
-use crate::models::constants::vault_index::{
-    INDEX_REFRESH_TTL, MAX_SCAN_WORKERS, REFRESH_THREAD_NAME, WARM_THREAD_NAME,
-};
+use crate::models::constants::vault_index::{MAX_SCAN_WORKERS, WARM_THREAD_NAME};
 use crate::models::stored_run::StoredRun;
 use crate::pixellab_usage::{
     newest_of, summarize_run, ticket_usage_of, BalanceSnapshot, RunPixellabUsage,
@@ -22,9 +20,8 @@ use crate::ticket_cost::{stage_rows_of, StageRow};
 use crate::vault_index_store::IndexStore;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 /// What decides that a run must be read again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,9 +305,8 @@ fn scan(vault: &Path, previous: Option<&VaultSnapshot>) -> VaultSnapshot {
 }
 
 struct Slot {
-    current: Mutex<Option<(Arc<VaultSnapshot>, Instant)>>,
+    current: Mutex<Option<Arc<VaultSnapshot>>>,
     build: Mutex<()>,
-    refreshing: AtomicBool,
     database: Mutex<Option<PathBuf>>,
     store: Mutex<Option<Arc<IndexStore>>>,
 }
@@ -324,7 +320,6 @@ fn slot_of(vault: &Path) -> Arc<Slot> {
         Arc::new(Slot {
             current: Mutex::new(None),
             build: Mutex::new(()),
-            refreshing: AtomicBool::new(false),
             database: Mutex::new(None),
             store: Mutex::new(None),
         })
@@ -404,63 +399,28 @@ fn store_changes(
     }
 }
 
-fn start_refresh(slot: &Arc<Slot>, vault: &Path) {
-    if slot
-        .refreshing
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    let background = Arc::clone(slot);
-    let root = vault.to_path_buf();
-    let started = std::thread::Builder::new()
-        .name(REFRESH_THREAD_NAME.to_string())
-        .spawn(move || {
-            let before = lock(&background.current)
-                .as_ref()
-                .map(|(snapshot, _)| Arc::clone(snapshot));
-            let next = Arc::new(scan(&root, before.as_deref()));
-            *lock(&background.current) = Some((Arc::clone(&next), Instant::now()));
-            match before.as_deref() {
-                Some(earlier) => store_changes(&background, &root, earlier, &next, None),
-                None => store_all(&background, &root, &next),
-            }
-            background.refreshing.store(false, Ordering::SeqCst);
-        })
-        .is_ok();
-    if !started {
-        slot.refreshing.store(false, Ordering::SeqCst);
-    }
-}
-
-/// The index of `vault`. The first read loads it from the database when one holds a full scan
-/// (a background refresh follows), else builds it (later readers wait for that one build); an
-/// older one is answered at once while a background thread refreshes it.
+/// The index of `vault`. The first read loads it from the database when one holds a full scan,
+/// else builds it (later readers wait for that one build). It is never rescanned afterwards: a
+/// ticket is read again by [`refresh_ticket`] only.
 pub fn snapshot(vault: &Path) -> Arc<VaultSnapshot> {
     if vault.as_os_str().is_empty() {
         return Arc::new(VaultSnapshot::default());
     }
     let slot = slot_of(vault);
-    let known = lock(&slot.current).clone();
-    if let Some((snapshot, built_at)) = known {
-        if built_at.elapsed() >= INDEX_REFRESH_TTL {
-            start_refresh(&slot, vault);
-        }
+    if let Some(snapshot) = lock(&slot.current).clone() {
         return snapshot;
     }
     let _building = lock(&slot.build);
-    if let Some((snapshot, _)) = lock(&slot.current).clone() {
+    if let Some(snapshot) = lock(&slot.current).clone() {
         return snapshot;
     }
     if let Some(stored) = load_stored(&slot, vault) {
         let loaded = Arc::new(stored);
-        *lock(&slot.current) = Some((Arc::clone(&loaded), Instant::now()));
-        start_refresh(&slot, vault);
+        *lock(&slot.current) = Some(Arc::clone(&loaded));
         return loaded;
     }
     let built = Arc::new(scan(vault, None));
-    *lock(&slot.current) = Some((Arc::clone(&built), Instant::now()));
+    *lock(&slot.current) = Some(Arc::clone(&built));
     store_all(&slot, vault, &built);
     built
 }
@@ -487,25 +447,15 @@ pub fn refresh_ticket(vault: &Path, key: &str) -> Arc<VaultSnapshot> {
     }
     let next = Arc::new(VaultSnapshot::assemble(dirs));
     let slot = slot_of(vault);
-    {
-        let mut stored = lock(&slot.current);
-        let built_at = stored.as_ref().map_or_else(Instant::now, |(_, at)| *at);
-        *stored = Some((Arc::clone(&next), built_at));
-    }
+    *lock(&slot.current) = Some(Arc::clone(&next));
     store_changes(&slot, vault, &current, &next, Some(key));
     next
 }
 
-/// Makes the index of `vault` refresh in the background now.
-pub fn invalidate(vault: &Path) {
-    if vault.as_os_str().is_empty() {
-        return;
-    }
-    let slot = slot_of(vault);
-    let known = lock(&slot.current).is_some();
-    if known {
-        start_refresh(&slot, vault);
-    }
+/// The key of the ticket a run directory `<vault>/Pipelines/<repo>/<ticket>/<run>` belongs to.
+pub fn ticket_key_of_run_dir(run_dir: &Path) -> Option<String> {
+    let key = run_dir.parent()?.file_name()?;
+    Some(key.to_string_lossy().into_owned())
 }
 
 /// Drops the index of `vault`, memory and database: the next read walks the vault again.

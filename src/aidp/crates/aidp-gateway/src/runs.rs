@@ -1,6 +1,7 @@
 //! Best-effort link between a gateway session and the vault run it drives.
 //! Matches on the run id captured from the session stream; unreadable run states are skipped.
 
+use crate::models::constants::vault_index::EVENT_TICKET_KEY;
 use crate::models::enums::SessionStatus;
 use crate::models::{AidpCommand, CurrentGate};
 use aidp_core::models::run_state::{RunState, StageStatus};
@@ -16,7 +17,7 @@ pub(crate) const RUN_STATE_FILE: &str = "run-state.json";
 const PIPELINES_DIR: &str = "Pipelines";
 const GENERATED_PREFIX: char = '_';
 const MATCH_BY_RUN_ID: &str = "run_id";
-const SESSION_RUN_EVENT: &str = "session.run";
+pub(crate) const SESSION_RUN_EVENT: &str = "session.run";
 const LAST_WORKFLOW_FAILED: &str = "failed";
 const TRUNCATION_MARKER: &str = "\n\n[... tronqué]";
 const FENCE: &str = "````";
@@ -624,6 +625,7 @@ fn watch_running_sessions(
                 json!({
                     "sessionId": rec.id,
                     "runId": normalized["runId"],
+                    EVENT_TICKET_KEY: crate::vault_index::ticket_key_of_run_dir(&run_dir),
                     "status": normalized["status"],
                     "stage": stage_name,
                     "stageStatus": stage_status,
