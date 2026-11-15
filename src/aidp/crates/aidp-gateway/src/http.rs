@@ -914,7 +914,7 @@ fn spawn_cache_invalidator(app: &Arc<App>) {
                     app.route_caches.memory.clear();
                 } else if RUN_EVENTS.contains(&kind) || kind == crate::runs::SESSION_RUN_EVENT {
                     if let Some(key) = event[EVENT_TICKET_KEY].as_str() {
-                        crate::vault_index::refresh_ticket(&app.vault_root, key);
+                        crate::vault_index::refresh_ticket_changed(&app.vault_root, key);
                     }
                 }
             }
@@ -1602,7 +1602,7 @@ fn handle(app: Arc<App>, mut req: Request) {
             }
         }
     };
-    record_access(&reply, started);
+    record_access(&reply, started, &method, &path);
     let mut cors: Vec<Header> = Vec::new();
     if origin_allowed {
         cors.push(hdr(HEADER_ALLOW_ORIGIN, &origin_hdr));
@@ -1684,10 +1684,15 @@ fn reply_status(reply: &Reply) -> u16 {
 }
 
 /// Emits the access-log event with status and duration.
-fn record_access(reply: &Reply, started: Instant) {
+fn record_access(reply: &Reply, started: Instant, method: &Method, path: &str) {
     let status = reply_status(reply);
     let duration_ms = started.elapsed().as_millis() as u64;
     info!(status, duration_ms, "request handled");
+    if duration_ms >= crate::models::constants::slow_request::SLOW_REQUEST_THRESHOLD_MS
+        && !matches!(reply, Reply::Stream(_))
+    {
+        tracing::warn!(%method, path, status, elapsed_ms = duration_ms, "slow request");
+    }
 }
 
 fn hex_val(b: u8) -> Option<u8> {

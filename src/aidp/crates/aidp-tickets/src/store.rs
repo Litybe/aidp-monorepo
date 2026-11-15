@@ -13,9 +13,11 @@ use crate::model::{Source, Status, Ticket};
 use crate::models::enums::StateLabel;
 use crate::{index, note, order, safe_name};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// `<vault>/TODO`. `aidp_core::vault` has no equivalent const — `TODO/` is
 /// not part of the `Pipelines/`/`Knowledge/` layout that crate owns — but
@@ -82,16 +84,30 @@ impl TicketStore {
     /// load [`Config`] and [`Routing`].
     pub fn open(vault_root: &Path) -> anyhow::Result<TicketStore> {
         let root = vault_root.join(TODO_DIR);
-        fs::create_dir_all(&root)?;
-        fs::create_dir_all(root.join(STATE_DIR))?;
+        let state_dir = root.join(STATE_DIR);
+        if fs::metadata(&state_dir).is_err() {
+            fs::create_dir_all(&state_dir)?;
+        }
 
-        let config_path = root.join("config.yaml");
-        if !config_path.exists() {
+        let config_path = root.join(CONFIG_FILE);
+        if fs::metadata(&config_path).is_err() {
             fs::write(&config_path, config::default_yaml())?;
         }
 
-        let config = config::load(vault_root);
-        let routing = config::load_routing(vault_root);
+        let stamps = (stamp_of(&config_path), stamp_of(&root.join(ROUTING_FILE)));
+        let cached = lock(&CONFIG_CACHE)
+            .get(vault_root)
+            .filter(|(known, _, _)| *known == stamps)
+            .map(|(_, config, routing)| (config.clone(), routing.clone()));
+        let (config, routing) = cached.unwrap_or_else(|| {
+            let config = config::load(vault_root);
+            let routing = config::load_routing(vault_root);
+            lock(&CONFIG_CACHE).insert(
+                vault_root.to_path_buf(),
+                (stamps, config.clone(), routing.clone()),
+            );
+            (config, routing)
+        });
 
         Ok(TicketStore {
             root,
@@ -158,29 +174,32 @@ impl TicketStore {
         done_label: Option<&str>,
     ) -> Vec<(Ticket, PathBuf)> {
         let mut out = Vec::new();
+        let mut seen = HashSet::new();
 
         let Ok(entries) = fs::read_dir(&self.root) else {
             return out;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
+            if !entry.metadata().is_ok_and(|meta| meta.is_dir()) {
                 continue;
             }
+            let path = entry.path();
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };
             if name.starts_with('_') || name.starts_with('.') {
                 continue;
             }
-            collect_notes(&path, &filter.status, done_label, &mut out);
+            collect_notes(&path, &mut seen, &mut out);
             if filter.archived {
                 let archive = path.join(ARCHIVE_DIR);
                 if archive.is_dir() {
-                    collect_notes(&archive, &filter.status, done_label, &mut out);
+                    collect_notes(&archive, &mut seen, &mut out);
                 }
             }
         }
+
+        lock(&NOTE_CACHE).retain(|path, _| !path.starts_with(&self.root) || seen.contains(path));
 
         let mut out: Vec<(Ticket, PathBuf)> = out
             .into_iter()
@@ -404,6 +423,7 @@ impl TicketStore {
 
         if old_path != new_path {
             let _ = fs::remove_file(&old_path);
+            evict_note(&old_path);
         }
 
         self.reindex();
@@ -481,6 +501,8 @@ impl TicketStore {
                 tracing::warn!("failed to archive {}: {e}", path.display());
                 continue;
             }
+            evict_note(path);
+            evict_note(&dest);
             moved += 1;
         }
 
@@ -609,7 +631,41 @@ pub(crate) fn write_atomic(dest: &Path, content: &str) -> anyhow::Result<()> {
         let _ = fs::remove_file(dest);
     }
     fs::rename(&tmp, dest)?;
+    evict_note(dest);
     Ok(())
+}
+
+const CONFIG_FILE: &str = "config.yaml";
+const ROUTING_FILE: &str = "routing.yaml";
+
+/// Modification time and length of a file, `None` when it cannot be read.
+type Stamp = Option<(SystemTime, u64)>;
+type NoteCache = HashMap<PathBuf, (Stamp, Option<Ticket>)>;
+type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
+
+/// Parsed notes by path, re-read only when their stamp changes; `None` is a note that failed to parse.
+static NOTE_CACHE: OnceLock<Mutex<NoteCache>> = OnceLock::new();
+/// Parsed `config.yaml` and `routing.yaml` by vault root, with the stamps they were read at.
+static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
+#[cfg(test)]
+pub(crate) static NOTE_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn lock<T: Default>(slot: &'static OnceLock<Mutex<T>>) -> std::sync::MutexGuard<'static, T> {
+    slot.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn stamp_of(path: &Path) -> Stamp {
+    fs::metadata(path)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
+}
+
+/// Forgets the cached note at `path`, so the next listing reads it again.
+fn evict_note(path: &Path) {
+    lock(&NOTE_CACHE).remove(path);
 }
 
 /// Statuses of a ticket the live listing leaves out.
@@ -642,45 +698,55 @@ fn is_finished(ticket: &Ticket, done_label: &str) -> bool {
 ///
 /// `done_label` set means finished tickets are left out: a note whose peeked status is `done` or
 /// `cancelled` is skipped like one outside `status_filter`.
-fn collect_notes(
-    dir: &Path,
-    status_filter: &[Status],
-    done_label: Option<&str>,
-    out: &mut Vec<(Ticket, PathBuf)>,
-) {
+fn collect_notes(dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(Ticket, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if !name.ends_with(".md") || name.starts_with('_') {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !meta.is_file() || !name.ends_with(".md") || name.starts_with('_') {
             continue;
         }
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                if !status_filter.is_empty() || done_label.is_some() {
-                    if let Some(s) = note::peek_status(&text) {
-                        let outside = !status_filter.is_empty() && !status_filter.contains(&s);
-                        let finished = done_label.is_some() && FINISHED_STATUSES.contains(&s);
-                        if outside || finished {
-                            continue;
+        let path = entry.path();
+        seen.insert(path.clone());
+        let stamp = meta.modified().ok().map(|modified| (modified, meta.len()));
+        let cached = lock(&NOTE_CACHE)
+            .get(&path)
+            .filter(|(known, _)| stamp.is_some() && *known == stamp)
+            .map(|(_, ticket)| ticket.clone());
+        let ticket = match cached {
+            Some(ticket) => ticket,
+            None => {
+                #[cfg(test)]
+                NOTE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let ticket = match fs::read_to_string(&path) {
+                    Ok(text) => match note::parse(&text) {
+                        Ok(parsed) => Some(parsed.ticket),
+                        Err(e) => {
+                            tracing::warn!(
+                                "skipping unreadable ticket note {}: {e}",
+                                path.display()
+                            );
+                            None
                         }
-                    }
-                }
-                match note::parse(&text) {
-                    Ok(parsed) => out.push((parsed.ticket, path.clone())),
+                    },
                     Err(e) => {
-                        tracing::warn!("skipping unreadable ticket note {}: {e}", path.display())
+                        tracing::warn!("failed to read {}: {e}", path.display());
+                        continue;
                     }
-                }
+                };
+                lock(&NOTE_CACHE).insert(path.clone(), (stamp, ticket.clone()));
+                ticket
             }
-            Err(e) => tracing::warn!("failed to read {}: {e}", path.display()),
+        };
+        if let Some(ticket) = ticket {
+            out.push((ticket, path));
         }
     }
 }
@@ -719,6 +785,10 @@ struct CounterFile {
 #[cfg(test)]
 #[path = "../tests/unit/live_listing_tests.rs"]
 mod live_listing_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/store_cache_tests.rs"]
+mod store_cache_tests;
 
 #[cfg(test)]
 mod tests {

@@ -38,6 +38,7 @@ pub mod session_context;
 pub mod session_profile;
 pub mod session_resume;
 pub mod skill_paths;
+pub mod slow_request;
 pub mod static_ui;
 pub mod task_isolation;
 pub mod task_scope;
