@@ -1828,6 +1828,35 @@ fn it_a_merge_is_refused_until_a_human_step_of_the_run_is_approved() {
 }
 
 #[test]
+fn it_a_merge_into_a_parent_branch_needs_no_approval_but_one_into_main_does() {
+    let harness = Harness::new("flows_merge_guard_base");
+    let engine = harness.engine();
+    let bug = json!({
+        "key": "LOC-83", "service": SERVICE, "source": "github",
+        "github": { "base_branch": "feat/GH-5" },
+    });
+    let main_bug = json!({
+        "key": "LOC-84", "service": SERVICE, "source": "github",
+        "github": { "base_branch": "main" },
+    });
+    engine.start(bug, Some("human-merge"), None).unwrap();
+    engine.start(main_bug, Some("human-merge"), None).unwrap();
+    wait_for("the approval gates", || {
+        step_status(&engine, "LOC-83", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+            && step_status(&engine, "LOC-84", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    assert!(engine
+        .executor()
+        .merge_refusal(&merge_job("LOC-83", "merge:0:run_action"))
+        .is_none());
+    assert!(engine
+        .executor()
+        .merge_refusal(&merge_job("LOC-84", "merge:0:run_action"))
+        .is_some());
+}
+
+#[test]
 fn it_a_merge_asked_by_hand_is_not_held_back_by_the_guard() {
     let harness = Harness::new("flows_merge_guard_manual");
     let engine = harness.engine();

@@ -4,8 +4,10 @@
 # created from `origin/feat/GH-<parent>`, never from the default branch), unity-implement (track `bug`: the failing repro test first),
 # devil's advocate unity-review <-> unity-fix loop. The PR of the bug targets `feat/GH-<parent>`, never `main` (the pipelines read the
 # `base_branch` input the daemon takes from the ticket).
-# HUMAN-VALIDATED MERGE: a merge is ALWAYS validated by a human. `gh.pr_ready`, label `awaiting-merge`, then the unconditional human step
-# `merge_approval`, then `gh.merge` merges the PR into `feat/GH-<parent>` (`gh.merge` keeps its head check and its merge gate: a red gate or a moved head escalates the step). A loop that runs out of
+# AUTOMATIC MERGE INTO THE PARENT BRANCH: `gh.pr_ready`, label `awaiting-merge`, then `gh.merge` merges the PR into `feat/GH-<parent>` with no
+# human approval (`gh.merge` keeps its head check and its merge gate: a red gate or a moved head escalates the step). The human step
+# `merge_approval` runs only when the ticket's base is the default branch (`main`/`master`) or absent; the daemon enforces the same rule
+# (`aidp_flows::approval::merge_is_authorized`), so a merge into `main` stays human-validated. A loop that runs out of
 # rounds without a `done` verdict labels the bug `blocked` and ends the run `escalated`: nothing is merged. GitHub only closes an issue
 # when its PR reaches the default branch, so `gh.issue_close` closes the bug after the merge: the parent, which waited on this open
 # blocker, goes back to the test lane by itself. The final PR of the parent toward `main` stays the human's decision.
@@ -14,7 +16,7 @@
 # Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_review_rounds. The step ids `ready` and `merge` move
 # the ticket status to in-review and done.
 id: game-bug-code
-version: 3
+version: 4
 inputs:
   ticket: { required: true }
 settings:
@@ -57,7 +59,7 @@ steps:
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue non validée : bug bloqué, rien n'est mergé" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans sa branche de base ? (validation humaine obligatoire)", choices: [approve] }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans la branche par défaut ? (validation humaine obligatoire)", choices: [approve], when: "!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master'" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
   # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,
