@@ -4,6 +4,7 @@ use serde_json::json;
 const HUMAN_MERGE: &str = include_str!("../fixtures/step_control/human_merge.yaml");
 const HUMAN_MERGE_LOOP: &str = include_str!("../fixtures/step_control/human_merge_loop.yaml");
 const HUMAN_THEN_NOOP: &str = include_str!("../fixtures/step_control/human_then_noop.yaml");
+const BUG_MERGE: &str = include_str!("../fixtures/step_control/bug_merge.yaml");
 const MERGE_ONLY: &str = include_str!("../fixtures/step_control/merge_only.yaml");
 const PIPELINE_THEN_NOOP: &str = include_str!("../fixtures/step_control/pipeline_then_noop.yaml");
 const WAIT_ONLY: &str = include_str!("../fixtures/step_control/wait_only.yaml");
@@ -455,4 +456,47 @@ fn a_pipeline_ending_while_asked_clears_the_mark() {
     assert_eq!(row.status, StepStatus::Done);
     assert_eq!(row.reason, None);
     assert!(has_effect(&stepped, "build:0:resolve_inbox"));
+}
+
+fn start_with_base(def: &FlowDef, base: Option<&str>) -> Stepped {
+    let github = base.map_or(json!({}), |name| json!({"base_branch": name}));
+    let event = Event::Start {
+        ticket: json!({"source": "github", "key": KEY, "github": github}),
+        at: AT.to_string(),
+        entry: None,
+    };
+    advance(def, FlowState::new(KEY, def.clone()), event).unwrap()
+}
+
+#[test]
+fn a_merge_into_a_parent_branch_needs_no_human_approval() {
+    let def = def_of(BUG_MERGE);
+    let started = start_with_base(&def, Some("feat/GH-5"));
+
+    assert_eq!(
+        step_state(&started, STEP_APPROVAL).status,
+        StepStatus::Skipped
+    );
+    assert!(effect_ids(&started)
+        .iter()
+        .any(|id| id.starts_with(STEP_MERGE)));
+    assert!(crate::approval::merge_is_authorized(&started.0));
+    assert!(!crate::approval::holds_human_approval(&started.0));
+}
+
+#[test]
+fn a_merge_into_the_default_branch_keeps_its_human_approval() {
+    let def = def_of(BUG_MERGE);
+    for base in [None, Some("main"), Some("master")] {
+        let started = start_with_base(&def, base);
+
+        assert_eq!(
+            step_state(&started, STEP_APPROVAL).status,
+            StepStatus::WaitingHuman
+        );
+        assert!(!crate::approval::merge_is_authorized(&started.0));
+
+        let approved = send(&def, started, decide(STEP_APPROVAL, DECISION_APPROVE));
+        assert!(crate::approval::merge_is_authorized(&approved.0));
+    }
 }
