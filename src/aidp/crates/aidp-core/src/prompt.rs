@@ -2,8 +2,8 @@
 //! Rule: paths only, never inline upstream artifact bodies.
 
 use crate::expr::{self, EvalCtx};
-use crate::models::constants::knowledge_context::KNOWLEDGE_BLOCK_HEADING;
 use crate::model_policy::effective_tier;
+use crate::models::constants::knowledge_context::KNOWLEDGE_BLOCK_HEADING;
 use crate::models::enums::{AgentRole, ModelTier};
 use crate::models::prompt_form::PromptForm;
 use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};

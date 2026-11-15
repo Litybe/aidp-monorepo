@@ -382,6 +382,11 @@ impl Ctl {
     }
 }
 
+/// Keys to invalidate for a drained batch of events, each once.
+fn batch_keys(events: &[BusEvent]) -> std::collections::BTreeSet<String> {
+    events.iter().flat_map(keys_for_event).collect()
+}
+
 pub struct Realtime {
     rx: Receiver<Msg>,
     ctl: Arc<Ctl>,
@@ -415,6 +420,7 @@ impl Realtime {
 
     /// Applies what the stream thread reported to the store (UI thread, once per frame).
     pub fn poll(&mut self, store: &mut Store) {
+        let mut batch = Vec::new();
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Phase(p, attempts) => {
@@ -425,14 +431,15 @@ impl Realtime {
                     self.attempts = attempts;
                 }
                 Msg::Event(e) => {
-                    for key in keys_for_event(&e) {
-                        store.invalidate(&key);
-                    }
+                    batch.push(e.clone());
                     self.fresh.push(e.clone());
                     self.recent.push(e);
                 }
                 Msg::Resync => store.invalidate_all(),
             }
+        }
+        for key in batch_keys(&batch) {
+            store.invalidate(&key);
         }
     }
 
@@ -533,12 +540,18 @@ fn read_events(
     let mut reader = BufReader::new(reader);
     let mut parser = SseParser::default();
     let mut buf = Vec::new();
+    let superseded =
+        || ctl.stop.load(Ordering::Relaxed) || ctl.generation.load(Ordering::Relaxed) != generation;
     loop {
-        if ctl.stop.load(Ordering::Relaxed) || ctl.generation.load(Ordering::Relaxed) != generation
-        {
+        if superseded() {
             return;
         }
-        match reader.read_until(b'\n', &mut buf) {
+        let read = reader.read_until(b'\n', &mut buf);
+        // A blocked read may return after stop/restart: drop what it brought.
+        if superseded() {
+            return;
+        }
+        match read {
             Ok(0) => return,
             Ok(_) if buf.ends_with(b"\n") => {
                 let line = String::from_utf8_lossy(&buf).into_owned();
@@ -839,6 +852,42 @@ mod tests {
             ts: 0.0,
             data,
         }
+    }
+
+    #[test]
+    fn batch_dedupes_keys() {
+        let e = ev("ticket.status", serde_json::json!({"key":"K-1"}));
+        let one = batch_keys(std::slice::from_ref(&e));
+        assert!(!one.is_empty());
+        assert_eq!(batch_keys(&[e.clone(), e.clone(), e]), one);
+    }
+
+    #[test]
+    fn superseded_reader_drops_events() {
+        // The reader is superseded (restart) while its read is blocked, then delivers an event.
+        struct RestartOnRead(Arc<Ctl>, &'static [u8]);
+        impl std::io::Read for RestartOnRead {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                self.0.generation.fetch_add(1, Ordering::Relaxed);
+                let n = self.1.len().min(out.len());
+                out[..n].copy_from_slice(&self.1[..n]);
+                self.1 = &self.1[n..];
+                Ok(n)
+            }
+        }
+        let ctl = Arc::new(Ctl::default());
+        let line = b"data: {\"id\":4,\"type\":\"ticket.status\",\"ts\":12,\"data\":{}}\n\n";
+        let got = std::cell::Cell::new(0);
+        let mut t = GapTracker::new(0.0);
+        t.opened(false);
+        read_events(
+            Box::new(RestartOnRead(ctl.clone(), line)),
+            &mut t,
+            &|_| got.set(got.get() + 1),
+            &ctl,
+            0,
+        );
+        assert_eq!(got.get(), 0);
     }
 
     #[test]
