@@ -145,34 +145,42 @@ pub fn proofs_tab(ui: &mut Ui, cx: &mut Cx, run_ids: &[String]) {
         return ui::muted(ui, "Aucune capture ni GIF.");
     }
     let t = theme::get();
-    ui.horizontal_wrapped(|ui| {
-        for (run, f) in images {
-            ui::card(ui, |ui| {
-                ui.set_width(224.0);
-                let path = run_files_path(run, &f.path);
-                match cx.images.get(&path) {
-                    Some(tex) => {
-                        ui.add(
-                            egui::Image::from_texture(egui::load::SizedTexture::from_handle(&tex))
+    // card = 224 content + frame margins (both sides) + 2 stroke
+    let sp = ui.spacing().item_spacing.x;
+    let card_w = 224.0 + 2.0 * theme::CARD_PAD as f32 + 2.0;
+    let cols = (((ui.available_width() + sp) / (card_w + sp)).floor() as usize).max(1);
+    for row in images.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            for (run, f) in row {
+                ui::card(ui, |ui| {
+                    ui.set_width(224.0);
+                    let path = run_files_path(run, &f.path);
+                    match cx.images.get(&path) {
+                        Some(tex) => {
+                            ui.add(
+                                egui::Image::from_texture(egui::load::SizedTexture::from_handle(
+                                    &tex,
+                                ))
                                 .max_size(egui::vec2(224.0, 192.0))
                                 .maintain_aspect_ratio(true),
-                        );
+                            );
+                        }
+                        None if cx.images.failed(&path) => ui::muted(ui, "Image illisible."),
+                        None => ui::muted(ui, "Chargement…"),
                     }
-                    None if cx.images.failed(&path) => ui::muted(ui, "Image illisible."),
-                    None => ui::muted(ui, "Chargement…"),
-                }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("{} · {}", f.path, bytes(f.size)))
-                            .small()
-                            .color(t.ink_faint),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{} · {}", f.path, bytes(f.size)))
+                                .small()
+                                .color(t.ink_faint),
+                        )
+                        .truncate(),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(&f.path);
-            });
-        }
-    });
+                    .on_hover_text(&f.path);
+                });
+            }
+        });
+    }
 }
 
 fn assumption_text(v: &Value, keys: &[&str]) -> Option<String> {
