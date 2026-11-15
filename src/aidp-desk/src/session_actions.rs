@@ -40,7 +40,7 @@ pub fn export_path(id: &str) -> std::path::PathBuf {
 pub fn buttons(ui: &mut Ui, cx: &mut Cx, id: &str, status: &str) {
     let a = allowed(status);
     let base = format!("/sessions/{}", enc(id));
-    ui.add_enabled_ui(a.interrupt, |ui| {
+    if a.interrupt {
         cx.action_button(
             ui,
             &format!("interrupt:{id}"),
@@ -49,8 +49,8 @@ pub fn buttons(ui: &mut Ui, cx: &mut Cx, id: &str, status: &str) {
             None,
             Some("Tour interrompu"),
         );
-    });
-    ui.add_enabled_ui(a.cancel, |ui| {
+    }
+    if a.cancel {
         if ui::confirm_button(ui, &format!("cancel:{id}"), "Annuler", Tone::Danger) {
             cx.post(
                 &format!("cancel:{id}"),
@@ -60,7 +60,7 @@ pub fn buttons(ui: &mut Ui, cx: &mut Cx, id: &str, status: &str) {
             );
             cx.invalidate(keys::SESSIONS);
         }
-    });
+    }
     export_button(ui, cx, id);
 }
 
