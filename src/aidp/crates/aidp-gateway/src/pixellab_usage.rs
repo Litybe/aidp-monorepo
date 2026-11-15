@@ -266,30 +266,6 @@ pub fn aggregate_ticket(vault: &Path, key: &str) -> TicketPixellabUsage {
     )
 }
 
-fn all_run_dirs(vault: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(repos) = std::fs::read_dir(vault.join(PIPELINES_DIR)) else {
-        return Vec::new();
-    };
-    let mut runs = Vec::new();
-    for repo in repos.flatten() {
-        let Ok(features) = std::fs::read_dir(repo.path()) else {
-            continue;
-        };
-        for feature in features.flatten().filter(|e| e.path().is_dir()) {
-            let Ok(entries) = std::fs::read_dir(feature.path()) else {
-                continue;
-            };
-            runs.extend(
-                entries
-                    .flatten()
-                    .filter(|e| e.path().is_dir())
-                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())),
-            );
-        }
-    }
-    runs
-}
-
 /// The newest of `candidates` by date, the first of equal dates.
 pub fn newest_of(candidates: impl Iterator<Item = BalanceSnapshot>) -> Option<BalanceSnapshot> {
     let mut best: Option<BalanceSnapshot> = None;
@@ -303,16 +279,6 @@ pub fn newest_of(candidates: impl Iterator<Item = BalanceSnapshot>) -> Option<Ba
         best = Some(candidate);
     }
     best
-}
-
-/// Scans every run of the vault for the newest recorded balance (`balanceAfter`, else `balanceBefore`).
-/// Walks the vault; the routes read [`crate::vault_index`] instead.
-pub fn scan_latest_balance(vault: &Path) -> Option<BalanceSnapshot> {
-    newest_of(
-        all_run_dirs(vault)
-            .iter()
-            .filter_map(|(run_id, dir)| summarize_run(run_id, dir).balance),
-    )
 }
 
 /// The newest balance any run recorded, read from the vault index.
