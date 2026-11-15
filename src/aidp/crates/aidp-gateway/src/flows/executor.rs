@@ -373,6 +373,16 @@ impl Executor {
         }
         ticket.autopilot.flow = Some(state.def.id.clone());
         tickets.save(&mut ticket, &body, &extra)?;
+        let mut ledger_reason = FlowTicketReason::StatusSync.as_str().to_string();
+        if target == Status::Blocked {
+            let failure = state.steps.values().find_map(|step| {
+                let stopped = matches!(step.status, StepStatus::Failed | StepStatus::Escalated);
+                step.detail.as_deref().filter(|_| stopped)
+            });
+            if let Some(detail) = failure {
+                ledger_reason = format!("{ledger_reason}: {detail}");
+            }
+        }
         if moves {
             ledger::append(
                 vault,
@@ -382,7 +392,7 @@ impl Executor {
                     from: Some(from),
                     to: target,
                     actor: Actor::Flow,
-                    reason: Some(FlowTicketReason::StatusSync.as_str().to_string()),
+                    reason: Some(ledger_reason),
                     session_id: None,
                 },
             );

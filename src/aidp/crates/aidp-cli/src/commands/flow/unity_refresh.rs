@@ -45,14 +45,20 @@ pub(super) fn run(workspace: &Path, environment: &Environment<'_>) -> UnityRefre
     if !is_unity_project(workspace) {
         return skipped(
             REASON_NOT_UNITY_PROJECT,
-            "no Unity project in the workspace",
+            &format!(
+                "{REASON_NOT_UNITY_PROJECT}: no Unity project found in {}",
+                workspace.display()
+            ),
         );
     }
     let processes = environment.processes.unity_processes();
     if find_editor(&processes, &workspace.to_string_lossy()).is_none() {
         return skipped(
             REASON_EDITOR_CLOSED,
-            "no Unity editor open on the workspace",
+            &format!(
+                "{REASON_EDITOR_CLOSED}: the Unity Editor is not running for project {}; open it, then retry",
+                workspace.display()
+            ),
         );
     }
 

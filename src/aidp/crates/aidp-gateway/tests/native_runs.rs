@@ -955,7 +955,11 @@ fn autonomy_stage_blocked_twice_fails_with_the_blocked_twice_reason() {
     assert_eq!(view.status, NativeRunStatus::Paused, "{}", describe(&view));
     let row = view.stage(ASK_STAGE).unwrap();
     assert_eq!(row.status, NativeStageStatus::Failed);
-    assert_eq!(row.reason.as_deref(), Some(BLOCKED_TWICE_REASON));
+    assert!(row
+        .reason
+        .as_deref()
+        .unwrap()
+        .starts_with(BLOCKED_TWICE_REASON));
     assert_eq!(harness.provider.count(ASK_STAGE), 2);
     assert_eq!(harness.provider.count(AFTER_STAGE), 0);
 }

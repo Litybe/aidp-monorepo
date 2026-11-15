@@ -1,9 +1,11 @@
 //! Autonomous runs: a question becomes an assumption, a second block fails the stage.
 
 use crate::models::constants::autonomy::{
-    ANSWER_FIELD_SEPARATOR, ANSWER_LINE_PREFIX, ANSWER_LINE_SEPARATOR, NO_OPTION_CHOICE,
-    RETRY_HEADING, RETRY_INTRO,
+    ANSWER_FIELD_SEPARATOR, ANSWER_LINE_PREFIX, ANSWER_LINE_SEPARATOR, BLOCKED_FIRST_REPLY_LABEL,
+    BLOCKED_QUESTIONS_LABEL, BLOCKED_QUESTION_SEPARATOR, BLOCKED_SECOND_REPLY_LABEL,
+    BLOCKED_TWICE_EXPLANATION, NO_OPTION_CHOICE, RETRY_HEADING, RETRY_INTRO,
 };
+use crate::models::enums::native_reason::NativeReason;
 use crate::models::native_question::NativeQuestion;
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use aidp_core::models::assumption::Assumption;
@@ -58,6 +60,33 @@ pub fn retry_note(answers: &[Assumption]) -> String {
         })
         .collect();
     format!("{RETRY_HEADING}{RETRY_INTRO}{lines}")
+}
+
+/// The `blocked-twice` reason, explained with both replies' summaries and the open questions.
+pub fn blocked_twice_reason(first_summary: &str, second: &NativeReplyEnvelope) -> String {
+    let mut reason = format!(
+        "{}{BLOCKED_TWICE_EXPLANATION}",
+        NativeReason::BlockedTwice.as_str()
+    );
+    for (label, summary) in [
+        (BLOCKED_FIRST_REPLY_LABEL, first_summary),
+        (BLOCKED_SECOND_REPLY_LABEL, second.summary.as_str()),
+    ] {
+        if !summary.is_empty() {
+            reason.push_str(label);
+            reason.push_str(summary);
+        }
+    }
+    let questions: Vec<&str> = second
+        .ask_user_questions
+        .iter()
+        .map(|question| question.question.as_str())
+        .collect();
+    if !questions.is_empty() {
+        reason.push_str(BLOCKED_QUESTIONS_LABEL);
+        reason.push_str(&questions.join(BLOCKED_QUESTION_SEPARATOR));
+    }
+    reason
 }
 
 /// What a blocked first reply journals: its own declared assumptions, then the auto-answers.

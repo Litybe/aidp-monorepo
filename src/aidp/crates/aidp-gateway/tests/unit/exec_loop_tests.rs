@@ -435,6 +435,22 @@ fn blocked_twice_fails_the_stage_with_its_reason() {
     assert_eq!(row.reason.as_deref(), Some(BLOCKED_TWICE_VALUE));
 }
 
+const FIRST_SUMMARY: &str = "no editor";
+const EXPECTED_BLOCKED_TWICE_REASON: &str = "blocked-twice: the agent replied \"blocked\" again after one automatic retry with auto-chosen answers. First reply: no editor. Agent summary: still stuck. Open questions: Which database?";
+
+/// The blocked-twice reason keeps its code as prefix and carries both summaries and the questions.
+#[test]
+fn blocked_twice_reason_is_explicit() {
+    let second: NativeReplyEnvelope = serde_json::from_str(
+        r#"{"status":"blocked","summary":"still stuck","ask_user_questions":[{"id":"q1","question":"Which database?"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        blocked_twice_reason(FIRST_SUMMARY, &second),
+        EXPECTED_BLOCKED_TWICE_REASON
+    );
+}
+
 /// The first blocked reply's own assumptions are journaled with the auto-answers.
 #[test]
 fn first_reply_assumptions_are_journaled_on_a_block() {

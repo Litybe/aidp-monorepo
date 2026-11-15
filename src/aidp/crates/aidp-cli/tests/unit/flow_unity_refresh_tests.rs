@@ -62,6 +62,8 @@ fn a_closed_editor_is_skipped_without_a_request() {
     let report = run(dir.path(), &environment(&none, 100));
     assert!(report.skipped);
     assert_eq!(report.reason.as_deref(), Some(REASON_EDITOR_CLOSED));
+    assert!(report.message.starts_with(REASON_EDITOR_CLOSED));
+    assert!(report.message.contains("not running"));
     assert!(!std::fs::exists(dir.path().join(".aidp")).unwrap());
 }
 
