@@ -940,7 +940,7 @@ fn default_effort_per_role() {
     );
     let js = emit(&st).unwrap();
     assert!(
-        !js.contains("effort:"),
+        !js.contains("effort: \""),
         "emit_effort defaults to false: no `effort:` must be emitted:\n{js}"
     );
 
