@@ -428,6 +428,15 @@ pub fn snapshot(vault: &Path) -> Arc<VaultSnapshot> {
 /// The index with the runs of ticket `key` read again now, for the callers that decide on them
 /// (the ticket ceilings). The other tickets stay as indexed.
 pub fn refresh_ticket(vault: &Path, key: &str) -> Arc<VaultSnapshot> {
+    refresh_ticket_with(vault, key, true)
+}
+
+/// Like [`refresh_ticket`], but a run whose signature did not change keeps its summary.
+pub fn refresh_ticket_changed(vault: &Path, key: &str) -> Arc<VaultSnapshot> {
+    refresh_ticket_with(vault, key, false)
+}
+
+fn refresh_ticket_with(vault: &Path, key: &str, force: bool) -> Arc<VaultSnapshot> {
     let current = snapshot(vault);
     if vault.as_os_str().is_empty() {
         return current;
@@ -441,7 +450,7 @@ pub fn refresh_ticket(vault: &Path, key: &str) -> Arc<VaultSnapshot> {
     for (repo, repo_dir) in sub_directories(&vault.join(PIPELINES_DIR)) {
         let path = repo_dir.join(key);
         if path.is_dir() {
-            let dir = scan_ticket_dir(&repo, key, &path, current.dirs.get(&path), true);
+            let dir = scan_ticket_dir(&repo, key, &path, current.dirs.get(&path), force);
             dirs.insert(path, dir);
         }
     }

@@ -35,7 +35,11 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AIDP Desk")
-            .with_icon(std::sync::Arc::new(egui::IconData { rgba: include_bytes!("../../assets/logo/aidp-64.rgba").to_vec(), width: 64, height: 64 }))
+            .with_icon(std::sync::Arc::new(egui::IconData {
+                rgba: include_bytes!("../../assets/logo/aidp-64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            }))
             .with_inner_size(if std::env::var_os("AIDP_DESK_SHOTS").is_some() {
                 [1400.0, 900.0]
             } else {

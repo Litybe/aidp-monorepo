@@ -157,31 +157,6 @@ pub fn parse(text: &str) -> anyhow::Result<ParsedNote> {
     })
 }
 
-/// A fast-path hint at a note's `status`, without the full YAML-to-`Ticket`
-/// deserialize [`parse`] does.
-///
-/// Reuses the same [`normalise_body`] + `strip_prefix("---\n")` +
-/// [`split_frontmatter`] steps `parse` itself uses, then parses the
-/// frontmatter block as a bare `serde_yaml::Value` and reads its `status`
-/// key. This is a HINT only, never a source of truth or of errors: any
-/// failure at any step (not frontmatter-shaped, no `status` key, unparseable
-/// status) returns `None`, and every caller must fall back to the real
-/// [`parse`] path on `None` — today's error-reporting-and-skip behaviour for
-/// a genuinely broken note must stay unchanged. See `store::collect_notes`,
-/// this function's one caller.
-pub(crate) fn peek_status(text: &str) -> Option<crate::model::Status> {
-    let normalised = normalise_body(text);
-    let after_open = normalised.strip_prefix("---\n")?;
-    let (yaml_str, _body) = split_frontmatter(after_open)?;
-    let value: serde_yaml::Value = serde_yaml::from_str(yaml_str).ok()?;
-    let mapping = match value {
-        serde_yaml::Value::Mapping(m) => m,
-        _ => return None,
-    };
-    let status_value = mapping.get("status")?;
-    serde_yaml::from_value(status_value.clone()).ok()
-}
-
 /// Rebuild a ticket note from its parts.
 ///
 /// The frontmatter is fully rewritten every time — this is never a
@@ -815,59 +790,6 @@ mod tests {
                 .contains("```yaml\n---\nnot: frontmatter\n---\n```"),
             "the body's own --- fence must survive untouched: {:?}",
             parsed.body
-        );
-    }
-
-    fn minimal_note(status: &str) -> String {
-        format!(
-            concat!(
-                "---\n",
-                "aidp: ticket\n",
-                "key: LOC-8\n",
-                "source: local\n",
-                "type: Task\n",
-                "summary: \"Minimal ticket\"\n",
-                "status: {}\n",
-                "priority: Medium\n",
-                "service: aidp-viewer\n",
-                "created: 2026-09-10T08:12:00Z\n",
-                "updated: 2026-09-10T08:12:00Z\n",
-                "---\n",
-                "# LOC-8 - Minimal ticket\n",
-            ),
-            status
-        )
-    }
-
-    #[test]
-    fn peek_status_matches_full_parse() {
-        for status in ["todo", "queued", "in-progress", "done", "blocked"] {
-            let note = minimal_note(status);
-            let peeked = peek_status(&note)
-                .unwrap_or_else(|| panic!("peek_status must recognise status `{status}`"));
-            let parsed = parse(&note)
-                .unwrap_or_else(|e| panic!("full parse of `{status}` must succeed: {e}"));
-            assert_eq!(
-                peeked, parsed.ticket.status,
-                "peek_status must agree with the full parse for `{status}`"
-            );
-        }
-    }
-
-    #[test]
-    fn peek_status_is_none_for_garbage() {
-        assert_eq!(peek_status(""), None);
-        assert_eq!(peek_status("not frontmatter at all"), None);
-        assert_eq!(peek_status("---\nno closing delimiter\n"), None);
-        assert_eq!(
-            peek_status("---\naidp: ticket\nno_status_key: true\n---\nbody\n"),
-            None,
-            "a frontmatter with no status key must return None, not panic"
-        );
-        assert_eq!(
-            peek_status("---\naidp: ticket\nstatus: not-a-real-status\n---\nbody\n"),
-            None,
-            "an unparseable status value must return None, not panic"
         );
     }
 }

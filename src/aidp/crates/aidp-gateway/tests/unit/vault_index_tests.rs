@@ -206,6 +206,31 @@ fn refresh_ticket_reads_a_ticket_again_even_when_its_run_state_did_not_change() 
 }
 
 #[test]
+fn refresh_ticket_changed_reuses_unchanged_runs_and_reads_changed_ones() {
+    let vault = seeded_vault();
+    let before = snapshot(vault.path());
+    let reused = refresh_ticket_changed(vault.path(), TICKET);
+    assert!(Arc::ptr_eq(
+        &pick(&before, OLD_RUN),
+        &pick(&reused, OLD_RUN)
+    ));
+    write_state(
+        vault.path(),
+        REPO,
+        TICKET,
+        NEW_RUN,
+        ART_PIPELINE,
+        BIG_TOKENS,
+    );
+    let changed = refresh_ticket_changed(vault.path(), TICKET);
+    assert!(Arc::ptr_eq(
+        &pick(&before, OLD_RUN),
+        &pick(&changed, OLD_RUN)
+    ));
+    assert_eq!(pick(&changed, NEW_RUN).stages[0].tokens.input, BIG_TOKENS);
+}
+
+#[test]
 fn forget_makes_the_next_read_rebuild() {
     let vault = TempWorkspace::new("vault-index-forget");
     write_state(vault.path(), REPO, TICKET, NEW_RUN, ART_PIPELINE, 1);

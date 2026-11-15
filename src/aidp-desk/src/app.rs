@@ -109,10 +109,7 @@ impl App {
             let summary = note.key.as_deref().and_then(|k| {
                 let q = self
                     .store
-                    .get::<crate::api::types::List<crate::api::types::Ticket>>(
-                        keys::TICKET_LIST,
-                        "/tickets",
-                    );
+                    .peek::<crate::api::types::List<crate::api::types::Ticket>>(keys::TICKET_LIST);
                 let t = q.data?.0.iter().find(|t| t.key == k)?.summary.clone();
                 Some(t)
             });
