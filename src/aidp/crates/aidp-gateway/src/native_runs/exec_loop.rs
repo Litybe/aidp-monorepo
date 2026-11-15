@@ -1,7 +1,9 @@
 //! Drives the execution plan of a run, one session per stage.
 //! Mirrors the Workflow semantics: conditions, loops, fan-out, gates, composites, plan tasks.
 
-use super::autonomy::{auto_answers, blocked_journal, needs_auto_answer, retry_note};
+use super::autonomy::{
+    auto_answers, blocked_journal, blocked_twice_reason, needs_auto_answer, retry_note,
+};
 use super::dispatch::Dispatcher;
 use super::reply::{HAS_BLOCKING_KEY, REPLY_FILE, UNEVALUATED_KEY};
 use super::scope_guard;
@@ -816,9 +818,11 @@ impl RunExec {
                 job.prompt = format!("{}{}", job.prompt, retry_note(&answers));
                 let journal = blocked_journal(&spec.name, envelope, answers);
                 self.store.add_assumptions(&spec.name, journal)?;
+                let first_summary = envelope.summary.clone();
                 run = self.dispatcher.run_job(&job)?;
-                if blocked_reply(&run).is_some() {
-                    return self.fail_stage(&spec.name, NativeReason::BlockedTwice.as_str());
+                if let Some(second) = blocked_reply(&run) {
+                    let reason = blocked_twice_reason(&first_summary, second);
+                    return self.fail_stage(&spec.name, &reason);
                 }
             }
         }
