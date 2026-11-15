@@ -43,7 +43,7 @@ export function useRagSearch(q: string, source: string) {
   return useQuery({
     queryKey: f2Keys.ragSearch(q, source),
     queryFn: ({ signal }) => apiGet<unknown>(`/rag/search${queryString({ q, source })}`, signal),
-    select: (body) => asList<RagHit>(body),
+    select: (body) => ((body as { hits?: RagHit[] } | null)?.hits ?? []),
     enabled: q.trim() !== '',
     retry: retryOptional,
   })

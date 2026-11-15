@@ -106,6 +106,13 @@ pub struct RagHit {
     pub text: String,
 }
 
+/// Body of `GET /api/rag/search`: the hits sit under `hits`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RagSearch {
+    pub hits: Vec<RagHit>,
+}
+
 /// `path:L12-30`, from `lines` as `[12, 30]` or `"12-30"`; the bare path when there is none.
 pub fn citation(path: &str, lines: &Value) -> String {
     match lines {
@@ -570,9 +577,9 @@ impl MemoryPage {
             }
             let qs = query_string(&[("q", &self.submitted), ("source", &self.source)]);
             let key = format!("rag/{}/{}", self.submitted, self.source);
-            let q = cx.get::<List<RagHit>>(&key, &format!("/rag/search{qs}"));
+            let q = cx.get::<RagSearch>(&key, &format!("/rag/search{qs}"));
             let retry = ui::query_ui(ui, &q, |ui, hits| {
-                if hits.0.is_empty() {
+                if hits.hits.is_empty() {
                     ui::muted(ui, "aucun résultat");
                     return;
                 }
@@ -581,7 +588,7 @@ impl MemoryPage {
                     .id_salt("rag-hits")
                     .max_height(384.0)
                     .show(ui, |ui| {
-                        for h in &hits.0 {
+                        for h in &hits.hits {
                             ui::card(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 let mut job = LayoutJob::default();
@@ -681,6 +688,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(citation(&h.path, &h.lines), "p.md:L10-24");
+    }
+
+    #[test]
+    fn rag_search_route_shape() {
+        let r: RagSearch = serde_json::from_value(json!({
+            "project":"p","query":"q","usedTokens":5,"budgetTokens":100,"dropped":0,
+            "hits":[{"id":"c1","source":"bible","path":"p.md","lines":"L12-L30",
+                     "citation":"p.md:L12-L30","title":"T","score":1.5,"via":"bm25","text":"t"}]
+        }))
+        .unwrap();
+        assert_eq!((r.hits.len(), r.hits[0].id.as_str()), (1, "c1"));
     }
 
     #[test]

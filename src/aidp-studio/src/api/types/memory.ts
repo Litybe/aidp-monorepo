@@ -32,7 +32,7 @@ export interface Memory {
 /** `PATCH /api/memory/:id`. */
 export type MemoryPatch = Partial<Pick<Memory, 'title' | 'text' | 'kind' | 'scope'>>
 
-/** One result of `GET /api/rag/search` (`aidp rag search --format json`). */
+/** One entry of `hits` in the `GET /api/rag/search` body `{project, query, usedTokens, budgetTokens, dropped, hits}`. */
 export interface RagHit {
   id: string
   source: string

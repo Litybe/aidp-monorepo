@@ -80,7 +80,7 @@ describe('Mémoire', () => {
   it('searches the corpus and shows the citations, then reindexes', async () => {
     mockFetch({
       'GET /memory': { body: [] },
-      'GET /rag/search': { body: [{ id: 'c1', source: 'bible', path: '.claude/BIBLE/physique.md', lines: [10, 24], score: 3.2, text: 'FixedUpdate pour le Rigidbody2D' }] },
+      'GET /rag/search': { body: { hits: [{ id: 'c1', source: 'bible', path: '.claude/BIBLE/physique.md', lines: [10, 24], score: 3.2, text: 'FixedUpdate pour le Rigidbody2D' }] } },
       'POST /rag/reindex': { body: { indexed: 12, updated: 3, removed: 1 } },
     })
     renderPage(<MemoryPage />)
