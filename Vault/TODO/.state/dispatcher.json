@@ -1,11 +1,11 @@
 {
-  "mode": "paused",
-  "paused": true,
+  "mode": "normal",
+  "paused": false,
   "waitUntil": null,
-  "lastTickAt": "2026-11-15T15:29:55.948Z",
+  "lastTickAt": "2026-11-15T19:02:15.987Z",
   "lastReason": "timer",
   "slots": {
-    "used": 0,
+    "used": 1,
     "max": 1,
     "testUsed": 0,
     "testMax": 1,
@@ -17,28 +17,24 @@
     "launched": [],
     "skipped": [
       {
-        "key": "GH-448",
-        "reason": "paused"
-      },
-      {
         "key": "GH-449",
-        "reason": "paused"
+        "reason": "waiting-on:GH-448"
       }
     ]
   },
   "budget": {
     "verdict": "allow",
-    "maxLaunches": 13,
+    "maxLaunches": 10,
     "why": "",
-    "utilization5h": 0.21,
-    "utilization7d": 0.81,
+    "utilization5h": 0.15,
+    "utilization7d": 0.84,
     "limit5h": 0.95,
     "limit7d": 0.95,
     "reserve5h": 0.01,
     "reserve7d": 0.01,
     "unreflected": 0,
-    "resetsAt5h": "2026-11-15T16:50:00.000Z",
+    "resetsAt5h": "2026-11-15T21:50:00.000Z",
     "waitWindow": null,
-    "observedAt": "2026-11-15T15:17:19.773Z"
+    "observedAt": "2026-11-15T18:37:31.762Z"
   }
 }
