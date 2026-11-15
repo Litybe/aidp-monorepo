@@ -12,6 +12,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AIDP Launcher")
+            .with_icon(std::sync::Arc::new(egui::IconData { rgba: include_bytes!("../../assets/logo/aidp-64.rgba").to_vec(), width: 64, height: 64 }))
             .with_inner_size([900.0, 650.0]),
         ..Default::default()
     };
