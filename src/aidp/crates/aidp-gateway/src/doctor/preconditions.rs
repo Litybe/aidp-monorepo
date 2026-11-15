@@ -102,7 +102,7 @@ pub fn skip_optional(state: &FlowState, step: &str) -> Result<(), String> {
 
 /// True when a human step of the flow was answered `approve`: the approval `gh.merge` itself requires.
 pub fn holds_approval(state: &FlowState) -> bool {
-    aidp_flows::approval::holds_human_approval(state)
+    aidp_flows::approval::merge_is_authorized(state)
 }
 
 /// True when the live PR status says the pull request merges.

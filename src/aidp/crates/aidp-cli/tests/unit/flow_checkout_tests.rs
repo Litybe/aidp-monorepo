@@ -1,6 +1,9 @@
 use super::*;
+use crate::commands::flow::git_branch;
 use crate::commands::Payload;
 use aidp_core::process_runner::OsProcessRunner;
+use aidp_tickets::model::{IssueType, Ticket};
+use aidp_tickets::store::TicketStore;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -311,4 +314,144 @@ fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
         std::fs::read_to_string(clone.dir.join("ProjectSettings/ProjectVersion.txt")).unwrap(),
         "m_EditorVersion: 6000.6.8f1"
     );
+}
+
+const BUG_KEY: &str = "GH-7";
+const PARENT_BRANCH: &str = "feat/GH-5";
+const BUG_BRANCH: &str = "fix/GH-7";
+const BUG_SERVICE: &str = "svc";
+const BUG_REPO: &str = "Litybe/PixelHood";
+const BUG_NUMBER: u64 = 7;
+
+/// Gives `repo` a vault holding the bug ticket `GH-7` whose marker base is `feat/GH-5`.
+fn with_bug_ticket(repo: &mut Repo) {
+    use aidp_tickets::model::{Autopilot, Priority, Source, Status};
+    use aidp_tickets::models::enums::issue_state::IssueState;
+    use aidp_tickets::models::github_meta::GithubMeta;
+    let vault = repo._root.path().join("vault");
+    let store = TicketStore::open(&vault).unwrap();
+    let now = chrono::Utc::now();
+    let mut ticket = Ticket {
+        key: BUG_KEY.to_string(),
+        source: Source::Github,
+        r#type: IssueType::Bug,
+        summary: BUG_KEY.to_string(),
+        status: Status::Todo,
+        priority: Priority::Medium,
+        priority_rank: Priority::Medium.rank(),
+        service: BUG_SERVICE.to_string(),
+        template: None,
+        track: None,
+        route: None,
+        flow: None,
+        labels: Vec::new(),
+        components: Vec::new(),
+        epic: None,
+        assignee: None,
+        milestone: None,
+        created: now,
+        updated: now,
+        github: Some(GithubMeta {
+            repo: BUG_REPO.to_string(),
+            number: BUG_NUMBER,
+            url: String::new(),
+            state: IssueState::Open,
+            synced_at: None,
+            blocked_by: Vec::new(),
+            base_branch: Some(PARENT_BRANCH.to_string()),
+            parent: None,
+        }),
+        autopilot: Autopilot::default(),
+        tags: Vec::new(),
+    };
+    store
+        .save(&mut ticket, "", &serde_yaml::Mapping::new())
+        .unwrap();
+    repo.ctx.globals.vault = Some(vault);
+}
+
+/// Pushes a commit adding `file` on a new branch `branch` of `origin`, then returns to `main`.
+fn push_branch_with(origin: &Repo, branch: &str, file: &str) {
+    git(&origin.dir, &["switch", "-c", branch]);
+    write(&origin.dir, file, "content");
+    git(&origin.dir, &["add", "."]);
+    git(&origin.dir, &["commit", "-m", "work"]);
+    git(&origin.dir, &["switch", "main"]);
+}
+
+#[test]
+fn git_branch_fetches_and_branches_a_bug_from_the_up_to_date_parent() {
+    let origin = repo(true);
+    let mut clone = clone_of(&origin);
+    with_bug_ticket(&mut clone);
+    push_branch_with(&origin, PARENT_BRANCH, "Assets/parent.txt");
+
+    git_branch(&clone.ctx, BUG_KEY).unwrap();
+
+    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), BUG_BRANCH);
+    assert!(clone.dir.join("Assets/parent.txt").is_file());
+}
+
+#[test]
+fn git_branch_errors_when_the_parent_branch_exists_nowhere() {
+    let origin = repo(true);
+    let mut clone = clone_of(&origin);
+    with_bug_ticket(&mut clone);
+
+    assert!(git_branch(&clone.ctx, BUG_KEY).is_err());
+}
+
+#[test]
+fn checkout_creates_a_bug_branch_from_its_marker_base() {
+    let origin = repo(true);
+    let mut clone = clone_of(&origin);
+    with_bug_ticket(&mut clone);
+    push_branch_with(&origin, PARENT_BRANCH, "Assets/parent.txt");
+
+    let output = checkout_in(&clone.ctx, BUG_KEY, false).unwrap();
+
+    assert!(matches!(output.payload, Payload::Text(ref text) if text.contains("\"created\":true")));
+    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), BUG_BRANCH);
+    assert!(clone.dir.join("Assets/parent.txt").is_file());
+}
+
+/// A clone whose local `feat/GH-9` diverged from the `origin/feat/GH-9` it tracks.
+fn diverged_clone() -> (Repo, Repo) {
+    let origin = repo(true);
+    git(&origin.dir, &["switch", "-c", "feat/GH-9"]);
+    let clone = clone_of(&origin);
+    write(&clone.dir, "Assets/local.txt", "local only");
+    git(&clone.dir, &["add", "."]);
+    git(&clone.dir, &["commit", "-m", "local"]);
+    git(&clone.dir, &["switch", "main"]);
+    write(&origin.dir, "Assets/remote.txt", "pushed fix");
+    git(&origin.dir, &["add", "."]);
+    git(&origin.dir, &["commit", "-m", "remote"]);
+    git(&origin.dir, &["switch", "main"]);
+    (origin, clone)
+}
+
+#[test]
+fn test_checkout_lands_on_the_latest_origin_even_when_the_local_branch_diverged() {
+    let (_origin, clone) = diverged_clone();
+
+    let output = checkout_in(&clone.ctx, "GH-9", true).unwrap();
+
+    assert!(
+        matches!(output.payload, Payload::Text(ref text) if text.contains("\"blocked\":false"))
+    );
+    assert!(clone.dir.join("Assets/remote.txt").is_file());
+    assert!(!clone.dir.join("Assets/local.txt").exists());
+}
+
+#[test]
+fn checkout_outside_a_test_checkout_blocks_instead_of_testing_stale_code() {
+    let (_origin, clone) = diverged_clone();
+
+    let output = checkout_in(&clone.ctx, "GH-9", false).unwrap();
+
+    assert!(matches!(
+        output.payload,
+        Payload::Text(ref text) if text.contains("\"blocked_reason\":\"stale-branch\"")
+    ));
 }

@@ -362,8 +362,10 @@ detection of `GET /api/unity/status` (`-projectpath`) and its compile and playte
 stays keyed by the project id. Without a `testCheckout`, they work in the project path as before. Dev flows
 (worktrees of the project path) are not affected, and a session in the test checkout occupies the test lane only.
 In that clone, `git.checkout` starts with `git fetch origin`, then takes the ticket branch from `origin/<branch>`
-when it only exists there (a branch pushed from a dev worktree), fast-forwards a branch it already has, or creates
-the branch from an up-to-date `origin/<base>`. `git.restore` switches back to the base branch and runs
+when it only exists there (a branch pushed from a dev worktree), brings a branch it already has to `origin/<branch>`
+(fast-forward; if the history diverged, `git reset --hard origin/<branch>` in the test checkout, a `blocked: stale-branch`
+output elsewhere, so a test never runs on stale code), or creates the branch from an up-to-date `origin/<base>` (the
+ticket's own base, e.g. a bug's parent branch, else the default branch). `git.restore` switches back to the base branch and runs
 `git pull --ff-only`. The test checkout is disposable and reserved to the test lane: no dev, art, map or doc flow
 writes there (worktrees stay under the project path). Because the editor rewrites tracked files there,
 `git.checkout` and `git.restore` never report `blocked: dirty-checkout` on it: they use `git switch --force` (local
@@ -515,7 +517,8 @@ These rules also apply to frozen definitions and expanded block step IDs. A `ko`
 - The sync reads the marker in the bug body: the bug mirror gets `github.parent` and `github.base_branch`, and the parent gets the open bug as a blocker. The test lane plan skips a `to-test` ticket with an open blocker (`waiting_on`). The native GitHub dependency is not created.
 - The flows run the read-only pipeline `bug-write` (`on_error: warn`) before `bug.create`: it reads the parent issue, its PR, the test report and the project memory, then writes `bug.md` and the one-line title. If it fails, `bug.create` still raises the bug with the report alone. The bug flows (`game-bug-*`) read these sections, and their CA-n are the criteria of the review.
 - The bug takes the route of the parent through the label `bug:code|art|map` (`routing.yaml`, flows `game-bug-code|art|map`). Its branch `fix/GH-<bug>` starts from `origin/feat/GH-<parent>`; the pipelines receive the input `base_branch`, and `flow git-branch`, `git-push` and `pr-create` use it. The PR targets the parent branch, never `main`.
-- The bug flows merge on their own once the review verdict is `done` (`gh.pr_ready`, `gh.merge`, `gh.issue_close`). Without a `done` verdict the bug is labelled `blocked` and nothing is merged.
+- `flow git-branch` fetches `origin/<parent branch>` and the default branch before creating `fix/GH-<bug>` (an error when the parent branch cannot be fetched and is unknown locally). The test checkout of the parent then pulls the latest `feat/GH-<parent>` (see Test checkout), so the retest runs on the merged fixes.
+- The bug flows merge on their own once the review verdict is `done` (`gh.pr_ready`, `gh.merge`, `gh.issue_close`). Human approval is required only for a merge into the default branch: the `merge_approval` step of the bug flows carries `when: ticket.github.base_branch` is absent, `main` or `master`, and the daemon refuses `gh.merge` without an approved human step only under the same condition (`aidp_flows::approval::merge_is_authorized`). Without a `done` verdict the bug is labelled `blocked` and nothing is merged.
 - When the bug closes, the sync (or `ticket close`, which also marks the blocker closed on the parent mirror) frees the parent, and the dispatcher starts the test flow again.
 - Cap: 3 bugs per parent. Past it the parent is labelled `blocked`, commented, and the run ends `escalated`.
 - The final PR of the parent toward `main` stays a human decision.

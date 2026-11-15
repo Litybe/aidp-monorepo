@@ -456,7 +456,7 @@ fn verify_args(reference: &str) -> Vec<&str> {
     VERIFY_ARGS.iter().copied().chain([reference]).collect()
 }
 
-fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
+pub(super) fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let ticket_key = flow_ticket(ctx, key)
         .as_ref()
@@ -479,6 +479,7 @@ fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
     )?;
     let ticket_base = base_branch_of(ctx, key);
     if listed.trim().is_empty() {
+        refresh_start_refs(ctx, &workspace, ticket_base.as_deref())?;
         match ticket_base.as_deref() {
             // A bug ticket leaves its parent's branch, never the default one.
             Some(own) => {
@@ -531,6 +532,29 @@ fn git_branch(ctx: &Ctx, key: &str) -> anyhow::Result<CommandOutput> {
         branch,
         created: false,
     })
+}
+
+/// Refreshes the refs a new branch starts from: the ticket's own base (an error when it cannot be
+/// fetched and is not known locally either) and the default branch (best effort).
+fn refresh_start_refs(ctx: &Ctx, workspace: &Path, own_base: Option<&str>) -> anyhow::Result<()> {
+    if let Ok(default) = checkout::base_branch(ctx, workspace) {
+        let _ = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, &default]);
+    }
+    let Some(own) = own_base else {
+        return Ok(());
+    };
+    let fetched = git_output(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, own])?;
+    let remote_ref = format!("{ORIGIN_REMOTE}/{own}");
+    if fetched.status.success() || git_succeeds(ctx, workspace, &verify_args(&remote_ref))? {
+        return Ok(());
+    }
+    Err(typed(
+        ExitStatus::UpstreamFailure,
+        format!(
+            "{GIT_FAILED_MESSAGE}: base branch {remote_ref} cannot be fetched: {}",
+            String::from_utf8_lossy(&fetched.stderr).trim()
+        ),
+    ))
 }
 
 /// The branch ticket `key` starts from and its pull request targets, when it is not the default one

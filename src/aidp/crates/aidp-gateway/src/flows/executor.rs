@@ -39,8 +39,8 @@ use aidp_flows::{
     MANUAL_PREFIX,
 };
 use aidp_tickets::ledger;
-use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::model::{guard, Actor, Status};
+use aidp_tickets::models::enums::pr_state::PrState;
 use aidp_tickets::store::TicketStore;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -590,7 +590,7 @@ impl Executor {
         }
         let approved = self
             .load(&job.key)
-            .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state));
+            .is_ok_and(|(_, state)| aidp_flows::approval::merge_is_authorized(&state));
         (!approved && !self.pr_already_merged(&job.key)).then(|| {
             ActionOutcome::BusinessError(
                 crate::models::constants::flow_actions::MERGE_NOT_APPROVED_MESSAGE.to_string(),

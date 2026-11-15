@@ -34,6 +34,9 @@ const GIT_FF_ONLY: &str = "--ff-only";
 const GIT_MERGE: &str = "merge";
 const FILES_SHOWN: usize = 20;
 const BLOCKED_DIRTY: &str = "dirty-checkout";
+const BLOCKED_STALE: &str = "stale-branch";
+const GIT_RESET: &str = "reset";
+const GIT_HARD_FLAG: &str = "--hard";
 
 /// The branch of the ticket: `fix/` for a bug, `feat/` otherwise, followed by the ticket key.
 fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
@@ -47,7 +50,7 @@ fn ticket_branch(ctx: &Ctx, key: &str) -> anyhow::Result<String> {
 }
 
 /// The base branch: the remote's default branch, else `main`, else `master`.
-fn base_branch(ctx: &Ctx, workspace: &Path) -> anyhow::Result<String> {
+pub(super) fn base_branch(ctx: &Ctx, workspace: &Path) -> anyhow::Result<String> {
     if let Ok(head) = git_stdout(ctx, workspace, &GIT_ORIGIN_HEAD) {
         if let Some(name) = head.trim().strip_prefix("origin/") {
             return Ok(name.to_string());
@@ -251,15 +254,50 @@ fn keeping_editor_version<T>(
     result
 }
 
+/// Brings the checked-out `branch` to `origin/<branch>`: a fast-forward, else a hard reset in a
+/// test checkout (`force`), else a `blocked` output so no test runs on stale code.
+fn sync_with_origin(
+    ctx: &Ctx,
+    workspace: &Path,
+    branch: &str,
+    base: &str,
+    force: bool,
+) -> anyhow::Result<Option<CommandOutput>> {
+    let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
+    if !git_succeeds(ctx, workspace, &verify_args(&remote_ref))?
+        || git_succeeds(ctx, workspace, &[GIT_MERGE, GIT_FF_ONLY, &remote_ref])?
+    {
+        return Ok(None);
+    }
+    if force {
+        git_stdout(ctx, workspace, &[GIT_RESET, GIT_HARD_FLAG, &remote_ref])?;
+        return Ok(None);
+    }
+    let message = format!(
+        "blocked: {BLOCKED_STALE}. `{branch}` ne peut pas avancer jusqu'à `{remote_ref}` (historique divergent) : le test ne tournerait pas sur le dernier code."
+    );
+    output(json!({
+        "branch": branch, "base": base, "created": false, "blocked": true,
+        "blocked_reason": BLOCKED_STALE, "message": message,
+    }))
+    .map(Some)
+}
+
 fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     // The branch comes from a dev worktree and was pushed: it may not exist in this clone yet.
     // Best effort, a clone without network goes on with the refs it has.
     let _ = git_output(ctx, &workspace, &[GIT_FETCH, ORIGIN_REMOTE]);
     let branch = ticket_branch(ctx, key)?;
-    let base = base_branch(ctx, &workspace)?;
+    let base = match super::base_branch_of(ctx, key) {
+        Some(own) => own,
+        None => base_branch(ctx, &workspace)?,
+    };
     let current = current_branch(ctx, &workspace)?;
     if current == branch {
+        if let Some(blocked) = sync_with_origin(ctx, &workspace, &branch, &base, force)? {
+            return Ok(blocked);
+        }
         return switched(&branch, &base, false);
     }
     let files = if force {
@@ -281,8 +319,9 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
     if git_succeeds(ctx, &workspace, &verify_args(&local_ref))? {
         switch_with(ctx, &workspace, &[GIT_SWITCH, &branch], force)?;
         // Pushed fixes of the dev worktree reach a branch reused from an earlier test.
-        let remote_ref = format!("{ORIGIN_REMOTE}/{branch}");
-        let _ = git_output(ctx, &workspace, &[GIT_MERGE, GIT_FF_ONLY, &remote_ref]);
+        if let Some(blocked) = sync_with_origin(ctx, &workspace, &branch, &base, force)? {
+            return Ok(blocked);
+        }
         return switched(&branch, &base, false);
     }
     let listed = git_stdout(

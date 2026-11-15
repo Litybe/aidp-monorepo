@@ -1,7 +1,9 @@
 //! The human approval a merge needs: a `human` step of the run answered `approve`.
 
 use crate::model::{FlowDef, FlowState, Step, StepKind, StepStatus};
-use crate::models::constants::merge::OUTPUT_DECISION;
+use crate::models::constants::merge::{
+    DEFAULT_BRANCH_NAMES, GITHUB_BASE_BRANCH, OUTPUT_DECISION, TICKET_GITHUB,
+};
 use crate::models::enums::HumanDecision;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -35,4 +37,23 @@ pub fn holds_human_approval(state: &FlowState) -> bool {
             && row.outputs.get(OUTPUT_DECISION).and_then(Value::as_str)
                 == Some(HumanDecision::Approve.as_str())
     })
+}
+
+/// True when the run's pull request targets the default branch: its ticket names no other base
+/// branch (a bug ticket names its parent's branch).
+pub fn merge_targets_default_branch(state: &FlowState) -> bool {
+    state
+        .ticket
+        .get(TICKET_GITHUB)
+        .and_then(|github| github.get(GITHUB_BASE_BRANCH))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+        .is_none_or(|base| DEFAULT_BRANCH_NAMES.contains(&base))
+}
+
+/// True when `gh.merge` may run: a human approved it, or the pull request targets a branch other
+/// than the default one.
+pub fn merge_is_authorized(state: &FlowState) -> bool {
+    !merge_targets_default_branch(state) || holds_human_approval(state)
 }
