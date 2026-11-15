@@ -6,7 +6,7 @@ use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -83,9 +83,17 @@ impl MemoryStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Runs a read with the connection.
+    /// Runs a read; a file database gets its own read-only connection (WAL), so reads never wait on writers.
     pub fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        work(&self.lock())
+        let Some(path) = &self.path else {
+            return work(&self.lock());
+        };
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        work(&connection)
     }
 
     /// Runs a write inside one transaction, committed when `work` succeeds.

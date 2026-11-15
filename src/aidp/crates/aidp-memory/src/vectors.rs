@@ -45,6 +45,33 @@ pub fn cosine(left: &[f32], right: &[f32]) -> f64 {
     dot / (left_norm.sqrt() * right_norm.sqrt())
 }
 
+/// [`cosine`] of `query` against a stored blob without decoding it; `query_norm` is the norm of `query`.
+pub fn cosine_blob(query: &[f32], query_norm: f64, blob: &[u8]) -> f64 {
+    if blob.len() != query.len() * BYTES_PER_COMPONENT || query_norm == 0.0 {
+        return 0.0;
+    }
+    let mut dot = 0.0_f64;
+    let mut blob_norm = 0.0_f64;
+    for (a, chunk) in query.iter().zip(blob.chunks_exact(BYTES_PER_COMPONENT)) {
+        let b = f64::from(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        dot += f64::from(*a) * b;
+        blob_norm += b * b;
+    }
+    if blob_norm == 0.0 {
+        return 0.0;
+    }
+    dot / (query_norm * blob_norm.sqrt())
+}
+
+/// Euclidean norm of a vector.
+pub fn norm(vector: &[f32]) -> f64 {
+    vector
+        .iter()
+        .map(|a| f64::from(*a) * f64::from(*a))
+        .sum::<f64>()
+        .sqrt()
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/vectors_tests.rs"]
 mod tests;
