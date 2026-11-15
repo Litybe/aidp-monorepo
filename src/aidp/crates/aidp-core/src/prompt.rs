@@ -3,7 +3,8 @@
 
 use crate::expr::{self, EvalCtx};
 use crate::models::constants::knowledge_context::KNOWLEDGE_BLOCK_HEADING;
-use crate::models::enums::AgentRole;
+use crate::model_policy::effective_tier;
+use crate::models::enums::{AgentRole, ModelTier};
 use crate::models::prompt_form::PromptForm;
 use crate::pipeline::{self, KnowledgeLayer, Pipeline, Placement, Stage};
 use crate::run::RunState;
@@ -166,6 +167,10 @@ fn build_prompt_with_form(
         s.push('\n');
     }
 
+    if effective_tier(stage, &state.model_overrides) == ModelTier::Opus {
+        s.push_str(OPUS_ORCHESTRATION_SECTION);
+    }
+
     if let Some(layer) = stage.knowledge_layer() {
         s.push_str(&knowledge_writer_section(state, layer, stage_dir));
     }
@@ -312,6 +317,9 @@ fn environment_outro(form: PromptForm) -> &'static str {
         }
     }
 }
+
+/// Appended to the prompt of every stage whose effective model is Opus.
+const OPUS_ORCHESTRATION_SECTION: &str = "## Orchestration (Opus stage)\n\nYou run on Opus: you orchestrate and plan; subagents do the hands-on work.\n- Reading, search (grep/glob), git, gh, listing files and other simple manipulations: delegate to subagents launched with `model: haiku` and `effort: low`. Ask them for the conclusion (paths, lines, facts, command results), not file dumps.\n- Development (code, tests, asset or map edits, fixes): delegate to subagents launched with `model: sonnet` and `effort: low`, one per independent piece, in parallel when they touch disjoint files. Each brief names the files, the expected result and the checks to run, and tells the subagent to load the skills `rtk`, `caveman` and `ponytail` to save tokens.\n- You: split the work, write the briefs, check what comes back (diff, outputs, measures), decide, and write the stage outputs yourself (reply envelope, result files). Never redo a delegated task.\n- Exception: when the stage's job is itself creative work it was put on Opus for (drawing, animating, art direction, world or room design, planning), do that core work yourself and delegate only the side tasks around it.\n- Use subagents (Agent tool), not new Claude sessions, unless a stage rule allows sessions. No Agent tool available: do the work yourself with the same economy.\n\n";
 
 /// Field list shared by both forms of the "## Reply envelope" section.
 const REPLY_FIELDS: &str = "- `status`: one of `completed` | `blocked` | `needs_review` | `failed`.\n- `summary`: one short paragraph (no artifact bodies inlined).\n- `outputs`: map of declared output name → absolute file path (string values only).\n- `signals`: object of booleans/counters the orchestrator branches on. If you are a reviewer, you MUST set `signals.has_blocking_findings` (boolean). Optionally add `findings_count`, `confidence`, etc. `signals.escalations`: optional array of `{id, decision, reason}` for items that need a human without blocking the run.\n- `assumptions`: optional array of `{choice, reason, rejected_alternative?, question_id?, question?}` for each choice taken in place of a question.\n- `follow_ups`: optional array of strings. `ask_user_questions`: array of `{id, question, answer?, options?, recommended?}` (`options` an array of strings, `recommended` a string) — leave it EMPTY unless a real blocker stops you. Decide open points yourself and record the decision and its rationale in `follow_ups` or your artifact. An entry with a non-empty `answer` on a `completed` stage is only informational; one with no `answer` pauses the whole run for a human. `scope_violations`: array of blocked paths. `metrics`: optional `{tool_calls, duration_ms, tokens_used}`.\n";
