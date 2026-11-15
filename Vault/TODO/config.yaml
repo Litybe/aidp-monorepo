@@ -1,5 +1,5 @@
 dispatcher:
-  paused: false
+  paused: true
   launch: flow
   slots: 1                      # voie dev : 3 issues en parallèle (worktrees)
   test_slots: 1                 # voie test Unity : une issue à la fois, checkout principal
