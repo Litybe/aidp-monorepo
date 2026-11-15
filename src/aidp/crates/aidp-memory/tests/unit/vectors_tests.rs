@@ -37,3 +37,12 @@ fn cosine_of_mismatched_or_null_vectors_is_zero() {
     assert_eq!(cosine(&[0.0, 0.0], &[1.0, 2.0]), 0.0);
     assert_eq!(cosine(&[], &[]), 0.0);
 }
+
+#[test]
+fn cosine_blob_matches_cosine() {
+    let query = [1.0_f32, 2.0, 3.0];
+    let stored = [3.0_f32, -1.0, 0.5];
+    let blob = encode_vector(&stored);
+    assert!((cosine_blob(&query, norm(&query), &blob) - cosine(&query, &stored)).abs() < EXACT);
+    assert_eq!(cosine_blob(&query, norm(&query), &blob[..8]), 0.0);
+}

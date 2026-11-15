@@ -62,6 +62,7 @@ const LOCK_KEY: &str = "held-workspace";
 const FAILURE_TEXT: &str = "session crashed";
 const GIT_PROGRAM: &str = "git";
 const SHOW_REF_ARG: &str = "show-ref";
+const SHOW_TOPLEVEL_ARG: &str = "--show-toplevel";
 const WORKTREE_ARG: &str = "worktree";
 const REMOVE_ARG: &str = "remove";
 const EVENT_TYPE_KEY: &str = "type";
@@ -242,9 +243,15 @@ impl ProcessRunner for RecordingGit {
         assert_eq!(spec.program, GIT_PROGRAM);
         self.calls.lock().unwrap().push(spec.args.clone());
         let missing_ref = spec.args.iter().any(|arg| arg == SHOW_REF_ARG);
+        let toplevel = spec.args.iter().any(|arg| arg == SHOW_TOPLEVEL_ARG);
+        let stdout = if toplevel {
+            spec.args[1].clone().into_bytes()
+        } else {
+            Vec::new()
+        };
         Ok(Output {
             status: exit_status(i32::from(missing_ref)),
-            stdout: Vec::new(),
+            stdout,
             stderr: Vec::new(),
         })
     }

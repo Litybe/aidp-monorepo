@@ -15,8 +15,8 @@ use crate::retriever::{
     CHUNK_COLUMNS,
 };
 use crate::store::MemoryStore;
-use crate::vectors::{cosine, decode_vector};
-use std::collections::HashMap;
+use crate::vectors::{cosine_blob, norm};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// BM25 plus brute-force cosine over the stored vectors, fused by RRF, then weighted and diversified.
@@ -68,19 +68,25 @@ impl<'a> HybridRetriever<'a> {
                 .join(", ");
             format!("AND c.source IN ({list}) ")
         };
-        let sql = format!(
-            "SELECT v.chunk_id, v.vector FROM chunk_vectors v JOIN chunks c ON c.rowid = v.chunk_id \
-             WHERE {scope} AND v.model = ?2 {filter}",
+        let allowed_sql = format!(
+            "SELECT c.rowid FROM chunks c WHERE {scope} {filter}",
             scope = project_scope("?1")
         );
         let hits = self.store.read(|connection| {
             let mut scored: Vec<(f64, i64)> = Vec::new();
-            let mut statement = connection.prepare(&sql)?;
-            let mut rows =
-                statement.query(rusqlite::params![query.project, self.embedder.model_id()])?;
+            let query_norm = norm(&query_vector);
+            let allowed: HashSet<i64> = connection
+                .prepare(&allowed_sql)?
+                .query_map([&query.project], |row| row.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
+            let mut statement = connection
+                .prepare("SELECT chunk_id, vector FROM chunk_vectors WHERE model = ?1")?;
+            let mut rows = statement.query([self.embedder.model_id()])?;
             while let Some(row) = rows.next()? {
-                let stored = decode_vector(&row.get::<_, Vec<u8>>(1)?)?;
-                let similarity = cosine(&query_vector, &stored);
+                if !allowed.contains(&row.get::<_, i64>(0)?) {
+                    continue;
+                }
+                let similarity = cosine_blob(&query_vector, query_norm, row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?);
                 if similarity >= MIN_COSINE {
                     scored.push((similarity, row.get(0)?));
                     if scored.len() >= limit * 2 {

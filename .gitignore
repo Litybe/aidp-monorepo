@@ -11,6 +11,7 @@ src/aidp-studio-memory-model/
 node_modules/
 dist/
 .claude/
+!src/aidp/crates/aidp-memory/tests/fixtures/**/.claude/
 graphify-out/
 *.log
 .env
