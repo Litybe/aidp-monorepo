@@ -8,11 +8,14 @@ use serde::de::DeserializeOwned;
 use std::any::Any;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Data older than this is refetched on its next `get`.
 const STALE_AFTER: Duration = Duration::from_secs(60);
+/// A key fetched more recently than this is not refetched on invalidation yet (coalesces SSE bursts).
+const MIN_REFETCH_INTERVAL: Duration = Duration::from_secs(2);
 /// An entry nobody read for this long is dropped.
 const UNUSED_TTL: Duration = Duration::from_secs(120);
 
@@ -40,6 +43,8 @@ struct Entry {
     stale: bool,
     fetched: Option<Instant>,
     seen: Instant,
+    /// Cleared when the entry is dropped, so a still-queued fetch is skipped.
+    wanted: Arc<AtomicBool>,
 }
 
 pub struct Store {
@@ -73,6 +78,20 @@ impl Store {
         self.read(key)
     }
 
+    /// What is cached under `key`, without starting a fetch or marking it read.
+    pub fn peek<T: Send + Sync + 'static>(&self, key: &str) -> Query<T> {
+        if self.entries.contains_key(key) {
+            self.read(key)
+        } else {
+            Query {
+                data: None,
+                state: State::Loading,
+                error: None,
+                fetching: false,
+            }
+        }
+    }
+
     /// Same with a custom fetch (POST-style reads, text, several calls).
     pub fn get_with<T: Send + Sync + 'static>(
         &mut self,
@@ -97,12 +116,27 @@ impl Store {
                 stale: false,
                 fetched: None,
                 seen: Instant::now(),
+                wanted: Arc::new(AtomicBool::new(true)),
             });
         e.seen = Instant::now();
-        !e.in_flight
-            && ((e.value.is_none() && e.error.is_none())
-                || e.stale
-                || e.fetched.is_some_and(|t| t.elapsed() > STALE_AFTER))
+        if e.in_flight {
+            return false;
+        }
+        if (e.value.is_none() && e.error.is_none())
+            || e.fetched.is_some_and(|t| t.elapsed() > STALE_AFTER)
+        {
+            return true;
+        }
+        if !e.stale {
+            return false;
+        }
+        match e.fetched.map(|t| t.elapsed()) {
+            Some(age) if age < MIN_REFETCH_INTERVAL => {
+                self.jobs.repaint_after(MIN_REFETCH_INTERVAL - age);
+                false
+            }
+            _ => true,
+        }
     }
 
     fn spawn<T: Send + Sync + 'static>(
@@ -113,7 +147,8 @@ impl Store {
         let e = self.entries.get_mut(key).expect("touched");
         e.in_flight = true;
         e.stale = false;
-        self.jobs.request(key, move |c| typed(fetch(c)));
+        let wanted = e.wanted.clone();
+        self.jobs.request_if(key, wanted, move |c| typed(fetch(c)));
     }
 
     fn read<T: Send + Sync + 'static>(&self, key: &str) -> Query<T> {
@@ -173,12 +208,20 @@ impl Store {
     /// "Réessayer": refetch `key` now, even after an error.
     pub fn retry(&mut self, key: &str) {
         self.invalidate(key);
+        if let Some(e) = self.entries.get_mut(key) {
+            e.fetched = None;
+        }
     }
 
-    /// Drops entries nobody read lately and nothing waits for.
+    /// Drops entries nobody read lately (a still-queued fetch for them is skipped).
     pub fn gc(&mut self) {
-        self.entries
-            .retain(|_, e| e.in_flight || e.seen.elapsed() < UNUSED_TTL);
+        self.entries.retain(|_, e| {
+            let keep = e.seen.elapsed() < UNUSED_TTL;
+            if !keep {
+                e.wanted.store(false, Ordering::Relaxed);
+            }
+            keep
+        });
     }
 
     #[cfg(test)]
@@ -238,6 +281,7 @@ mod tests {
         s.get_with("a/x", fetch(&n));
         assert_eq!(n.load(Ordering::SeqCst), 1, "other prefix untouched");
         s.invalidate("a");
+        s.entries.get_mut("a/x").unwrap().fetched = Some(Instant::now() - MIN_REFETCH_INTERVAL);
         let q = s.get_with("a/x", fetch(&n));
         assert!(
             q.fetching && q.data.is_some(),
@@ -246,6 +290,28 @@ mod tests {
         s.get_with("a/x", fetch(&n));
         settle(&mut s, &jobs);
         assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn min_refetch_interval() {
+        let (mut s, jobs) = store();
+        let n = Arc::new(AtomicUsize::new(0));
+        let fetch = |n: &Arc<AtomicUsize>| {
+            let n = n.clone();
+            move |_: &Client| {
+                n.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, ApiError>(1u8)
+            }
+        };
+        s.get_with("a", fetch(&n));
+        settle(&mut s, &jobs);
+        s.invalidate("a");
+        let q = s.get_with("a", fetch(&n));
+        assert!(!q.fetching, "fetched <2s ago: deferred");
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        s.entries.get_mut("a").unwrap().fetched =
+            Some(Instant::now() - MIN_REFETCH_INTERVAL - Duration::from_millis(1));
+        assert!(s.get_with("a", fetch(&n)).fetching, "due: refetched");
     }
 
     #[test]

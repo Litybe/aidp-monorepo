@@ -99,7 +99,8 @@ struct Inner {
 pub struct Client(Arc<Inner>);
 
 const MAX_BODY: u64 = 16 * 1024 * 1024;
-const GET_TIMEOUT: Duration = Duration::from_secs(8);
+/// Total deadline per request (not for the SSE agent): a trickling body cannot hold a worker forever.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
 
 fn is_timeout(e: &ureq::Error) -> bool {
     let mut src: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(e);
@@ -119,12 +120,14 @@ impl Client {
     pub fn new(base: &str, token: Option<String>) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(3))
-            .timeout(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(20))
+            .timeout_write(Duration::from_secs(20))
+            .timeout(REQUEST_DEADLINE)
             .build();
-        // Streams: a short read timeout lets the reader thread notice a stop request.
+        // Streams: read timeout well above the daemon's 25 s keepalive, so a briefly stalled daemon is not a reconnect.
         let stream_agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(3))
-            .timeout_read(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(45))
             .build();
         let cfg = Cfg {
             base: base.trim_end_matches('/').to_string(),
@@ -230,7 +233,7 @@ impl Client {
             req = req.set("Authorization", &a);
         }
         let res = match (method, body) {
-            (Method::Get, _) => req.timeout(GET_TIMEOUT).call(),
+            (Method::Get, _) => req.call(),
             (_, Some(b)) => req
                 .set("Content-Type", "application/json")
                 .send_string(&b.to_string()),
