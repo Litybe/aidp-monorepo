@@ -54,7 +54,7 @@ steps:
         use: unity-fix
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix'"
-        with: { report_from: review }
+        with: { fix_from: review }
   - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done'" }
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue non validée : bug bloqué, rien n'est mergé" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }

@@ -2,9 +2,9 @@ version: 5
 id: unity-fix
 description: >
   Fix a Unity PR after a review or a failed Unity test, then push. prepare →
-  plan → fix. `report_from: review` (default): the points ❌ / ⚠️ of the last
+  plan → fix. `fix_from: review` (default): the points ❌ / ⚠️ of the last
   devil's advocate review (`unity-review`) and the unresolved review threads,
-  agent and human. `report_from: test`: the scenarios and tests reported KO by
+  agent and human. `fix_from: test`: the scenarios and tests reported KO by
   the last `unity-test` comment of the PR. Either way: fix with the
   unity-csharp-dev rules, compile gate C1 (the Editor stays open, no
   batchmode), tests, push on the PR's branch, answer on every thread (review
@@ -20,14 +20,14 @@ description: >
 
   Agent: unity-review-fixer. Shared recipe: templates/recipes/unity-verify.md.
   Editor open but file bridge silent: the stage ends `blocked: unity-editor`. In the review
-  loop of a dev flow (`report_from: review`, worktree, no editor open on `projectRoot`:
+  loop of a dev flow (`fix_from: review`, worktree, no editor open on `projectRoot`:
   templates/recipes/unity-verify.md §0.0) the stage runs no C1 and no C8, reports
-  `verification.compile = "deferred"` and never blocks for that. `report_from: test` runs in the
+  `verification.compile = "deferred"` and never blocks for that. `fix_from: test` runs in the
   main checkout of the test lane, editor open: compile gate and tests as before.
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
-  report_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last unity-review; test = the KO scenarios and tests of the last unity-test comment." }
+  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last unity-review; test = the KO scenarios and tests of the last unity-test comment." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
   feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
 settings:
@@ -48,7 +48,7 @@ stages:
     inputs:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
-      report_from: "{{ inputs.report_from }}"
+      fix_from: "{{ inputs.fix_from }}"
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
@@ -62,7 +62,7 @@ stages:
         found, closed or merged: blocked. (5) The issue: `issue`, else the
         `Closes #<n>` of the PR body. (6) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not
         empty: blocked. The current branch must be the PR head; otherwise
-        blocked (the flow checks it out). (7) What to fix, by `report_from`.
+        blocked (the flow checks it out). (7) What to fix, by `fix_from`.
         review: the unresolved review threads (references/github.md, « Lire
         les fils non résolus »), the ❌ / ⚠️ rows of the « À corriger » list of
         the last review whose body contains `unity-review-summary` that no
@@ -72,7 +72,7 @@ stages:
         (`open_items`, `has_open_items`: true only when at least one item is fixable, i.e. not of finding_kind editor or spec). (8) Fix round: 1 + the number of PR
         comments containing `unity-fix-summary`. Write context.json with
         repo, projectRoot, baseBranch, branch (the PR head), branch_exists:
-        true, issue, pr, report_from, fix_round, items [{id, kind
+        true, issue, pr, fix_from, fix_round, items [{id, kind
         thread|review-point|test-ko, ref, text, severity, file, line, finding_kind, criterion, closes_when}],
         open_items, has_open_items, open_blocking (items of severity
         bloquant) and config.
@@ -123,7 +123,7 @@ stages:
       - "Each proposal has only these fields: kind (decision|convention|lesson|gotcha|preference|fact), title (120 chars max), text (600 chars max), scope {route, paths, tags}, refs, confidence (0 to 1). Never type, name, description, body or lesson."
       - "Knowledge proposals: write knowledge-proposals.json next to memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, durable non-obvious notes only. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "The PR exists: never open a new one, never merge, never mark it ready."
-      - "Never close the open Unity Editor, never change branch. Review mode: never run Unity on projectRoot, batch only through unity_batch.py on a worktree. Test mode (`report_from: test`, main checkout): the Editor is the tool, use the Unity MCP and unity_batch.py on projectRoot."
+      - "Never close the open Unity Editor, never change branch. Review mode: never run Unity on projectRoot, batch only through unity_batch.py on a worktree. Test mode (`fix_from: test`, main checkout): the Editor is the tool, use the Unity MCP and unity_batch.py on projectRoot."
       - "Prefab, scene or .meta to create or change: never write its YAML. Review mode: `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport> --arg ...` on the worktree. Test mode: the Unity MCP in the open Editor."
       - "Scenarios use the PlaytestArena scene (no Level_* in `scene`) and `spawn` for test objects; never modify a Level_* for a test (unity-verify.md §3)."
       - "Never weaken, skip or delete a test or a PlaytestDriver scenario, never change an expected value of an acceptance criterion to make it pass; a scenario that is wrong is fixed only with the evidence in the report and said in the summary. Test mode: the fix task text (« Mode test ») rules."
@@ -137,7 +137,7 @@ stages:
         on GitHub, and reply completed with signals pushed false,
         items_fixed 0, items_open 0, open_blocking 0. Otherwise, per item: restate its CA-n / T-n and its closing condition « fixed when ... », fix until that condition is provable, and fix the other occurrences of the same defect found in the diff. Items of finding_kind editor or spec are not attempted: answer the thread once with the reason, mark them skipped. Before the push, mandatory self-check: re-read the whole fix diff against every item; every blocking or major item of kind code must be status done with evidence (file:line or test name), else keep working; check the side effects (docs, ROADMAP, PR body, tests touching the changed code). Follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from
         the most serious to the least, every item of `context.items`
-        (`context.report_from` says whether they come from the review or from
+        (`context.fix_from` says whether they come from the review or from
         a failed Unity test), within the scope of the issue and the rules of
         unity-csharp-dev, as your section « Lancé par aidp » says. For a
         `test-ko` item: see « Mode test » below. After every batch of
@@ -163,5 +163,5 @@ stages:
         left>", "pushed": <bool>, "items_fixed": <n>, "items_open": <n>} (items_open = fix.json items_open).
         Mirror pushed, items_fixed, items_open, open_blocking as signals.
 
-        Mode test (`context.report_from` = test; main checkout, Editor open, the project's `unity-editor` resource is held by the flow). Per item, in order: (a) REPRODUCE RED first in the Editor (run the failing PlaytestDriver scenario or test as unity-verify.md describes) and write the observed values: `red_evidence`. Reproduction not red: the item is `skipped`, say so. (b) ROOT CAUSE in one sentence with file:line or asset path (`root_cause`); when the reproduction contradicts the tester's `cause`, follow the reproduction. (c) FIX at the right place by `cause_kind`: product = code; asset = prefab, scene or import settings through the Unity MCP or unity_batch.py; fixture = the test fixture or scenario setup (PlaytestArena objects, `spawn`, Assets/Scripts/Playtest/); never weaken an assertion nor change an expected value of an acceptance criterion. cause_kind env or spec: not attempted, status `skipped`, reported with the reason. (d) COMPILE (C1), then re-run the failing scenarios and the EditMode suite until green. An item is `fixed` only with a green run as evidence (`green_evidence`: scenario ids and counts); otherwise `open`. (e) PUSH only when at least one item is verified green; otherwise pushed false with the reason in result.json `summary`. fix.json items in test mode: {id, cause_kind, root_cause, red_evidence, green_evidence, status fixed|open|skipped}.
+        Mode test (`context.fix_from` = test; main checkout, Editor open, the project's `unity-editor` resource is held by the flow). Per item, in order: (a) REPRODUCE RED first in the Editor (run the failing PlaytestDriver scenario or test as unity-verify.md describes) and write the observed values: `red_evidence`. Reproduction not red: the item is `skipped`, say so. (b) ROOT CAUSE in one sentence with file:line or asset path (`root_cause`); when the reproduction contradicts the tester's `cause`, follow the reproduction. (c) FIX at the right place by `cause_kind`: product = code; asset = prefab, scene or import settings through the Unity MCP or unity_batch.py; fixture = the test fixture or scenario setup (PlaytestArena objects, `spawn`, Assets/Scripts/Playtest/); never weaken an assertion nor change an expected value of an acceptance criterion. cause_kind env or spec: not attempted, status `skipped`, reported with the reason. (d) COMPILE (C1), then re-run the failing scenarios and the EditMode suite until green. An item is `fixed` only with a green run as evidence (`green_evidence`: scenario ids and counts); otherwise `open`. (e) PUSH only when at least one item is verified green; otherwise pushed false with the reason in result.json `summary`. fix.json items in test mode: {id, cause_kind, root_cause, red_evidence, green_evidence, status fixed|open|skipped}.
     outputs: [fix.json, result.json, memory-proposals.json, knowledge-proposals.json]

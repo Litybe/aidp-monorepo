@@ -186,7 +186,7 @@ steps:
       - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing } }
       - { id: test, kind: pipeline, use: unity-test, resource: unity-editor }
       - { id: fix_test, kind: pipeline, use: unity-fix, pushes: true, resource: unity-editor,
-          with: { report_from: test }, when: "steps.test.outputs.passed == false" }
+          with: { fix_from: test }, when: "steps.test.outputs.passed == false" }
   - { id: ready,  kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await,  kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve] }

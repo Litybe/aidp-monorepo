@@ -120,7 +120,7 @@ constats ❌/⚠️ de la dernière revue et fils non résolus, tour de correcti
 sur la branche de la PR, push sans force, réponse sur chaque fil, un commentaire `<route>-fix-summary`.
 Aucun Unity ; la PR reste en draft (`ready` et fusion = le flow). Jamais d'assouplissement d'un critère.
 
-- Entrées : `issue`, `pr`, `feature` ; `report_from: review|test` (défaut `review`) pour `art-fix` et
+- Entrées : `issue`, `pr`, `feature` ; `fix_from: review|test` (défaut `review`) pour `art-fix` et
   `map-fix` (`test` = échecs du dernier rapport `art-import` / `map-test`). `doc-fix` : revue seule.
 - `art-fix` (agent `pixel-fixer`) : corrige à la main dans Aseprite, re-mesure (`lint`, `anim_audit`,
   `unity_validate`), exporte pour Unity ; Pixellab limité aux appels gratuits et aux nettoyages à
@@ -165,7 +165,7 @@ finit `done`. Les stages de dev ne lancent ni compile gate C1 ni tests C8 (`veri
 du projet (l'éditeur Unity de l'utilisateur y est ouvert). `git.checkout` (`checkout`) : checkout propre
 obligatoire, sinon `blocked: dirty-checkout` (label `aidp:blocked`, commentaire d'issue listant les
 fichiers, run `escalated`) ; puis `git switch` sur la branche de l'issue. Ensuite : boucle test (2 tours :
-`aidp:testing`, test, commentaire, correction avec `report_from: test` si `passed == false`) → `gh.pr_ready`
+`aidp:testing`, test, commentaire, correction avec `fix_from: test` si `passed == false`) → `gh.pr_ready`
 → `aidp:awaiting-merge` → `git.restore` (retour sur la base si le checkout est propre, sinon laissé tel quel
 et dit dans un commentaire d'issue) → `merge_approval` humain → `gh.merge` → `aidp:done`. Sur `escalated`,
 échec ou annulation, le daemon fait le même `git.restore`.

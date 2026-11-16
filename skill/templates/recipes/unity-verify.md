@@ -20,7 +20,7 @@ au dossier de stage. `.aidp/` est ignoré par git : ne le commite jamais.
 
 Les flows de dev (`game-code`, `game-art`, `game-map`) tournent en **worktree** : aucun éditeur n'y est
 ouvert. Les flows de test (`game-test-*`) tournent dans le checkout principal, éditeur ouvert. Décide
-du mode avant tout, pour les stages `implement`, `repro` et `fix` de la revue (`report_from: review`) :
+du mode avant tout, pour les stages `implement`, `repro` et `fix` de la revue (`fix_from: review`) :
 
 1. `rtk curl -s http://127.0.0.1:3001/api/unity/status` (route absente : regarde le process `Unity.exe`
    et sa ligne de commande `-projectpath`).
@@ -37,7 +37,7 @@ du mode avant tout, pour les stages `implement`, `repro` et `fix` de la revue (`
    `null` et `signals.red` aussi ; le stage ne sort pas `blocked: no-repro` faute de pouvoir le
    lancer. La PR dit « Vérification : compile et tests différés au test Unity (voie de test) ».
 4. La compilation et les tests ont lieu au test Unity (`unity-test`, mode immédiat), qui renvoie les
-   erreurs en `unity-fix` `report_from: test` dans le checkout principal.
+   erreurs en `unity-fix` `fix_from: test` dans le checkout principal.
 
 Le stage `unity-test` reste exigeant : éditeur absent = `blocked: unity-editor`, jamais « différé ».
 

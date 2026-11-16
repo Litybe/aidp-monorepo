@@ -49,7 +49,7 @@ steps:
         use: unity-fix
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix' && steps.review.outputs.fixable_open > 0 && steps.review_loop.iteration <= settings.max_review_rounds"
-        with: { report_from: review }
+        with: { fix_from: review }
   - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done' || steps.review.outputs.spec_issues" }
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue épuisée : issue bloquée" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: spec_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Spec de l'issue à corriger : {{ steps.review.outputs.spec_issues }}" }, when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues" }
