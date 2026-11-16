@@ -36,6 +36,10 @@ namespace Aidp.Playtest
             if (timeoutMs <= 0)
                 throw new ScenarioParseException("'timeoutMs' must be > 0");
 
+            string clock = (string)root[PlaytestConstants.KeyClock] ?? PlaytestConstants.ClockReal;
+            if (clock != PlaytestConstants.ClockReal && clock != PlaytestConstants.ClockGame)
+                throw new ScenarioParseException("'clock' must be \"real\" or \"game\"");
+
             var setup = new List<ScenarioCommand>();
             foreach ((JToken token, int index) in Items(root["setup"], "setup"))
                 setup.Add(ParseCommand(token, "setup[" + index + "]"));
@@ -48,7 +52,7 @@ namespace Aidp.Playtest
             foreach ((JToken token, int index) in Items(root["assert"], "assert"))
                 assertions.Add(ParseAssertion(token, "assert[" + index + "]"));
 
-            return new Scenario(id, scene, timeoutMs, setup, steps, assertions);
+            return new Scenario(id, scene, timeoutMs, setup, steps, assertions, clock);
         }
 
         private static IEnumerable<(JToken, int)> Items(JToken token, string name)

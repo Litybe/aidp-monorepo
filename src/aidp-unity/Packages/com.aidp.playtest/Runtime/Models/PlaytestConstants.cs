@@ -36,6 +36,9 @@ namespace Aidp.Playtest
         public const string KeyMs = "ms";
         public const string KeyExpr = "expr";
         public const string KeyWithinMs = "withinMs";
+        public const string KeyClock = "clock";
+        public const string ClockReal = "real";
+        public const string ClockGame = "game";
 
         public const int DefaultTimeoutMs = 10000;
         public const int GifFrameIntervalMs = 125;

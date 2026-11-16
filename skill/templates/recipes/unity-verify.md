@@ -16,30 +16,38 @@ Chemin de ce fichier : `<skill_root>/templates/recipes/unity-verify.md`
 Les chemins `.aidp/...` sont relatifs à la **racine du projet Unity** (`context.projectRoot`), jamais
 au dossier de stage. `.aidp/` est ignoré par git : ne le commite jamais.
 
-## 0.0 Mode : compile gate immédiate ou différée (voie de dev en worktree)
+## Lane dev / bug : vérification batch
 
-Les flows de dev (`game-code`, `game-art`, `game-map`) tournent en **worktree** : aucun éditeur n'y est
-ouvert. Les flows de test (`game-test-*`) tournent dans le checkout principal, éditeur ouvert. Décide
-du mode avant tout, pour les stages `implement`, `repro` et `fix` de la revue (`report_from: review`) :
+Les lanes dev et bug ont chacune un projet Unity permanent (`C:/UNITY_PROJECT/PixelHood_lane_dev`, `..._lane_bug`),
+utilisé en batchmode, sans éditeur ouvert. `implement`, `repro` et `fix` en mode revue vérifient donc **avant tout
+push**, plus jamais en mode différé :
 
-1. `rtk curl -s http://127.0.0.1:3001/api/unity/status` (route absente : regarde le process `Unity.exe`
-   et sa ligne de commande `-projectpath`).
-2. L'éditeur est ouvert sur `context.projectRoot` (casse et `/`/`\` ignorés) : **mode immédiat**, suis
-   §0 à §2 comme avant.
-3. Sinon (éditeur fermé, autre projet, ou `projectRoot` est un worktree) : **mode différé**. Ne fais ni
-   requête C1 ni requête C8, n'attends aucun fichier de résultat, ne sors **jamais** `blocked:
-   unity-editor` ni `blocked: unity-branch` pour cette raison, ne lance pas Unity. Écris le code et les
-   tests avec soin (relis-les, vérifie les `using`, les signatures, les noms de tests), commite les
-   `.meta` que tu peux écrire à la main seulement si le projet les versionne et que tu connais le GUID
-   (sinon laisse l'éditeur les créer au test), et rapporte `verification.compile = "deferred"`,
-   `verification.tests = "deferred"` (dans `signals`, `compile_ok: null`, `editmode_failed: null`).
-   Un test de reproduction (`repro`) n'est alors pas exécuté : il est écrit et commité, `red` vaut
-   `null` et `signals.red` aussi ; le stage ne sort pas `blocked: no-repro` faute de pouvoir le
-   lancer. La PR dit « Vérification : compile et tests différés au test Unity (voie de test) ».
-4. La compilation et les tests ont lieu au test Unity (`unity-test`, mode immédiat), qui renvoie les
-   erreurs en `unity-fix` `report_from: test` dans le checkout principal.
+```
+python D:/AIDP/skill/scripts/unity_lane.py verify --lane dev|bug --source <checkout ou worktree> [--ref <branche|sha>] [--tests none|EditMode|PlayMode|all] [--filter "Nom.Complet;Autre.Nom"] [--timeout 1800]
+python D:/AIDP/skill/scripts/unity_lane.py baseline --lane dev [--ref origin/main] [--tests EditMode|PlayMode|all]
+```
 
-Le stage `unity-test` reste exigeant : éditeur absent = `blocked: unity-editor`, jamais « différé ».
+`verify` récupère le commit de `--source` dans le projet de la lane (`git fetch`, `checkout --detach`, `reset --hard`,
+`clean -fd`, sans toucher `Library`), compile, lance les tests (défaut `EditMode`) et affiche un JSON :
+`{ok, lane, project, ref, sha, compile:{ok, errors:[{file,line,message}]}, tests:{EditMode:{total, passed, failed,
+skipped, failures:[{name,message,stack}]}}, seconds, log}`. Code 0 ok, 1 compilation ou test KO, 2 infrastructure
+(verrou, Unity ou projet absent) : le 2 n'est pas un échec du code, rapporte-le tel quel. Corrige jusqu'à `ok: true`.
+`baseline` (lance par l'orchestrateur) écrit `D:/AIDP/cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
+deux fois sur main) et `flaky`. `verify` marque ces échecs `known_on_base: true`, les exclut de `ok` et du code de sortie, et donne `new_failed` par mode : seuls les nouveaux échecs sont à corriger.
+
+Le pont de l'éditeur ouvert (sections suivantes) ne sert plus qu'à la lane test.
+
+## 0.0 Mode : quelle vérification selon la lane
+
+- Lanes dev et bug (`game-code`, `game-bug-code`, stages `implement`, `repro`, `fix` avec `fix_from: review`) : le
+  code est dans un **worktree**, la vérification passe par `unity_lane.py verify` (section précédente), **avant tout
+  push**. Il n'y a plus de mode différé : `verification.compile` et `verification.tests` portent le résultat réel du
+  dernier run. Deux codes 2 de suite : `blocked`, `signals.blocked_reason: "unity-lane"`. Un test de reproduction
+  (`repro`) est exécuté et vu rouge.
+- `--tests PlayMode` et `--tests all` s'emploient **avec `--filter`** (les tests PlayMode que le change ajoute ou
+  touche) : la suite PlayMode complète en batch ne termine pas aujourd'hui, elle reste à la lane test.
+- Lane test (`game-test-*`, `unity-test`, `unity-fix` avec `fix_from: test`) : checkout principal, éditeur ouvert,
+  pont fichier des sections suivantes. Éditeur absent = `blocked: unity-editor`.
 
 ## 0. Joindre l'éditeur (pont fichier)
 
@@ -205,7 +213,7 @@ critères se testent normalement ; le stage conclut `blocked` avec `signals.bloc
 
 | Situation | Réponse du stage |
 |---|---|
-| Éditeur fermé ou sur un autre projet, stage `implement` / `repro` / `fix` de revue | pas de blocage : mode différé (§0.0), `verification.compile = "deferred"` |
+| `unity_lane.py verify` en code 2 deux fois de suite, stage `implement` / `repro` / `fix` de revue | `blocked`, `signals.blocked_reason: "unity-lane"` (jamais « deferred ») |
 | Éditeur fermé ou sur un autre projet, stage `unity-test` ; ou pas de résultat C1 / C2 / C8 au délai éditeur ouvert | `blocked`, `signals.blocked_reason: "unity-editor"` |
 | Branche courante du checkout différente de celle de l'issue | `blocked`, `signals.blocked_reason: "unity-branch"` |
 | Critère `needs-feel-check` à juger | `blocked`, `signals.blocked_reason: "feel-check"` |

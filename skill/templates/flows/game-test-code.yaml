@@ -3,7 +3,7 @@
 # when the test lane of the project is free: `dispatcher.test_slots` (1) test flows at a time per project.
 # unity-test, then PR ready and human merge when the test passes. `passed` is false only for a MAJOR failure (flaky and minor
 # findings are reported, never a bug). A failed test with a fixable cause (`fixable`: a major failure whose cause is not `spec`
-# nor `env`) first runs the loop test <-> fix: `unity-fix` with `report_from: test` fixes it IN THIS checkout, Editor open and
+# nor `env`) first runs the loop test <-> fix: `unity-fix` with `fix_from: test` fixes it IN THIS checkout, Editor open and
 # `unity-editor` resource held (reproduce red, fix, compile, green run), then the next iteration runs the full test again.
 # At most settings.max_test_fix_rounds (2) fixes; the last iteration only tests. If the last test still fails (or nothing is fixable,
 # or a fix pushed nothing), `bug.create` raises a bug issue (label `bug`, title `fix(GH-<n>): <summary>`, sub-issue of this ticket,
@@ -76,7 +76,7 @@ steps:
         use: unity-fix
         pushes: true
         when: "steps.test.outputs.passed == false && steps.test.outputs.fixable == true && steps.test_loop.iteration <= settings.max_test_fix_rounds"
-        with: { report_from: test }
+        with: { fix_from: test }
   # A test with no verdict (neither passed nor failed) is not a bug to raise: a human looks.
   - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_unknown_stop, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }

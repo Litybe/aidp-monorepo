@@ -68,7 +68,7 @@ namespace Aidp.Playtest
     public sealed class Scenario
     {
         public Scenario(string id, string scene, int timeoutMs, IReadOnlyList<ScenarioCommand> setup,
-            IReadOnlyList<ScenarioStep> steps, IReadOnlyList<ScenarioAssertion> assertions)
+            IReadOnlyList<ScenarioStep> steps, IReadOnlyList<ScenarioAssertion> assertions, string clock = PlaytestConstants.ClockReal)
         {
             Id = id;
             Scene = scene;
@@ -76,6 +76,7 @@ namespace Aidp.Playtest
             Setup = setup;
             Steps = steps;
             Assertions = assertions;
+            Clock = clock;
         }
 
         public string Id { get; }
@@ -87,5 +88,10 @@ namespace Aidp.Playtest
         public IReadOnlyList<ScenarioCommand> Setup { get; }
         public IReadOnlyList<ScenarioStep> Steps { get; }
         public IReadOnlyList<ScenarioAssertion> Assertions { get; }
+
+        /// <summary>"real" (defaut, horloge murale) ou "game" (temps de jeu, Time.timeAsDouble) : unite de wait, hold, withinMs.</summary>
+        public string Clock { get; }
+
+        public bool UsesGameClock => Clock == PlaytestConstants.ClockGame;
     }
 }

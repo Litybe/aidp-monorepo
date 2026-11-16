@@ -54,7 +54,7 @@ steps:
         use: art-fix
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix'"
-        with: { report_from: review }
+        with: { fix_from: review }
   # A review that is not done after the last round is not a stop: the open findings go on the issue and the PR goes to test and to the human merge.
   - id: review_left_open
     kind: action

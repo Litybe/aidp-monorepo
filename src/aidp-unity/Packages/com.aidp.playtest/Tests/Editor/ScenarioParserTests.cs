@@ -69,5 +69,14 @@ namespace Aidp.Playtest.Tests
             Assert.AreEqual(StepKind.Command, s.Steps[0].Kind);
             Assert.AreEqual(2f, s.Steps[0].Command.Args.GetFloat("value"));
         }
+
+        [Test]
+        public void ClockDefaultsToRealAndParsesGame()
+        {
+            Assert.AreEqual("real", ScenarioParser.Parse("{\"id\":\"a\"}").Clock);
+            Assert.IsFalse(ScenarioParser.Parse("{\"id\":\"a\"}").UsesGameClock);
+            Assert.IsTrue(ScenarioParser.Parse("{\"id\":\"a\",\"clock\":\"game\"}").UsesGameClock);
+            Assert.Throws<ScenarioParseException>(() => ScenarioParser.Parse("{\"id\":\"a\",\"clock\":\"wall\"}"));
+        }
     }
 }
