@@ -26,7 +26,7 @@ use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
 use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
-use crate::models::{ActionJob, ExternalManualEntry};
+use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
 use crate::pr_workspace_holder;
 use crate::sync::lock;
 use crate::threads;
@@ -1201,17 +1201,34 @@ impl Executor {
 
     /// Re-checks every run that can still change.
     pub fn reconcile_all(self: &Arc<Self>) -> usize {
+        self.reconcile_owner_first(None)
+    }
+
+    /// Like [`Self::reconcile_all`], but the flow whose runtime holds `owner_id` goes first.
+    pub fn reconcile_owner_first(self: &Arc<Self>, owner_id: Option<&str>) -> usize {
         if self.stopping.load(Ordering::SeqCst) {
             return 0;
         }
         self.restore_resources();
-        let active: Vec<String> = self
+        let mut active: Vec<IndexEntry> = self
             .store
             .index()
             .into_values()
             .filter(|entry| is_active(entry.status))
-            .map(|entry| entry.key)
             .collect();
+        if let Some(owner_id) = owner_id {
+            if let Some(position) = active.iter().position(|entry| {
+                self.store
+                    .load_runtime(&entry.repo, &entry.key)
+                    .sessions
+                    .values()
+                    .any(|id| id == owner_id)
+            }) {
+                let owner = active.remove(position);
+                active.insert(0, owner);
+            }
+        }
+        let active: Vec<String> = active.into_iter().map(|entry| entry.key).collect();
         for key in &active {
             if let Err(error) = self.reconcile(key) {
                 tracing::warn!(key = %key, %error, "flow reconcile failed");
