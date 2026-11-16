@@ -476,6 +476,7 @@ impl Dispatcher {
             mcp_servers: view.request.mcp_servers.clone(),
             denied_shell_commands: view.request.denied_shell_commands.clone(),
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
+            rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
             provider: Some(provider.to_string()),
             origin: Some(Origin {
                 kind: OriginKind::Run.as_str().to_string(),

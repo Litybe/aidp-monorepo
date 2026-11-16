@@ -69,6 +69,28 @@ Hybrid retrieval, used automatically when the daemon model is running (`--lexica
    characters / 4). A hit that does not fit is skipped so a smaller one can enter; if the first hit
    alone is too big it is cut. Each excerpt carries its citation `path:L<start>-L<end>`.
 
+### The `rag_search` tool
+
+`aidp mcp rag [--project P] [--daemon-url U]` is a stdio MCP server (JSON-RPC 2.0, one message per line,
+logs on stderr) with one tool, `rag_search`, so an agent can query the index at any time without a shell.
+
+| Argument | Meaning |
+|---|---|
+| `query` (required) | The question or keywords. |
+| `project` | Project id, name or path; defaults to the `--project` the launcher passed (the run's project). |
+| `sources` | Subset of `bible`, `doc`, `code`, `knowledge`, `run`, `ticket`, `memory` (the curated memories are the `memory` source, so there is no separate `memory_search`). |
+| `path` | Glob on the indexed path. |
+| `k`, `budget` | Hits before packing (10) and token budget of the excerpts (1500). |
+
+The reply is text: a first line `rag_search: <n> hit(s) | hybrid` (or `lexical only`), then per hit
+`path:Lstart-Lend | title | source | score` and the excerpt. The server calls `GET /api/rag/search` of the
+daemon (`--daemon-url`, else `AIDP_GATEWAY_URL`, else `http://127.0.0.1:3001`; `AIDP_UI_TOKEN` as bearer),
+so it uses the daemon's loaded embedding model. When the daemon does not answer it runs the lexical search
+of `aidp rag search --lexical` on the local index and says `lexical only (daemon unreachable...)`.
+A search error is returned as a tool result with `isError`, never as a crash. Claude Code sessions of a
+run get it automatically when the pipeline sets `settings.knowledge`; see
+[native-execution.md](native-execution.md#the-rag-tool).
+
 ## Knowledge notes
 
 Long, structured notes, distinct from the short memories. Global ones live in

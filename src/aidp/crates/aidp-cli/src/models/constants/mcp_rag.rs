@@ -1,0 +1,29 @@
+//! Names, limits and texts of the `aidp mcp rag` server.
+
+pub const PROTOCOL_VERSION: &str = "2024-11-05";
+pub const JSON_RPC_VERSION: &str = "2.0";
+pub const SERVER_NAME: &str = "aidp-rag";
+pub const TOOL_NAME: &str = "rag_search";
+pub const METHOD_INITIALIZE: &str = "initialize";
+pub const METHOD_PING: &str = "ping";
+pub const METHOD_TOOLS_LIST: &str = "tools/list";
+pub const METHOD_TOOLS_CALL: &str = "tools/call";
+pub const NOTIFICATION_PREFIX: &str = "notifications/";
+pub const CODE_PARSE_ERROR: i32 = -32700;
+pub const CODE_INVALID_REQUEST: i32 = -32600;
+pub const CODE_METHOD_NOT_FOUND: i32 = -32601;
+pub const CODE_INVALID_PARAMS: i32 = -32602;
+pub const DEFAULT_K: usize = 10;
+pub const DEFAULT_BUDGET: usize = 1500;
+pub const SEARCH_PATH: &str = "/api/rag/search";
+pub const READ_TIMEOUT_SECS: u64 = 20;
+pub const CONNECT_TIMEOUT_MS: u64 = 500;
+pub const HYBRID_VIAS: [&str; 2] = ["hybrid", "vector"];
+pub const MODE_HYBRID: &str = "hybrid";
+pub const MODE_LEXICAL: &str = "lexical only";
+pub const MODE_LEXICAL_FALLBACK: &str =
+    "lexical only (daemon unreachable, searched the local index)";
+pub const NO_HIT: &str = "no hit";
+pub const UNKNOWN_TOOL: &str = "unknown tool";
+pub const TOOL_DESCRIPTION: &str = "Search the project's RAG index (BIBLE, docs, code, knowledge notes, curated memories, past runs, tickets). Returns cited excerpts as `path:Lstart-Lend`, ranked, within a token budget. Use it instead of reading the BIBLE or code whole.";
+pub const TOOL_INPUT_SCHEMA: &str = r#"{"type":"object","properties":{"query":{"type":"string","description":"The question or keywords."},"project":{"type":"string","description":"Project id, name or path; defaults to the run's project."},"sources":{"type":"array","items":{"type":"string","enum":["bible","doc","code","knowledge","run","ticket","memory"]},"description":"Restrict to these sources; all when omitted."},"path":{"type":"string","description":"Restrict to paths matching this glob."},"k":{"type":"integer","description":"Hits before packing (default 10)."},"budget":{"type":"integer","description":"Token budget of the excerpts (default 1500)."}},"required":["query"]}"#;
