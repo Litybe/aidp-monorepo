@@ -2,7 +2,7 @@ version: 5
 id: map-fix
 description: >
   Gamedev route `map`, fix step: correct a map PR after a review or a failed test,
-  then push. prepare → plan → fix. `report_from: review` (default): the points ❌ / ⚠️ of the last `map-review` comment of the PR and the unresolved review threads. `report_from: test`: the failures reported by the last `map-test / map-headless` report of the PR.
+  then push. prepare → plan → fix. `fix_from: review` (default): the points ❌ / ⚠️ of the last `map-review` comment of the PR and the unresolved review threads. `fix_from: test`: the failures reported by the last `map-test / map-headless` report of the PR.
   A fix never weakens a criterion, a test or a scenario to make it pass.
 
   Fix on the PR's branch in the map files (.ldtk, world_graph.json, briefs, renders under Docs/MapDesign/renders/); room_metrics.py, validate_graph.py, ldtk validate, PNG renders after the edits; push
@@ -16,7 +16,7 @@ description: >
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
-  report_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last map-review; test = the failures of the last map-test / map-headless report." }
+  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last map-review; test = the failures of the last map-test / map-headless report." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
   feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
 settings:
@@ -37,7 +37,7 @@ stages:
     inputs:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
-      report_from: "{{ inputs.report_from }}"
+      fix_from: "{{ inputs.fix_from }}"
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
@@ -48,10 +48,10 @@ stages:
         blocked. (3) The issue: `issue`, else the `Closes #<n>` of the PR
         body. (4) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. Check out
         the PR head branch (`rtk gh pr checkout <pr>`) when it is not the
-        current one. (5) What to fix. By `report_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `map-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `map-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. test: the last PR comment holding the `map-test / map-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
+        current one. (5) What to fix. By `fix_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `map-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `map-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. test: the last PR comment holding the `map-test / map-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
         number of PR comments containing `map-fix-summary`. (7) Write
         context.json: repo, projectRoot, baseBranch, branch (the PR head),
-        issue, pr, report_from, fix_round, items [{id, kind thread|review-point|test-ko,
+        issue, pr, fix_from, fix_round, items [{id, kind thread|review-point|test-ko,
         ref, text, severity, file, where, fix}], open_items, has_open_items,
         open_blocking (items of severity bloquant).
         Add to context.json: previous_fix (only when fix_round > 1: the body of the last PR comment containing `map-fix-summary` and its ⏸️ rows, i.e. the items left open and why), and `plan_inputs` {issue_criteria: the acceptance criteria (CA-n) of the issue, pr_diff_hint: `rtk gh pr diff <pr> --name-only`}.
@@ -112,7 +112,7 @@ stages:
         pushed false, commits [], items [], write result.json with the pr,
         branch, a summary « rien à corriger » and pushed false, post nothing
         on GitHub, and reply completed with signals pr, branch, summary,
-        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items`, as your section « Lancé par aidp » says. Graph items (lock, key, loop, softlock, region): fix world_graph.json with map-world-design and re-run `validate_graph.py <graph_file> --ldtk <ldtk_file>` to zero FAIL before touching geometry. Room items (jump calibration, door openings, empty or flat room, enemies, hazards): fix the room with map-room-design and the ldtk skill, then `room_metrics.py --file <ldtk_file> --room <id> --graph <graph_file>` and a fresh PNG (`ldtk.py render <room> --grid`) into Docs/MapDesign/renders/. Finish with `room_metrics.py --all --graph`, `validate_graph.py --ldtk` and `ldtk.py validate`. An item from `report_from: test` (map-test / map-headless report: scenario KO on a path, not-testable path) is fixed in the map (a gap too wide, a door out of range), never by weakening a scenario. Remind in « Reste manuel » to close LDtk without saving, reopen the .ldtk and press Ctrl+S.
+        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items`, as your section « Lancé par aidp » says. Graph items (lock, key, loop, softlock, region): fix world_graph.json with map-world-design and re-run `validate_graph.py <graph_file> --ldtk <ldtk_file>` to zero FAIL before touching geometry. Room items (jump calibration, door openings, empty or flat room, enemies, hazards): fix the room with map-room-design and the ldtk skill, then `room_metrics.py --file <ldtk_file> --room <id> --graph <graph_file>` and a fresh PNG (`ldtk.py render <room> --grid`) into Docs/MapDesign/renders/. Finish with `room_metrics.py --all --graph`, `validate_graph.py --ldtk` and `ldtk.py validate`. An item from `fix_from: test` (map-test / map-headless report: scenario KO on a path, not-testable path) is fixed in the map (a gap too wide, a door out of range), never by weakening a scenario. Remind in « Reste manuel » to close LDtk without saving, reopen the .ldtk and press Ctrl+S.
         Commit only the map files (.ldtk, world_graph.json, briefs, renders under Docs/MapDesign/renders/) (`fix(map): ... (#<issue>)`, French, one
         commit per subject), push on the PR's branch (never force), reply on
         EACH review thread with what you did and the commit, resolve the

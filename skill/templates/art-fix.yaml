@@ -2,7 +2,7 @@ version: 5
 id: art-fix
 description: >
   Gamedev route `art`, fix step: correct a art PR after a review or a failed test,
-  then push. prepare → plan → fix. `report_from: review` (default): the points ❌ / ⚠️ of the last `art-review` comment of the PR and the unresolved review threads. `report_from: test`: the failures reported by the last `art-import / art-headless` report of the PR.
+  then push. prepare → plan → fix. `fix_from: review` (default): the points ❌ / ⚠️ of the last `art-review` comment of the PR and the unresolved review threads. `fix_from: test`: the failures reported by the last `art-import / art-headless` report of the PR.
   A fix never weakens a criterion, a test or a scenario to make it pass.
 
   Fix on the PR's branch in the asset files (.aseprite, exported sheet / PNG / JSON, previews; never a .meta); Aseprite re-measure (lint, anim_audit, unity_validate), Unity export after the edits; push
@@ -16,7 +16,7 @@ description: >
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
-  report_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last art-review; test = the failures of the last art-import / art-headless report." }
+  fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last art-review; test = the failures of the last art-import / art-headless report." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
   feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
 settings:
@@ -38,7 +38,7 @@ stages:
     inputs:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
-      report_from: "{{ inputs.report_from }}"
+      fix_from: "{{ inputs.fix_from }}"
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
@@ -49,10 +49,10 @@ stages:
         blocked. (3) The issue: `issue`, else the `Closes #<n>` of the PR
         body. (4) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. Check out
         the PR head branch (`rtk gh pr checkout <pr>`) when it is not the
-        current one. (5) What to fix. By `report_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `art-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `art-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. test: the last PR comment holding the `art-import / art-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
+        current one. (5) What to fix. By `fix_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `art-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `art-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. test: the last PR comment holding the `art-import / art-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
         number of PR comments containing `art-fix-summary`. (7) Write
         context.json: repo, projectRoot, baseBranch, branch (the PR head),
-        issue, pr, report_from, fix_round, items [{id, kind thread|review-point|test-ko,
+        issue, pr, fix_from, fix_round, items [{id, kind thread|review-point|test-ko,
         ref, text, severity, file, where, fix}], open_items, has_open_items,
         open_blocking (items of severity bloquant), palette.
         Add to context.json: previous_fix (only when fix_round > 1: the body of the last PR comment containing `art-fix-summary` and its ⏸️ rows, i.e. the items left open and why), and `plan_inputs` {issue_criteria: the acceptance criteria (CA-n) of the issue, pr_diff_hint: `rtk gh pr diff <pr> --name-only`}.
@@ -113,7 +113,7 @@ stages:
         pushed false, commits [], items [], write result.json with the pr,
         branch, a summary « rien à corriger » and pushed false, post nothing
         on GitHub, and reply completed with signals pr, branch, summary,
-        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items` on the asset files of the PR, as your section « Lancé par aidp » says. Fix each item with the tool it names (Aseprite MCP: draw, color_remap, palette_sync, anim_offset, frame_duration, tag_set, slice_set, pivot_to_unity...), then re-measure on the corrected file: lint with the palette, anim_audit on each tag, unity_validate against the project profile, and the 1x look (preview). Export for Unity (sheet + JSON, pivot and slices per the profile) and keep the .meta values (16 PPU, Point, no mipmap, compression none). Save the corrected frames back to Pixellab when the asset has a Pixellab id. An item from `report_from: test` (art-import / art-headless report: .meta wrong, animation not played, console error) is fixed in the asset files, never in a Unity scene. A fix that cannot be verified without the Unity Editor goes to « Reste manuel », not invented.
+        pushed false. Otherwise: follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from blocking to minor, every item of `context.items` on the asset files of the PR, as your section « Lancé par aidp » says. Fix each item with the tool it names (Aseprite MCP: draw, color_remap, palette_sync, anim_offset, frame_duration, tag_set, slice_set, pivot_to_unity...), then re-measure on the corrected file: lint with the palette, anim_audit on each tag, unity_validate against the project profile, and the 1x look (preview). Export for Unity (sheet + JSON, pivot and slices per the profile) and keep the .meta values (16 PPU, Point, no mipmap, compression none). Save the corrected frames back to Pixellab when the asset has a Pixellab id. An item from `fix_from: test` (art-import / art-headless report: .meta wrong, animation not played, console error) is fixed in the asset files, never in a Unity scene. A fix that cannot be verified without the Unity Editor goes to « Reste manuel », not invented.
         Commit only the asset files (.aseprite, exported sheet / PNG / JSON, previews; never a .meta) (`fix(art): ... (#<issue>)`, French, one
         commit per subject), push on the PR's branch (never force), reply on
         EACH review thread with what you did and the commit, resolve the

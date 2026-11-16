@@ -12,7 +12,7 @@
 # when its PR reaches the default branch, so `gh.issue_close` closes the bug after the merge: the parent, which waited on this open
 # blocker, goes back to the test lane by itself. The final PR of the parent toward `main` stays the human's decision.
 # Workspace: the default one, a worktree per ticket (bug lane, `dispatcher.bug_slots`, independent of the dev and test lanes). No Unity editor is open on a worktree: the stages
-# do not run the compile gate nor the tests (`verification.compile = "deferred"`); the parent's test lane runs them again.
+# compile and run the tests in batch in the bug lane project (`scripts/unity_lane.py verify --lane bug`), never deferred; the parent's test lane runs the full test again.
 # Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_review_rounds. The step ids `ready` and `merge` move
 # the ticket status to in-review and done.
 id: game-bug-code
@@ -54,7 +54,7 @@ steps:
         use: unity-fix
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix'"
-        with: { report_from: review }
+        with: { fix_from: review }
   - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done'" }
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue non validée : bug bloqué, rien n'est mergé" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }

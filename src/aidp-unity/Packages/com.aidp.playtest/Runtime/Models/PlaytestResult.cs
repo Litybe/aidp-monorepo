@@ -6,8 +6,9 @@ namespace Aidp.Playtest
 {
     public sealed class AssertResult
     {
-        public AssertResult(string expr, bool passed, object actual, string message)
+        public AssertResult(string expr, bool passed, object actual, string message, long gameMs = 0)
         {
+            GameMs = gameMs;
             Expr = expr;
             Passed = passed;
             Actual = actual;
@@ -18,6 +19,9 @@ namespace Aidp.Playtest
         public bool Passed { get; }
         public object Actual { get; }
         public string Message { get; }
+
+        /// <summary>Temps de jeu (ms depuis la fin du chargement de la scene) a l'evaluation.</summary>
+        public long GameMs { get; }
     }
 
     /// <summary>Resultat d'un scenario (schema C2) : serialise dans .aidp/playtest/results/id.json.</summary>
@@ -31,6 +35,7 @@ namespace Aidp.Playtest
         public string Id { get; }
         public bool Passed { get; private set; }
         public long DurationMs { get; set; }
+        public string Clock { get; set; } = PlaytestConstants.ClockReal;
         public List<AssertResult> Asserts { get; } = new List<AssertResult>();
         public List<string> Captures { get; } = new List<string>();
         public string Gif { get; set; }
@@ -73,7 +78,8 @@ namespace Aidp.Playtest
                     ["expr"] = a.Expr,
                     ["passed"] = a.Passed,
                     ["actual"] = a.Actual == null ? JValue.CreateNull() : JToken.FromObject(a.Actual),
-                    ["message"] = a.Message
+                    ["message"] = a.Message,
+                    ["gameMs"] = a.GameMs
                 });
             }
 
@@ -82,6 +88,7 @@ namespace Aidp.Playtest
                 ["id"] = Id,
                 ["passed"] = Passed,
                 ["durationMs"] = DurationMs,
+                ["clock"] = Clock,
                 ["asserts"] = asserts,
                 ["captures"] = new JArray(Captures),
                 ["gif"] = Gif == null ? JValue.CreateNull() : (JToken)Gif,

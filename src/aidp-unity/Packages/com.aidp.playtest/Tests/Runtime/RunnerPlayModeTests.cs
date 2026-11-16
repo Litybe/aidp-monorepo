@@ -81,6 +81,24 @@ namespace Aidp.Playtest.Tests
         }
 
         [UnityTest]
+        public IEnumerator GameClockWaitCountsGameTimeWithinOneFixedStep()
+        {
+            var result = new PlaytestResult("pm-game");
+            float scale = UnityEngine.Time.timeScale;
+            float capture = UnityEngine.Time.captureDeltaTime;
+            yield return Play("{\"id\":\"pm-game\",\"clock\":\"game\",\"timeoutMs\":8000,\"steps\":[{\"wait\":1000}],\"assert\":[\"pt.v == 0\"]}", result);
+            Assert.IsNull(result.Error);
+            Assert.AreEqual("game", (string)result.ToJson()["clock"]);
+            long stepMs = (long)System.Math.Round(UnityEngine.Time.fixedDeltaTime * 1000f);
+            long gameMs = result.Asserts[0].GameMs;
+            long settleMs = PlaytestConstants.SceneSettleFrames * stepMs; // le temps de jeu court depuis la fin du chargement
+            Assert.GreaterOrEqual(gameMs, settleMs + 1000, "game ms " + gameMs);
+            Assert.LessOrEqual(gameMs, settleMs + 1000 + stepMs, "game ms " + gameMs);
+            Assert.AreEqual(scale, UnityEngine.Time.timeScale);
+            Assert.AreEqual(capture, UnityEngine.Time.captureDeltaTime);
+        }
+
+        [UnityTest]
         public IEnumerator FailingAssertionReportsActual()
         {
             var result = new PlaytestResult("pm-ko");

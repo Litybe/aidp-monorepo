@@ -2,6 +2,12 @@
 """Suites EditMode + PlayMode par le pont fichier de l'éditeur Unity ouvert (contrat C8), isolement des KO, rejeu.
 
     python unity_tests.py --project <projectRoot> --out <dir> [--timeout 600] [--budget 2400]
+                          [--baseline <file> | --no-baseline]
+
+Baseline de main (défaut D:/AIDP/cache/unity-baseline/PixelHood/latest.json si présent) :
+{"sha","failing":[...],"flaky":[...],"totals":{}}. Un échec dont le nom y figure est `known_on_base: true` : jamais
+rejoué, rangé dans `known_failures`, hors ko/flaky/order_dependent/unverified et hors code de sortie. Sortie :
+`baseline` {sha, path} ou null.
 
 Chaque test en échec est rejoué seul, deux fois : échoue aux deux = `ko`, passe aux deux = `order_dependent`
 (échoue seulement dans la suite), mixte = `flaky`, rejeu sans test trouvé = `unverified`. Écrit
@@ -18,6 +24,7 @@ import sys
 import time
 
 RERUNS = 2
+DEFAULT_BASELINE = "D:/AIDP/cache/unity-baseline/PixelHood/latest.json"
 
 
 class Unreachable(Exception):
@@ -52,6 +59,16 @@ def triage(name, rerun, expired):
         passes.append(rerun(name))
     kind = classify(passes)
     return kind, "rerun matched no test" if kind == "unverified" else None
+
+
+def load_baseline(path):
+    """-> (noms connus sur main, {sha, path}) ; (set(), None) si le fichier manque ou est illisible."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            b = json.load(f)
+        return set(b.get("failing", [])) | set(b.get("flaky", [])), {"sha": b.get("sha"), "path": path}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set(), None
 
 
 def find_aidp():
@@ -116,9 +133,27 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--budget", type=int, default=2400)
+    ap.add_argument("--baseline")
+    ap.add_argument("--no-baseline", action="store_true")
+    ap.add_argument("--filter", help="noms complets separes par ';' : ne lance que ces tests, sans triage")
+    ap.add_argument("--mode", choices=("EditMode", "PlayMode"), default="PlayMode")
+    ap.add_argument("--suite", action="store_true", help="avec --mode : toute la suite de ce mode, sans triage")
     a = ap.parse_args()
     t0 = time.time()
-    out = {"editmode": None, "playmode": None, "ko": [], "flaky": [], "order_dependent": [], "unverified": []}
+    if a.filter or a.suite:  # boucle rapide d'un fix : un seul run filtre, resultat brut sur stdout
+        names = [n.strip() for n in a.filter.split(";") if n.strip()] if a.filter else None
+        try:
+            r = run(a.project, a.mode, a.timeout, names)
+        except Unreachable as e:
+            print("blocked: unity-editor (%s)" % e, file=sys.stderr)
+            return 2
+        r["duration_s"] = round(time.time() - t0)
+        print(json.dumps(r))
+        return 0 if passed_alone(r) else 1
+    known, info = (set(), None) if a.no_baseline else load_baseline(a.baseline or DEFAULT_BASELINE)
+    out = {"editmode": None, "playmode": None, "ko": [], "flaky": [], "order_dependent": [], "unverified": [],
+           "known_failures": []}
+    out["baseline"] = info
     code = 0
     try:
         def rerun(mode):
@@ -128,8 +163,12 @@ def main():
             r = run(a.project, mode, a.timeout)
             out[mode.lower()] = {"total": r.get("total", 0), "passed": r.get("passed", 0)}
             for f in r.get("failures", []):
+                if f["name"] in known:
+                    out["known_failures"].append({"name": f["name"], "mode": mode, "message": f.get("message"),
+                                                  "stack": f.get("stack"), "known_on_base": True})
+                    continue
                 kind, note = triage(f["name"], rerun(mode), lambda: time.time() - t0 > a.budget)
-                e = {"name": f["name"], "mode": mode, "message": f.get("message"), "stack": f.get("stack")}
+                e = {"name": f["name"], "mode": mode, "message": f.get("message"), "stack": f.get("stack"), "known_on_base": False}
                 if note:
                     e["note"] = note
                 out[kind].append(e)
