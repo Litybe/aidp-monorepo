@@ -52,17 +52,17 @@ fn agent_stages(pipe: &Pipeline) -> impl Iterator<Item = &Stage> {
 }
 
 /// Fills `RunState::stage_knowledge` for the stages `settings.knowledge` covers and that are not
-/// frozen yet, and persists it. Does nothing without a provider or when the setting is off.
-pub fn ensure_stage_knowledge(
+/// frozen yet, without saving. Returns how many stages it filled; nothing without a provider.
+pub fn fill_stage_knowledge(
     state: &mut RunState,
     pipe: &Pipeline,
     provider: Option<&dyn ContextProvider>,
-) -> anyhow::Result<()> {
+) -> usize {
     let settings = KnowledgeSettings::from_settings(&pipe.settings);
     let Some(provider) = provider.filter(|_| settings.enabled) else {
-        return Ok(());
+        return 0;
     };
-    let mut changed = false;
+    let mut filled = 0;
     for stage in agent_stages(pipe) {
         if !settings.covers(&stage.name) || state.stage_knowledge.contains_key(&stage.name) {
             continue;
@@ -70,9 +70,18 @@ pub fn ensure_stage_knowledge(
         let request = stage_context_request(state, &settings, stage);
         let block = provider.stage_context(&request).unwrap_or_default();
         state.stage_knowledge.insert(stage.name.clone(), block);
-        changed = true;
+        filled += 1;
     }
-    if changed {
+    filled
+}
+
+/// [`fill_stage_knowledge`], then persists the state when it filled a stage.
+pub fn ensure_stage_knowledge(
+    state: &mut RunState,
+    pipe: &Pipeline,
+    provider: Option<&dyn ContextProvider>,
+) -> anyhow::Result<()> {
+    if fill_stage_knowledge(state, pipe, provider) > 0 {
         save(state)?;
     }
     Ok(())

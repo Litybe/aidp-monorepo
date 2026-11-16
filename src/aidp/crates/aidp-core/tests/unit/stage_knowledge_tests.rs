@@ -115,6 +115,24 @@ fn freezes_the_block_of_every_agent_stage_once() {
 }
 
 #[test]
+fn fill_counts_the_new_blocks_keeps_frozen_ones_and_does_not_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = pipeline::parse(ENABLED).unwrap();
+    let mut state = state_in(dir.path());
+    state
+        .stage_knowledge
+        .insert("plan".to_string(), "frozen".to_string());
+    let provider = FakeProvider::replying(Some(NOTE));
+
+    let filled = fill_stage_knowledge(&mut state, &pipe, Some(&provider));
+
+    assert_eq!(filled, 2);
+    assert_eq!(state.stage_knowledge["plan"], "frozen");
+    assert!(!dir.path().join("run/run-state.json").exists());
+    assert_eq!(fill_stage_knowledge(&mut state, &pipe, None), 0);
+}
+
+#[test]
 fn stages_setting_restricts_the_block() {
     let dir = tempfile::tempdir().unwrap();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
