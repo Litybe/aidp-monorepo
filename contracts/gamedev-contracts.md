@@ -230,7 +230,7 @@ le test Unity tourne dans le checkout principal, **une issue à la fois**.
 - **Dev** : `game-code`, `game-art`, `game-map` (`workspace` par défaut = worktree) : claim, branche, produire,
   boucle revue ⇄ fix, puis **stop** : label `aidp:to-test`, phase du ticket `to-test`, `worktree.remove`, fin `done`
   du flow de dev. Branche et PR draft poussées. `game-doc` : inchangé en worktree, va jusqu'au merge (pas de Unity).
-- **Test** : `game-test-code` (`unity-test` ⇄ `unity-fix report_from: test`), `game-test-art` (`art-import` ⇄ `art-fix`),
+- **Test** : `game-test-code` (`unity-test` ⇄ `unity-fix fix_from: test`), `game-test-art` (`art-import` ⇄ `art-fix`),
   `game-test-map` (`map-test` ⇄ `map-fix`) : `workspace: project` : `git.checkout` branche de l'issue, label `testing`,
   boucle `max_test_rounds`, `gh.pr_ready`, label `awaiting-merge`, `git.restore`, gate `merge_approval`, `gh.merge`,
   label `done`. Boucle épuisée : label `blocked`, `fail` métier.
@@ -248,7 +248,7 @@ le test Unity tourne dans le checkout principal, **une issue à la fois**.
 ### Compile gate en worktree
 Aucun éditeur n'est ouvert sur un worktree : les stages de dev (`implement`, `repro`, `fix` de revue) **ne lancent ni C1 ni C8**
 quand `projectRoot` n'est pas le projet ouvert par l'éditeur ; `verification.compile = "deferred"`. La compilation et les
-tests se font au test Unity, qui renvoie les erreurs en `unity-fix report_from: test` dans le checkout principal.
+tests se font au test Unity, qui renvoie les erreurs en `unity-fix fix_from: test` dans le checkout principal.
 
 ## C14. Checkout de test Unity distinct (décision du 2026-11-08)
 

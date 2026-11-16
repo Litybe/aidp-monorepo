@@ -186,3 +186,10 @@ fn a_ticket_without_a_base_branch_hands_none() {
     state.ticket["github"] = json!({ "number": 7, "base_branch": "  " });
     assert!(!build(&state, None, None, &BTreeMap::new()).contains_key("base_branch"));
 }
+
+#[test]
+fn fix_from_reaches_the_pipeline_inputs() {
+    let with = BTreeMap::from([("fix_from".to_string(), json!("test"))]);
+    let inputs = build(&state(Source::Local, None), None, None, &with);
+    assert_eq!(inputs["fix_from"], json!("test"));
+}

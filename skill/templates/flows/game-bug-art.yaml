@@ -59,7 +59,7 @@ steps:
         use: art-fix
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix'"
-        with: { report_from: review }
+        with: { fix_from: review }
   # Review not done after the last round: no block, no failure. The open findings are commented and the human merge decides.
   - id: review_left_open
     kind: action
