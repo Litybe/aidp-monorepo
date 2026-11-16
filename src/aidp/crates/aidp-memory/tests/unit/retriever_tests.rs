@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::{indexed_store, PROJECT};
+use rusqlite::params;
 
 fn search(store: &MemoryStore, root: Option<PathBuf>, text: &str) -> Vec<Hit> {
     Bm25Retriever::new(store, root)
@@ -87,4 +88,65 @@ fn invalid_glob_is_refused() {
     let mut query = SearchQuery::new(PROJECT, "saut");
     query.path_glob = Some("[".into());
     assert!(Bm25Retriever::new(&store, None).search(&query).is_err());
+}
+
+const OTHER_PROJECT: &str = "other";
+const LEGACY_SQL: &str = "SELECT c.id, bm25(chunks_fts, 5.0, 1.0, 2.0, 1.5) AS rank \
+    FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid \
+    WHERE chunks_fts MATCH ?1 AND (c.project = ?2 OR (c.project = '_global' AND c.source = 'knowledge')) \
+    ORDER BY rank LIMIT ?3";
+
+#[test]
+fn scoped_candidates_match_the_filter_after_match_query() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    store
+        .write(|transaction| {
+            let rows = [
+                (PROJECT, "doc", "mine"),
+                (OTHER_PROJECT, "doc", "foreign"),
+                ("_global", "knowledge", "shared"),
+                ("_global", "doc", "hidden"),
+            ];
+            for (index, (project, source, label)) in rows.iter().enumerate() {
+                for copy in 0..4 {
+                    transaction.execute(
+                        "INSERT INTO chunks (id, project, source, path, line_start, line_end, title, text, hash, mtime) \
+                         VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?6, 'h', 0)",
+                        params![
+                            format!("{project}:{source}:{index}#{copy}"),
+                            project,
+                            source,
+                            format!("{label}{copy}.md"),
+                            format!("gravity {label}"),
+                            format!("gravity jump {} {label}", "dash ".repeat(copy)),
+                        ],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let query = SearchQuery::new(PROJECT, "gravity jump dash");
+    let expression = match_expression(&query.text).unwrap();
+    let hits = Bm25Retriever::new(&store, None)
+        .candidates(&query, &expression, 100)
+        .unwrap();
+    let legacy: Vec<(String, f64)> = store
+        .read(|connection| {
+            let mut statement = connection.prepare(LEGACY_SQL)?;
+            let rows = statement.query_map(params![expression, PROJECT, 100], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+            })?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .unwrap();
+    assert_eq!(legacy.len(), 8);
+    assert_eq!(hits.len(), legacy.len());
+    for (hit, (id, rank)) in hits.iter().zip(&legacy) {
+        assert_eq!(&hit.id, id);
+        assert_eq!(hit.score, -rank * source_weight(hit));
+    }
+    assert!(hits
+        .iter()
+        .all(|hit| !hit.id.starts_with(OTHER_PROJECT) && !hit.id.contains("doc:3#")));
 }

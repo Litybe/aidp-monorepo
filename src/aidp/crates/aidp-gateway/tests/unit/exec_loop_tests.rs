@@ -170,6 +170,72 @@ fn an_interrupted_row_restarts_once_then_fails() {
     );
 }
 
+const KNOWLEDGE_PIPELINE: &str = "version: 5
+id: p
+settings:
+  knowledge: true
+stages:
+  - name: plan
+    agent: planner
+";
+
+#[test]
+fn the_executor_freezes_the_knowledge_blocks_in_the_run_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let pipeline_path = dir.path().join("p.yaml");
+    std::fs::write(&pipeline_path, KNOWLEDGE_PIPELINE).unwrap();
+    let state = RunState {
+        run_id: "run-1".to_string(),
+        run_dir: dir.path().join("run"),
+        workspace_root: dir.path().to_path_buf(),
+        pipeline_path: pipeline_path.clone(),
+        stages: vec![StageState {
+            name: STAGE_PLAN.to_string(),
+            stage_dir: dir.path().join("run").join(STAGE_PLAN),
+            ..StageState::default()
+        }],
+        ..RunState::default()
+    };
+    std::fs::create_dir_all(&state.run_dir).unwrap();
+    let request = StartNativeRun {
+        no_vault: true,
+        ..StartNativeRun::default()
+    };
+    let store = Arc::new(RunStore::create(state, &request, dir.path().to_path_buf()).unwrap());
+    let bus = Arc::new(crate::bus::Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let runner: Arc<dyn aidp_core::process_runner::ProcessRunner> =
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new());
+    let sessions = crate::sessions::SessionManager::load_with_runner(
+        &state_dir,
+        bus.clone(),
+        projects.clone(),
+        runner,
+    );
+    let deps = NativeDeps::new(
+        sessions,
+        projects,
+        bus,
+        Arc::new(crate::flows::registry::AlwaysAllow),
+        Arc::new(crate::models::LocalLock::default()),
+        &state_dir,
+        None,
+    );
+    let pipe = Arc::new(aidp_core::pipeline::load(&pipeline_path).unwrap());
+    let exec = RunExec::new(
+        Arc::new(deps),
+        store.clone(),
+        pipe,
+        Arc::new(RunControl::default()),
+    );
+
+    exec.freeze_knowledge();
+
+    assert!(store.state().stage_knowledge.contains_key(STAGE_PLAN));
+}
+
 const TASK_A: &str = "A";
 const TASK_B: &str = "B";
 const TASK_C: &str = "C";

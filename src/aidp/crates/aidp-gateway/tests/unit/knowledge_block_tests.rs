@@ -1,4 +1,7 @@
 use super::*;
+use crate::models::enums::native_run_status::NativeRunStatus;
+use crate::models::native_run_start::StartNativeRun;
+use std::collections::BTreeMap;
 
 const ENABLED: &str = "version: 5
 id: p
@@ -43,6 +46,65 @@ fn an_enabled_pipeline_freezes_a_block_per_agent_stage_in_the_given_gateway_only
     let names: Vec<&str> = state.stage_knowledge.keys().map(String::as_str).collect();
     assert_eq!(names, ["implement", "plan"]);
     assert!(gateway.join("memory").is_dir());
+}
+
+const FROZEN_BLOCK: &str = "already frozen";
+
+fn store_for(root: &Path, pipeline_text: &str, frozen: &[(&str, &str)]) -> RunStore {
+    let mut state = state_for(root, pipeline_text);
+    std::fs::create_dir_all(&state.run_dir).unwrap();
+    std::fs::create_dir_all(&state.workspace_root).unwrap();
+    for (stage, block) in frozen {
+        state
+            .stage_knowledge
+            .insert(stage.to_string(), block.to_string());
+    }
+    let workspace = state.workspace_root.clone();
+    RunStore::create(state, &StartNativeRun::default(), workspace).unwrap()
+}
+
+#[test]
+fn freeze_store_fills_the_stages_the_store_state_reads_and_persists_them() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_for(root.path(), ENABLED, &[]);
+
+    freeze_store(&root.path().join("gateway"), None, None, &store);
+
+    let names: Vec<String> = store.state().stage_knowledge.keys().cloned().collect();
+    assert_eq!(names, ["implement", "plan"]);
+    let reopened = RunStore::open(&root.path().join("run")).unwrap();
+    assert_eq!(reopened.state().stage_knowledge.len(), 2);
+}
+
+#[test]
+fn freeze_store_keeps_a_stage_already_frozen() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_for(root.path(), ENABLED, &[("plan", FROZEN_BLOCK)]);
+
+    freeze_store(&root.path().join("gateway"), None, None, &store);
+
+    let blocks = store.state().stage_knowledge;
+    assert_eq!(blocks["plan"], FROZEN_BLOCK);
+    assert!(blocks.contains_key("implement"));
+}
+
+#[test]
+fn merging_blocks_never_overwrites_a_frozen_stage_nor_the_run_status() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_for(root.path(), ENABLED, &[("plan", FROZEN_BLOCK)]);
+    store.set_status(NativeRunStatus::Cancelled, None).unwrap();
+
+    store
+        .merge_stage_knowledge(BTreeMap::from([
+            ("plan".to_string(), "other".to_string()),
+            ("implement".to_string(), "new".to_string()),
+        ]))
+        .unwrap();
+
+    let blocks = store.state().stage_knowledge;
+    assert_eq!(blocks["plan"], FROZEN_BLOCK);
+    assert_eq!(blocks["implement"], "new");
+    assert_eq!(store.status(), NativeRunStatus::Cancelled);
 }
 
 #[test]
