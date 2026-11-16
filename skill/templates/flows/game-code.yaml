@@ -7,8 +7,10 @@
 # editor is open on a worktree: the stages do not run the compile gate nor the tests (`verification.compile = "deferred"`).
 # Labels `aidp:*` are set by gh.issue_label, every review is commented on the issue (gh.issue_comment). A loop that runs out
 # of rounds sets `blocked` and ends the run `escalated` (`fail` with kind business). Loop `max` is a literal (the schema wants
-# a u32); keep it equal to settings.max_review_rounds. `until` also stops the loop on settings.max_review_rounds so that the
-# blocked label and the business `fail` run (a loop ended by `max` alone escalates the run at once, nothing after it runs).
+# a u32); keep it equal to settings.max_review_rounds + 1: max_review_rounds fixes at most, and the last fix is reviewed once more
+# (the last iteration only reviews). The fix is skipped when the review has no fixable_open item. `until` stops the loop
+# before `max` so that the blocked label and the business `fail` run (a loop ended by `max` alone escalates the run at once).
+# A review `done` with spec_issues (spec to correct, not code) ends blocked with a message naming them.
 # Start with POST /api/tickets/:key/flow {"flow": "game-code"}; the ticket track (`bug` writes the repro test first) reaches the pipelines by itself.
 id: game-code
 version: 1
@@ -32,8 +34,8 @@ steps:
   - id: review_loop
     kind: loop
     phase: Revue
-    max: 2
-    until: "steps.review.outputs.verdict == 'done' || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
+    max: 3
+    until: "steps.review.outputs.verdict == 'done' || !(steps.review.outputs.fixable_open > 0) || steps.review_loop.iteration > settings.max_review_rounds || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
     body:
       - { id: review_label, kind: action, use: gh.issue_label, with: { state: review } }
       - { id: review, kind: pipeline, use: unity-review, pushes: false }
@@ -46,9 +48,10 @@ steps:
         kind: pipeline
         use: unity-fix
         pushes: true
-        when: "steps.review.outputs.verdict == 'need-fix'"
+        when: "steps.review.outputs.verdict == 'need-fix' && steps.review.outputs.fixable_open > 0 && steps.review_loop.iteration <= settings.max_review_rounds"
         with: { report_from: review }
-  - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done'" }
+  - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done' || steps.review.outputs.spec_issues" }
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue épuisée : issue bloquée" }, when: "steps.review.outputs.verdict != 'done'" }
+  - { id: spec_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Spec de l'issue à corriger : {{ steps.review.outputs.spec_issues }}" }, when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues" }
   - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
