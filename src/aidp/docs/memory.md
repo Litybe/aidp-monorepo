@@ -285,9 +285,10 @@ chunk's project or source, whichever process writes; each search reads it (one r
 matrix when it moved, so a stale matrix is never served. The knowledge block freeze opens the store and
 installs the glossary once for all the stages of a run.
 
-`GET /api/memory/model` never counts chunks in the request: it serves the coverage (`chunks`)
-cached by a daemon thread, refreshed when `vector_generation` moves (checked every 5 s) and at most
-every 300 s. The cache is empty (zeros) until the first refresh after the daemon starts.
+`GET /api/memory/model` never counts chunks in the request: it serves the coverage (`chunks`) it
+holds, and a request older than one second behind starts one background refresh. The refresh reuses
+its last counts while `vector_generation` and the newest chunk rowid are unchanged and the counts are
+under 300 s old. The coverage is zeros until the first refresh finishes after the daemon starts.
 
 ## CLI
 

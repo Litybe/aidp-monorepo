@@ -4,9 +4,7 @@
 
 use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::constants::model_service::{
-    COVERAGE_MAX_AGE_SECS, COVERAGE_POLL_SECS, COVERAGE_THREAD, TRIGGER_EMBED_PENDING,
-};
+use crate::models::constants::model_service::{COVERAGE_MAX_AGE_SECS, TRIGGER_EMBED_PENDING};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
@@ -109,6 +107,8 @@ pub struct RunFacts {
     pub pr: Option<u64>,
 }
 
+type CoverageMemo = ((i64, i64), Instant, ModelChunks);
+
 /// The shared memory store of the daemon, opened once, with its background work.
 pub struct MemoryHub {
     state_dir: PathBuf,
@@ -119,6 +119,7 @@ pub struct MemoryHub {
     ledger: Mutex<()>,
     ingest_gate: Mutex<()>,
     model: Arc<ModelService>,
+    coverage_memo: Mutex<Option<CoverageMemo>>,
 }
 
 impl MemoryHub {
@@ -161,6 +162,7 @@ impl MemoryHub {
             ledger: Mutex::new(()),
             ingest_gate: Mutex::new(()),
             model: model.clone(),
+            coverage_memo: Mutex::new(None),
         });
         let weak = Arc::downgrade(&hub);
         model.set_coverage(Arc::new(move || {
@@ -168,39 +170,7 @@ impl MemoryHub {
                 .map(|hub| hub.chunk_coverage())
                 .unwrap_or_default()
         }));
-        Self::spawn_coverage_refresher(&hub);
         hub
-    }
-
-    fn spawn_coverage_refresher(hub: &Arc<Self>) {
-        let weak = Arc::downgrade(hub);
-        let spawned = std::thread::Builder::new()
-            .name(COVERAGE_THREAD.to_string())
-            .spawn(move || {
-                let mut seen: Option<(i64, Instant)> = None;
-                while let Some(hub) = weak.upgrade() {
-                    let generation = hub.vector_generation();
-                    let due = seen.is_none_or(|(last, at)| {
-                        generation != Some(last)
-                            || at.elapsed() >= std::time::Duration::from_secs(COVERAGE_MAX_AGE_SECS)
-                    });
-                    if due {
-                        hub.model.refresh_coverage();
-                        seen = generation.map(|value| (value, Instant::now()));
-                    }
-                    drop(hub);
-                    std::thread::sleep(std::time::Duration::from_secs(COVERAGE_POLL_SECS));
-                }
-            });
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "coverage refresh thread not started");
-        }
-    }
-
-    fn vector_generation(&self) -> Option<i64> {
-        self.store()
-            .and_then(|store| store.read(vector_generation))
-            .ok()
     }
 
     /// The model service of the daemon: the only place the embedding model is loaded.
@@ -214,17 +184,40 @@ impl MemoryHub {
     }
 
     fn chunk_coverage(&self) -> ModelChunks {
+        let generation = self
+            .store()
+            .and_then(|store| {
+                store.read(|connection| {
+                    let newest: i64 = connection.query_row(
+                        "SELECT COALESCE(MAX(rowid), 0) FROM chunks",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    Ok((vector_generation(connection)?, newest))
+                })
+            })
+            .ok();
+        let mut memo = lock(&self.coverage_memo);
+        if let (Some((seen, at, chunks)), Some(generation)) = (memo.as_ref(), generation) {
+            if *seen == generation && at.elapsed().as_secs() < COVERAGE_MAX_AGE_SECS {
+                return *chunks;
+            }
+        }
         let counts = self.store().and_then(|store| {
             store.read(|connection| vector_counts(connection, DEFAULT_MODEL_NAME))
         });
-        match counts {
+        let chunks = match counts {
             Ok((embedded, stale, total)) => ModelChunks {
                 total,
                 embedded,
                 stale,
             },
-            Err(_) => ModelChunks::default(),
+            Err(_) => return ModelChunks::default(),
+        };
+        if let Some(generation) = generation {
+            *memo = Some((generation, Instant::now(), chunks));
         }
+        chunks
     }
 
     /// The retriever the CLI builds: hybrid when the model is installed, BM25 otherwise.

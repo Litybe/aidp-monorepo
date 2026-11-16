@@ -144,6 +144,18 @@ fn wait_state(port: u16, state: &str) -> Value {
     }
 }
 
+fn wait_coverage(port: u16, ready: impl Fn(&Value) -> bool) -> Value {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let chunks = get(port, MODEL_PATH).1["chunks"].clone();
+        if ready(&chunks) {
+            return chunks;
+        }
+        assert!(Instant::now() < deadline, "coverage never ready: {chunks}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn assert_flat_error(body: &Value, code: &str) {
     let mut keys: Vec<&str> = body
         .as_object()
@@ -330,7 +342,7 @@ fn embed_pending_gives_the_indexed_chunks_their_vectors() {
     let (status, _) = send("POST", port, "/api/rag/reindex", json!({ "source": "doc" }));
     assert_eq!(status, 202);
     wait_reindexed(&events, "api");
-    let before = get(port, MODEL_PATH).1["chunks"].clone();
+    let before = wait_coverage(port, |chunks| chunks["total"].as_u64().unwrap_or(0) > 0);
     assert!(before["total"].as_u64().unwrap() > 0, "{before}");
     assert_eq!(before["embedded"], 0);
 
@@ -343,7 +355,7 @@ fn embed_pending_gives_the_indexed_chunks_their_vectors() {
 
     assert_eq!(done["ok"], true, "{done}");
     assert_eq!(done["embedded"], before["total"]);
-    let after = get(port, MODEL_PATH).1["chunks"].clone();
+    let after = wait_coverage(port, |chunks| chunks["embedded"] == before["total"]);
     assert_eq!(after["embedded"], before["total"], "{after}");
     assert_eq!(after["stale"], 0);
 }
