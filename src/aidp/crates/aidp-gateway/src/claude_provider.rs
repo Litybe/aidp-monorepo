@@ -564,6 +564,11 @@ impl ClaudeCodeProvider {
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
             environment.extend(variables);
         }
+        if let Some(configuration) = &spec.additional_mcp_configuration {
+            let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
+            args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
+            environment.extend(variables);
+        }
         let process = claude_process_spec(args, &spec.work_dir, &environment);
         let mut child = self.runner.spawn(&process).map_err(|error| {
             if spec.mcp_configuration.is_some() {

@@ -1,8 +1,8 @@
 use aidp_memory::Hit;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A search hit as printed by `aidp rag search --format json`.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct HitView {
     pub id: String,
     pub source: String,
