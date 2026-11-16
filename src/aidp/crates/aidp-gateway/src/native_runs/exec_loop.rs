@@ -550,6 +550,7 @@ impl RunExec {
             warn!(%error, "run status not persisted");
         }
         self.emit(EVENT_RUN_STARTED, None);
+        self.freeze_knowledge();
         let outcome = self.drive();
         if self.control.is_suspended() {
             return self.store.status();
@@ -566,6 +567,22 @@ impl RunExec {
         };
         self.finish(status);
         status
+    }
+
+    /// Fills the knowledge blocks the run does not have yet, before its first stage.
+    fn freeze_knowledge(&self) {
+        let view = self.store.view();
+        let vault = super::run_vault(
+            &view.request,
+            &view.workspace,
+            self.deps.default_vault.as_deref(),
+        );
+        super::knowledge_block::freeze_store(
+            &self.deps.gateway_dir,
+            vault.as_ref().map(|resolved| resolved.root.as_path()),
+            self.deps.model.as_ref().and_then(|model| model.embedder()),
+            &self.store,
+        );
     }
 
     fn finish(&self, status: NativeRunStatus) {

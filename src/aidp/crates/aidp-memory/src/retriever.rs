@@ -56,6 +56,8 @@ impl<'a> Bm25Retriever<'a> {
             .as_ref()
     }
 
+    /// The scope is a rowid set read from the covering `chunks_file` index; `+ 0` keeps FTS5 on one
+    /// match scan, so the cost follows the matches, not a per-rowid lookup.
     fn candidates(&self, query: &SearchQuery, expression: &str, limit: usize) -> Result<Vec<Hit>> {
         let filter = if query.sources.is_empty() {
             String::new()
@@ -71,7 +73,8 @@ impl<'a> Bm25Retriever<'a> {
         let sql = format!(
             "SELECT {CHUNK_COLUMNS}, bm25(chunks_fts, {weights}) AS rank \
              FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid \
-             WHERE chunks_fts MATCH ?1 AND {scope} {filter}\
+             WHERE chunks_fts MATCH ?1 AND chunks_fts.rowid + 0 IN \
+             (SELECT c.rowid FROM chunks c WHERE {scope}) {filter}\
              ORDER BY rank LIMIT ?3",
             weights = crate::models::constants::schema::CHUNK_WEIGHTS,
             scope = project_scope("?2")
