@@ -123,30 +123,57 @@ stages:
         scenario / result / assert expressions with actual values / capture,
         the EditMode and PlayMode counts, the compile gate result, the
         feel-check criteria left to a human, and the captures (first five at
-        most). (6) Severity, before the verdict: grade every remaining
-        failure (rerun included) `major` or `minor`. `major` = the product is
-        wrong in a way that breaks a CA-n or the game: compile error, a test
-        or scenario failing on the behaviour a criterion asks for, an
-        unhandled exception or crash in the console during the run, a missing
-        probe, a regression of existing behaviour. `minor` = the criterion is
-        met but something is off: cosmetic or tolerance-level gap, a
-        non-blocking console warning, a failing assertion outside every CA-n,
-        an environment failure (editor silent, arena or scene without
-        player, failure also on the base branch), a missing capture. Doubt
-        between the two: `minor`. Say the grade and why in the report and
-        the comment (column « Gravité »). Verdict: passed is false only when
-        at least one failure is `major`; the compile gate in error is always
+        most). (6) Triage then severity, before the verdict. Every remaining failure
+        (rerun included, failing EditMode/PlayMode test included) gets a
+        `cause_kind`, decided by the cheap checks, never guessed: `product`
+        (game code wrong), `asset` (prefab, scene wiring, serialized field,
+        import settings, layer/tag), `fixture` (test scenario, test fixture
+        or arena setup wrong), `env` (editor silent, unrelated compile error,
+        failure identical on the base branch), `spec` (criterion
+        contradictory or untestable as written). The checks: does the
+        object or prefab exist (`Unity_FindProjectAssets`, `object` probe),
+        is the reference resolved (not null / missing), does the
+        PlaytestArena hold the player and the GameManager, does the
+        failure also happen on the base branch (read the base's result or
+        the same assert on the base code without switching branch: if you
+        cannot, say so in `cause`, never claim it). Then grade `major` or
+        `minor`. `major` = a failing scenario or test of a criterion `CA-n`
+        (whatever its cause_kind: a criterion that fails stays a failure of
+        that criterion, it is unproven, never downgraded because the cause
+        is environment or fixture), a compile error, an unhandled
+        exception or crash in the console, a missing probe, a regression of
+        existing behaviour. `minor` = a failing assertion outside every
+        CA-n, a non-blocking console warning, a cosmetic or tolerance-level
+        gap with the criterion met, a missing capture. Doubt: `minor`,
+        except for a criterion's scenario (`major`). Say the grade, the
+        cause_kind and why in the report and the comment (columns «
+        Gravité », « Cause »). Verdict: passed is false only when at least
+        one failure is `major`; the compile gate in error is always
         `major`. Minor failures and `flaky` runs never make passed false:
         they are listed (« Mineurs », « Instables ») and no bug issue is
-        raised for them. Write test-report.md (the same
-        content as the comment, with the result files' paths) and
-        playtest.json {"round", "passed", "compile": {ok, errors, warnings},
-        "editmode": {total, failed}, "playmode": {total, failed},
-        "scenarios": [{id, criterion, result pass|fail|flaky|skipped,
-        severity major|minor (fail only), asserts, captures}], "feel_check": [ids], "comment_url"} and
-        result.json, the file the flows read: {"passed": <bool>, "report":
-        "test-report.md", "round": <n>, "failed": [ids of the major failures only],
-        "minor": [ids], "flaky": [ids], "feel_check": [ids], "comment_url": "<url>"}. Feel-check criteria
+        raised for them. Write test-report.md (the same content as the
+        comment, with the result files' paths; for each failure: id,
+        criterion, cause_kind, expected, actual, evidence, cause,
+        suggested_fix, files; the full stack trace of every failing
+        EditMode/PlayMode test is mandatory) and playtest.json {"round",
+        "passed", "compile": {ok, errors, warnings}, "editmode": {total,
+        failed}, "playmode": {total, failed}, "scenarios": [{id, criterion,
+        result pass|fail|flaky|skipped, severity major|minor (fail only),
+        asserts, captures}], "failures": [{id, criterion (CA-n or T-n),
+        cause_kind product|asset|fixture|env|spec, expected, actual,
+        evidence, cause, suggested_fix, files}], "feel_check": [ids],
+        "comment_url"}. `evidence` = the console errors verbatim with their
+        stack trace, or the failing assert expression with the measured
+        values, plus the capture path when one was taken (read the console
+        and Editor.log for every failure, never leave it empty); `files` =
+        the code files or asset paths involved. `failures` holds every
+        major and minor failure (not flaky). result.json, the file the flows
+        read: {"passed": <bool>, "report": "test-report.md", "round": <n>,
+        "failed": [ids of the major failures only], "minor": [ids],
+        "flaky": [ids], "fixable": <bool>, "feel_check": [ids],
+        "comment_url": "<url>"}; `fixable` is true when at least one major
+        failure has cause_kind product, asset or fixture (false when all
+        major failures are env or spec). Feel-check criteria
         left after all this (others tested): reply blocked with « blocked:
         feel-check » in the summary, signals.blocked_reason feel-check,
         result.json with passed false, and everything above still written
