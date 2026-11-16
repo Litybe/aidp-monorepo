@@ -7,8 +7,10 @@ const TOOLS_LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 const TOOLS_CALL: &str = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rag_search","arguments":{"query":"unity lock","sources":["bible"],"k":3}}}"#;
 const INITIALIZED_NOTIFICATION: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 
+type FakeHits = Vec<(&'static str, &'static str)>;
+
 struct FakeBackend {
-    reply: Result<(Vec<(&'static str, &'static str)>, bool), &'static str>,
+    reply: Result<(FakeHits, bool), &'static str>,
     seen: Mutex<Vec<(String, Option<String>, usize)>>,
 }
 

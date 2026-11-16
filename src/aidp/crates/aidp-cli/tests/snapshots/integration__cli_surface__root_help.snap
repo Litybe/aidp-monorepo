@@ -27,6 +27,7 @@ Commands:
   ticket       The local ticket backlog under `<vault>/TODO/`, only ever written by `<BIN>`: an agent must never hand-edit a ticket's status or frontmatter
   flow         Ticket flows: validate a definition, start and drive a run through the daemon
   rag          RAG over the project corpus: index and search BIBLE, docs, C# code, runs and tickets
+  mcp          MCP servers that give agent sessions native tools, such as `rag_search`
   memory       Project memory: lessons and decisions injected into pipeline stages
   doctor       Self-check: binary, templates, agents, hooks, schemas, vault
   status       List runs found in the vault, and under `.aidp/pipelines/` in the current workspace
