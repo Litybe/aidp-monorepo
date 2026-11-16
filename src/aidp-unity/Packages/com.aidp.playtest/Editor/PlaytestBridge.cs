@@ -82,7 +82,36 @@ namespace Aidp.Playtest.Editor
             if (!TryNewRequest(path, result, out _))
                 return;
             MarkSeen(path);
-            TestGate.Request(id, mode);
+            if (!TryReadFilter(path, out string[] filter, out string error))
+            {
+                TestGate.WriteError(id, mode, error);
+                return;
+            }
+
+            TestGate.Request(id, mode, filter);
+        }
+
+        /// <summary>Champ optionnel "filter" (tableau non vide de noms complets) du corps de la requete de test. Absent : toute la suite. Present mais invalide : erreur, jamais la suite entiere.</summary>
+        private static bool TryReadFilter(string path, out string[] filter, out string error)
+        {
+            filter = null;
+            error = null;
+            try
+            {
+                JToken token = JObject.Parse(File.ReadAllText(path))["filter"];
+                if (token == null)
+                    return true;
+                filter = token.ToObject<string[]>();
+                if (filter != null && filter.Length > 0 && Array.TrueForAll(filter, n => !string.IsNullOrEmpty(n)))
+                    return true;
+                error = "invalid filter: expected a non-empty array of full test names";
+            }
+            catch (Exception e)
+            {
+                error = "invalid test request: " + e.Message;
+            }
+
+            return false;
         }
 
         private static void OnCompileRequestFile(string path)

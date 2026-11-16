@@ -36,6 +36,7 @@ namespace Aidp.Playtest.Editor
             public string Mode { get; set; }
             public long StartedUtcTicks { get; set; }
             public bool Started { get; set; }
+            public string[] Filter { get; set; }
         }
 
         static TestGate()
@@ -63,7 +64,8 @@ namespace Aidp.Playtest.Editor
         }
 
         /// <param name="mode">"EditMode" ou "PlayMode".</param>
-        public static void Request(string requestId, string mode)
+        /// <param name="filter">Noms complets des tests a lancer (rejeu isole) ; null ou vide = toute la suite.</param>
+        public static void Request(string requestId, string mode, string[] filter = null)
         {
             if (!PlaytestPaths.IsValidId(requestId))
                 throw new ArgumentException("invalid request id '" + requestId + "'", nameof(requestId));
@@ -74,7 +76,7 @@ namespace Aidp.Playtest.Editor
             if (File.Exists(stale))
                 File.Delete(stale);
 
-            EditorSessionJson.Save(StateKey, new Pending { Id = requestId, Mode = canonical, StartedUtcTicks = DateTime.UtcNow.Ticks });
+            EditorSessionJson.Save(StateKey, new Pending { Id = requestId, Mode = canonical, StartedUtcTicks = DateTime.UtcNow.Ticks, Filter = filter });
             StartPending();
         }
 
@@ -108,6 +110,7 @@ namespace Aidp.Playtest.Editor
             string canonical = pending.Mode;
             TestMode testMode = canonical == EditMode ? TestMode.EditMode : TestMode.PlayMode;
             var api = ScriptableObject.CreateInstance<TestRunnerApi>();
+            string[] names = pending.Filter != null && pending.Filter.Length > 0 ? pending.Filter : null;
             api.RetrieveTestList(testMode, root =>
             {
                 if (root == null || root.TestCaseCount == 0)
@@ -117,8 +120,18 @@ namespace Aidp.Playtest.Editor
                     return;
                 }
 
-                api.Execute(new ExecutionSettings(new Filter { testMode = testMode }));
+                api.Execute(new ExecutionSettings(new Filter { testMode = testMode, testNames = names }));
             });
+        }
+
+        /// <summary>Resultat d'erreur (requete invalide) : le harness lit le champ "error" au lieu d'attendre un timeout.</summary>
+        public static void WriteError(string requestId, string mode, string error)
+        {
+            if (!TryParseMode(mode, out string canonical))
+                return;
+            JObject json = TestResultBuilder.Build(requestId, canonical, 0, 0, 0, 0, 0, new List<TestFailure>(), DateTime.UtcNow, null);
+            json["error"] = error;
+            WriteResult(json);
         }
 
         private static void WriteResult(JObject json)
