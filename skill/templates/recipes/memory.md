@@ -47,7 +47,7 @@ Un stage qui reçoit `memory` :
 ## 2. Chercher à la demande (au lieu de lire en entier)
 
 Ne lis jamais toute la BIBLE ni un gros fichier de code pour une seule information. Lis l'index
-(`.claude/BIBLE/00_INDEX/`) pour savoir où regarder, puis :
+(`.claude/BIBLE/00_INDEX/`) pour savoir où regarder, puis l'outil `rag_search` (`query`, `sources`, `path`, `k`, `budget`), ou, à défaut, la CLI :
 
 ```
 rtk aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,doc,code,run,ticket,knowledge] [--path "<glob>"] [--k 20] --budget 1500
