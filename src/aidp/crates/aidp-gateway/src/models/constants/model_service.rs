@@ -28,7 +28,7 @@ pub const SEGMENT_EMBED_PENDING: &str = "embed-pending";
 pub const SEGMENT_EMBED: &str = "embed";
 /// Thread that refreshes the chunk coverage shown by the model status.
 pub const COVERAGE_THREAD: &str = "memory-coverage";
-/// Seconds between two checks of the vector generation.
-pub const COVERAGE_POLL_SECS: u64 = 5;
+/// Seconds a cached coverage is served before a status request starts a background refresh.
+pub const COVERAGE_POLL_SECS: u64 = 1;
 /// Seconds after which the coverage is recomputed even when the vectors did not change.
 pub const COVERAGE_MAX_AGE_SECS: u64 = 300;

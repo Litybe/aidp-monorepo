@@ -4,7 +4,8 @@
 
 use crate::bus::Bus;
 use crate::models::constants::model_service::{
-    EVENT_MEMORY_MODEL, MODEL_LOAD_PANIC, MODEL_LOAD_THREAD, MODEL_THREAD_FAILED,
+    COVERAGE_POLL_SECS, COVERAGE_THREAD, EVENT_MEMORY_MODEL, MODEL_LOAD_PANIC, MODEL_LOAD_THREAD,
+    MODEL_THREAD_FAILED,
 };
 use crate::models::model_settings_file::ModelSettingsFile;
 use crate::sync::lock;
@@ -17,7 +18,9 @@ use aidp_memory::{
     model_dir, model_weights_bytes, resolve_model, Embedder, MemoryError, Model2VecEmbedder,
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Finds and loads the model; replaced by a fake in tests.
 pub trait ModelLoader: Send + Sync {
@@ -54,6 +57,12 @@ impl ModelLoader for DiskModelLoader {
 /// Reads how many chunks hold a vector of the model.
 pub type CoverageSource = Arc<dyn Fn() -> ModelChunks + Send + Sync>;
 
+#[derive(Default)]
+struct CoverageCache {
+    chunks: ModelChunks,
+    refreshed_at: Option<Instant>,
+}
+
 struct Inner {
     state: ModelState,
     embedder: Option<Arc<dyn Embedder>>,
@@ -69,7 +78,8 @@ pub struct ModelService {
     bus: Arc<Bus>,
     loader: Arc<dyn ModelLoader>,
     coverage: Mutex<Option<CoverageSource>>,
-    coverage_cache: Mutex<ModelChunks>,
+    coverage_cache: Arc<Mutex<CoverageCache>>,
+    coverage_refreshing: Arc<AtomicBool>,
     inner: Mutex<Inner>,
 }
 
@@ -90,7 +100,8 @@ impl ModelService {
             bus,
             loader,
             coverage: Mutex::new(None),
-            coverage_cache: Mutex::new(ModelChunks::default()),
+            coverage_cache: Arc::new(Mutex::new(CoverageCache::default())),
+            coverage_refreshing: Arc::new(AtomicBool::new(false)),
             inner: Mutex::new(Inner {
                 state: ModelState::Stopped,
                 embedder: None,
@@ -120,11 +131,35 @@ impl ModelService {
         *lock(&self.coverage) = Some(source);
     }
 
-    /// Recomputes the chunk counts from the source and keeps them for the status; never called by a request.
+    /// Recomputes the chunk counts from the source and keeps them for the status, on the calling thread.
     pub fn refresh_coverage(&self) {
         let source = lock(&self.coverage).clone();
         if let Some(read) = source {
-            *lock(&self.coverage_cache) = read();
+            store_coverage(&self.coverage_cache, read());
+        }
+    }
+
+    fn refresh_coverage_in_background(&self) {
+        let fresh = lock(&self.coverage_cache)
+            .refreshed_at
+            .is_some_and(|at| at.elapsed().as_secs() < COVERAGE_POLL_SECS);
+        let Some(read) = lock(&self.coverage).clone() else {
+            return;
+        };
+        if fresh || self.coverage_refreshing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let cache = self.coverage_cache.clone();
+        let refreshing = self.coverage_refreshing.clone();
+        let spawned = std::thread::Builder::new()
+            .name(COVERAGE_THREAD.to_string())
+            .spawn(move || {
+                store_coverage(&cache, read());
+                refreshing.store(false, Ordering::SeqCst);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "coverage refresh thread not started");
+            self.coverage_refreshing.store(false, Ordering::SeqCst);
         }
     }
 
@@ -241,7 +276,8 @@ impl ModelService {
                 inner.dim,
             )
         };
-        let chunks = *lock(&self.coverage_cache);
+        self.refresh_coverage_in_background();
+        let chunks = lock(&self.coverage_cache).chunks;
         let ram_bytes = matches!(state, ModelState::Loading | ModelState::Running)
             .then(|| self.loader.weights_bytes(&self.gateway_dir))
             .flatten();
@@ -267,6 +303,13 @@ impl ModelService {
             Err(error) => tracing::warn!(%error, "model status event not serialised"),
         }
     }
+}
+
+fn store_coverage(cache: &Mutex<CoverageCache>, chunks: ModelChunks) {
+    *lock(cache) = CoverageCache {
+        chunks,
+        refreshed_at: Some(Instant::now()),
+    };
 }
 
 fn read_settings(gateway_dir: &Path) -> Option<ModelSettingsFile> {
