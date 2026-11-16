@@ -155,8 +155,17 @@ stages:
         CA-n, T-n): its Files table, signatures and values are the plan's
         frame, « Hors périmètre » is forbidden. Write plan.md in the language
         of config.language with these sections: (1) Critères d'acceptation —
-        every CA-n (or the criteria the text implies), each with how it will
-        be met, and flag the ones the issue marks `needs-feel-check`; (2)
+        EVERY CA-n and EVERY T-n of the issue, copied verbatim, none left
+        out; for each, the proof expected at the end (test name and file,
+        or the measurable value and where it is read) and how it will be
+        met; tag `editor` on the ones that can only be met inside the Unity
+        Editor (prefab, scene wiring, .meta import, Play Mode), and flag the
+        ones the issue marks `needs-feel-check`. Before planning, check the
+        issue's numeric values against each other and against the CA-n
+        (e.g. a CA requires <= 1.2 s while the specified durations sum to
+        1.775 s): every contradiction goes in a section « spec_issues »
+        (CA/value involved, the conflict, the figures), never planned
+        around; (2)
         Fichiers — table path / create|modify / role, in implementation
         order, every new file under Assets/ noted as needing its .meta; (3)
         Étapes — ordered, one verifiable change each, citing the existing
@@ -199,7 +208,16 @@ stages:
         deviation is an assumption with its reason. When `repro` is not
         empty (bug track), its test is already committed on the branch: the
         fix must turn it green, never edit or delete it to pass, and report
-        its result in implementation.json. Verify with the compile gate C1
+        its result in implementation.json. MANDATORY self-review before
+        opening or updating the PR (section « Procédure » of your agent):
+        re-read the full diff against each CA-n and T-n of the plan's
+        section 1 and against the unity-csharp-dev rules, fix what is
+        missing (criterion not coded, test absent), re-verify, only then
+        write the PR. A CA-n or T-n not tagged `editor` without proof
+        (test or file:line) means the work is NOT finished: keep working,
+        do not open the PR and do not reply completed; only a justified
+        `blocked` may leave one unmet. Copy the plan's spec_issues into
+        implementation.json, never plan or code around them silently. Verify with the compile gate C1
         and the EditMode tests as templates/recipes/unity-verify.md §1-§2
         say (the Editor is open: no batchmode); fix every error and every
         failing test before the PR. Editor open but file bridge silent or compile gate
@@ -215,8 +233,14 @@ stages:
         or a playtest: `unity-test` does it. When `context.pr` is set, the PR
         exists: commit and push on its branch and update its body instead of
         opening a new one. pr.json carries number, url, branch and
-        summary (one sentence on what was implemented). Reply completed with
-        signals pr (the number), branch.
+        summary (one sentence on what was implemented). implementation.json
+        keeps its existing fields (status, branch, prNumber, prUrl, summary,
+        filesChanged, verification, assumptions, manualActions,
+        blockedReason) and gains `criteria`: [{"id": "CA-1"|"T-1"|..., "status":
+        "met|unmet|editor", "evidence": "<file:line or test name>"}], one
+        entry per CA-n and T-n of the issue, and `spec_issues`: [] (the
+        contradictions found by the plan). Reply completed with
+        signals pr (the number), branch, criteria_unmet (count), spec_issues (count).
     outputs: [pr.json, implementation.json]
 
   - name: report
@@ -237,7 +261,8 @@ stages:
     with:
       instructions: >
         Write report.md: PR link (draft), acceptance criteria covered (from
-        the plan and implementation.json), the compile gate C1 and EditMode
+        the plan and implementation.json: list every criteria entry whose
+        status is `unmet` or `editor`, and every spec_issues entry, at the top), the compile gate C1 and EditMode
         results that really ran, the reproduction test and its red → green
         result when the `repro` file exists, manual actions in the Editor, the
         implementer's assumptions, and the next step: `unity-review` on this
@@ -245,6 +270,10 @@ stages:
         {"pr": <PR number>, "branch": "<PR head branch>", "summary": "<two
         sentences: what was implemented, what is verified>", "track":
         "<standard|bug>", "compile_ok": <bool, null when deferred>, "editmode_failed": <n, null when deferred>,
-        "repro_green": <bool or null when no repro>}. Mirror pr and branch
-        as signals.
+        "repro_green": <bool or null when no repro>, "criteria_unmet":
+        <n, count of implementation.json criteria with status unmet>, "spec_issues": <n,
+        length of implementation.json spec_issues>}. Put both counts in the
+        summary sentence (« N critères non remplis, M spec_issues ») so the
+        flow log shows them. Mirror pr, branch, criteria_unmet and
+        spec_issues as signals.
     outputs: [report.md, result.json, knowledge-proposals.json]

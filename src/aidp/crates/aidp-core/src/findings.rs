@@ -113,6 +113,15 @@ pub struct Finding {
     pub related_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<FindingLocation>,
+    /// `code` | `editor` | `spec` (review of a Unity ticket); absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The CA-n / T-n this finding relates to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterion: Option<String>,
+    /// Acceptance condition: the finding is closed when this holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes_when: Option<String>,
 }
 
 /// A control's outcome. Declared low-to-high gravity (`fail` outranks
@@ -623,6 +632,9 @@ mod tests {
             suggestion: None,
             related_ids: Vec::new(),
             location: None,
+            kind: None,
+            criterion: None,
+            closes_when: None,
         }
     }
 

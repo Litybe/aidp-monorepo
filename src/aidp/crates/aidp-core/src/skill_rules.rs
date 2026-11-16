@@ -136,6 +136,9 @@ pub fn to_findings(violations: &[RuleViolation], run_id: &str, generated_at: &st
             suggestion: None,
             related_ids: Vec::new(),
             location: None,
+            kind: None,
+            criterion: None,
+            closes_when: None,
         })
         .collect();
     let checks: Vec<Check> = SkillRule::all()
