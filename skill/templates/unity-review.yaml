@@ -133,10 +133,28 @@ stages:
         FormerlySerializedAs, hand-edited .unity/.prefab/.asset, unregistered
         injected type, generated files), shaders with unity-shader-hlsl, the
         tests (they assert behaviour, not the implementation), and docs /
-        ROADMAP / PR body consistent with the code.
+        ROADMAP / PR body consistent with the code. Three more checks, round
+        1, on the changed files. (B1) Time rule: a gameplay rule that reads
+        UnityEngine.Time (deltaTime, time, fixedDeltaTime) or uses
+        WaitForSeconds / Invoke for a gameplay timer is a rule finding; the
+        MonoBehaviour must be a thin shell passing Time.deltaTime or
+        Time.time to a pure class (presentation: UI fades, camera, VFX, and
+        global time control: timeScale, hit stop, pause, are exempt). (B2)
+        Tier check: every criterion has the cheapest proof (L: EditMode test
+        on a plain class, time injected; A: EditMode test loading the prefab
+        or scene; P: PlayMode or scenario). A criterion tested in Play Mode
+        although a logic or asset test would prove it is a finding major,
+        kind code; a rule tested only through a screenshot is a finding
+        (assert state instead). (B3) Verification proof: the PR body must
+        show a real unity_lane verify result (compile, EditMode, PlayMode);
+        « deferred » or no result is a blocking finding, kind code. A
+        failure listed in D:/AIDP/cache/unity-baseline/PixelHood/latest.json
+        pre-exists on main: not a finding.
         FINDING FIELDS. Each finding carries: `kind` — `code` (fixable by
-        editing files in the worktree), `editor` (needs the Unity Editor:
-        prefab creation, scene wiring, .meta import, Play Mode) or `spec`
+        editing files in the worktree), `editor` (only what needs the
+        interactive Editor: Play Mode feel, a manual import; prefab, scene
+        wiring and .meta work is `code`, done in the dev lane through
+        unity_batch.py CreatePrefab / EditScene then unity_lane verify) or `spec`
         (the issue is contradictory or ambiguous, e.g. figures that do not
         add up; needs its author); `criterion` — the CA-n / T-n it relates
         to, when there is one; `closes_when` — the acceptance condition,

@@ -8,7 +8,7 @@ $env:AIDP_GATEWAY_DIR = 'D:\AIDP\gateway'
 $env:AIDP_SKILL_ROOT = 'D:\AIDP\skill'
 $env:AIDP_VAULT = 'D:\AIDP\Vault'
 $env:AIDP_SOURCE_ROOT = 'D:\AIDP\src\aidp'
-$env:AIDP_ALLOWED_ROOTS = 'D:\CLAUDE_UNITY\mixandjam-celestemovement;D:\AIDP\Vault;C:\UNITY_PROJECT\PixelHood'
+$env:AIDP_ALLOWED_ROOTS = 'D:\CLAUDE_UNITY\mixandjam-celestemovement;D:\AIDP\Vault;C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug'
 
 $pidFile = 'D:\AIDP\gateway\daemon.pid'
 $old = Get-Content $pidFile -ErrorAction SilentlyContinue
