@@ -283,6 +283,7 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         Cmd::Gateway { op } => commands::gateway::run(ctx, op),
         Cmd::Flow { op } => commands::flow::run(ctx, op),
         Cmd::Rag { op } => commands::memory::run_rag(ctx, op),
+        Cmd::Mcp { op } => commands::mcp_rag::run(ctx, op),
         Cmd::Memory { op } => commands::memory::run_memory(ctx, op),
         Cmd::Ticket { op } => commands::ticket::run(ctx, ticket_loc(ctx), op),
         Cmd::Doctor => commands::doctor::run(

@@ -63,6 +63,7 @@ pub mod presets;
 pub mod projects;
 pub mod prs;
 pub mod queue;
+mod rag_mcp;
 pub mod route_caches;
 pub mod routes;
 pub mod run_files;

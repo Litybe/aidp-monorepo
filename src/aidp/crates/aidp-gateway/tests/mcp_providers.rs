@@ -33,3 +33,19 @@ fn claude_handoff_excludes_secret_values_from_command_arguments() {
     assert!(processes[0].envs.values().any(|value| value == SECRET));
     assert!(processes[0].piped_stderr);
 }
+
+#[test]
+fn additional_configuration_is_passed_without_strict_mode() {
+    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let provider = ClaudeCodeProvider::new(runner.clone());
+    let additional = AgentSpec {
+        additional_mcp_configuration: spec().mcp_configuration,
+        ..AgentSpec::default()
+    };
+    let handle = provider.start(additional).unwrap();
+    assert_eq!(handle.wait().unwrap(), ExitReason::Completed);
+    let processes = runner.specs.lock().unwrap();
+    assert!(processes[0].args.iter().any(|value| value == MCP_FLAG));
+    assert!(!processes[0].args.iter().any(|value| value == STRICT_FLAG));
+    assert!(!processes[0].args.join(" ").contains(SECRET));
+}

@@ -53,6 +53,22 @@ Each stage is one daemon session: engine `stage`, origin `{kind: run, ref: <run_
 
 On a failed check the stage is relaunched once with the error. A second failure marks the stage `failed`.
 
+### The rag tool
+
+When the pipeline sets `settings.knowledge`, every stage session also gets the `rag_search` tool
+(see [memory.md](memory.md#the-rag_search-tool)), like a second brain next to the shell:
+
+- the session command line carries a second `--mcp-config` with the server `rag`
+  (`{"mcpServers":{"rag":{"command":"<AIDP_BIN>","args":["mcp","rag","--project","<project id>","--daemon-url","<AIDP_GATEWAY_URL>"],"env":{"AIDP_UI_TOKEN":"..."}}}}`),
+  not `--strict-mcp-config`: the user's own MCP servers stay available;
+- `mcp__rag__rag_search` is added to `--allowedTools`, so headless (`dontAsk`) sessions can call it;
+- the tool is read-only: the strict read-only agents (`aidp-*-ro`, `tool_enforcement: strict`) list it in
+  their `tools:` allowlist (run `aidp setup agents` again to regenerate them).
+
+A run without `settings.knowledge` gets none of this. Runs driven through the Workflow tool (not native)
+use the user's own Claude Code MCP configuration: register the server once with
+`claude mcp add rag -- aidp mcp rag`.
+
 ### Stage session permissions
 
 A stage session runs unattended, so nothing can answer a permission prompt: the daemon never reads `permissions.json` (it only writes it for the autonomous profile) and no component answers claude's permission requests. What a session may do is decided at launch.
