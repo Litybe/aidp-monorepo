@@ -62,6 +62,13 @@
           "title": { "type": "string", "minLength": 1 },
           "description": { "type": ["string", "null"] },
           "suggestion": { "type": ["string", "null"] },
+          "kind": {
+            "type": "string",
+            "enum": ["code", "editor", "spec"],
+            "description": "code: fixable by editing files in the worktree; editor: needs the Unity Editor; spec: ticket contradictory or ambiguous, needs its author."
+          },
+          "criterion": { "type": ["string", "null"], "description": "CA-n / T-n the finding relates to." },
+          "closes_when": { "type": ["string", "null"], "description": "Acceptance condition: the finding is closed when this holds." },
           "related_ids": {
             "type": "array",
             "items": { "type": "string" },
