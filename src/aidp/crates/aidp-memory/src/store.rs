@@ -83,6 +83,11 @@ impl MemoryStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Path of the database file; `None` for an in-memory database.
+    pub fn file_path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     /// Runs a read; a file database gets its own read-only connection (WAL), so reads never wait on writers.
     pub fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let Some(path) = &self.path else {

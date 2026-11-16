@@ -44,6 +44,7 @@ pub mod stage_context;
 pub mod store;
 pub mod text;
 pub mod vault_notes;
+pub mod vector_cache;
 pub mod vectors;
 
 pub use embedder::{Embedder, Model2VecEmbedder};

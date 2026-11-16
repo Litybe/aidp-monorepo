@@ -69,6 +69,7 @@ pub struct ModelService {
     bus: Arc<Bus>,
     loader: Arc<dyn ModelLoader>,
     coverage: Mutex<Option<CoverageSource>>,
+    coverage_cache: Mutex<ModelChunks>,
     inner: Mutex<Inner>,
 }
 
@@ -89,6 +90,7 @@ impl ModelService {
             bus,
             loader,
             coverage: Mutex::new(None),
+            coverage_cache: Mutex::new(ModelChunks::default()),
             inner: Mutex::new(Inner {
                 state: ModelState::Stopped,
                 embedder: None,
@@ -116,6 +118,14 @@ impl ModelService {
     /// Where the chunk counts of the status come from.
     pub fn set_coverage(&self, source: CoverageSource) {
         *lock(&self.coverage) = Some(source);
+    }
+
+    /// Recomputes the chunk counts from the source and keeps them for the status; never called by a request.
+    pub fn refresh_coverage(&self) {
+        let source = lock(&self.coverage).clone();
+        if let Some(read) = source {
+            *lock(&self.coverage_cache) = read();
+        }
     }
 
     /// The model when it is running.
@@ -231,8 +241,7 @@ impl ModelService {
                 inner.dim,
             )
         };
-        let source = lock(&self.coverage).clone();
-        let chunks = source.map(|read| read()).unwrap_or_default();
+        let chunks = *lock(&self.coverage_cache);
         let ram_bytes = matches!(state, ModelState::Loading | ModelState::Running)
             .then(|| self.loader.weights_bytes(&self.gateway_dir))
             .flatten();
