@@ -63,6 +63,18 @@ pub fn cosine_blob(query: &[f32], query_norm: f64, blob: &[u8]) -> f64 {
     dot / (query_norm * blob_norm.sqrt())
 }
 
+/// [`cosine_blob`] against a decoded row whose norm is `row_norm`.
+pub fn cosine_row(query: &[f32], query_norm: f64, row: &[f32], row_norm: f64) -> f64 {
+    if row.len() != query.len() || query_norm == 0.0 || row_norm == 0.0 {
+        return 0.0;
+    }
+    let mut dot = 0.0_f64;
+    for (a, b) in query.iter().zip(row) {
+        dot += f64::from(*a) * f64::from(*b);
+    }
+    dot / (query_norm * row_norm)
+}
+
 /// Euclidean norm of a vector.
 pub fn norm(vector: &[f32]) -> f64 {
     vector

@@ -6,4 +6,12 @@ use crate::models::stage_context_request::StageContextRequest;
 pub trait ContextProvider {
     /// The block body for the stage, without heading; `None` when nothing is relevant or on error.
     fn stage_context(&self, request: &StageContextRequest) -> Option<String>;
+
+    /// [`stage_context`](Self::stage_context) of several stages, in order; a provider can share its setup across them.
+    fn stage_contexts(&self, requests: &[StageContextRequest]) -> Vec<Option<String>> {
+        requests
+            .iter()
+            .map(|request| self.stage_context(request))
+            .collect()
+    }
 }

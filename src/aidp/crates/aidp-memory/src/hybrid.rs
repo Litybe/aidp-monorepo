@@ -5,17 +5,16 @@ use crate::error::Result;
 use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
 use crate::models::constants::embedding::{
-    EMBED_MAX_CHARS, MIN_COSINE, RRF_K, VECTOR_CANDIDATE_FACTOR, VIA_HYBRID, VIA_VECTOR,
+    EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR, VIA_HYBRID, VIA_VECTOR,
 };
 use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES, MMR_LAMBDA};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{
-    hit_from_row, path_pattern, project_scope, source_weight, Bm25Retriever, Retriever,
-    CHUNK_COLUMNS,
+    hit_from_row, path_pattern, source_weight, Bm25Retriever, Retriever, CHUNK_COLUMNS,
 };
 use crate::store::MemoryStore;
-use crate::vectors::{cosine_blob, norm};
+use crate::vector_cache::matrix_for;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -57,49 +56,14 @@ impl<'a> HybridRetriever<'a> {
             .into_iter()
             .next()
             .unwrap_or_default();
-        let filter = if query.sources.is_empty() {
-            String::new()
-        } else {
-            let list = query
-                .sources
-                .iter()
-                .map(|source| format!("'{}'", source.as_str()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("AND c.source IN ({list}) ")
-        };
-        let allowed_sql = format!(
-            "SELECT c.rowid FROM chunks c WHERE {scope} {filter}",
-            scope = project_scope("?1")
-        );
+        let matrix = matrix_for(
+            self.store,
+            &query.project,
+            self.embedder.model_id(),
+            self.embedder.dim(),
+        )?;
+        let scored = matrix.top(&query_vector, &query.sources, limit);
         let hits = self.store.read(|connection| {
-            let mut scored: Vec<(f64, i64)> = Vec::new();
-            let query_norm = norm(&query_vector);
-            let allowed: Vec<i64> = connection
-                .prepare(&allowed_sql)?
-                .query_map([&query.project], |row| row.get(0))?
-                .collect::<std::result::Result<_, _>>()?;
-            let mut statement = connection
-                .prepare("SELECT vector FROM chunk_vectors WHERE chunk_id = ?1 AND model = ?2")?;
-            for chunk_id in allowed {
-                let mut rows =
-                    statement.query(rusqlite::params![chunk_id, self.embedder.model_id()])?;
-                let Some(row) = rows.next()? else { continue };
-                let similarity = cosine_blob(
-                    &query_vector,
-                    query_norm,
-                    row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?,
-                );
-                if similarity >= MIN_COSINE {
-                    scored.push((similarity, chunk_id));
-                    if scored.len() >= limit * 2 {
-                        sort_best_first(&mut scored);
-                        scored.truncate(limit);
-                    }
-                }
-            }
-            sort_best_first(&mut scored);
-            scored.truncate(limit);
             let mut hits = Vec::with_capacity(scored.len());
             for (similarity, chunk_id) in scored {
                 let hit = connection.query_row(
@@ -141,10 +105,6 @@ impl Retriever for HybridRetriever<'_> {
         boost_importance(self.store, &mut fused)?;
         Ok(mmr::select(fused, query.k, MMR_LAMBDA))
     }
-}
-
-fn sort_best_first(scored: &mut [(f64, i64)]) {
-    scored.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
 }
 
 fn sort_hits(hits: &mut [Hit]) {

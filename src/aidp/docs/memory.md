@@ -50,7 +50,7 @@ searched as its `summary` then its body; its frontmatter is dropped.
 
 Hybrid retrieval, used automatically when the daemon model is running (`--lexical` forces BM25):
 
-- BM25 and graph candidates are ranked as below, and the vector side ranks every stored vector of
+- BM25 and graph candidates are ranked as below, and the vector side ranks, in RAM, every stored vector of
   the same project (and `--source` filter) by cosine similarity with the query (at least 60
   candidates, `5 x k`; 400 with `--path`; cosine under 0.05 is dropped).
 - The two ranked lists are fused by reciprocal rank fusion, `1 / (60 + rank)` per list; a hit found
@@ -274,6 +274,20 @@ project that has no vector or whose vector comes from another model, so a model 
 the next `rag index`. A memory rewritten by `memory add/edit/...` has no vector until the next
 `rag index`; BM25 still finds it meanwhile. The daemon embeds the memories of a project and of `_global`
 right after the ingestion of a finished run.
+
+The vector side does not read `chunk_vectors` row by row. Per database file, project and model, the
+process keeps the vectors as one contiguous f32 matrix with the parallel chunk rowids, loaded by one
+ordered scan (the load is logged: project, vectors, bytes, `elapsed_ms`); the cosine runs in RAM with
+the same scoring, tie-breaks (best cosine, then lowest rowid) and 0.05 floor as before. The knowledge
+block freeze, `GET /api/rag/search` and the CLI share that code. A counter row, `vector_generation`,
+is bumped by triggers on every insert, update or delete of `chunk_vectors` and on a change of a
+chunk's project or source, whichever process writes; each search reads it (one row) and reloads the
+matrix when it moved, so a stale matrix is never served. The knowledge block freeze opens the store and
+installs the glossary once for all the stages of a run.
+
+`GET /api/memory/model` never counts chunks in the request: it serves the coverage (`chunks`)
+cached by a daemon thread, refreshed when `vector_generation` moves (checked every 5 s) and at most
+every 300 s. The cache is empty (zeros) until the first refresh after the daemon starts.
 
 ## CLI
 

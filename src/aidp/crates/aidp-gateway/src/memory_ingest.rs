@@ -4,7 +4,9 @@
 
 use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::constants::model_service::TRIGGER_EMBED_PENDING;
+use crate::models::constants::model_service::{
+    COVERAGE_MAX_AGE_SECS, COVERAGE_POLL_SECS, COVERAGE_THREAD, TRIGGER_EMBED_PENDING,
+};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
@@ -21,6 +23,7 @@ use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
 use aidp_memory::models::ingest_report::IngestReport;
 use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
+use aidp_memory::vector_cache::vector_generation;
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
@@ -32,6 +35,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
 pub const EVENT_FLOW_MERGED: &str = "flow.merged";
@@ -164,7 +168,39 @@ impl MemoryHub {
                 .map(|hub| hub.chunk_coverage())
                 .unwrap_or_default()
         }));
+        Self::spawn_coverage_refresher(&hub);
         hub
+    }
+
+    fn spawn_coverage_refresher(hub: &Arc<Self>) {
+        let weak = Arc::downgrade(hub);
+        let spawned = std::thread::Builder::new()
+            .name(COVERAGE_THREAD.to_string())
+            .spawn(move || {
+                let mut seen: Option<(i64, Instant)> = None;
+                while let Some(hub) = weak.upgrade() {
+                    let generation = hub.vector_generation();
+                    let due = seen.is_none_or(|(last, at)| {
+                        generation != Some(last)
+                            || at.elapsed() >= std::time::Duration::from_secs(COVERAGE_MAX_AGE_SECS)
+                    });
+                    if due {
+                        hub.model.refresh_coverage();
+                        seen = generation.map(|value| (value, Instant::now()));
+                    }
+                    drop(hub);
+                    std::thread::sleep(std::time::Duration::from_secs(COVERAGE_POLL_SECS));
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "coverage refresh thread not started");
+        }
+    }
+
+    fn vector_generation(&self) -> Option<i64> {
+        self.store()
+            .and_then(|store| store.read(vector_generation))
+            .ok()
     }
 
     /// The model service of the daemon: the only place the embedding model is loaded.
