@@ -239,6 +239,15 @@ impl RunStore {
         })
     }
 
+    /// Adds the knowledge blocks of stages not frozen yet; a stage already frozen keeps its block.
+    pub fn merge_stage_knowledge(&self, blocks: BTreeMap<String, String>) -> anyhow::Result<()> {
+        self.update(|state, _| {
+            for (stage, block) in blocks {
+                state.stage_knowledge.entry(stage).or_insert(block);
+            }
+        })
+    }
+
     /// Sets the model the remaining stages of the run use.
     pub fn set_model(&self, model: &str) -> anyhow::Result<()> {
         self.update(|_, view| view.request.model = Some(model.to_string()))

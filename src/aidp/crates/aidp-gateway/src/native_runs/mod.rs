@@ -403,12 +403,6 @@ impl NativeRunManager {
             vault.as_ref().map(|resolved| resolved.root.as_path()),
             &Default::default(),
         );
-        knowledge_block::freeze(
-            &self.deps.gateway_dir,
-            vault.as_ref().map(|resolved| resolved.root.as_path()),
-            self.deps.model.as_ref().and_then(|model| model.embedder()),
-            &mut state,
-        );
         run::save(&state)?;
         let run_id = state.run_id.clone();
         let run_dir = state.run_dir.clone();

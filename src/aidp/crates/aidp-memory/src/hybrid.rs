@@ -16,7 +16,7 @@ use crate::retriever::{
 };
 use crate::store::MemoryStore;
 use crate::vectors::{cosine_blob, norm};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// BM25 plus brute-force cosine over the stored vectors, fused by RRF, then weighted and diversified.
@@ -75,20 +75,23 @@ impl<'a> HybridRetriever<'a> {
         let hits = self.store.read(|connection| {
             let mut scored: Vec<(f64, i64)> = Vec::new();
             let query_norm = norm(&query_vector);
-            let allowed: HashSet<i64> = connection
+            let allowed: Vec<i64> = connection
                 .prepare(&allowed_sql)?
                 .query_map([&query.project], |row| row.get(0))?
                 .collect::<std::result::Result<_, _>>()?;
             let mut statement = connection
-                .prepare("SELECT chunk_id, vector FROM chunk_vectors WHERE model = ?1")?;
-            let mut rows = statement.query([self.embedder.model_id()])?;
-            while let Some(row) = rows.next()? {
-                if !allowed.contains(&row.get::<_, i64>(0)?) {
-                    continue;
-                }
-                let similarity = cosine_blob(&query_vector, query_norm, row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?);
+                .prepare("SELECT vector FROM chunk_vectors WHERE chunk_id = ?1 AND model = ?2")?;
+            for chunk_id in allowed {
+                let mut rows =
+                    statement.query(rusqlite::params![chunk_id, self.embedder.model_id()])?;
+                let Some(row) = rows.next()? else { continue };
+                let similarity = cosine_blob(
+                    &query_vector,
+                    query_norm,
+                    row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?,
+                );
                 if similarity >= MIN_COSINE {
-                    scored.push((similarity, row.get(0)?));
+                    scored.push((similarity, chunk_id));
                     if scored.len() >= limit * 2 {
                         sort_best_first(&mut scored);
                         scored.truncate(limit);

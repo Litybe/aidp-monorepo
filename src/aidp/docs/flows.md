@@ -186,7 +186,7 @@ At daemon start the executor reloads active runs and then:
 - `human` step: the inbox entry is still there; approval advances the run.
 - `done` steps are never replayed.
 
-Wake-ups: bus events, the GitHub webhook and a 60 second timer.
+Wake-ups: the `session.ended` and `run.ended` bus events (the flow owning that session or run is reconciled first), the GitHub webhook and a 60 second timer.
 
 ## One writer per workspace
 

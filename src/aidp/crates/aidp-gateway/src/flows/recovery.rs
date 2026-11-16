@@ -2,6 +2,7 @@
 
 use super::FlowEngine;
 pub use crate::models::enums::FlowWorker;
+use crate::native_runs::EVENT_RUN_ENDED;
 use crate::sessions::EVENT_SESSION_ENDED;
 use crate::shutdown::Shutdown;
 use crate::threads;
@@ -13,6 +14,9 @@ use std::time::Duration;
 /// Interval of the timer that polls every active run.
 pub const TICK_INTERVAL: Duration = Duration::from_secs(60);
 const EVENT_TYPE_KEY: &str = "type";
+const EVENT_DATA_KEY: &str = "data";
+const SESSION_ID_KEY: &str = "sessionId";
+const RUN_ID_KEY: &str = "runId";
 const SLICE: Duration = Duration::from_millis(200);
 const BUS_RECV_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -80,14 +84,26 @@ fn run_timer(engine: &Arc<FlowEngine>, shutdown: &Shutdown, interval: Duration) 
     }
 }
 
+/// `None` when the event does not wake the flows; else the session or run id it names, if any.
+pub fn wake_owner(event: &Value) -> Option<Option<String>> {
+    let id_key = match event[EVENT_TYPE_KEY].as_str()? {
+        EVENT_SESSION_ENDED => SESSION_ID_KEY,
+        EVENT_RUN_ENDED => RUN_ID_KEY,
+        _ => return None,
+    };
+    Some(event[EVENT_DATA_KEY][id_key].as_str().map(str::to_string))
+}
+
 fn run_bus_listener(engine: &Arc<FlowEngine>, shutdown: &Shutdown) {
     let _loop = threads::enter_loop(FlowWorker::Bus.as_str());
     let receiver = engine.executor().ports.bus.subscribe();
     while !shutdown.is_set() {
         match receiver.recv_timeout(BUS_RECV_TIMEOUT) {
             Ok(event) => {
-                if event[EVENT_TYPE_KEY].as_str() == Some(EVENT_SESSION_ENDED) {
-                    threads::guarded(FlowWorker::Bus.as_str(), || tick(engine));
+                if let Some(owner) = wake_owner(&event) {
+                    threads::guarded(FlowWorker::Bus.as_str(), || {
+                        engine.executor().reconcile_owner_first(owner.as_deref())
+                    });
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -95,3 +111,7 @@ fn run_bus_listener(engine: &Arc<FlowEngine>, shutdown: &Shutdown) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/recovery_tests.rs"]
+mod tests;

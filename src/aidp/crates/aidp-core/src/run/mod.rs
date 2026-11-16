@@ -39,7 +39,7 @@ pub use layout::{
 };
 pub use reconcile::{carry_over_task_outcomes, reconcile, reconcile_with, record_plan_schedules};
 pub use render::{render_progress, render_summary};
-pub use stage_knowledge::{ensure_stage_knowledge, stage_context_request};
+pub use stage_knowledge::{ensure_stage_knowledge, fill_stage_knowledge, stage_context_request};
 
 impl RunState {
     /// The shared per-feature directory (`…/<feature>/`, in the vault under `Pipelines/<repo>/` or
