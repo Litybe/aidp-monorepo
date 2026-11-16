@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Tests des fonctions pures de unity_tests.py : `python scripts/test_unity_tests.py`."""
+import json
 import os
+import tempfile
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from unity_tests import classify, parse_focus, passed_alone, triage  # noqa: E402
+from unity_tests import classify, load_baseline, parse_focus, passed_alone, triage  # noqa: E402
 
 
 class Classify(unittest.TestCase):
@@ -35,6 +37,19 @@ class Triage(unittest.TestCase):
     def test_budget_mid(self):
         state = iter([False, True])
         self.assertEqual(triage("t", lambda n: False, lambda: next(state)), ("ko", "not rerun: budget"))
+
+
+class Baseline(unittest.TestCase):
+    def test_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "b.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"sha": "abc", "failing": ["A.t1"], "flaky": ["B.t2"], "totals": {}}, f)
+            self.assertEqual(load_baseline(p), ({"A.t1", "B.t2"}, {"sha": "abc", "path": p}))
+            self.assertEqual(load_baseline(os.path.join(d, "none.json")), (set(), None))
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("{bad")
+            self.assertEqual(load_baseline(p), (set(), None))
 
 
 class Focus(unittest.TestCase):

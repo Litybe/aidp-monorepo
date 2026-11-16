@@ -11,7 +11,8 @@ namespace Aidp.Playtest
     /// <summary>
     /// Joue un scenario : scene, setup, steps (entrees virtuelles), assertions. S'utilise comme une coroutine
     /// (<c>yield return runner.Run(scenario, result)</c>) depuis un MonoBehaviour ou un [UnityTest].
-    /// Les durees (ms) sont en temps reel (horloge murale), indifferentes a Time.timeScale.
+    /// Les durees (ms) sont en temps reel (horloge murale) par defaut ; clock "game" les compte en temps de jeu (Time.timeAsDouble,
+    /// avec Time.captureDeltaTime = fixedDeltaTime). timeoutMs reste toujours en temps reel.
     /// </summary>
     public sealed class PlaytestRunner
     {
@@ -33,8 +34,11 @@ namespace Aidp.Playtest
             public VirtualInput Input;
             public bool Aborted;
 
-            /// <summary>Instant (ms de l'horloge) ou le timeout du scenario commence : apres le chargement de la scene.</summary>
+            /// <summary>Instant (ms de l'horloge murale) ou le timeout du scenario commence : apres le chargement de la scene.</summary>
             public long TimeoutOrigin;
+
+            /// <summary>Time.timeAsDouble (s) a la fin du chargement de la scene : origine du temps de jeu.</summary>
+            public double GameOrigin;
         }
 
         /// <summary>
@@ -48,6 +52,10 @@ namespace Aidp.Playtest
             using (var settings = new InputSettingsScope())
             {
                 float timeScale = Time.timeScale;
+                float captureDelta = Time.captureDeltaTime;
+                result.Clock = scenario.Clock;
+                if (scenario.UsesGameClock)
+                    Time.captureDeltaTime = Time.fixedDeltaTime;
                 var stack = new Stack<IEnumerator>();
                 stack.Push(Body(state, settings));
                 while (stack.Count > 0)
@@ -83,6 +91,7 @@ namespace Aidp.Playtest
                     state.Input.Dispose();
                 SpawnedObjects.DestroyAll();
                 Time.timeScale = timeScale;
+                Time.captureDeltaTime = captureDelta;
             }
 
             result.DurationMs = state.Clock.ElapsedMilliseconds;
@@ -104,6 +113,7 @@ namespace Aidp.Playtest
             }
 
             s.TimeoutOrigin = s.Clock.ElapsedMilliseconds;
+            s.GameOrigin = Time.timeAsDouble;
 
             for (int i = 0; i < PlaytestConstants.SceneSettleFrames; i++)
                 yield return null;
@@ -210,10 +220,10 @@ namespace Aidp.Playtest
 
         private static IEnumerator WaitMs(RunState s, int ms, bool atLeastOneFrame)
         {
-            long end = s.Clock.ElapsedMilliseconds + ms;
+            long end = Now(s) + ms;
             if (atLeastOneFrame)
                 yield return null;
-            while (s.Clock.ElapsedMilliseconds < end)
+            while (Now(s) < end)
             {
                 if (TimedOut(s))
                     yield break;
@@ -243,6 +253,7 @@ namespace Aidp.Playtest
             public ScenarioAssertion Assertion;
             public bool Done;
             public AssertionOutcome Last;
+            public long GameMs;
         }
 
         private IEnumerator EvaluateAssertions(RunState s)
@@ -251,16 +262,17 @@ namespace Aidp.Playtest
             foreach (ScenarioAssertion a in s.Scenario.Assertions)
                 pending.Add(new PendingAssertion { Assertion = a });
 
-            long start = s.Clock.ElapsedMilliseconds;
+            long start = Now(s);
             while (true)
             {
                 bool waiting = false;
-                long now = s.Clock.ElapsedMilliseconds;
+                long now = Now(s);
                 foreach (PendingAssertion p in pending)
                 {
                     if (p.Done)
                         continue;
                     p.Last = AssertionEvaluator.Evaluate(p.Assertion.Expression, _registry);
+                    p.GameMs = GameMs(s);
                     if (p.Last.Passed || now - start >= p.Assertion.WithinMs)
                         p.Done = true;
                     else
@@ -277,7 +289,7 @@ namespace Aidp.Playtest
             foreach (PendingAssertion p in pending)
             {
                 AssertionOutcome o = p.Last ?? new AssertionOutcome(false, null, p.Assertion.Expression.Text + " : not evaluated");
-                s.Result.Asserts.Add(new AssertResult(p.Assertion.Expression.Text, o.Passed, o.Actual, o.Message));
+                s.Result.Asserts.Add(new AssertResult(p.Assertion.Expression.Text, o.Passed, o.Actual, o.Message, p.GameMs));
             }
         }
 
@@ -292,6 +304,11 @@ namespace Aidp.Playtest
             return true;
         }
 
-        private static string Stamp(RunState s) => "[" + s.Clock.ElapsedMilliseconds + " ms] ";
+        private static long GameMs(RunState s) => (long)Math.Round((Time.timeAsDouble - s.GameOrigin) * 1000.0);
+
+        /// <summary>Temps du scenario (ms) dans l'horloge choisie : sert aux durees (wait, hold, withinMs), pas au timeout.</summary>
+        private static long Now(RunState s) => s.Scenario.UsesGameClock ? GameMs(s) : s.Clock.ElapsedMilliseconds;
+
+        private static string Stamp(RunState s) => "[" + Now(s) + " ms] ";
     }
 }

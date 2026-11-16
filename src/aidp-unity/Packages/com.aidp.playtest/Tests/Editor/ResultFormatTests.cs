@@ -26,7 +26,7 @@ namespace Aidp.Playtest.Tests
             Assert.AreEqual(JTokenType.Null, j["gif"].Type);
             Assert.AreEqual(JTokenType.Null, j["error"].Type);
             Assert.AreEqual(1, ((JArray)j["captures"]).Count);
-            CollectionAssert.AreEqual(new[] { "id", "passed", "durationMs", "asserts", "captures", "gif", "log", "error" }, KeysOf(j));
+            CollectionAssert.AreEqual(new[] { "id", "passed", "durationMs", "clock", "asserts", "captures", "gif", "log", "error" }, KeysOf(j));
         }
 
         [Test]
