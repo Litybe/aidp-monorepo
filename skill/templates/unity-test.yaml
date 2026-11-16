@@ -86,7 +86,7 @@ stages:
       - "Knowledge proposals: write knowledge-proposals.json next to memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, durable non-obvious notes only. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "Scenarios never depend on level content: no `scene` field (default: PlaytestArena) and test objects posed by `spawn` (unity-verify.md §3); never modify a Level_* for a test."
       - "Never edit game code, a scene, a prefab or an asset, and never save one. The only files you may add to the repository are the scenario files Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json (with their .meta): commit those alone and push them on the PR's branch, never force."
-      - "Before every PlayMode run (suite and each scenario) run `rtk aidp flow unity-focus`: Editor to the foreground. `focused` false or `editor_found` false: retry once, then reply blocked `blocked: unity-editor`. A scenario failed by lost focus is rerun, not reported."
+      - "Before every PlayMode scenario (the suites are run by unity_tests.py, which focuses itself) run `rtk aidp flow unity-focus`: Editor to the foreground. `focused` false or `editor_found` false: retry once, then reply blocked `blocked: unity-editor`. A scenario failed by lost focus is rerun, not reported."
       - "No computer use, no screenshot-driven play: the scenarios, the probes and the result files are the only source of truth. The file bridge is used to call the C1 and C2 entry points and to read the console."
       - "The Unity Editor stays open: never run Unity in batchmode, never close it, never change branch. The only GitHub write allowed is ONE `rtk gh pr comment` per run."
     inputs:
@@ -96,10 +96,7 @@ stages:
         Lancé par aidp » and templates/recipes/unity-verify.md say; the recipe
         is the contract of C1 and C2, follow it to the letter. (1) Compile
         gate C1 (§1): errors mean the test stops there, passed false, with
-        the error list. (2) EditMode then PlayMode suites (§2): a failing
-        test is evidence, not a stop; rerun each failing test once, alone
-        (filter by its full name): it passes on the rerun = `flaky`, it fails
-        again = failed. (3) One scenario per CA-n of
+        the error list. (2) EditMode and PlayMode suites: never run them yourself. Run `rtk python D:/AIDP/skill/scripts/unity_tests.py --project <projectRoot> --out <your stage dir>` (it focuses the Editor, runs both suites through the file bridge, isolates and reruns every failing test alone twice; allow up to 40 minutes, `--budget` 2400 s). Exit 2 = `blocked: unity-editor`, cause in the `error` field. Read unity-tests.json: `ko` (fails both isolated reruns) is the only list you triage; `flaky` (mixed), `order_dependent` (fails in the suite only) and `unverified` (rerun matched no test) are listed in the report as `minor` and never fail the run. Counts come from `editmode` / `playmode`. (3) One scenario per CA-n of
         `context.criteria`: keep the file of `context.existing_scenarios`
         when it still matches the criterion, else write
         Assets/Tests/Playtest/Scenarios/issue-<n>-ca<k>.json (C2 schema, §3)
@@ -170,7 +167,7 @@ stages:
         major and minor failure (not flaky). result.json, the file the flows
         read: {"passed": <bool>, "report": "test-report.md", "round": <n>,
         "failed": [ids of the major failures only], "minor": [ids],
-        "flaky": [ids], "fixable": <bool>, "feel_check": [ids],
+        "flaky": [ids], "order_dependent": [names], "fixable": <bool>, "feel_check": [ids],
         "comment_url": "<url>"}; `fixable` is true when at least one major
         failure has cause_kind product, asset or fixture (false when all
         major failures are env or spec). Feel-check criteria
