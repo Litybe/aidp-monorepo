@@ -2,8 +2,12 @@
 # Started by the dispatcher (never by hand, except through POST /api/tickets/:key/start) as the `test_flow` of the route,
 # when the test lane of the project is free: `dispatcher.test_slots` (1) test flows at a time per project.
 # unity-test, then PR ready and human merge when the test passes. `passed` is false only for a MAJOR failure (flaky and minor
-# findings are reported, never a bug). A FAILED test no longer loops on a fix: `bug.create` raises a bug
-# issue (label `bug`, title `fix(GH-<n>): <summary>`, sub-issue of this ticket, route of this ticket) and this flow ends `done` with the
+# findings are reported, never a bug). A failed test with a fixable cause (`fixable`: a major failure whose cause is not `spec`
+# nor `env`) first runs the loop test <-> fix: `unity-fix` with `report_from: test` fixes it IN THIS checkout, Editor open and
+# `unity-editor` resource held (reproduce red, fix, compile, green run), then the next iteration runs the full test again.
+# At most settings.max_test_fix_rounds (2) fixes; the last iteration only tests. If the last test still fails (or nothing is fixable,
+# or a fix pushed nothing), `bug.create` raises a bug issue (label `bug`, title `fix(GH-<n>): <summary>`, sub-issue of this ticket,
+# route of this ticket) and this flow ends `done` with the
 # ticket back in the `to-test` phase. The ticket waits (`waiting-on:GH-<bug>` in the dispatcher: the bug is an open blocker) while the
 # bug flow (`game-bug-code`) fixes it on `fix/GH-<bug>` from `feat/GH-<n>` and merges it into `feat/GH-<n>` once its review passes.
 # When the bug is closed the dispatcher starts this flow again. At most 3 bugs per ticket (`capped`): the 4th failed test labels the
@@ -17,11 +21,12 @@
 # right after the bug is raised) gives the checkout back to the base branch; the daemon also restores when the run ends escalated,
 # failed or cancelled.
 id: game-test-code
-version: 3
+version: 4
 inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
+  max_test_fix_rounds: 2
 workspace: project
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
@@ -52,13 +57,26 @@ steps:
     on_error: warn
   - { id: refresh_stop, kind: action, use: fail, phase: Préparation, with: { kind: business, message: "blocked: unity-editor" }, when: "steps.refresh.outputs.blocked == true" }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
-  - { id: test, kind: pipeline, use: unity-test, pushes: true, phase: Test Unity }
-  - id: test_comment
-    kind: action
-    use: gh.issue_comment
+  # Loop `max` is a literal: max_test_fix_rounds + 1 (the last iteration only tests). Ends when the test passed or has no verdict,
+  # nothing is fixable, the fix rounds are spent, or a fix pushed nothing (retesting the same tree is useless).
+  - id: test_loop
+    kind: loop
     phase: Test Unity
-    with: { body: "Test unity-test : passed={{ steps.test.outputs.passed }}", cost_footer: true }
-    on_error: warn
+    max: 3
+    until: "steps.test.outputs.passed != false || steps.test.outputs.fixable != true || steps.test_loop.iteration > settings.max_test_fix_rounds || steps.fix.outputs.pushed != true"
+    body:
+      - { id: test, kind: pipeline, use: unity-test, pushes: true }
+      - id: test_comment
+        kind: action
+        use: gh.issue_comment
+        with: { body: "Test unity-test : passed={{ steps.test.outputs.passed }}", cost_footer: true }
+        on_error: warn
+      - id: fix
+        kind: pipeline
+        use: unity-fix
+        pushes: true
+        when: "steps.test.outputs.passed == false && steps.test.outputs.fixable == true && steps.test_loop.iteration <= settings.max_test_fix_rounds"
+        with: { report_from: test }
   # A test with no verdict (neither passed nor failed) is not a bug to raise: a human looks.
   - { id: test_unknown_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
   - { id: test_unknown_stop, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test sans verdict : issue bloquée" }, when: "steps.test.outputs.passed != true && steps.test.outputs.passed != false" }
