@@ -1,0 +1,350 @@
+use super::*;
+use aidp_flows::{FlowDef, FlowState};
+use aidp_testkit::TempWorkspace;
+use std::collections::BTreeSet;
+use std::fs;
+
+const TICKET_NOTE: &str = include_str!("../fixtures/legacy_archive/ticket.md");
+const RUN_STATE: &str = include_str!("../fixtures/legacy_archive/run-state.json");
+const SESSION: &str = include_str!("../fixtures/legacy_archive/session.json");
+const STAGE_STATE: &str = include_str!("../fixtures/legacy_archive/stage-state.json");
+const GENERATED: &str = include_str!("../fixtures/legacy_archive/generated_note.md");
+const FLOW_NOTE_TEXT: &str = include_str!("../fixtures/legacy_archive/flow_note.md");
+const KIND_PLACEHOLDER: &str = "KIND";
+const FLOW_KEY: &str = "GH-1";
+
+fn generated(kind: &str) -> String {
+    GENERATED.replace(KIND_PLACEHOLDER, kind)
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+struct Tree {
+    root: TempWorkspace,
+}
+
+impl Tree {
+    fn vault(&self) -> PathBuf {
+        self.root.child("vault")
+    }
+
+    fn state(&self) -> PathBuf {
+        self.root.child("state")
+    }
+
+    fn options(&self, apply: bool) -> LegacyArchiveOptions {
+        LegacyArchiveOptions {
+            vault_root: self.vault(),
+            state_dir: self.state(),
+            apply,
+            force: false,
+        }
+    }
+
+    fn files(&self) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        for base in [self.vault(), self.state()] {
+            collect(&base, &base, &mut found);
+        }
+        found
+    }
+}
+
+fn collect(base: &Path, dir: &Path, found: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(base, &path, found);
+        } else {
+            found.insert(
+                path.strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+}
+
+fn legacy_tree(name: &str) -> Tree {
+    let tree = Tree {
+        root: TempWorkspace::new(name),
+    };
+    let (vault, state) = (tree.vault(), tree.state());
+    drop(aidp_state::StateDb::open_in(&state).unwrap());
+    write(&vault.join("TODO/PixelHood/GH-378.md"), TICKET_NOTE);
+    write(&vault.join("TODO/.state/counter.json"), "{\"last\": 400}");
+    let pipelines = vault.join("Pipelines");
+    write(&pipelines.join("_Pipelines.md"), &generated("dashboard"));
+    write(&pipelines.join("game/_game.md"), &generated("repo"));
+    let ticket = pipelines.join("game/GH-1");
+    write(&ticket.join("_GH-1.md"), &generated("feature"));
+    write(&ticket.join("_flow.md"), FLOW_NOTE_TEXT);
+    write(&ticket.join("research.md"), "# Research by a human\n");
+    write(&ticket.join("_ideas.md"), "# Ideas\n");
+    let flow_state = FlowState::new(FLOW_KEY, FlowDef::default());
+    write(
+        &ticket.join("flow/state.json"),
+        &serde_json::to_string(&flow_state).unwrap(),
+    );
+    write(&ticket.join("flow/runtime.json"), "{}");
+    write(&ticket.join("flow/journal.jsonl"), "");
+    write(&ticket.join("flow/reports/1.md"), "# Report\n");
+    write(&ticket.join("flow/inputs/answer.txt"), "yes");
+    let run = ticket.join("run-1");
+    write(&run.join("run-state.json"), RUN_STATE);
+    write(&run.join("native-run.json"), "{\"status\":\"done\"}");
+    write(&run.join("_run-1.md"), &generated("run"));
+    write(&run.join("workflow.js"), "// script");
+    write(&run.join("dev/report.md"), "# Dev report\n");
+    write(&run.join("dev/state.json"), STAGE_STATE);
+    write(&run.join("dev/_dev.md"), &generated("stage"));
+    let edited = format!("{}\nHand written addition.\n", generated("stage"));
+    write(&run.join("review/_review.md"), &edited);
+    write(
+        &vault.join("Knowledge/game/Features/_Features.md"),
+        &generated("knowledge-features"),
+    );
+    write(&vault.join("Knowledge/game/Login.md"), "# Login\n");
+    write(&state.join("sessions/s1.json"), SESSION);
+    write(&state.join("sessions/s1.events.jsonl"), "{}\n");
+    write(&state.join("flows/index.json"), "{}");
+    write(&state.join("native-runs/index.json"), "{}");
+    write(&state.join("memory/vault-index.sqlite"), "sqlite");
+    write(&state.join("memory/vault-index.sqlite-wal"), "wal");
+    write(&state.join("dispatcher.json"), "{\"paused\": true}");
+    write(&state.join("config.yaml"), "slots: 1\n");
+    tree
+}
+
+const MOVED: [&str; 19] = [
+    "TODO/.state/counter.json",
+    "TODO/PixelHood/GH-378.md",
+    "Pipelines/game/GH-1/run-1/native-run.json",
+    "Pipelines/game/GH-1/run-1/run-state.json",
+    "Pipelines/game/GH-1/flow/journal.jsonl",
+    "Pipelines/game/GH-1/flow/runtime.json",
+    "Pipelines/game/GH-1/flow/state.json",
+    "Pipelines/_Pipelines.md",
+    "Pipelines/game/_game.md",
+    "Pipelines/game/GH-1/_GH-1.md",
+    "Pipelines/game/GH-1/_flow.md",
+    "Pipelines/game/GH-1/run-1/_run-1.md",
+    "Pipelines/game/GH-1/run-1/dev/_dev.md",
+    "sessions/s1.json",
+    "flows/index.json",
+    "native-runs/index.json",
+    "memory/vault-index.sqlite",
+    "memory/vault-index.sqlite-wal",
+    "dispatcher.json",
+];
+
+const STAYING: [&str; 13] = [
+    "Pipelines/game/GH-1/research.md",
+    "Pipelines/game/GH-1/_ideas.md",
+    "Pipelines/game/GH-1/flow/reports/1.md",
+    "Pipelines/game/GH-1/flow/inputs/answer.txt",
+    "Pipelines/game/GH-1/run-1/workflow.js",
+    "Pipelines/game/GH-1/run-1/dev/report.md",
+    "Pipelines/game/GH-1/run-1/dev/state.json",
+    "Pipelines/game/GH-1/run-1/review/_review.md",
+    "Knowledge/game/Features/_Features.md",
+    "Knowledge/game/Login.md",
+    "sessions/s1.events.jsonl",
+    "config.yaml",
+    "state.db",
+];
+
+#[test]
+fn a_dry_run_lists_everything_and_moves_nothing() {
+    let tree = legacy_tree("archive-dry-run");
+    let before = tree.files();
+    let report = run(&tree.options(false)).unwrap();
+    assert!(!report.applied);
+    assert!(report.archive_dir.is_none());
+    assert!(report.errors.is_empty() && report.blocked.is_empty());
+    let planned: BTreeSet<String> = report
+        .entries
+        .iter()
+        .filter(|entry| !entry.is_dir)
+        .map(|entry| entry.relative.clone())
+        .collect();
+    let expected_files: BTreeSet<String> = MOVED
+        .iter()
+        .filter(|name| !name.starts_with("TODO/"))
+        .map(|name| name.to_string())
+        .collect();
+    assert_eq!(planned, expected_files);
+    let todo = report
+        .entries
+        .iter()
+        .find(|entry| entry.category == ArchiveCategory::Todo)
+        .unwrap();
+    assert!(todo.is_dir && todo.files == 2);
+    assert_eq!(tree.files().len(), before.len());
+    assert!(before.is_subset(&tree.files()));
+    assert!(!tree.state().join("legacy-archive").exists());
+    let categories: Vec<ArchiveCategory> =
+        report.totals.iter().map(|total| total.category).collect();
+    assert_eq!(categories, ArchiveCategory::ALL.to_vec());
+    assert!(report.total_size > 0);
+    assert_eq!(report.kept.len(), 1);
+    assert!(report.kept[0].path.ends_with("_review.md"));
+}
+
+#[test]
+fn apply_moves_exactly_the_legacy_files_and_writes_a_manifest() {
+    let tree = legacy_tree("archive-apply");
+    let before = tree.files();
+    let report = run(&tree.options(true)).unwrap();
+    assert!(report.applied && report.errors.is_empty());
+    let archive = report.archive_dir.clone().unwrap();
+    assert!(archive.starts_with(tree.state().join("legacy-archive")));
+    let after = tree.files();
+    for name in MOVED {
+        let base = if name.starts_with("TODO/") || name.starts_with("Pipelines/") {
+            tree.vault()
+        } else {
+            tree.state()
+        };
+        assert!(!base.join(name).exists(), "{name} should have moved");
+        assert!(archive.join(name).is_file(), "{name} should be archived");
+    }
+    for name in STAYING {
+        let found = after.iter().any(|file| file == name);
+        assert!(found, "{name} should have stayed");
+    }
+    assert!(!tree.vault().join("TODO").exists());
+    let moved_total = MOVED.len();
+    let archived: Vec<_> = after
+        .iter()
+        .filter(|file| file.starts_with("legacy-archive/") && !file.ends_with(MANIFEST_FILE))
+        .collect();
+    assert_eq!(archived.len(), moved_total);
+    assert_eq!(after.len(), before.len() + 1);
+    let manifest: LegacyArchiveReport =
+        serde_json::from_str(&fs::read_to_string(archive.join(MANIFEST_FILE)).unwrap()).unwrap();
+    assert_eq!(manifest.entries.len(), report.entries.len());
+    assert!(manifest
+        .entries
+        .iter()
+        .all(|entry| entry.destination.is_some() && entry.size <= manifest.total_size));
+}
+
+#[test]
+fn a_second_apply_moves_nothing_and_creates_no_archive() {
+    let tree = legacy_tree("archive-rerun");
+    run(&tree.options(true)).unwrap();
+    let after_first = tree.files();
+    let again = run(&tree.options(true)).unwrap();
+    assert!(again.entries.is_empty() && !again.applied);
+    assert!(again.archive_dir.is_none());
+    assert_eq!(tree.files(), after_first);
+    let archives = fs::read_dir(tree.state().join("legacy-archive"))
+        .unwrap()
+        .count();
+    assert_eq!(archives, 1);
+}
+
+#[test]
+fn the_importers_run_before_anything_moves() {
+    let tree = legacy_tree("archive-imports");
+    let report = run(&tree.options(true)).unwrap();
+    assert!(report.errors.is_empty());
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let count = |sql: &str| -> i64 {
+        database
+            .read(|connection| Ok(connection.query_row(sql, [], |row| row.get(0))?))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM tickets"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM runs"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM flows"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM sessions"), 1);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM meta WHERE key = 'dispatcher_state'"),
+        1
+    );
+}
+
+#[test]
+fn a_category_with_an_import_failure_is_refused_until_forced() {
+    let tree = legacy_tree("archive-failure");
+    let broken = tree
+        .vault()
+        .join("Pipelines/game/GH-2/run-2/run-state.json");
+    write(&broken, "{ not json");
+    let refused = run(&tree.options(true)).unwrap();
+    assert!(refused
+        .blocked
+        .iter()
+        .any(|issue| issue.category == ArchiveCategory::Runs
+            && issue.path.ends_with("run-state.json")));
+    assert!(broken.exists());
+    assert!(tree
+        .vault()
+        .join("Pipelines/game/GH-1/run-1/run-state.json")
+        .exists());
+    assert!(!tree.vault().join("TODO").exists());
+    assert!(refused
+        .entries
+        .iter()
+        .all(|entry| entry.category != ArchiveCategory::Runs));
+    let mut forced = tree.options(true);
+    forced.force = true;
+    let report = run(&forced).unwrap();
+    assert!(report.errors.is_empty());
+    assert!(!broken.exists());
+    assert!(!tree
+        .vault()
+        .join("Pipelines/game/GH-1/run-1/run-state.json")
+        .exists());
+}
+
+#[test]
+fn a_flow_state_document_in_a_stage_folder_named_flow_is_not_moved() {
+    let tree = legacy_tree("archive-flow-stage");
+    let document = tree.vault().join("Pipelines/game/GH-3/flow/state.json");
+    write(&document, STAGE_STATE);
+    let mut forced = tree.options(true);
+    forced.force = true;
+    let report = run(&forced).unwrap();
+    assert!(document.is_file());
+    assert!(report
+        .kept
+        .iter()
+        .any(|issue| issue.path.ends_with("GH-3/flow/state.json")
+            || issue.path.ends_with("GH-3\\flow\\state.json")));
+}
+
+#[test]
+fn a_running_daemon_blocks_the_apply_but_not_the_dry_run() {
+    let tree = legacy_tree("archive-daemon");
+    write(
+        &tree.state().join(DAEMON_PID_FILE),
+        &std::process::id().to_string(),
+    );
+    let refused = run(&tree.options(true)).unwrap_err();
+    assert!(format!("{refused:#}").contains("stop it first"));
+    assert!(tree.vault().join("TODO").exists());
+    assert!(run(&tree.options(false)).is_ok());
+    write(&tree.state().join(DAEMON_PID_FILE), "not a pid");
+    assert!(run(&tree.options(true)).is_ok());
+}
+
+#[test]
+fn a_missing_database_is_an_error_that_names_the_state_directory() {
+    let root = TempWorkspace::new("archive-no-database");
+    let options = LegacyArchiveOptions {
+        vault_root: root.child("vault"),
+        state_dir: root.child("state"),
+        apply: false,
+        force: false,
+    };
+    let error = format!("{:#}", run(&options).unwrap_err());
+    assert!(error.contains("no state database"));
+    assert!(!root.child("state/state.db").exists());
+}

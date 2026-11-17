@@ -507,6 +507,26 @@ Et pour régénérer toutes les notes `_*.md` (après une mise à jour d'`aidp`,
 rtk aidp vault reindex
 ```
 
+### Archiver l'ancien état (migration manuelle, une seule fois)
+
+Le vault ne doit garder que la connaissance et les documents produits par les runs. L'état (tickets, runs, flows,
+sessions, dispatcher) vit dans `<état>/state.db` ; les anciens fichiers sont importés une fois, jamais modifiés,
+puis **archivés** (déplacés, jamais supprimés) par une commande à lancer à la main, **daemon arrêté** :
+
+```bash
+rtk aidp vault archive-legacy              # essai à blanc (défaut) : liste ce qui bougerait, ne touche à rien
+rtk aidp vault archive-legacy --apply      # déplace vers <état>/legacy-archive/<horodatage UTC>/ + manifest.json
+```
+
+Elle lance d'abord les importeurs dont le marqueur manque, refuse d'archiver une catégorie dont l'import a signalé
+des échecs (`--force` pour passer outre) et ne déplace que : `<vault>/TODO/`, les `run-state.json` et `native-run.json`,
+les `flow/state.json`, `flow/runtime.json`, `flow/journal.jsonl`, les notes générées d'autrefois (`_<run>.md`, `_<stage>.md`,
+`_<repo>.md`, `_Pipelines.md`, `_flow.md`, reconnues à leur frontmatter `aidp:` et à leur pied de page, jamais un document
+écrit par un humain ou un agent) et, côté état, `sessions/*.json`, `flows/index.json`, `native-runs/index.json`,
+`memory/vault-index.sqlite*`, `dispatcher.json`. Les `state.json` produits par un stage (`dev-unity`, `fix-review-unity`) sont
+des documents : ils restent. Relancée, elle ne fait rien. `--state-dir` désigne le dossier du daemon
+(par défaut `$AIDP_GATEWAY_DIR`, ici `D:\AIDP\gateway`).
+
 ### Ce qui reste dans le repo
 
 **Rien de ce qu'aidp écrit** — pas même l'état qui appartient au repo plutôt qu'à un run précis. Le
@@ -570,6 +590,7 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 |---|---|
 | `rtk aidp vault status --format json-pretty` | Quel vault est retenu, par quelle source, combien de runs, et le segment `<repo>` de ce workspace. |
 | `rtk aidp vault init --vault <chemin>` | Crée le squelette (`Pipelines/`, `Knowledge/`, `.obsidian/`, notes d'index) et épingle le chemin dans `~/.aidp/config.json`. |
+| `rtk aidp vault archive-legacy [--apply] [--force] [--state-dir <dossier>]` | Archive l'ancien état (TODO, `run-state.json`, états de flow, notes générées, sessions, index) dans `<état>/legacy-archive/<horodatage>/`. Essai à blanc par défaut ; daemon arrêté pour `--apply`. |
 | `rtk aidp vault reindex` | Régénère toutes les notes `_*.md` de tous les runs du vault. |
 | `rtk aidp status` | Liste les runs de ce repo — ceux du vault **et** les anciens restés dans `.aidp/pipelines/`. |
 | `rtk aidp run init … --no-vault` | Exception ponctuelle : garder les artefacts d'un run dans le repo. |

@@ -51,10 +51,11 @@ use std::thread;
 use std::time::Duration as StdDuration;
 use tracing::{error, info, warn};
 
+use crate::models::constants::legacy_archive::{
+    DISPATCHER_FILE as LEGACY_DISPATCHER_STATE_FILE, META_DISPATCHER_STATE,
+};
+
 const LAUNCH_DIR: &str = "launch";
-const LEGACY_DISPATCHER_STATE_FILE: &str = "dispatcher.json";
-/// `meta` row holding the dispatcher state document.
-const META_DISPATCHER_STATE: &str = "dispatcher_state";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
 const DEFAULT_TICK_SECONDS: u64 = 60;
 const DISPATCHER_ORIGIN_KIND: &str = "dispatcher";

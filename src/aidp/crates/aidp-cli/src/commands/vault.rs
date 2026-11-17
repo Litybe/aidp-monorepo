@@ -14,6 +14,12 @@ pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
             ctx.workspace_root_flag().map(Path::to_path_buf),
             ctx.vault_flag().map(Path::to_path_buf),
         ),
+        VaultOp::ArchiveLegacy {
+            apply,
+            dry_run: _,
+            force,
+            state_dir,
+        } => archive_legacy(ctx, apply, force, state_dir),
         VaultOp::Init { no_config } => init(
             ctx,
             ctx.vault_flag().map(Path::to_path_buf),
@@ -204,4 +210,135 @@ fn init(
         );
     }
     Ok(CommandOutput::text(lines.join("\n")))
+}
+
+const BYTES_PER_KIB: f64 = 1024.0;
+const BYTE_UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+
+fn human_size(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= BYTES_PER_KIB && unit < BYTE_UNITS.len() - 1 {
+        value /= BYTES_PER_KIB;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", BYTE_UNITS[0])
+    } else {
+        format!("{value:.1} {}", BYTE_UNITS[unit])
+    }
+}
+
+fn archive_legacy(
+    ctx: &Ctx,
+    apply: bool,
+    force: bool,
+    state_dir: Option<PathBuf>,
+) -> anyhow::Result<CommandOutput> {
+    let vault = ctx
+        .vault_override()
+        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let state_dir = match state_dir {
+        Some(dir) => dir,
+        None => aidp_state::state_dir()?,
+    };
+    let options = aidp_gateway::models::LegacyArchiveOptions {
+        vault_root: vault.root,
+        state_dir,
+        apply,
+        force,
+    };
+    let report = aidp_gateway::legacy_archive::run(&options)?;
+    let rendered = match ctx.format() {
+        Some(aidp_core::Format::Text) => render_archive_text(&report),
+        format => crate::output::render_value(
+            format.unwrap_or(aidp_core::Format::JsonPretty),
+            &serde_json::to_value(&report)?,
+        )?,
+    };
+    let output = CommandOutput::text(rendered);
+    if report.errors.is_empty() {
+        Ok(output)
+    } else {
+        Ok(output
+            .with_exit(aidp_core::ExitStatus::Internal)
+            .with_failure(anyhow::anyhow!(
+                "{} item(s) could not be moved",
+                report.errors.len()
+            )))
+    }
+}
+
+fn render_issues(
+    lines: &mut Vec<String>,
+    title: &str,
+    issues: &[aidp_gateway::models::LegacyArchiveIssue],
+) {
+    if issues.is_empty() {
+        return;
+    }
+    lines.push(format!("{title} ({}):", issues.len()));
+    let limit = aidp_gateway::models::constants::legacy_archive::TEXT_ISSUE_LIMIT;
+    for issue in issues.iter().take(limit) {
+        lines.push(format!(
+            "  [{}] {}: {}",
+            issue.category.as_str(),
+            issue.path,
+            issue.reason
+        ));
+    }
+    if issues.len() > limit {
+        lines.push(format!(
+            "  ... {} more (use --format json for the full list)",
+            issues.len() - limit
+        ));
+    }
+}
+
+fn render_archive_text(report: &aidp_gateway::models::LegacyArchiveReport) -> String {
+    let mut lines = vec![format!(
+        "legacy archive of {} (state dir {}): {}",
+        report.vault_root.display(),
+        report.state_dir.display(),
+        if report.applied {
+            "applied"
+        } else {
+            "dry run, nothing moved"
+        }
+    )];
+    for total in &report.totals {
+        lines.push(format!(
+            "  {:<16} {} item(s), {} file(s), {}",
+            total.category.as_str(),
+            total.entries,
+            total.files,
+            human_size(total.size)
+        ));
+    }
+    lines.push(format!(
+        "  total: {} item(s), {}",
+        report.entries.len(),
+        human_size(report.total_size)
+    ));
+    render_issues(
+        &mut lines,
+        "failures, category not archived unless --force",
+        &report.blocked,
+    );
+    render_issues(
+        &mut lines,
+        "left in place, not provably legacy",
+        &report.kept,
+    );
+    render_issues(&mut lines, "errors while moving", &report.errors);
+    match (&report.archive_dir, report.applied) {
+        (Some(dir), _) => lines.push(format!("archived into {}", dir.display())),
+        (None, true) => {}
+        (None, false) if report.entries.is_empty() => lines.push("nothing to archive".to_string()),
+        (None, false) => lines.push(
+            "re-run with --apply (daemon stopped) to move these into <state_dir>/legacy-archive/"
+                .to_string(),
+        ),
+    }
+    lines.join("\n")
 }

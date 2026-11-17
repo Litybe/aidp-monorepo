@@ -2,6 +2,8 @@
 
 /// `meta` row marking the legacy `sessions/<id>.json` files as imported.
 pub const META_SESSIONS_IMPORTED: &str = "sessions_imported";
+/// `meta` row listing the legacy session files the import could not read.
+pub const META_SESSIONS_REPORT: &str = "sessions_import_report";
 /// Extension of a legacy session record.
 pub const LEGACY_RECORD_EXTENSION: &str = ".json";
 /// Rows a `search` with no limit returns.

@@ -343,6 +343,23 @@ pub enum VaultOp {
         #[arg(long)]
         no_config: bool,
     },
+    /// Move the legacy state files the database replaced out of the vault and the state
+    /// directory into `<state_dir>/legacy-archive/<UTC timestamp>/`. Dry run unless `--apply`.
+    /// Stop the daemon first.
+    ArchiveLegacy {
+        /// Perform the move; without it the command only prints what would move.
+        #[arg(long, conflicts_with = "dry_run")]
+        apply: bool,
+        /// Only print what would move (the default).
+        #[arg(long)]
+        dry_run: bool,
+        /// Archive a category even when its import reported failures.
+        #[arg(long)]
+        force: bool,
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
 
 /// `aidp knowledge ...`: read side of `<vault>/Knowledge/<repo>/`, mainly for

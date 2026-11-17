@@ -70,3 +70,9 @@ limit). A session's event log, `sessions/<id>.events.jsonl`, stays an append-onl
 The legacy `flows/`, `sessions/<id>.json` and `dispatcher.json` files are imported once and never
 modified or deleted. The three 60 s loops (dispatcher, flow recovery, doctor) do indexed reads only
 and write nothing while the system is idle; `StateDb::io_counts` lets a test prove it.
+
+## Archiving the legacy files
+
+Once imported, the old state files only take space and confuse readers of the vault. The one manual step
+`aidp vault archive-legacy` moves them into `<state_dir>/legacy-archive/<UTC timestamp>/` (dry run by
+default, daemon stopped for `--apply`): see [legacy-archive.md](legacy-archive.md).
