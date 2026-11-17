@@ -173,6 +173,13 @@ impl App {
                 new.push(format!("{} {line}", t.tag));
             }
         }
+        for k in self.gate.take_forced() {
+            new.push(format!(
+                "[{}] operation still open after {} s: log reading stopped (safety bound)",
+                Kind::ALL[k].label(),
+                crate::tail_gate::MAX_OP.as_secs()
+            ));
+        }
         for l in new {
             self.push_line(l);
         }
@@ -207,8 +214,8 @@ impl App {
                         t.tail.reset();
                     }
                 }
-                Msg::OpBegin(i) => self.gate.begin(i),
-                Msg::OpEnd(i) => self.gate.end(i),
+                Msg::OpBegin(i, id) => self.gate.begin(i, id, Instant::now()),
+                Msg::OpEnd(i, id) => self.gate.end(i, id),
                 Msg::SelfExit(i) => self.gate.self_exit(i),
                 Msg::ExitReady => self.exit_phase = Phase::Done,
                 Msg::Step(s) => self.busy = Some(s),

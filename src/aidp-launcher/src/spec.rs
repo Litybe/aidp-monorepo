@@ -13,7 +13,8 @@ pub struct Spec {
     pub cwd: Option<PathBuf>,
     /// Variables added to the inherited environment.
     pub env: Vec<(String, String)>,
-    /// Redirect stdout / stderr to these files (truncated) instead of pipes.
+    /// Redirect stdout / stderr to these files instead of pipes. `rotate_logs` moves the
+    /// previous content aside first; `command` then opens them fresh.
     pub stdout_file: Option<PathBuf>,
     pub stderr_file: Option<PathBuf>,
     /// The process spawns children that must stop with it (web dev server).
@@ -70,12 +71,72 @@ pub fn windows_program(prog: &str) -> String {
     }
 }
 
-/// Log file of web / desk output: `<data dir>/<name>.{out,err}.log`, truncated at each start
-/// (so each is bounded by one run of the service; only the daemon's own files live in
-/// `gateway_dir`). A file, not a pipe: the services outlive the launcher and must never get
+/// Log file of web / desk output: `<data dir>/<name>.{out,err}.log`, rotated to `.prev.log` at
+/// each start (so each is bounded by one run of the service, plus one previous run; only the
+/// daemon's own files live in `gateway_dir`). A file, not a pipe: the services outlive the launcher and must never get
 /// a broken pipe when it exits.
 pub fn data_log(name: &str, err: bool) -> PathBuf {
     crate::config::data_dir().join(format!("{name}.{}.log", if err { "err" } else { "out" }))
+}
+
+/// Where the previous run's log goes: `web.out.log` becomes `web.out.prev.log` (one
+/// generation, the older one is replaced).
+pub fn prev_log_path(p: &Path) -> PathBuf {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = name.unwrap_or_default();
+    let prev = match name.strip_suffix(".log") {
+        Some(stem) => format!("{stem}.prev.log"),
+        None => format!("{name}.prev"),
+    };
+    p.with_file_name(prev)
+}
+
+/// Share mode of the log files the launcher opens FOR THE CHILD (its stdout / stderr, inherited
+/// by the process). `FILE_SHARE_READ` only (1): everybody may read (tailing, an editor opened
+/// read-only) but nobody may write, delete or rename the file while a process holds it. A
+/// restart that finds the previous process still holding the file therefore fails in
+/// `rotate_logs` with an explicit message instead of silently truncating its output.
+/// (`std`'s default is `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, which would
+/// let the rename succeed under a live writer.) The launcher's own tail opens the files with
+/// `std::fs::File::open`, i.e. read access and the default share mode R|W|D: it asks nothing
+/// that conflicts with the child's handle and does not restrict the child, so tailing can
+/// never block the child.
+#[cfg(windows)]
+pub const CHILD_LOG_SHARE: u32 = 1;
+
+/// Moves the log of the previous run to `<name>.prev.log` (rename, no copy; an older
+/// `.prev.log` is replaced). A missing log is fine. Errors are explicit: with the child share
+/// mode a log still held by the previous process cannot be renamed.
+pub fn rotate_log(p: &Path) -> Result<(), String> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    if !p.exists() {
+        return Ok(());
+    }
+    let prev = prev_log_path(p);
+    std::fs::rename(p, &prev).map_err(|e| {
+        format!(
+            "cannot move the previous log {} to {}: {e} (is the previous process still running \
+             and holding the file?)",
+            p.display(),
+            prev.display()
+        )
+    })
+}
+
+/// Creates a fresh, empty log file for the child, with `CHILD_LOG_SHARE` on Windows. Never
+/// truncates an existing file: after `rotate_logs` it does not exist (a second attempt of the
+/// same start, after a failed suspended launch, reuses the file the first one created).
+fn open_log(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.share_mode(CHILD_LOG_SHARE);
+    }
+    o.open(p)
 }
 
 /// Splits a command line into arguments: whitespace separated, double quotes group
@@ -225,7 +286,16 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
 }
 
 impl Spec {
-    /// Builds the command (no shell). Creates (truncates) the log files for redirections.
+    /// Rotates the log files of the previous run (once per start, BEFORE the first spawn
+    /// attempt: `command` may be called twice by the suspended-start fallback).
+    pub fn rotate_logs(&self) -> Result<(), String> {
+        for f in [&self.stdout_file, &self.stderr_file].into_iter().flatten() {
+            rotate_log(f)?;
+        }
+        Ok(())
+    }
+
+    /// Builds the command (no shell). Creates the (fresh) log files for redirections.
     /// With `suspended` (Windows only) the process is created suspended and must be resumed.
     ///
     /// Handle inheritance (Windows): `std` calls `CreateProcessW` with `bInheritHandles=TRUE`
@@ -250,7 +320,7 @@ impl Spec {
                     if let Some(dir) = p.parent() {
                         std::fs::create_dir_all(dir)?;
                     }
-                    Stdio::from(std::fs::File::create(p)?)
+                    Stdio::from(open_log(p)?)
                 }
                 None => Stdio::null(),
             };
@@ -432,5 +502,76 @@ mod tests {
         assert_eq!(ensure_token(&p).unwrap(), t);
         std::fs::write(&p, "abc\n").unwrap();
         assert_eq!(ensure_token(&p).unwrap(), "abc");
+    }
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("aidp-launcher-spec-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn prev_log_names() {
+        assert_eq!(
+            prev_log_path(Path::new("/d/web.out.log")),
+            Path::new("/d/web.out.prev.log")
+        );
+        assert_eq!(
+            prev_log_path(Path::new("/d/daemon.err.log")),
+            Path::new("/d/daemon.err.prev.log")
+        );
+        assert_eq!(prev_log_path(Path::new("/d/x")), Path::new("/d/x.prev"));
+    }
+
+    #[test]
+    fn rotation_keeps_one_generation_and_starts_fresh() {
+        let d = tmpdir("rot");
+        let sp = Spec {
+            program: "x".into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            stdout_file: Some(d.join("a.out.log")),
+            stderr_file: Some(d.join("a.err.log")),
+            tree: false,
+        };
+        sp.rotate_logs().unwrap(); // nothing to rotate yet
+        std::fs::write(d.join("a.out.log"), "run1 crash").unwrap();
+        std::fs::write(d.join("a.err.log"), "run1 err").unwrap();
+        sp.rotate_logs().unwrap();
+        assert!(!d.join("a.out.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.out.prev.log")).unwrap(),
+            "run1 crash"
+        );
+        let _ = sp.command(false).unwrap(); // creates the fresh files
+        assert_eq!(std::fs::read_to_string(d.join("a.out.log")).unwrap(), "");
+        std::fs::write(d.join("a.out.log"), "run2").unwrap();
+        sp.rotate_logs().unwrap();
+        // The older generation is replaced, not accumulated.
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.out.prev.log")).unwrap(),
+            "run2"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.err.prev.log")).unwrap(),
+            ""
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rotation_failure_is_explicit_and_keeps_the_log() {
+        let d = tmpdir("rotfail");
+        let log = d.join("b.out.log");
+        std::fs::write(&log, "keep me").unwrap();
+        // A directory in the way of the previous-log name makes the rename fail.
+        std::fs::create_dir_all(d.join("b.out.prev.log").join("x")).unwrap();
+        let err = rotate_log(&log).unwrap_err();
+        assert!(err.contains("cannot move the previous log"), "{err}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "keep me");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

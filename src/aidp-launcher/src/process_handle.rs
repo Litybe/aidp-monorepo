@@ -66,20 +66,72 @@ pub fn open_failure(e: &std::io::Error) -> OpenFailure {
     classify_open_error(e.raw_os_error(), sys::NO_SUCH_PROCESS)
 }
 
+/// Result of a hard kill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminateResult {
+    /// `TerminateProcess` (or `kill`) succeeded.
+    Done,
+    /// The process is already gone (or is no longer the one we were attached to).
+    Gone,
+    /// We may not terminate it (access denied: elevated process, other integrity level).
+    Denied,
+    /// Any other OS error (code).
+    Failed(u32),
+}
+
+/// Classifies the OS error of opening a process for termination. `denied` / `gone` are the
+/// platform codes (`ERROR_ACCESS_DENIED` = 5 / `ERROR_INVALID_PARAMETER` = 87 on Windows).
+pub fn classify_terminate_open(code: Option<i32>, denied: i32, gone: i32) -> TerminateResult {
+    match code {
+        Some(c) if c == denied => TerminateResult::Denied,
+        Some(c) if c == gone => TerminateResult::Gone,
+        Some(c) => TerminateResult::Failed(c as u32),
+        None => TerminateResult::Failed(0),
+    }
+}
+
 /// Owned reference to a running process, closed on drop. Dropping it never
 /// stops the process.
+///
+/// Rights: a handle opened by `open` (re-attach) has only what waiting and identity checks
+/// need, so a daemon running elevated or at another integrity level can still be monitored.
+/// Terminating needs `PROCESS_TERMINATE`, requested lazily by `terminate_group` and kept;
+/// the handle opened by `open_spawned` (we are the parent) already has every right.
 pub struct ProcHandle {
     pid: u32,
     inner: sys::Inner,
+    /// True when `inner` already carries the terminate right (spawn path).
+    can_terminate: bool,
+    /// Creation time at open: identifies the process when the terminate handle is opened later.
+    created: Option<u64>,
+    /// Handle with the terminate right, opened on first need.
+    killer: std::sync::Mutex<Option<sys::Inner>>,
 }
 
 impl ProcHandle {
-    /// Opens a handle on an existing process (SYNCHRONIZE, query, terminate, set quota; the
-    /// last one is required by `AssignProcessToJobObject`).
+    /// Re-attach: opens a handle with the MINIMAL rights, `SYNCHRONIZE` (wait) and
+    /// `PROCESS_QUERY_LIMITED_INFORMATION` (creation time, image path). `OpenProcess` with
+    /// these succeeds for an elevated process too. Termination rights come later, lazily.
     pub fn open(pid: u32) -> std::io::Result<Self> {
+        Self::make(pid, sys::open(pid, false)?, false)
+    }
+
+    /// Spawn path: opens the process we just created with every right the launcher needs:
+    /// minimal ones, `PROCESS_TERMINATE`, `PROCESS_SET_QUOTA` (required by
+    /// `AssignProcessToJobObject`) and `PROCESS_QUERY_INFORMATION` (see `wait_input_idle`).
+    /// We created the process as the same user, so these cannot be denied.
+    pub fn open_spawned(pid: u32) -> std::io::Result<Self> {
+        Self::make(pid, sys::open(pid, true)?, true)
+    }
+
+    fn make(pid: u32, inner: sys::Inner, can_terminate: bool) -> std::io::Result<Self> {
+        let created = sys::creation_time(&inner, pid);
         Ok(Self {
             pid,
-            inner: sys::open(pid)?,
+            inner,
+            can_terminate,
+            created,
+            killer: std::sync::Mutex::new(None),
         })
     }
 
@@ -106,7 +158,10 @@ impl ProcHandle {
     }
 
     /// Waits until the process has no pending input (a GUI process finished starting), at
-    /// most `timeout`. `Idle` also for a console process; `Unknown` when the OS cannot say.
+    /// most `timeout`. Only meaningful on a spawned handle (`open_spawned`): the documentation
+    /// of `WaitForInputIdle` does not list the required access right; we request
+    /// `SYNCHRONIZE | PROCESS_QUERY_INFORMATION` there, the combination the API is known to
+    /// work with. On a re-attached handle (minimal rights) it simply answers `Unknown`. `Idle` also for a console process; `Unknown` when the OS cannot say.
     pub fn wait_input_idle(&self, timeout: Duration) -> IdleResult {
         sys::wait_input_idle(&self.inner, self.pid, timeout)
     }
@@ -121,10 +176,42 @@ impl ProcHandle {
         self.wait(timeout) == WaitResult::Exited
     }
 
-    /// Terminates the process (hard kill) and, on non-Windows, its process
-    /// group. Returns true if the call succeeded.
-    pub fn terminate_group(&self) -> bool {
-        sys::terminate(&self.inner, self.pid, true)
+    /// Terminates the process (hard kill) and, on non-Windows, its process group. On a
+    /// re-attached handle the terminate right is requested now (and kept); if the OS refuses
+    /// it, the process stays monitored and `Denied` is returned. The pid is re-checked
+    /// against the creation time stored at attach, so a reused pid is never killed.
+    pub fn terminate_group(&self) -> TerminateResult {
+        if self.can_terminate {
+            return Self::kill(&self.inner, self.pid);
+        }
+        let mut k = self.killer.lock().unwrap_or_else(|e| e.into_inner());
+        if k.is_none() {
+            let h = match sys::open_terminate(self.pid) {
+                Ok(h) => h,
+                Err(e) => {
+                    return classify_terminate_open(
+                        e.raw_os_error(),
+                        sys::ACCESS_DENIED,
+                        sys::NO_SUCH_PROCESS,
+                    )
+                }
+            };
+            if self.created.is_some() && sys::creation_time(&h, self.pid) != self.created {
+                return TerminateResult::Gone; // the pid now belongs to another process
+            }
+            *k = Some(h);
+        }
+        k.as_ref()
+            .map_or(TerminateResult::Failed(0), |h| Self::kill(h, self.pid))
+    }
+
+    fn kill(h: &sys::Inner, pid: u32) -> TerminateResult {
+        match sys::terminate(h, pid, true) {
+            Ok(()) => TerminateResult::Done,
+            Err(code) => {
+                classify_terminate_open(Some(code as i32), sys::ACCESS_DENIED, sys::NO_SUCH_PROCESS)
+            }
+        }
     }
 }
 
@@ -133,8 +220,8 @@ impl crate::graceful::Stoppable for ProcHandle {
         self.wait_timeout(Some(timeout))
     }
 
-    fn terminate(&self) {
-        self.terminate_group();
+    fn terminate(&self) -> TerminateResult {
+        self.terminate_group()
     }
 }
 
@@ -156,7 +243,8 @@ impl TreeJob {
         sys::job_open(name).map(|inner| Self { inner })
     }
 
-    /// Puts a process (and so its future children) in the job.
+    /// Puts a process (and so its future children) in the job. Needs a spawned handle
+    /// (`PROCESS_SET_QUOTA | PROCESS_TERMINATE`, see `ProcHandle::open_spawned`).
     pub fn assign(&self, p: &ProcHandle) -> bool {
         sys::job_assign(&self.inner, &p.inner)
     }
@@ -233,24 +321,34 @@ mod sys {
             .collect()
     }
 
-    pub fn open(pid: u32) -> io::Result<Inner> {
+    /// `ERROR_ACCESS_DENIED`.
+    pub const ACCESS_DENIED: i32 = 5;
+
+    fn open_with(pid: u32, rights: u32) -> io::Result<Inner> {
         // SAFETY: plain FFI call; a null return means failure.
-        let h = unsafe {
-            OpenProcess(
-                SYNCHRONIZE
-                    | PROCESS_QUERY_INFORMATION // WaitForInputIdle
-                    | PROCESS_QUERY_LIMITED_INFORMATION
-                    | PROCESS_TERMINATE
-                    | PROCESS_SET_QUOTA,
-                0,
-                pid,
-            )
-        };
+        let h = unsafe { OpenProcess(rights, 0, pid) };
         if h.is_null() {
             Err(io::Error::last_os_error())
         } else {
             Ok(Owned(h))
         }
+    }
+
+    /// `full`: the spawn path (terminate, job assignment, `WaitForInputIdle`). Otherwise only
+    /// the minimal rights of the liveness wait and the identity check.
+    pub fn open(pid: u32, full: bool) -> io::Result<Inner> {
+        let minimal = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+        let rights = if full {
+            minimal | PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE | PROCESS_SET_QUOTA
+        } else {
+            minimal
+        };
+        open_with(pid, rights)
+    }
+
+    /// Terminate right, plus the limited query needed to re-check the identity.
+    pub fn open_terminate(pid: u32) -> io::Result<Inner> {
+        open_with(pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION)
     }
 
     fn ft(f: FILETIME) -> u64 {
@@ -340,9 +438,15 @@ mod sys {
         }
     }
 
-    pub fn terminate(h: &Inner, _pid: u32, _group: bool) -> bool {
+    /// `Err(last error)` on failure.
+    pub fn terminate(h: &Inner, _pid: u32, _group: bool) -> Result<(), u32> {
         // SAFETY: valid handle with PROCESS_TERMINATE access.
-        unsafe { TerminateProcess(h.0, 1) != 0 }
+        if unsafe { TerminateProcess(h.0, 1) } != 0 {
+            Ok(())
+        } else {
+            // SAFETY: reads the calling thread's last error.
+            Err(unsafe { GetLastError() })
+        }
     }
 
     fn job_name(name: &str) -> Vec<u16> {
@@ -413,7 +517,10 @@ mod sys {
     pub struct NoJob;
     pub type JobInner = NoJob;
 
-    pub fn open(pid: u32) -> io::Result<Inner> {
+    /// `EPERM`.
+    pub const ACCESS_DENIED: i32 = 1;
+
+    pub fn open(pid: u32, _full: bool) -> io::Result<Inner> {
         // SAFETY: signal 0 only checks existence.
         if unsafe { libc::kill(pid as i32, 0) } == 0 {
             Ok(Pid)
@@ -464,13 +571,21 @@ mod sys {
         IdleResult::Unknown // no such notion: the caller falls back to its bound
     }
 
-    pub fn terminate(_h: &Inner, pid: u32, group: bool) -> bool {
+    pub fn open_terminate(pid: u32) -> io::Result<Inner> {
+        open(pid, false)
+    }
+
+    pub fn terminate(_h: &Inner, pid: u32, group: bool) -> Result<(), u32> {
         // SAFETY: plain signal delivery.
         unsafe {
             if group {
                 libc::kill(-(pid as i32), libc::SIGKILL);
             }
-            libc::kill(pid as i32, libc::SIGKILL) == 0
+            if libc::kill(pid as i32, libc::SIGKILL) == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32)
+            }
         }
     }
 
@@ -518,6 +633,49 @@ mod tests {
         );
         assert_eq!(classify_open_error(Some(5), 87), OpenFailure::Other);
         assert_eq!(classify_open_error(None, 87), OpenFailure::Other);
+    }
+
+    #[test]
+    fn terminate_open_errors_are_classified() {
+        assert_eq!(
+            classify_terminate_open(Some(5), 5, 87),
+            TerminateResult::Denied
+        );
+        assert_eq!(
+            classify_terminate_open(Some(87), 5, 87),
+            TerminateResult::Gone
+        );
+        assert_eq!(
+            classify_terminate_open(Some(6), 5, 87),
+            TerminateResult::Failed(6)
+        );
+        assert_eq!(
+            classify_terminate_open(None, 5, 87),
+            TerminateResult::Failed(0)
+        );
+    }
+
+    #[test]
+    fn minimal_handle_waits_and_identifies_without_terminate_rights() {
+        let me = ProcHandle::open(std::process::id()).unwrap();
+        assert!(!me.can_terminate);
+        assert!(me.is_alive());
+        assert!(me.creation_time().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reattached_handle_terminates_lazily() {
+        let mut c = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let h = ProcHandle::open(c.id()).unwrap();
+        assert!(h.killer.lock().unwrap().is_none());
+        assert_eq!(h.terminate_group(), TerminateResult::Done);
+        assert!(h.killer.lock().unwrap().is_some());
+        let _ = c.wait();
+        assert!(h.wait_timeout(Some(Duration::from_secs(2))));
     }
 
     #[test]

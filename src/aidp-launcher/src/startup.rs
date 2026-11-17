@@ -6,7 +6,7 @@
 
 use crate::config::Config;
 use crate::graceful;
-use crate::process_handle::{IdleResult, ProcHandle};
+use crate::process_handle::{IdleResult, ProcHandle, WaitResult};
 use crate::services::Kind;
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,7 +85,16 @@ impl Probe for Real {
     }
 
     fn exited_within(&mut self, d: Duration) -> bool {
-        self.handle.wait_timeout(Some(d))
+        match self.handle.wait(Some(d)) {
+            WaitResult::Exited => true,
+            WaitResult::TimedOut => false,
+            // The wait itself failed: keep the pace of the loop (no hot spin) and let the
+            // bound end it. The waiter thread of `Services` reports the failure.
+            WaitResult::Failed(_) => {
+                std::thread::sleep(d);
+                false
+            }
+        }
     }
 }
 

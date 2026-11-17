@@ -1,11 +1,11 @@
 use crate::config::{data_dir, Config};
 use crate::graceful::{self, Outcome};
-use crate::jobs::{log, Msg, Tx};
+use crate::jobs::{log, Msg, OpGuard, Tx};
 use crate::pidfile::{self, Attach, PidEntry};
-use crate::process_handle::{self, ProcHandle, TreeJob, WaitResult};
+use crate::process_handle::{self, ProcHandle, TerminateResult, TreeJob, WaitResult};
 use crate::spec::{self, Spec};
 use crate::startup;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -89,7 +89,8 @@ pub fn pid_path(kind: Kind, cfg: &Config) -> PathBuf {
 }
 
 /// Stdout and stderr log files of a service, with the log tag of each. The daemon writes in
-/// `gateway_dir`; web and desk in the launcher data dir. All are truncated at each start.
+/// `gateway_dir`; web and desk in the launcher data dir. All are rotated to `.prev.log` at each
+/// start (`Spec::rotate_logs`).
 pub fn log_files(kind: Kind, cfg: &Config) -> [(PathBuf, String); 2] {
     let (out, err) = match kind {
         Kind::Daemon => {
@@ -124,7 +125,7 @@ fn launch(spec: &Spec, suspended: bool) -> Result<(Child, ProcHandle), String> {
         .spawn()
         .map_err(|e| format!("{}: {e}", spec.program))?;
     // The Child is still alive here, so the PID cannot have been reused.
-    match ProcHandle::open(child.id()) {
+    match ProcHandle::open_spawned(child.id()) {
         Ok(h) => Ok((child, h)),
         Err(e) => {
             discard(&mut child);
@@ -138,23 +139,43 @@ fn discard(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Windows only path for the web tree: create the process SUSPENDED, put it in the job object,
-/// then resume it, so no child (`npm.cmd` -> cmd -> node) can be created outside the job.
-/// Any failure kills the suspended process and returns an error: the caller falls back to
-/// the plain start-then-assign path. (Type-checked only, never run on Windows.)
-fn launch_in_job(spec: &Spec) -> Result<Launched, String> {
+/// Writes the pid file of a freshly spawned process.
+fn write_pid(path: &Path, handle: &ProcHandle, kind: Kind, tx: &Tx) {
+    let entry = PidEntry {
+        pid: handle.pid(),
+        created: handle.creation_time(),
+    };
+    if let Err(e) = pidfile::write(path, &entry) {
+        log(
+            tx,
+            format!("[{}] pid file {}: {e}", kind.tag(), path.display()),
+        );
+    }
+}
+
+/// Windows only path for the web tree: create the process SUSPENDED, write its pid file, put
+/// it in the job object, then resume it, so no child (`npm.cmd` -> cmd -> node) can be created
+/// outside the job. The pid file exists BEFORE the resume: if the launcher dies in between,
+/// the next launcher start re-attaches to the suspended process (shown running; Stop or
+/// Restart kills it) instead of leaking it unknown. Any failure kills the suspended process,
+/// removes the pid file and returns an error: the caller falls back to the plain
+/// start-then-assign path. (Type-checked only, never run on Windows.)
+fn launch_in_job(spec: &Spec, pid: &Path, kind: Kind, tx: &Tx) -> Result<Launched, String> {
     let (mut child, handle) = launch(spec, true)?;
+    write_pid(pid, &handle, kind, tx);
+    let fail = |child: &mut Child, msg: String| {
+        discard(child);
+        pidfile::remove(pid);
+        Err(msg)
+    };
     let Some(job) = TreeJob::open_or_create(WEB_JOB) else {
-        discard(&mut child);
-        return Err("job object unavailable".into());
+        return fail(&mut child, "job object unavailable".into());
     };
     if !job.assign(&handle) {
-        discard(&mut child);
-        return Err("AssignProcessToJobObject failed".into());
+        return fail(&mut child, "AssignProcessToJobObject failed".into());
     }
     if let Err(e) = process_handle::resume_main_thread(handle.pid()) {
-        discard(&mut child);
-        return Err(format!("resume failed: {e}"));
+        return fail(&mut child, format!("resume failed: {e}"));
     }
     Ok((child, handle, Some(job)))
 }
@@ -262,24 +283,21 @@ impl Services {
 
     /// Starts a service unless it is already running.
     pub fn start(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        let _ = tx.send(Msg::OpBegin(kind.idx()));
+        // The guard ends the operation on every path, panics included: it is dropped here, or
+        // moved into the readiness thread (which drops it when that thread ends or dies).
+        let op = OpGuard::begin(tx, kind.idx());
         let handle = self
             .start_inner(kind, cfg, tx)
             .then(|| lock(&self.slots[kind.idx()]).handle.clone())
             .flatten();
-        match handle {
+        if let Some(h) = handle {
             // Spawned: the operation lasts until the service is up (or exited, or the bound).
-            Some(h) => {
-                let (cfg, tx) = (cfg.clone(), tx.clone());
-                thread::spawn(move || {
-                    let mut probe = startup::real(kind, h, &cfg);
-                    let _ = startup::wait(&mut probe, startup::BOUND, startup::STEP);
-                    let _ = tx.send(Msg::OpEnd(kind.idx()));
-                });
-            }
-            None => {
-                let _ = tx.send(Msg::OpEnd(kind.idx()));
-            }
+            let cfg = cfg.clone();
+            thread::spawn(move || {
+                let _op = op;
+                let mut probe = startup::real(kind, h, &cfg);
+                let _ = startup::wait(&mut probe, startup::BOUND, startup::STEP);
+            });
         }
     }
 
@@ -343,9 +361,13 @@ impl Services {
     }
 
     fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), String> {
+        let path = pid_path(kind, cfg);
+        // Previous run's logs aside first (once, before any spawn attempt). On failure the
+        // start is refused and nothing is truncated.
+        spec.rotate_logs()?;
         let mut launched = None;
         if spec.tree && cfg!(windows) {
-            match launch_in_job(spec) {
+            match launch_in_job(spec, &path, kind, tx) {
                 Ok(l) => launched = Some(l),
                 Err(e) => log(
                     tx,
@@ -360,6 +382,7 @@ impl Services {
             Some(l) => l,
             None => {
                 let (child, handle) = launch(spec, false)?;
+                write_pid(&path, &handle, kind, tx);
                 let job = if spec.tree {
                     TreeJob::open_or_create(WEB_JOB).inspect(|j| {
                         if !j.assign(&handle) {
@@ -384,20 +407,12 @@ impl Services {
                 let _ = child.wait();
             });
         }
-        // The log files were truncated by the start: restart their tails at offset 0.
+        // The log files are fresh (previous ones rotated): restart their tails at offset 0.
         let _ = tx.send(Msg::TailReset(kind.idx()));
-        let path = pid_path(kind, cfg);
-        let entry = PidEntry {
-            pid: handle.pid(),
-            created: handle.creation_time(),
-        };
-        if let Err(e) = pidfile::write(&path, &entry) {
-            log(
-                tx,
-                format!("[{}] pid file {}: {e}", kind.tag(), path.display()),
-            );
-        }
-        log(tx, format!("[{}] started (PID {})", kind.tag(), entry.pid));
+        log(
+            tx,
+            format!("[{}] started (PID {})", kind.tag(), handle.pid()),
+        );
         self.install(kind, Arc::new(handle), job, path, tx);
         Ok(())
     }
@@ -406,9 +421,8 @@ impl Services {
     /// waited on through the handle; `TerminateProcess` only follows a failure or a timeout.
     /// Web stops its whole job object / process group, desk is terminated.
     pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        let _ = tx.send(Msg::OpBegin(kind.idx()));
+        let _op = OpGuard::begin(tx, kind.idx()); // ends on return and on panic
         self.stop_inner(kind, cfg, tx);
-        let _ = tx.send(Msg::OpEnd(kind.idx()));
     }
 
     fn stop_inner(&self, kind: Kind, cfg: &Config, tx: &Tx) {
@@ -431,7 +445,9 @@ impl Services {
         };
         log(tx, format!("[{}] stopping", kind.label()));
         if kind == Kind::Daemon {
-            stop_daemon_gracefully(&h, cfg, tx);
+            if stop_daemon_gracefully(&h, cfg, tx) == Some(TerminateResult::Denied) {
+                return; // reported; the service stays shown running and monitored
+            }
         } else {
             let job = job.or_else(|| {
                 (kind == Kind::Web)
@@ -443,7 +459,13 @@ impl Services {
             }
             // Always also terminate the main process: terminating an empty job (the dev
             // server was never assigned) succeeds without killing anything.
-            h.terminate_group();
+            if h.terminate_group() == TerminateResult::Denied {
+                log_denied(kind, tx);
+                if let Some(j) = job {
+                    lock(&self.slots[kind.idx()]).job = Some(j); // still managed
+                }
+                return;
+            }
         }
         if !h.wait_timeout(Some(STOP_TIMEOUT)) {
             log(
@@ -473,8 +495,20 @@ impl Services {
     }
 }
 
+fn log_denied(kind: Kind, tx: &Tx) {
+    log(
+        tx,
+        format!(
+            "[{}] cannot terminate: access denied (process of another integrity level or \
+             elevated); it stays running and monitored, stop it by hand",
+            kind.tag()
+        ),
+    );
+}
+
 /// Asks the daemon to stop itself, then waits on its handle; terminates it as a last resort.
-fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) {
+/// Returns the result of the forced kill, if there was one.
+fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) -> Option<TerminateResult> {
     let token = cfg
         .lan_access
         .then(|| {
@@ -495,17 +529,38 @@ fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) {
         &|| start.elapsed(),
     );
     match outcome {
-        Outcome::Graceful { waited } => log(
-            tx,
-            format!("[daemon] arrêté proprement ({} s)", waited.as_secs()),
-        ),
-        Outcome::Forced { waited, reason } => log(
-            tx,
-            format!(
-                "[daemon] arrêt forcé après {} s ({reason})",
-                waited.as_secs()
-            ),
-        ),
+        Outcome::Graceful { waited } => {
+            log(
+                tx,
+                format!("[daemon] arrêté proprement ({} s)", waited.as_secs()),
+            );
+            None
+        }
+        Outcome::Forced {
+            waited,
+            reason,
+            kill,
+        } => {
+            if kill == TerminateResult::Denied {
+                log(
+                    tx,
+                    format!(
+                        "[daemon] arrêt propre sans effet après {} s ({reason})",
+                        waited.as_secs()
+                    ),
+                );
+                log_denied(Kind::Daemon, tx);
+            } else {
+                log(
+                    tx,
+                    format!(
+                        "[daemon] arrêt forcé après {} s ({reason})",
+                        waited.as_secs()
+                    ),
+                );
+            }
+            Some(kill)
+        }
     }
 }
 
