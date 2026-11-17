@@ -25,6 +25,17 @@ pub struct ShutdownRequest {
     pub token: Option<String>,
 }
 
+/// Port of a `http://host:port/...` URL (80 when absent), `None` when unusable.
+pub fn port_of(url: &str) -> Option<u16> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.rsplit_once(':') {
+        Some((_, p)) => p.parse::<u16>().ok(),
+        None if authority.is_empty() => None,
+        None => Some(DEFAULT_PORT),
+    }
+}
+
 /// Builds the request for the daemon at `daemon_url`, always on 127.0.0.1. The token is sent
 /// only with LAN access and when it is not empty. `None` when the URL has no usable port.
 pub fn build_request(
@@ -32,13 +43,7 @@ pub fn build_request(
     lan_access: bool,
     token: Option<&str>,
 ) -> Option<ShutdownRequest> {
-    let rest = daemon_url.split_once("://").map_or(daemon_url, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let port = match authority.rsplit_once(':') {
-        Some((_, p)) => p.parse::<u16>().ok()?,
-        None if authority.is_empty() => return None,
-        None => DEFAULT_PORT,
-    };
+    let port = port_of(daemon_url)?;
     let token = token
         .map(str::trim)
         .filter(|t| lan_access && !t.is_empty())

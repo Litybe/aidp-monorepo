@@ -5,15 +5,14 @@ use crate::git::{self, Branch, GitInfo};
 use crate::jobs::{log, step, Msg, Tx};
 use crate::logtail::Tail;
 use crate::services::{self, Kind, Services};
+use crate::tail_gate::Gate;
 use eframe::egui;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_LOG: usize = 5000;
-/// Period of the log-file poll while the window is visible.
-const TAIL_PERIOD: Duration = Duration::from_secs(1);
 
 /// One tailed service log file.
 struct Tailed {
@@ -56,6 +55,7 @@ pub struct App {
     stop_on_exit: bool,
     show_settings: bool,
     tails: Vec<Tailed>,
+    gate: Gate,
     exit_phase: Phase,
     /// Close the window as soon as the stop sequence is done.
     close_when_done: bool,
@@ -73,6 +73,7 @@ impl App {
         let mut app = App {
             draft_args: crate::spec::join_args(&cfg.desk_args),
             tails: build_tails(&cfg),
+            gate: Gate::default(),
             exit_phase: Phase::Idle,
             close_when_done: false,
             draft: cfg.clone(),
@@ -160,11 +161,14 @@ impl App {
         }
     }
 
-    /// Reads what the services appended to their log files since the last poll. Called only
-    /// while the window is visible; the offsets are kept, so a restore catches up.
-    fn poll_tails(&mut self) {
+    /// Reads what the services concerned by an operation appended to their log files, as
+    /// decided by the gate. Idle: no read, no wake-up. Offsets are kept between reads.
+    /// Returns when to come back, if ever.
+    fn poll_tails(&mut self) -> Option<Duration> {
+        let mut due = [false; 3];
+        let wake = self.gate.tick(Instant::now(), &mut |k| due[k] = true);
         let mut new = Vec::new();
-        for t in &mut self.tails {
+        for t in self.tails.iter_mut().filter(|t| due[t.kind.idx()]) {
             for line in t.tail.poll() {
                 new.push(format!("{} {line}", t.tag));
             }
@@ -172,6 +176,7 @@ impl App {
         for l in new {
             self.push_line(l);
         }
+        wake
     }
 
     /// Handles a close request: with "stop services on exit" the close is cancelled, the
@@ -202,6 +207,9 @@ impl App {
                         t.tail.reset();
                     }
                 }
+                Msg::OpBegin(i) => self.gate.begin(i),
+                Msg::OpEnd(i) => self.gate.end(i),
+                Msg::SelfExit(i) => self.gate.self_exit(i),
                 Msg::ExitReady => self.exit_phase = Phase::Done,
                 Msg::Step(s) => self.busy = Some(s),
                 Msg::Done => {
@@ -470,11 +478,12 @@ impl eframe::App for App {
             self.close_when_done = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        // Tail the service logs only while the window is visible (not minimized): no poll,
-        // and no scheduled repaint, otherwise.
+        // Tail the service logs only during an operation (and its settle window), and only
+        // while the window is visible; the gate says when to come back, idle = never.
         if !ctx.input(|i| i.viewport().minimized).unwrap_or(false) {
-            self.poll_tails();
-            ctx.request_repaint_after(TAIL_PERIOD);
+            if let Some(d) = self.poll_tails() {
+                ctx.request_repaint_after(d);
+            }
         }
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.add_space(4.0);

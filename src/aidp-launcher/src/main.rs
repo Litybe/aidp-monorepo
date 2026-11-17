@@ -13,6 +13,8 @@ mod proc_util;
 mod process_handle;
 mod services;
 mod spec;
+mod startup;
+mod tail_gate;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
