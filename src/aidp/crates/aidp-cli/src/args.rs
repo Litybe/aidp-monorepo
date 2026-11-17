@@ -346,6 +346,9 @@ pub enum StateOp {
         /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
     },
     /// List the legacy imports (tickets, runs, flows, sessions) that were given up after failing the
     /// same way several times; `--retry` forgets them and imports again. Stop the daemon first.
@@ -356,6 +359,9 @@ pub enum StateOp {
         /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
     },
 }
 
