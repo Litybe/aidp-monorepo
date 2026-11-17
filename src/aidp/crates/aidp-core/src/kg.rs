@@ -163,7 +163,7 @@ impl KnowledgeGraphStatus {
 }
 
 /// Run-state snapshot of the knowledge graph. Persisted at
-/// `run-state.json#/knowledge_graph` by [`crate::run::init`].
+/// the `knowledge_graph` field of the run state by [`crate::run::init`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KnowledgeGraphState {
     #[serde(default, skip_serializing_if = "Option::is_none")]

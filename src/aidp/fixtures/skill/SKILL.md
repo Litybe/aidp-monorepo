@@ -79,9 +79,8 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
 ```
 <vault>/Pipelines/_Pipelines.md                     dashboard: every repo, recent runs
 <vault>/Pipelines/<repo>/_<repo>.md                 repo MOC: every feature
-<vault>/Pipelines/<repo>/<feature>/_<feature>.md    feature MOC: every run + shared research
 <vault>/Pipelines/<repo>/<feature>/<stage>/         shared research (ticket root, reused across runs)
-<vault>/Pipelines/<repo>/<feature>/<run_id>/        one run: run-state.json, workflow.js, stages
+<vault>/Pipelines/<repo>/<feature>/<run_id>/        one run: workflow.js, stages (run state lives in the state database: `aidp run show <run_id> --json`)
 
 <vault>/Knowledge/_Knowledge.md                     index: every documented project
 <vault>/Knowledge/<repo>/_<repo>.md                 project knowledge base (one folder per project)
@@ -530,7 +529,7 @@ Never abandon a run without saying where it stands.
    `aidp run reconcile` also derives a scope verdict from git, and this **never affects its exit
    code** — reconcile always exits 0 (gated by `settings.verify_scope`, default `true`). If the
    reconciled summary carries a non-empty `scope_violations` (paths a successful stage wrote outside
-   its declared `scope`, folded into `run-state.json`), relay that to the user as information — it is
+   its declared `scope`, folded into the run state), relay that to the user as information — it is
    not a pause and not a failure. `aidp scope verify --run <run_id>` is the command that exits non-zero
    on a violation; `aidp run verify --run <run_id>` replays the separate output-content checks
    (`StageState.verification`); `aidp git outcomes` reports whether a stage's commits were later
@@ -542,7 +541,7 @@ Never abandon a run without saying where it stands.
    stage-to-stage recollement (`fanin`, `taskin`, `taskUp`, `up`). A non-empty `guard_findings` is
    **neither a pause nor an error** — the suspect block was wrapped and labeled untrusted, never
    stripped, and the branch you are already on still applies exactly as documented above.
-   `aidp run reconcile` folds it into `run-state.json` under the same key; relay it to the user as
+   `aidp run reconcile` folds it into the run state under the same key; relay it to the user as
    information, the same way as `scope_violations`.
 
    A review stage's `has_blocking_findings` is no longer a model's word alone: the synthesis stage of
@@ -664,7 +663,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
 | Where artefacts live | `<repo>/.aidp/pipelines/<feature>/<run_id>/` | `<vault>/Pipelines/<repo>/<feature>/<run_id>/`, plus `<vault>/Knowledge/<repo>/` for durable service doc (transverse notes + `Features/<slug>.md`) |
 | Reading a past run | open JSON/markdown in the repo tree | Obsidian: linked notes, properties, graph, search |
 | Cross-repo view | none — one `.aidp/` per repo | one vault, `Pipelines/_Pipelines.md` dashboard |
-| Agent summaries | only in the Workflow result file | folded into run-state and rendered in the stage note |
+| Agent summaries | only in the Workflow result file | folded into the run state (stored in the state database) |
 | Repo cleanliness | run artefacts sit in the working tree | the repo only keeps config + hook markers |
 
 ## How it differs from v4 (why it is more robust)

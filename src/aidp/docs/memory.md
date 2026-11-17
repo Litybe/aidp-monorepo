@@ -229,7 +229,7 @@ mapping without `enabled` stays off.
   ticket route, else the route of the role.
 - Retrieval: the hybrid retriever when the embedding model runs in the daemon, BM25 otherwise, through
   `MemoryManager::context` (memories first, then excerpts, under the stage budget).
-- Frozen: the block of each stage is stored in `run-state.json` under `stage_knowledge` the first time
+- Frozen: the block of each stage is stored in the stored run state under `stage_knowledge` the first time
   the script is emitted (an empty string when nothing matched), so a re-emit, a resume or a gate gives
   the same prompt. A block never fails a compile: any error logs a warning and leaves the stage
   without it.

@@ -831,12 +831,9 @@ when the session resolves to no run at all.
 
 **The link is an inference, not a foreign key.** The daemon never receives the CLI's
 `workflow_run_id` — nothing is persisted on the session record naming its run. Instead, on every
-request, the route walks `<vault>/Pipelines/*/*/*/run-state.json` and matches a session to a run by
-exact `workspace_root` == session `cwd`, then picks the candidate whose `started_at` is nearest the
-session's own `startedAt` (a run started up to 120s before the session, or up to 30 minutes after
-it; further than that, no match). The response's `match.by` and `match.deltaSeconds` say which
+request, the route looks the run up by primary key in the `runs` table of the state database (the captured run id, else the Workflow run id) and checks that its `workspace_root` equals the session `cwd`. The response's `match.by` and `match.deltaSeconds` say which
 criterion fired and how far apart the two timestamps were. Because nothing is stored, a run that is
-replayed or moved to a different `run-state.json` mtime is simply re-matched on the next request
+replayed is simply re-matched on the next request
 instead of going silently stale.
 
 Response body:
@@ -849,10 +846,10 @@ Response body:
 | `feature` | string | |
 | `runDir` | string | Absolute path to the run's directory in the vault. |
 | `workspaceRoot` | string | |
-| `startedAt` | string | ISO timestamp, from the run's own `run-state.json`. |
-| `workflowRunId` | string? | `null` when the run-state file has none. |
-| `status` | string | `pending` \| `running` \| `paused` \| `done` \| `failed` (see the normalisation rule below; `paused` when a gate is pending or when `workflow-result.json` reports an `awaiting_gate` stop whose anchor `run-state.json` never recorded, `failed` when the last workflow status was `failed`). |
-| `currentGate` | object? | `{stage, anchorPersisted: true}` when `run-state.json` has a pending gate. `{stage, anchorPersisted: false, workflowRunId, resumeCommand}` when the run stopped at a gate but `run-state.json` has neither a pending gate nor a Workflow run id: the gate is read from `workflow-result.json`, and `resumeCommand` is `aidp run record-resume --run <runId> --from-result <runDir>/workflow-result.json`. Otherwise `null`. |
+| `startedAt` | string | ISO timestamp, from the stored run state. |
+| `workflowRunId` | string? | `null` when the stored run state has none. |
+| `status` | string | `pending` \| `running` \| `paused` \| `done` \| `failed` (see the normalisation rule below; `paused` when a gate is pending or when `workflow-result.json` reports an `awaiting_gate` stop whose anchor the stored run state never recorded, `failed` when the last workflow status was `failed`). |
+| `currentGate` | object? | `{stage, anchorPersisted: true}` when the stored run state has a pending gate. `{stage, anchorPersisted: false, workflowRunId, resumeCommand}` when the run stopped at a gate but the stored run state has neither a pending gate nor a Workflow run id: the gate is read from `workflow-result.json`, and `resumeCommand` is `aidp run record-resume --run <runId> --from-result <runDir>/workflow-result.json`. Otherwise `null`. |
 | `stageCount` | number | |
 | `doneCount` | number | Stages with wire status `done`. |
 | `stages[]` | array | One entry per stage (below). |
@@ -979,7 +976,7 @@ The bucket `key` depends on `groupBy`:
 | `origin` | the session's `origin.kind` | |
 | `ticket` | the session's `origin.ref`, which is the ticket key (`GH-<n>`) for the sessions of a flow | The literal `"unknown"` for a session with no `origin.ref`. |
 | `model` | the session's `model` | The literal `"unknown"` when the session pinned none. |
-| `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from `usage` in each `run-state.json` under `<vault>/Pipelines/*/<ticket>/*/`; a stage bucket counts stage rows, not sessions. |
+| `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from the `run_stages` rows of the runs of the ticket (`runs.feature`); a stage bucket counts stage rows, not sessions. |
 | `route` | the route of the ticket (`code`, `art`, `map`, `doc`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
 
 Ordering: `day` buckets sort ascending by key; every other grouping sorts by `totalTokens`
@@ -1049,24 +1046,12 @@ of answering `404`. Never read-only restricted (a `GET`).
 ### Read latency
 
 The cost, usage and Pixellab routes (`/api/usage`, `/api/tickets/:key/cost`, `/api/pixellab/balance`)
-read `vault_index`, an in-memory index of `<vault>/Pipelines/<repo>/<ticket>/<run>/`: per run its
-route, its stage rows and its Pixellab usage and balance. The daemon builds it at startup on a
-background thread, then refreshes it incrementally on a background thread when a read finds it older
-than 15 s (a run is read again only when its `run-state.json` or its directory changed) and on
-`run.started`, `run.stage_changed` and `run.ended`. The ticket ceilings (`budget.per_ticket`,
-`budget.pixellab.per_ticket`) read the runs of the ticket again before they decide.
-
-The index is persisted in SQLite, `<gateway dir>/memory/vault-index.sqlite` (next to `memory.db`, WAL,
-`PRAGMA user_version` checked: another version drops and rebuilds it). One row per run keyed by its
-directory (repo, ticket, run id, route, the `run-state.json` size and mtime and the directory mtime
-that decide staleness, Pixellab usage, newest balance) and one row per stage row. At startup the
-daemon loads it at once, so the routes answer from it without walking the vault, then runs the
-incremental refresh in the background: it stats each run, reads again only the changed ones, and
-writes the changed runs and deletes the vanished ones in one transaction. Reads stay on the
-in-memory index; SQLite is only its persistence. The run files remain the source of truth (the
-`aidp` CLI writes them from other processes) and the database is a cache: if it cannot be opened it
-is deleted and recreated, and if that fails the daemon logs a warning and keeps the in-memory
-behaviour. Response shapes do not change.
+read the `runs` and `run_stages` tables of the state database with SQL (aggregates by ticket, repo, model,
+stage and route). Nothing is scanned at startup and nothing is kept in memory: there is no vault index, no
+`vault-index.sqlite` and no walk of `Pipelines/`. The Pixellab usage a stage wrote in its
+`pixellab-usage.json` is read once when the stage settles (or on `aidp run reconcile`) and recorded on the
+run row (`runs.pixellab`, `runs.pixellab_balance`); the routes read those columns. The ticket ceilings
+(`budget.per_ticket`, `budget.pixellab.per_ticket`) query the same tables before they decide.
 
 `GET /api/worktrees`, `GET /api/tickets/:key/pr`, `GET /api/catalog/templates|flows[/:id]`,
 `GET /api/memory` and `GET /api/unity/status` are served stale-while-revalidate (`swr_cache.rs`): the
@@ -1577,7 +1562,7 @@ automation's `Action::Launch`. Its value is a **gateway session id** — not a v
 On start, the gateway resolves that session id to its vault run using the same
 `workspace_root` + `started_at` match `GET /api/sessions/:id/run` already uses, then appends a
 `## Contexte du run précédent` block to the new session's prompt: each stage's `summary` from
-`run-state.json`, plus the artefacts `study.md`, `plan.md`, `context.md` and `exploration.md`
+the stored run state, plus the artefacts `study.md`, `plan.md`, `context.md` and `exploration.md`
 wherever the stage directories hold them. The block is budgeted: 8 000 characters per document,
 24 000 characters for the whole block, tail-truncated with `[... tronqué]` when a limit is hit.
 
@@ -2339,7 +2324,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.turn_end` | summary + `isError`, `costUsd`, `usage` | One turn completed. |
 | `session.changes` | `{sessionId, fileCount}` | **Lot 2a.** Emitted at every `turn_end`; `fileCount` is the number of entries in `git status --porcelain` for the session's `cwd`. Emitted even when `fileCount` is `0`, so a subscriber can distinguish "nothing changed" from "no event". Computed on a detached thread — it never slows the session transport. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` starts firing on it too, and will see its trigger rate rise. |
 | `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the run-state file's mtime per running session, so it never slows the session transport. |
-| `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string `run-state.json` stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
+| `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
 | `preset.saved` | `{presetId, name}` | **Lot 1a.** Emitted by `POST /api/presets` (create or update). |
@@ -2703,12 +2688,12 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
   — the budget guard is the whole answer to running out of window, not a stopgap until one is
   bought.
 - **The journal file is the source of truth for progress, not the `stream-json` stream and not
-  `run-state.json`.** Three candidates were measured before choosing. The `stream-json` stream does
+  the stored run state.** Three candidates were measured before choosing. The `stream-json` stream does
   carry signal during a background Workflow run — `system` messages with subtype `task_started` and
   `background_tasks_changed`, and `{"type":"tool_progress","heartbeat":true,...}` lines landing in
   the session's generic `raw` event arm — but none of them names a phase, an agent or a run, and the
   gateway's `system` handler keeps only `subtype`/`sessionId`/`model`/`tools`. The stream gives
-  liveness, never progress — present but insufficient, not absent. `run-state.json` moves only at
+  liveness, never progress — present but insufficient, not absent. the stored run state moves only at
   pause and at end, since the emitted Workflow script never re-saves state while it runs, so the
   existing `session.run` poll cannot see inside a running stage; it stays as-is and is unaffected by
   this event. `journal.jsonl` is written incrementally: it was observed holding a `started` line for
@@ -2962,8 +2947,8 @@ worker (`rag.reindexed` carries `"trigger": "run"`).
 
 ### Catch-up at start
 
-At start the daemon scans `<vault>/Pipelines/<repo>/` (4 levels) of every registered project for
-`native-run.json` records with an `endedAt` in the last 30 days (200 runs at most, newest first), ingests
+At start the daemon queries the `runs` table (an index on `ended_at_ms`) of every registered project for
+daemon runs that ended in the last 30 days (200 runs at most, newest first), ingests
 each run exactly as above (the ledger skips what was already ingested) and queues one re-index per
 project (`"trigger": "catch-up"`). It runs on its own thread; nothing waits for it.
 

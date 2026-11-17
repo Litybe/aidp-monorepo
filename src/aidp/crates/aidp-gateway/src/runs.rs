@@ -214,7 +214,7 @@ fn unpersisted_gate_payload(run_dir: &Path, run_state: &RunState, anchor: Resume
     CurrentGate::unpersisted(anchor.pending_gate, anchor.workflow_run_id, resume_command).to_value()
 }
 
-/// Re-read `run-state.json` under `run_dir` as the camelCase payload the HTTP layer serves.
+/// Re-read the stored state of the run in `run_dir` as the camelCase payload the HTTP layer serves.
 pub fn normalize(run_dir: &Path) -> Option<Value> {
     let state = read_run_state(run_dir)?;
 
@@ -331,7 +331,7 @@ pub struct ChainArtefacts {
 /// `plan.json` is excluded: `plan.md` is its readable twin.
 const CHAIN_DOC_BASENAMES: [&str; 4] = ["study.md", "plan.md", "context.md", "exploration.md"];
 
-/// Read a run directory into a `ChainArtefacts` bundle, in `run-state.json` order.
+/// Read a run directory into a `ChainArtefacts` bundle, in stored-state order.
 /// Returns `None` when the run state is unreadable; unreadable files are skipped.
 pub fn read_chain_artefacts(run_dir: &Path) -> Option<ChainArtefacts> {
     let state = read_run_state(run_dir)?;

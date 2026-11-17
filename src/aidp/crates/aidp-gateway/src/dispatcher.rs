@@ -673,7 +673,7 @@ fn read_pr_json(path: &Path) -> Option<lifecycle::PrInfo> {
     })
 }
 
-/// `outputs.pr_url` on the `pr` stage of `run-state.json`.
+/// `outputs.pr_url` on the `pr` stage of the stored run state.
 /// A prose convention only, so a miss is normal and never logged.
 fn read_pr_url_from_run_state(run_dir: &Path) -> Option<lifecycle::PrInfo> {
     let state = crate::runs::read_run_state(run_dir)?;
@@ -1936,7 +1936,7 @@ impl Dispatcher {
         Ok(paused)
     }
 
-    /// PR search order: `pr/pr.json`, then `outputs.pr_url` in `run-state.json`, then `changes::pr_for_branch`.
+    /// PR search order: `pr/pr.json`, then `outputs.pr_url` in the stored run state, then `changes::pr_for_branch`.
     /// Only the last shells out to `gh`, so never call it on a per-tick path.
     fn find_pr(
         &self,

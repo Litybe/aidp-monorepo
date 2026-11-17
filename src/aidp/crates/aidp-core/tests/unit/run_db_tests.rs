@@ -165,3 +165,57 @@ fn the_import_reads_legacy_files_once_and_never_modifies_them() {
         report
     );
 }
+
+#[test]
+fn a_cli_handle_and_a_daemon_handle_see_each_others_run_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let cli = StateDb::open(&path).unwrap();
+    let daemon = StateDb::open(&path).unwrap();
+    let missing_dir = PathBuf::from("/nonexistent/run-dir");
+    let native = NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: "{\"status\":\"running\"}".into(),
+    };
+
+    save_in(
+        &daemon,
+        &state(RUN_ID, &missing_dir, StageStatus::InProgress),
+        Some(&native),
+    )
+    .unwrap();
+    let seen_by_cli = find(&cli, RUN_ID).unwrap().unwrap();
+    assert_eq!(seen_by_cli.status, "running");
+    let before = revision(&cli, RUN_ID).unwrap().unwrap();
+
+    let mut gated = state(RUN_ID, &missing_dir, StageStatus::InProgress);
+    gated.pending_gate = Some("plan".into());
+    save_in(&cli, &gated, None).unwrap();
+
+    let unsettled = list_unsettled(&daemon).unwrap();
+    assert_eq!(unsettled.len(), 1);
+    assert_eq!(unsettled[0].state.pending_gate.as_deref(), Some("plan"));
+    assert_eq!(revision(&daemon, RUN_ID).unwrap().unwrap(), before + 1);
+}
+
+#[test]
+fn a_run_found_final_is_reported_once_by_the_unsettled_listing() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let done = NativeColumns {
+        status: "done".into(),
+        is_final: true,
+        ended_at: None,
+        json: "{\"status\":\"done\"}".into(),
+    };
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::Success),
+        Some(&done),
+    )
+    .unwrap();
+    assert_eq!(list_unsettled(&database).unwrap().len(), 1);
+    assert!(list_unsettled(&database).unwrap().is_empty());
+}

@@ -558,7 +558,7 @@ impl RunStore {
         })
     }
 
-    /// Rolls the per-stage usage up into the run cost, as `run-state.json` carries it.
+    /// Rolls the per-stage usage up into the run cost, as the stored run state carries it.
     pub fn finish_cost(&self) -> anyhow::Result<()> {
         self.update(|state, _| {
             state.cost = Some(rollup_cost(state));
