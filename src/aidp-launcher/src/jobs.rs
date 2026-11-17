@@ -2,6 +2,7 @@ use crate::git::{Branch, GitInfo};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,37 @@ pub enum Msg {
     Branches(Vec<Branch>),
 }
 
-/// Sender handed to every background task.
-pub type Tx = Sender<Msg>;
+/// Sender handed to every background task. Every message also wakes the UI,
+/// so the window repaints on events instead of polling.
+#[derive(Clone)]
+pub struct Tx {
+    inner: Sender<Msg>,
+    ctx: Arc<OnceLock<egui::Context>>,
+}
+
+impl Tx {
+    /// Wraps a channel sender; call `set_ctx` once the window exists.
+    pub fn new(inner: Sender<Msg>) -> Self {
+        Self {
+            inner,
+            ctx: Arc::new(OnceLock::new()),
+        }
+    }
+
+    /// Registers the egui context used to request repaints.
+    pub fn set_ctx(&self, ctx: egui::Context) {
+        let _ = self.ctx.set(ctx);
+    }
+
+    /// Sends a message and requests a repaint.
+    pub fn send(&self, m: Msg) -> Result<(), mpsc::SendError<Msg>> {
+        let r = self.inner.send(m);
+        if let Some(c) = self.ctx.get() {
+            c.request_repaint();
+        }
+        r
+    }
+}
 
 /// Sends a log line to the UI.
 pub fn log(tx: &Tx, line: impl Into<String>) {

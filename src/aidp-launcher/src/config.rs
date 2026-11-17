@@ -25,8 +25,22 @@ impl Default for Autostart {
 #[serde(default)]
 pub struct Config {
     pub repo_root: String,
-    pub daemon_script: String,
     pub daemon_pid_file: String,
+    /// `AIDP_GATEWAY_DIR`; also holds `daemon.out.log` / `daemon.err.log`.
+    pub gateway_dir: String,
+    /// `AIDP_SKILL_ROOT`.
+    pub skill_root: String,
+    /// `AIDP_VAULT`.
+    pub vault: String,
+    /// `AIDP_SOURCE_ROOT`.
+    pub source_root: String,
+    /// `AIDP_ALLOWED_ROOTS`, `;` separated.
+    pub allowed_roots: String,
+    /// `--ui-dir` of `gateway serve`.
+    pub ui_dir: String,
+    /// LAN access: `--bind 0.0.0.0` plus `AIDP_UI_TOKEN` from `ui_token_file`.
+    pub lan_access: bool,
+    pub ui_token_file: String,
     pub bin_dir: String,
     pub daemon_url: String,
     pub web_cmd: String,
@@ -39,8 +53,15 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             repo_root: "D:\\AIDP".into(),
-            daemon_script: "D:\\AIDP\\start-daemon.ps1".into(),
             daemon_pid_file: "D:\\AIDP\\gateway\\daemon.pid".into(),
+            gateway_dir: "D:\\AIDP\\gateway".into(),
+            skill_root: "D:\\AIDP\\skill".into(),
+            vault: "D:\\AIDP\\Vault".into(),
+            source_root: "D:\\AIDP\\src\\aidp".into(),
+            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP\\Vault;C:\\UNITY_PROJECT\\PixelHood;C:\\UNITY_PROJECT\\PixelHood_lane_dev;C:\\UNITY_PROJECT\\PixelHood_lane_bug".into(),
+            ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
+            lan_access: true,
+            ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
             bin_dir: "D:\\AIDP\\bin".into(),
             daemon_url: "http://127.0.0.1:3001".into(),
             web_cmd: "npm run dev".into(),
@@ -57,6 +78,14 @@ pub fn config_path() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("aidp-launcher.json")))
         .unwrap_or_else(|| PathBuf::from("aidp-launcher.json"))
+}
+
+/// Directory for the launcher's own state (pid files of desk and web).
+pub fn data_dir() -> PathBuf {
+    config_path()
+        .parent()
+        .map(|d| d.join("aidp-launcher-data"))
+        .unwrap_or_else(|| PathBuf::from("aidp-launcher-data"))
 }
 
 impl Config {
@@ -77,5 +106,31 @@ impl Config {
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(config_path(), text).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_start_daemon_script() {
+        let c = Config::default();
+        assert_eq!(c.gateway_dir, "D:\\AIDP\\gateway");
+        assert_eq!(c.skill_root, "D:\\AIDP\\skill");
+        assert_eq!(c.vault, "D:\\AIDP\\Vault");
+        assert_eq!(c.source_root, "D:\\AIDP\\src\\aidp");
+        assert_eq!(c.ui_dir, "D:\\AIDP\\src\\aidp-studio\\dist");
+        assert_eq!(c.ui_token_file, "D:\\AIDP\\gateway\\ui-token.txt");
+        assert!(c.lan_access);
+        assert_eq!(c.allowed_roots.split(';').count(), 5);
+    }
+
+    #[test]
+    fn old_config_without_new_fields_loads_with_defaults() {
+        let c: Config =
+            serde_json::from_str(r#"{"repo_root":"E:\\X","daemon_script":"old.ps1"}"#).unwrap();
+        assert_eq!(c.repo_root, "E:\\X");
+        assert_eq!(c.gateway_dir, Config::default().gateway_dir);
     }
 }

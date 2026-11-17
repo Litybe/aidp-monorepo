@@ -77,7 +77,7 @@ fn install(src: &Path, dst_dir: &str, name: &str, tx: &Tx) -> bool {
 
 /// Stops affected services, rebuilds the targets, then restarts what was running.
 pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
-    let before = svc.all_status(cfg);
+    let before = svc.all_status();
     let affected = [
         (Kind::Daemon, t.daemon),
         (Kind::Web, t.web),
@@ -122,12 +122,20 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
         let dir = root.join("src").join("aidp-studio");
         if t.npm_ci {
             step(tx, "npm ci");
-            ok = run_streamed(proc_util::shell("npm ci").current_dir(&dir), "build", tx);
+            ok = run_streamed(
+                proc_util::command(&proc_util::tool("npm"))
+                    .arg("ci")
+                    .current_dir(&dir),
+                "build",
+                tx,
+            );
         }
         if ok {
             step(tx, "npm run build");
             ok = run_streamed(
-                proc_util::shell("npm run build").current_dir(&dir),
+                proc_util::command(&proc_util::tool("npm"))
+                    .args(["run", "build"])
+                    .current_dir(&dir),
                 "build",
                 tx,
             );

@@ -1,11 +1,17 @@
-use crate::config::Config;
-use crate::jobs::{log, pump, Tx};
-use crate::proc_util;
-use std::path::Path;
-use std::process::{Child, Stdio};
-use std::sync::Mutex;
+use crate::config::{data_dir, Config};
+use crate::jobs::{log, pump, Msg, Tx};
+use crate::pidfile::{self, PidEntry};
+use crate::process_handle::{ProcHandle, TreeJob};
+use crate::spec::{self, Spec};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+/// How long a stopped process gets to disappear after `TerminateProcess`.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Name of the job object that holds the web dev server tree.
+const WEB_JOB: &str = "aidp-launcher-web";
 
 /// Managed services.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,187 +37,292 @@ impl Kind {
     pub fn idx(self) -> usize {
         self as usize
     }
+
+    fn tag(self) -> &'static str {
+        match self {
+            Kind::Daemon => "daemon",
+            Kind::Web => "web",
+            Kind::Desk => "desk",
+        }
+    }
 }
 
-/// Tracks child processes spawned by the launcher.
+/// Live state of one service: present handle == running.
+#[derive(Default)]
+struct Slot {
+    handle: Option<Arc<ProcHandle>>,
+    job: Option<TreeJob>,
+}
+
+type Slots = Arc<[Mutex<Slot>; 3]>;
+
+/// Tracks the processes the launcher started (this session or a previous one).
 #[derive(Default)]
 pub struct Services {
-    web: Mutex<Option<Child>>,
-    desk: Mutex<Option<Child>>,
+    slots: Slots,
 }
 
-fn alive(slot: &Mutex<Option<Child>>) -> bool {
-    let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
-    match g.as_mut() {
-        Some(c) => match c.try_wait() {
-            Ok(None) => true,
-            _ => {
-                *g = None;
-                false
-            }
-        },
-        None => false,
+fn lock(m: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn snapshot(slots: &Slots) -> [bool; 3] {
+    [0, 1, 2].map(|i| lock(&slots[i]).handle.is_some())
+}
+
+/// Pid file of a service.
+pub fn pid_path(kind: Kind, cfg: &Config) -> PathBuf {
+    match kind {
+        Kind::Daemon => PathBuf::from(&cfg.daemon_pid_file),
+        Kind::Web => data_dir().join("web.pid"),
+        Kind::Desk => data_dir().join("desk.pid"),
     }
 }
 
-fn http_up(url: &str) -> bool {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_millis(800))
-        .build();
-    match agent.get(url).call() {
-        Ok(_) | Err(ureq::Error::Status(..)) => true,
-        Err(_) => false,
+/// Image a re-attached pid must run (None: rely on the creation time).
+fn expected_image(kind: Kind, cfg: &Config) -> Option<String> {
+    match kind {
+        Kind::Daemon => Some(spec::daemon_exe(cfg).to_string_lossy().into_owned()),
+        Kind::Desk => Some(spec::desk_spec(cfg).program),
+        Kind::Web => None,
     }
-}
-
-fn read_pid(cfg: &Config) -> Option<u32> {
-    std::fs::read_to_string(&cfg.daemon_pid_file)
-        .ok()
-        .and_then(|s| s.trim().trim_start_matches('\u{feff}').parse().ok())
 }
 
 impl Services {
-    /// Returns whether a service is currently running.
-    pub fn status(&self, kind: Kind, cfg: &Config) -> bool {
-        match kind {
-            Kind::Daemon => {
-                read_pid(cfg).is_some_and(proc_util::pid_alive) || http_up(&cfg.daemon_url)
-            }
-            Kind::Web => alive(&self.web) || http_up(&cfg.web_url),
-            Kind::Desk => alive(&self.desk) || proc_util::name_running("aidp-desk"),
-        }
+    /// Whether the service has a live process (no I/O, no process creation).
+    pub fn status(&self, kind: Kind) -> bool {
+        lock(&self.slots[kind.idx()]).handle.is_some()
     }
 
     /// Statuses of all services, in `Kind::ALL` order.
-    pub fn all_status(&self, cfg: &Config) -> [bool; 3] {
-        [
-            self.status(Kind::Daemon, cfg),
-            self.status(Kind::Web, cfg),
-            self.status(Kind::Desk, cfg),
-        ]
+    pub fn all_status(&self) -> [bool; 3] {
+        snapshot(&self.slots)
+    }
+
+    /// Re-attaches to services started by a previous launcher instance.
+    pub fn attach_all(&self, cfg: &Config, tx: &Tx) {
+        for kind in Kind::ALL {
+            let path = pid_path(kind, cfg);
+            if let Some(h) = pidfile::attach(&path, expected_image(kind, cfg).as_deref()) {
+                log(
+                    tx,
+                    format!("[{}] re-attached to PID {}", kind.tag(), h.pid()),
+                );
+                let job = (kind == Kind::Web)
+                    .then(|| TreeJob::open(WEB_JOB))
+                    .flatten();
+                self.install(kind, Arc::new(h), job, path, tx);
+            }
+        }
+        let _ = tx.send(Msg::Status(self.all_status()));
+    }
+
+    /// Stores the handle and starts the waiter that notifies the UI on exit.
+    fn install(&self, kind: Kind, h: Arc<ProcHandle>, job: Option<TreeJob>, pid: PathBuf, tx: &Tx) {
+        {
+            let mut s = lock(&self.slots[kind.idx()]);
+            s.handle = Some(h.clone());
+            s.job = job;
+        }
+        let (slots, tx) = (self.slots.clone(), tx.clone());
+        thread::spawn(move || {
+            h.wait_timeout(None);
+            if clear(&slots, kind, &h, &pid) {
+                log(&tx, format!("[{}] exited", kind.tag()));
+            }
+            let _ = tx.send(Msg::Status(snapshot(&slots)));
+        });
     }
 
     /// Starts a service unless it is already running.
     pub fn start(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        if self.status(kind, cfg) {
+        if self.status(kind) {
             log(tx, format!("[{}] already running", kind.label()));
             return;
         }
         log(tx, format!("[{}] starting", kind.label()));
-        match kind {
-            Kind::Daemon => self.start_daemon(cfg, tx),
-            Kind::Web => {
-                let dir = Path::new(&cfg.repo_root).join("src").join("aidp-studio");
-                let mut cmd = proc_util::shell(&cfg.web_cmd);
-                cmd.current_dir(dir);
-                self.spawn_tracked(&self.web, cmd, "web", tx);
+        let spec = match self.build_spec(kind, cfg) {
+            Ok(s) => s,
+            Err(e) => {
+                log(tx, format!("[{}] cannot start: {e}", kind.tag()));
+                return;
             }
-            Kind::Desk => {
-                let exe = Path::new(&cfg.bin_dir).join(proc_util::exe_name("aidp-desk"));
-                let mut cmd = proc_util::command(&exe.to_string_lossy());
-                cmd.args(&cfg.desk_args);
-                self.spawn_tracked(&self.desk, cmd, "desk", tx);
-            }
+        };
+        if let Err(e) = self.spawn(kind, cfg, &spec, tx) {
+            log(tx, format!("[{}] cannot start: {e}", kind.tag()));
         }
+        let _ = tx.send(Msg::Status(self.all_status()));
     }
 
-    fn spawn_tracked(
-        &self,
-        slot: &Mutex<Option<Child>>,
-        mut cmd: std::process::Command,
-        tag: &'static str,
-        tx: &Tx,
-    ) {
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match cmd.spawn() {
-            Ok(mut child) => {
-                if let Some(o) = child.stdout.take() {
-                    pump(o, tag, tx.clone(), None);
-                }
-                if let Some(e) = child.stderr.take() {
-                    pump(e, tag, tx.clone(), None);
-                }
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-            }
-            Err(e) => log(tx, format!("[{tag}] cannot start: {e}")),
-        }
-    }
-
-    #[cfg(windows)]
-    fn start_daemon(&self, cfg: &Config, tx: &Tx) {
-        let mut cmd = proc_util::command("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            &cfg.daemon_script,
-        ]);
-        crate::jobs::run_streamed(&mut cmd, "daemon", tx);
-    }
-
-    #[cfg(not(windows))]
-    fn start_daemon(&self, cfg: &Config, tx: &Tx) {
-        let exe = Path::new(&cfg.bin_dir).join(proc_util::exe_name("aidp"));
-        let mut cmd = proc_util::command(&exe.to_string_lossy());
-        cmd.args(["gateway", "serve"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match cmd.spawn() {
-            Ok(mut child) => {
-                if let Some(parent) = Path::new(&cfg.daemon_pid_file).parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&cfg.daemon_pid_file, child.id().to_string());
-                thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-            Err(e) => log(tx, format!("[daemon] cannot start: {e}")),
-        }
-    }
-
-    /// Stops a service.
-    pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
-        log(tx, format!("[{}] stopping", kind.label()));
+    fn build_spec(&self, kind: Kind, cfg: &Config) -> Result<Spec, String> {
         match kind {
             Kind::Daemon => {
-                if let Some(pid) = read_pid(cfg) {
-                    proc_util::kill_tree(pid);
-                }
-                let _ = std::fs::remove_file(&cfg.daemon_pid_file);
+                let token = if cfg.lan_access {
+                    Some(
+                        spec::ensure_token(std::path::Path::new(&cfg.ui_token_file))
+                            .map_err(|e| format!("token file {}: {e}", cfg.ui_token_file))?,
+                    )
+                } else {
+                    None
+                };
+                Ok(spec::daemon_spec(cfg, token.as_deref()))
             }
-            Kind::Web => {
-                self.kill_slot(&self.web);
-            }
-            Kind::Desk => {
-                if !self.kill_slot(&self.desk) {
-                    proc_util::kill_by_name("aidp-desk");
-                }
-            }
+            Kind::Web => spec::web_spec(cfg).ok_or_else(|| "web_cmd is empty".to_string()),
+            Kind::Desk => Ok(spec::desk_spec(cfg)),
         }
-        thread::sleep(Duration::from_millis(500));
     }
 
-    fn kill_slot(&self, slot: &Mutex<Option<Child>>) -> bool {
-        let taken = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        match taken {
-            Some(mut c) => {
-                proc_util::kill_tree(c.id());
-                let _ = c.kill();
-                let _ = c.wait();
-                true
-            }
-            None => false,
+    fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), String> {
+        let mut child = spec
+            .command()
+            .map_err(|e| e.to_string())?
+            .spawn()
+            .map_err(|e| format!("{}: {e}", spec.program))?;
+        // The Child is still alive here, so the PID cannot have been reused.
+        let handle = ProcHandle::open(child.id()).map_err(|e| format!("open handle: {e}"))?;
+        if let Some(o) = child.stdout.take() {
+            pump(o, kind.tag(), tx.clone(), None);
         }
+        if let Some(e) = child.stderr.take() {
+            pump(e, kind.tag(), tx.clone(), None);
+        }
+        #[cfg(windows)]
+        drop(child); // closes our copy of the handle; never kills the process
+        #[cfg(not(windows))]
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        let job = if spec.tree {
+            TreeJob::open_or_create(WEB_JOB).inspect(|j| {
+                if !j.assign(&handle) {
+                    log(
+                        tx,
+                        "[web] could not assign the dev server to its job object",
+                    );
+                }
+            })
+        } else {
+            None
+        };
+        let path = pid_path(kind, cfg);
+        let entry = PidEntry {
+            pid: handle.pid(),
+            created: handle.creation_time(),
+        };
+        if let Err(e) = pidfile::write(&path, &entry) {
+            log(
+                tx,
+                format!("[{}] pid file {}: {e}", kind.tag(), path.display()),
+            );
+        }
+        log(tx, format!("[{}] started (PID {})", kind.tag(), entry.pid));
+        self.install(kind, Arc::new(handle), job, path, tx);
+        Ok(())
+    }
+
+    /// Stops a service through its handle. The daemon has no shutdown route
+    /// and a hidden console cannot be signalled from a GUI process, so this is
+    /// a hard `TerminateProcess` (web: the whole job object / process group).
+    pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
+        let (handle, job) = {
+            let mut s = lock(&self.slots[kind.idx()]);
+            (s.handle.clone(), s.job.take())
+        };
+        let Some(h) = handle else {
+            log(tx, format!("[{}] not running", kind.label()));
+            return;
+        };
+        log(tx, format!("[{}] stopping", kind.label()));
+        let job = job.or_else(|| {
+            (kind == Kind::Web)
+                .then(|| TreeJob::open(WEB_JOB))
+                .flatten()
+        });
+        let tree_killed = job.as_ref().is_some_and(|j| j.terminate());
+        if !tree_killed {
+            h.terminate_group();
+        }
+        if !h.wait_timeout(Some(STOP_TIMEOUT)) {
+            log(
+                tx,
+                format!("[{}] still alive after {STOP_TIMEOUT:?}", kind.tag()),
+            );
+            return;
+        }
+        clear(&self.slots, kind, &h, &pid_path(kind, cfg));
+        let _ = tx.send(Msg::Status(self.all_status()));
     }
 
     /// Restarts a service.
     pub fn restart(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         self.stop(kind, cfg, tx);
         self.start(kind, cfg, tx);
+    }
+}
+
+/// Empties the slot if it still holds `h`; returns whether it did.
+fn clear(slots: &Slots, kind: Kind, h: &Arc<ProcHandle>, pid: &std::path::Path) -> bool {
+    let mut s = lock(&slots[kind.idx()]);
+    if s.handle.as_ref().is_some_and(|c| Arc::ptr_eq(c, h)) {
+        s.handle = None;
+        s.job = None;
+        pidfile::remove(pid);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    fn mk_tx() -> (Tx, std::sync::mpsc::Receiver<Msg>) {
+        let (tx, rx) = channel();
+        (Tx::new(tx), rx)
+    }
+
+    #[test]
+    fn start_notify_exit_and_stop() {
+        let dir = std::env::temp_dir().join(format!("aidp-launcher-svc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config {
+            daemon_pid_file: dir.join("daemon.pid").to_string_lossy().into_owned(),
+            gateway_dir: dir.to_string_lossy().into_owned(),
+            bin_dir: "/bin".into(),
+            lan_access: false,
+            ..Config::default()
+        };
+        let s = Services::default();
+        let (tx, rx) = mk_tx();
+        // `sleep` stands in for the process; use a Spec directly.
+        let spec = Spec {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            cwd: None,
+            env: vec![],
+            stdout_file: None,
+            stderr_file: None,
+            piped: false,
+            tree: false,
+        };
+        s.spawn(Kind::Daemon, &cfg, &spec, &tx).unwrap();
+        assert!(s.status(Kind::Daemon));
+        assert!(pid_path(Kind::Daemon, &cfg).exists());
+        // A second Services (new launcher instance) re-attaches by pid file
+        // only when the image matches; here /bin/aidp is not `sleep`.
+        let s2 = Services::default();
+        s2.attach_all(&cfg, &tx);
+        // Creation time is stored, so it does re-attach.
+        assert!(s2.status(Kind::Daemon));
+        s.stop(Kind::Daemon, &cfg, &tx);
+        assert!(!s.status(Kind::Daemon));
+        assert!(!pid_path(Kind::Daemon, &cfg).exists());
+        // The waiter of the second instance notices the exit.
+        thread::sleep(Duration::from_millis(500));
+        assert!(!s2.status(Kind::Daemon));
+        drop(rx);
     }
 }

@@ -32,21 +32,13 @@ pub struct App {
 
 impl App {
     /// Builds the app, starts the status poller and autostarts services.
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let cfg = Config::load();
         let (tx, rx) = channel();
+        let tx = Tx::new(tx);
+        tx.set_ctx(cc.egui_ctx.clone());
         let services = Arc::new(Services::default());
         let shared = Arc::new(Mutex::new(cfg.clone()));
-        {
-            let (shared, services, tx) = (shared.clone(), services.clone(), tx.clone());
-            thread::spawn(move || loop {
-                let c = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if tx.send(Msg::Status(services.all_status(&c))).is_err() {
-                    break;
-                }
-                thread::sleep(Duration::from_secs(2));
-            });
-        }
         let mut app = App {
             draft_args: cfg.desk_args.join(" "),
             draft: cfg.clone(),
@@ -64,6 +56,8 @@ impl App {
             stop_on_exit: false,
             show_settings: false,
         };
+        app.services.attach_all(&cfg, &app.tx);
+        app.status = app.services.all_status();
         app.refresh_git();
         let a = cfg.autostart.clone();
         app.job("Autostart", move |c, s, tx| {
@@ -305,8 +299,14 @@ impl App {
         let d = &mut self.draft;
         for (label, val) in [
             ("repo_root", &mut d.repo_root),
-            ("daemon_script", &mut d.daemon_script),
             ("daemon_pid_file", &mut d.daemon_pid_file),
+            ("gateway_dir", &mut d.gateway_dir),
+            ("skill_root", &mut d.skill_root),
+            ("vault", &mut d.vault),
+            ("source_root", &mut d.source_root),
+            ("allowed_roots", &mut d.allowed_roots),
+            ("ui_dir", &mut d.ui_dir),
+            ("ui_token_file", &mut d.ui_token_file),
             ("bin_dir", &mut d.bin_dir),
             ("daemon_url", &mut d.daemon_url),
             ("web_cmd", &mut d.web_cmd),
@@ -317,6 +317,7 @@ impl App {
                 ui.text_edit_singleline(val);
             });
         }
+        ui.checkbox(&mut d.lan_access, "lan_access (bind 0.0.0.0 + UI token)");
         ui.horizontal(|ui| {
             ui.label("desk_args       ");
             ui.text_edit_singleline(&mut self.draft_args);
@@ -390,7 +391,6 @@ fn after_move(c: &Config, s: &Services, tx: &Tx, old: &str) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain();
-        ctx.request_repaint_after(Duration::from_millis(250));
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.add_space(4.0);
             self.services_ui(ui);
