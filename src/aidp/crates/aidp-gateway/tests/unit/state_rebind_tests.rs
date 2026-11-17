@@ -220,3 +220,99 @@ fn recorded_note_paths_follow_the_vault_and_report_markers_are_rewritten_as_json
         })
         .unwrap();
 }
+
+#[test]
+fn windows_spellings_match_by_component_ignoring_case_and_separator_kind() {
+    let workspace = TempWorkspace::new("rebind-spellings");
+    let database = bound_database(&workspace, "D:\\AIDP\\Vault");
+    let data = serde_json::json!({
+        "slash": "D:/AIDP/Vault/x",
+        "lower": "d:\\aidp\\vault\\x",
+        "upper_root": "D:\\AIDP\\VAULT",
+        "mixed": "d:/Aidp\\vault/deep/y",
+        "sibling": "D:\\AIDP\\Vault-old\\z",
+        "longer": "D:\\AIDP\\Vault2\\z",
+        "prose": "opened D:\\AIDP\\Vault\\x yesterday",
+        "D:/aidp/VAULT/key": "keyed",
+        "nested": {"D:\\AIDP\\Vault\\inner": ["d:/aidp/vault"]},
+    })
+    .to_string();
+    insert_run(
+        &database,
+        "run-s",
+        "D:/AIDP/Vault/x",
+        "d:\\aidp\\vault",
+        &data,
+    );
+    database
+        .write(|transaction| {
+            assert_eq!(rebind_to(transaction, "E:\\Moved")?.runs_rewritten, 1);
+            assert_eq!(rebind_to(transaction, "E:\\Moved")?.runs_rewritten, 0);
+            Ok(())
+        })
+        .unwrap();
+    let (dir, data, _) = run_row(&database, "run-s");
+    assert_eq!(dir, "E:\\Moved/x");
+    let value: serde_json::Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(value["slash"], "E:\\Moved/x");
+    assert_eq!(value["lower"], "E:\\Moved\\x");
+    assert_eq!(value["upper_root"], "E:\\Moved");
+    assert_eq!(value["mixed"], "E:\\Moved/deep/y");
+    assert_eq!(value["sibling"], "D:\\AIDP\\Vault-old\\z");
+    assert_eq!(value["longer"], "D:\\AIDP\\Vault2\\z");
+    assert_eq!(value["prose"], "opened D:\\AIDP\\Vault\\x yesterday");
+    assert_eq!(value["E:\\Moved/key"], "keyed");
+    assert_eq!(value["nested"]["E:\\Moved\\inner"][0], "E:\\Moved");
+    assert!(value.get("D:/aidp/VAULT/key").is_none());
+}
+
+#[test]
+fn unc_roots_match_with_either_separator_and_any_case() {
+    let workspace = TempWorkspace::new("rebind-unc");
+    let database = bound_database(&workspace, "\\\\Srv\\Share\\Vault");
+    let data = serde_json::json!({
+        "slash": "//srv/share/vault/x",
+        "back": "\\\\SRV\\SHARE\\VAULT\\y",
+        "sibling": "\\\\srv\\share\\vault-old\\z",
+    })
+    .to_string();
+    insert_run(&database, "run-u", "//srv/share/vault/x", "x", &data);
+    database
+        .write(|transaction| {
+            assert_eq!(rebind_to(transaction, "E:\\Moved")?.runs_rewritten, 1);
+            Ok(())
+        })
+        .unwrap();
+    let (dir, data, _) = run_row(&database, "run-u");
+    assert_eq!(dir, "E:\\Moved/x");
+    let value: serde_json::Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(value["slash"], "E:\\Moved/x");
+    assert_eq!(value["back"], "E:\\Moved\\y");
+    assert_eq!(value["sibling"], "\\\\srv\\share\\vault-old\\z");
+}
+
+#[test]
+fn posix_roots_stay_exact_and_case_sensitive() {
+    let workspace = TempWorkspace::new("rebind-posix");
+    let database = bound_database(&workspace, "/data/Vault");
+    let data = serde_json::json!({
+        "same": "/data/Vault/x",
+        "case": "/data/vault/x",
+        "backslash": "/data/Vault\\x",
+        "/data/Vault/key": 1,
+    })
+    .to_string();
+    insert_run(&database, "run-p", "/data/Vault/x", "/data/Vault", &data);
+    database
+        .write(|transaction| {
+            assert_eq!(rebind_to(transaction, "/mnt/Moved")?.runs_rewritten, 1);
+            Ok(())
+        })
+        .unwrap();
+    let (_, data, _) = run_row(&database, "run-p");
+    let value: serde_json::Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(value["same"], "/mnt/Moved/x");
+    assert_eq!(value["case"], "/data/vault/x");
+    assert_eq!(value["/mnt/Moved/key"], 1);
+    assert_eq!(value["backslash"], "/data/Vault\\x");
+}

@@ -93,16 +93,44 @@ fn has_drive(path: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
+fn is_unc(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
+fn is_windows_style(path: &str) -> bool {
+    has_drive(path) || is_unc(path)
+}
+
+fn is_separator(character: char) -> bool {
+    character == '/' || character == '\\'
+}
+
 /// The text after `root` when `path` is `root` itself or lies under it at a component boundary.
+/// When either side is a drive or UNC path, case and the separator kind are ignored.
 fn under<'a>(path: &'a str, root: &str) -> Option<&'a str> {
-    let head = path.get(..root.len())?;
-    let same = if has_drive(root) {
-        head[..1].eq_ignore_ascii_case(&root[..1]) && head[1..] == root[1..]
-    } else {
-        head == root
-    };
-    let rest = &path[root.len()..];
-    (same && (rest.is_empty() || rest.starts_with(['/', '\\']))).then_some(rest)
+    let windows = is_windows_style(root) || is_windows_style(path);
+    let mut candidate = path.char_indices();
+    for expected in root.chars() {
+        let (_, found) = candidate.next()?;
+        let same = if windows {
+            (is_separator(expected) && is_separator(found))
+                || expected.to_lowercase().eq(found.to_lowercase())
+        } else {
+            expected == found
+        };
+        if !same {
+            return None;
+        }
+    }
+    let rest = candidate.next().map_or("", |(index, _)| &path[index..]);
+    let boundary = rest.chars().next().is_none_or(|first| {
+        if windows {
+            is_separator(first)
+        } else {
+            first == '/'
+        }
+    });
+    boundary.then_some(rest)
 }
 
 /// The old root and its new location, in the verbatim and the plain spelling.
@@ -140,9 +168,23 @@ impl Mapping {
             serde_json::Value::Array(items) => items
                 .iter_mut()
                 .fold(false, |changed, item| self.json(item) | changed),
-            serde_json::Value::Object(fields) => fields
-                .values_mut()
-                .fold(false, |changed, item| self.json(item) | changed),
+            serde_json::Value::Object(fields) => {
+                let mut changed = false;
+                let mut moved = serde_json::Map::new();
+                for (name, mut item) in std::mem::take(fields) {
+                    changed |= self.json(&mut item);
+                    let name = match self.value(&name) {
+                        Some(renamed) => {
+                            changed = true;
+                            renamed
+                        }
+                        None => name,
+                    };
+                    moved.insert(name, item);
+                }
+                *fields = moved;
+                changed
+            }
             _ => false,
         }
     }
