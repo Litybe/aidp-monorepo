@@ -66,6 +66,7 @@ pub mod queue;
 mod rag_mcp;
 pub mod route_caches;
 pub mod routes;
+pub mod run_costs;
 pub mod run_files;
 pub mod runs;
 pub mod session_context;
@@ -91,8 +92,6 @@ pub mod unity_lock;
 pub mod unity_routes;
 pub mod unity_status;
 pub mod usage;
-pub mod vault_index;
-pub mod vault_index_store;
 pub mod workspace_resolver;
 pub mod worktrees;
 

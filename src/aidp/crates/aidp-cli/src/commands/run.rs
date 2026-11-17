@@ -78,6 +78,7 @@ pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
             },
         ),
         RunOp::State { run } => render_run_progress(ctx, &run),
+        RunOp::Show { run_id, json } => show(ctx, &run_id, json),
         RunOp::Summary { run } => summary(ctx, run),
         RunOp::Reconcile { run, from } => reconcile(ctx, &run, &from),
         RunOp::PlanExec { run } => plan_exec(ctx, &run),
@@ -402,6 +403,23 @@ fn start(ctx: &Ctx, request: StartRequest) -> anyhow::Result<CommandOutput> {
     Ok(CommandOutput::text(serde_json::to_string(&envelope)?).with_diagnostics(diagnostics))
 }
 
+/// `aidp run show <run_id> [--json]`: the stored run state, read from the state database.
+fn show(ctx: &Ctx, run_id: &str, json: bool) -> anyhow::Result<CommandOutput> {
+    let workspace = ctx.workspace();
+    let run_state = load_run(ctx, &workspace, run_id)?;
+    if json {
+        return Ok(CommandOutput::text(serde_json::to_string_pretty(
+            &run_state,
+        )?));
+    }
+    let mut text = aidp_core::run::render_summary(&run_state);
+    if let Some(line) = plan_task_status_line(&run_state) {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    Ok(CommandOutput::text(text))
+}
+
 fn summary(ctx: &Ctx, run: Option<String>) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let Some(run) = run.or_else(|| in_flight_run_id(&workspace)) else {
@@ -491,6 +509,7 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
     let anomalies = aidp_core::run::reconcile(&mut run_state, &result)?;
+    aidp_gateway::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();
     let output = render_run_view(

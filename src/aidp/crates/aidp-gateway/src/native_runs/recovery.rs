@@ -1,40 +1,11 @@
-//! Run index and restart recovery: a done stage is never replayed, a stage that was running is
+//! Restart recovery: a done stage is never replayed, a stage that was running is
 //! relaunched once with a resume instruction, a gate that was pending stays pending.
 
 use super::state::RunStore;
 use super::NativeRunManager;
 use crate::models::enums::native_run_status::NativeRunStatus;
-use crate::store::{read_json, write_json};
-use crate::sync::lock;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tracing::warn;
-
-const INDEX_DIR: &str = "native-runs";
-const INDEX_FILE: &str = "index.json";
-
-/// Serialises index rewrites inside the daemon.
-static INDEX_GUARD: Mutex<()> = Mutex::new(());
-
-/// Location of the run index under the gateway state directory.
-pub fn index_path(state_dir: &Path) -> PathBuf {
-    state_dir.join(INDEX_DIR).join(INDEX_FILE)
-}
-
-/// Every run the daemon knows, as run id to run directory.
-pub fn index_read(file: &Path) -> BTreeMap<String, PathBuf> {
-    let _guard = lock(&INDEX_GUARD);
-    read_json(file, BTreeMap::new())
-}
-
-/// Adds a run to the index.
-pub fn index_add(file: &Path, run_id: &str, run_dir: &Path) -> anyhow::Result<()> {
-    let _guard = lock(&INDEX_GUARD);
-    let mut index: BTreeMap<String, PathBuf> = read_json(file, BTreeMap::new());
-    index.insert(run_id.to_string(), run_dir.to_path_buf());
-    write_json(file, &index)
-}
 
 /// True for a status a restart picks up again; a paused run waits for a human, a final one is over.
 pub fn is_resumable(status: NativeRunStatus) -> bool {
@@ -48,8 +19,26 @@ pub fn is_resumable(status: NativeRunStatus) -> bool {
 /// Call once at daemon start. Returns how many runs were resumed.
 pub fn resume_all(manager: &Arc<NativeRunManager>) -> usize {
     let mut resumed = 0;
-    for (run_id, run_dir) in index_read(&manager.deps().index_file) {
-        let store = match RunStore::open(&run_dir) {
+    let Ok(database) = manager.deps().database() else {
+        return 0;
+    };
+    let open = match aidp_core::run::list(
+        &database,
+        &aidp_core::models::run_record::RunFilter {
+            only_open: true,
+            with_native: true,
+            ..Default::default()
+        },
+    ) {
+        Ok(open) => open,
+        Err(error) => {
+            warn!(%error, "native runs not listed for resume");
+            return 0;
+        }
+    };
+    for record in open {
+        let run_id = record.state.run_id;
+        let store = match RunStore::open(&database, &run_id) {
             Ok(store) => store,
             Err(error) => {
                 warn!(run = %run_id, %error, "native run not reloaded");

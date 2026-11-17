@@ -1,8 +1,8 @@
 //! Folding a Workflow result into the persisted run state.
 
 use super::cost::attach_cost;
+use super::db::save;
 use super::fold::{fold_workflow_result, plan_accounting_anomalies};
-use super::layout::save;
 use super::RunState;
 use crate::clock::SystemClock;
 use crate::cost::PriceTable;
@@ -126,5 +126,8 @@ pub fn reconcile_with(
     attach_cost(state, ports);
 
     save(state)?;
+    if finished {
+        crate::obsidian::refresh_knowledge_of_run(state);
+    }
     Ok(plan_accounting_anomalies(state))
 }

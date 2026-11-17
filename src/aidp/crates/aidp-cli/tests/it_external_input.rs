@@ -25,8 +25,6 @@ const ALL_FLAG: &str = "--all";
 const RUN_CMD: &str = "run";
 const START_OP: &str = "start";
 const RECONCILE_OP: &str = "reconcile";
-const VAULT_CMD: &str = "vault";
-const REINDEX_OP: &str = "reindex";
 const PIPELINE_FLAG: &str = "--pipeline";
 const WORKSPACE_ROOT_FLAG: &str = "--workspace-root";
 const NO_VAULT_FLAG: &str = "--no-vault";
@@ -48,7 +46,6 @@ const UNAVAILABLE_SOURCE: &str = "unavailable";
 
 const WORKFLOW_SCRIPT_FILE: &str = "workflow.js";
 const RUN_IN_FLIGHT_FILE: &str = "run-in-flight";
-const RUN_STATE_FILE: &str = "run-state.json";
 
 const RUN_NOTE_PREFIX: &str = "_";
 const RUN_NOTE_SUFFIX: &str = ".md";
@@ -63,16 +60,6 @@ const STATUS_FIELD: &str = "status";
 const USAGE_FIELD: &str = "usage";
 const SOURCE_FIELD: &str = "source";
 const COST_FIELD: &str = "cost";
-
-/// Replaces the file at `path` with a directory of the same name, so a later
-/// write through that path fails whatever the process's privileges — a
-/// read-only bit does not stop a root or `CAP_DAC_OVERRIDE` process from
-/// writing, but a directory sitting where a file is expected blocks every
-/// writer identically.
-fn block_with_directory(path: &Path) {
-    fs::remove_file(path).expect("removing the file to block should succeed");
-    fs::create_dir_all(path).expect("blocking the path with a directory should succeed");
-}
 
 /// Writes `content` to `name` at the workspace root and returns its absolute path.
 fn write_fixture(ws: &TempWorkspace, name: &str, content: &str) -> PathBuf {
@@ -229,10 +216,10 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
         );
     }
 
-    let state: Value = serde_json::from_str(
-        &fs::read_to_string(run_dir.join(RUN_STATE_FILE)).expect("run-state.json should exist"),
-    )
-    .expect("run-state.json should be JSON");
+    let state: Value = aidp_core::run::testing::stored_state_json(
+        &run_dir,
+        run_dir.file_name().unwrap().to_str().unwrap(),
+    );
     let stages = state[STAGES_FIELD]
         .as_array()
         .expect("run-state should list its stages");
@@ -260,7 +247,7 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
 }
 
 #[test]
-fn vault_reindex_reports_a_run_note_that_could_not_be_written() {
+fn a_run_started_in_a_vault_writes_no_note_and_no_state_file() {
     let ws = workspace();
     let pipeline_path = write_fixture(&ws, SINGLE_STAGE_PIPELINE_FILE, SINGLE_STAGE_PIPELINE_YAML);
 
@@ -286,33 +273,23 @@ fn vault_reindex_reports_a_run_note_that_could_not_be_written() {
             .expect("run start envelope should carry run_dir"),
     );
     let note = run_dir.join(format!("{RUN_NOTE_PREFIX}{run_id}{RUN_NOTE_SUFFIX}"));
-    assert!(note.is_file(), "run start should generate the run note");
-    block_with_directory(&note);
-
-    let output = aidp(&ws)
-        .args([VAULT_CMD, REINDEX_OP, VAULT_FLAG, CURRENT_DIR])
+    assert!(!note.exists(), "run start no longer generates a run note");
+    assert!(!run_dir.join("run-state.json").exists());
+    let shown = aidp(&ws)
+        .args([
+            RUN_CMD,
+            "show",
+            &run_id,
+            "--json",
+            WORKSPACE_ROOT_FLAG,
+            CURRENT_DIR,
+            VAULT_FLAG,
+            CURRENT_DIR,
+        ])
         .output()
-        .expect("vault reindex should execute");
-
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "reindex is best-effort, stderr: {}",
-        stderr_text(&output)
-    );
-    let stderr = stderr_text(&output);
-    assert!(
-        stderr.contains(&run_dir.display().to_string()),
-        "stderr should name the run dir whose notes could not be written, got: {stderr}"
-    );
-    let note_name = note
-        .file_name()
-        .and_then(|name| name.to_str())
-        .expect("the note path should have a file name");
-    assert!(
-        stderr.contains(note_name),
-        "stderr should name the blocked note {note_name}, got: {stderr}"
-    );
+        .expect("run show should execute");
+    assert!(shown.status.success(), "run show: {}", stderr_text(&shown));
+    assert_eq!(stdout_json(&shown)["run_id"], run_id.as_str());
 }
 
 #[test]

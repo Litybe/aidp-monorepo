@@ -1,5 +1,5 @@
-//! Native run state: `run-state.json` written through aidp-core, `native-run.json` beside it.
-//! Every transition goes through [`RunStore`], so both files and the vault notes stay in step.
+//! Native run state: the run state and the daemon's view of it, one database row.
+//! Every transition goes through [`RunStore`], which writes both in one transaction.
 
 use super::agent_board::AgentBoard;
 use super::autonomy::{reply_assumptions, reply_escalations};
@@ -12,22 +12,21 @@ use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::native_stage_view::NativeStageView;
-use crate::store::write_json;
 use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
+use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
 use aidp_core::run::{self, RunCost, RunState, StageStatus, StageUsage};
+use aidp_state::StateDb;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
-
-/// File holding the [`NativeRunView`] of a run, next to `run-state.json`.
-pub const NATIVE_RUN_FILE: &str = "native-run.json";
 
 const UNKNOWN_MODEL: &str = "unknown";
 
@@ -112,8 +111,9 @@ struct Inner {
     view: NativeRunView,
 }
 
-/// The single writer of a run's two state files.
+/// The single writer of a run's state row.
 pub struct RunStore {
+    database: Arc<StateDb>,
     inner: Mutex<Inner>,
 }
 
@@ -121,9 +121,14 @@ fn now() -> String {
     SystemClock.now_rfc3339()
 }
 
-fn persist(inner: &Inner) -> anyhow::Result<()> {
-    run::save(&inner.state)?;
-    write_json(&inner.view.run_dir.join(NATIVE_RUN_FILE), &inner.view)
+fn persist(database: &StateDb, inner: &Inner) -> anyhow::Result<()> {
+    let columns = NativeColumns {
+        status: inner.view.status.as_str().to_string(),
+        is_final: inner.view.status.is_terminal(),
+        ended_at: inner.view.ended_at.clone(),
+        json: serde_json::to_string(&inner.view)?,
+    };
+    run::save_in(database, &inner.state, Some(&columns))
 }
 
 fn state_stage<'a>(state: &'a mut RunState, name: &str) -> Option<&'a mut run::StageState> {
@@ -133,6 +138,17 @@ fn state_stage<'a>(state: &'a mut RunState, name: &str) -> Option<&'a mut run::S
 impl RunStore {
     /// Wraps a freshly initialised run, with one pending row per stage.
     pub fn create(
+        state: RunState,
+        request: &StartNativeRun,
+        workspace: PathBuf,
+    ) -> anyhow::Result<RunStore> {
+        let database = run::database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+        Self::create_in(database, state, request, workspace)
+    }
+
+    /// [`RunStore::create`] writing to `database`, the one the daemon serves.
+    pub fn create_in(
+        database: Arc<StateDb>,
         state: RunState,
         request: &StartNativeRun,
         workspace: PathBuf,
@@ -165,22 +181,27 @@ impl RunStore {
             state,
             view,
         };
-        persist(&inner)?;
+        persist(&database, &inner)?;
         Ok(RunStore {
+            database,
             inner: Mutex::new(inner),
         })
     }
 
-    /// Loads a run from its directory.
-    pub fn open(run_dir: &Path) -> anyhow::Result<RunStore> {
-        let state_text = std::fs::read_to_string(run_dir.join(run::RUN_STATE_FILE))?;
-        let view_text = std::fs::read_to_string(run_dir.join(NATIVE_RUN_FILE))?;
-        let state: RunState = serde_json::from_str(&state_text)?;
+    /// Loads a run from the database; an error when it holds no daemon view of `run_id`.
+    pub fn open(database: &Arc<StateDb>, run_id: &str) -> anyhow::Result<RunStore> {
+        let record = run::find(database, run_id)?
+            .ok_or_else(|| anyhow::anyhow!("no run `{run_id}` in the state database"))?;
+        let view_text = record
+            .native
+            .ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
+        let state = record.state;
         let mut view: NativeRunView = serde_json::from_str(&view_text)?;
         view.autonomous = state.autonomous || view.request.autonomous;
         view.assumptions = state.assumptions.clone();
         view.escalations = state.escalations.clone();
         Ok(RunStore {
+            database: database.clone(),
             inner: Mutex::new(Inner {
                 frozen: false,
                 state,
@@ -214,7 +235,7 @@ impl RunStore {
         anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
         let Inner { state, view, .. } = &mut *inner;
         let result = change(state, view);
-        persist(&inner)?;
+        persist(&self.database, &inner)?;
         Ok(result)
     }
 
@@ -236,7 +257,13 @@ impl RunStore {
             } else {
                 view.ended_at = None;
             }
-        })
+        })?;
+        if status.is_terminal() {
+            let state = lock(&self.inner).state.clone();
+            crate::pixellab_usage::record_run(&state);
+            aidp_core::obsidian::refresh_knowledge_of_run(&state);
+        }
+        Ok(())
     }
 
     /// Adds the knowledge blocks of stages not frozen yet; a stage already frozen keeps its block.
@@ -311,7 +338,9 @@ impl RunStore {
             let escalated = reply_escalations(name, envelope);
             state.escalations.extend(escalated.iter().cloned());
             view.escalations.extend(escalated);
-        })
+        })?;
+        crate::pixellab_usage::record_run(&lock(&self.inner).state);
+        Ok(())
     }
 
     /// Journals the auto-answered questions of `stage` in the run state and the view.
@@ -370,7 +399,7 @@ impl RunStore {
         if inner.state.stages.iter().any(|stage| stage.name == name) {
             run::stage_skip(&mut inner.state, name)?;
         }
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     /// Marks a loop container done without a session: its body already ran.
@@ -383,7 +412,7 @@ impl RunStore {
         if inner.state.stages.iter().any(|stage| stage.name == name) {
             run::stage_complete_noop(&mut inner.state, name)?;
         }
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     /// Puts rows back to pending, for the next iteration of a loop or a retry.
@@ -455,7 +484,7 @@ impl RunStore {
         inner.view.pending_gate = Some(stage.to_string());
         inner.view.status = NativeRunStatus::WaitingGate;
         inner.view.reason = Some(stage.to_string());
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     /// Records a gate as approved and clears the pending one.
@@ -466,7 +495,7 @@ impl RunStore {
         if inner.view.pending_gate.as_deref() == Some(stage) {
             inner.view.pending_gate = None;
         }
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     pub fn is_gate_approved(&self, stage: &str) -> bool {
@@ -486,7 +515,7 @@ impl RunStore {
             None,
             Some(composite.to_string()),
         )?;
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     /// Stores the schedule of a plan-driven stage, keeping outcomes already recorded.
@@ -494,7 +523,7 @@ impl RunStore {
         let mut inner = lock(&self.inner);
         anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
         run::record_plan_schedules(&mut inner.state, vec![schedule])?;
-        persist(&inner)
+        persist(&self.database, &inner)
     }
 
     /// Sets the outcome of one plan task in the stage schedule.

@@ -57,7 +57,6 @@ const AIDP_DIR: &str = ".aidp";
 const CONFIG_FILE: &str = "config.json";
 const PROVIDERS_KEY: &str = "providers";
 const INDEX_NOTE_PREFIX: &str = "_";
-const RUN_STATE_FILE: &str = "run-state.json";
 const MODE_KEY: &str = "mode";
 const ORIGINAL_README: &str = "original\n";
 const README: &str = "README.md";
@@ -182,7 +181,7 @@ fn build_stack(tag: &str) -> Stack {
     let vault = root.child("vault");
     let home = root.child("home");
     let workspace = root.child("workspace");
-    let state_dir = root.child("state");
+    let state_dir = root.state_dir().to_path_buf();
     let skill_dir = root.child("skill");
     let bin_dir = root.child("bin");
     let templates_dir = skill_dir.join(TEMPLATES_DIR);
@@ -270,8 +269,7 @@ impl Stack {
 
     /// The parsed `run-state.json` of a native run.
     fn state_json(&self, view: &NativeRunView) -> Value {
-        let text = std::fs::read_to_string(view.run_dir.join(RUN_STATE_FILE)).unwrap();
-        serde_json::from_str(&text).unwrap()
+        aidp_core::run::testing::stored_state_json(&view.run_dir, &view.run_id)
     }
 
     fn dispatcher(&self) -> Arc<Dispatcher> {
@@ -600,10 +598,8 @@ fn workflow_engine_stays_a_session_and_matches_the_native_artifact_names() {
     )
     .expect("workflow-mode init");
 
-    let workflow_state_json: Value = serde_json::from_str(
-        &std::fs::read_to_string(workflow_state.run_dir.join(RUN_STATE_FILE)).unwrap(),
-    )
-    .unwrap();
+    let workflow_state_json: Value =
+        aidp_core::run::testing::stored_state_json(&workflow_state.run_dir, &workflow_state.run_id);
     assert_ne!(workflow_state_json[MODE_KEY], ENGINE_NATIVE);
     assert_eq!(stack.state_json(&native_view)[MODE_KEY], ENGINE_NATIVE);
     let native_names = file_names(&native_view.run_dir);

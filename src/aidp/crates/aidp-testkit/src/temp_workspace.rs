@@ -51,6 +51,33 @@ impl TempWorkspace {
     }
 }
 
+/// A temporary directory bound to its own state database, as `tempfile::TempDir` for tests that start runs.
+pub struct BoundTempDir {
+    _isolated: Option<aidp_state::IsolatedState>,
+    inner: TempDir,
+}
+
+/// Creates a [`BoundTempDir`].
+///
+/// # Panics
+///
+/// Panics if the temporary directory cannot be created.
+pub fn bound_tempdir() -> BoundTempDir {
+    let inner = TempDir::new().expect("create a temporary directory");
+    let isolated = aidp_state::IsolatedState::bind(inner.path()).ok();
+    BoundTempDir {
+        _isolated: isolated,
+        inner,
+    }
+}
+
+impl BoundTempDir {
+    /// The directory path.
+    pub fn path(&self) -> &Path {
+        self.inner.path()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

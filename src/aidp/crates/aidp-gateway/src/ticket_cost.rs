@@ -5,8 +5,8 @@
 use crate::models::constants::ticket_cost::{
     ANOMALY_INSUFFICIENT, ANOMALY_MIN_POINTS, ANOMALY_OK, FIVE_HOUR_SECONDS, FOOTER_PREFIX,
     FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, GROUP_MODEL, GROUP_ROUTE,
-    GROUP_STAGE, GROUP_TICKET, MAX_RUNS_PER_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS,
-    THOUSAND, TOTAL_KEY, UNKNOWN_KEY,
+    GROUP_STAGE, GROUP_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS, THOUSAND, TOTAL_KEY,
+    UNKNOWN_KEY,
 };
 use crate::models::ticket_cost_brief::TicketCostBrief;
 use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord, TokenUsage};
@@ -16,7 +16,6 @@ use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::{tier, PriceTable};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 
 /// Token counters of one slice of work.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -347,50 +346,6 @@ pub fn ticket_totals(
         }
     }
     costs
-}
-
-/// Stage rows of every run of ticket `key` under `<vault>/Pipelines/<repo>/<key>/<run>/`.
-pub fn load_stage_rows(vault: &Path, key: &str) -> Vec<StageRow> {
-    let Ok(repos) = std::fs::read_dir(vault.join(PIPELINES_DIR)) else {
-        return Vec::new();
-    };
-    let mut rows = Vec::new();
-    for repo in repos.flatten() {
-        let Ok(runs) = std::fs::read_dir(repo.path().join(key)) else {
-            continue;
-        };
-        let mut run_dirs: Vec<_> = runs.flatten().map(|run| run.path()).collect();
-        run_dirs.sort_by(|a, b| b.cmp(a));
-        run_dirs.truncate(MAX_RUNS_PER_TICKET);
-        for run_dir in run_dirs {
-            if let Some(state) = crate::runs::read_run_state(&run_dir) {
-                rows.extend(stage_rows_of(&state));
-            }
-        }
-    }
-    rows
-}
-
-/// The stages of one run state that carry token usage.
-pub fn stage_rows_of(state: &aidp_core::models::run_state::RunState) -> Vec<StageRow> {
-    state
-        .stages
-        .iter()
-        .filter_map(|stage| {
-            let usage = stage.usage.as_ref()?;
-            Some(StageRow {
-                run_id: state.run_id.clone(),
-                stage: stage.name.clone(),
-                model: usage.model.clone(),
-                tokens: TokenTotals {
-                    input: usage.input,
-                    output: usage.output,
-                    cache_read: usage.cache_read,
-                    cache_create: usage.cache_creation,
-                },
-            })
-        })
-        .collect()
 }
 
 /// What `groupBy=stage|route` needs besides the sessions: stage rows and route per ticket.

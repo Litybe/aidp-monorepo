@@ -1,103 +1,19 @@
-//! Obsidian note generation (v7).
+//! Knowledge note generation.
 //!
-//! Turns a run's on-disk artefacts into a navigable set of notes. Everything
-//! here is **generated** and safe to regenerate: each note is named
-//! `_<folder-name>.md` (see [`crate::vault::NOTE_PREFIX`]) so it can never
-//! overwrite an artifact a sub-agent wrote, and [`refresh`] is idempotent —
-//! it rewrites a note only when the content actually changed, so Obsidian Sync
-//! is not churned on every `aidp` call.
-//!
-//! Four note kinds, each linking to the next:
-//!
-//! | Note | Path | Holds |
-//! |---|---|---|
-//! | dashboard | `Pipelines/_Pipelines.md` | every repo with runs |
-//! | repo MOC | `Pipelines/<repo>/_<repo>.md` | every feature of one repo |
-//! | feature MOC | `…/<feature>/_<feature>.md` | every run + the shared research |
-//! | run note | `…/<run_id>/_<run_id>.md` | the stage table, inputs, gates |
-//! | stage note | `…/<run_id>/<stage>/_<stage>.md` | agent, summary, artefacts, links |
-//!
-//! Links are emitted **vault-absolute** (`[[Pipelines/repo/…/plan|plan]]`)
-//! rather than by bare note name: stage folders repeat across runs, so bare
-//! `[[plan]]` links would be ambiguous. Wikilinks resolve for any file type, so
-//! `plan.json` is linkable the same way `plan.md` is.
+//! The vault keeps knowledge and the documents a run produces; run state lives in the state
+//! database. The only generated notes left are the navigation notes of the `Knowledge/` tree:
+//! `Knowledge/_Knowledge.md`, `Knowledge/<repo>/_<repo>.md` and `Knowledge/<repo>/Features/_Features.md`.
+//! They are written when knowledge changes ([`refresh_project_knowledge`], `aidp knowledge index`),
+//! never when run state is saved, and read nothing but the `Knowledge/` tree.
 
 use crate::clock::{Clock, SystemClock};
-use crate::findings;
 use crate::models::constants::obsidian::{
-    FM_AGENT, FM_AIDP, FM_ANCHOR_PERSISTED, FM_COST_SOURCE, FM_COST_USD, FM_DURATION_MS,
-    FM_FEATURE, FM_FEATURES, FM_FINISHED, FM_LAST_WORKFLOW_STATUS, FM_PENDING_GATE, FM_PIPELINE,
-    FM_PROJECTS, FM_REPO, FM_REPOS, FM_RUNS, FM_RUN_ID, FM_SHARED_RESEARCH, FM_STAGE,
-    FM_STAGES_DONE, FM_STAGES_TOTAL, FM_STARTED, FM_STATUS, FM_TAGS, FM_TOKENS, FM_TOKENS_BILLABLE,
-    FM_TOPICS, FM_UPDATED, FM_WORKFLOW_RUN_ID, NOTE_KIND_DASHBOARD, NOTE_KIND_FEATURE,
-    NOTE_KIND_KNOWLEDGE, NOTE_KIND_KNOWLEDGE_FEATURES, NOTE_KIND_KNOWLEDGE_INDEX, NOTE_KIND_REPO,
-    NOTE_KIND_RUN, NOTE_KIND_STAGE, TAG_DASHBOARD, TAG_KNOWLEDGE_INDEX,
+    FM_AIDP, FM_FEATURES, FM_PROJECTS, FM_REPO, FM_TAGS, FM_TOPICS, FM_UPDATED,
+    NOTE_KIND_KNOWLEDGE, NOTE_KIND_KNOWLEDGE_FEATURES, NOTE_KIND_KNOWLEDGE_INDEX,
+    TAG_KNOWLEDGE_INDEX,
 };
-use crate::models::run_started_at::RunStartedAt;
-use crate::models::run_stub::RunStub;
-use crate::pipeline::{self, Pipeline, Placement};
-use crate::run::{RunState, StageState, StageStatus, RUN_STATE_FILE};
 use crate::vault;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// Separator between the failures listed in [`refresh`]'s error.
-const WRITE_FAILURE_SEPARATOR: &str = "; ";
-
-/// Number of runs the dashboard lists under "Runs récents".
-const DASHBOARD_RECENT_RUNS: usize = 25;
-
-/// Threads scanning run states for the dashboard.
-const SCAN_THREADS: usize = 8;
-
-/// Regenerate every note touching `state`. A no-op for a legacy (non-vault) run.
-///
-/// Best-effort for the run, never silent: every note is attempted even when
-/// an earlier one failed, and each failure is named in the returned error so
-/// the caller can log it without failing the run.
-pub fn refresh(state: &RunState) -> anyhow::Result<()> {
-    refresh_with(state, &SystemClock)
-}
-
-/// [`refresh`], taking every note's `updated` timestamp from `clock` instead
-/// of reading the wall clock directly.
-pub fn refresh_with(state: &RunState, clock: &dyn Clock) -> anyhow::Result<()> {
-    let Some(vault_root) = state.vault_root.clone() else {
-        return Ok(());
-    };
-    let pipe = pipeline::load(&state.pipeline_path).ok();
-
-    let mut outcomes = vec![write_run_note(&vault_root, state, pipe.as_ref())];
-    for stage in &state.stages {
-        outcomes.push(write_stage_note(&vault_root, state, stage, pipe.as_ref()));
-    }
-    outcomes.push(write_feature_moc(&vault_root, state, clock));
-    if let (Some(dir), Some(repo)) = (&state.knowledge_root, &state.repo) {
-        if dir.is_dir() {
-            outcomes.push(write_knowledge_features_note(&vault_root, dir, repo, clock));
-            outcomes.push(write_knowledge_project_note(&vault_root, dir, repo, clock));
-            outcomes.push(write_knowledge_index(&vault_root, clock));
-        }
-    }
-    if let Some(repo_dir) = state.run_dir.parent().and_then(Path::parent) {
-        outcomes.push(write_repo_moc(&vault_root, repo_dir, clock));
-    }
-    outcomes.push(write_dashboard(&vault_root, clock));
-    aggregate_write_failures(outcomes)
-}
-
-/// One error naming every failed note, or `Ok` when every note was written.
-fn aggregate_write_failures(outcomes: Vec<Result<(), String>>) -> anyhow::Result<()> {
-    let failures: Vec<String> = outcomes.into_iter().filter_map(Result::err).collect();
-    if failures.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow::anyhow!(
-        "{} note(s) not written: {}",
-        failures.len(),
-        failures.join(WRITE_FAILURE_SEPARATOR)
-    ))
-}
 
 /// Log one warning for a failed note write; a success prints nothing.
 fn report_write_failure(outcome: Result<(), String>) {
@@ -106,12 +22,42 @@ fn report_write_failure(outcome: Result<(), String>) {
     }
 }
 
-/// Write the vault dashboard on its own, without a run in hand — used by
-/// `aidp vault init` (a fresh vault has no runs yet) and `aidp vault reindex`.
-pub fn ensure_dashboard(vault_root: &Path) {
+/// Writes the project, feature and index notes of one knowledge base: called when a stage
+/// recorded knowledge or a run ended. A no-op when `knowledge_dir` is not a directory.
+pub fn refresh_project_knowledge(vault_root: &Path, knowledge_dir: &Path, repo: &str) {
+    if !knowledge_dir.is_dir() {
+        return;
+    }
+    report_write_failure(write_knowledge_features_note(
+        vault_root,
+        knowledge_dir,
+        repo,
+        &SystemClock,
+    ));
+    report_write_failure(write_knowledge_project_note(
+        vault_root,
+        knowledge_dir,
+        repo,
+        &SystemClock,
+    ));
+    report_write_failure(write_knowledge_index(vault_root, &SystemClock));
+}
+
+/// [`refresh_project_knowledge`] for the knowledge base of `state`; a no-op for a legacy run.
+/// Called once when a run ends, never on a state save.
+pub fn refresh_knowledge_of_run(state: &crate::run::RunState) {
+    if let (Some(vault_root), Some(dir), Some(repo)) =
+        (&state.vault_root, &state.knowledge_root, &state.repo)
+    {
+        refresh_project_knowledge(vault_root, dir, repo);
+    }
+}
+
+/// Write the knowledge index on its own — used by `aidp vault init` (a fresh vault has no
+/// knowledge yet).
+pub fn ensure_knowledge_index(vault_root: &Path) {
     let _ = std::fs::create_dir_all(vault_root.join(vault::PIPELINES_DIR));
     let _ = std::fs::create_dir_all(vault_root.join(vault::KNOWLEDGE_DIR));
-    report_write_failure(write_dashboard(vault_root, &SystemClock));
     report_write_failure(write_knowledge_index(vault_root, &SystemClock));
 }
 
@@ -145,617 +91,6 @@ pub fn refresh_knowledge(vault_root: &Path) -> usize {
     }
     report_write_failure(write_knowledge_index(vault_root, &SystemClock));
     n
-}
-
-// ---------------------------------------------------------------------------
-// Run note
-// ---------------------------------------------------------------------------
-
-fn write_run_note(
-    vault_root: &Path,
-    state: &RunState,
-    pipe: Option<&Pipeline>,
-) -> Result<(), String> {
-    let path = vault::index_note(&state.run_dir);
-    let feature = state.feature.clone().unwrap_or_else(|| "_no-ticket".into());
-    let repo = state.repo.clone().unwrap_or_else(|| "_workspace".into());
-    let status = crate::run::overall_status(state);
-
-    let mut fm: Vec<(&str, String)> = vec![
-        (FM_AIDP, NOTE_KIND_RUN.into()),
-        (FM_RUN_ID, yaml_str(&state.run_id)),
-        (FM_PIPELINE, yaml_str(&state.pipeline_id)),
-        (FM_REPO, yaml_str(&repo)),
-        (FM_FEATURE, yaml_str(&feature)),
-        (FM_STATUS, status.into()),
-        (FM_STARTED, yaml_str(&obsidian_datetime(&state.started_at))),
-    ];
-    if let Some(t) = total_tokens(state) {
-        fm.push((FM_TOKENS, t.to_string()));
-    }
-    if let Some(cost) = &state.cost {
-        if let Some(usd) = cost.total_usd {
-            fm.push((FM_COST_USD, format!("{usd:.4}")));
-        }
-        if cost.tokens_billable > 0 {
-            fm.push((FM_TOKENS_BILLABLE, cost.tokens_billable.to_string()));
-        }
-    }
-    fm.push((FM_STAGES_TOTAL, state.stages.len().to_string()));
-    fm.push((FM_STAGES_DONE, done_count(state).to_string()));
-    let unpersisted_gate = unpersisted_gate(state);
-    if let Some(gate) = &unpersisted_gate {
-        fm.push((FM_ANCHOR_PERSISTED, "false".into()));
-        fm.push((FM_PENDING_GATE, yaml_str(gate)));
-    } else if let Some(g) = &state.pending_gate {
-        fm.push((FM_PENDING_GATE, yaml_str(g)));
-    }
-    if let Some(w) = &state.workflow_run_id {
-        fm.push((FM_WORKFLOW_RUN_ID, yaml_str(w)));
-    }
-    if let Some(ws) = &state.last_workflow_status {
-        fm.push((FM_LAST_WORKFLOW_STATUS, yaml_str(ws)));
-    }
-    fm.push((
-        "tags",
-        yaml_list(&[
-            "aidp/run".to_string(),
-            format!("aidp/pipeline/{}", tag_safe(&state.pipeline_id)),
-            format!("aidp/repo/{}", tag_safe(&repo)),
-            format!("aidp/status/{status}"),
-        ]),
-    ));
-
-    let mut b = String::new();
-    b.push_str(&frontmatter(&fm));
-    b.push_str(&format!("# Run `{}`\n\n", state.run_id));
-    b.push_str(&format!(
-        "Pipeline **{}** sur **{}** — feature {}.\n\n",
-        state.pipeline_id,
-        repo,
-        link_or_text(
-            vault_root,
-            &vault::index_note(state.run_dir.parent().unwrap_or(&state.run_dir)),
-            &feature
-        ),
-    ));
-    if let Some(gate) = &unpersisted_gate {
-        b.push_str(&anchor_warning_callout(state, gate));
-    }
-
-    if !state.inputs.is_empty() {
-        b.push_str("## Inputs\n\n");
-        for (k, v) in &state.inputs {
-            b.push_str(&format!("- **{k}** — `{}`\n", compact_json(v)));
-        }
-        b.push('\n');
-    }
-
-    b.push_str("## Stages\n\n");
-    b.push_str("| Stage | Agent | Statut | Tokens | $ | Artefacts |\n");
-    b.push_str("|---|---|---|---|---|---|\n");
-    for s in &state.stages {
-        let agent = pipe
-            .and_then(|p| pipeline::find_stage(p, &s.name))
-            .and_then(|st| st.agent.clone())
-            .unwrap_or_else(|| "—".into());
-        let note = vault::index_note(&s.stage_dir);
-        let name_cell = link_or_text(vault_root, &note, &s.name);
-        let outs = if s.outputs.is_empty() {
-            "—".to_string()
-        } else {
-            s.outputs
-                .iter()
-                .map(|(k, p)| output_link(vault_root, k, p))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        b.push_str(&format!(
-            "| {name_cell} | {agent} | {} | {} | {} | {outs} |\n",
-            status_label(s.status),
-            s.tokens_used
-                .map(|t| t.to_string())
-                .unwrap_or_else(|| "—".into()),
-            cost_cell(s.usage.as_ref()),
-        ));
-    }
-    b.push('\n');
-
-    if !state.gates.is_empty() {
-        b.push_str("## Gates\n\n");
-        for g in &state.gates {
-            let when = g.asked_at.as_deref().unwrap_or("—");
-            b.push_str(&format!(
-                "- `{}` → **{}** ({when})",
-                g.after_stage, g.decision
-            ));
-            if let Some(n) = &g.notes {
-                b.push_str(&format!(" — {n}"));
-            }
-            b.push('\n');
-        }
-        b.push('\n');
-    }
-
-    let follow_ups: Vec<(&str, &String)> = state
-        .stages
-        .iter()
-        .flat_map(|s| s.follow_ups.iter().map(move |f| (s.name.as_str(), f)))
-        .collect();
-    if !follow_ups.is_empty() {
-        b.push_str("## Follow-ups\n\n");
-        for (stage, f) in follow_ups {
-            b.push_str(&format!("- [ ] ({stage}) {}\n", inline(f)));
-        }
-        b.push('\n');
-    }
-
-    if !state.plan_schedules.is_empty() {
-        b.push_str("## Parallélisation (plan_tasks)\n\n");
-        for (stage, sched) in &state.plan_schedules {
-            b.push_str(&format!(
-                "- **{stage}** — {} tâches, {} vagues, max {} en parallèle",
-                sched.tasks.len(),
-                sched.waves.len(),
-                sched.max_parallel
-            ));
-            if !sched.serializations.is_empty() {
-                b.push_str(&format!(
-                    " ({} sérialisation(s) insérée(s))",
-                    sched.serializations.len()
-                ));
-            }
-            b.push('\n');
-        }
-        b.push('\n');
-    }
-
-    b.push_str(&machinery_section(state));
-    b.push_str(&generated_footer());
-    write_if_changed(&path, &b).map(|_| ())
-}
-
-/// The gate recorded in the Workflow result file when run-state holds no
-/// resume anchor, `None` once the anchor is persisted or no gate is pending.
-fn unpersisted_gate(state: &RunState) -> Option<String> {
-    if !crate::run::anchor_not_persisted(state) {
-        return None;
-    }
-    crate::run::read_resume_anchor(&state.run_dir)
-        .ok()
-        .flatten()
-        .and_then(|anchor| anchor.pending_gate)
-}
-
-/// Callout telling the reader the run waits on `gate` with no persisted
-/// anchor, followed by the two commands that recover it.
-fn anchor_warning_callout(state: &RunState, gate: &str) -> String {
-    let result_path = state.run_dir.join(crate::run::WORKFLOW_RESULT_FILE);
-    format!(
-        "> [!warning] En attente de gate `{gate}`, ancre non persistée\n\
-         > Le résultat Workflow enregistre la gate, mais `run-state.json` n'a pas d'ancre de reprise. Pour la récupérer :\n\
-         >\n\
-         > `aidp run record-resume --run {run_id} --from-result {result}`\n\
-         >\n\
-         > puis `/pipeline-resume-v7 {run_id}`\n\n",
-        run_id = state.run_id,
-        result = result_path.display(),
-    )
-}
-
-/// Non-note files `aidp` keeps in the run dir. Listed rather than hidden: they
-/// are the run's audit trail, and Obsidian shows them in the file explorer
-/// anyway (they stay out of the graph because they are not markdown).
-fn machinery_section(state: &RunState) -> String {
-    let mut s = String::from("## Machinerie du run\n\n");
-    for (label, name) in [
-        ("état du run", "run-state.json"),
-        ("pipeline effectif", "effective-pipeline.yaml"),
-        ("script Workflow", "workflow.js"),
-        ("schedule du plan", "plan-schedule.json"),
-        ("résultat Workflow", crate::run::WORKFLOW_RESULT_FILE),
-    ] {
-        if state.run_dir.join(name).exists() {
-            s.push_str(&format!("- {label} — `{name}`\n"));
-        }
-    }
-    s.push('\n');
-    s
-}
-
-// ---------------------------------------------------------------------------
-// Stage note
-// ---------------------------------------------------------------------------
-
-/// This stage's `checks[]`, read straight off its `findings.json` (a reviewer
-/// or `merge_findings:` synthesis stage's own output) — best-effort, structural
-/// parse only (NOT the `jsonschema` validation `crate::findings::load` does),
-/// so a note still renders for a pre-C6 findings.json, or one that doesn't
-/// parse at all: `None` either way, never a fabricated count.
-fn stage_findings_checks(stage: &StageState) -> Option<Vec<findings::Check>> {
-    let path = stage.outputs.get("findings").cloned().or_else(|| {
-        let p = stage.stage_dir.join("findings.json");
-        p.is_file().then_some(p)
-    })?;
-    let text = std::fs::read_to_string(path).ok()?;
-    let f: findings::Findings = serde_json::from_str(&text).ok()?;
-    Some(f.checks)
-}
-
-fn write_stage_note(
-    vault_root: &Path,
-    state: &RunState,
-    stage: &StageState,
-    pipe: Option<&Pipeline>,
-) -> Result<(), String> {
-    // A stage that never ran has no directory; creating one just to hold an
-    // empty note would litter the vault with folders for skipped branches.
-    if !stage.stage_dir.is_dir() {
-        return Ok(());
-    }
-    let def = pipe.and_then(|p| pipeline::find_stage(p, &stage.name));
-    let placement = def.map(|d| d.placement()).unwrap_or(Placement::Run);
-    let research = placement == Placement::Ticket;
-    // A knowledge stage's dir is the project knowledge folder (or its
-    // `Features/` subfolder), whose index note `write_knowledge_project_note` /
-    // `write_knowledge_features_note` owns. Writing a stage note there would
-    // fight it for the same filename on every run.
-    if matches!(
-        placement,
-        Placement::Knowledge | Placement::KnowledgeFeature
-    ) {
-        return Ok(());
-    }
-    let path = vault::index_note(&stage.stage_dir);
-    let feature = state.feature.clone().unwrap_or_else(|| "_no-ticket".into());
-    let repo = state.repo.clone().unwrap_or_else(|| "_workspace".into());
-    let agent = def.and_then(|d| d.agent.clone());
-
-    let mut fm: Vec<(&str, String)> = vec![
-        (FM_AIDP, NOTE_KIND_STAGE.into()),
-        (FM_STAGE, yaml_str(&stage.name)),
-        (FM_RUN_ID, yaml_str(&state.run_id)),
-        (FM_PIPELINE, yaml_str(&state.pipeline_id)),
-        (FM_REPO, yaml_str(&repo)),
-        (FM_FEATURE, yaml_str(&feature)),
-        (FM_STATUS, stage.status.to_string()),
-    ];
-    if let Some(a) = &agent {
-        fm.push((FM_AGENT, yaml_str(a)));
-    }
-    if research {
-        fm.push((FM_SHARED_RESEARCH, "true".into()));
-    }
-    if let Some(t) = stage.tokens_used {
-        fm.push((FM_TOKENS, t.to_string()));
-    }
-    if let Some(u) = &stage.usage {
-        if let Some(usd) = u.cost_usd {
-            fm.push((FM_COST_USD, format!("{usd:.4}")));
-        }
-        fm.push((FM_COST_SOURCE, yaml_str(u.source.as_str())));
-    }
-    if let Some(d) = stage.duration_ms {
-        fm.push((FM_DURATION_MS, d.to_string()));
-    }
-    if let Some(t) = &stage.started_at {
-        fm.push((FM_STARTED, yaml_str(&obsidian_datetime(t))));
-    }
-    if let Some(t) = &stage.finished_at {
-        fm.push((FM_FINISHED, yaml_str(&obsidian_datetime(t))));
-    }
-    let mut tags = vec![
-        "aidp/stage".to_string(),
-        format!("aidp/status/{}", stage.status),
-    ];
-    if let Some(a) = &agent {
-        tags.push(format!("aidp/agent/{}", tag_safe(a)));
-    }
-    if research {
-        tags.push("aidp/research".into());
-    }
-    fm.push((FM_TAGS, yaml_list(&tags)));
-
-    let mut b = String::new();
-    b.push_str(&frontmatter(&fm));
-    b.push_str(&format!("# {} — stage `{}`\n\n", state.run_id, stage.name));
-    b.push_str(&format!(
-        "Run parent : {}\n\n",
-        link_or_text(
-            vault_root,
-            &vault::index_note(&state.run_dir),
-            &state.run_id
-        )
-    ));
-
-    if research {
-        b.push_str("> [!info] Recherche partagée\n");
-        b.push_str("> Ce dossier vit à la racine de la feature, pas dans le run : tous les runs de cette feature le lisent et l'enrichissent au lieu de refaire la recherche.\n\n");
-    }
-
-    if let Some(sum) = &stage.summary {
-        b.push_str("## Résumé de l'agent\n\n");
-        b.push_str(sum.trim());
-        b.push_str("\n\n");
-    }
-
-    // C6 (Lot 3, Capitalisation): a best-effort read, never schema-validated —
-    // this line must still render for a findings.json that predates
-    // `checks[]`, or that fails to parse at all (silently skipped, then).
-    // The point is to make an unevaluated control visible right in the vault,
-    // next to the summary, instead of only inside the JSON a human would
-    // otherwise have to go open.
-    if let Some(checks) = stage_findings_checks(stage) {
-        let (mut pass, mut fail, mut skip) = (0u32, 0u32, 0u32);
-        for c in &checks {
-            match c.status {
-                findings::CheckStatus::Pass => pass += 1,
-                findings::CheckStatus::Fail => fail += 1,
-                findings::CheckStatus::Skip => skip += 1,
-            }
-        }
-        b.push_str(&format!(
-            "**Contrôles :** {pass} pass / {fail} fail / {skip} skip\n\n"
-        ));
-    }
-
-    if let Some(d) = def {
-        if !d.needs.is_empty() {
-            b.push_str("## Dépend de\n\n");
-            for n in &d.needs {
-                let dir = state
-                    .stages
-                    .iter()
-                    .find(|s| &s.name == n)
-                    .map(|s| s.stage_dir.clone())
-                    .unwrap_or_else(|| state.run_dir.join(n));
-                b.push_str(&format!(
-                    "- {}\n",
-                    link_or_text(vault_root, &vault::index_note(&dir), n)
-                ));
-            }
-            b.push('\n');
-        }
-        let consumers: Vec<&str> = pipe
-            .map(|p| {
-                pipeline::flat_stages(p)
-                    .into_iter()
-                    .filter(|s| s.needs.iter().any(|n| n == &stage.name))
-                    .map(|s| s.name.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !consumers.is_empty() {
-            b.push_str("## Consommé par\n\n");
-            for c in consumers {
-                let dir = state
-                    .stages
-                    .iter()
-                    .find(|s| s.name == c)
-                    .map(|s| s.stage_dir.clone())
-                    .unwrap_or_else(|| state.run_dir.join(c));
-                b.push_str(&format!(
-                    "- {}\n",
-                    link_or_text(vault_root, &vault::index_note(&dir), c)
-                ));
-            }
-            b.push('\n');
-        }
-        if !d.skills.is_empty() {
-            b.push_str(&format!(
-                "**Skills chargées :** {}\n\n",
-                d.skills
-                    .iter()
-                    .map(|s| format!("`{s}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-    }
-
-    if !stage.outputs.is_empty() {
-        b.push_str("## Artefacts déclarés\n\n");
-        for (k, p) in &stage.outputs {
-            b.push_str(&format!("- {}\n", output_link(vault_root, k, p)));
-        }
-        b.push('\n');
-    }
-
-    let others = sibling_files(
-        &stage.stage_dir,
-        path.file_name().and_then(|s| s.to_str()).unwrap_or(""),
-    );
-    if !others.is_empty() {
-        b.push_str("## Fichiers du dossier\n\n");
-        for f in others {
-            b.push_str(&format!(
-                "- {}\n",
-                link_or_text(vault_root, &f, &file_label(&f))
-            ));
-        }
-        b.push('\n');
-    }
-
-    if !stage.follow_ups.is_empty() {
-        b.push_str("## Follow-ups\n\n");
-        for f in &stage.follow_ups {
-            b.push_str(&format!("- [ ] {}\n", inline(f)));
-        }
-        b.push('\n');
-    }
-
-    b.push_str(&generated_footer());
-    write_if_changed(&path, &b).map(|_| ())
-}
-
-/// Everything in the stage dir except the generated note itself, sorted, capped
-/// so a stage that wrote hundreds of files does not produce an unreadable note.
-fn sibling_files(dir: &Path, own_name: &str) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .map(|n| n != own_name && !n.starts_with('.'))
-                .unwrap_or(false)
-        })
-        .collect();
-    v.sort();
-    v.truncate(40);
-    v
-}
-
-// ---------------------------------------------------------------------------
-// Feature MOC / repo MOC / dashboard
-// ---------------------------------------------------------------------------
-
-fn write_feature_moc(vault_root: &Path, state: &RunState, clock: &dyn Clock) -> Result<(), String> {
-    let ticket_root = state.ticket_root();
-    let feature = state.feature.clone().unwrap_or_else(|| "_no-ticket".into());
-    let repo = state.repo.clone().unwrap_or_else(|| "_workspace".into());
-    let path = vault::index_note(&ticket_root);
-
-    let runs = scan_runs(&ticket_root);
-    let research = scan_research_dirs(&ticket_root);
-
-    let fm: Vec<(&str, String)> = vec![
-        (FM_AIDP, NOTE_KIND_FEATURE.into()),
-        (FM_FEATURE, yaml_str(&feature)),
-        (FM_REPO, yaml_str(&repo)),
-        (FM_RUNS, runs.len().to_string()),
-        (FM_UPDATED, yaml_str(&now_datetime(clock))),
-        (
-            "tags",
-            yaml_list(&[
-                "aidp/feature".to_string(),
-                format!("aidp/repo/{}", tag_safe(&repo)),
-            ]),
-        ),
-    ];
-
-    let mut b = String::new();
-    b.push_str(&frontmatter(&fm));
-    b.push_str(&format!("# {feature}\n\n"));
-    b.push_str(&format!(
-        "Tous les runs de pipeline pour cette feature sur {}.\n\n",
-        link_or_text(
-            vault_root,
-            &vault::index_note(ticket_root.parent().unwrap_or(&ticket_root)),
-            &repo
-        )
-    ));
-
-    if !research.is_empty() {
-        b.push_str("## Recherche partagée\n\n");
-        b.push_str("Persistée à la racine de la feature et réutilisée par chaque run.\n\n");
-        for d in &research {
-            b.push_str(&format!(
-                "- {}\n",
-                link_or_text(vault_root, &vault::index_note(d), &file_label(d))
-            ));
-        }
-        b.push('\n');
-    }
-
-    b.push_str("## Runs\n\n");
-    if runs.is_empty() {
-        b.push_str("_Aucun run enregistré._\n\n");
-    } else {
-        b.push_str("| Run | Pipeline | Statut | Démarré | Stages | $ |\n");
-        b.push_str("|---|---|---|---|---|---|\n");
-        for r in &runs {
-            b.push_str(&format!(
-                "| {} | {} | {} | {} | {}/{} | {} |\n",
-                link_or_text(vault_root, &vault::index_note(&r.dir), &r.run_id),
-                r.pipeline_id,
-                r.status,
-                obsidian_datetime(&r.started_at),
-                r.stages_done,
-                r.stages_total,
-                run_row_cost_cell(r),
-            ));
-        }
-        b.push('\n');
-    }
-
-    b.push_str(&generated_footer());
-    write_if_changed(&path, &b).map(|_| ())
-}
-
-fn write_repo_moc(vault_root: &Path, repo_dir: &Path, clock: &dyn Clock) -> Result<(), String> {
-    let repo = repo_dir
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("repo")
-        .to_string();
-    let path = vault::index_note(repo_dir);
-    let features = child_dirs(repo_dir);
-
-    let fm: Vec<(&str, String)> = vec![
-        (FM_AIDP, NOTE_KIND_REPO.into()),
-        (FM_REPO, yaml_str(&repo)),
-        (FM_FEATURES, features.len().to_string()),
-        (FM_UPDATED, yaml_str(&now_datetime(clock))),
-        (
-            "tags",
-            yaml_list(&[
-                "aidp/repo-moc".to_string(),
-                format!("aidp/repo/{}", tag_safe(&repo)),
-            ]),
-        ),
-    ];
-
-    let mut b = String::new();
-    b.push_str(&frontmatter(&fm));
-    b.push_str(&format!("# {repo}\n\n"));
-    b.push_str("## Features\n\n");
-    if features.is_empty() {
-        b.push_str("_Aucune feature._\n\n");
-    } else {
-        b.push_str("| Feature | Runs | $ |\n|---|---|---|\n");
-        for f in &features {
-            let runs = scan_runs(f);
-            let costs: Vec<f64> = runs.iter().filter_map(|r| r.cost_usd).collect();
-            let cost_cell = if costs.is_empty() {
-                "—".to_string()
-            } else {
-                format!("{:.2} $", costs.iter().sum::<f64>())
-            };
-            b.push_str(&format!(
-                "| {} | {} | {} |\n",
-                link_or_text(vault_root, &vault::index_note(f), &file_label(f)),
-                runs.len(),
-                cost_cell,
-            ));
-        }
-        b.push('\n');
-    }
-    let knowledge = vault_root.join(vault::KNOWLEDGE_DIR).join(&repo);
-    if knowledge.is_dir() {
-        b.push_str(&format!(
-            "Connaissance projet : {}\n\n",
-            link_or_text(
-                vault_root,
-                &vault::index_note(&knowledge),
-                &format!("{repo} (knowledge)")
-            )
-        ));
-    }
-    b.push_str(&format!(
-        "Retour au tableau de bord : {}\n\n",
-        link_or_text(
-            vault_root,
-            &vault::index_note(repo_dir.parent().unwrap_or(repo_dir)),
-            vault::PIPELINES_DIR
-        )
-    ));
-    b.push_str(&generated_footer());
-    write_if_changed(&path, &b).map(|_| ())
 }
 
 // ---------------------------------------------------------------------------
@@ -1076,91 +411,6 @@ fn artifact_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn write_dashboard(vault_root: &Path, clock: &dyn Clock) -> Result<(), String> {
-    let pipelines = vault_root.join(vault::PIPELINES_DIR);
-    let path = vault::index_note(&pipelines);
-    let repos = child_dirs(&pipelines);
-    let repo_features: Vec<Vec<PathBuf>> = repos.iter().map(|r| child_dirs(r)).collect();
-    let repo_stubs = scan_repo_run_stubs(&repo_features);
-
-    let fm: Vec<(&str, String)> = vec![
-        (FM_AIDP, NOTE_KIND_DASHBOARD.into()),
-        (FM_REPOS, repos.len().to_string()),
-        (FM_UPDATED, yaml_str(&now_datetime(clock))),
-        (FM_TAGS, yaml_list(&[TAG_DASHBOARD.to_string()])),
-    ];
-
-    let mut b = String::new();
-    b.push_str(&frontmatter(&fm));
-    b.push_str("# Pipelines AIDP\n\n");
-    b.push_str("Tout ce que les pipelines `ai-dev-pipeline-v7` produisent atterrit ici, un dossier par repo.\n\n");
-    b.push_str("## Repos\n\n");
-    if repos.is_empty() {
-        b.push_str("_Aucun run pour l'instant._\n\n");
-    } else {
-        b.push_str("| Repo | Features | Runs |\n|---|---|---|\n");
-        for ((r, features), stubs) in repos.iter().zip(&repo_features).zip(&repo_stubs) {
-            b.push_str(&format!(
-                "| {} | {} | {} |\n",
-                link_or_text(vault_root, &vault::index_note(r), &file_label(r)),
-                features.len(),
-                stubs.len()
-            ));
-        }
-        b.push('\n');
-    }
-
-    b.push_str("## Runs récents\n\n");
-    let mut stubs: Vec<&RunStub> = repo_stubs.iter().flatten().collect();
-    stubs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    stubs.truncate(DASHBOARD_RECENT_RUNS);
-    let all: Vec<RunRow> = stubs
-        .into_iter()
-        .filter_map(|stub| read_run_row(stub.dir.clone()))
-        .collect();
-    if all.is_empty() {
-        b.push_str("_Aucun run._\n\n");
-    } else {
-        b.push_str("| Run | Pipeline | Statut | Démarré | $ |\n|---|---|---|---|---|\n");
-        for r in &all {
-            b.push_str(&format!(
-                "| {} | {} | {} | {} | {} |\n",
-                link_or_text(vault_root, &vault::index_note(&r.dir), &r.run_id),
-                r.pipeline_id,
-                r.status,
-                obsidian_datetime(&r.started_at),
-                run_row_cost_cell(r),
-            ));
-        }
-        b.push('\n');
-    }
-
-    b.push_str("## Conventions\n\n");
-    b.push_str("- Les notes préfixées `_` sont **générées par `aidp`** et réécrites à chaque run — ne pas les éditer à la main.\n");
-    b.push_str("- Tout le reste (`plan.md`, `findings.json`, `summary.md`, …) est produit par les sous-agents.\n");
-    b.push_str("- Recherche par propriété : `aidp: run`, `aidp: stage`, `status: …`, `repo: …`, ou par tag `#aidp/run`.\n\n");
-    b.push_str(&generated_footer());
-    write_if_changed(&path, &b).map(|_| ())
-}
-
-// ---------------------------------------------------------------------------
-// Filesystem scanning
-// ---------------------------------------------------------------------------
-
-struct RunRow {
-    run_id: String,
-    dir: PathBuf,
-    pipeline_id: String,
-    status: String,
-    started_at: String,
-    stages_done: usize,
-    stages_total: usize,
-    /// (total_usd, source-ish label) — `None` when the run carries no cost
-    /// rollup at all (a pre-cost run-state, or the ledger was unavailable for
-    /// every stage), so callers render `—` rather than a fabricated `0.0000`.
-    cost_usd: Option<f64>,
-}
-
 /// Immediate sub-directories, sorted, excluding Obsidian's own folders.
 fn child_dirs(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -1175,89 +425,6 @@ fn child_dirs(dir: &Path) -> Vec<PathBuf> {
     v.sort();
     v
 }
-
-/// Direct children of a feature dir that hold a `run-state.json` — i.e. runs,
-/// as opposed to the shared-research stage folders that sit beside them.
-fn scan_runs(feature_dir: &Path) -> Vec<RunRow> {
-    let mut rows: Vec<RunRow> = child_dirs(feature_dir)
-        .into_iter()
-        .filter_map(read_run_row)
-        .collect();
-    rows.sort_by(|a, b| b.started_at.cmp(&a.started_at));
-    rows
-}
-
-fn read_run_row(dir: PathBuf) -> Option<RunRow> {
-    let text = std::fs::read_to_string(dir.join(RUN_STATE_FILE)).ok()?;
-    let st: RunState = serde_json::from_str(&text).ok()?;
-    Some(RunRow {
-        run_id: st.run_id.clone(),
-        dir,
-        pipeline_id: st.pipeline_id.clone(),
-        status: crate::run::overall_status(&st).to_string(),
-        started_at: st.started_at.clone(),
-        stages_done: done_count(&st),
-        stages_total: st.stages.len(),
-        cost_usd: st.cost.as_ref().and_then(|c| c.total_usd),
-    })
-}
-
-/// Run stubs per repo, in input order, scanned on a few threads (I/O-bound).
-fn scan_repo_run_stubs(repo_features: &[Vec<PathBuf>]) -> Vec<Vec<RunStub>> {
-    let features: Vec<(usize, &PathBuf)> = repo_features
-        .iter()
-        .enumerate()
-        .flat_map(|(repo, dirs)| dirs.iter().map(move |dir| (repo, dir)))
-        .collect();
-    let chunk_len = features.len().div_ceil(SCAN_THREADS).max(1);
-    let mut stubs: Vec<Vec<RunStub>> = repo_features.iter().map(|_| Vec::new()).collect();
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = features
-            .chunks(chunk_len)
-            .map(|chunk| {
-                scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|(repo, dir)| (*repo, scan_run_stubs(dir)))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        for worker in workers {
-            for (repo, found) in worker.join().unwrap_or_default() {
-                stubs[repo].extend(found);
-            }
-        }
-    });
-    stubs
-}
-
-fn scan_run_stubs(feature_dir: &Path) -> Vec<RunStub> {
-    child_dirs(feature_dir)
-        .into_iter()
-        .filter_map(|dir| {
-            let text = std::fs::read_to_string(dir.join(RUN_STATE_FILE)).ok()?;
-            let head: RunStartedAt = serde_json::from_str(&text).ok()?;
-            Some(RunStub {
-                dir,
-                started_at: head.started_at,
-            })
-        })
-        .collect()
-}
-
-/// Shared-research folders: direct children of the feature dir that are *not*
-/// runs (no `run-state.json`).
-fn scan_research_dirs(feature_dir: &Path) -> Vec<PathBuf> {
-    child_dirs(feature_dir)
-        .into_iter()
-        .filter(|d| !d.join("run-state.json").is_file())
-        .collect()
-}
-
-// ---------------------------------------------------------------------------
-// Rendering helpers
-// ---------------------------------------------------------------------------
 
 fn frontmatter(pairs: &[(&str, String)]) -> String {
     let mut s = String::from("---\n");
@@ -1350,20 +517,6 @@ fn link_or_text(vault_root: &Path, target: &Path, alias: &str) -> String {
     }
 }
 
-fn output_link(vault_root: &Path, name: &str, value: &Path) -> String {
-    let raw = value.to_string_lossy();
-    if raw.starts_with("http://") || raw.starts_with("https://") {
-        return format!("[{name}]({raw})");
-    }
-    match vault::rel_to(vault_root, value) {
-        Some(rel) => {
-            let display = rel.strip_suffix(".md").unwrap_or(&rel);
-            format!("[[{display}|{name}]]")
-        }
-        None => format!("{name} — `{raw}`"),
-    }
-}
-
 fn file_label(p: &Path) -> String {
     p.file_name()
         .and_then(|s| s.to_str())
@@ -1378,75 +531,6 @@ fn inline(s: &str) -> String {
         .replace('|', "\\|")
         .trim()
         .to_string()
-}
-
-fn compact_json(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => inline(s),
-        other => inline(&serde_json::to_string(other).unwrap_or_default()),
-    }
-}
-
-fn status_label(s: StageStatus) -> &'static str {
-    match s {
-        StageStatus::Pending => "⏳ pending",
-        StageStatus::InProgress => "▶️ in_progress",
-        StageStatus::Success => "✅ success",
-        StageStatus::Cancel => "❌ cancel",
-        StageStatus::Skipped => "⏭️ skipped",
-    }
-}
-
-fn done_count(state: &RunState) -> usize {
-    state
-        .stages
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.status,
-                StageStatus::Success | StageStatus::Cancel | StageStatus::Skipped
-            )
-        })
-        .count()
-}
-
-fn total_tokens(state: &RunState) -> Option<u64> {
-    let sum: u64 = state.stages.iter().filter_map(|s| s.tokens_used).sum();
-    (sum > 0).then_some(sum)
-}
-
-/// Render a stage's cost with its provenance right next to the figure — a
-/// number without `source` is a suspect number (mirrors `total_tokens`'
-/// "hide zero" pattern so a stage with no usage attached shows `—`, not
-/// `0.0000 $ (unavailable)`).
-fn cost_cell(usage: Option<&crate::run::StageUsage>) -> String {
-    let Some(u) = usage else {
-        return "—".to_string();
-    };
-    match u.cost_usd {
-        Some(usd) => format!("{usd:.2} $ ({})", u.source),
-        None => format!("— ({})", u.source),
-    }
-}
-
-/// Same "no figure without provenance" rule as [`cost_cell`], for a
-/// [`RunRow`] — which only carries the run-level total, not a per-stage
-/// source, so a run with a total is labeled `jsonl`/mixed rather than a bare
-/// number, and a run with none shows `—`.
-fn run_row_cost_cell(r: &RunRow) -> String {
-    match r.cost_usd {
-        Some(usd) => format!("{usd:.2} $"),
-        None => "—".to_string(),
-    }
-}
-
-/// Obsidian's Properties UI recognises `YYYY-MM-DDTHH:MM:SS` as a datetime; the
-/// RFC3339 the run state stores (with its `+00:00` offset) is read as plain
-/// text, which loses sorting and date filtering.
-fn obsidian_datetime(rfc3339: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string())
-        .unwrap_or_else(|_| rfc3339.to_string())
 }
 
 fn now_datetime(clock: &dyn Clock) -> String {
@@ -1470,16 +554,6 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
     }
     std::fs::write(path, content).map_err(describe)?;
     Ok(true)
-}
-
-/// Map of stage name → its declared outputs, for callers that want the artifact
-/// index without re-reading the pipeline.
-pub fn outputs_index(state: &RunState) -> BTreeMap<String, Vec<String>> {
-    state
-        .stages
-        .iter()
-        .map(|s| (s.name.clone(), s.outputs.keys().cloned().collect()))
-        .collect()
 }
 
 #[cfg(test)]
@@ -1517,43 +591,8 @@ mod tests {
     }
 
     #[test]
-    fn artefacts_outside_the_vault_degrade_to_text_not_a_broken_link() {
-        let vault = Path::new("/vault");
-        assert_eq!(
-            output_link(vault, "changed", Path::new("/repo/src/changed-files.json")),
-            "changed — `/repo/src/changed-files.json`"
-        );
-        assert_eq!(
-            output_link(vault, "pr_url", Path::new("https://github.com/o/r/pull/1")),
-            "[pr_url](https://github.com/o/r/pull/1)"
-        );
-    }
-
-    #[test]
-    fn non_markdown_artefacts_keep_their_extension_in_the_link() {
-        let vault = Path::new("/vault");
-        assert_eq!(
-            output_link(
-                vault,
-                "plan",
-                Path::new("/vault/Pipelines/r/F/run/plan/plan.json")
-            ),
-            "[[Pipelines/r/F/run/plan/plan.json|plan]]"
-        );
-    }
-
-    #[test]
     fn multiline_summaries_cannot_break_the_surrounding_markdown() {
         assert_eq!(inline("a\nb | c"), "a b \\| c");
-    }
-
-    #[test]
-    fn rfc3339_becomes_an_obsidian_datetime_property() {
-        assert_eq!(
-            obsidian_datetime("2026-08-25T10:11:12+00:00"),
-            "2026-08-25T10:11:12"
-        );
-        assert_eq!(obsidian_datetime("not-a-date"), "not-a-date");
     }
 
     #[test]

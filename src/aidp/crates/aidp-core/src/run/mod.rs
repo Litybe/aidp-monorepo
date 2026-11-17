@@ -1,13 +1,16 @@
 //! Run state: init, load, persist, render.
 
 mod cost;
+mod db;
 mod fold;
 mod gates;
+mod import;
 mod init;
 mod layout;
 mod reconcile;
 mod render;
 mod stage_knowledge;
+pub mod testing;
 
 use crate::pipeline::Placement;
 use std::path::{Path, PathBuf};
@@ -23,6 +26,11 @@ pub use crate::models::enums::envelope_status::EnvelopeStatus;
 pub use crate::models::enums::run_status::RunStatus;
 pub use crate::models::enums::workflow_status::WorkflowStatus;
 pub use cost::{ComplexityBucket, UsageSource};
+pub use db::{
+    count, database_for, find, find_by_dir, find_by_workflow_run_id, list, list_ended_since,
+    list_unsettled, load_from, load_in, record_pixellab, repos, revision, revision_by_dir,
+    run_dir_for_in, save, save_in, workspaces_of_repo, write_run, write_run_at,
+};
 pub use fold::{fold_workflow_result, plan_accounting_anomalies};
 pub use gates::{
     anchor_not_persisted, approved_gates, overall_status, parse_auto_approve_gates,
@@ -30,13 +38,11 @@ pub use gates::{
     resolve_approve_gates, stage_complete_noop, stage_skip, GateDecisionKind, ResumeAnchor,
     WORKFLOW_RESULT_FILE,
 };
+pub use import::{import_report, import_tree};
 pub use init::{
     ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id, NATIVE_RUN_MODE,
 };
-pub use layout::{
-    feature_key, load_in, run_dir_for_in, save, save_state, INPUT_JIRA_KEY, INPUT_TARGET,
-    RUN_STATE_FILE,
-};
+pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
 pub use reconcile::{carry_over_task_outcomes, reconcile, reconcile_with, record_plan_schedules};
 pub use render::{render_progress, render_summary};
 pub use stage_knowledge::{ensure_stage_knowledge, fill_stage_knowledge, stage_context_request};

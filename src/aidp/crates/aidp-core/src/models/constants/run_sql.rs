@@ -1,0 +1,43 @@
+//! SQL and `meta` keys of the run tables.
+
+/// `meta` row prefix marking a run tree as imported; the key ends with the tree path.
+pub const META_RUNS_IMPORTED_PREFIX: &str = "runs_imported:";
+/// `meta` row prefix holding the JSON report of one run import.
+pub const META_RUNS_REPORT_PREFIX: &str = "runs_import_report:";
+/// Legacy run state file, read only by the import.
+pub const LEGACY_RUN_STATE_FILE: &str = "run-state.json";
+/// Legacy native view file, read only by the import.
+pub const LEGACY_NATIVE_RUN_FILE: &str = "native-run.json";
+/// Legacy per-run directory of a repo layout inside a workspace.
+pub const LEGACY_WORKSPACE_PIPELINES: &str = ".aidp/pipelines";
+/// Deepest nesting below `Pipelines/` that holds a run (`<repo>/<feature>/<run_id>`).
+pub const IMPORT_MAX_DEPTH: usize = 4;
+/// Native status written for a run row with no daemon view.
+pub const STATUS_FINAL_DONE: &str = "done";
+/// Native status written for a failed run row with no daemon view.
+pub const STATUS_FINAL_FAILED: &str = "failed";
+
+/// Columns read back for a run.
+pub const RUN_COLUMNS: &str =
+    "run_id, data, native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance";
+
+pub const UPSERT_RUN: &str = "INSERT INTO runs (run_id, pipeline_id, repo, feature, mode, route_input, run_dir, workspace_root, vault_root, status, is_final, workflow_run_id, started_at, started_at_ms, updated_at_ms, ended_at_ms, revision, cost_usd, tokens_billable, data, native) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17, ?18, ?19, ?20) \
+ON CONFLICT(run_id) DO UPDATE SET pipeline_id = excluded.pipeline_id, repo = excluded.repo, feature = excluded.feature, mode = excluded.mode, route_input = excluded.route_input, run_dir = excluded.run_dir, workspace_root = excluded.workspace_root, vault_root = excluded.vault_root, status = excluded.status, is_final = excluded.is_final, workflow_run_id = excluded.workflow_run_id, started_at = excluded.started_at, started_at_ms = excluded.started_at_ms, updated_at_ms = excluded.updated_at_ms, ended_at_ms = excluded.ended_at_ms, revision = runs.revision + 1, cost_usd = excluded.cost_usd, tokens_billable = excluded.tokens_billable, data = excluded.data, native = COALESCE(excluded.native, runs.native)";
+/// What a stored native view fixed: status, finality, end instant and whether a view exists.
+pub const SELECT_NATIVE_STATUS: &str =
+    "SELECT status, is_final, ended_at_ms, native IS NOT NULL FROM runs WHERE run_id = ?1";
+pub const DELETE_RUN_STAGES: &str = "DELETE FROM run_stages WHERE run_id = ?1";
+pub const INSERT_RUN_STAGE: &str = "INSERT INTO run_stages (run_id, position, stage, status, started_at, finished_at, duration_ms, tokens_used, model, agent_type, bucket, source, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cost_usd, pricing_version, tool_calls) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
+pub const RUN_EXISTS: &str = "SELECT COUNT(*) FROM runs WHERE run_id = ?1";
+pub const SELECT_REVISION: &str = "SELECT revision FROM runs WHERE run_id = ?1";
+pub const SET_PIXELLAB: &str =
+    "UPDATE runs SET pixellab = ?2, pixellab_balance = ?3 WHERE run_id = ?1";
+/// Marks an imported final run as already reported by the unsettled listing.
+pub const MARK_SETTLED_SEEN: &str =
+    "UPDATE runs SET settled_seen = 1 WHERE run_id = ?1 AND is_final = 1";
+/// Rows the unsettled listing returns: daemon runs not final, or final and not yet reported.
+pub const UNSETTLED_CLAUSE: &str = "native IS NOT NULL AND (is_final = 0 OR settled_seen = 0)";
+/// Marks final runs of a listing as reported.
+pub const MARK_REPORTED: &str = "UPDATE runs SET settled_seen = 1 WHERE run_id = ?1";

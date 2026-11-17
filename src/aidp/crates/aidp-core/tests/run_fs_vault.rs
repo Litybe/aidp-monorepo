@@ -47,8 +47,25 @@ fn init_writes_the_run_into_the_vault_not_the_repo() {
     assert_eq!(implement.stage_dir, st.run_dir.join("implement"));
 }
 
+fn files_under(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 #[test]
-fn init_generates_the_obsidian_note_tree() {
+fn init_generates_no_note_and_no_state_file_in_the_vault() {
     let (_, ws, vault) = vault_fixture();
     let p = ws.join("pipe.yaml");
     std::fs::write(&p, VAULT_PIPE).unwrap();
@@ -61,40 +78,25 @@ fn init_generates_the_obsidian_note_tree() {
     )
     .unwrap();
 
-    let run_note = st.run_dir.join(format!("_{}.md", st.run_id));
-    let feature_moc = st.ticket_root().join("_PIXEL-1234.md");
-    let repo_moc = vault
-        .root
-        .join("Pipelines/cheat-alerts-service/_cheat-alerts-service.md");
-    let dashboard = vault.root.join("Pipelines/_Pipelines.md");
-    for f in [&run_note, &feature_moc, &repo_moc, &dashboard] {
-        assert!(f.is_file(), "missing generated note: {}", f.display());
-    }
-
-    let body = std::fs::read_to_string(&run_note).unwrap();
-    assert!(
-        body.starts_with("---\n"),
-        "run note must open with YAML frontmatter"
+    let pipelines = vault.root.join("Pipelines");
+    let files: Vec<String> = files_under(&pipelines)
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        files,
+        vec!["effective-pipeline.yaml".to_string()],
+        "{files:?}"
     );
-    assert!(body.contains("aidp: run"));
-    assert!(body.contains("repo: cheat-alerts-service"));
-    assert!(body.contains("feature: PIXEL-1234"));
-    assert!(
-        body.contains("#[[Pipelines/cheat-alerts-service/PIXEL-1234/_PIXEL-1234|PIXEL-1234]]")
-            || body
-                .contains("[[Pipelines/cheat-alerts-service/PIXEL-1234/_PIXEL-1234|PIXEL-1234]]"),
-        "the run note must link back to its feature MOC:\n{body}"
-    );
-
-    let moc = std::fs::read_to_string(&feature_moc).unwrap();
-    assert!(
-        moc.contains(&st.run_id),
-        "the feature MOC must list the run"
-    );
+    assert!(!st.run_dir.join("run-state.json").exists());
+    let loaded = aidp_core::run::load_in(Some(&vault), &ws, &st.run_id).unwrap();
+    assert_eq!(loaded.run_id, st.run_id);
+    assert_eq!(loaded.repo.as_deref(), Some("cheat-alerts-service"));
+    assert_eq!(loaded.feature.as_deref(), Some("PIXEL-1234"));
 }
 
 #[test]
-fn reconcile_folds_agent_prose_into_the_stage_note() {
+fn reconcile_folds_agent_prose_into_the_stored_stage() {
     let (_, ws, vault) = vault_fixture();
     let p = ws.join("pipe.yaml");
     std::fs::write(&p, VAULT_PIPE).unwrap();
@@ -139,16 +141,14 @@ fn reconcile_folds_agent_prose_into_the_stage_note() {
         vec!["Ask the data team about retention.".to_string()]
     );
 
-    let note = std::fs::read_to_string(st.run_dir.join("implement").join("_implement.md")).unwrap();
-    assert!(note.contains("Added the handler and its tests."));
-    assert!(note.contains("agent: executor"));
-    assert!(note.contains("tokens: 4242"));
-
-    let run_note = std::fs::read_to_string(st.run_dir.join(format!("_{}.md", st.run_id))).unwrap();
-    assert!(
-        run_note.contains("Ask the data team about retention."),
-        "follow-ups surface on the run note"
-    );
+    let stored = aidp_core::run::load_in(Some(&vault), &ws, &st.run_id).unwrap();
+    let stored_stage = stored
+        .stages
+        .iter()
+        .find(|s| s.name == "implement")
+        .unwrap();
+    assert_eq!(stored_stage.tokens_used, Some(4242));
+    assert!(!st.run_dir.join("implement").join("_implement.md").exists());
 }
 
 #[test]
@@ -313,10 +313,9 @@ status: active
     );
 }
 
-/// An invalid `run-state.json` fails `load_in` with a message naming the file.
-/// The error chain still carries the underlying `serde_json::Error`.
+/// An unreadable legacy `run-state.json` is reported by the import and never loads.
 #[test]
-fn load_in_on_invalid_run_state_names_the_path_and_keeps_the_json_error_in_the_chain() {
+fn an_unreadable_legacy_run_state_is_counted_by_the_import_and_does_not_load() {
     let dir = scratch_dir();
     let run_id = "20260101-000000-badj";
     let run_dir = dir.join(".aidp/pipelines").join(run_id);
@@ -324,15 +323,23 @@ fn load_in_on_invalid_run_state_names_the_path_and_keeps_the_json_error_in_the_c
     let state_path = run_dir.join("run-state.json");
     std::fs::write(&state_path, "{ not valid json").unwrap();
 
-    let error = load_in(None, &dir, run_id).expect_err("invalid run state must not load");
-    let rendered = format!("{error:#}");
-    assert!(rendered.contains("run-state.json"), "{rendered}");
-    assert!(error.chain().nth(1).is_some(), "{rendered}");
+    let error = load_in(None, &dir, run_id).expect_err("an unreadable run state must not load");
     assert!(
         error
-            .chain()
-            .any(|c| c.downcast_ref::<serde_json::Error>().is_some()),
-        "{rendered}"
+            .downcast_ref::<aidp_core::Error>()
+            .is_some_and(|inner| matches!(inner, aidp_core::Error::NotFound(_))),
+        "{error:#}"
+    );
+    let database = database_for(None, &dir).unwrap();
+    let report = import_report(&database, &dir.join(".aidp/pipelines"))
+        .unwrap()
+        .expect("the import ran");
+    assert_eq!(report.runs, 0);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].path.ends_with("run-state.json"));
+    assert_eq!(
+        std::fs::read_to_string(&state_path).unwrap(),
+        "{ not valid json"
     );
 }
 
@@ -390,19 +397,16 @@ fn save_state_writes_run_state_json_and_no_notes() {
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
         .collect();
 
-    save_state(&st).unwrap();
+    aidp_core::run::save(&st).unwrap();
 
     assert!(
-        st.run_dir.join("run-state.json").is_file(),
-        "save_state must write run-state.json"
+        !st.run_dir.join("run-state.json").exists(),
+        "save writes the database, not run-state.json"
     );
     let after: Vec<PathBuf> = std::fs::read_dir(&st.run_dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
         .collect();
-    assert_eq!(
-        before, after,
-        "save_state must create no note — that is `save`'s (obsidian::refresh) job"
-    );
+    assert_eq!(before, after, "save must create no note");
 }

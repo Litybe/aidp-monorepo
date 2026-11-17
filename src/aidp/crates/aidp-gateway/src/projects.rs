@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const PROJECTS_FILE: &str = "projects.json";
-const PIPELINES_DIR: &str = "Pipelines";
 const GIT_DIR: &str = ".git";
+const MAX_RECORDED_WORKSPACES: usize = 50;
 const GENERATED_PREFIX: char = '_';
 const BACKSLASH: char = '\\';
 const SLASH: char = '/';
@@ -227,21 +227,31 @@ impl Projects {
             }
         }
         if let Some(v) = vault {
-            if let Ok(rd) = std::fs::read_dir(v.join(PIPELINES_DIR)) {
-                for e in rd.flatten() {
-                    let dir = e.path();
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if !dir.is_dir() || name.starts_with(GENERATED_PREFIX) {
-                        continue;
-                    }
-                    if self.get(&name).is_some() {
-                        rep.already += 1;
-                        continue;
-                    }
-                    match Self::locate_repo(&dir, &name, roots) {
-                        Some(p) => consider(p, &mut rep),
-                        None => rep.unresolved.push(name),
-                    }
+            let database = aidp_state::resolve_for_vault(v)
+                .ok()
+                .map(|(database, _)| database);
+            for name in database
+                .as_ref()
+                .and_then(|database| aidp_core::run::repos(database).ok())
+                .unwrap_or_default()
+            {
+                if name.starts_with(GENERATED_PREFIX) {
+                    continue;
+                }
+                if self.get(&name).is_some() {
+                    rep.already += 1;
+                    continue;
+                }
+                let recorded = database
+                    .as_ref()
+                    .and_then(|database| {
+                        aidp_core::run::workspaces_of_repo(database, &name, MAX_RECORDED_WORKSPACES)
+                            .ok()
+                    })
+                    .unwrap_or_default();
+                match Self::locate_repo(&recorded, &name, roots) {
+                    Some(p) => consider(p, &mut rep),
+                    None => rep.unresolved.push(name),
                 }
             }
         }
@@ -250,25 +260,15 @@ impl Projects {
 
     /// Where is the working copy of a vault repo? Runs record `workspace_root` (a ticket
     /// worktree never counts); failing that, a folder with the repo's name under a root.
-    fn locate_repo(vault_repo_dir: &Path, name: &str, roots: &[PathBuf]) -> Option<PathBuf> {
-        if let Ok(features) = std::fs::read_dir(vault_repo_dir) {
-            for f in features.flatten().filter(|f| f.path().is_dir()) {
-                let Ok(runs) = std::fs::read_dir(f.path()) else {
-                    continue;
-                };
-                for r in runs.flatten() {
-                    let Some(state) = crate::runs::read_run_state(&r.path()) else {
-                        continue;
-                    };
-                    let in_worktree = state
-                        .workspace_root
-                        .components()
-                        .any(|part| part.as_os_str() == crate::worktrees::WORKTREE_DIR);
-                    if state.workspace_root.is_dir() && !in_worktree {
-                        return Some(state.workspace_root);
-                    }
-                }
-            }
+    fn locate_repo(recorded: &[PathBuf], name: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+        let usable = recorded.iter().find(|workspace| {
+            let in_worktree = workspace
+                .components()
+                .any(|part| part.as_os_str() == crate::worktrees::WORKTREE_DIR);
+            workspace.is_dir() && !in_worktree
+        });
+        if let Some(workspace) = usable {
+            return Some(workspace.clone());
         }
         roots.iter().map(|r| r.join(name)).find(|p| p.is_dir())
     }

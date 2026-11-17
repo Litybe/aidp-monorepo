@@ -5,7 +5,6 @@ use std::path::PathBuf;
 const GIT_DIR: &str = ".git";
 const CODE_DIR: &str = "code";
 const RUN_STATE_TEMPLATE: &str = include_str!("../fixtures/projects/run_state.json");
-const RUN_STATE_FILE: &str = "run-state.json";
 const WORKSPACE_PLACEHOLDER: &str = "WORKSPACE_ROOT";
 const RUN_DIR_PLACEHOLDER: &str = "RUN_DIR";
 const VAULT_DIR: &str = "vault";
@@ -64,7 +63,7 @@ fn vault_run(workspace: &TempWorkspace, recorded: &std::path::Path) -> PathBuf {
     let state = RUN_STATE_TEMPLATE
         .replace(WORKSPACE_PLACEHOLDER, &escape(recorded))
         .replace(RUN_DIR_PLACEHOLDER, &escape(&run_dir));
-    std::fs::write(run_dir.join(RUN_STATE_FILE), state).unwrap();
+    aidp_core::run::testing::seed_state_json(&run_dir, &(state)).unwrap();
     vault
 }
 

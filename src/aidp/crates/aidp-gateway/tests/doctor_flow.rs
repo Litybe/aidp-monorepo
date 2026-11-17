@@ -294,7 +294,7 @@ fn world_on(
     let vault = root.child("vault");
     let home = root.child("home");
     let workspace = root.child("workspace");
-    let state_dir = root.child("state");
+    let state_dir = root.state_dir().to_path_buf();
     for directory in [&vault, &home, &state_dir, &workspace] {
         std::fs::create_dir_all(directory).unwrap();
     }

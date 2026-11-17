@@ -7,7 +7,8 @@ use aidp_core::cost::repricing::{
     reprice_usage, ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
 };
 use aidp_core::knowledge::{LEGACY_KNOWLEDGE_DIR, ROUTING_DECISIONS_FILE, ROUTING_DIR};
-use aidp_core::run::{ComplexityBucket, UsageSource, RUN_STATE_FILE};
+use aidp_core::models::run_record::RunFilter;
+use aidp_core::run::{ComplexityBucket, UsageSource};
 use aidp_core::ExitStatus;
 use std::path::{Path, PathBuf};
 
@@ -377,43 +378,29 @@ struct AnomalyPoint {
     total_usd: f64,
 }
 
-/// The total cost of every run of `repo` that recorded one, oldest first.
+/// The total cost of every run of `repo` that recorded one, oldest first, from the state database.
 /// Run ids sort lexicographically because they start with a timestamp.
-fn cost_points(repo_dir: &Path, template: &Option<String>) -> Vec<AnomalyPoint> {
-    let mut points: Vec<AnomalyPoint> = Vec::new();
-    let Ok(features) = std::fs::read_dir(repo_dir) else {
-        return points;
+fn cost_points(vault_root: &Path, repo: &str, template: &Option<String>) -> Vec<AnomalyPoint> {
+    let Ok((database, _)) = aidp_state::resolve_for_vault(vault_root) else {
+        return Vec::new();
     };
-    for feature in features.flatten() {
-        let feature_path = feature.path();
-        if !feature_path.is_dir() {
-            continue;
-        }
-        let Ok(runs) = std::fs::read_dir(&feature_path) else {
-            continue;
-        };
-        for run_entry in runs.flatten() {
-            let state_path = run_entry.path().join(RUN_STATE_FILE);
-            if !state_path.is_file() {
-                continue;
-            }
-            let Ok(raw) = std::fs::read_to_string(&state_path) else {
-                continue;
-            };
-            let Ok(state) = serde_json::from_str::<aidp_core::run::RunState>(&raw) else {
-                continue;
-            };
-            if template.as_ref().is_some_and(|t| &state.pipeline_id != t) {
-                continue;
-            }
-            if let Some(total) = state.cost.as_ref().and_then(|c| c.total_usd) {
-                points.push(AnomalyPoint {
-                    run_id: state.run_id.clone(),
-                    total_usd: total,
-                });
-            }
-        }
-    }
+    let filter = RunFilter {
+        repo: Some(repo.to_string()),
+        ..RunFilter::default()
+    };
+    let mut points: Vec<AnomalyPoint> = aidp_core::run::list(&database, &filter)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|record| record.state)
+        .filter(|state| template.as_ref().is_none_or(|t| &state.pipeline_id == t))
+        .filter_map(|state| {
+            let total = state.cost.as_ref().and_then(|c| c.total_usd)?;
+            Some(AnomalyPoint {
+                run_id: state.run_id,
+                total_usd: total,
+            })
+        })
+        .collect();
     points.sort_by(|a, b| a.run_id.cmp(&b.run_id));
     points
 }
@@ -431,12 +418,7 @@ fn anomaly(
             serde_json::json!({ "status": AnomalyStatus::InsufficientData, "n": 0, "reason": NO_VAULT_REASON }),
         ));
     };
-    let repo_dir = vault.repo_dir(repo);
-    let mut points = if repo_dir.is_dir() {
-        cost_points(&repo_dir, &template)
-    } else {
-        Vec::new()
-    };
+    let mut points = cost_points(&vault.root, repo, &template);
     if let Some(n) = last {
         if points.len() > n {
             points = points.split_off(points.len() - n);

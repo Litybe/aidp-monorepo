@@ -8,6 +8,36 @@ fn write_usage(run_dir: &Path, stage: &str, body: Value) {
     std::fs::write(dir.join(USAGE_FILE), body.to_string()).unwrap();
 }
 
+/// Writes a usage file in a run directory shaped `<vault>/Pipelines/<repo>/<ticket>/<run>` and
+/// records it on the run row, as the daemon does when a stage ends.
+fn write_usage_run(vault: &Path, run_dir: &Path, stage: &str, body: Value) {
+    write_usage(run_dir, stage, body);
+    let run_id = run_dir.file_name().unwrap().to_string_lossy().into_owned();
+    let ticket = run_dir
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let repo = run_dir
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let state = json!({
+        "run_id": run_id, "pipeline_id": "art-produce", "pipeline_path": "p.yaml",
+        "workspace_root": vault, "run_dir": run_dir, "started_at": "2026-11-06T10:00:00Z",
+        "repo": repo, "feature": ticket, "vault_root": vault, "stages": [],
+    });
+    let state = aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
+    record_run(&state);
+}
+
 fn usage(before: f64, after: f64, generations: u32, at: &str) -> Value {
     json!({
         "balanceBefore": { "credits": before },
@@ -70,19 +100,22 @@ fn a_run_without_usage_files_is_empty() {
 fn a_ticket_sums_its_runs() {
     let vault = TempWorkspace::new("pixellab-ticket");
     let feature = vault.path().join("Pipelines").join("game").join("GH-3");
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &feature.join("run-a"),
         "generate",
         usage(10.0, 9.0, 4, "2026-11-06T10:00:00Z"),
     );
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &feature.join("run-b"),
         "generate",
         usage(9.0, 6.0, 5, "2026-11-06T12:00:00Z"),
     );
     std::fs::create_dir_all(feature.join("run-c")).unwrap();
     let other = vault.path().join("Pipelines").join("game").join("GH-4");
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &other.join("run-x"),
         "generate",
         usage(6.0, 1.0, 9, "2026-11-06T13:00:00Z"),
@@ -98,29 +131,28 @@ fn a_ticket_sums_its_runs() {
 fn the_latest_balance_is_the_newest_after_balance_of_the_vault() {
     let vault = TempWorkspace::new("pixellab-balance");
     let game = vault.path().join("Pipelines").join("game");
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &game.join("GH-3").join("run-a"),
         "generate",
         usage(10.0, 9.0, 1, "2026-11-06T10:00:00Z"),
     );
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &game.join("GH-4").join("run-b"),
         "generate",
         usage(9.0, 6.5, 1, "2026-11-06T12:00:00Z"),
     );
-    forget_balance(vault.path());
     let balance = latest_balance(vault.path()).expect("a balance");
     assert_eq!(balance.amount, Some(6.5));
     assert_eq!(balance.recorded_at, "2026-11-06T12:00:00Z");
     assert_eq!(balance.run_id, "run-b");
     assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(6.5));
-    forget_balance(vault.path());
 }
 
 #[test]
 fn no_usage_files_mean_no_balance() {
     let vault = TempWorkspace::new("pixellab-none");
-    forget_balance(vault.path());
     assert_eq!(latest_balance(vault.path()), None);
 }
 
@@ -133,19 +165,18 @@ fn a_usage_file_with_only_a_before_balance_still_counts() {
         .join("game")
         .join("GH-3")
         .join("run-a");
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &run_dir,
         "generate",
         json!({ "balanceBefore": { "credits": 4 }, "generations": 0, "recordedAt": "2026-11-06T10:00:00Z" }),
     );
-    forget_balance(vault.path());
     assert_eq!(latest_balance(vault.path()).unwrap().amount, Some(4.0));
 }
 
 #[test]
 fn the_balance_report_has_nulls_before_any_stage_recorded_one() {
     let vault = TempWorkspace::new("p5");
-    forget_balance(vault.path());
 
     let report = balance_report(vault.path());
 
@@ -156,12 +187,12 @@ fn the_balance_report_has_nulls_before_any_stage_recorded_one() {
 #[test]
 fn the_balance_report_compares_the_balance_with_the_reserve() {
     let vault = TempWorkspace::new("p5");
-    forget_balance(vault.path());
     aidp_tickets::testing::write_config(
         vault.path(),
         "budget:\n  pixellab:\n    min_reserve: 10\n",
     );
-    write_usage(
+    write_usage_run(
+        vault.path(),
         &vault.path().join("Pipelines/repo/GH-1/run-1"),
         "generate",
         usage(15.0, 6.0, 4, "2026-11-06T10:00:00Z"),

@@ -57,11 +57,7 @@ fn write_run(vault: &Path, args: WriteRun) {
             }
         }
     }
-    fs::write(
-        dir.join("run-state.json"),
-        serde_json::to_string(&v).unwrap(),
-    )
-    .unwrap();
+    aidp_core::run::testing::seed_state_json(&dir, &(serde_json::to_string(&v).unwrap())).unwrap();
 }
 
 #[test]
@@ -171,44 +167,6 @@ fn env_dependent_cases() {
 }
 
 #[test]
-fn resolve_run_bounds_scan_to_recent_runs_per_feature_dir() {
-    let workspace = TempWorkspace::new("bound-test");
-    let vault = workspace.path().to_path_buf();
-    let _env_guard = EnvGuard::set("AIDP_VAULT", vault.to_string_lossy().as_ref());
-
-    // Seed far more runs in one feature dir than MAX_RUNS_PER_FEATURE_DIR,
-    // all far too old to match, plus one recent run that should still be
-    // found because run ids are timestamp-prefixed and lexical descending
-    // order visits it first.
-    for i in 0..(MAX_RUNS_PER_FEATURE_DIR + 50) {
-        write_run(
-            &vault,
-            WriteRun {
-                repo: "repo-bound",
-                run_id: &format!("20200101-{i:06}-old"),
-                workspace_root: "C:/code/repo-bound",
-                started_at: "2020-01-01T00:00:00Z",
-                ..Default::default()
-            },
-        );
-    }
-    write_run(
-        &vault,
-        WriteRun {
-            repo: "repo-bound",
-            run_id: "20260910-162533-recent",
-            workspace_root: "C:/code/repo-bound",
-            started_at: "2026-09-10T16:25:33Z",
-            workflow_run_id: Some("wf-recent"),
-            ..Default::default()
-        },
-    );
-
-    let found = resolve_run("C:/code/repo-bound", Some("wf-recent")).unwrap();
-    assert_eq!(found.run_id, "20260910-162533-recent");
-}
-
-#[test]
 fn same_path_normalises_separators_and_case() {
     assert!(same_path("C:\\Code\\Repo", "c:/code/repo"));
     assert!(same_path("C:/code/repo/", "C:/code/repo"));
@@ -296,11 +254,8 @@ fn read_chain_artefacts_collects_allowlisted_files() {
             { "name": "plan", "status": "success", "summary": "Wrote the plan.", "stage_dir": "plan" }
         ],
     });
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&v).unwrap(),
-    )
-    .unwrap();
+    aidp_core::run::testing::seed_state_json(&run_dir, &(serde_json::to_string(&v).unwrap()))
+        .unwrap();
 
     let artefacts = read_chain_artefacts(&run_dir).unwrap();
     assert_eq!(artefacts.run_id, "run-x");
@@ -336,11 +291,8 @@ fn read_chain_artefacts_bounds_oversized_file_reads() {
             { "name": "plan", "status": "success", "stage_dir": "plan" }
         ],
     });
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&v).unwrap(),
-    )
-    .unwrap();
+    aidp_core::run::testing::seed_state_json(&run_dir, &(serde_json::to_string(&v).unwrap()))
+        .unwrap();
 
     let artefacts = read_chain_artefacts(&run_dir).unwrap();
     assert_eq!(artefacts.documents.len(), 1);
@@ -373,18 +325,18 @@ fn run_is_gate_blocked_detects_pending_gate() {
     let workspace = TempWorkspace::new("gate-test");
     let run_dir = workspace.child("run-gate");
     fs::create_dir_all(&run_dir).unwrap();
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&bare_run_state(json!({ "pending_gate": "review" }))).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir,
+        &(serde_json::to_string(&bare_run_state(json!({ "pending_gate": "review" }))).unwrap()),
     )
     .unwrap();
     assert!(run_is_gate_blocked(&run_dir));
 
     let run_dir_clean = workspace.child("run-clean");
     fs::create_dir_all(&run_dir_clean).unwrap();
-    fs::write(
-        run_dir_clean.join("run-state.json"),
-        serde_json::to_string(&bare_run_state(json!({ "pending_gate": "" }))).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir_clean,
+        &(serde_json::to_string(&bare_run_state(json!({ "pending_gate": "" }))).unwrap()),
     )
     .unwrap();
     assert!(!run_is_gate_blocked(&run_dir_clean));
@@ -396,9 +348,9 @@ fn pending_gate_stage_agrees_with_run_is_gate_blocked() {
 
     let run_dir = workspace.child("run-gate");
     fs::create_dir_all(&run_dir).unwrap();
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&bare_run_state(json!({ "pending_gate": "plan" }))).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir,
+        &(serde_json::to_string(&bare_run_state(json!({ "pending_gate": "plan" }))).unwrap()),
     )
     .unwrap();
     assert_eq!(pending_gate_stage(&run_dir), Some("plan".to_string()));
@@ -406,9 +358,9 @@ fn pending_gate_stage_agrees_with_run_is_gate_blocked() {
 
     let run_dir_empty = workspace.child("run-empty-gate");
     fs::create_dir_all(&run_dir_empty).unwrap();
-    fs::write(
-        run_dir_empty.join("run-state.json"),
-        serde_json::to_string(&bare_run_state(json!({ "pending_gate": "" }))).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir_empty,
+        &(serde_json::to_string(&bare_run_state(json!({ "pending_gate": "" }))).unwrap()),
     )
     .unwrap();
     assert_eq!(pending_gate_stage(&run_dir_empty), None);
@@ -475,11 +427,8 @@ fn negative_cache_ttl_does_not_overflow_on_max_misses() {
 fn write_bare_run_state(run_dir: &Path, extra: Value) {
     fs::create_dir_all(run_dir).unwrap();
     let state = bare_run_state(extra);
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&state).unwrap(),
-    )
-    .unwrap();
+    aidp_core::run::testing::seed_state_json(&run_dir, &(serde_json::to_string(&state).unwrap()))
+        .unwrap();
 }
 
 #[test]
@@ -566,9 +515,9 @@ fn it_normalize_payload_matches_snapshot() {
     let workspace = TempWorkspace::new("payload-snapshot");
     let run_dir = workspace.child("run-snap");
     fs::create_dir_all(&run_dir).unwrap();
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&snapshot_run_state()).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir,
+        &(serde_json::to_string(&snapshot_run_state()).unwrap()),
     )
     .unwrap();
 
@@ -602,9 +551,9 @@ fn normalize_accepts_old_format_run_state() {
         "feature": "feature-old",
         "stages": [],
     });
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&old_state).unwrap(),
+    aidp_core::run::testing::seed_state_json(
+        &run_dir,
+        &(serde_json::to_string(&old_state).unwrap()),
     )
     .unwrap();
 
@@ -630,11 +579,11 @@ fn read_run_state_skips_file_missing_a_required_field() {
         "started_at": "2025-01-01T00:00:00Z",
         "stages": [],
     });
-    fs::write(
-        run_dir.join("run-state.json"),
-        serde_json::to_string(&incomplete).unwrap(),
+    assert!(aidp_core::run::testing::seed_state_json(
+        &run_dir,
+        &(serde_json::to_string(&incomplete).unwrap()),
     )
-    .unwrap();
+    .is_err());
 
     assert!(read_run_state(&run_dir).is_none());
     assert!(normalize(&run_dir).is_none());

@@ -3,12 +3,13 @@
 //! recorded. Sources: the run states under `<vault>/Pipelines/*/<key>/<run>/` (stage usage, priced
 //! when the stage carries no `cost_usd`), the `pixellab-usage.json` files, and the ticket's sessions.
 
-use crate::models::constants::pixellab::{MAX_RUNS_PER_TICKET, PIPELINES_DIR};
-use crate::pixellab_usage::{aggregate_run, RunPixellabUsage};
+use crate::models::constants::pixellab::MAX_RUNS_PER_TICKET;
+use crate::pixellab_usage::RunPixellabUsage;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of, TokenTotals};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::{tier, PriceTable};
+use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::{RunState, StageUsage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -234,29 +235,37 @@ pub fn aggregate(key: &str, runs: Vec<RunCost>, records: &[SessionRecord]) -> Is
     }
 }
 
-/// Reads every run of `key` under the vault and aggregates them with the sessions.
+/// Reads every run of `key` from the state database and aggregates them with the sessions.
 pub fn issue_cost_report(vault: &Path, key: &str, records: &[SessionRecord]) -> IssueCost {
     let table = PriceTable::from_env_or_embedded();
-    let mut run_dirs = Vec::new();
-    if !vault.as_os_str().is_empty() {
-        if let Ok(repos) = std::fs::read_dir(vault.join(PIPELINES_DIR)) {
-            for repo in repos.flatten() {
-                if let Ok(runs) = std::fs::read_dir(repo.path().join(key)) {
-                    run_dirs.extend(runs.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
-                }
-            }
-        }
-    }
-    run_dirs.sort_by(|a, b| b.cmp(a));
-    run_dirs.truncate(MAX_RUNS_PER_TICKET);
-    let runs = run_dirs
+    let found = if vault.as_os_str().is_empty() {
+        Vec::new()
+    } else {
+        aidp_state::resolve_for_vault(vault)
+            .ok()
+            .and_then(|(database, _)| {
+                aidp_core::run::list(
+                    &database,
+                    &RunFilter {
+                        feature: Some(key.to_string()),
+                        limit: Some(MAX_RUNS_PER_TICKET),
+                        ..RunFilter::default()
+                    },
+                )
+                .ok()
+            })
+            .unwrap_or_default()
+    };
+    let runs = found
         .iter()
-        .filter_map(|dir| {
-            let state = crate::runs::read_run_state(dir)?;
-            let mut run = run_cost(&state, &table);
-            let usage = aggregate_run(&run.run_id, dir);
-            run.pixellab = (usage.stages > 0).then_some(usage);
-            Some(run)
+        .map(|record| {
+            let mut run = run_cost(&record.state, &table);
+            let usage = record
+                .pixellab
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<RunPixellabUsage>(text).ok());
+            run.pixellab = usage.filter(|usage| usage.stages > 0);
+            run
         })
         .collect();
     aggregate(key, runs, records)

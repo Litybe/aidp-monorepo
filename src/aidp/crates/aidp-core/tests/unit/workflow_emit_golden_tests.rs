@@ -496,6 +496,7 @@ fn stub_declared_skills(home: &Path, templates: &[PathBuf]) {
 #[test]
 fn it_every_template_compiles_to_its_golden_workflow() {
     let sandbox = TempDir::new().expect("temp sandbox");
+    let _isolated = aidp_state::IsolatedState::bind(sandbox.path()).expect("bind the sandbox");
     let home = sandbox.path().join("home");
     let templates = discovered_templates();
     stub_declared_skills(&home, &templates);

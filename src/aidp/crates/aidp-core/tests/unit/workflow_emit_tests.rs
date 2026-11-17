@@ -40,7 +40,7 @@ fn init_run_in_workspace(
 // instead of failing — this pins the emitted call site.
 #[test]
 fn nested_composite_sink_is_emitted_as_a_resolvable_upstream() {
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("inner.yaml"), NESTED_SINK_INNER).unwrap();
@@ -104,7 +104,7 @@ fn eval_pause_helpers(case: &str) -> String {
     let start = HELPERS.find("function isPause(").unwrap();
     let end = HELPERS.find("function pauseInfo(").unwrap();
     let script = format!("let results = {{}};\n{}\n{case}\n", &HELPERS[start..end]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let f = dir.path().join("pause.js");
     std::fs::write(&f, script).unwrap();
     let out = std::process::Command::new("node")
@@ -322,7 +322,7 @@ fn it_no_bare_agent_in_any_template() {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = tempfile::tempdir().unwrap();
+        let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let st =
@@ -386,7 +386,7 @@ fn it_migrated_doctrine_reaches_the_emitted_prompt() {
             .get(id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = tempfile::tempdir().unwrap();
+        let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let st =
@@ -556,7 +556,7 @@ fn loop_exemption_survives_composition() {
         include_str!("../fixtures/workflow_emit/loop_exemption_survives_composition_child.yaml");
     const PARENT: &str =
         include_str!("../fixtures/workflow_emit/loop_exemption_survives_composition_parent.yaml");
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("revsub.yaml"), CHILD).unwrap();
@@ -863,7 +863,7 @@ fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
         stages: vec![review],
     };
 
-    let dir_guard = tempfile::tempdir().unwrap();
+    let dir_guard = aidp_testkit::bound_tempdir();
     let dir = dir_guard.path().to_path_buf();
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -1174,7 +1174,7 @@ fn eval_safe_agent(replies: &str, case: &str) -> String {
             "const calls = [];\nconst logs = [];\nfunction log(m) {{ logs.push(m); }}\nconst __replies = {replies};\nasync function agent(p, o) {{ calls.push({{ p, o }}); return __replies[calls.length - 1]; }}\n{}\n{RETRY_HELPERS}\n(async () => {{ {case} }})();\n",
             &HELPERS[start..]
         );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let f = dir.path().join("safe_agent.js");
     std::fs::write(&f, script).unwrap();
     let out = std::process::Command::new("node")
@@ -1847,7 +1847,7 @@ fn it_fan_out_fold_defaults_to_true_and_preserves_shard_count() {
             .get(id)
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let ws_guard = tempfile::tempdir().unwrap();
+        let ws_guard = aidp_testkit::bound_tempdir();
         let ws = ws_guard.path().to_path_buf();
         std::fs::create_dir_all(&ws).unwrap();
         let mut rst =
@@ -2422,7 +2422,7 @@ status: active
 fn composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing() {
     const CHILD: &str = include_str!("../fixtures/workflow_emit/composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing_child.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_dispatch_prefix_stays_byte_identical_across_crossing_parent.yaml");
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("revchild.yaml"), CHILD).unwrap();
@@ -2486,7 +2486,7 @@ fn it_composite_boundary_is_checked_before_gate() {
     const PARENT: &str = include_str!(
         "../fixtures/workflow_emit/composite_boundary_is_checked_before_gate_parent.yaml"
     );
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("gatechild.yaml"), CHILD).unwrap();
@@ -2535,7 +2535,7 @@ fn composite_boundary_merges_small_composites_under_default_budget() {
     const CHILD_A: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_child_a.yaml");
     const CHILD_B: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_child_b.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_merges_small_composites_under_default_budget_parent.yaml");
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("smallchild_a.yaml"), CHILD_A).unwrap();
@@ -2576,7 +2576,7 @@ fn composite_boundary_merges_small_composites_under_default_budget() {
 fn composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget() {
     const CHILD: &str = include_str!("../fixtures/workflow_emit/composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget_child.yaml");
     const PARENT: &str = include_str!("../fixtures/workflow_emit/composite_boundary_still_fires_for_a_composite_that_alone_exceeds_the_budget_parent.yaml");
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("bigchild.yaml"), CHILD).unwrap();
@@ -2661,7 +2661,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
         }
     }
 
-    let ws_after_guard = tempfile::tempdir().unwrap();
+    let ws_after_guard = aidp_testkit::bound_tempdir();
     let ws_after = ws_after_guard.path().to_path_buf();
     let after = count_passes(&tpl_path, &ws_after);
     assert!(
@@ -2691,7 +2691,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
     let mut pinned = pipe.clone();
     pinned.settings.max_stages_per_pass = Some(1);
     let real_templates_dir = skill_root.join("templates");
-    let scratch_guard = tempfile::tempdir().unwrap();
+    let scratch_guard = aidp_testkit::bound_tempdir();
     let scratch = scratch_guard.path().to_path_buf();
     std::fs::create_dir_all(&scratch).unwrap();
     for entry in std::fs::read_dir(&real_templates_dir).unwrap() {
@@ -2707,7 +2707,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
         serde_yaml::to_string(&pinned).expect("serialize pinned pipeline"),
     )
     .unwrap();
-    let ws_before_guard = tempfile::tempdir().unwrap();
+    let ws_before_guard = aidp_testkit::bound_tempdir();
     let ws_before = ws_before_guard.path().to_path_buf();
     let before = count_passes(&pinned_path, &ws_before);
     assert!(
@@ -3134,7 +3134,7 @@ fn plan_tasks_from_survives_composition() {
         include_str!("../fixtures/workflow_emit/plan_tasks_from_survives_composition_child.yaml");
     const PARENT: &str =
         include_str!("../fixtures/workflow_emit/plan_tasks_from_survives_composition_parent.yaml");
-    let ws_guard = tempfile::tempdir().unwrap();
+    let ws_guard = aidp_testkit::bound_tempdir();
     let ws = ws_guard.path().to_path_buf();
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("planchild.yaml"), CHILD).unwrap();
@@ -3419,7 +3419,7 @@ async function agent(promptText, agentOpts) {{
 }})));
 "#
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let file = dir.path().join("plan_skills.js");
     std::fs::write(&file, harness).unwrap();
     let out = std::process::Command::new("node")

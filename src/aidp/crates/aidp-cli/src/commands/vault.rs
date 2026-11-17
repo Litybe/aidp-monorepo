@@ -1,12 +1,9 @@
-use super::status::{AIDP_DIR, PIPELINES_DIR};
 use super::CommandOutput;
 use crate::args::VaultOp;
 use crate::ctx::Ctx;
-use aidp_core::run::RUN_STATE_FILE;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
-const REINDEX_NO_VAULT: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";
 const OBSIDIAN_DIR: &str = ".obsidian";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
@@ -22,11 +19,6 @@ pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
             ctx.vault_flag().map(Path::to_path_buf),
             ctx.workspace_root_flag().map(Path::to_path_buf),
             no_config,
-        ),
-        VaultOp::Reindex => reindex(
-            ctx,
-            ctx.vault_flag().map(Path::to_path_buf),
-            ctx.workspace_root_flag().map(Path::to_path_buf),
         ),
     }
 }
@@ -58,15 +50,9 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
     let resolved_vault = aidp_core::vault::resolve(explicit, workspace_root);
     let (mut repos, mut runs) = (0usize, 0usize);
     if let Some(vault) = &resolved_vault {
-        let pd = vault.pipelines_dir();
-        for repo in read_child_dirs(&pd) {
-            repos += 1;
-            for feature in read_child_dirs(&repo) {
-                runs += read_child_dirs(&feature)
-                    .iter()
-                    .filter(|r| r.join(RUN_STATE_FILE).is_file())
-                    .count();
-            }
+        if let Ok(database) = aidp_core::run::database_for(Some(&vault.root), workspace_root) {
+            repos = aidp_core::run::repos(&database).map_or(0, |found| found.len());
+            runs = aidp_core::run::count(&database, None).map_or(0, |total| total as usize);
         }
     }
     let repo_seg = aidp_core::vault::repo_segment(workspace_root);
@@ -77,20 +63,24 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
         .as_deref()
         .map(|d| read_child_dirs(d).len())
         .unwrap_or(0);
-    let legacy = workspace_root.join(AIDP_DIR).join(PIPELINES_DIR);
-    let legacy_runs = read_child_dirs(&legacy)
-        .iter()
-        .map(|d| {
-            if d.join(RUN_STATE_FILE).is_file() {
-                1
-            } else {
-                read_child_dirs(d)
-                    .iter()
-                    .filter(|r| r.join(RUN_STATE_FILE).is_file())
-                    .count()
-            }
+    let legacy_runs = aidp_core::run::database_for(None, workspace_root)
+        .ok()
+        .and_then(|database| {
+            aidp_core::run::list(
+                &database,
+                &aidp_core::models::run_record::RunFilter {
+                    workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
+                    ..Default::default()
+                },
+            )
+            .ok()
         })
-        .sum();
+        .map_or(0, |found| {
+            found
+                .iter()
+                .filter(|record| record.state.vault_root.is_none())
+                .count()
+        });
 
     VaultStatus {
         configured: resolved_vault.is_some(),
@@ -190,7 +180,7 @@ fn init(
     let obsidian = resolved.root.join(OBSIDIAN_DIR);
     let created_vault_marker = !obsidian.exists();
     std::fs::create_dir_all(&obsidian)?;
-    aidp_core::obsidian::ensure_dashboard(&resolved.root);
+    aidp_core::obsidian::ensure_knowledge_index(&resolved.root);
 
     let mut lines: Vec<String> = Vec::new();
     if !no_config {
@@ -214,60 +204,4 @@ fn init(
         );
     }
     Ok(CommandOutput::text(lines.join("\n")))
-}
-
-/// Regenerates the notes of every run in the vault and returns how many were refreshed.
-/// A run that fails to refresh is reported in `diagnostics` and skipped.
-fn reindex_runs(
-    resolved: &aidp_core::models::vault::Vault,
-    diagnostics: &mut Vec<String>,
-) -> usize {
-    let mut refreshed = 0usize;
-    for repo in read_child_dirs(&resolved.pipelines_dir()) {
-        for feature in read_child_dirs(&repo) {
-            for run in read_child_dirs(&feature) {
-                let state_file = run.join(RUN_STATE_FILE);
-                if !state_file.is_file() {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&state_file) else {
-                    continue;
-                };
-                let Ok(mut run_state) = serde_json::from_str::<aidp_core::run::RunState>(&text)
-                else {
-                    continue;
-                };
-                if run_state.vault_root.is_none() {
-                    run_state.vault_root = Some(resolved.root.clone());
-                }
-                match aidp_core::obsidian::refresh(&run_state) {
-                    Ok(()) => refreshed += 1,
-                    Err(error) => {
-                        diagnostics
-                            .push(format!("aidp: vault reindex: {}: {error}", run.display()));
-                    }
-                }
-            }
-        }
-    }
-    refreshed
-}
-
-fn reindex(
-    ctx: &Ctx,
-    vault: Option<PathBuf>,
-    workspace_root: Option<PathBuf>,
-) -> anyhow::Result<CommandOutput> {
-    let workspace = ctx.cwd_or(workspace_root);
-    let resolved = aidp_core::vault::resolve(vault.as_deref(), &workspace)
-        .ok_or_else(|| anyhow::anyhow!(REINDEX_NO_VAULT))?;
-    let mut diagnostics = Vec::new();
-    let runs = reindex_runs(&resolved, &mut diagnostics);
-    aidp_core::obsidian::ensure_dashboard(&resolved.root);
-    let knowledge_bases = aidp_core::obsidian::refresh_knowledge(&resolved.root);
-    Ok(CommandOutput::text(format!(
-        "reindexed {runs} run(s) and {knowledge_bases} knowledge base(s) in {}",
-        resolved.root.display()
-    ))
-    .with_diagnostics(diagnostics))
 }

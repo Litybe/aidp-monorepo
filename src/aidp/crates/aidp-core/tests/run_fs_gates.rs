@@ -172,8 +172,7 @@ fn resume_anchor_state() -> RunState {
 }
 
 fn reload_state(state: &RunState) -> RunState {
-    let raw = std::fs::read_to_string(state.run_dir.join("run-state.json")).unwrap();
-    serde_json::from_str(&raw).unwrap()
+    load_in(None, &state.workspace_root, &state.run_id).unwrap()
 }
 
 #[test]

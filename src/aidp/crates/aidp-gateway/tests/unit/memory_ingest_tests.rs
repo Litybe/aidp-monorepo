@@ -392,7 +392,22 @@ fn write_native_run(
         "startedAt": "2026-01-01T00:00:00+00:00", "endedAt": ended,
         "plan": [], "stages": []
     });
-    fs::write(dir.join("native-run.json"), view.to_string()).unwrap();
+    let state = json!({
+        "run_id": name, "pipeline_id": "dev", "pipeline_path": "p.yaml",
+        "workspace_root": dir.to_string_lossy(), "run_dir": dir.to_string_lossy(),
+        "started_at": "2026-01-01T00:00:00+00:00", "repo": repo, "feature": "feature",
+        "stages": []
+    });
+    let state: aidp_core::run::RunState = serde_json::from_value(state).unwrap();
+    let status = if ended.is_some() { "done" } else { "running" };
+    aidp_core::run::testing::seed_native(
+        vault.path(),
+        &state,
+        status,
+        ended.is_some(),
+        &view.to_string(),
+    )
+    .unwrap();
     dir
 }
 

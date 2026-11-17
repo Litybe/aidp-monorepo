@@ -4,7 +4,7 @@
 
 use crate::models::constants::pixellab::{
     BALANCE_KEYS, BALANCE_MAX_DEPTH, GENERATIONS_REMAINING_LABEL, MAX_RUNS_PER_TICKET,
-    MAX_STAGE_DEPTH, PIPELINES_DIR, USAGE_FILE,
+    MAX_STAGE_DEPTH, USAGE_FILE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -235,35 +235,35 @@ pub fn ticket_usage_of(
     }
 }
 
-fn run_dirs_of(vault: &Path, key: &str) -> Vec<(String, PathBuf)> {
-    let Ok(repos) = std::fs::read_dir(vault.join(PIPELINES_DIR)) else {
-        return Vec::new();
-    };
-    let mut runs = Vec::new();
-    for repo in repos.flatten() {
-        let Ok(entries) = std::fs::read_dir(repo.path().join(key)) else {
-            continue;
-        };
-        runs.extend(
-            entries
-                .flatten()
-                .filter(|e| e.path().is_dir())
-                .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())),
-        );
-    }
-    runs.sort_by(|a, b| b.0.cmp(&a.0));
-    runs.truncate(MAX_RUNS_PER_TICKET);
-    runs
+/// The usage of ticket `key` as recorded on its runs in the state database.
+pub fn aggregate_ticket(vault: &Path, key: &str) -> TicketPixellabUsage {
+    crate::run_costs::RunCosts::open(vault).pixellab_of(key)
 }
 
-/// The usage of ticket `key`: every run of `<vault>/Pipelines/*/<key>/` that recorded some.
-/// Walks the vault; the routes read [`crate::vault_index`] instead.
-pub fn aggregate_ticket(vault: &Path, key: &str) -> TicketPixellabUsage {
-    let dirs = run_dirs_of(vault, key);
-    ticket_usage_of(
-        key,
-        dirs.iter().map(|(run_id, dir)| aggregate_run(run_id, dir)),
-    )
+/// Records the Pixellab usage found in the stage directories of `state` on its run row, so no
+/// later read walks the run directory. Call when a stage ends and when a run ends.
+pub fn record_run(state: &aidp_core::models::run_state::RunState) {
+    let summary = summarize_run(&state.run_id, &state.run_dir);
+    if summary.usage.stages == 0 && summary.balance.is_none() {
+        return;
+    }
+    let anchor = &state.run_dir;
+    let Ok((database, _)) = aidp_state::resolve_for_vault(anchor) else {
+        return;
+    };
+    let usage = serde_json::to_string(&summary.usage).ok();
+    let balance = summary
+        .balance
+        .as_ref()
+        .and_then(|snapshot| serde_json::to_string(snapshot).ok());
+    if let Err(error) = aidp_core::run::record_pixellab(
+        &database,
+        &state.run_id,
+        usage.as_deref(),
+        balance.as_deref(),
+    ) {
+        tracing::warn!(%error, run = %state.run_id, "pixellab usage not recorded");
+    }
 }
 
 /// The newest of `candidates` by date, the first of equal dates.
@@ -281,11 +281,9 @@ pub fn newest_of(candidates: impl Iterator<Item = BalanceSnapshot>) -> Option<Ba
     best
 }
 
-/// The newest balance any run recorded, read from the vault index.
+/// The newest balance any run recorded.
 pub fn latest_balance(vault: &Path) -> Option<BalanceSnapshot> {
-    crate::vault_index::snapshot(vault)
-        .latest_balance()
-        .cloned()
+    crate::run_costs::RunCosts::open(vault).latest_balance()
 }
 
 /// `GET /api/pixellab/balance`: the last known balance, its date and the configured reserve.
@@ -320,11 +318,6 @@ pub fn balance_report(vault: &Path) -> Value {
             "belowReserve": false,
         }),
     }
-}
-
-/// Drops the index of `vault`, so the next read rebuilds it.
-pub fn forget_balance(vault: &Path) {
-    crate::vault_index::forget(vault);
 }
 
 #[cfg(test)]

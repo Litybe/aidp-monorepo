@@ -51,7 +51,7 @@ pub mod mcp_configuration;
 pub mod model_service;
 
 pub mod flow_manual;
+pub mod run_event;
 pub mod settings;
 pub mod swr_cache;
 pub mod ticket_force;
-pub mod vault_index;

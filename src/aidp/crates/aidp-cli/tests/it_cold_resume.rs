@@ -17,17 +17,12 @@ struct StartedRun {
 }
 
 impl StartedRun {
-    fn run_state_path(&self) -> PathBuf {
-        self.run_dir.join("run-state.json")
-    }
-
     fn result_path(&self) -> PathBuf {
         self.run_dir.join("workflow-result.json")
     }
 
     fn read_run_state(&self) -> serde_json::Value {
-        let raw = fs::read_to_string(self.run_state_path()).expect("run-state.json is readable");
-        serde_json::from_str(&raw).expect("run-state.json is valid JSON")
+        aidp_core::run::testing::stored_state_json(&self.run_dir, &self.run_id)
     }
 }
 
@@ -181,12 +176,12 @@ fn cold_resume_does_not_reopen_approved_gate() {
 }
 
 /// A missing file and a malformed file both fail, name the path on stderr and
-/// leave run-state.json byte for byte unchanged.
+/// leave the stored run state unchanged.
 #[test]
 fn cold_resume_missing_or_malformed_result_fails() {
     let ws = common::workspace();
     let run = start_study_run(&ws);
-    let state_before = fs::read(run.run_state_path()).expect("read run-state.json");
+    let state_before = run.read_run_state();
 
     let missing = run.result_path();
     let output = record_from_result(&ws, &run, &[]);
@@ -207,6 +202,9 @@ fn cold_resume_missing_or_malformed_result_fails() {
         "stderr names the path: {stderr}"
     );
 
-    let state_after = fs::read(run.run_state_path()).expect("read run-state.json");
-    assert_eq!(state_before, state_after, "run-state.json is unchanged");
+    let state_after = run.read_run_state();
+    assert_eq!(
+        state_before, state_after,
+        "the stored run state is unchanged"
+    );
 }

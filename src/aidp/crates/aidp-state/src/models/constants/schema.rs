@@ -5,4 +5,5 @@ pub const PRAGMA_USER_VERSION: &str = "user_version";
 pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_meta.sql"),
     include_str!("../../../migrations/0002_tickets.sql"),
+    include_str!("../../../migrations/0003_runs.sql"),
 ];

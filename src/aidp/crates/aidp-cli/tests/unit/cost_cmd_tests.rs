@@ -35,12 +35,35 @@ fn identical_costs_flag_nothing_because_the_mad_is_zero() {
 }
 
 #[test]
-fn cost_points_skip_runs_without_a_state_file() {
-    let dir = std::env::temp_dir().join(format!("aidp-cost-points-{}", std::process::id()));
-    let run_a = dir.join("feature").join("20260102-000000-aaaa");
-    let run_b = dir.join("feature").join("20260101-000000-bbbb");
-    std::fs::create_dir_all(&run_a).unwrap();
-    std::fs::create_dir_all(&run_b).unwrap();
-    assert!(cost_points(&dir, &None).is_empty());
-    std::fs::remove_dir_all(&dir).unwrap();
+fn cost_points_read_the_costs_stored_for_a_repo_oldest_first() {
+    let dir = aidp_testkit::bound_tempdir();
+    let mut costs = Vec::new();
+    for (run_id, total) in [
+        ("20260102-000000-aaaa", Some(2.0)),
+        ("20260101-000000-bbbb", Some(1.0)),
+        ("20260103-000000-cccc", None),
+    ] {
+        let state = aidp_core::run::RunState {
+            run_id: run_id.into(),
+            pipeline_id: "dev".into(),
+            workspace_root: dir.path().to_path_buf(),
+            run_dir: dir.path().join(run_id),
+            started_at: "2026-01-01T00:00:00+00:00".into(),
+            repo: Some("repo".into()),
+            cost: total.map(|total_usd| aidp_core::run::RunCost {
+                total_usd: Some(total_usd),
+                tokens_billable: 0,
+                pricing_version: None,
+                captured_at: String::new(),
+                by_model: Default::default(),
+            }),
+            ..Default::default()
+        };
+        aidp_core::run::save(&state).unwrap();
+        costs.push(state.run_id);
+    }
+    let points = cost_points(dir.path(), "repo", &None);
+    let ids: Vec<&str> = points.iter().map(|point| point.run_id.as_str()).collect();
+    assert_eq!(ids, vec!["20260101-000000-bbbb", "20260102-000000-aaaa"]);
+    assert!(cost_points(dir.path(), "other", &None).is_empty());
 }

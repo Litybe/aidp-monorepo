@@ -1,5 +1,7 @@
 {
     "run_id": "r1",
+    "repo": "gamma",
+    "feature": "LOC-1",
     "pipeline_path": "p.yaml",
     "pipeline_id": "dev-flow",
     "workspace_root": "WORKSPACE_ROOT",

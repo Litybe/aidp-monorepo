@@ -11,6 +11,7 @@ Commands:
   start          `run init` + `workflow emit` in one call. Same flags as `init`, plus repeatable `--input k=v` (a repeated key accumulates into a JSON array)
   exec           Run a template natively: the daemon (or `--foreground`, in-process) drives every stage through agent sessions, with no Workflow tool involved
   state          Print a run's state (text by default; `--format json-compact` for JSON)
+  show           Print the stored state of a run: a short summary, or with `--json` the full state document (what `run-state.json` used to hold; the state lives in the state database)
   summary        Print a human-readable summary of a run
   reconcile      Fold a Workflow result file (`--from`) back into run-state. Exits 0 even with scope_violations; exits 4 (policy refusal) on a vault leak
   plan-exec      Write the typed execution plan of a run to `execution-plan.json` and print its path
