@@ -1,4 +1,5 @@
 use crate::config::{data_dir, Config};
+use crate::graceful::{self, Outcome};
 use crate::jobs::{log, pump, Msg, Tx};
 use crate::pidfile::{self, PidEntry};
 use crate::process_handle::{ProcHandle, TreeJob};
@@ -6,7 +7,7 @@ use crate::spec::{self, Spec};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a stopped process gets to disappear after `TerminateProcess`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -220,9 +221,9 @@ impl Services {
         Ok(())
     }
 
-    /// Stops a service through its handle. The daemon has no shutdown route
-    /// and a hidden console cannot be signalled from a GUI process, so this is
-    /// a hard `TerminateProcess` (web: the whole job object / process group).
+    /// Stops a service through its handle. The daemon is asked to shut down over HTTP and
+    /// waited on through the handle; `TerminateProcess` only follows a failure or a timeout.
+    /// Web stops its whole job object / process group, desk is terminated.
     pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         let (handle, job) = {
             let mut s = lock(&self.slots[kind.idx()]);
@@ -233,14 +234,18 @@ impl Services {
             return;
         };
         log(tx, format!("[{}] stopping", kind.label()));
-        let job = job.or_else(|| {
-            (kind == Kind::Web)
-                .then(|| TreeJob::open(WEB_JOB))
-                .flatten()
-        });
-        let tree_killed = job.as_ref().is_some_and(|j| j.terminate());
-        if !tree_killed {
-            h.terminate_group();
+        if kind == Kind::Daemon {
+            stop_daemon_gracefully(&h, cfg, tx);
+        } else {
+            let job = job.or_else(|| {
+                (kind == Kind::Web)
+                    .then(|| TreeJob::open(WEB_JOB))
+                    .flatten()
+            });
+            let tree_killed = job.as_ref().is_some_and(|j| j.terminate());
+            if !tree_killed {
+                h.terminate_group();
+            }
         }
         if !h.wait_timeout(Some(STOP_TIMEOUT)) {
             log(
@@ -257,6 +262,38 @@ impl Services {
     pub fn restart(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         self.stop(kind, cfg, tx);
         self.start(kind, cfg, tx);
+    }
+}
+
+/// Asks the daemon to stop itself, then waits on its handle; terminates it as a last resort.
+fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) {
+    let token = cfg
+        .lan_access
+        .then(|| std::fs::read_to_string(&cfg.ui_token_file).ok())
+        .flatten();
+    let request = graceful::build_request(&cfg.daemon_url, cfg.lan_access, token.as_deref());
+    log(tx, "[daemon] arrêt propre demandé");
+    let start = Instant::now();
+    let outcome = graceful::stop_sequence(
+        h.as_ref(),
+        || match &request {
+            Some(r) => graceful::send(r),
+            None => Err(format!("daemon_url illisible: {}", cfg.daemon_url)),
+        },
+        &|| start.elapsed(),
+    );
+    match outcome {
+        Outcome::Graceful { waited } => log(
+            tx,
+            format!("[daemon] arrêté proprement ({} s)", waited.as_secs()),
+        ),
+        Outcome::Forced { waited, reason } => log(
+            tx,
+            format!(
+                "[daemon] arrêt forcé après {} s ({reason})",
+                waited.as_secs()
+            ),
+        ),
     }
 }
 

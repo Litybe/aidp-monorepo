@@ -4,6 +4,7 @@ mod app;
 mod builder;
 mod config;
 mod git;
+mod graceful;
 mod jobs;
 mod pidfile;
 mod proc_util;
