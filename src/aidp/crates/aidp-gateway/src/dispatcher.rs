@@ -54,6 +54,7 @@ use tracing::{error, info, warn};
 use crate::models::constants::legacy_archive::{
     DISPATCHER_FILE as LEGACY_DISPATCHER_STATE_FILE, META_DISPATCHER_STATE,
 };
+use crate::models::constants::ticket_text::EVENT_DISPATCHER_TICK;
 
 const LAUNCH_DIR: &str = "launch";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
@@ -69,7 +70,6 @@ const GATE_TIMEOUT_REASON: &str = "gate-timeout";
 const QUEUE_RACE_REASON: &str = "queue-race";
 const BUDGET_RESUME_REASON: &str = "budget";
 const UNKNOWN_STAGE: &str = "?";
-const EVENT_DISPATCHER_TICK: &str = "dispatcher.tick";
 const EVENT_DISPATCHER_WAITING: &str = "dispatcher.waiting";
 const EVENT_DISPATCHER_RESUMED: &str = "dispatcher.resumed";
 const EVENT_DISPATCHER_PAUSED_CHANGED: &str = "dispatcher.paused_changed";

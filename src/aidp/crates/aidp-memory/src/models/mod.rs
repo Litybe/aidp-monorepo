@@ -48,4 +48,6 @@ pub mod search_query;
 pub mod session_journal;
 pub mod shared_embedder;
 pub mod store_stats;
+pub mod ticket_index_report;
+pub mod ticket_text;
 pub mod vault_sync_report;

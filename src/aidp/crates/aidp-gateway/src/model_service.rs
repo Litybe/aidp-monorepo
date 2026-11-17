@@ -198,6 +198,11 @@ impl ModelService {
         None
     }
 
+    /// Whether the model is loaded; unlike [`ModelService::embedder`] it counts as no use.
+    pub fn is_running(&self) -> bool {
+        lock(&self.inner).state == ModelState::Running
+    }
+
     /// [`ModelService::embedder`], waiting up to `wait` for a model that is loading or reloading
     /// after an idle unload; for background jobs. A model stopped on purpose is `None` at once.
     pub fn embedder_waiting(&self, wait: Duration) -> Option<Arc<dyn Embedder>> {

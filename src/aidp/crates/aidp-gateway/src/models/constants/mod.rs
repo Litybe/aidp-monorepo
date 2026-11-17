@@ -49,6 +49,7 @@ pub mod task_isolation;
 pub mod task_scope;
 pub mod ticket_cost;
 pub mod ticket_flow;
+pub mod ticket_text;
 
 pub mod mcp;
 pub mod mcp_configuration;

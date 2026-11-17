@@ -364,3 +364,63 @@ fn the_config_cache_follows_the_files() {
         3
     );
 }
+
+const DIRTY_COUNT: &str = "SELECT COUNT(*) FROM ticket_text_dirty";
+const DIRTY_KEYS: &str = "SELECT key FROM ticket_text_dirty ORDER BY key";
+const CLEAR_DIRTY: &str = "DELETE FROM ticket_text_dirty";
+
+fn dirty_keys(store: &TicketStore) -> Vec<String> {
+    store
+        .database
+        .read(|connection| {
+            let mut statement = connection.prepare(DIRTY_KEYS)?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap()
+}
+
+fn clear_dirty(store: &TicketStore) {
+    store
+        .database
+        .write(|transaction| Ok(transaction.execute(CLEAR_DIRTY, [])?))
+        .unwrap();
+}
+
+#[test]
+fn only_a_new_ticket_or_a_changed_text_marks_the_ticket_text_dirty() {
+    let workspace = TempWorkspace::new("text-dirty");
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let mut ticket = local("LOC-1", SERVICE_A);
+    store
+        .save(&mut ticket, "first body", &serde_yaml::Mapping::new())
+        .unwrap();
+    assert_eq!(dirty_keys(&store), ["LOC-1"]);
+    clear_dirty(&store);
+
+    ticket.status = Status::Queued;
+    store
+        .save(&mut ticket, "first body", &serde_yaml::Mapping::new())
+        .unwrap();
+    assert!(
+        dirty_keys(&store).is_empty(),
+        "a status change is not a text change"
+    );
+
+    store
+        .save(&mut ticket, "second body", &serde_yaml::Mapping::new())
+        .unwrap();
+    assert_eq!(dirty_keys(&store), ["LOC-1"]);
+    clear_dirty(&store);
+
+    ticket.summary = "a new summary".to_string();
+    store
+        .save(&mut ticket, "second body", &serde_yaml::Mapping::new())
+        .unwrap();
+    assert_eq!(dirty_keys(&store), ["LOC-1"]);
+    let count: i64 = store
+        .database
+        .read(|connection| Ok(connection.query_row(DIRTY_COUNT, [], |row| row.get(0))?))
+        .unwrap();
+    assert_eq!(count, 1);
+}

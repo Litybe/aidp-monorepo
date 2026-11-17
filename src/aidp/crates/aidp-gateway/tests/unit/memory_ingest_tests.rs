@@ -174,6 +174,7 @@ fn reindex_runs_in_the_background_and_publishes_counters() {
         full: false,
         trigger: "api".to_string(),
         embed_only: false,
+        ticket_text: false,
     };
     assert_eq!(hub.enqueue_reindex(job), Enqueued::Started);
     let data = wait_reindexed(&events);
@@ -479,6 +480,7 @@ fn the_hub_retriever_follows_the_embedder_and_the_lexical_flag() {
         full: false,
         trigger: "api".to_string(),
         embed_only: false,
+        ticket_text: false,
     });
     while hub.reindexing() {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -535,6 +537,7 @@ fn queued_job(trigger: &str, full: bool) -> ReindexJob {
         full,
         trigger: trigger.to_string(),
         embed_only: false,
+        ticket_text: false,
     }
 }
 
@@ -582,4 +585,95 @@ fn a_flood_of_identical_requests_leaves_one_pending_job() {
         ));
     }
     assert_eq!(lock(&hub.queue).jobs.len(), 1);
+}
+
+fn save_ticket(vault: &TempWorkspace, key: &str, body: &str) {
+    let store = aidp_tickets::store::TicketStore::open(vault.path()).unwrap();
+    let mut ticket: aidp_tickets::model::Ticket = serde_json::from_value(json!({
+        "key": key, "source": "local", "type": "Task", "summary": "Dash esquive", "status": "todo",
+        "priority": "Medium", "priority_rank": 3, "service": "demo",
+        "created": "2026-11-10T09:36:33Z", "updated": "2026-11-10T09:36:33Z"
+    }))
+    .unwrap();
+    store
+        .save(&mut ticket, body, &serde_yaml::Mapping::new())
+        .unwrap();
+}
+
+fn ticket_hits(hub: &Arc<MemoryHub>, words: &str) -> Vec<String> {
+    let store = hub.store().unwrap();
+    let mut query = aidp_memory::models::search_query::SearchQuery::new("demo", words);
+    query.sources = vec![Source::Ticket];
+    aidp_memory::Bm25Retriever::new(&store, None)
+        .search(&query)
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect()
+}
+
+#[test]
+fn a_ticket_text_reaches_the_index_after_the_next_tick_and_a_change_replaces_it() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, true);
+    let events = hub.bus.subscribe();
+    save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
+
+    hub.on_tick();
+    let data = wait_reindexed(&events);
+    assert_eq!(data["ok"], true);
+    assert_eq!(data["trigger"], "ticket-text");
+    assert_eq!(ticket_hits(&hub, "traverse"), ["tickets/LOC-1.md"]);
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    assert!(!ticket_text_feed::has_pending(&database));
+
+    hub.on_tick();
+    assert!(!hub.reindexing(), "nothing pending, nothing queued");
+
+    save_ticket(&vault, "LOC-1", "Le dash est supprime.");
+    hub.on_tick();
+    wait_reindexed(&events);
+    assert!(ticket_hits(&hub, "traverse").is_empty());
+    assert_eq!(ticket_hits(&hub, "supprime"), ["tickets/LOC-1.md"]);
+}
+
+#[test]
+fn without_the_model_nothing_is_queued_and_the_texts_keep_waiting() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, false);
+    save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
+
+    hub.on_tick();
+
+    assert!(!hub.reindexing());
+    assert!(!state.path().join("memory").join("memory.db").exists());
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    assert!(ticket_text_feed::has_pending(&database));
+}
+
+#[test]
+fn the_first_start_queues_every_existing_ticket_text_once() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, false);
+    save_ticket(&vault, "LOC-1", "Texte un.");
+    save_ticket(&vault, "LOC-2", "Texte deux.");
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let pending = ticket_text_feed::read_batch(&database, 10).unwrap();
+    ticket_text_feed::clear(&database, &pending).unwrap();
+
+    hub.seed_ticket_text();
+    assert_eq!(
+        ticket_text_feed::read_batch(&database, 10).unwrap().len(),
+        2
+    );
+    let pending = ticket_text_feed::read_batch(&database, 10).unwrap();
+    ticket_text_feed::clear(&database, &pending).unwrap();
+    hub.seed_ticket_text();
+    assert!(!ticket_text_feed::has_pending(&database));
 }

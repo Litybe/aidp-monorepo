@@ -7,11 +7,15 @@ use crate::model_service::ModelService;
 use crate::models::constants::model_service::{
     COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING,
 };
+use crate::models::constants::ticket_text::{
+    EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS, TRIGGER_TICKET_TEXT,
+};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
 use crate::sync::lock;
+use crate::ticket_text_feed;
 use aidp_memory::embedding_index::{embed_projects, vector_counts};
 use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::knowledge_proposals::{
@@ -23,6 +27,8 @@ use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
 use aidp_memory::models::ingest_report::IngestReport;
 use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
+use aidp_memory::models::ticket_text::TicketText;
+use aidp_memory::ticket_text::index_ticket_texts;
 use aidp_memory::vector_cache::vector_generation;
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
@@ -77,6 +83,8 @@ pub struct ReindexJob {
     pub trigger: String,
     /// Only embed the chunks that lack a vector, in every project; nothing is re-read from disk.
     pub embed_only: bool,
+    /// Only index the ticket texts waiting in the state database; nothing is read from disk.
+    pub ticket_text: bool,
 }
 
 impl ReindexJob {
@@ -85,6 +93,7 @@ impl ReindexJob {
         self.project == other.project
             && self.sources == other.sources
             && self.embed_only == other.embed_only
+            && self.ticket_text == other.ticket_text
     }
 }
 
@@ -127,6 +136,7 @@ pub struct MemoryHub {
     ingest_gate: Mutex<()>,
     model: Arc<ModelService>,
     coverage_memo: Mutex<Option<CoverageMemo>>,
+    projects: Mutex<Option<Arc<Projects>>>,
 }
 
 impl MemoryHub {
@@ -170,6 +180,7 @@ impl MemoryHub {
             ingest_gate: Mutex::new(()),
             model: model.clone(),
             coverage_memo: Mutex::new(None),
+            projects: Mutex::new(None),
         });
         let weak = Arc::downgrade(&hub);
         model.set_coverage(Arc::new(move || {
@@ -422,6 +433,9 @@ impl MemoryHub {
         if job.embed_only {
             return self.run_embed_pending(&store);
         }
+        if job.ticket_text {
+            return self.run_ticket_text(&store);
+        }
         let options = IndexOptions {
             sources: job.sources.clone(),
             full: job.full,
@@ -455,6 +469,101 @@ impl MemoryHub {
         })
     }
 
+    /// The state database of the vault, `None` when the daemon serves no vault.
+    fn ticket_database(&self) -> Option<Arc<aidp_state::StateDb>> {
+        if self.vault_root.as_os_str().is_empty() {
+            return None;
+        }
+        aidp_state::resolve_for_vault(&self.vault_root)
+            .ok()
+            .map(|(database, _)| database)
+    }
+
+    /// Indexes the ticket texts waiting in the state database, a batch at a time. Without the
+    /// running model it does nothing and leaves them waiting.
+    fn run_ticket_text(&self, store: &MemoryStore) -> Result<IndexReport, MemoryError> {
+        let started = std::time::Instant::now();
+        let mut report = IndexReport::default();
+        let (Some(database), Some(embedder)) = (self.ticket_database(), self.worker_embedder())
+        else {
+            return Ok(report);
+        };
+        let projects = lock(&self.projects).clone();
+        for _ in 0..TICKET_TEXT_MAX_ROUNDS {
+            let batch = ticket_text_feed::read_batch(&database, TICKET_TEXT_BATCH)
+                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+            if batch.is_empty() {
+                break;
+            }
+            let mut by_project: BTreeMap<String, Vec<TicketText>> = BTreeMap::new();
+            for pending in &batch {
+                let Some(text) = &pending.text else {
+                    continue;
+                };
+                let project = projects
+                    .as_ref()
+                    .and_then(|projects| projects.get(&text.service))
+                    .map_or_else(|| text.service.clone(), |project| project.name);
+                by_project.entry(project).or_default().push(TicketText {
+                    key: pending.key.clone(),
+                    summary: text.summary.clone(),
+                    body: text.body.clone(),
+                });
+            }
+            for (project, texts) in by_project {
+                let done = index_ticket_texts(store, embedder.as_ref(), &project, &texts)?;
+                report.indexed += done.indexed;
+                report.updated += done.updated;
+                report.unchanged += done.unchanged;
+                report.removed += done.legacy_removed;
+                report.embedded += done.embedded;
+            }
+            ticket_text_feed::clear(&database, &batch)
+                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+        }
+        report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Ok(report)
+    }
+
+    /// Queues the indexing of the pending ticket texts.
+    pub fn enqueue_ticket_text(self: &Arc<Self>) -> Enqueued {
+        self.enqueue_reindex(ReindexJob {
+            project: ProjectRef {
+                key: GLOBAL_PROJECT.to_string(),
+                root: PathBuf::new(),
+            },
+            sources: vec![Source::Ticket],
+            full: false,
+            trigger: TRIGGER_TICKET_TEXT.to_string(),
+            embed_only: false,
+            ticket_text: true,
+        })
+    }
+
+    /// After a dispatcher tick: queues the indexing when ticket texts wait and the model runs.
+    /// Without the running model nothing is read and nothing is queued.
+    fn on_tick(self: &Arc<Self>) {
+        if !self.model.is_running() {
+            return;
+        }
+        if self
+            .ticket_database()
+            .is_some_and(|database| ticket_text_feed::has_pending(&database))
+        {
+            self.enqueue_ticket_text();
+        }
+    }
+
+    /// Queues the text of every existing ticket for the index, once per database.
+    fn seed_ticket_text(&self) {
+        let Some(database) = self.ticket_database() else {
+            return;
+        };
+        if let Err(error) = ticket_text_feed::seed_once(&database) {
+            tracing::warn!(%error, "ticket texts not queued for the memory index");
+        }
+    }
+
     /// Queues the embedding of every chunk lacking a vector of the running model.
     pub fn enqueue_embed_pending(self: &Arc<Self>) -> Enqueued {
         self.enqueue_reindex(ReindexJob {
@@ -466,6 +575,7 @@ impl MemoryHub {
             full: false,
             trigger: TRIGGER_EMBED_PENDING.to_string(),
             embed_only: true,
+            ticket_text: false,
         })
     }
 
@@ -670,6 +780,7 @@ impl MemoryHub {
                     self.on_run_ended(run_id, runs, projects);
                 }
             }
+            Some(EVENT_DISPATCHER_TICK) => self.on_tick(),
             Some(EVENT_FLOW_MERGED) => {
                 if let Some(repo) = data["repo"].as_str() {
                     self.on_merged(repo, projects);
@@ -707,6 +818,7 @@ impl MemoryHub {
             full: false,
             trigger: TRIGGER_RUN.to_string(),
             embed_only: false,
+            ticket_text: false,
         });
     }
 
@@ -754,6 +866,7 @@ impl MemoryHub {
                 full: false,
                 trigger: TRIGGER_CATCH_UP.to_string(),
                 embed_only: false,
+                ticket_text: false,
             });
         }
         report
@@ -761,6 +874,8 @@ impl MemoryHub {
 
     /// Runs [`MemoryHub::catch_up`] on its own thread so the daemon starts at once.
     pub fn spawn_catch_up(self: &Arc<Self>, projects: Arc<Projects>) {
+        *lock(&self.projects) = Some(projects.clone());
+        self.seed_ticket_text();
         let hub = self.clone();
         let spawned = std::thread::Builder::new()
             .name(CATCH_UP_THREAD.to_string())
@@ -796,11 +911,13 @@ impl MemoryHub {
             full: false,
             trigger: "merge".to_string(),
             embed_only: false,
+            ticket_text: false,
         });
     }
 
     /// Starts the thread that turns `run.ended` and `flow.merged` into ingestion and re-indexing.
     pub fn spawn_listener(self: &Arc<Self>, runs: Arc<NativeRunManager>, projects: Arc<Projects>) {
+        *lock(&self.projects) = Some(projects.clone());
         let events = self.bus.subscribe();
         let hub = self.clone();
         let spawned = std::thread::Builder::new()
