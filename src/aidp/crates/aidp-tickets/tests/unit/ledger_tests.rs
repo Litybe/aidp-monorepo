@@ -86,3 +86,19 @@ fn many_events_stay_cheap_to_read_back() {
 
     assert_eq!(events[2].key, "LOC-19999");
 }
+
+#[test]
+fn an_event_inserted_late_with_an_older_instant_is_not_the_newest() {
+    let workspace = TempWorkspace::new("ledger-late-insert");
+    let vault = workspace.path();
+    let mut newer = event("LOC-1", Status::InProgress);
+    newer.ts = DateTime::from_timestamp_millis(2_000).unwrap();
+    let mut older = event("LOC-1", Status::Queued);
+    older.ts = DateTime::from_timestamp_millis(1_000).unwrap();
+    append(vault, &newer);
+    append(vault, &older);
+
+    let latest = read(vault, Some("LOC-1"), 1);
+    assert_eq!(latest, [newer.clone()]);
+    assert_eq!(read(vault, None, 10), [older, newer]);
+}
