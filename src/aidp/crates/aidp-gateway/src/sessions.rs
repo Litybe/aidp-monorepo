@@ -22,8 +22,9 @@ use crate::models::enums::{
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
-    AgentTask, ApiRefusal, ContentBlock, ContextUsage, LogSessionEvent, ProjectRef, ReplyContent,
-    TextBlock, UserMessageBody, UserMessageEvent, UserStreamMessage, WorkspaceRequest,
+    AgentTask, ApiRefusal, ContentBlock, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
+    ReplyContent, TextBlock, UserMessageBody, UserMessageEvent, UserStreamMessage,
+    WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
@@ -32,7 +33,7 @@ use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{
     apply_task_result, apply_task_tool_use, context_usage, record_compaction,
 };
-use crate::store::{append_jsonl, ensure_dir, read_jsonl};
+use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
@@ -478,7 +479,7 @@ struct Live {
     stdin: Mutex<Option<Box<dyn Write + Send>>>,
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<AgentHandle>>,
-    events: Mutex<Vec<Value>>,
+    events: Mutex<crate::models::EventWindow>,
     last_turn_error: AtomicBool,
     /// `tool_use` ids of `Workflow` blocks, so the matching `tool_result` starts a tail.
     workflow_tool_uses: Mutex<HashSet<String>>,
@@ -2724,7 +2725,7 @@ impl SessionManager {
         let live = Arc::new(Live {
             stdin: Mutex::new(None),
             handle: Mutex::new(Some(handle)),
-            events: Mutex::new(Vec::new()),
+            events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
             workflow_tool_uses: Mutex::new(HashSet::new()),
             workflow_runs: Mutex::new(HashSet::new()),
@@ -2933,16 +2934,48 @@ impl SessionManager {
         lock(&self.live).contains_key(id)
     }
 
-    /// All events so far — live buffer for a running session, JSONL otherwise.
+    /// The events of a session: everything in memory while nothing was evicted, else the tail of
+    /// the JSONL log (at most [`MAX_SCAN_BYTES`] of it). Readers that follow a session page
+    /// through [`SessionManager::events_page`] instead.
     pub fn events(&self, id: &str) -> Vec<Value> {
         if let Some(l) = lock(&self.live).get(id).cloned() {
-            return lock(&l.events).clone();
+            let window = lock(&l.events);
+            if window.first_index() == 0 {
+                return window.snapshot();
+            }
         }
         if lock(&self.index).contains_key(id) || crate::session_db::exists(&self.database, id) {
             read_jsonl(&self.events_file(id))
         } else {
             Vec::new()
         }
+    }
+
+    /// The next events after `cursor`, at most `limit`, and the cursor moved past them: from the
+    /// in-memory window while the cursor is inside it, else from the JSONL log.
+    pub fn events_page(&self, id: &str, cursor: &mut EventCursor, limit: usize) -> Vec<Value> {
+        let live = lock(&self.live).get(id).cloned();
+        if let Some(live) = &live {
+            if let Some(events) = lock(&live.events).since(cursor.index, limit) {
+                cursor.index += events.len();
+                cursor.offset = None;
+                return events;
+            }
+        }
+        let skip = if cursor.offset.is_some() {
+            0
+        } else {
+            cursor.index
+        };
+        let page = read_jsonl_page::<Value>(&self.events_file(id), cursor.offset, skip, limit);
+        match page.offset {
+            Some(offset) => {
+                cursor.index += page.lines;
+                cursor.offset = Some(offset);
+            }
+            None => cursor.offset = None,
+        }
+        page.items
     }
 
     /// Markdown transcript for `GET /api/sessions/:id/export.md`. `None` for
