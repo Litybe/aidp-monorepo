@@ -188,7 +188,7 @@ impl Scanner<'_> {
             self.plan.listed.push(LegacyArchiveIssue {
                 category: ArchiveCategory::Todo,
                 path: path.display().to_string(),
-                reason: "no importer reads this file: it moves with the folder".to_string(),
+                reason: UNREAD_FILE_REASON.to_string(),
             });
         }
         self.add(ArchiveCategory::Todo, self.vault_root, &todo);
