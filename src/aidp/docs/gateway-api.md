@@ -1279,7 +1279,7 @@ other route in this API.
 
 | Route | Role |
 |---|---|
-| `GET /api/dispatcher` | `.state/dispatcher.json` — as of **Lot 10a** its `budget` object carries the persisted verdict from the last tick; the verdict lives in the state file itself now, rather than being injected by the handler. |
+| `GET /api/dispatcher` | the dispatcher state, kept in the `dispatcher_state` row of the state database (written only when its content changes, `lastTickAt` excepted) — as of **Lot 10a** its `budget` object carries the persisted verdict from the last tick; the verdict lives in the state file itself now, rather than being injected by the handler. |
 | `GET /api/dispatcher/budget` | **Lot 10a.** The token-budget verdict explainer: both rolling windows (utilization and reset instant), the thresholds in force, the reserve per run (and whether it is learned or the static config default), the count of dispatcher sessions not yet reflected in the last usage snapshot, the persisted verdict, and the per-template learned-reserve stats. A `GET`, so it is allowed under `AIDP_READ_ONLY` — unlike `pause`/`resume`/`tick`. Served by `Dispatcher::budget_json` (`dispatcher.rs`). |
 | `GET /api/dispatcher/plan` | Dry-run plan; launches nothing. |
 | `POST /api/dispatcher/pause` / `/resume` / `/tick` | Control. `pause` and `resume` write `dispatcher.paused` in `config.yaml` (state directory); see below. |
@@ -1320,10 +1320,10 @@ returns at once, without waiting:
 { "mode": "busy", "lastReason": "api", "launched": [], "skipped": [] }
 ```
 
-A busy tick touches neither the store nor `.state/dispatcher.json` and emits no `dispatcher.tick`
+A busy tick touches neither the store nor the dispatcher state row and emits no `dispatcher.tick`
 event. A bus-triggered tick dropped this way is picked up by the next timer tick.
 
-`GET /api/dispatcher` returns `.state/dispatcher.json` verbatim — as of Lot 10a that includes a
+`GET /api/dispatcher` returns the dispatcher state document verbatim — as of Lot 10a that includes a
 persisted `budget` object (`aidp_tickets::dispatcher_state::BudgetState`), empty (`"verdict": ""`)
 until the dispatcher's first budget-aware tick:
 
@@ -2323,7 +2323,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.answered` | session summary | The pending question was answered. |
 | `session.turn_end` | summary + `isError`, `costUsd`, `usage` | One turn completed. |
 | `session.changes` | `{sessionId, fileCount}` | **Lot 2a.** Emitted at every `turn_end`; `fileCount` is the number of entries in `git status --porcelain` for the session's `cwd`. Emitted even when `fileCount` is `0`, so a subscriber can distinguish "nothing changed" from "no event". Computed on a detached thread — it never slows the session transport. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` starts firing on it too, and will see its trigger rate rise. |
-| `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the run-state file's mtime per running session, so it never slows the session transport. |
+| `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the `revision` column of the run row (one primary-key read per running session; nothing is read while no session runs), so it never slows the session transport. |
 | `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
@@ -2693,10 +2693,11 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
   `background_tasks_changed`, and `{"type":"tool_progress","heartbeat":true,...}` lines landing in
   the session's generic `raw` event arm — but none of them names a phase, an agent or a run, and the
   gateway's `system` handler keeps only `subtype`/`sessionId`/`model`/`tools`. The stream gives
-  liveness, never progress — present but insufficient, not absent. the stored run state moves only at
-  pause and at end, since the emitted Workflow script never re-saves state while it runs, so the
-  existing `session.run` poll cannot see inside a running stage; it stays as-is and is unaffected by
-  this event. `journal.jsonl` is written incrementally: it was observed holding a `started` line for
+  liveness, never progress — present but insufficient, not absent. The run row of the state database
+  changes (its `revision` goes up) only when the run state is saved, at a stage end, a gate, a pause
+  and the end, since the emitted Workflow script never re-saves state while it runs, so the
+  existing `session.run` poll of that revision cannot see inside a running stage; it stays as-is and is
+  unaffected by this event. `journal.jsonl` is written incrementally: it was observed holding a `started` line for
   a stage that was still running, with its `result` line not yet present, and its full line
   vocabulary is `launched`, `started`, `result`, `failed`. The run's transcript directory is named
   outright in the Workflow tool result, so the gateway resolves it by parsing that text — no

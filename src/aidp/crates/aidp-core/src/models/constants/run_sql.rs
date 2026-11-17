@@ -27,6 +27,9 @@ ON CONFLICT(run_id) DO UPDATE SET pipeline_id = excluded.pipeline_id, repo = exc
 /// What a stored native view fixed: status, finality, end instant and whether a view exists.
 pub const SELECT_NATIVE_STATUS: &str =
     "SELECT status, is_final, ended_at_ms, native IS NOT NULL FROM runs WHERE run_id = ?1";
+/// Runs whose Pixellab usage was never recorded: their id and directory.
+pub const SELECT_PIXELLAB_MISSING: &str =
+    "SELECT run_id, run_dir FROM runs WHERE pixellab IS NULL AND pixellab_balance IS NULL ORDER BY started_at_ms";
 pub const DELETE_RUN_STAGES: &str = "DELETE FROM run_stages WHERE run_id = ?1";
 pub const INSERT_RUN_STAGE: &str = "INSERT INTO run_stages (run_id, position, stage, status, started_at, finished_at, duration_ms, tokens_used, model, agent_type, bucket, source, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cost_usd, pricing_version, tool_calls) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";

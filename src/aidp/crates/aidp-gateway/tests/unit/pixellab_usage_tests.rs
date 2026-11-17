@@ -244,3 +244,40 @@ fn a_stage_file_with_job_objects_and_fractional_generations_is_read() {
     assert_eq!(run.balance_after, Some(1436.6));
     assert!((run.spent.unwrap() - 10.1).abs() < 1e-6);
 }
+
+#[test]
+fn the_backfill_reads_the_usage_files_of_unrecorded_runs_once() {
+    let workspace = TempWorkspace::new("pixellab-backfill");
+    let vault = workspace.path();
+    let run_dir = vault.join("Pipelines/game/GH-7/20261106-100000-aaaa");
+    write_usage(
+        &run_dir,
+        "art",
+        usage(100.0, 90.0, 3, "2026-11-06T10:05:00Z"),
+    );
+    let state = json!({
+        "run_id": "20261106-100000-aaaa", "pipeline_id": "art-produce", "pipeline_path": "p.yaml",
+        "workspace_root": vault, "run_dir": run_dir, "started_at": "2026-11-06T10:00:00Z",
+        "repo": "game", "feature": "GH-7", "vault_root": vault, "stages": [],
+    });
+    aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
+    let (database, _) = aidp_state::resolve_for_vault(vault).unwrap();
+
+    assert_eq!(backfill_runs(&database).unwrap(), 1);
+    let stored = aidp_core::run::find(&database, "20261106-100000-aaaa")
+        .unwrap()
+        .unwrap();
+    let recorded: RunPixellabUsage = serde_json::from_str(&stored.pixellab.unwrap()).unwrap();
+    assert_eq!(recorded.generations, 3);
+    assert_eq!(recorded.spent, Some(10.0));
+    write_usage(
+        &run_dir,
+        "art-2",
+        usage(90.0, 80.0, 5, "2026-11-06T10:10:00Z"),
+    );
+    assert_eq!(
+        backfill_runs(&database).unwrap(),
+        0,
+        "the marker stops a second pass"
+    );
+}

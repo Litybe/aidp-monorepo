@@ -28,8 +28,8 @@ pub use crate::models::enums::workflow_status::WorkflowStatus;
 pub use cost::{ComplexityBucket, UsageSource};
 pub use db::{
     count, database_for, find, find_by_dir, find_by_workflow_run_id, list, list_ended_since,
-    list_unsettled, load_from, load_in, record_pixellab, repos, revision, revision_by_dir,
-    run_dir_for_in, save, save_in, workspaces_of_repo, write_run, write_run_at,
+    list_unsettled, load_from, load_in, pixellab_missing, record_pixellab, repos, revision,
+    revision_by_dir, run_dir_for_in, save, save_in, workspaces_of_repo, write_run, write_run_at,
 };
 pub use fold::{fold_workflow_result, plan_accounting_anomalies};
 pub use gates::{

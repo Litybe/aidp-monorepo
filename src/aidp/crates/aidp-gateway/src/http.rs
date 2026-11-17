@@ -699,7 +699,21 @@ fn serve_on_with_auth(
     crate::store::ensure_dir(&config.state_dir);
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
-        aidp_state::bind_vault(&config.vault_root, database);
+        aidp_state::bind_vault(&config.vault_root, database.clone());
+        let vault_root = config.vault_root.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = aidp_core::run::database_for(Some(&vault_root), &vault_root) {
+                tracing::warn!(%error, "runs not imported");
+                return;
+            }
+            match crate::pixellab_usage::backfill_runs(&database) {
+                Ok(filled) if filled > 0 => {
+                    tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "Pixellab usage not backfilled"),
+            }
+        });
     }
     let shutdown = Arc::new(crate::shutdown::Shutdown::new());
 
