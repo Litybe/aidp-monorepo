@@ -1606,3 +1606,26 @@ fn a_finished_session_is_paged_from_its_log() {
     assert_eq!(seen, (0..450u64).collect::<Vec<_>>());
     assert!(cursor.offset.is_some());
 }
+
+#[test]
+fn a_stale_manager_cannot_move_an_orphaned_record_back_to_running() {
+    let workspace = TempWorkspace::new("gateway-stale-writer");
+    let stale = manager_in(&workspace);
+    let mut record = sample_record();
+    record.status = SessionStatus::Running;
+    record.ended_at = None;
+    crate::session_db::save(&stale.database, &record).unwrap();
+    lock(&stale.index).insert(record.id.clone(), record.clone());
+
+    let restarted = manager_in(&workspace);
+    assert_eq!(
+        restarted.get(&record.id).unwrap().status,
+        SessionStatus::Orphaned
+    );
+
+    stale.update(&record.id, |held| held.turns += 1);
+
+    let stored = restarted.get(&record.id).unwrap();
+    assert_eq!(stored.status, SessionStatus::Orphaned);
+    assert!(stored.ended_at.is_some());
+}

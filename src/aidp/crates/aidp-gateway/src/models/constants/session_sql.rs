@@ -11,9 +11,11 @@ pub const SESSION_PAGE_SIZE: usize = 256;
 /// Rows a `search` with no limit returns.
 pub const DEFAULT_SEARCH_LIMIT: usize = 200;
 
+/// Whole-record upsert that never moves a final record back to queued or running, so a stale writer cannot undo an orphan pass.
 pub const UPSERT_SESSION: &str = "INSERT INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
-ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, project_name = excluded.project_name, status = excluded.status, is_final = excluded.is_final, started_at = excluded.started_at, ended_at = excluded.ended_at, archived = excluded.archived, template_id = excluded.template_id, target = excluded.target, title = excluded.title, origin_kind = excluded.origin_kind, origin_ref = excluded.origin_ref, ticket_key = excluded.ticket_key, workspace_key = excluded.workspace_key, cost_usd = excluded.cost_usd, data = excluded.data";
+ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, project_name = excluded.project_name, status = excluded.status, is_final = excluded.is_final, started_at = excluded.started_at, ended_at = excluded.ended_at, archived = excluded.archived, template_id = excluded.template_id, target = excluded.target, title = excluded.title, origin_kind = excluded.origin_kind, origin_ref = excluded.origin_ref, ticket_key = excluded.ticket_key, workspace_key = excluded.workspace_key, cost_usd = excluded.cost_usd, data = excluded.data \
+WHERE sessions.is_final = 0 OR excluded.is_final = 1";
 pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 pub const SELECT_SESSION: &str = "SELECT data FROM sessions WHERE id = ?1";
