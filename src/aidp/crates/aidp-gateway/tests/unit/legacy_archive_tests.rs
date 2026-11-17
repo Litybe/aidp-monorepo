@@ -550,3 +550,57 @@ fn a_failing_ticket_import_does_not_skip_the_run_flow_and_session_imports() {
     assert_eq!(count_of(&database, "flows"), 1);
     assert_eq!(count_of(&database, "sessions"), 1);
 }
+
+#[test]
+fn a_resumed_apply_writes_a_manifest_holding_what_the_earlier_apply_moved() {
+    let tree = legacy_tree("archive-resume-cumulative");
+    let plan = run(&tree.options(false)).unwrap();
+    let folder = tree.state().join("legacy-archive").join("20200101T000000Z");
+    let mut earlier = plan.clone();
+    let done = earlier.entries.remove(0);
+    let relocated = folder.join(&done.relative);
+    fs::create_dir_all(relocated.parent().unwrap()).unwrap();
+    fs::rename(&done.source, &relocated).unwrap();
+    earlier.entries.insert(
+        0,
+        LegacyArchiveEntry {
+            destination: Some(relocated),
+            moved: vec![done.source.clone()],
+            ..done.clone()
+        },
+    );
+    write_manifest_of(&earlier, &folder, false);
+
+    let report = run(&tree.options(true)).unwrap();
+    assert!(report.complete, "{:?}", report.errors);
+    let manifest: LegacyArchiveReport =
+        serde_json::from_str(&fs::read_to_string(folder.join(MANIFEST_FILE)).unwrap()).unwrap();
+    let carried = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.source == done.source)
+        .expect("the earlier entry stays in the manifest");
+    assert_eq!(carried.moved, vec![done.source.clone()]);
+    assert!(carried.destination.is_some());
+    assert!(manifest.entries.len() >= plan.entries.len());
+    assert!(manifest.complete && manifest.errors.is_empty());
+}
+
+#[test]
+fn the_folder_to_resume_is_the_one_whose_manifest_is_the_latest_not_the_last_by_name() {
+    let tree = legacy_tree("archive-resume-order");
+    let plan = run(&tree.options(false)).unwrap();
+    let base = tree.state().join("legacy-archive");
+    let older = base.join("20200101T000000Z-2");
+    let newer = base.join("20200101T000000Z-10");
+    for (folder, created_at) in [
+        (&older, "2020-01-01T00:00:02+00:00"),
+        (&newer, "2020-01-01T00:00:10+00:00"),
+    ] {
+        let mut stamped = plan.clone();
+        stamped.created_at = created_at.to_string();
+        write_manifest_of(&stamped, folder, false);
+    }
+    let report = run(&tree.options(true)).unwrap();
+    assert_eq!(report.archive_dir.as_deref(), Some(newer.as_path()));
+}

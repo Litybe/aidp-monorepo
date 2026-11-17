@@ -92,22 +92,25 @@ fn fresh_archive_dir(state_dir: &Path) -> PathBuf {
     candidate
 }
 
-/// The latest archive folder whose manifest says it is incomplete, which an interrupted or failed
-/// apply left behind.
-fn incomplete_archive_dir(state_dir: &Path) -> Option<PathBuf> {
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(state_dir.join(ARCHIVE_DIR))
+/// The incomplete archive folder (an interrupted or failed apply left it) whose manifest is the
+/// latest, by the instant the manifest records and not by the folder name; its manifest too.
+fn incomplete_archive(state_dir: &Path) -> Option<(PathBuf, LegacyArchiveReport)> {
+    let folders: Vec<PathBuf> = std::fs::read_dir(state_dir.join(ARCHIVE_DIR))
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();
-    folders.sort();
-    folders.into_iter().rev().find(|folder| {
-        std::fs::read_to_string(folder.join(MANIFEST_FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str::<LegacyArchiveReport>(&text).ok())
-            .is_some_and(|manifest| !manifest.complete)
-    })
+    folders
+        .into_iter()
+        .filter_map(|folder| {
+            let text = std::fs::read_to_string(folder.join(MANIFEST_FILE)).ok()?;
+            let manifest: LegacyArchiveReport = serde_json::from_str(&text).ok()?;
+            let at = chrono::DateTime::parse_from_rfc3339(&manifest.created_at).ok();
+            (!manifest.complete).then_some((at, folder, manifest))
+        })
+        .max_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)))
+        .map(|(_, folder, manifest)| (folder, manifest))
 }
 
 /// Keeps the manifest of an earlier, incomplete apply next to the one about to replace it.
@@ -128,19 +131,21 @@ fn keep_previous_manifest(archive_dir: &Path) -> anyhow::Result<()> {
 }
 
 fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
-    let archive_dir = match incomplete_archive_dir(&report.state_dir) {
-        Some(folder) => {
+    let (archive_dir, earlier) = match incomplete_archive(&report.state_dir) {
+        Some((folder, manifest)) => {
             keep_previous_manifest(&folder)?;
-            folder
+            (folder, manifest.entries)
         }
-        None => fresh_archive_dir(&report.state_dir),
+        None => (fresh_archive_dir(&report.state_dir), Vec::new()),
     };
+    let planned = report.entries.len();
+    carry_over(&mut report.entries, earlier);
     std::fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating {}", archive_dir.display()))?;
     report.applied = true;
     report.complete = false;
     write_manifest(report, &archive_dir)?;
-    for index in 0..report.entries.len() {
+    for index in 0..planned {
         let entry = &report.entries[index];
         let destination = archive_dir.join(&entry.relative);
         let outcome = mover::move_tree(&entry.source, &destination, &mover::REAL_OPS);
@@ -148,7 +153,7 @@ fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
         if !outcome.moved.is_empty() {
             entry.destination = Some(destination);
         }
-        entry.moved = outcome.moved;
+        entry.moved.extend(outcome.moved);
         entry.remaining = outcome.remaining;
         if let Some(error) = outcome.error {
             report.errors.push(LegacyArchiveIssue {
@@ -167,6 +172,30 @@ fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
     write_manifest(report, &archive_dir)?;
     report.archive_dir = Some(archive_dir);
     Ok(())
+}
+
+/// Folds the entries an earlier, interrupted apply moved into `entries`: an entry still planned
+/// keeps what was already moved, one fully moved is appended. Returns how many were appended.
+fn carry_over(entries: &mut Vec<LegacyArchiveEntry>, earlier: Vec<LegacyArchiveEntry>) -> usize {
+    let mut appended = 0;
+    for previous in earlier {
+        if previous.moved.is_empty() {
+            continue;
+        }
+        match entries.iter_mut().find(|entry| {
+            entry.category == previous.category && entry.relative == previous.relative
+        }) {
+            Some(entry) => {
+                entry.moved = previous.moved;
+                entry.destination = previous.destination;
+            }
+            None => {
+                entries.push(previous);
+                appended += 1;
+            }
+        }
+    }
+    appended
 }
 
 fn write_manifest(report: &mut LegacyArchiveReport, archive_dir: &Path) -> anyhow::Result<()> {
