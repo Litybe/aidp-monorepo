@@ -35,6 +35,7 @@ pub mod inbox;
 pub mod issue_cost;
 pub mod launch_gates;
 pub mod launcher;
+pub mod legacy_archive;
 pub mod manual_run;
 pub mod mcp_configurations;
 pub mod memory_ingest;

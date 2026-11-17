@@ -218,6 +218,7 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
         return Ok(None);
     }
     let mut records = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for path in entries.flatten().map(|entry| entry.path()) {
             let is_record = path
@@ -229,7 +230,10 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
             }
             match read_json::<Option<SessionRecord>>(&path, None) {
                 Some(record) => records.push(record),
-                None => tracing::warn!("session record {} unreadable at import", path.display()),
+                None => {
+                    tracing::warn!("session record {} unreadable at import", path.display());
+                    unreadable.push(path.display().to_string());
+                }
             }
         }
     }
@@ -242,7 +246,25 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [META_SESSIONS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
         )?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            [META_SESSIONS_REPORT, &serde_json::to_string(&unreadable)?],
+        )?;
         Ok(inserted)
     })?;
     Ok(Some(total))
+}
+
+/// The legacy session files the import could not read; `None` when it never ran.
+pub fn import_unreadable(database: &StateDb) -> anyhow::Result<Option<Vec<String>>> {
+    let text = database.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_SESSIONS_REPORT],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    })?;
+    Ok(text.map(|text| serde_json::from_str(&text).unwrap_or_default()))
 }

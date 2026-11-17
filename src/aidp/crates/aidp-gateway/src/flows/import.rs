@@ -8,14 +8,15 @@ use crate::store::{read_json, read_jsonl};
 use aidp_flows::FlowState;
 use aidp_state::StateDb;
 use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const TICKET_SERVICE: &str = "service";
 
-/// What an import brought in.
-#[derive(Debug, Default, PartialEq)]
+/// What an import brought in, kept in `meta` once the import ran.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FlowImportReport {
     pub flows: usize,
     pub journal_lines: usize,
@@ -35,6 +36,29 @@ fn marker_of(vault_root: &Path) -> String {
         "{META_FLOWS_IMPORTED_PREFIX}{}",
         aidp_state::vault_binding::normalize(vault_root).display()
     )
+}
+
+fn report_key_of(vault_root: &Path) -> String {
+    format!(
+        "{META_FLOWS_REPORT_PREFIX}{}",
+        aidp_state::vault_binding::normalize(vault_root).display()
+    )
+}
+
+/// The report stored when the flows of `vault_root` were imported, if any.
+pub fn import_report(
+    database: &StateDb,
+    vault_root: &Path,
+) -> anyhow::Result<Option<FlowImportReport>> {
+    let key = report_key_of(vault_root);
+    let text = database.read(|connection| {
+        Ok(connection
+            .query_row("SELECT value FROM meta WHERE key = ?1", [&key], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?)
+    })?;
+    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 /// Imports every `Pipelines/<repo>/<KEY>/flow/` of the vault once per database; `None` when it
@@ -121,6 +145,10 @@ pub fn import_vault(
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [&marker, &chrono::Utc::now().to_rfc3339()],
+        )?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            [&report_key_of(vault_root), &serde_json::to_string(&report)?],
         )?;
         Ok(())
     })?;
