@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const TICKET_SERVICE: &str = "service";
+/// Flows read and written per transaction by the import.
+const FLOW_IMPORT_BATCH: usize = 50;
 
 /// What an import brought in, kept in `meta` once the import ran.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,8 +97,64 @@ pub fn import_vault(
     })
     .collect();
     let mut report = FlowImportReport::default();
-    let found = scan(vault_root, &mut report);
+    let locations = locations(vault_root);
     let now_ms = chrono::Utc::now().timestamp_millis();
+    for batch in locations.chunks(FLOW_IMPORT_BATCH) {
+        let found: Vec<LegacyFlow> = batch
+            .iter()
+            .filter_map(|(repo_dir, flow_dir)| load(repo_dir, flow_dir, &mut report))
+            .collect();
+        database.write(|transaction| {
+            for flow in &found {
+                let state = &flow.state;
+                let updated_at = legacy_times
+                    .get(&state.key)
+                    .cloned()
+                    .or_else(|| state.started_at.clone())
+                    .unwrap_or_default();
+                let service = state
+                    .ticket
+                    .get(TICKET_SERVICE)
+                    .and_then(Value::as_str)
+                    .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
+                    .map(str::to_string);
+                let inserted = transaction.execute(
+                    INSERT_IMPORTED_FLOW,
+                    params![
+                        state.key,
+                        flow.repo,
+                        service,
+                        state.def.id,
+                        state.status.as_wire(),
+                        state.current,
+                        i64::from(is_active(state.status)),
+                        updated_at,
+                        flow.reports,
+                        serde_json::to_string(state)?,
+                        serde_json::to_string(&flow.runtime)?
+                    ],
+                )?;
+                if inserted == 0 {
+                    continue;
+                }
+                report.flows += 1;
+                for (name, text) in &flow.documents {
+                    transaction.execute(
+                        RECORD_LEGACY_DOCUMENT,
+                        params![LEGACY_KIND_FLOW, state.key, name, text, now_ms],
+                    )?;
+                }
+                for line in &flow.journal {
+                    transaction.execute(
+                        INSERT_JOURNAL,
+                        params![state.key, line.at, line.line, line.actor, line.id],
+                    )?;
+                    report.journal_lines += 1;
+                }
+            }
+            Ok(())
+        })?;
+    }
     database.write(|transaction| {
         let marked: Option<String> = transaction
             .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
@@ -105,53 +163,6 @@ pub fn import_vault(
             .optional()?;
         if marked.is_some() {
             return Ok(());
-        }
-        for flow in &found {
-            let state = &flow.state;
-            let updated_at = legacy_times
-                .get(&state.key)
-                .cloned()
-                .or_else(|| state.started_at.clone())
-                .unwrap_or_default();
-            let service = state
-                .ticket
-                .get(TICKET_SERVICE)
-                .and_then(Value::as_str)
-                .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
-                .map(str::to_string);
-            let inserted = transaction.execute(
-                INSERT_IMPORTED_FLOW,
-                params![
-                    state.key,
-                    flow.repo,
-                    service,
-                    state.def.id,
-                    state.status.as_wire(),
-                    state.current,
-                    i64::from(is_active(state.status)),
-                    updated_at,
-                    flow.reports,
-                    serde_json::to_string(state)?,
-                    serde_json::to_string(&flow.runtime)?
-                ],
-            )?;
-            if inserted == 0 {
-                continue;
-            }
-            report.flows += 1;
-            for (name, text) in &flow.documents {
-                transaction.execute(
-                    RECORD_LEGACY_DOCUMENT,
-                    params![LEGACY_KIND_FLOW, state.key, name, text, now_ms],
-                )?;
-            }
-            for line in &flow.journal {
-                transaction.execute(
-                    INSERT_JOURNAL,
-                    params![state.key, line.at, line.line, line.actor, line.id],
-                )?;
-                report.journal_lines += 1;
-            }
         }
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
@@ -189,37 +200,42 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn scan(vault_root: &Path, report: &mut FlowImportReport) -> Vec<LegacyFlow> {
+/// The `(repo folder, flow folder)` of every `Pipelines/<repo>/<KEY>/flow/` holding a state file.
+fn locations(vault_root: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut found = Vec::new();
     for repo_dir in child_dirs(&vault_root.join(PIPELINES_DIR)) {
         for ticket_dir in child_dirs(&repo_dir) {
             let flow_dir = ticket_dir.join(FLOW_DIR);
-            let state_file = flow_dir.join(LEGACY_STATE_FILE);
-            if !state_file.is_file() {
-                continue;
+            if flow_dir.join(LEGACY_STATE_FILE).is_file() {
+                found.push((repo_dir.clone(), flow_dir));
             }
-            let Some(state) = read_json::<Option<FlowState>>(&state_file, None) else {
-                report.unreadable += 1;
-                continue;
-            };
-            let documents = [LEGACY_STATE_FILE, LEGACY_RUNTIME_FILE]
-                .into_iter()
-                .filter_map(|name| {
-                    let text = aidp_core::text::read_text_lenient(flow_dir.join(name)).ok()?;
-                    Some((name.to_string(), text))
-                })
-                .collect();
-            found.push(LegacyFlow {
-                documents,
-                repo: name_of(&repo_dir),
-                runtime: read_json(&flow_dir.join(LEGACY_RUNTIME_FILE), Runtime::default()),
-                journal: read_jsonl(&flow_dir.join(LEGACY_JOURNAL_FILE)),
-                reports: last_report_number(&flow_dir.join(REPORTS_DIR)),
-                state,
-            });
         }
     }
     found
+}
+
+/// Reads one flow folder; `None`, counted as unreadable, when its state file does not parse.
+fn load(repo_dir: &Path, flow_dir: &Path, report: &mut FlowImportReport) -> Option<LegacyFlow> {
+    let Some(state) = read_json::<Option<FlowState>>(&flow_dir.join(LEGACY_STATE_FILE), None)
+    else {
+        report.unreadable += 1;
+        return None;
+    };
+    let documents = [LEGACY_STATE_FILE, LEGACY_RUNTIME_FILE]
+        .into_iter()
+        .filter_map(|name| {
+            let text = aidp_core::text::read_text_lenient(flow_dir.join(name)).ok()?;
+            Some((name.to_string(), text))
+        })
+        .collect();
+    Some(LegacyFlow {
+        documents,
+        repo: name_of(repo_dir),
+        runtime: read_json(&flow_dir.join(LEGACY_RUNTIME_FILE), Runtime::default()),
+        journal: read_jsonl(&flow_dir.join(LEGACY_JOURNAL_FILE)),
+        reports: last_report_number(&flow_dir.join(REPORTS_DIR)),
+        state,
+    })
 }
 
 fn last_report_number(dir: &Path) -> i64 {
