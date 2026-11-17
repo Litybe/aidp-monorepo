@@ -13,6 +13,10 @@ use std::sync::Arc;
 pub trait DoctorRuns: Send + Sync {
     fn list(&self) -> Vec<NativeRunView>;
     fn get(&self, run_id: &str) -> Option<NativeRunView>;
+    /// The write counter of the run's row, which moves whenever the run changes; `None` when unknown.
+    fn revision(&self, _run_id: &str) -> Option<i64> {
+        None
+    }
     /// The runs that can still change, and those found final since the last call.
     fn list_unsettled(&self) -> UnsettledRuns {
         let (newly_settled, open) = self
@@ -45,6 +49,10 @@ impl DoctorRuns for NativeDoctorRuns {
 
     fn get(&self, run_id: &str) -> Option<NativeRunView> {
         self.0.get(run_id)
+    }
+
+    fn revision(&self, run_id: &str) -> Option<i64> {
+        self.0.revision(run_id)
     }
 
     fn list_unsettled(&self) -> UnsettledRuns {

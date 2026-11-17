@@ -1696,3 +1696,50 @@ fn a_plan_built_from_a_shared_in_progress_list_does_not_read_it_again() {
 
     assert_eq!(alone, shared + 1, "one in-progress query is saved");
 }
+
+const BACKLOG_PER_STATUS: [(Status, usize); 4] = [
+    (Status::Done, 150),
+    (Status::Cancelled, 80),
+    (Status::Blocked, 40),
+    (Status::InReview, 30),
+];
+const IDLE_STATEMENT_BUDGET: usize = 4;
+
+fn seed_backlog(vault_root: &Path) {
+    let mut number = 0;
+    for (status, count) in BACKLOG_PER_STATUS {
+        for _ in 0..count {
+            number += 1;
+            let mut ticket = aidp_tickets::testing::sample_ticket(&format!("LOC-{number}"), "svc");
+            ticket.status = status;
+            aidp_tickets::testing::seed_ticket(vault_root, &ticket, "# body\n");
+        }
+    }
+}
+
+#[test]
+fn an_idle_tick_over_a_realistic_backlog_runs_a_bounded_number_of_statements() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("idle-backlog", None);
+    seed_backlog(vault_ws.path());
+    dispatcher.tick("warm-up");
+
+    aidp_state::statement_trace::start();
+    dispatcher.tick("idle");
+    let statements = aidp_state::statement_trace::finish();
+
+    let writes: Vec<&String> = statements
+        .iter()
+        .filter(|sql| {
+            let head = sql.trim_start().to_ascii_uppercase();
+            ["INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN"]
+                .iter()
+                .any(|verb| head.starts_with(verb))
+        })
+        .collect();
+    assert!(writes.is_empty(), "an idle tick wrote: {writes:?}");
+    assert!(
+        statements.len() <= IDLE_STATEMENT_BUDGET,
+        "{} statements in one idle tick: {statements:#?}",
+        statements.len()
+    );
+}

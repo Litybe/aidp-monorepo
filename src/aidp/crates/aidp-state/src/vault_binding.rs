@@ -2,6 +2,7 @@
 
 use crate::db::StateDb;
 use crate::paths::{db_path, default_state_dir};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -16,12 +17,33 @@ fn bindings() -> std::sync::MutexGuard<'static, Bindings> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+static CANONICAL: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+
+/// `path.canonicalize()`, remembered per process for a path that exists: resolving it costs
+/// several system calls and the dispatcher asks on every tick.
+fn canonical_of(path: &Path) -> Option<PathBuf> {
+    let known = CANONICAL.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(found) = known
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(path)
+    {
+        return Some(found.clone());
+    }
+    let canonical = path.canonicalize().ok()?;
+    known
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path.to_path_buf(), canonical.clone());
+    Some(canonical)
+}
+
 /// Resolves symlinks of the longest existing ancestor so equal vaults compare equal.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut tail = Vec::new();
     let mut head = path.to_path_buf();
     loop {
-        if let Ok(canonical) = head.canonicalize() {
+        if let Some(canonical) = canonical_of(&head) {
             return tail
                 .iter()
                 .rev()

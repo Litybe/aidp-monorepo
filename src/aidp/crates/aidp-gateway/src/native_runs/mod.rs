@@ -289,6 +289,14 @@ pub struct NativeRunManager {
     executors: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
+impl NativeRunManager {
+    /// The write counter of the run's row; changes with every save of the run, `None` when unknown.
+    pub fn revision(&self, run_id: &str) -> Option<i64> {
+        let database = self.deps.database().ok()?;
+        aidp_core::run::revision(&database, run_id).ok().flatten()
+    }
+}
+
 fn view_of(record: &RunRecord) -> Option<NativeRunView> {
     serde_json::from_str(record.native.as_deref()?).ok()
 }
