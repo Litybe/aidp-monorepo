@@ -744,7 +744,7 @@ fn serve_on_with_auth(
         );
     }
     child_environment.extend(runtime_environment(&config, &gateway_url));
-    let sessions = SessionManager::load(&config.state_dir, bus.clone(), projects.clone())
+    let sessions = SessionManager::try_load(&config.state_dir, bus.clone(), projects.clone())?
         .with_runtime_environment(child_environment);
     for (configuration_id, configuration) in environment.initial_mcp_configurations {
         sessions
@@ -1140,7 +1140,14 @@ pub fn serve(
     ui_dir: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let dir = match state_dir_opt {
-        Some(dir) => dir,
+        Some(dir) => {
+            if let Some(warning) =
+                crate::paths::state_dir_mismatch_warning(&dir, state_dir().ok().as_deref())
+            {
+                warn!("{warning}");
+            }
+            dir
+        }
         None => state_dir()?,
     };
     let hook_token = std::env::var(ENV_HOOK_TOKEN).unwrap_or_default();
@@ -3112,7 +3119,7 @@ fn route(
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
             let group_by = qs(QUERY_GROUP_BY).unwrap_or_else(|| DEFAULT_USAGE_GROUP.to_string());
-            let all = app.sessions.query(&crate::models::SessionQuery {
+            let all = app.sessions.stream(crate::models::SessionQuery {
                 from: from.clone(),
                 to: to.clone(),
                 ..Default::default()
@@ -3139,7 +3146,7 @@ fn route(
         (Method::Get, ["cost", "anomalies"]) => {
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
-            let all = app.sessions.query(&crate::models::SessionQuery {
+            let all = app.sessions.stream(crate::models::SessionQuery {
                 from: from.clone(),
                 to: to.clone(),
                 ..Default::default()
@@ -3155,7 +3162,7 @@ fn route(
                     .map(str::to_string)
                     .collect()
             });
-            let all = app.sessions.query(&crate::models::SessionQuery {
+            let all = app.sessions.stream(crate::models::SessionQuery {
                 tickets: keys.clone(),
                 with_ticket: true,
                 ..Default::default()

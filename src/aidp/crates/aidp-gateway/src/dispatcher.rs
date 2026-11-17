@@ -220,6 +220,14 @@ fn load_state(vault_root: &Path) -> DispatcherState {
     )
 }
 
+/// The tickets in progress, read once per tick and shared by the probe and the plan.
+fn list_in_progress(store: &TicketStore) -> Vec<aidp_tickets::model::Ticket> {
+    store.list(&ListFilter {
+        status: vec![Status::InProgress],
+        ..ListFilter::default()
+    })
+}
+
 /// The state without the fields that change on every tick, as the text compared before a write.
 fn persisted_form(state: &DispatcherState) -> Option<String> {
     let mut stable = state.clone();
@@ -1128,7 +1136,11 @@ impl Dispatcher {
 
     /// Build the `DispatchPlan` a real tick would, with running entries and plan-time `updated` snapshots.
     /// Shared by `tick` and `plan_only` so they never disagree about what would run.
-    fn build_plan(&self, store: &TicketStore) -> BuiltPlan {
+    fn build_plan(
+        &self,
+        store: &TicketStore,
+        in_progress: Option<Vec<aidp_tickets::model::Ticket>>,
+    ) -> BuiltPlan {
         let running_records = self.sessions.list(Some(SessionStatus::Running), None, 0);
 
         let running_slots: Vec<plan::RunningSlot> = running_records
@@ -1179,12 +1191,9 @@ impl Dispatcher {
             ..ListFilter::default()
         });
         // The test lane also takes the issues whose dev flow ended: in progress, phase `to-test`.
+        let in_progress = in_progress.unwrap_or_else(|| list_in_progress(store));
         candidates.extend(
-            store
-                .list(&ListFilter {
-                    status: vec![Status::InProgress],
-                    ..ListFilter::default()
-                })
+            in_progress
                 .into_iter()
                 .filter(|t| t.autopilot.phase() == model::Phase::ToTest),
         );
@@ -1332,7 +1341,7 @@ impl Dispatcher {
             Ok(s) => s,
             Err(e) => return json!({ FIELD_ERROR: e.to_string() }),
         };
-        let built = self.build_plan(&store);
+        let built = self.build_plan(&store, None);
         let mut v = serde_json::to_value(&built.dispatch_plan).unwrap_or_else(|_| json!({}));
         if let Some(obj) = v.as_object_mut() {
             if store.config().dispatcher.paused {
@@ -1424,6 +1433,7 @@ impl Dispatcher {
         }
 
         let tickets_synced: Option<Value> = None;
+        let mut shared_in_progress = None;
         if run_housekeeping {
             let due = match *lock(&self.last_sync) {
                 None => true,
@@ -1433,7 +1443,7 @@ impl Dispatcher {
                 self.probe_reviews(&store);
                 *lock(&self.last_sync) = Some(now_ms());
             }
-            self.probe_native_runs(&store);
+            shared_in_progress = self.probe_native_runs(&store);
         }
 
         let previous_mode = lock(&self.state).mode.clone();
@@ -1444,7 +1454,7 @@ impl Dispatcher {
             rich_verdict,
             budget_state,
             manual_warnings,
-        } = self.build_plan(&store);
+        } = self.build_plan(&store, shared_in_progress);
 
         let is_waiting = matches!(budget_state.verdict.as_str(), VERDICT_WAIT | VERDICT_PAUSED);
         let wait_until = match &rich_verdict {
@@ -2302,14 +2312,12 @@ impl Dispatcher {
     }
 
     /// Ends the `in-progress` tickets whose native run stopped, with the PR the run opened.
-    fn probe_native_runs(&self, store: &TicketStore) {
-        let Some(launcher) = &self.launcher else {
-            return;
-        };
-        for candidate in store.list(&ListFilter {
-            status: vec![Status::InProgress],
-            ..ListFilter::default()
-        }) {
+    /// Returns the in-progress list it read when it ended no ticket, so the plan reuses it.
+    fn probe_native_runs(&self, store: &TicketStore) -> Option<Vec<aidp_tickets::model::Ticket>> {
+        let launcher = self.launcher.as_ref()?;
+        let in_progress = list_in_progress(store);
+        let mut ended_any = false;
+        for candidate in &in_progress {
             let Some(run_id) = candidate.autopilot.run_id.clone() else {
                 continue;
             };
@@ -2326,6 +2334,7 @@ impl Dispatcher {
             let Ok((mut ticket, body, extra)) = store.get(&candidate.key) else {
                 continue;
             };
+            ended_any = true;
             let pr = self.find_pr(&project.path, Some(&run_id), &ticket.key);
             let cfg = store.config().dispatcher.clone();
             let event = lifecycle::on_ended(&mut ticket, outcome, pr.clone(), &cfg);
@@ -2344,6 +2353,7 @@ impl Dispatcher {
                 Err(e) => error!("cannot serialize ticket.status for {}: {e}", ticket.key),
             }
         }
+        (!ended_any).then_some(in_progress)
     }
 
     /// Adopts the pull request `ticket` already has instead of launching a session.

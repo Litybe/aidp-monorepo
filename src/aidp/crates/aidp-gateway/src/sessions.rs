@@ -46,7 +46,7 @@ use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
 #[cfg(test)]
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1088,11 +1088,14 @@ pub(crate) fn kill_tree(child: &mut Child) {
 /// How long the stdout reader sleeps between two exit polls of its child.
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The state database of `state_dir`; an in-memory one (logged) when the file cannot be opened.
-fn open_database(state_dir: &Path) -> Arc<aidp_state::StateDb> {
-    aidp_state::StateDb::shared(&aidp_state::db_path(state_dir)).unwrap_or_else(|error| {
-        error!("state database unavailable, sessions are kept in memory only: {error:#}");
-        Arc::new(aidp_state::StateDb::open_in_memory().expect("in-memory database"))
+/// The state database of `state_dir`; an error naming the file when it cannot be opened.
+fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
+    let file = aidp_state::db_path(state_dir);
+    aidp_state::StateDb::shared(&file).with_context(|| {
+        format!(
+            "the state database {} cannot be opened: sessions would not persist",
+            file.display()
+        )
     })
 }
 
@@ -1111,22 +1114,45 @@ pub(crate) fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
 
 impl SessionManager {
     /// Load with the production [`ClaudeProcessRunner`] — spawns the real
-    /// `claude` CLI.
-    pub fn load(state_dir: &Path, bus: Arc<Bus>, projects: Arc<Projects>) -> Arc<Self> {
-        Self::load_with_runner(state_dir, bus, projects, Arc::new(ClaudeProcessRunner))
-            .with_providers_config(load_providers_config())
+    /// `claude` CLI. Fails when the state database cannot be opened.
+    pub fn try_load(
+        state_dir: &Path,
+        bus: Arc<Bus>,
+        projects: Arc<Projects>,
+    ) -> anyhow::Result<Arc<Self>> {
+        Ok(
+            Self::try_load_with_runner(state_dir, bus, projects, Arc::new(ClaudeProcessRunner))?
+                .with_providers_config(load_providers_config()),
+        )
     }
 
-    /// Load with an injected [`ProcessRunner`], so a session runs with no `claude` on `PATH`.
+    /// [`SessionManager::try_load`] for callers with no way to report an error (tests);
+    /// panics with the database error rather than keeping sessions in memory.
+    pub fn load(state_dir: &Path, bus: Arc<Bus>, projects: Arc<Projects>) -> Arc<Self> {
+        Self::try_load(state_dir, bus, projects).unwrap_or_else(|error| panic!("{error:#}"))
+    }
+
+    /// [`SessionManager::try_load_with_runner`] that panics with the database error.
     pub fn load_with_runner(
         state_dir: &Path,
         bus: Arc<Bus>,
         projects: Arc<Projects>,
         runner: Arc<dyn ProcessRunner>,
     ) -> Arc<Self> {
+        Self::try_load_with_runner(state_dir, bus, projects, runner)
+            .unwrap_or_else(|error| panic!("{error:#}"))
+    }
+
+    /// Load with an injected [`ProcessRunner`], so a session runs with no `claude` on `PATH`.
+    pub fn try_load_with_runner(
+        state_dir: &Path,
+        bus: Arc<Bus>,
+        projects: Arc<Projects>,
+        runner: Arc<dyn ProcessRunner>,
+    ) -> anyhow::Result<Arc<Self>> {
         let dir = state_dir.join("sessions");
         ensure_dir(&dir);
-        let database = open_database(state_dir);
+        let database = open_database(state_dir)?;
         match crate::session_db::import_directory(&database, &dir) {
             Ok(Some(imported)) => info!("imported {imported} legacy session record(s)"),
             Ok(None) => {}
@@ -1160,7 +1186,7 @@ impl SessionManager {
         let claude_provider = Arc::new(ClaudeCodeProvider::new(runner.clone()));
         let default_provider: Arc<dyn AgentProvider> = claude_provider.clone();
         let providers = BTreeMap::from([(default_provider.id().to_string(), default_provider)]);
-        Arc::new(SessionManager {
+        Ok(Arc::new(SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
             index: Mutex::new(index),
@@ -1181,7 +1207,7 @@ impl SessionManager {
             providers_config: Mutex::new(ProvidersConfig::default()),
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
-        })
+        }))
     }
 
     /// Gives child agents this instance's environment, overriding conflicting launch values.
@@ -2851,6 +2877,27 @@ impl SessionManager {
             }
         }
         found
+    }
+
+    /// A paged, re-readable view of the sessions matching `query`; see [`SessionManager::paged`].
+    pub fn stream(&self, query: SessionQuery) -> crate::models::SessionStream<'_> {
+        crate::models::SessionStream {
+            manager: self,
+            query,
+        }
+    }
+
+    /// The sessions matching `query`, newest first, one database page at a time, each replaced
+    /// by its fresher in-memory copy when it is still open.
+    pub fn paged(&self, query: &SessionQuery) -> Box<dyn Iterator<Item = SessionRecord> + '_> {
+        Box::new(
+            crate::session_db::pages(self.database.clone(), query).map(|record| {
+                match lock(&self.index).get(&record.id) {
+                    Some(fresh) => fresh.clone(),
+                    None => record,
+                }
+            }),
+        )
     }
 
     /// The sessions of ticket `key` plus every session started in the last days, which is what

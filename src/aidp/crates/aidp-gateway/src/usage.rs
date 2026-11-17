@@ -13,6 +13,7 @@
 //! already filled in from the CLI's own `total_cost_usd`, so the aggregate
 //! only ever sums it.
 
+use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -168,12 +169,16 @@ fn bucket_key(record: &SessionRecord, group_by: &str) -> (String, Option<String>
     }
 }
 
-pub fn aggregate(
-    records: &[SessionRecord],
+pub fn aggregate<I>(
+    records: I,
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
-) -> anyhow::Result<UsageReport> {
+) -> anyhow::Result<UsageReport>
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let group_by = if group_by.is_empty() { "day" } else { group_by };
     if !matches!(group_by, "day" | "project" | "template" | "origin") {
         return Err(anyhow!(
@@ -188,7 +193,8 @@ pub fn aggregate(
     let mut buckets: std::collections::HashMap<String, UsageBucket> =
         std::collections::HashMap::new();
 
-    for r in records {
+    for record in records {
+        let r = record.borrow();
         if !in_range(&r.started_at, from, to) {
             continue;
         }

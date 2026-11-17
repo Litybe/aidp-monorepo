@@ -36,9 +36,11 @@ fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]
         .map(|record| session_tokens(record).total())
         .sum();
     TicketUse {
-        route: route_of_key_in(index, vault, key, records)
-            .as_deref()
-            .and_then(BudgetRoute::parse),
+        route: route_of_key_in(index, vault, key, || {
+            crate::cost_routes::template_route_of(records, key)
+        })
+        .as_deref()
+        .and_then(BudgetRoute::parse),
         tokens,
         generations: index.pixellab_of(key).generations,
     }

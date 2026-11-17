@@ -15,6 +15,7 @@ use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::{tier, PriceTable};
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Token counters of one slice of work.
@@ -325,13 +326,15 @@ pub fn ticket_cost(
 
 /// The dollars and the tokens of every ticket (or of the `wanted` ones) in one pass over `all`.
 /// A ticket's figures are those [`ticket_cost`] reports: same sessions, same order, same pricing.
-pub fn ticket_totals(
-    all: &[SessionRecord],
-    wanted: Option<&HashSet<&str>>,
-) -> BTreeMap<String, TicketCostBrief> {
+pub fn ticket_totals<I>(all: I, wanted: Option<&HashSet<&str>>) -> BTreeMap<String, TicketCostBrief>
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let table = PriceTable::from_env_or_embedded();
     let mut costs: BTreeMap<String, TicketCostBrief> = BTreeMap::new();
     for record in all {
+        let record = record.borrow();
         let Some(key) = ticket_of(record) else {
             continue;
         };
@@ -391,20 +394,28 @@ fn bucket_for<'a>(buckets: &'a mut HashMap<String, UsageBucket>, key: &str) -> &
 
 /// `GET /api/usage` for `groupBy=ticket|model|stage|route`.
 /// Stage buckets count the stage rows of the tickets that have a session in range.
-pub fn aggregate_contextual(
-    records: &[SessionRecord],
+pub fn aggregate_contextual<I>(
+    records: I,
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
     context: &CostContext,
-) -> UsageReport {
+) -> UsageReport
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let mut totals = UsageBucket {
         key: TOTAL_KEY.to_string(),
         ..UsageBucket::default()
     };
     let mut buckets: HashMap<String, UsageBucket> = HashMap::new();
-    let mut seen_tickets: Vec<&str> = Vec::new();
-    for record in records.iter().filter(|r| in_range(&r.started_at, from, to)) {
+    let mut seen_tickets: HashSet<String> = HashSet::new();
+    for record in records {
+        let record = record.borrow();
+        if !in_range(&record.started_at, from, to) {
+            continue;
+        }
         let tokens = session_tokens(record);
         add_session(&mut totals, record, &tokens);
         let ticket = ticket_of(record);
@@ -426,8 +437,8 @@ pub fn aggregate_contextual(
                 })
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
             _ => {
-                if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(ticket)) {
-                    seen_tickets.push(ticket);
+                if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(*ticket)) {
+                    seen_tickets.insert(ticket.to_string());
                 }
                 continue;
             }
@@ -443,7 +454,7 @@ pub fn aggregate_contextual(
     if group_by == GROUP_STAGE {
         for row in seen_tickets
             .iter()
-            .filter_map(|ticket| context.stages.get(*ticket))
+            .filter_map(|ticket| context.stages.get(ticket))
             .flatten()
         {
             let bucket = bucket_for(&mut buckets, &row.stage);
@@ -490,9 +501,17 @@ pub struct AnomalyReport {
 
 /// Flags the tickets whose token total has a modified z-score above the shared threshold.
 /// Fewer than three tickets, or a zero spread, flags nothing.
-pub fn anomalies(records: &[SessionRecord], from: Option<&str>, to: Option<&str>) -> AnomalyReport {
+pub fn anomalies<I>(records: I, from: Option<&str>, to: Option<&str>) -> AnomalyReport
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let mut per_ticket: BTreeMap<String, u64> = BTreeMap::new();
-    for record in records.iter().filter(|r| in_range(&r.started_at, from, to)) {
+    for record in records {
+        let record = record.borrow();
+        if !in_range(&record.started_at, from, to) {
+            continue;
+        }
         if let Some(ticket) = ticket_of(record) {
             *per_ticket.entry(ticket.to_string()).or_default() += session_tokens(record).total();
         }

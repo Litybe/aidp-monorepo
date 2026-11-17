@@ -1401,3 +1401,117 @@ fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
     );
     assert!(lock(&mgr.index).len() == 1, "reads never fill the index");
 }
+
+#[test]
+fn loading_fails_when_the_state_database_cannot_be_opened() {
+    let workspace = TempWorkspace::new("gateway-load-no-database");
+    let state_dir = workspace.child("state");
+    std::fs::create_dir_all(aidp_state::db_path(&state_dir)).unwrap();
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let error = SessionManager::try_load(&state_dir, bus, projects)
+        .err()
+        .expect("a state database that cannot be opened must stop the load");
+    let text = format!("{error:#}");
+    assert!(text.contains("state.db"), "{text}");
+    assert!(text.contains("cannot be opened"), "{text}");
+}
+
+const MANY_SESSIONS: usize = 1100;
+const MANY_TICKETS: usize = 40;
+const FLOW_ORIGIN: &str = "flow";
+
+fn seed_many(manager: &SessionManager) {
+    for index in 0..MANY_SESSIONS {
+        let mut record = sample_record();
+        record.id = format!("many-{index:05}");
+        record.started_at = format!(
+            "2026-10-{:02}T{:02}:{:02}:00.000Z",
+            1 + index / 1440 % 28,
+            index / 60 % 24,
+            index % 60
+        );
+        record.origin = Origin {
+            kind: FLOW_ORIGIN.to_string(),
+            r#ref: Some(format!("GH-{}", index % MANY_TICKETS)),
+            label: None,
+        };
+        record.usage = Some(TokenUsage {
+            input: 10,
+            output: index as u64 % 7,
+            cache_read: 100,
+            cache_create: 1,
+        });
+        record.cost_usd = Some(0.5);
+        crate::session_db::save(&manager.database, &record).unwrap();
+    }
+}
+
+fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
+    let state_dir = workspace.child("state");
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    SessionManager::load(&state_dir, bus, projects)
+}
+
+#[test]
+fn the_paged_read_matches_the_full_read_one_page_at_a_time() {
+    let workspace = TempWorkspace::new("gateway-paged-sessions");
+    let manager = manager_in(&workspace);
+    seed_many(&manager);
+    let query = SessionQuery {
+        with_ticket: true,
+        ..SessionQuery::default()
+    };
+    let full: Vec<String> = manager.query(&query).into_iter().map(|r| r.id).collect();
+    let (reads_before, _) = manager.database.io_counts();
+    let paged: Vec<String> = manager
+        .stream(query.clone())
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    let (reads_after, _) = manager.database.io_counts();
+    assert_eq!(paged.len(), MANY_SESSIONS);
+    assert_eq!(paged, full);
+    let pages = MANY_SESSIONS.div_ceil(crate::models::constants::session_sql::SESSION_PAGE_SIZE);
+    assert_eq!((reads_after - reads_before) as usize, pages);
+    let limited = SessionQuery {
+        limit: Some(300),
+        ..query
+    };
+    assert_eq!(manager.stream(limited).into_iter().count(), 300);
+}
+
+#[test]
+fn the_cost_reports_of_many_sessions_equal_those_of_the_full_list() {
+    let workspace = TempWorkspace::new("gateway-streamed-reports");
+    let manager = manager_in(&workspace);
+    seed_many(&manager);
+    let vault = workspace.child("vault");
+    let range = SessionQuery {
+        from: Some("2026-10-01T00:00:00.000Z".to_string()),
+        ..SessionQuery::default()
+    };
+    let all = manager.query(&range);
+    let streamed = manager.stream(range);
+    assert_eq!(all.len(), MANY_SESSIONS);
+
+    let expected = crate::usage::aggregate(&all, None, None, "day").unwrap();
+    let actual = crate::usage::aggregate(&streamed, None, None, "day").unwrap();
+    assert_eq!(json!(actual), json!(expected));
+
+    let expected = crate::cost_routes::anomaly_report(&all, None, None);
+    let actual = crate::cost_routes::anomaly_report(&streamed, None, None);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.n, MANY_TICKETS);
+
+    let expected = crate::cost_routes::usage_report(&all, None, None, "ticket", &vault);
+    let actual = crate::cost_routes::usage_report(&streamed, None, None, "ticket", &vault);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.totals.sessions as usize, MANY_SESSIONS);
+
+    let expected = crate::cost_routes::ticket_costs_report(&all, &vault, None);
+    let actual = crate::cost_routes::ticket_costs_report(&streamed, &vault, None);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.len(), MANY_TICKETS);
+}

@@ -6,6 +6,8 @@ pub const META_SESSIONS_IMPORTED: &str = "sessions_imported";
 pub const META_SESSIONS_REPORT: &str = "sessions_import_report";
 /// Extension of a legacy session record.
 pub const LEGACY_RECORD_EXTENSION: &str = ".json";
+/// Rows a paged read of the sessions holds in memory at once.
+pub const SESSION_PAGE_SIZE: usize = 256;
 /// Rows a `search` with no limit returns.
 pub const DEFAULT_SEARCH_LIMIT: usize = 200;
 

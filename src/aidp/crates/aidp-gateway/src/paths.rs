@@ -6,6 +6,26 @@ pub fn state_dir() -> anyhow::Result<PathBuf> {
     aidp_state::state_dir()
 }
 
+/// The warning for a daemon serving `served` while a CLI process resolves `resolved`; `None` when
+/// they are the same directory or the CLI resolution is unavailable.
+pub fn state_dir_mismatch_warning(
+    served: &std::path::Path,
+    resolved: Option<&std::path::Path>,
+) -> Option<String> {
+    let resolved = resolved?;
+    if aidp_state::vault_binding::normalize(served)
+        == aidp_state::vault_binding::normalize(resolved)
+    {
+        return None;
+    }
+    Some(format!(
+        "serving the state directory {} but `aidp` commands run from a shell resolve {} ($AIDP_GATEWAY_DIR, else ~/.aidp/gateway): set AIDP_GATEWAY_DIR={} in that shell or they will read another database",
+        served.display(),
+        resolved.display(),
+        served.display()
+    ))
+}
+
 /// The ai-dev-pipeline skill root: `$AIDP_SKILL_ROOT`, else the newest generation installed.
 pub fn skill_root() -> Option<PathBuf> {
     if let Ok(r) = std::env::var("AIDP_SKILL_ROOT") {
@@ -57,3 +77,7 @@ pub(crate) fn configured_skill_generation(root: &std::path::Path) -> String {
         .unwrap_or(crate::models::constants::engine::ENGINE_V7_ALIAS)
         .to_string()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/paths_tests.rs"]
+mod tests;
