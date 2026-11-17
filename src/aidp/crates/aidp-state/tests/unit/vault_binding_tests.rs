@@ -34,3 +34,15 @@ fn dropping_the_guard_unbinds() {
         .iter()
         .any(|(root, _)| *root == normalize(vault.path())));
 }
+
+#[test]
+fn an_unbound_vault_never_falls_back_to_the_default_database_in_a_test_binary() {
+    let vault = tempfile::tempdir().unwrap();
+    assert!(crate::paths::default_state_forbidden());
+    let error = resolve_for_vault(vault.path())
+        .err()
+        .expect("the fallback must be refused");
+    assert!(error
+        .to_string()
+        .contains(crate::models::constants::paths::DEFAULT_STATE_FORBIDDEN));
+}

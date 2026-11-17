@@ -10,5 +10,7 @@ pub mod vault_binding;
 
 pub use db::StateDb;
 pub use json_column::{from_json_text, to_json_text};
-pub use paths::{db_path, state_dir};
+pub use paths::{
+    db_path, default_state_dir, default_state_forbidden, forbid_default_state, home_dir, state_dir,
+};
 pub use vault_binding::{bind_vault, resolve_for_vault, unbind_vault, IsolatedState};
