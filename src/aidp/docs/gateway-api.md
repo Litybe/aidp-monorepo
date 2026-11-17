@@ -702,12 +702,14 @@ The current `SessionRecord`. `404` on an unknown id.
 
 ### `GET /api/sessions/:id/events`
 
-The full event list recorded so far (live in-memory buffer while running, the persisted JSONL
-otherwise). `404` on an unknown id.
+The events recorded so far: the in-memory window while the session is running and nothing was evicted,
+else the tail of the persisted JSONL (at most 8 MiB). A running session keeps only its most recent 1000
+events or 4 MiB in memory; the log file holds all of them. `404` on an unknown id.
 
 ### `GET /api/sessions/:id/stream`
 
-Server-Sent Events: replays every event recorded so far, then follows live, ending with
+Server-Sent Events: replays every event recorded so far (from the JSONL log, 200 at a time, then from the
+in-memory window), then follows live, ending with
 `{"type": "done", "status": ..., "exitCode": ...}` once the session finishes. `404` on an unknown id.
 
 ### `POST /api/sessions/:id/reply`
@@ -941,7 +943,7 @@ Two launch decisions worth knowing:
 
 ### `GET /api/usage`
 
-Aggregates token/cost usage across sessions (`usage.rs`, a pure function over the session records —
+Aggregates token/cost usage across sessions (`usage.rs`, a pure fold over the session records, read 256 at a time so memory stays flat —
 `SessionManager::search` is untouched by this Lot). Query parameters:
 
 | Param | Meaning |
@@ -2970,8 +2972,10 @@ otherwise. The daemon uses the same instance for its own search, ingestion and n
 
 The state is `stopped`, `loading` (a background thread reads the files), `running` or `error` (the load
 failed, `error` holds the message). Stopping drops the model and frees its memory, also while it loads.
-`autostart` is saved in `<state dir>/memory/model.json` (`{"autostart": bool}`); it defaults to true when
-the model is installed, and the daemon loads the model at start when it is true. Errors use the flat
+`autostart` is saved in `<state dir>/memory/model.json` (`{"autostart": bool, "idle_unload_minutes"?: n}`);
+it defaults to true when the model is installed, and the daemon loads the model at start when it is true.
+`idle_unload_minutes` (default 15, `0` never) unloads a model unused for that long; the next use loads it
+again. Changing `autostart` keeps it. Errors use the flat
 `{error, code}` body.
 
 | Route | Body | Answer |

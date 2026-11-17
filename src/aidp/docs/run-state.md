@@ -33,7 +33,9 @@ primary key. `run::save` generates no note. Agents never read a state file: they
 vault (the legacy `<workspace>/.aidp/pipelines/<run_id>` layout) resolves through its workspace root, which
 no daemon binding covers, so it uses the default state database of the process: `$AIDP_GATEWAY_DIR`, else
 `~/.aidp/gateway/state.db`. The CLI and the daemon therefore agree as long as they share that
-directory. Test binaries and processes with `AIDP_FORBID_DEFAULT_STATE` set refuse the default database;
+directory. `aidp gateway serve --state-dir X` warns at start, naming `AIDP_GATEWAY_DIR`, when X is not the
+directory a CLI process resolves; the daemon refuses to start when `X/state.db` cannot be opened (sessions
+are never kept in memory only). Test binaries and processes with `AIDP_FORBID_DEFAULT_STATE` set refuse the default database;
 tests bind their workspace with `aidp_state::IsolatedState` (`TempWorkspace` does it).
 
 ## One-time import
