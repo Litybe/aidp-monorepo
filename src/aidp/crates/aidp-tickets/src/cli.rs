@@ -271,6 +271,10 @@ pub fn edit(
         route_ticket(store, key, new_service, template.as_deref())?;
     }
 
+    let body_text = match &new_body {
+        Some(BodySource::Template) | None => None,
+        Some(source) => Some(read_body(source, key, "")?),
+    };
     store.update(key, |ticket, body, _| {
         if let Some(p) = priority {
             ticket.priority = p;
@@ -293,7 +297,11 @@ pub fn edit(
             ticket.epic = Some(e);
         }
         if let Some(source) = new_body {
-            *body = note::normalise_body(&read_body(&source, &ticket.key, &ticket.summary)?);
+            let text = match &body_text {
+                Some(text) => text.clone(),
+                None => read_body(&source, &ticket.key, &ticket.summary)?,
+            };
+            *body = note::normalise_body(&text);
         }
         Ok(())
     })?;

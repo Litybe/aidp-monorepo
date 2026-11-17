@@ -140,3 +140,21 @@ fn the_view_is_read_fresh_too() {
     let reopened = RunStore::open(&database, RUN_ID).unwrap();
     assert_eq!(reopened.row_status(PLAN), Some(NativeStageStatus::Running));
 }
+
+const CUSTOM_PRICING_VERSION: &str = "custom-2026-02-02";
+
+#[test]
+fn the_run_cost_is_stamped_with_the_price_table_loaded_before_the_transaction() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    let prices = PriceTable::from_json(&format!(
+        "{{\"pricing_version\":\"{CUSTOM_PRICING_VERSION}\",\"tiers\":{{}}}}"
+    ));
+    assert_eq!(prices.pricing_version(), CUSTOM_PRICING_VERSION);
+    store.finish_cost_with(&prices).unwrap();
+    let cost = cli_loads_the_run(&database).cost.unwrap();
+    assert_eq!(
+        cost.pricing_version.as_deref(),
+        Some(CUSTOM_PRICING_VERSION)
+    );
+}
