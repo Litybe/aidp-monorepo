@@ -1209,8 +1209,8 @@ impl Executor {
         if self.stopping.load(Ordering::SeqCst) {
             return 0;
         }
-        self.restore_resources();
         let mut active: Vec<IndexEntry> = self.store.index_active().into_values().collect();
+        self.restore_resources(&active);
         if let Some(owner_id) = owner_id {
             if let Some(position) = active.iter().position(|entry| {
                 self.store
@@ -1318,8 +1318,8 @@ impl Executor {
     }
 
     /// Rebuilds the holders from the persisted runs: a running pipeline step with a resource holds it.
-    fn restore_resources(self: &Arc<Self>) {
-        for entry in self.store.index_active().into_values() {
+    fn restore_resources(self: &Arc<Self>, active: &[IndexEntry]) {
+        for entry in active {
             let Ok((_, state)) = self.load(&entry.key) else {
                 continue;
             };

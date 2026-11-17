@@ -411,14 +411,14 @@ impl FlowEngine {
     /// What the live runs occupy: dev flows (worktrees) and, per project, the test flows that
     /// hold or wait for its main checkout.
     pub fn lane_load(&self) -> (usize, HashMap<String, usize>) {
-        let (dev, _, test) = self.lane_load_with_bugs(&HashSet::new());
+        let (dev, _, test) = self.lane_load_with_bugs(&HashSet::new);
         (dev, test)
     }
 
     /// [`Self::lane_load`] with the dev flows of the `bug_keys` tickets counted apart: `(dev, bug, test)`.
     pub fn lane_load_with_bugs(
         &self,
-        bug_keys: &HashSet<String>,
+        bug_keys: &dyn Fn() -> HashSet<String>,
     ) -> (usize, usize, HashMap<String, usize>) {
         let mut dev = 0;
         let mut bug = 0;
@@ -429,6 +429,7 @@ impl FlowEngine {
                 *test.entry(entry.service.unwrap_or_default()).or_insert(0) += 1;
             }
         }
+        let mut bug_keys_loaded: Option<HashSet<String>> = None;
         for entry in self.executor.store.index_active().into_values() {
             if entry.status.is_terminal() {
                 continue;
@@ -446,7 +447,10 @@ impl FlowEngine {
                         .or_insert(0) += 1;
                 }
             } else if !waits_on_merge(&state) {
-                if bug_keys.contains(&entry.key) {
+                if bug_keys_loaded
+                    .get_or_insert_with(bug_keys)
+                    .contains(&entry.key)
+                {
                     bug += 1;
                 } else {
                     dev += 1;

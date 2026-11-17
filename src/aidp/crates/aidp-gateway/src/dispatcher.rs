@@ -1229,8 +1229,16 @@ impl Dispatcher {
         );
 
         let catalog = self.catalog();
-        let bug_keys = store.bug_keys();
-        let mut holders = self.worktree_holders(store);
+        let bug_keys = if candidates.is_empty() {
+            HashSet::new()
+        } else {
+            store.bug_keys()
+        };
+        let mut holders = if candidates.is_empty() {
+            HashMap::new()
+        } else {
+            self.worktree_holders(store)
+        };
         let mut manual_warnings = exempt_manual_starts(
             &candidates,
             &mut holders,
@@ -1239,7 +1247,7 @@ impl Dispatcher {
         );
         let (dev_flows, bug_flows, test_flows) = lock(&self.flows)
             .as_ref()
-            .map(|engine| engine.lane_load_with_bugs(&bug_keys))
+            .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
             .unwrap_or_default();
         let mut dispatch_plan = plan::plan_with_lanes(
             &candidates,
