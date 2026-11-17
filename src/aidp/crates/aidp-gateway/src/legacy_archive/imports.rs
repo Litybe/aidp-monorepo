@@ -66,7 +66,7 @@ pub fn import_all(
         || {
             aidp_core::run::import_tree(database, &pipelines)
                 .context("importing the legacy runs")?;
-            Ok(run_failures(database, &pipelines)?)
+            run_failures(database, &pipelines)
         },
     );
     tracing::info!("legacy import: flows");

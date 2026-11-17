@@ -64,8 +64,7 @@ fn a_second_daemon_is_refused_before_it_binds_its_port() {
         Some(workspace.path().to_path_buf()),
         None,
     )
-    .err()
-    .expect("second daemon refused");
+    .expect_err("second daemon refused");
 
     assert!(
         format!("{refusal:#}").contains("daemon is running"),
