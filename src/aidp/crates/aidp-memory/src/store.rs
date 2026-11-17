@@ -8,11 +8,13 @@ use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
 use rusqlite::{params, Connection, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
+const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
 /// Path of the database under a gateway state directory.
 pub fn db_path(gateway_dir: &Path) -> PathBuf {
@@ -23,6 +25,8 @@ pub fn db_path(gateway_dir: &Path) -> PathBuf {
 pub struct MemoryStore {
     connection: Mutex<Connection>,
     path: Option<PathBuf>,
+    reader: Mutex<Option<Connection>>,
+    reader_opens: AtomicUsize,
 }
 
 impl MemoryStore {
@@ -53,6 +57,8 @@ impl MemoryStore {
         let store = Self {
             connection: Mutex::new(connection),
             path,
+            reader: Mutex::new(None),
+            reader_opens: AtomicUsize::new(0),
         };
         store.migrate()?;
         Ok(store)
@@ -88,17 +94,42 @@ impl MemoryStore {
         self.path.as_deref()
     }
 
-    /// Runs a read; a file database gets its own read-only connection (WAL), so reads never wait on writers.
+    /// Runs a read; a file database is read through one read-only connection (WAL, so reads never
+    /// wait on writers) kept for the next read. A read that starts while another holds it opens a
+    /// temporary connection instead.
     pub fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let Some(path) = &self.path else {
             return work(&self.lock());
         };
+        let Ok(mut shared) = self.reader.try_lock() else {
+            return work(&Self::open_reader(path)?);
+        };
+        if shared.is_none() {
+            *shared = Some(Self::open_reader(path)?);
+            self.reader_opens.fetch_add(1, Ordering::Relaxed);
+        }
+        let result = match shared.as_ref() {
+            Some(connection) => work(connection),
+            None => return Err(MemoryError::Conflict(READER_UNAVAILABLE.to_string())),
+        };
+        if result.is_err() {
+            *shared = None;
+        }
+        result
+    }
+
+    /// How many times the shared read connection was opened.
+    pub fn reader_opens(&self) -> usize {
+        self.reader_opens.load(Ordering::Relaxed)
+    }
+
+    fn open_reader(path: &Path) -> Result<Connection> {
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        work(&connection)
+        Ok(connection)
     }
 
     /// Runs a write inside one transaction, committed when `work` succeeds.
