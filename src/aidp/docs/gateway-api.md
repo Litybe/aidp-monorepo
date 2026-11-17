@@ -278,6 +278,25 @@ Startup prints a warning when `AIDP_UI_TOKEN` is unset, mirroring the existing `
 warning, and a second warning when read-only mode is on. The CLI client (`client.rs`) sends
 `Authorization: Bearer $AIDP_UI_TOKEN` on every request when that variable is set.
 
+## Shutdown route
+
+`POST /api/gateway/shutdown` stops the daemon through the same ordered path as Ctrl+C: the request
+sends on the stop channel `serve()` already waits on, then flows, native runs and sessions are
+stopped and their threads joined. The process exits with the Ctrl+C exit code (`0`).
+
+- Access: the gate of every mutating route. Read-only mode answers `403`; an `Origin` outside the
+  allowlist answers `403`; a daemon started with a required token answers `401` without
+  `X-Aidp-Token` or `Authorization: Bearer`.
+- Loopback only: a peer that is not a loopback address (or whose address is unknown) gets
+  `403 {"error": "shutdown is accepted from the loopback address only"}`, token or not, so a phone on
+  the LAN cannot stop a daemon bound to `0.0.0.0`.
+- Answer: `202 {"stopping": true, "alreadyStopping": false}`, sent and flushed before the stop is
+  requested. The listener closes once the ordered stop reaches it.
+- Idempotent: a call while the daemon is already stopping answers `202` with
+  `"alreadyStopping": true`.
+
+`aidp gateway stop [--url <daemon>]` calls it.
+
 ## Request body bound — LOC-25
 
 `http.rs::handle()` bounds what it reads from a request before it routes it. The limit is
@@ -1384,7 +1403,7 @@ Pure liveness probe, answered from memory: no disk access, no subprocess, no loc
 Same auth rules as every other route.
 
 ```json
-{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.12.0" }
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.13.0" }
 ```
 
 ### `GET /api/diagnostics`

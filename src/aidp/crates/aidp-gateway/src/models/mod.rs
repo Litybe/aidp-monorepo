@@ -77,6 +77,7 @@ pub mod flow_pull_request;
 pub mod flow_reply;
 pub mod flow_runtime;
 pub mod gateway_http_error;
+pub mod gateway_stop_accepted;
 pub mod gateway_unreachable;
 pub mod gh_pr_view;
 pub mod hosted_permission_request;
