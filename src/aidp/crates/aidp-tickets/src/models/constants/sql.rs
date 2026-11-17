@@ -56,3 +56,7 @@ pub const SELECT_IMPORTED_NOTE_PATH: &str =
     "SELECT path FROM ticket_imported_notes WHERE key = ?1 LIMIT 1";
 /// The write counter of a ticket row.
 pub const SELECT_TICKET_REVISION: &str = "SELECT revision FROM tickets WHERE key = ?1";
+/// The archived flag of a ticket row.
+pub const SELECT_TICKET_ARCHIVED: &str = "SELECT archived FROM tickets WHERE key = ?1";
+/// How many notes have a recorded import hash.
+pub const COUNT_IMPORTED_NOTES: &str = "SELECT COUNT(*) FROM ticket_imported_notes";

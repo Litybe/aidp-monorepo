@@ -5,7 +5,8 @@ use crate::ledger::{self, Event};
 use crate::model::Ticket;
 use crate::models::bad_fragment::BadFragment;
 use crate::models::constants::sql::{
-    COUNT_TICKETS, IMPORT_TICKET, RECORD_IMPORTED_NOTE, TICKET_EXISTS, UPSERT_META,
+    COUNT_TICKETS, IMPORT_TICKET, RECORD_IMPORTED_NOTE, SELECT_TICKET_ARCHIVED,
+    SELECT_TICKET_REVISION, TICKET_EXISTS, UPSERT_META,
 };
 use crate::models::constants::state_keys::*;
 use crate::note;
@@ -127,6 +128,59 @@ pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> any
         outcome.fragments.len()
     );
     mark_journal_repaired(transaction)
+}
+
+/// One-time recovery for a database whose version 9 migration dropped the recorded hashes.
+/// A note gets its hash back only when it parses to exactly the row the import would have
+/// written (same ticket, body, extra keys and archived flag) and the row still carries its import
+/// revision. A row that differs in any way, or was written since, stays a conflict.
+pub(crate) fn recover_hashes(transaction: &Connection, vault_root: &Path) -> anyhow::Result<()> {
+    let mut recovered = 0usize;
+    let mut claimed = std::collections::BTreeSet::new();
+    for (path, archived) in legacy_notes(&vault_root.join(LEGACY_TODO_DIR)) {
+        let Ok((ticket, body, extra, text)) = read_note(&path) else {
+            continue;
+        };
+        if claimed.contains(&ticket.key)
+            || !is_untouched(transaction, &ticket, &body, &extra, archived)?
+        {
+            continue;
+        }
+        claimed.insert(ticket.key.clone());
+        record_hash(transaction, &ticket.key, &path, &text, archived)?;
+        recovered += 1;
+    }
+    transaction.execute(
+        UPSERT_META,
+        [META_NOTE_HASHES_RECOVERED, &chrono::Utc::now().to_rfc3339()],
+    )?;
+    tracing::info!("recovered the import hash of {recovered} legacy note(s)");
+    Ok(())
+}
+
+fn is_untouched(
+    transaction: &Connection,
+    ticket: &Ticket,
+    body: &str,
+    extra: &serde_yaml::Mapping,
+    archived: bool,
+) -> anyhow::Result<bool> {
+    let revision: Option<i64> = transaction
+        .query_row(SELECT_TICKET_REVISION, [&ticket.key], |row| row.get(0))
+        .optional()?;
+    if revision != Some(IMPORTED_REVISION) {
+        return Ok(false);
+    }
+    let stored_archived: bool =
+        transaction.query_row(SELECT_TICKET_ARCHIVED, [&ticket.key], |row| row.get(0))?;
+    let Some((stored, stored_body, stored_extra)) = ticket_rows::fetch(transaction, &ticket.key)?
+    else {
+        return Ok(false);
+    };
+    Ok(stored_archived == archived
+        && stored_body == body
+        && stored_extra == *extra
+        && serde_json::to_value(&stored)? == serde_json::to_value(ticket)?)
 }
 
 /// Every legacy ticket note of `todo` with whether it sits in an `archive/` folder, in a stable order.

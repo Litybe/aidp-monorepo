@@ -6,6 +6,8 @@ pub const META_TICKETS_IMPORTED: &str = "tickets_imported";
 pub const META_IMPORT_REPORT: &str = "tickets_import_report";
 /// `meta` row set once the legacy journal was re-read for events lost to concatenated lines.
 pub const META_JOURNAL_REPAIRED: &str = "tickets_journal_repaired";
+/// `meta` row set once the note hashes lost by the first version 9 migration were recovered.
+pub const META_NOTE_HASHES_RECOVERED: &str = "tickets_note_hashes_recovered";
 /// `meta` row holding the last allocated ticket number.
 pub const META_COUNTER: &str = "tickets.counter";
 /// `meta` row holding the budget guard's learned statistics.
@@ -40,3 +42,6 @@ pub const LEGACY_GITHUB_SYNC_FILE: &str = "github-sync.json";
 pub const LEGACY_NOTE_EXTENSION: &str = ".md";
 /// Legacy dispatcher state, kept under the legacy machine-state folder.
 pub const LEGACY_DISPATCHER_FILE: &str = "dispatcher.json";
+
+/// Write counter of a ticket row nothing wrote since the import (the column default).
+pub const IMPORTED_REVISION: i64 = 1;

@@ -8,10 +8,10 @@
 
 use crate::config;
 use crate::import;
-use crate::models::constants::sql::{SELECT_META, UPSERT_META};
+use crate::models::constants::sql::{COUNT_IMPORTED_NOTES, SELECT_META, UPSERT_META};
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_TICKETS_IMPORTED, META_VAULT_ROOT,
-    ROUTING_FILE,
+    CONFIG_FILE, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
+    META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
 };
 use aidp_state::StateDb;
 use anyhow::Context;
@@ -63,10 +63,13 @@ pub fn prepare(
         && database
             .read(|connection| Ok(meta_get(connection, META_JOURNAL_REPAIRED)?))?
             .is_none();
+    let needs_recovery = imported.is_some()
+        && vault_root.join(LEGACY_TODO_DIR).is_dir()
+        && database.read(|connection| Ok(hashes_missing(connection)?))?;
     let vault_exists = vault_root.is_dir();
     let needs_record = recorded.is_none() && vault_exists;
     let needs_import = imported.is_none() && vault_root.join(LEGACY_TODO_DIR).is_dir();
-    if needs_record || needs_import || needs_repair {
+    if needs_record || needs_import || needs_repair || needs_recovery {
         database.write(|transaction| {
             if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
                 transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
@@ -76,6 +79,9 @@ pub fn prepare(
             } else if needs_repair && meta_get(transaction, META_JOURNAL_REPAIRED)?.is_none() {
                 import::repair_journal(transaction, vault_root)?;
             }
+            if needs_recovery && hashes_missing(transaction)? {
+                import::recover_hashes(transaction, vault_root)?;
+            }
             Ok(())
         })?;
     }
@@ -83,6 +89,15 @@ pub fn prepare(
         database.mark_ready(&ready_key);
     }
     finish(config_dir, database)
+}
+
+/// Whether the one-time hash recovery still has to run: no marker and no recorded hash.
+fn hashes_missing(connection: &Connection) -> rusqlite::Result<bool> {
+    if meta_get(connection, META_NOTE_HASHES_RECOVERED)?.is_some() {
+        return Ok(false);
+    }
+    let recorded: i64 = connection.query_row(COUNT_IMPORTED_NOTES, [], |row| row.get(0))?;
+    Ok(recorded == 0)
 }
 
 fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result<VaultState> {

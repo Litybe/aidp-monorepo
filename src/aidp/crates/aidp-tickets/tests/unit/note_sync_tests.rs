@@ -1,6 +1,9 @@
 use super::*;
 use crate::model::Status;
 use crate::models::constants::sql::{MARK_ARCHIVED, SELECT_TICKET_REVISION, UPDATE_SERVICE};
+use crate::models::constants::state_keys::{
+    META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED,
+};
 use crate::store::{ListFilter, TicketStore};
 use aidp_testkit::TempWorkspace;
 use std::fs;
@@ -224,4 +227,154 @@ fn a_note_that_failed_to_parse_is_kept_in_the_report_until_it_is_fixed() {
     assert!(outcome.unreadable.is_empty());
     assert_eq!(outcome.imported.len(), 1);
     assert_eq!(unreadable_count(&database), 0);
+}
+
+const LEGACY_SCHEMA_VERSION: usize = 8;
+
+/// A state database of an earlier build: migrations 1 to 8 applied by hand, the notes imported
+/// with their hash recorded in the version 8 table (keyed by ticket key).
+fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::path::PathBuf {
+    let file = aidp_state::db_path(&workspace.path().join("state"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut connection = rusqlite::Connection::open(&file).unwrap();
+    for script in aidp_state::models::constants::schema::MIGRATIONS
+        .iter()
+        .take(LEGACY_SCHEMA_VERSION)
+    {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, "user_version", LEGACY_SCHEMA_VERSION)
+        .unwrap();
+    let transaction = connection.transaction().unwrap();
+    for (path, archived) in legacy_notes(&vault.join("TODO")) {
+        let (ticket, body, extra, text) = read_note(&path).unwrap();
+        crate::ticket_rows::write(
+            &transaction,
+            IMPORT_TICKET,
+            &ticket,
+            &body,
+            &extra,
+            archived,
+        )
+        .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, 1)",
+                rusqlite::params![ticket.key, path.display().to_string(), hash_text(&text), archived],
+            )
+            .unwrap();
+    }
+    for (key, value) in [
+        (META_TICKETS_IMPORTED, "2026-11-10T00:00:00Z"),
+        (META_JOURNAL_REPAIRED, "2026-11-10T00:00:00Z"),
+        ("vault_root", vault.to_str().unwrap()),
+    ] {
+        transaction.execute(UPSERT_META, [key, value]).unwrap();
+    }
+    transaction.commit().unwrap();
+    file
+}
+
+#[test]
+fn recorded_hashes_survive_the_migration_to_the_path_keyed_table() {
+    let workspace = TempWorkspace::new("note-migrate-hashes");
+    let vault = vault(&workspace);
+    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    let file = legacy_database_with_hashes(&workspace, &vault);
+    let database = Arc::new(StateDb::open(&file).unwrap());
+    TicketStore::open_with(&vault, database.clone()).unwrap();
+    let kept: i64 = database
+        .read(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM ticket_imported_notes", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(kept, 2);
+    assert!(assert_same_answer(&database, &vault).conflicts.is_empty());
+    let edited = NOTE_A.replace("test en échec", "test edité à la main");
+    write(&vault.join("TODO").join(SERVICE).join("GH-378.md"), &edited);
+    assert_eq!(assert_same_answer(&database, &vault).conflicts.len(), 1);
+}
+
+fn lose_the_hashes(database: &StateDb) {
+    database
+        .write(|transaction| {
+            transaction.execute("DELETE FROM ticket_imported_notes", [])?;
+            transaction.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                [META_NOTE_HASHES_RECOVERED],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn hashes_lost_by_the_old_migration_are_recovered_only_for_untouched_notes() {
+    let workspace = TempWorkspace::new("note-recover-hashes");
+    let vault = vault(&workspace);
+    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    let database = database(&workspace);
+    TicketStore::open_with(&vault, database.clone()).unwrap();
+    lose_the_hashes(&database);
+    drop(database);
+    let reopened = Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap());
+    TicketStore::open_with(&vault, reopened.clone()).unwrap();
+    assert!(assert_same_answer(&reopened, &vault).conflicts.is_empty());
+}
+
+#[test]
+fn recovery_leaves_a_modified_database_row_a_conflict() {
+    let workspace = TempWorkspace::new("note-recover-modified");
+    let vault = vault(&workspace);
+    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    let database = database(&workspace);
+    let store = TicketStore::open_with(&vault, database.clone()).unwrap();
+    store
+        .update("GH-378", |ticket, _, _| {
+            ticket.summary = "edited in the database".to_string();
+            Ok(())
+        })
+        .unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute("UPDATE tickets SET revision = 1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    lose_the_hashes(&database);
+    drop(store);
+    drop(database);
+    let reopened = Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap());
+    TicketStore::open_with(&vault, reopened.clone()).unwrap();
+    let outcome = assert_same_answer(&reopened, &vault);
+    assert_eq!(outcome.conflicts.len(), 1);
+    assert_eq!(outcome.conflicts[0].key.as_deref(), Some("GH-378"));
+}
+
+#[test]
+fn recovery_leaves_a_row_with_a_bumped_revision_a_conflict_and_runs_once() {
+    let workspace = TempWorkspace::new("note-recover-revision");
+    let vault = vault(&workspace);
+    let database = database(&workspace);
+    TicketStore::open_with(&vault, database.clone()).unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute("UPDATE tickets SET revision = 2", [])?;
+            Ok(())
+        })
+        .unwrap();
+    lose_the_hashes(&database);
+    drop(database);
+    let reopened = Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap());
+    TicketStore::open_with(&vault, reopened.clone()).unwrap();
+    assert_eq!(assert_same_answer(&reopened, &vault).conflicts.len(), 1);
+    let marker = reopened
+        .read(|connection| Ok(meta_get(connection, META_NOTE_HASHES_RECOVERED)?))
+        .unwrap();
+    assert!(marker.is_some());
 }
