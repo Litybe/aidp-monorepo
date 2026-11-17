@@ -10,6 +10,7 @@ pub mod external;
 pub mod external_agents;
 pub mod facts;
 pub mod http_routes;
+pub mod import;
 pub mod lock;
 pub mod ownership;
 pub mod pipeline_inputs;
@@ -428,7 +429,7 @@ impl FlowEngine {
                 *test.entry(entry.service.unwrap_or_default()).or_insert(0) += 1;
             }
         }
-        for entry in self.executor.store.index().into_values() {
+        for entry in self.executor.store.index_active().into_values() {
             if entry.status.is_terminal() {
                 continue;
             }
@@ -629,10 +630,7 @@ impl FlowEngine {
     /// Open human decisions of every active run, as inbox entries of kind `flow.human`.
     pub fn inbox_entries(&self) -> Vec<InboxEntry> {
         let mut entries = Vec::new();
-        for entry in self.executor.store.index().into_values() {
-            if !is_active(entry.status) {
-                continue;
-            }
+        for entry in self.executor.store.index_active().into_values() {
             let runtime = self.executor.store.load_runtime(&entry.repo, &entry.key);
             for item in runtime
                 .inbox

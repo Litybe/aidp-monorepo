@@ -4,8 +4,8 @@ description: >
   Investigates one broken pipeline incident for the daemon's doctor: a flow
   ended failed or escalated, a native run stopped paused, a step stayed
   running after its run ended, or a step waited external for over 30
-  minutes. The daemon gathers the evidence bundle (flow state.json, journal
-  and runtime, run-state.json, native-run.json (both exported from the state database), the stage replies and
+  minutes. The daemon gathers the evidence bundle (flow state, journal
+  and runtime exported from the state database, run-state.json, native-run.json (both exported from the state database), the stage replies and
   results, the filtered tail of daemon.err.log, the PR status, the Unity
   status, and for bugs that do not converge bug-history.json,
   test-infra.json, pr-lag.json and shared-patterns.json) before the run

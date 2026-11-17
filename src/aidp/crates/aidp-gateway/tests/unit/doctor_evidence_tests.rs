@@ -46,17 +46,17 @@ fn the_log_tail_keeps_the_lines_of_the_incident_and_the_warnings() {
 #[test]
 fn the_bundle_copies_the_flow_files_and_indexes_them() {
     let root = TempWorkspace::new("doctor-bundle");
-    let flow_dir = root.child("flow");
-    std::fs::create_dir_all(&flow_dir).unwrap();
-    std::fs::write(flow_dir.join("state.json"), "{}").unwrap();
-    std::fs::write(flow_dir.join("journal.jsonl"), "{}\n").unwrap();
     let bundle = root.child("bundle");
     let candidate = candidate();
     let files = write_bundle(
         &bundle,
         &EvidenceSource {
             candidate: &candidate,
-            flow_dir: Some(flow_dir),
+            flow: Some(FlowExport {
+                state: "{}".to_string(),
+                runtime: "{}".to_string(),
+                journal: "{}\n".to_string(),
+            }),
             run: None,
             state_dir: root.path(),
             pr_status: Some(json!({ "number": 4 })),
@@ -71,7 +71,7 @@ fn the_bundle_copies_the_flow_files_and_indexes_them() {
     let evidence = bundle.join(EVIDENCE_DIR);
     assert!(evidence.join("flow-state.json").is_file());
     assert!(evidence.join("flow-journal.jsonl").is_file());
-    assert!(!evidence.join("flow-runtime.json").exists());
+    assert!(evidence.join("flow-runtime.json").is_file());
     let index: Value =
         serde_json::from_str(&std::fs::read_to_string(evidence.join(EVIDENCE_INDEX_FILE)).unwrap())
             .unwrap();

@@ -41,8 +41,8 @@ makes an incident, and the only thing the doctor does is resume that run.
 
 The doctor runs on its own thread, started after the flow engine. Its first pass waits 30 seconds,
 then it passes every 60 seconds. It is never called from `reconcile_all`, which also runs at
-startup before the HTTP server: detection reads `state.json`, `runtime.json` and the index from
-disk, and the live runs from memory, and takes no run lock. An action calls the flow engine like
+startup before the HTTP server: detection reads the active rows of the `flows` table
+(an indexed query), and the live runs from memory, and takes no run lock. An action calls the flow engine like
 any API caller; the doctor never holds a run's lock when it does.
 
 Each pass:
@@ -111,7 +111,7 @@ approved) with the bundle as its workspace:
 ```
 <vault>/Pipelines/<repo>/<KEY>/doctor/<incident>/      (Pipelines/doctor/<incident>/ outside a flow)
   evidence/incident.json          the incident and the list of copied files
-  evidence/flow-state.json        state.json of the flow
+  evidence/flow-state.json        state of the flow, exported from the state database
   evidence/flow-journal.jsonl     journal of the flow
   evidence/flow-runtime.json      sessions, waits, inbox of the flow
   evidence/run-state.json         of the run behind the step, when there is one (exported from the state database)

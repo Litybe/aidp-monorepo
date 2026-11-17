@@ -22,6 +22,7 @@ use crate::flows::executor::Executor;
 use crate::flows::facts;
 use crate::flows::registry::SessionState;
 use crate::flows::registry::{FlowAction, SubprocessAction};
+use crate::flows::store::FlowExport;
 use crate::flows::FlowEngine;
 use crate::models::constants::doctor::{
     AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
@@ -225,9 +226,8 @@ impl Doctor {
         let executor = self.executor();
         let flows: Vec<DoctorFlowSnapshot> = executor
             .store()
-            .index()
+            .index_active()
             .into_values()
-            .filter(|entry| crate::flows::store::is_active(entry.status))
             .filter_map(|entry| {
                 let state = executor.store().load_state(&entry.repo, &entry.key)?;
                 let runtime = executor.store().load_runtime(&entry.repo, &entry.key);
@@ -620,7 +620,7 @@ impl Doctor {
     fn investigate(&self, incident: &DoctorIncident) {
         let id = incident.candidate.id.clone();
         let bundle = self.bundle_dir(&incident.candidate);
-        let (project_id, flow_dir, pr_status) = self.flow_context(&incident.candidate);
+        let (project_id, flow, pr_status) = self.flow_context(&incident.candidate);
         let Some(project_id) = project_id.or_else(|| incident.candidate.project_id.clone()) else {
             self.close(
                 &id,
@@ -643,7 +643,7 @@ impl Doctor {
         let convergence = self.convergence(&incident.candidate, pr_status.as_ref());
         let source = evidence::EvidenceSource {
             candidate: &incident.candidate,
-            flow_dir,
+            flow,
             run,
             state_dir: &self.deps.state_dir,
             pr_status,
@@ -899,11 +899,11 @@ impl Doctor {
         request
     }
 
-    /// The project id, the flow directory and the live PR status of a flow incident.
+    /// The project id, the stored flow export and the live PR status of a flow incident.
     fn flow_context(
         &self,
         candidate: &DoctorCandidate,
-    ) -> (Option<String>, Option<PathBuf>, Option<Value>) {
+    ) -> (Option<String>, Option<FlowExport>, Option<Value>) {
         let executor = self.executor();
         let Ok((repo, state)) = executor.load(&candidate.key) else {
             return (None, None, None);
@@ -913,10 +913,10 @@ impl Doctor {
             .sessions
             .project_for(&state.ticket)
             .map(|project| project.id);
-        let flow_dir = executor.store().flow_dir(&repo, &candidate.key);
+        let flow = executor.store().export(&repo, &candidate.key);
         let source = executor.registry().pr_status_source();
         let pr_status = facts::status_within(source, &candidate.ticket, LIVE_STATUS_TIMEOUT);
-        (project, Some(flow_dir), pr_status)
+        (project, flow, pr_status)
     }
 
     /// Reads the end of the running investigation, then decides, acts and reports.

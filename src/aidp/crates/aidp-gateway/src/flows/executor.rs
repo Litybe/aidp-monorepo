@@ -12,7 +12,7 @@ use super::registry::{
     ActionContext, PipelineLaunch, ProbeContext, Registry, SessionStart, SessionState,
     DEFAULT_AUTONOMOUS, WITH_AUTONOMOUS, WITH_AUTO_APPROVE_GATES, WITH_ENGINE,
 };
-use super::store::{is_active, FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
+use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
@@ -1210,12 +1210,7 @@ impl Executor {
             return 0;
         }
         self.restore_resources();
-        let mut active: Vec<IndexEntry> = self
-            .store
-            .index()
-            .into_values()
-            .filter(|entry| is_active(entry.status))
-            .collect();
+        let mut active: Vec<IndexEntry> = self.store.index_active().into_values().collect();
         if let Some(owner_id) = owner_id {
             if let Some(position) = active.iter().position(|entry| {
                 self.store
@@ -1324,12 +1319,7 @@ impl Executor {
 
     /// Rebuilds the holders from the persisted runs: a running pipeline step with a resource holds it.
     fn restore_resources(self: &Arc<Self>) {
-        for entry in self
-            .store
-            .index()
-            .into_values()
-            .filter(|entry| is_active(entry.status))
-        {
+        for entry in self.store.index_active().into_values() {
             let Ok((_, state)) = self.load(&entry.key) else {
                 continue;
             };

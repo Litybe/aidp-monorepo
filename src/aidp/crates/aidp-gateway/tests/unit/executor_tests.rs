@@ -1157,12 +1157,13 @@ fn it_state_is_written_before_effects_and_list_filters_by_status() {
         .join("Pipelines")
         .join(REPO)
         .join("LOC-19");
-    wait_for("state and journal files", || {
-        ticket_dir.join("flow/state.json").is_file()
-            && ticket_dir.join("flow/journal.jsonl").is_file()
+    wait_for("state and journal rows", || {
+        let store = engine.executor().store();
+        store.load_state(REPO, "LOC-19").is_some() && !store.read_journal(REPO, "LOC-19").is_empty()
     });
-    let note = std::fs::read_to_string(ticket_dir.join("_flow.md")).unwrap();
-    assert!(note.starts_with("---\n") && note.contains("| develop |"));
+    assert!(!ticket_dir.join("flow/state.json").exists());
+    assert!(!ticket_dir.join("flow/journal.jsonl").exists());
+    assert!(!ticket_dir.join("_flow.md").exists());
 
     assert_eq!(engine.list(Some("running"), Some(SERVICE)).len(), 1);
     assert!(engine.list(Some("done"), None).is_empty());

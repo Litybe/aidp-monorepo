@@ -15,6 +15,7 @@ pub mod flow_facts;
 pub mod flow_inputs;
 pub mod flow_probes;
 pub mod flow_shutdown;
+pub mod flow_sql;
 pub mod launch_policy;
 pub mod native_permissions;
 pub mod native_shutdown;
