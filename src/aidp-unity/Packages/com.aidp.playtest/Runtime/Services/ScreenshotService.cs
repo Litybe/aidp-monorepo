@@ -5,12 +5,19 @@ using UnityEngine;
 
 namespace Aidp.Playtest
 {
-    /// <summary>Captures d'ecran (ScreenCapture) en PNG. Sans rendu (batchmode -nographics), la capture est sautee, jamais fatale.</summary>
+    /// <summary>Captures d'ecran (ScreenCapture) en PNG. Sans fenetre (batchmode), la capture est sautee, jamais fatale.</summary>
     public static class ScreenshotService
     {
         /// <summary>Capture a la fin de la frame ; <paramref name="onDone"/> recoit true si le fichier existe.</summary>
         public static IEnumerator CaptureTo(string absolutePath, Action<bool> onDone)
         {
+            // WaitForEndOfFrame ne reprend jamais en batchmode (pas de fenetre) : le scenario resterait bloque hors de tout timeout.
+            if (Application.isBatchMode)
+            {
+                onDone?.Invoke(false);
+                yield break;
+            }
+
             yield return new WaitForEndOfFrame();
             bool ok = false;
             Texture2D texture = null;
