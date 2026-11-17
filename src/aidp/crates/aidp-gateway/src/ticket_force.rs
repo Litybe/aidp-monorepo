@@ -93,26 +93,28 @@ pub fn force_ticket(
 ) -> anyhow::Result<TicketForceReply> {
     let target = ForceTarget::parse(&request.target)
         .ok_or_else(|| refusal(ApiStatus::BadRequest, UNKNOWN_TARGET))?;
-    let (mut ticket, body, extra) = store.get(key)?;
+    let (ticket, _, _) = store.get(key)?;
     let flow = flow_to_restart(store, flows, &ticket, target)?;
     let aborted = match flows.filter(|engine| engine.has_active_run(key)) {
         Some(engine) => engine.abort(key, FORCE_ACTOR).map(|_| true)?,
         None => false,
     };
     let now = SystemClock.now_utc();
-    let from = ticket.status;
     let to = target.status();
-    ticket.status = to;
-    if let Some(phase) = target.phase() {
-        ticket.autopilot.set_phase(phase, now);
-    }
-    ticket.autopilot.blocked_reason =
-        (target == ForceTarget::Blocked).then(|| FORCED_BLOCKED_REASON.to_string());
-    if let Some(name) = flow.as_deref() {
-        ticket.autopilot.flow = Some(name.to_string());
-        ticket.autopilot.started_at = Some(now);
-    }
-    store.save(&mut ticket, &body, &extra)?;
+    let (ticket, from) = store.update_with(key, |ticket, _, _| {
+        let from = ticket.status;
+        ticket.status = to;
+        if let Some(phase) = target.phase() {
+            ticket.autopilot.set_phase(phase, now);
+        }
+        ticket.autopilot.blocked_reason =
+            (target == ForceTarget::Blocked).then(|| FORCED_BLOCKED_REASON.to_string());
+        if let Some(name) = flow.as_deref() {
+            ticket.autopilot.flow = Some(name.to_string());
+            ticket.autopilot.started_at = Some(now);
+        }
+        Ok(from)
+    })?;
     let reason = journal_reason(target, request.reason.as_deref());
     ledger::append(
         store.vault_root(),

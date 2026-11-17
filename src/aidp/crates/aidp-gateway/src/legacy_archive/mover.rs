@@ -28,6 +28,7 @@ pub const REAL_OPS: FileOps<'static> = FileOps {
 };
 
 /// Moves `source` to `destination`, creating its parents; never overwrites a different file.
+#[cfg(test)]
 pub fn move_path(source: &Path, destination: &Path) -> anyhow::Result<()> {
     let outcome = move_tree(source, destination, &REAL_OPS);
     match outcome.error {

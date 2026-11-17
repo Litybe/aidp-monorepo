@@ -346,34 +346,35 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let tickets = TicketStore::open(vault)?;
         let ticket_key = pipeline_inputs::ticket_key(state);
-        let (mut ticket, body, extra) = tickets.get(ticket_key)?;
-        let from = ticket.status;
-        let flow_changed = ticket.autopilot.flow.as_deref() != Some(state.def.id.as_str());
-        if from == target && !flow_changed {
-            return Ok(());
-        }
-        let moves = from != target;
-        if moves {
-            guard(from, target, Actor::Flow, false)?;
-            ticket.status = target;
-        }
-        if target == Status::Blocked {
-            let refused = state.steps.values().any(|step| {
-                step.status == StepStatus::Escalated
-                    && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
-            });
-            let reason = if refused {
-                FlowTicketReason::Budget
-            } else if state.status == FlowStatus::Failed {
-                FlowTicketReason::Failed
-            } else {
-                FlowTicketReason::Escalated
-            };
-            ticket.autopilot.blocked_reason = Some(reason.as_str().to_string());
-        }
-        ticket.autopilot.flow = Some(state.def.id.clone());
-        tickets.save(&mut ticket, &body, &extra)?;
-        if moves {
+        let from = tickets.update(ticket_key, |ticket, _, _| {
+            let from = ticket.status;
+            let flow_changed = ticket.autopilot.flow.as_deref() != Some(state.def.id.as_str());
+            if from == target && !flow_changed {
+                return Ok(None);
+            }
+            let moves = from != target;
+            if moves {
+                guard(from, target, Actor::Flow, false)?;
+                ticket.status = target;
+            }
+            if target == Status::Blocked {
+                let refused = state.steps.values().any(|step| {
+                    step.status == StepStatus::Escalated
+                        && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
+                });
+                let reason = if refused {
+                    FlowTicketReason::Budget
+                } else if state.status == FlowStatus::Failed {
+                    FlowTicketReason::Failed
+                } else {
+                    FlowTicketReason::Escalated
+                };
+                ticket.autopilot.blocked_reason = Some(reason.as_str().to_string());
+            }
+            ticket.autopilot.flow = Some(state.def.id.clone());
+            Ok(Some((from, moves)))
+        })?;
+        if let Some((from, true)) = from {
             ledger::append(
                 vault,
                 &ledger::Event {

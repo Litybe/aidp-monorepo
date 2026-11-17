@@ -2539,9 +2539,10 @@ fn route_ticket_http(
     TicketStore::check_service(store.vault_root(), service, false)?;
     store.move_to_service(key, service)?;
     if let Some(t) = template {
-        let (mut ticket, body, extra) = store.get(key)?;
-        ticket.template = Some(t.to_string());
-        store.save(&mut ticket, &body, &extra)?;
+        store.update(key, |ticket, _, _| {
+            ticket.template = Some(t.to_string());
+            Ok(())
+        })?;
     }
     Ok(json!({ "key": key }))
 }
@@ -2556,11 +2557,12 @@ fn transition_ticket_http(
     reason: Option<String>,
     force: bool,
 ) -> anyhow::Result<Value> {
-    let (mut ticket, body, extra) = store.get(key)?;
-    let from = ticket.status;
-    model::guard(from, to, Actor::Human, force)?;
-    ticket.status = to;
-    store.save(&mut ticket, &body, &extra)?;
+    let from = store.update(key, |ticket, _, _| {
+        let from = ticket.status;
+        model::guard(from, to, Actor::Human, force)?;
+        ticket.status = to;
+        Ok(from)
+    })?;
     ledger::append(
         store.vault_root(),
         &Event {
@@ -2592,9 +2594,10 @@ fn transition_ticket_http(
 /// Puts the ticket in `phase` and, for a GitHub mirror, writes the matching state label
 /// (`to-test`, `testing`); a label failure is left to the next label write-back.
 fn apply_phase_http(store: &TicketStore, key: &str, phase: model::Phase) -> anyhow::Result<()> {
-    let (mut ticket, body, extra) = store.get(key)?;
-    ticket.autopilot.set_phase(phase, SystemClock.now_utc());
-    store.save(&mut ticket, &body, &extra)?;
+    let (ticket, _) = store.update_with(key, |ticket, _, _| {
+        ticket.autopilot.set_phase(phase, SystemClock.now_utc());
+        Ok(())
+    })?;
     if ticket.github.is_some() && phase != model::Phase::Dev {
         let port = aidp_integrations::github_issues::GhIssuePort::new();
         if let Err(error) =
@@ -2716,13 +2719,14 @@ fn manual_start_ticket(
     if let Some(service) = &overrides.service {
         store.move_to_service(key, service)?;
     }
-    let (mut ticket, body, extra) = store.get(key)?;
-    overrides.apply(&mut ticket);
-    if transition {
-        ticket.status = Status::Queued;
-    }
-    ticket.autopilot.manual_priority = Some(true);
-    store.save(&mut ticket, &body, &extra)?;
+    store.update(key, |ticket, _, _| {
+        overrides.apply(ticket);
+        if transition {
+            ticket.status = Status::Queued;
+        }
+        ticket.autopilot.manual_priority = Some(true);
+        Ok(())
+    })?;
     if transition {
         ledger::append(
             store.vault_root(),
