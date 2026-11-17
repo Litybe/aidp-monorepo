@@ -17,6 +17,13 @@ pub enum Msg {
     ServiceDone(usize),
     /// The log files of this service (index) were truncated by a start: tail from 0.
     TailReset(usize),
+    /// An operation (start / stop) concerning this service (index) begins.
+    OpBegin(usize),
+    /// The operation ended (stopped, start failed, or service up / exited / bound): one
+    /// final read.
+    OpEnd(usize),
+    /// The service exited by itself: one final read.
+    SelfExit(usize),
     /// The close sequence finished: every service is stopped.
     ExitReady,
     Status([bool; 3]),

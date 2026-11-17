@@ -4,6 +4,7 @@ use crate::jobs::{log, Msg, Tx};
 use crate::pidfile::{self, Attach, PidEntry};
 use crate::process_handle::{self, ProcHandle, TreeJob, WaitResult};
 use crate::spec::{self, Spec};
+use crate::startup;
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -231,6 +232,7 @@ impl Services {
                 WaitResult::Exited => {
                     if clear(&slots, kind, &h, &pid) {
                         log(&tx, format!("[{}] exited", kind.tag()));
+                        let _ = tx.send(Msg::SelfExit(kind.idx()));
                     }
                 }
                 other => {
@@ -260,6 +262,29 @@ impl Services {
 
     /// Starts a service unless it is already running.
     pub fn start(&self, kind: Kind, cfg: &Config, tx: &Tx) {
+        let _ = tx.send(Msg::OpBegin(kind.idx()));
+        let handle = self
+            .start_inner(kind, cfg, tx)
+            .then(|| lock(&self.slots[kind.idx()]).handle.clone())
+            .flatten();
+        match handle {
+            // Spawned: the operation lasts until the service is up (or exited, or the bound).
+            Some(h) => {
+                let (cfg, tx) = (cfg.clone(), tx.clone());
+                thread::spawn(move || {
+                    let mut probe = startup::real(kind, h, &cfg);
+                    let _ = startup::wait(&mut probe, startup::BOUND, startup::STEP);
+                    let _ = tx.send(Msg::OpEnd(kind.idx()));
+                });
+            }
+            None => {
+                let _ = tx.send(Msg::OpEnd(kind.idx()));
+            }
+        }
+    }
+
+    /// Returns true when a process was spawned.
+    fn start_inner(&self, kind: Kind, cfg: &Config, tx: &Tx) -> bool {
         if lock(&self.slots[kind.idx()]).unmanaged.is_some() {
             // Maybe it has exited since: look again, otherwise refuse a second instance.
             self.try_attach(kind, cfg, tx);
@@ -273,25 +298,30 @@ impl Services {
                     ),
                 );
                 let _ = tx.send(Msg::Status(self.all_status()));
-                return;
+                return false;
             }
         }
         if self.status(kind) {
             log(tx, format!("[{}] already running", kind.label()));
-            return;
+            return false;
         }
         log(tx, format!("[{}] starting", kind.label()));
         let spec = match self.build_spec(kind, cfg) {
             Ok(s) => s,
             Err(e) => {
                 log(tx, format!("[{}] cannot start: {e}", kind.tag()));
-                return;
+                return false;
             }
         };
-        if let Err(e) = self.spawn(kind, cfg, &spec, tx) {
-            log(tx, format!("[{}] cannot start: {e}", kind.tag()));
-        }
+        let ok = match self.spawn(kind, cfg, &spec, tx) {
+            Ok(()) => true,
+            Err(e) => {
+                log(tx, format!("[{}] cannot start: {e}", kind.tag()));
+                false
+            }
+        };
         let _ = tx.send(Msg::Status(self.all_status()));
+        ok
     }
 
     fn build_spec(&self, kind: Kind, cfg: &Config) -> Result<Spec, String> {
@@ -376,6 +406,12 @@ impl Services {
     /// waited on through the handle; `TerminateProcess` only follows a failure or a timeout.
     /// Web stops its whole job object / process group, desk is terminated.
     pub fn stop(&self, kind: Kind, cfg: &Config, tx: &Tx) {
+        let _ = tx.send(Msg::OpBegin(kind.idx()));
+        self.stop_inner(kind, cfg, tx);
+        let _ = tx.send(Msg::OpEnd(kind.idx()));
+    }
+
+    fn stop_inner(&self, kind: Kind, cfg: &Config, tx: &Tx) {
         let (handle, job, unmanaged) = {
             let mut s = lock(&self.slots[kind.idx()]);
             (s.handle.clone(), s.job.take(), s.unmanaged)

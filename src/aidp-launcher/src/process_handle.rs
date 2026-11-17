@@ -12,6 +12,7 @@ pub enum WaitResult {
     /// The process has exited.
     Exited,
     /// Still running after the timeout.
+    #[cfg_attr(not(windows), allow(dead_code))]
     TimedOut,
     /// The wait itself failed (`WAIT_FAILED`, abandoned, ...): the state is unknown. Never
     /// treat it as "alive" in a loop: callers log it once and stop waiting.
@@ -29,6 +30,15 @@ pub fn classify_wait(ret: u32, last_error: impl FnOnce() -> u32) -> WaitResult {
         // WAIT_FAILED (0xFFFFFFFF), WAIT_ABANDONED (0x80) or anything unexpected.
         _ => WaitResult::Failed(last_error()),
     }
+}
+
+/// Result of `ProcHandle::wait_input_idle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleResult {
+    Idle,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    TimedOut,
+    Unknown,
 }
 
 /// Why `OpenProcess` / `open` failed.
@@ -93,6 +103,12 @@ impl ProcHandle {
     /// pid file must not be deleted on an unknown state). No process creation, no disk.
     pub fn is_alive(&self) -> bool {
         self.wait(Some(Duration::ZERO)) != WaitResult::Exited
+    }
+
+    /// Waits until the process has no pending input (a GUI process finished starting), at
+    /// most `timeout`. `Idle` also for a console process; `Unknown` when the OS cannot say.
+    pub fn wait_input_idle(&self, timeout: Duration) -> IdleResult {
+        sys::wait_input_idle(&self.inner, self.pid, timeout)
     }
 
     /// Waits for the process to exit. `None` blocks forever.
@@ -165,7 +181,7 @@ pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
 #[cfg(windows)]
 mod sys {
     use super::Duration;
-    use super::{classify_wait, WaitResult};
+    use super::{classify_wait, IdleResult, WaitResult};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
@@ -186,8 +202,9 @@ mod sys {
     };
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, OpenThread, QueryFullProcessImageNameW, ResumeThread,
-        TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SET_QUOTA, PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
+        TerminateProcess, WaitForInputIdle, WaitForSingleObject, INFINITE,
+        PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
     };
 
     /// `ERROR_INVALID_PARAMETER`: what `OpenProcess` returns for a pid that does not exist.
@@ -221,6 +238,7 @@ mod sys {
         let h = unsafe {
             OpenProcess(
                 SYNCHRONIZE
+                    | PROCESS_QUERY_INFORMATION // WaitForInputIdle
                     | PROCESS_QUERY_LIMITED_INFORMATION
                     | PROCESS_TERMINATE
                     | PROCESS_SET_QUOTA,
@@ -270,6 +288,16 @@ mod sys {
         let ret = unsafe { WaitForSingleObject(h.0, ms) };
         // SAFETY: reads the calling thread's last error.
         classify_wait(ret, || unsafe { GetLastError() })
+    }
+
+    pub fn wait_input_idle(h: &Inner, _pid: u32, timeout: Duration) -> IdleResult {
+        let ms = timeout.as_millis().min(u128::from(INFINITE - 1)) as u32;
+        // SAFETY: valid handle with SYNCHRONIZE | PROCESS_QUERY_INFORMATION access.
+        match unsafe { WaitForInputIdle(h.0, ms) } {
+            0 => IdleResult::Idle,
+            258 => IdleResult::TimedOut, // WAIT_TIMEOUT
+            _ => IdleResult::Unknown,    // WAIT_FAILED (no queue, ...)
+        }
     }
 
     /// Resumes the threads of a process created suspended (Toolhelp snapshot of the system
@@ -372,7 +400,7 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::{Duration, WaitResult};
+    use super::{Duration, IdleResult, WaitResult};
     use std::io;
     use std::time::Instant;
 
@@ -430,6 +458,10 @@ mod sys {
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
         }
+    }
+
+    pub fn wait_input_idle(_h: &Inner, _pid: u32, _timeout: Duration) -> IdleResult {
+        IdleResult::Unknown // no such notion: the caller falls back to its bound
     }
 
     pub fn terminate(_h: &Inner, pid: u32, group: bool) -> bool {
