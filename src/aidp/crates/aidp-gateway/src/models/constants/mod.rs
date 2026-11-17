@@ -39,6 +39,7 @@ pub mod runtime_api;
 pub mod session_context;
 pub mod session_profile;
 pub mod session_resume;
+pub mod session_sql;
 pub mod skill_paths;
 pub mod slow_request;
 pub mod static_ui;

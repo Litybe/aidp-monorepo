@@ -52,7 +52,9 @@ use std::time::Duration as StdDuration;
 use tracing::{error, info, warn};
 
 const LAUNCH_DIR: &str = "launch";
-const DISPATCHER_STATE_FILE: &str = "dispatcher.json";
+const LEGACY_DISPATCHER_STATE_FILE: &str = "dispatcher.json";
+/// `meta` row holding the dispatcher state document.
+const META_DISPATCHER_STATE: &str = "dispatcher_state";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
 const DEFAULT_TICK_SECONDS: u64 = 60;
 const DISPATCHER_ORIGIN_KIND: &str = "dispatcher";
@@ -203,11 +205,26 @@ fn branch_for_ticket(issue_type: IssueType, key: &str) -> String {
     format!("{prefix}{key}")
 }
 
-/// `dispatcher.json`, in the state directory of the vault's database.
-fn dispatcher_state_path(vault_root: &Path) -> PathBuf {
+/// The legacy `dispatcher.json` of the vault's state directory, read once to seed the database.
+fn legacy_state_path(vault_root: &Path) -> PathBuf {
     aidp_tickets::state_access::state_dir(vault_root)
         .unwrap_or_default()
-        .join(DISPATCHER_STATE_FILE)
+        .join(LEGACY_DISPATCHER_STATE_FILE)
+}
+
+/// The persisted dispatcher state: the `meta` row, else the legacy file.
+fn load_state(vault_root: &Path) -> DispatcherState {
+    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE).unwrap_or_else(
+        || crate::store::read_json(&legacy_state_path(vault_root), DispatcherState::default()),
+    )
+}
+
+/// The state without the fields that change on every tick, as the text compared before a write.
+fn persisted_form(state: &DispatcherState) -> Option<String> {
+    let mut stable = state.clone();
+    stable.last_tick_at = String::new();
+    stable.last_reason = String::new();
+    serde_json::to_string(&stable).ok()
 }
 
 /// Sleep up to `total` duration, waking every ~200ms to check the shutdown flag.
@@ -506,6 +523,8 @@ fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
 
 /// The resident dispatcher.
 pub struct Dispatcher {
+    /// The persisted form of the last state written, so an unchanged state is not written again.
+    last_written_state: Mutex<Option<String>>,
     /// Vault root from `aidp_core::vault::resolve_global`; empty when no vault is configured.
     /// Every tick then no-ops after a one-time warning.
     vault_root: PathBuf,
@@ -994,9 +1013,9 @@ impl Dispatcher {
         let initial_state = if vault_root.as_os_str().is_empty() {
             DispatcherState::default()
         } else {
-            let path = dispatcher_state_path(&vault_root);
-            crate::store::read_json(&path, DispatcherState::default())
+            load_state(&vault_root)
         };
+        let written = persisted_form(&initial_state);
         let skill_root = sessions.configured_skill_root();
         Arc::new(Dispatcher {
             vault_root,
@@ -1006,6 +1025,7 @@ impl Dispatcher {
             projects,
             bus,
             state: Mutex::new(initial_state),
+            last_written_state: Mutex::new(written),
             skill_root,
             last_sync: Mutex::new(None),
             catalog_cache: Mutex::new(None),
@@ -1364,7 +1384,7 @@ impl Dispatcher {
             }
         };
 
-        crate::ticket_sync::after_tick(&self.vault_root);
+        crate::ticket_sync::after_tick(&store);
 
         let cfg = store.config().dispatcher.clone();
 
@@ -1845,9 +1865,18 @@ impl Dispatcher {
 
     fn write_state(&self, store: &TicketStore, state: &DispatcherState) {
         *lock(&self.state) = state.clone();
-        let path = dispatcher_state_path(store.vault_root());
-        if let Err(e) = crate::store::write_json(&path, state) {
-            error!("cannot write {}: {e}", path.display());
+        let form = persisted_form(state);
+        let mut last = lock(&self.last_written_state);
+        if *last == form {
+            return;
+        }
+        match aidp_tickets::state_access::save_document(
+            store.vault_root(),
+            META_DISPATCHER_STATE,
+            state,
+        ) {
+            Ok(()) => *last = form,
+            Err(e) => error!("cannot persist the dispatcher state: {e:#}"),
         }
     }
 
@@ -2057,7 +2086,7 @@ impl Dispatcher {
                 json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track })
             }
         };
-        let inputs_path = dispatcher_state_path(store.vault_root())
+        let inputs_path = legacy_state_path(store.vault_root())
             .with_file_name(LAUNCH_DIR)
             .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
         if let Err(e) = write_inputs_file(&inputs_path, &inputs_value) {

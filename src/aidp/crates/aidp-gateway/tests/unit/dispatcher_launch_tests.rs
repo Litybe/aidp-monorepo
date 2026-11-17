@@ -117,6 +117,7 @@ fn rig(tag: &str, config: &str) -> Rig {
         projects,
         bus,
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),

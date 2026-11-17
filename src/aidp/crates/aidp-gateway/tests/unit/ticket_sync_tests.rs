@@ -151,6 +151,26 @@ fn the_background_pass_writes_back_the_label_of_a_changed_status() {
 #[test]
 fn after_tick_does_nothing_without_a_configured_repository() {
     let workspace = vault(false);
-    after_tick(workspace.path());
+    after_tick(&TicketStore::open(workspace.path()).unwrap());
     assert!(!RUNNING.load(Ordering::SeqCst));
+}
+
+#[test]
+fn after_tick_spawns_nothing_once_every_mirror_was_pushed() {
+    let workspace = vault(true);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let port = FakeGithub {
+        issues: vec![issue(12, "CA-1 le dash", &["dev", "aidp:ready"])],
+        ..FakeGithub::default()
+    };
+    run(&store, &port, &SyncRequest::default()).unwrap();
+    *LAST_PULL.lock().unwrap() = Some(Instant::now());
+    background_pass(workspace.path(), &port, false);
+    let writes_before = port.edits.lock().unwrap().len();
+    after_tick(&store);
+    assert!(
+        !RUNNING.load(Ordering::SeqCst),
+        "no thread for an unchanged mirror"
+    );
+    assert_eq!(port.edits.lock().unwrap().len(), writes_before);
 }

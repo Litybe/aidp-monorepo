@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::enums::PermissionMode;
+use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
 
 /// Pause between two probes of a held child's release flag.
@@ -434,9 +435,9 @@ fn purge_orphaned_removes_only_orphaned_records_and_their_files() {
     assert!(mgr.get("orphan-a").is_none());
     assert!(mgr.get("orphan-b").is_none());
 
-    assert!(!sessions_dir.join("orphan-a.json").exists());
+    assert!(sessions_dir.join("orphan-a.json").exists());
     assert!(!sessions_dir.join("orphan-a.events.jsonl").exists());
-    assert!(!sessions_dir.join("orphan-b.json").exists());
+    assert!(sessions_dir.join("orphan-b.json").exists());
     assert!(!sessions_dir.join("orphan-b.events.jsonl").exists());
     assert!(sessions_dir.join("keep-me.json").exists());
 }
@@ -1152,6 +1153,7 @@ fn scratch_session(manager: &SessionManager, project_id: &str, id: &str) -> Work
     record.project_id = project_id.to_string();
     record.cwd = workspace.path.to_string_lossy().to_string();
     record.workspace = Some(workspace.clone());
+    manager.save(&record);
     lock(&manager.index).insert(id.to_string(), record);
     workspace
 }
@@ -1357,4 +1359,45 @@ fn an_explicit_workspace_on_an_unrelated_path_is_still_refused() {
         .expect("unrelated path must be refused");
     let refusal = error.downcast_ref::<ApiRefusal>().expect("typed refusal");
     assert_eq!(refusal.status, crate::models::enums::ApiStatus::Forbidden);
+}
+
+#[test]
+fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
+    let ws = TempWorkspace::new("gateway-session-startup");
+    let state_dir = ws.path().join("state");
+    let sessions_dir = state_dir.join("sessions");
+    ensure_dir(&sessions_dir);
+    for (id, status, title) in [
+        ("past-a", SessionStatus::Done, "alpha"),
+        ("past-b", SessionStatus::Failed, "beta"),
+        ("was-running", SessionStatus::Running, "gamma"),
+        ("waiting", SessionStatus::Queued, "delta"),
+    ] {
+        let mut rec = sample_record();
+        rec.id = id.to_string();
+        rec.status = status;
+        rec.title = Some(title.to_string());
+        write_json(&sessions_dir.join(format!("{id}.json")), &rec).unwrap();
+    }
+    let before = std::fs::read(sessions_dir.join("was-running.json")).unwrap();
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let mgr = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+
+    let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
+    assert_eq!(resident, vec!["waiting".to_string()]);
+    assert_eq!(mgr.total(), 4);
+    assert_eq!(mgr.get("past-a").unwrap().status, SessionStatus::Done);
+    assert_eq!(
+        mgr.get("was-running").unwrap().status,
+        SessionStatus::Orphaned
+    );
+    assert_eq!(mgr.list(Some(SessionStatus::Done), None, 0).len(), 1);
+    let found = mgr.search(None, None, Some("BET"), 10);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "past-b");
+    assert_eq!(
+        std::fs::read(sessions_dir.join("was-running.json")).unwrap(),
+        before
+    );
+    assert!(lock(&mgr.index).len() == 1, "reads never fill the index");
 }

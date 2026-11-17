@@ -7,7 +7,7 @@ use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
-    SELECT_BY_PR, UPSERT_TICKET,
+    SELECT_BY_PR, SELECT_LATEST_UPDATE, UPSERT_TICKET,
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
@@ -61,6 +61,8 @@ pub struct ListFilter {
     pub source: Option<Source>,
     /// Include archived tickets too. Default `false`.
     pub archived: bool,
+    /// Only tickets written after this instant, in milliseconds.
+    pub updated_since_ms: Option<i64>,
 }
 
 impl TicketStore {
@@ -164,6 +166,21 @@ impl TicketStore {
     pub fn note_text(&self, key: &str, service: &str) -> Option<String> {
         let (ticket, body, extra) = self.get(key).ok()?;
         (ticket.service == service).then(|| crate::note::render(&ticket, &body, &extra))
+    }
+
+    /// The latest write time, in milliseconds, among the mirrors of `source` written after
+    /// `since_ms`; `None` when none was. One indexed aggregate, no row is loaded.
+    pub fn latest_update_since(&self, source: Source, since_ms: i64) -> Option<i64> {
+        self.database
+            .read(|connection| {
+                Ok(connection.query_row(
+                    SELECT_LATEST_UPDATE,
+                    rusqlite::params![source.as_str(), since_ms],
+                    |row| row.get::<_, Option<i64>>(0),
+                )?)
+            })
+            .ok()
+            .flatten()
     }
 
     /// Keys of the live (not archived) bug tickets, from one indexed query.
@@ -446,6 +463,11 @@ fn stamp_of(path: &Path) -> Stamp {
     fs::metadata(path)
         .ok()
         .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
+}
+
+/// `config.yaml` of `dir`, re-read only when its stamp changed.
+pub(crate) fn cached_config(dir: &Path) -> Config {
+    load_configs(dir).0
 }
 
 fn load_configs(dir: &Path) -> (Config, Routing) {

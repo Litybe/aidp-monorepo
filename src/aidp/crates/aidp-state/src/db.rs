@@ -5,7 +5,7 @@ use crate::models::constants::pragmas::*;
 use crate::paths::db_path;
 use anyhow::Context;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -16,6 +16,7 @@ static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::ne
 pub struct StateDb {
     connection: Mutex<Connection>,
     path: Option<PathBuf>,
+    ready_keys: Mutex<HashSet<String>>,
 }
 
 impl StateDb {
@@ -72,6 +73,7 @@ impl StateDb {
         Ok(StateDb {
             connection: Mutex::new(connection),
             path,
+            ready_keys: Mutex::new(HashSet::new()),
         })
     }
 
@@ -84,6 +86,22 @@ impl StateDb {
     /// Path of the database file; `None` for an in-memory database.
     pub fn file_path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// True once `mark_ready` recorded `key` on this handle: a check already done for it.
+    pub fn is_ready(&self, key: &str) -> bool {
+        self.ready_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(key)
+    }
+
+    /// Records that the check named `key` succeeded on this handle, so callers skip it next time.
+    pub fn mark_ready(&self, key: &str) {
+        self.ready_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_string());
     }
 
     /// Schema version stored in the database.

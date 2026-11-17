@@ -37,9 +37,13 @@ pub fn prepare(
         .file_path()
         .and_then(Path::parent)
         .map(Path::to_path_buf);
+    let expected = binding_root.display().to_string();
+    let ready_key = format!("{}|{expected}", vault_root.display());
+    if database.is_ready(&ready_key) {
+        return finish(config_dir, database);
+    }
     let imported = database.read(|connection| Ok(meta_get(connection, META_TICKETS_IMPORTED)?))?;
     let recorded = database.read(|connection| Ok(meta_get(connection, META_VAULT_ROOT)?))?;
-    let expected = binding_root.display().to_string();
     match recorded {
         Some(existing) if existing != expected => anyhow::bail!(
             "the state database {} serves the vault {existing}, not {expected}: pass --state-dir (or set AIDP_GATEWAY_DIR) to a directory of its own for this vault",
@@ -60,6 +64,11 @@ pub fn prepare(
             Ok(())
         })?;
     }
+    database.mark_ready(&ready_key);
+    finish(config_dir, database)
+}
+
+fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result<VaultState> {
     if let Some(dir) = &config_dir {
         ensure_default_config(dir)?;
     }

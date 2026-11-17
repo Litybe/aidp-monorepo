@@ -572,12 +572,20 @@ impl RateLimitGuard {
 
 impl BudgetGuard for RateLimitGuard {
     fn ticket_ceiling(&self, ticket: &str) -> Option<crate::ticket_ceiling::CeilingHit> {
-        let records = self.sessions.list(None, None, TICKET_SESSIONS_LIMIT);
+        let records = self.sessions.query(&crate::models::SessionQuery {
+            ticket: Some(ticket.to_string()),
+            limit: Some(TICKET_SESSIONS_LIMIT),
+            ..Default::default()
+        });
         crate::ticket_ceiling::exceeded(&self.vault_root, ticket, &records)
     }
 
     fn raise_ticket_ceiling(&self, ticket: &str) {
-        let records = self.sessions.list(None, None, TICKET_SESSIONS_LIMIT);
+        let records = self.sessions.query(&crate::models::SessionQuery {
+            ticket: Some(ticket.to_string()),
+            limit: Some(TICKET_SESSIONS_LIMIT),
+            ..Default::default()
+        });
         crate::ticket_ceiling::raise(&self.vault_root, ticket, &records);
     }
 
