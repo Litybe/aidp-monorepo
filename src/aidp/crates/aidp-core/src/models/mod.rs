@@ -16,6 +16,7 @@ pub mod git;
 pub mod knowledge_settings;
 pub(crate) mod loop_request;
 pub(crate) mod loop_signal;
+pub mod persisted_base;
 pub mod pipeline;
 pub(crate) mod plan_request;
 pub mod port;

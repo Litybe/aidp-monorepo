@@ -5,6 +5,7 @@ use super::{overall_status, RunState, RunStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_sql::*;
+use crate::models::persisted_base::PersistedBase;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use aidp_state::StateDb;
 use anyhow::Context;
@@ -77,6 +78,77 @@ pub fn write_run(
 
 /// [`write_run`] stamping the row `updated_at_ms` instead of now, as the import does.
 pub fn write_run_at(
+    transaction: &Transaction,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+    updated_at_ms: i64,
+) -> anyhow::Result<()> {
+    if let Some(merged) = merged_with_stored(transaction, state)? {
+        return write_run_row(transaction, &merged, native, updated_at_ms);
+    }
+    write_run_row(transaction, state, native, updated_at_ms)
+}
+
+/// The state to store when another writer changed the row since `state` was loaded: every field
+/// `state` changed keeps its value, every other field takes the stored one. `None` when nothing
+/// changed meanwhile or `state` was not loaded from the database.
+fn merged_with_stored(
+    transaction: &Transaction,
+    state: &RunState,
+) -> anyhow::Result<Option<RunState>> {
+    let Some(base_text) = state.persisted_base.0.as_deref() else {
+        return Ok(None);
+    };
+    let stored: Option<String> = transaction
+        .query_row(SELECT_RUN_DATA, [&state.run_id], |row| row.get(0))
+        .optional()?;
+    let Some(stored_text) = stored.filter(|text| text != base_text) else {
+        return Ok(None);
+    };
+    let (Ok(base), Ok(stored)) = (
+        serde_json::from_str::<serde_json::Value>(base_text),
+        serde_json::from_str::<serde_json::Value>(&stored_text),
+    ) else {
+        return Ok(None);
+    };
+    let mine = serde_json::to_value(state)?;
+    let merged = merge_fields(&base, &stored, &mine);
+    let mut merged_state: RunState =
+        serde_json::from_value(merged).context("merging concurrent run state writes")?;
+    merged_state.persisted_base = PersistedBase(None);
+    Ok(Some(merged_state))
+}
+
+/// Top-level three-way merge: a field `mine` changed from `base` wins, the rest comes from `stored`.
+pub(crate) fn merge_fields(
+    base: &serde_json::Value,
+    stored: &serde_json::Value,
+    mine: &serde_json::Value,
+) -> serde_json::Value {
+    let (Some(base), Some(stored), Some(mine)) =
+        (base.as_object(), stored.as_object(), mine.as_object())
+    else {
+        return mine.clone();
+    };
+    let mut merged = stored.clone();
+    let names: std::collections::BTreeSet<&String> = base.keys().chain(mine.keys()).collect();
+    for name in names {
+        if base.get(name) == mine.get(name) {
+            continue;
+        }
+        match mine.get(name) {
+            Some(value) => {
+                merged.insert(name.clone(), value.clone());
+            }
+            None => {
+                merged.remove(name);
+            }
+        }
+    }
+    serde_json::Value::Object(merged)
+}
+
+fn write_run_row(
     transaction: &Transaction,
     state: &RunState,
     native: Option<&NativeColumns>,
@@ -206,8 +278,10 @@ type RunRecordParts = (
 
 fn build(data: String, parts: RunRecordParts) -> anyhow::Result<RunRecord> {
     let (native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance) = parts;
+    let mut state: RunState = serde_json::from_str(&data).context("parsing a stored run state")?;
+    state.persisted_base = PersistedBase(Some(Arc::from(data.as_str())));
     Ok(RunRecord {
-        state: serde_json::from_str(&data).context("parsing a stored run state")?,
+        state,
         native,
         status,
         is_final,
