@@ -18,10 +18,10 @@
 //!
 //! [`BudgetStats`] is the learning half: it keeps, per template, the last 30
 //! observed utilization deltas per dispatcher run and derives a p75 reserve
-//! from them, persisted at `<vault_root>/TODO/.state/budget-stats.json`.
+//! from them, persisted in the `meta` table of the state database.
 
+use crate::models::constants::state_keys::META_BUDGET_STATS;
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use chrono::{SecondsFormat, TimeZone, Utc};
@@ -281,7 +281,7 @@ struct TemplateStats {
     deltas_7d: Vec<f64>,
 }
 
-/// The budget guard's learning store: `<vault_root>/TODO/.state/budget-stats.json`.
+/// The budget guard's learning store, a JSON document of the state database.
 ///
 /// Snake_case on the wire deliberately — unlike the rest of this crate's
 /// camelCase types, this file is not part of the gateway's camelCase wire
@@ -295,42 +295,15 @@ pub struct BudgetStats {
 }
 
 impl BudgetStats {
-    /// Load `<vault_root>/TODO/.state/budget-stats.json`. A missing, empty,
-    /// or corrupt file yields [`BudgetStats::default`] — never an error; a
-    /// syntactically invalid file is reported on stderr first, the same
-    /// tolerant contract as [`crate::config::load`].
+    /// Loads the statistics of the vault's state database. A missing or invalid
+    /// document yields [`BudgetStats::default`], never an error.
     pub fn load(vault_root: &Path) -> BudgetStats {
-        let file = Self::path(vault_root);
-        let text = match fs::read_to_string(&file) {
-            Ok(t) => t,
-            Err(_) => return BudgetStats::default(),
-        };
-        if text.trim().is_empty() {
-            return BudgetStats::default();
-        }
-        match serde_json::from_str(&text) {
-            Ok(stats) => stats,
-            Err(e) => {
-                tracing::warn!("invalid {}: {e}; falling back to defaults", file.display());
-                BudgetStats::default()
-            }
-        }
+        crate::state_access::load_document(vault_root, META_BUDGET_STATS).unwrap_or_default()
     }
 
-    /// Persist to `<vault_root>/TODO/.state/budget-stats.json`, atomically
-    /// (via [`crate::store::write_atomic`], which also creates the `.state`
-    /// directory if needed).
+    /// Persists the statistics to the vault's state database.
     pub fn save(&self, vault_root: &Path) -> anyhow::Result<()> {
-        let file = Self::path(vault_root);
-        let content = serde_json::to_string_pretty(self)?;
-        crate::store::write_atomic(&file, &content)
-    }
-
-    fn path(vault_root: &Path) -> std::path::PathBuf {
-        vault_root
-            .join("TODO")
-            .join(".state")
-            .join("budget-stats.json")
+        crate::state_access::save_document(vault_root, META_BUDGET_STATS, self)
     }
 
     /// The reserve per run to use for a dispatch mix: for each window, the

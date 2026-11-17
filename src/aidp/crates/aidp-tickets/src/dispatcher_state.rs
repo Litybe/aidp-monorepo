@@ -1,4 +1,4 @@
-//! `<vault>/TODO/.state/dispatcher.json`'s CANONICAL writer shape
+//! `dispatcher.json`'s CANONICAL writer shape (in the state directory)
 //! (F-review__review_maintainability-4): what `aidp-gateway`'s dispatcher
 //! actually writes, every tick.
 //!
@@ -24,8 +24,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// `<vault>/TODO/.state/dispatcher.json`'s exact shape — a contract shared
-/// with `_TODO.md`'s renderer and `docs/gateway-api.md`. Every field is
+/// `dispatcher.json`'s exact shape — a contract shared
+/// with `docs/gateway-api.md`. Every field is
 /// always serialized (no `skip_serializing_if` anywhere in this shape) so
 /// the key set never varies with the values — see
 /// `dispatcher_state_shape_is_stable` in `aidp-gateway::dispatcher`'s tests.
@@ -107,7 +107,7 @@ pub struct SkippedEntry {
 
 /// Lot 10a's flat, always-populated budget verdict — the wire shape shared
 /// by the dispatcher that writes it, `index.rs`'s tolerant reader (renders
-/// `_TODO.md`'s Budget section), and `GET /api/dispatcher`. Do not rename or
+/// the dashboard), and `GET /api/dispatcher`. Do not rename or
 /// reorder a field: all three agree on this exact key set, pinned below by
 /// `budget_state_key_set_is_stable`. The rich `budget::Verdict` -> this flat
 /// struct conversion lives in `aidp-gateway`, not here — this module stays a

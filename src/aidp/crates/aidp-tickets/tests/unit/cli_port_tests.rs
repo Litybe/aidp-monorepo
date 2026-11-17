@@ -129,15 +129,13 @@ fn render_returns_the_stored_body_untouched() {
     assert_eq!(render(&store, FIRST_KEY).unwrap(), "line one\nline two\n");
 }
 
-/// Drives `reindex` over one fresh and one old `done` ticket.
-/// The archived ticket must still appear in `_TODO.md`, proving one refresh saw it.
+/// Drives `archive` over one fresh and one old `done` ticket.
 #[test]
-fn reindex_archives_old_done_tickets_in_a_single_pass() {
-    let workspace = TempWorkspace::new("reindex-single-pass");
+fn archive_archives_old_done_tickets_only() {
+    let workspace = TempWorkspace::new("archive-sweep");
     let vault = viewer_vault(&workspace);
-    fs::create_dir_all(vault.join("TODO")).unwrap();
     fs::write(
-        vault.join("TODO").join("config.yaml"),
+        crate::config::config_file(vault).unwrap(),
         "local:\n  archive_after_days: 1\n",
     )
     .unwrap();
@@ -169,29 +167,18 @@ fn reindex_archives_old_done_tickets_in_a_single_pass() {
         tags: Vec::new(),
     };
     old_done.recompute_derived();
-    let service_dir = vault.join("TODO").join(VIEWER_SERVICE);
-    fs::create_dir_all(&service_dir).unwrap();
-    fs::write(
-        service_dir.join("LOC-2.md"),
-        note::render(&old_done, "# body\n", &serde_yaml::Mapping::new()),
-    )
-    .unwrap();
-
     let store = TicketStore::open(vault).unwrap();
-    let outcome = reindex(&store).unwrap();
+    store
+        .restore(&old_done, "# body\n", &serde_yaml::Mapping::new(), false)
+        .unwrap();
 
-    assert_eq!(
-        outcome["archived"], 1,
-        "exactly the old done ticket must be archived"
-    );
-    assert!(service_dir.join("archive").join("LOC-2.md").is_file());
-    assert!(!service_dir.join("LOC-2.md").exists());
+    let outcome = archive(&store).unwrap();
 
-    let board = fs::read_to_string(vault.join("TODO").join("_TODO.md")).unwrap();
-    assert!(
-        board.contains("LOC-2"),
-        "the generated _TODO.md must still mention the archived key:\n{board}"
-    );
+    assert_eq!(outcome["archived"], 1);
+    let live = store.list(&ListFilter::default());
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].key, FIRST_KEY);
+    assert_eq!(store.get("LOC-2").unwrap().0.status, Status::Done);
 }
 
 #[test]

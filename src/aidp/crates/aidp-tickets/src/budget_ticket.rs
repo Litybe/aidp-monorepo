@@ -1,17 +1,14 @@
 //! The per-ticket token ceiling: `budget.per_ticket` caps what one ticket may burn, by route.
 //! Past the ceiling the flow asks "continue?" instead of burning the window; approving raises
 //! the ceiling of that ticket only. Pure decisions, plus the small file that remembers the
-//! raised ceilings at `<vault>/TODO/.state/ticket-budget.json`.
+//! raised ceilings in the state database.
 
 use crate::config::PerTicketBudget;
+use crate::models::constants::state_keys::META_TICKET_CEILINGS;
 use crate::models::enums::BudgetRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-const STATE_DIR: &str = ".state";
-const STATE_FILE: &str = "ticket-budget.json";
-const TICKETS_DIR: &str = "TODO";
+use std::path::Path;
 
 /// Reason recorded on a step blocked by the ceiling, and on the ticket `blocked: budget`.
 pub const BLOCKED_REASON: &str = "budget";
@@ -50,26 +47,14 @@ impl TicketBudgetCheck {
 }
 
 impl TicketCeilings {
-    /// Where the file lives.
-    pub fn path(vault_root: &Path) -> PathBuf {
-        vault_root
-            .join(TICKETS_DIR)
-            .join(STATE_DIR)
-            .join(STATE_FILE)
-    }
-
-    /// Loads the file; a missing or invalid one means no raised ceiling.
+    /// Loads the ceilings of the vault's state database; a missing or invalid document means none raised.
     pub fn load(vault_root: &Path) -> TicketCeilings {
-        std::fs::read_to_string(Self::path(vault_root))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        crate::state_access::load_document(vault_root, META_TICKET_CEILINGS).unwrap_or_default()
     }
 
-    /// Writes the file atomically.
+    /// Persists the ceilings to the vault's state database.
     pub fn save(&self, vault_root: &Path) -> anyhow::Result<()> {
-        let text = serde_json::to_string_pretty(self)?;
-        crate::store::write_atomic(&Self::path(vault_root), &text)
+        crate::state_access::save_document(vault_root, META_TICKET_CEILINGS, self)
     }
 
     /// The token ceiling of ticket `key` on `route`: the configured one, or the raised one if higher.

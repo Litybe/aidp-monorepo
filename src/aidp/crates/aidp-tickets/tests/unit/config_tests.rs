@@ -60,3 +60,95 @@ fn pixellab_budget_defaults() {
     assert_eq!(pixellab.min_reserve, 0.0);
     assert_eq!(pixellab.per_ticket, 10);
 }
+
+fn config_dir_of(vault: &std::path::Path) -> std::path::PathBuf {
+    crate::store::TicketStore::open(vault)
+        .unwrap()
+        .config_dir()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn defaults_when_the_config_file_is_absent() {
+    let workspace = aidp_testkit::TempWorkspace::new("config-absent");
+    let dir = config_dir_of(workspace.path());
+    std::fs::remove_file(dir.join(CONFIG_FILE)).unwrap();
+
+    assert_eq!(load(workspace.path()), Config::default());
+}
+
+#[test]
+fn invalid_yaml_falls_back_to_defaults_without_panicking() {
+    let workspace = aidp_testkit::TempWorkspace::new("config-invalid");
+    let dir = config_dir_of(workspace.path());
+    std::fs::write(dir.join(CONFIG_FILE), "not: [valid: yaml").unwrap();
+
+    assert_eq!(load(workspace.path()), Config::default());
+}
+
+#[test]
+fn default_yaml_parses_into_the_default_config() {
+    let parsed: Config = serde_yaml::from_str(default_yaml()).expect("default_yaml() parses");
+
+    assert_eq!(parsed, Config::default());
+}
+
+fn routing_of(yaml: &str) -> Routing {
+    let workspace = aidp_testkit::TempWorkspace::new("routing");
+    let dir = config_dir_of(workspace.path());
+    std::fs::write(dir.join(ROUTING_FILE), yaml).unwrap();
+    load_routing(workspace.path())
+}
+
+#[test]
+fn routing_resolves_template_for_a_known_repo() {
+    let routing = routing_of(
+        "repos:\n  cheat-alerts-service: { template: dev-csharp }\n  aidp-viewer: { template: dev-aidp-viewer }\n",
+    );
+
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+    assert_eq!(routing.template_for("aidp-viewer"), Some("dev-aidp-viewer"));
+    assert_eq!(routing.template_for("unknown-service"), None);
+}
+
+#[test]
+fn routing_keeps_repos_when_a_rule_is_malformed() {
+    let routing = routing_of(
+        "repos:\n  cheat-alerts-service: { template: dev-csharp }\nrules:\n  - match: \"PIXEL-*\"\n    service: cheat-alerts-service\n",
+    );
+
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+    assert!(routing.rules.is_empty());
+}
+
+#[test]
+fn routing_loads_a_well_formed_full_file() {
+    let routing = routing_of(
+        "defaults:\n  track: standard\n\
+         rules:\n  \
+         - match: { component: cheat-alerts-service }\n    service: cheat-alerts-service\n  \
+         - match: { label: aidp-viewer }\n    service: aidp-viewer\n\
+         repos:\n  \
+         cheat-alerts-service: { template: dev-csharp }\n  \
+         aidp-viewer: { template: dev-aidp-viewer }\n",
+    );
+
+    assert_eq!(
+        routing.defaults.track,
+        Some(crate::models::track::Track::Standard)
+    );
+    assert_eq!(routing.rules.len(), 2);
+    assert_eq!(routing.rules[0].service, "cheat-alerts-service");
+    assert_eq!(routing.rules[1].service, "aidp-viewer");
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+}

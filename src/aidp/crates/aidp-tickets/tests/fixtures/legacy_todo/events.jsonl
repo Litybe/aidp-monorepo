@@ -1,0 +1,14 @@
+{"ts":"2026-11-07T19:26:43.404760600Z","key":"GH-240","to":"blocked","actor":"sync","reason":"github: needs-routing"}
+{"ts":"2026-11-07T19:26:43.404760600Z","key":"GH-237","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-07T19:26:43.404760600Z","key":"GH-227","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-07T21:13:40.576920800Z","key":"GH-237","from":"blocked","to":"todo","actor":"human","reason":"débloquée depuis l’Inbox"}
+{"ts":"2026-11-07T22:45:12.931739100Z","key":"GH-237","from":"todo","to":"queued","actor":"human","reason":"manual-start"}
+{"ts":"2026-11-07T22:48:37.101005Z","key":"GH-237","from":"queued","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-08T09:42:12.076543600Z","key":"GH-237","from":"in-progress","to":"todo","actor":"human","reason":"relance dans le checkout principal"}
+{"ts":"2026-11-08T09:42:12.122055300Z","key":"GH-237","from":"todo","to":"queued","actor":"human","reason":"manual-start"}
+{"ts":"2026-11-08T09:42:13.062857700Z","key":"GH-237","from":"queued","to":"in-review","actor":"dispatcher","reason":"adopted"}
+{"ts":"2026-11-08T10:24:08.607337200Z","key":"GH-256","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-08T10:24:08.607337200Z","key":"GH-255","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-08T10:24:08.607337200Z","key":"GH-254","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-02T08:05:00Z","key":"LOC-7","from":"queued","to":"in-progress","actor":"dispatcher","session_id":"sess-42"}
+not json at all

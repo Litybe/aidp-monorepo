@@ -1,4 +1,4 @@
-//! `TicketStore::list_live` leaves the finished tickets out before they are parsed or counted.
+//! `TicketStore::list_live` leaves the finished tickets out in the SQL query itself.
 
 use super::*;
 use crate::model::Source;
@@ -15,18 +15,13 @@ const DONE_KEY: &str = "LOC-2";
 const CANCELLED_KEY: &str = "LOC-3";
 const LABELLED_KEY: &str = "LOC-4";
 const BLOCKED_KEY: &str = "LOC-5";
-const INCOMPLETE_NOTE: &str = "LOC-6.md";
-const INCOMPLETE_TEXT: &str = "---\naidp: ticket\nstatus: done\n---\nbody\n";
 
-fn write_note(vault: &Path, key: &str, status: Status, labels: &[&str]) {
+fn write_note(store: &TicketStore, key: &str, status: Status, labels: &[&str]) {
     let mut ticket = test_support::ticket(key, Source::Local);
+    ticket.service = SERVICE_DIR.to_string();
     ticket.status = status;
     ticket.labels = labels.iter().map(|label| label.to_string()).collect();
-    ticket.recompute_derived();
-    let dir = vault.join("TODO").join(SERVICE_DIR);
-    fs::create_dir_all(&dir).unwrap();
-    let text = note::render(&ticket, "body\n", &serde_yaml::Mapping::new());
-    fs::write(dir.join(format!("{key}.md")), text).unwrap();
+    test_support::seed(store, &ticket);
 }
 
 fn keys(tickets: &[Ticket]) -> Vec<&str> {
@@ -38,12 +33,11 @@ fn keys(tickets: &[Ticket]) -> Vec<&str> {
 fn seeded(tag: &str) -> (TempWorkspace, TicketStore) {
     let workspace = TempWorkspace::new(tag);
     let store = TicketStore::open(workspace.path()).unwrap();
-    let vault = workspace.path();
-    write_note(vault, LIVE_KEY, Status::Todo, &[]);
-    write_note(vault, DONE_KEY, Status::Done, &[]);
-    write_note(vault, CANCELLED_KEY, Status::Cancelled, &[]);
-    write_note(vault, LABELLED_KEY, Status::InProgress, &[DONE_LABEL]);
-    write_note(vault, BLOCKED_KEY, Status::Blocked, &[]);
+    write_note(&store, LIVE_KEY, Status::Todo, &[]);
+    write_note(&store, DONE_KEY, Status::Done, &[]);
+    write_note(&store, CANCELLED_KEY, Status::Cancelled, &[]);
+    write_note(&store, LABELLED_KEY, Status::InProgress, &[DONE_LABEL]);
+    write_note(&store, BLOCKED_KEY, Status::Blocked, &[]);
     (workspace, store)
 }
 
@@ -78,17 +72,11 @@ fn the_live_listing_still_honours_the_other_filters() {
 }
 
 #[test]
-fn a_finished_note_is_skipped_on_its_frontmatter_without_a_full_parse() {
-    let (workspace, _store) = seeded("live_listing_no_parse");
-    let dir = workspace.path().join("TODO").join(SERVICE_DIR);
-    fs::write(dir.join(INCOMPLETE_NOTE), INCOMPLETE_TEXT).unwrap();
+fn listing_never_looks_for_a_ticket_folder() {
+    let (workspace, store) = seeded("live_listing_no_todo");
 
-    let mut live = Vec::new();
-    collect_notes(&dir, &mut HashSet::new(), &mut live);
-
-    assert!(live
-        .iter()
-        .all(|(_, path)| path.file_name().unwrap() != INCOMPLETE_NOTE));
+    assert_eq!(store.list_live(&ListFilter::default()).len(), 2);
+    assert!(!workspace.path().join("TODO").exists());
 }
 
 #[test]

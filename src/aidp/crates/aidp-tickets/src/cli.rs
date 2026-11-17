@@ -1,14 +1,12 @@
 //! Typed entry points for every local `aidp ticket` verb.
 //! Each takes an open [`TicketStore`] and returns the value the verb reports.
 
-use crate::index;
 use crate::ledger::{self, Event};
 use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use crate::models::constants::cli::{
     ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON, ERRORS_FIELD, FROM_FIELD,
     FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD, NO_PREVIOUS_STATUS,
-    NO_TEMPLATE_FLAG, PATH_FIELD, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, TICKET_FIELD, TO_FIELD,
-    UNROUTED_SERVICE, WARNINGS_FIELD,
+    NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
 };
 use crate::models::enums::cli_kind::IssueTypeName;
 use crate::models::track::Track;
@@ -63,7 +61,7 @@ pub struct NewTicket {
     pub allow_unknown_service: bool,
 }
 
-/// The frontmatter fields `edit` may change; the body is never touched.
+/// The fields `edit` may change; the body only when `body` is set.
 #[derive(Clone, Debug, Default)]
 pub struct TicketEdit {
     pub priority: Option<Priority>,
@@ -73,6 +71,7 @@ pub struct TicketEdit {
     pub summary: Option<String>,
     pub labels: Option<String>,
     pub epic: Option<String>,
+    pub body: Option<BodySource>,
 }
 
 /// The parameters of a `list` query.
@@ -92,7 +91,7 @@ pub struct PlanOutput {
     pub warnings: Vec<String>,
 }
 
-/// Creates a local ticket and returns `{key, path, warnings}`.
+/// Creates a local ticket and returns `{key}`.
 pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serde_json::Value> {
     let NewTicket {
         service,
@@ -144,7 +143,7 @@ pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serd
         tags: Vec::new(),
     };
 
-    let (path, report) = store.save_reporting(&mut ticket, &body, &serde_yaml::Mapping::new())?;
+    store.save(&mut ticket, &body, &serde_yaml::Mapping::new())?;
 
     ledger::append(
         store.vault_root(),
@@ -159,11 +158,7 @@ pub fn new_ticket(store: &TicketStore, params: NewTicket) -> anyhow::Result<serd
         },
     );
 
-    Ok(serde_json::json!({
-        KEY_FIELD: key,
-        PATH_FIELD: path.display().to_string(),
-        WARNINGS_FIELD: report.warnings(),
-    }))
+    Ok(serde_json::json!({ KEY_FIELD: key }))
 }
 
 /// Resolves a [`BodySource`] to raw text.
@@ -253,7 +248,7 @@ pub fn render(store: &TicketStore, key: &str) -> anyhow::Result<String> {
     Ok(body)
 }
 
-/// Edits a ticket's frontmatter and returns `{key, path}`.
+/// Edits a ticket's fields (and its text when a body is given) and returns `{key}`.
 /// A `service` delegates to the routing move first.
 pub fn edit(
     store: &TicketStore,
@@ -268,6 +263,7 @@ pub fn edit(
         summary,
         labels,
         epic,
+        body: new_body,
     } = changes;
     if let Some(new_service) = service.as_deref() {
         route_ticket(store, key, new_service, template.as_deref())?;
@@ -295,28 +291,30 @@ pub fn edit(
         ticket.epic = Some(e);
     }
 
-    let path = store.save(&mut ticket, &body, &extra)?;
-    Ok(serde_json::json!({ KEY_FIELD: ticket.key, PATH_FIELD: path.display().to_string() }))
+    let body = match new_body {
+        Some(source) => note::normalise_body(&read_body(&source, &ticket.key, &ticket.summary)?),
+        None => body,
+    };
+    store.save(&mut ticket, &body, &extra)?;
+    Ok(serde_json::json!({ KEY_FIELD: ticket.key }))
 }
 
-/// Shared by `route` and `edit`: check the service and move the note.
+/// Shared by `route` and `edit`: check the service and move the ticket.
 /// Saves once more only when a template is also given.
 fn route_ticket(
     store: &TicketStore,
     key: &str,
     service: &str,
     template: Option<&str>,
-) -> anyhow::Result<PathBuf> {
+) -> anyhow::Result<()> {
     TicketStore::check_service(store.vault_root(), service, false)?;
-    let path = store.move_to_service(key, service)?;
-    match template {
-        Some(t) => {
-            let (mut ticket, body, extra) = store.get(key)?;
-            ticket.template = Some(t.to_string());
-            store.save(&mut ticket, &body, &extra)
-        }
-        None => Ok(path),
+    store.move_to_service(key, service)?;
+    if let Some(t) = template {
+        let (mut ticket, body, extra) = store.get(key)?;
+        ticket.template = Some(t.to_string());
+        store.save(&mut ticket, &body, &extra)?;
     }
+    Ok(())
 }
 
 /// The two shapes `aidp ticket route` can take, decided by [`route_mode`].
@@ -348,7 +346,7 @@ fn route_mode(
 }
 
 /// Routes one ticket (`key` and `service`) or the whole `unrouted/` backlog.
-/// Returns `{key, path}` or `{routed, left, keys, errors}` accordingly.
+/// Returns `{key}` or `{routed, left, keys, errors}` accordingly.
 pub fn route(
     store: &TicketStore,
     key: Option<String>,
@@ -358,8 +356,8 @@ pub fn route(
 ) -> anyhow::Result<serde_json::Value> {
     match route_mode(key, service, from_unrouted)? {
         RouteMode::One { key, service } => {
-            let path = route_ticket(store, &key, &service, template.as_deref())?;
-            Ok(serde_json::json!({ KEY_FIELD: key, PATH_FIELD: path.display().to_string() }))
+            route_ticket(store, &key, &service, template.as_deref())?;
+            Ok(serde_json::json!({ KEY_FIELD: key }))
         }
         RouteMode::FromUnrouted => route_from_unrouted(store),
     }
@@ -451,7 +449,7 @@ fn apply_unrouted_route(
     Ok(())
 }
 
-/// Manual status transition by a human, journalled. Returns `{key, from, to, path}`.
+/// Manual status transition by a human, journalled. Returns `{key, from, to}`.
 pub fn status(
     store: &TicketStore,
     key: &str,
@@ -495,7 +493,7 @@ fn transition(
     model::guard(from, to, actor, force)?;
 
     ticket.status = to;
-    let path = store.save(&mut ticket, &body, &extra)?;
+    store.save(&mut ticket, &body, &extra)?;
 
     ledger::append(
         store.vault_root(),
@@ -514,7 +512,6 @@ fn transition(
         KEY_FIELD: key,
         FROM_FIELD: from.as_str(),
         TO_FIELD: to.as_str(),
-        PATH_FIELD: path.display().to_string(),
     }))
 }
 
@@ -556,17 +553,10 @@ fn log_text_line(e: &Event) -> String {
     )
 }
 
-/// Lists every note once, archives old done tickets, then refreshes the index once.
-/// Returns `{archived, warnings}`; an unwritable index never fails it.
-pub fn reindex(store: &TicketStore) -> anyhow::Result<serde_json::Value> {
-    let entries = store.list_with_paths(&ListFilter {
-        archived: true,
-        ..ListFilter::default()
-    });
-    let archived = store.archive_entries(&entries)?;
-    let tickets: Vec<Ticket> = entries.into_iter().map(|(ticket, _)| ticket).collect();
-    let report = index::refresh(store.vault_root(), &tickets);
-    Ok(serde_json::json!({ ARCHIVED_FIELD: archived, WARNINGS_FIELD: report.warnings() }))
+/// Archives the finished tickets older than `local.archive_after_days`. Returns `{archived}`.
+pub fn archive(store: &TicketStore) -> anyhow::Result<serde_json::Value> {
+    let archived = store.archive_sweep()?;
+    Ok(serde_json::json!({ ARCHIVED_FIELD: archived }))
 }
 
 /// The local, no-daemon preview of [`plan::plan`], rendered in `fmt`, with no running sessions.

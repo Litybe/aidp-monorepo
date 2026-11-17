@@ -1,5 +1,5 @@
-//! `TODO/config.yaml` (dispatcher/budget/local settings, vision §8) and
-//! `TODO/routing.yaml` (service -> template routing, vision §5.3 / lot 7a's
+//! `config.yaml` (dispatcher/budget/local settings, vision §8) and
+//! `routing.yaml` (service -> template routing, vision §5.3 / lot 7a's
 //! "Template par service"). Both loaders are tolerant: a missing, empty, or
 //! partial file yields defaults for whatever is absent, and a syntactically
 //! invalid file is reported on stderr rather than failing the caller.
@@ -14,11 +14,13 @@ use crate::models::constants::github::{
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
     STATUS_REASON_SEPARATOR,
 };
+use crate::models::constants::state_keys::{CONFIG_FILE, ROUTING_FILE};
 use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::BudgetRoute;
 use crate::models::token_amount::TokenAmount;
 use crate::models::track::Track;
+pub use crate::state_access::{config_file, routing_file};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -392,7 +394,7 @@ impl Default for DoctorConfig {
     }
 }
 
-/// One GitHub repository whose open issues are mirrored under `TODO/<service>/`.
+/// One GitHub repository whose open issues are mirrored as tickets of that service.
 ///
 /// Written either as a bare `owner/name` string or as a mapping.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -400,7 +402,7 @@ impl Default for DoctorConfig {
 pub struct GithubRepo {
     /// Repository as `owner/name`.
     pub repo: String,
-    /// Service (gateway project and `TODO/` folder) of the mirrors; the repository name when absent.
+    /// Service (gateway project) of the mirrors; the repository name when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     /// Prefix of the mirror keys, `GH` by default: issue 12 is `GH-12`.
@@ -590,7 +592,7 @@ impl Default for GithubConfig {
     }
 }
 
-/// `TODO/config.yaml` in full (vision §8). `#[serde(default)]` sits on every
+/// `config.yaml` in full (vision §8). `#[serde(default)]` sits on every
 /// section (container-level) and on every leaf field (field-level,
 /// deliberately redundant, the same double-belt convention as
 /// `model::Autopilot`): a missing section, a section present but missing one
@@ -609,14 +611,25 @@ pub struct Config {
     pub doctor: DoctorConfig,
 }
 
-/// Load `<vault>/TODO/config.yaml`. A missing file, an empty file, or a file
+/// Load `config.yaml` from the vault's state directory. A missing file, an empty file, or a file
 /// that only sets a few keys all yield [`Config::default`] for whatever is
 /// absent. A syntactically invalid file (bad YAML) is reported on stderr and
 /// the full default `Config` is returned — never fatal, so a hand-edit typo
 /// degrades the dispatcher to "run with defaults" rather than crashing every
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
-    let file = vault_root.join("TODO").join("config.yaml");
+    match crate::state_access::config_file(vault_root) {
+        Ok(file) => load_file(&file),
+        Err(_) => Config::default(),
+    }
+}
+
+/// [`load`] on the state directory itself.
+pub fn load_dir(config_dir: &Path) -> Config {
+    load_file(&config_dir.join(CONFIG_FILE))
+}
+
+fn load_file(file: &Path) -> Config {
     let text = match fs::read_to_string(&file) {
         Ok(t) => t,
         Err(_) => return Config::default(),
@@ -730,7 +743,7 @@ doctor:                          # investigates a failed, escalated or stuck flo
 "#
 }
 
-/// One entry of `TODO/routing.yaml`'s `repos:` table, named after a service (a local ticket) or
+/// One entry of `routing.yaml`'s `repos:` table, named after a service (a local ticket) or
 /// a route target (a GitHub mirror): `template` is the pipeline a session runs, `flow` the
 /// delivery flow the dispatcher starts instead when set, `track` the run depth, and `route` the
 /// route family a mirror shows (`code`, `art`, `map`, `doc`; the entry name when absent).
@@ -758,7 +771,7 @@ pub struct RoutingDefaults {
     pub track: Option<Track>,
 }
 
-/// `TODO/routing.yaml` (lot 8a, vision §5.3): `rules:` are evaluated first,
+/// `routing.yaml` (lot 8a, vision §5.3): `rules:` are evaluated first,
 /// in order, by [`crate::routing::route`] against the facts of an incoming
 /// GitHub issue (or an existing ticket, for `aidp ticket route
 /// --from-unrouted`); `repos:` resolves a winning rule's `template`/`track`,
@@ -814,7 +827,7 @@ impl Routing {
     }
 }
 
-/// Load `<vault>/TODO/routing.yaml`. A missing or empty file yields an empty
+/// Load `routing.yaml` from the vault's state directory. A missing or empty file yields an empty
 /// [`Routing`] (same "never fatal" contract as [`load`]).
 ///
 /// A present file is first parsed to a generic [`serde_yaml::Value`], then
@@ -827,7 +840,18 @@ impl Routing {
 /// (the text does not parse as YAML at all) keeps the old all-or-nothing
 /// behaviour: warn, and return `Routing::default()`.
 pub fn load_routing(vault_root: &Path) -> Routing {
-    let file = vault_root.join("TODO").join("routing.yaml");
+    match crate::state_access::routing_file(vault_root) {
+        Ok(file) => load_routing_file(&file),
+        Err(_) => Routing::default(),
+    }
+}
+
+/// [`load_routing`] on the state directory itself.
+pub fn load_routing_dir(config_dir: &Path) -> Routing {
+    load_routing_file(&config_dir.join(ROUTING_FILE))
+}
+
+fn load_routing_file(file: &Path) -> Routing {
     let text = match fs::read_to_string(&file) {
         Ok(t) => t,
         Err(_) => return Routing::default(),
@@ -878,119 +902,6 @@ pub fn load_routing(vault_root: &Path) -> Routing {
         defaults,
         rules,
         repos,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use aidp_testkit::TempWorkspace;
-
-    #[test]
-    fn defaults_when_file_absent() {
-        let _workspace = TempWorkspace::new("absent");
-        let vault = _workspace.path();
-        fs::create_dir_all(vault.join("TODO")).unwrap();
-
-        let cfg = load(vault);
-
-        assert_eq!(cfg, Config::default());
-    }
-
-    #[test]
-    fn invalid_yaml_falls_back_to_defaults_without_panicking() {
-        let _workspace = TempWorkspace::new("invalid");
-        let vault = _workspace.path();
-        fs::create_dir_all(vault.join("TODO")).unwrap();
-        fs::write(vault.join("TODO").join("config.yaml"), "not: [valid: yaml").unwrap();
-
-        let cfg = load(vault);
-
-        assert_eq!(cfg, Config::default());
-    }
-
-    #[test]
-    fn default_yaml_parses_into_the_default_config() {
-        let parsed: Config = serde_yaml::from_str(default_yaml()).expect("default_yaml() parses");
-
-        assert_eq!(parsed, Config::default());
-    }
-
-    #[test]
-    fn routing_resolves_template_for_a_known_repo() {
-        let _workspace = TempWorkspace::new("routing-known");
-        let vault = _workspace.path();
-        fs::create_dir_all(vault.join("TODO")).unwrap();
-        fs::write(
-            vault.join("TODO").join("routing.yaml"),
-            "repos:\n  cheat-alerts-service: { template: dev-csharp }\n  aidp-viewer: { template: dev-aidp-viewer }\n",
-        )
-        .unwrap();
-
-        let routing = load_routing(vault);
-
-        assert_eq!(
-            routing.template_for("cheat-alerts-service"),
-            Some("dev-csharp")
-        );
-        assert_eq!(routing.template_for("aidp-viewer"), Some("dev-aidp-viewer"));
-        assert_eq!(routing.template_for("unknown-service"), None);
-    }
-
-    #[test]
-    fn routing_keeps_repos_when_a_rule_is_malformed() {
-        // The pre-lot-8a shape: `match` used to be ignored entirely, so a
-        // hand-written file could carry it as a plain string. That string no
-        // longer deserializes into `RuleCriteria` — the anti-regression
-        // guarantee is that this costs the rule its slot, and nothing else.
-        let _workspace = TempWorkspace::new("routing-malformed-rule");
-        let vault = _workspace.path();
-        fs::create_dir_all(vault.join("TODO")).unwrap();
-        fs::write(
-            vault.join("TODO").join("routing.yaml"),
-            "repos:\n  cheat-alerts-service: { template: dev-csharp }\nrules:\n  - match: \"PIXEL-*\"\n    service: cheat-alerts-service\n",
-        )
-        .unwrap();
-
-        let routing = load_routing(vault);
-
-        assert_eq!(
-            routing.template_for("cheat-alerts-service"),
-            Some("dev-csharp")
-        );
-        assert!(routing.rules.is_empty());
-    }
-
-    #[test]
-    fn routing_loads_a_well_formed_full_file() {
-        let _workspace = TempWorkspace::new("routing-full");
-        let vault = _workspace.path();
-        fs::create_dir_all(vault.join("TODO")).unwrap();
-        fs::write(
-            vault.join("TODO").join("routing.yaml"),
-            "defaults:\n  track: standard\n\
-             rules:\n  \
-             - match: { component: cheat-alerts-service }\n    service: cheat-alerts-service\n  \
-             - match: { label: aidp-viewer }\n    service: aidp-viewer\n\
-             repos:\n  \
-             cheat-alerts-service: { template: dev-csharp }\n  \
-             aidp-viewer: { template: dev-aidp-viewer }\n",
-        )
-        .unwrap();
-
-        let routing = load_routing(vault);
-
-        assert_eq!(
-            routing.defaults.track,
-            Some(crate::models::track::Track::Standard)
-        );
-        assert_eq!(routing.rules.len(), 2);
-        assert_eq!(routing.rules[0].service, "cheat-alerts-service");
-        assert_eq!(routing.rules[1].service, "aidp-viewer");
-        assert_eq!(
-            routing.template_for("cheat-alerts-service"),
-            Some("dev-csharp")
-        );
     }
 }
 
