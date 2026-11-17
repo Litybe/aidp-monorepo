@@ -56,6 +56,15 @@ pub fn workspace() -> TempWorkspace {
     TempWorkspace::new("cli-surface")
 }
 
+/// Binds `root` in this process to the state database the `aidp` child of `ws` writes, the
+/// default one under its HOME, so a test seeds and reads what the child sees.
+pub fn bind_child_state(ws: &TempWorkspace, root: &std::path::Path) {
+    let state = ws.child("home").join(".aidp").join("gateway");
+    if let Ok(database) = aidp_state::StateDb::shared(&aidp_state::db_path(&state)) {
+        aidp_state::bind_vault(root, database);
+    }
+}
+
 /// Builds a command to run the `aidp` binary in a hermetic environment.
 ///
 /// The command is configured to:
@@ -104,6 +113,8 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
         "AIDP_MODEL_PRICES",
         prices_file.to_string_lossy().to_string(),
     );
+
+    bind_child_state(ws, ws.path());
 
     // Block the gateway with a non-routable address that fails fast
     cmd.env("AIDP_GATEWAY_URL", "http://127.0.0.1:1");

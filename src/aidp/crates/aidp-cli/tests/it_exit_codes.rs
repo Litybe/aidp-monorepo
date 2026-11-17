@@ -214,6 +214,7 @@ fn ticket_show_missing_key_exits_not_found_on_one_stream() {
 #[test]
 fn cost_anomaly_with_a_real_outlier_exits_negative_verdict() {
     let ws = workspace();
+    common::bind_child_state(&ws, ws.path());
     let vault_dir = ws.child("vault");
     let base_path = vault_dir.join("Pipelines/demo/feature");
     fs::create_dir_all(&base_path).expect("Failed to create pipelines dir");
@@ -227,6 +228,8 @@ fn cost_anomaly_with_a_real_outlier_exits_negative_verdict() {
         let run_state = json!({
             "run_id": run_id,
             "pipeline_id": "demo",
+            "repo": "demo",
+            "feature": "feature",
             "pipeline_path": "test.yaml",
             "workspace_root": ".",
             "run_dir": run_dir.to_string_lossy().to_string(),
@@ -238,8 +241,8 @@ fn cost_anomaly_with_a_real_outlier_exits_negative_verdict() {
                 "captured_at": "2026-09-19T10:00:00Z"
             }
         });
-        fs::write(run_dir.join("run-state.json"), run_state.to_string())
-            .expect("Failed to write run-state.json");
+        aidp_core::run::testing::seed_state_json(&run_dir, &run_state.to_string())
+            .expect("seed the run");
     }
 
     let mut cmd = aidp(&ws);

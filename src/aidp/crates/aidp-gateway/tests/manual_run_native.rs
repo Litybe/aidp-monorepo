@@ -75,7 +75,7 @@ fn fixture(tag: &str) -> Fixture {
     let vault = root.child("vault");
     let home = root.child("home");
     let workspace = root.child("workspace");
-    let state_dir = root.child("state");
+    let state_dir = root.state_dir().to_path_buf();
     let skill = root.child("skill");
     for directory in [
         &vault,

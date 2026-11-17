@@ -343,9 +343,6 @@ pub enum VaultOp {
         #[arg(long)]
         no_config: bool,
     },
-    /// Regenerate every generated note (`_*.md`) for every run in the vault.
-    /// Use after upgrading `aidp`, or if notes were edited/deleted by hand.
-    Reindex,
 }
 
 /// `aidp knowledge ...`: read side of `<vault>/Knowledge/<repo>/`, mainly for
@@ -559,6 +556,15 @@ pub enum RunOp {
         /// Id of the run.
         #[arg(long)]
         run: String,
+    },
+    /// Print the stored state of a run: a short summary, or with `--json` the full state
+    /// document (what `run-state.json` used to hold; the state lives in the state database).
+    Show {
+        /// Id of the run.
+        run_id: String,
+        /// Print the full run state as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Print a human-readable summary of a run.
     Summary {

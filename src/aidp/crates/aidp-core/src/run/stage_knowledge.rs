@@ -1,6 +1,6 @@
 //! Freezes the knowledge block of each agent stage, so every re-emit of a run gives the same prompt.
 
-use super::layout::save;
+use super::db::save;
 use super::RunState;
 use crate::context_provider::ContextProvider;
 use crate::models::constants::knowledge_context::{

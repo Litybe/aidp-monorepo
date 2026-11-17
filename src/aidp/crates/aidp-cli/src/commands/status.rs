@@ -2,11 +2,8 @@ use super::CommandOutput;
 use crate::ctx::Ctx;
 use std::path::{Path, PathBuf};
 
-use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET, RUN_STATE_FILE};
-
-pub(super) const PIPELINES_DIR: &str = "pipelines";
-pub(super) const AIDP_DIR: &str = ".aidp";
-const RUN_SCAN_DEPTH: usize = 2;
+use aidp_core::models::run_record::RunFilter;
+use aidp_core::run::{INPUT_JIRA_KEY, INPUT_TARGET};
 
 pub struct StatusArgs {
     pub format: Option<aidp_core::Format>,
@@ -37,54 +34,36 @@ pub fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<CommandOutput> {
     Ok(CommandOutput::text(rendered))
 }
 
-/// The roots that hold runs: the vault's folder for this repo, and the legacy
-/// `.aidp/pipelines/` holding pre-v7 runs.
-fn run_roots(workspace: &Path) -> Vec<(PathBuf, usize)> {
-    let mut roots: Vec<(PathBuf, usize)> = Vec::new();
-    if let Some(vault_root) = aidp_core::vault::resolve(None, workspace) {
-        roots.push((
-            vault_root.repo_dir(&aidp_core::vault::repo_segment(workspace)),
-            RUN_SCAN_DEPTH,
-        ));
-    }
-    roots.push((workspace.join(AIDP_DIR).join(PIPELINES_DIR), RUN_SCAN_DEPTH));
-    roots
-}
-
-/// Every run found under the roots; a directory is a run only if it holds a
-/// `run-state.json`.
+/// Every run of this repo (vault layout) and every legacy run of this workspace, from the
+/// state database.
 fn collect_runs(workspace: &Path) -> Vec<RunSummary> {
-    let mut runs: Vec<RunSummary> = Vec::new();
-    for (pipelines_dir, max_depth) in run_roots(workspace) {
-        if !pipelines_dir.exists() {
-            continue;
-        }
-        for entry in walkdir::WalkDir::new(&pipelines_dir)
-            .max_depth(max_depth)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            if !entry.file_type().is_dir() || entry.path() == pipelines_dir {
-                continue;
-            }
-            let Some(run_id) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            if let Some(summary) = summarize_run(run_id, &entry.path().join(RUN_STATE_FILE)) {
-                runs.push(summary);
-            }
-        }
+    let vault = aidp_core::vault::resolve(None, workspace);
+    let Ok(database) = aidp_core::run::database_for(
+        vault.as_ref().map(|resolved| resolved.root.as_path()),
+        workspace,
+    ) else {
+        return Vec::new();
+    };
+    let mut filters = vec![RunFilter {
+        workspace_root: Some(workspace.to_string_lossy().into_owned()),
+        ..RunFilter::default()
+    }];
+    if vault.is_some() {
+        filters.push(RunFilter {
+            repo: Some(aidp_core::vault::repo_segment(workspace)),
+            ..RunFilter::default()
+        });
     }
-    runs
+    filters
+        .iter()
+        .filter_map(|filter| aidp_core::run::list(&database, filter).ok())
+        .flatten()
+        .filter_map(|record| summarize_run(record.state))
+        .collect()
 }
 
-fn summarize_run(run_id: String, state_file: &Path) -> Option<RunSummary> {
-    if !state_file.exists() {
-        return None;
-    }
-    let run_state: aidp_core::run::RunState = std::fs::read_to_string(state_file)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())?;
+fn summarize_run(run_state: aidp_core::run::RunState) -> Option<RunSummary> {
+    let run_id = run_state.run_id.clone();
     let stages_done = run_state
         .stages
         .iter()

@@ -1,6 +1,7 @@
 //! Starting a run: id allocation, effective pipeline, initial state.
 
-use super::layout::{save, ticket_segment};
+use super::db::save;
+use super::layout::ticket_segment;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
 use crate::cost::PriceTable;

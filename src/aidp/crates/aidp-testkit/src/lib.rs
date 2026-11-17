@@ -27,4 +27,4 @@ pub use git_fixture::GitFixture;
 pub use normalize::normalize;
 pub use proc_shim::ProcShim;
 pub use snapshot_tree::snapshot_tree;
-pub use temp_workspace::TempWorkspace;
+pub use temp_workspace::{bound_tempdir, BoundTempDir, TempWorkspace};

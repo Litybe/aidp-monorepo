@@ -3,10 +3,10 @@ use aidp_core::run::{
     feature_key, fold_workflow_result, init, init_with, load_in, new_run_id, overall_status,
     parse_auto_approve_gates, parse_resume_anchor, plan_accounting_anomalies, read_resume_anchor,
     reconcile, reconcile_with, record_plan_schedules, record_resume, record_resume_with,
-    render_progress, render_summary, resolve_approve_gates, run_dir_for_in, save, save_state,
+    render_progress, render_summary, resolve_approve_gates, run_dir_for_in, save,
     stage_complete_noop, stage_skip, ComplexityBucket, GateDecision, GateDecisionKind, LoopState,
     ResumeAnchor, RunCost, RunPorts, RunState, StageState, StageStatus, StageUsage, UsageSource,
-    WorkflowStatus, INPUT_JIRA_KEY, INPUT_TARGET, RUN_STATE_FILE, WORKFLOW_RESULT_FILE,
+    WorkflowStatus, INPUT_JIRA_KEY, INPUT_TARGET, WORKFLOW_RESULT_FILE,
 };
 
 #[test]
@@ -30,7 +30,6 @@ fn every_public_item_of_the_run_facade_is_importable() {
     let constants = [
         INPUT_JIRA_KEY,
         INPUT_TARGET,
-        RUN_STATE_FILE,
         WORKFLOW_RESULT_FILE,
         WorkflowStatus::AwaitingGate.as_str(),
     ];
@@ -61,7 +60,6 @@ fn every_public_item_of_the_run_facade_is_importable() {
     let _ = resolve_approve_gates;
     let _ = run_dir_for_in;
     let _ = save;
-    let _ = save_state;
     let _ = stage_complete_noop;
     let _ = stage_skip;
 }

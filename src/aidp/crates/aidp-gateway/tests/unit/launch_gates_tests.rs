@@ -43,7 +43,14 @@ fn write_balance(vault: &Path, credits: f64) {
         "balanceAfter": { "credits": credits }, "generations": 1, "recordedAt": "2026-11-06T10:00:00Z"
     });
     std::fs::write(dir.join("pixellab-usage.json"), body.to_string()).unwrap();
-    crate::pixellab_usage::forget_balance(vault);
+    let run_dir = dir.parent().unwrap().to_path_buf();
+    let state = json!({
+        "run_id": "run-a", "pipeline_id": "art-produce", "pipeline_path": "p.yaml",
+        "workspace_root": vault, "run_dir": run_dir, "started_at": "2026-11-06T10:00:00Z",
+        "repo": "game", "feature": "GH-1", "vault_root": vault, "stages": [],
+    });
+    let state = aidp_core::run::testing::seed_state_in(vault, &state.to_string()).unwrap();
+    crate::pixellab_usage::record_run(&state);
 }
 
 struct Setup {

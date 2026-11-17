@@ -23,6 +23,8 @@ fn workspace_dir(label: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("aidp-run-ports-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let isolated = aidp_state::IsolatedState::bind(&dir).unwrap();
+    Box::leak(Box::new(isolated));
     dir
 }
 
@@ -68,8 +70,9 @@ fn init_with_fixed_ports_produces_the_golden_run_state() {
     assert_eq!(state.run_id, FIXED_RUN_ID);
     assert_eq!(state.started_at, "2026-01-01T00:00:00+00:00");
 
-    let run_state_raw = std::fs::read_to_string(state.run_dir.join("run-state.json")).unwrap();
-    let written: serde_json::Value = serde_json::from_str(&run_state_raw).unwrap();
+    let written =
+        serde_json::to_value(aidp_core::run::load_in(None, &workspace, &state.run_id).unwrap())
+            .unwrap();
     let pretty = serde_json::to_string_pretty(&written).unwrap();
     let normalized = normalize_run_dir(&pretty, &workspace);
 

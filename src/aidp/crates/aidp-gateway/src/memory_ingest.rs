@@ -52,10 +52,8 @@ const SCRATCH_DIR: &str = "ingest-tmp";
 const LISTENER_THREAD: &str = "memory-listener";
 const REINDEX_THREAD: &str = "memory-reindex";
 const CATCH_UP_THREAD: &str = "memory-catch-up";
-const NATIVE_RUN_FILE: &str = "native-run.json";
 const CATCH_UP_DAYS: i64 = 30;
 const CATCH_UP_MAX_RUNS: usize = 200;
-const CATCH_UP_MAX_DEPTH: usize = 4;
 const TRIGGER_RUN: &str = "run";
 const TRIGGER_CATCH_UP: &str = "catch-up";
 /// Sources a finished run can change: its artefacts and its knowledge notes.
@@ -700,12 +698,18 @@ impl MemoryHub {
         for registered in projects.list() {
             let project = Self::project_ref(&registered);
             let repo = aidp_core::vault::repo_segment(&project.root);
-            let dir = self.vault_root.join(PIPELINES_PREFIX).join(&repo);
-            if !dir.is_dir() {
+            let Some(database) = aidp_state::resolve_for_vault(&self.vault_root)
+                .ok()
+                .map(|(database, _)| database)
+            else {
+                continue;
+            };
+            if aidp_core::run::count(&database, Some(&repo)).unwrap_or(0) == 0 {
                 continue;
             }
+            let ended = ended_runs(&database, &repo, since);
             report.projects += 1;
-            for view in ended_runs(&dir, since) {
+            for view in ended {
                 report.runs += 1;
                 let facts = facts_of(&view);
                 match self.ingest_memory(&project, &facts) {
@@ -856,39 +860,17 @@ fn facts_of(view: &NativeRunView) -> RunFacts {
     }
 }
 
-/// The native runs under `dir` that ended after `since`, newest first, at most 200.
-fn ended_runs(dir: &Path, since: DateTime<Utc>) -> Vec<NativeRunView> {
-    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() && depth < CATCH_UP_MAX_DEPTH {
-                walk(&path, depth + 1, out);
-            } else if kind.is_file() && entry.file_name() == NATIVE_RUN_FILE {
-                out.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(dir, 1, &mut files);
-    let mut ended: Vec<(DateTime<Utc>, NativeRunView)> = files
+/// The native runs of `repo` that ended after `since`, newest first, at most 200: one indexed query.
+fn ended_runs(
+    database: &aidp_state::StateDb,
+    repo: &str,
+    since: DateTime<Utc>,
+) -> Vec<NativeRunView> {
+    aidp_core::run::list_ended_since(database, repo, since.timestamp_millis(), CATCH_UP_MAX_RUNS)
+        .unwrap_or_default()
         .iter()
-        .filter_map(|file| std::fs::read_to_string(file).ok())
-        .filter_map(|text| serde_json::from_str::<NativeRunView>(&text).ok())
-        .filter_map(|view| {
-            let at = DateTime::parse_from_rfc3339(view.ended_at.as_deref()?).ok()?;
-            Some((at.with_timezone(&Utc), view))
-        })
-        .filter(|(at, _)| *at >= since)
-        .collect();
-    ended.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    ended.truncate(CATCH_UP_MAX_RUNS);
-    ended.into_iter().map(|(_, view)| view).collect()
+        .filter_map(|record| serde_json::from_str::<NativeRunView>(record.native.as_deref()?).ok())
+        .collect()
 }
 
 fn signature_of(path: &Path, bytes: &[u8]) -> String {

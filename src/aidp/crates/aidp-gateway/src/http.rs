@@ -9,7 +9,6 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
-use crate::models::constants::vault_index::EVENT_TICKET_KEY;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -148,11 +147,6 @@ const QUERY_GROUP_BY: &str = "groupBy";
 const QUERY_KEYS: &str = "keys";
 const CACHE_INVALIDATOR_THREAD: &str = "cache-invalidator";
 const MEMORY_EVENT_PREFIX: &str = "memory.";
-const RUN_EVENTS: [&str; 3] = [
-    crate::native_runs::EVENT_RUN_STARTED,
-    crate::native_runs::EVENT_RUN_STAGE_CHANGED,
-    crate::native_runs::EVENT_RUN_ENDED,
-];
 const QUERY_SERVICE: &str = "service";
 const QUERY_SOURCE: &str = "source";
 const SESSION_NOT_FOUND: &str = "session not found";
@@ -854,7 +848,6 @@ fn serve_on_with_auth(
         doctor,
         route_caches: crate::route_caches::RouteCaches::default(),
     });
-    crate::vault_index::warm(&app.vault_root, &app.state_dir);
     spawn_cache_invalidator(&app);
 
     let server =
@@ -916,10 +909,6 @@ fn spawn_cache_invalidator(app: &Arc<App>) {
                 let kind = event["type"].as_str().unwrap_or_default();
                 if kind.starts_with(MEMORY_EVENT_PREFIX) {
                     app.route_caches.memory.clear();
-                } else if RUN_EVENTS.contains(&kind) || kind == crate::runs::SESSION_RUN_EVENT {
-                    if let Some(key) = event[EVENT_TICKET_KEY].as_str() {
-                        crate::vault_index::refresh_ticket_changed(&app.vault_root, key);
-                    }
                 }
             }
         });

@@ -1360,11 +1360,8 @@ mod run_correlation {
             "vault_root": vault.to_string_lossy(),
             "stages": [],
         });
-        std::fs::write(
-            dir.join("run-state.json"),
-            serde_json::to_string(&state).unwrap(),
-        )
-        .unwrap();
+        aidp_core::run::testing::seed_state_json(&dir, &(serde_json::to_string(&state).unwrap()))
+            .unwrap();
     }
 
     /// A captured run id wins over the run that started nearest in time.

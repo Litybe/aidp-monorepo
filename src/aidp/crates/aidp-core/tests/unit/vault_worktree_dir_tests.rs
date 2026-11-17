@@ -83,7 +83,7 @@ fn all_generated_notes(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn worktree_dir_is_absent_from_feature_note_and_receives_no_notes() {
+fn worktree_dir_runs_are_not_imported_and_receive_no_notes() {
     let scratch = TempWorkspace::new("worktree-dir");
     let (ws, vault) = vault_fixture(&scratch);
     let pipe = ws.join(PIPELINE_FILE);
@@ -97,24 +97,24 @@ fn worktree_dir_is_absent_from_feature_note_and_receives_no_notes() {
     .unwrap();
 
     let worktree = populate_worktree_dir(&feature_dir(&vault.root));
-    crate::obsidian::refresh(&state).unwrap();
-    crate::obsidian::ensure_dashboard(&vault.root);
-    crate::obsidian::refresh_knowledge(&vault.root);
+    crate::run::save(&state).unwrap();
 
-    let feature_note =
-        std::fs::read_to_string(feature_dir(&vault.root).join(format!("_{FEATURE_KEY}.md")))
-            .unwrap();
-    assert!(feature_note.contains(&state.run_id), "{feature_note}");
-    for ghost in [WORKTREE_DIR, "ghost-run", "20260101-000000-wt01"] {
-        assert!(
-            !feature_note.contains(ghost),
-            "feature note must not mention {ghost}:\n{feature_note}"
-        );
-    }
+    let fresh = aidp_state::StateDb::open_in_memory().unwrap();
+    let report = crate::run::import_tree(&fresh, &vault.root.join(PIPELINES_DIR))
+        .unwrap()
+        .expect("a fresh database imports");
+    assert_eq!(report.runs, 0, "{report:?}");
+    assert!(report.unreadable.is_empty(), "{report:?}");
+    assert!(crate::run::find(&fresh, "ghost-run").unwrap().is_none());
     let notes = all_generated_notes(&worktree);
     assert!(notes.is_empty(), "notes written under .worktree: {notes:?}");
     assert!(
-        !vault.root.join(PIPELINES_DIR).join(WORKTREE_DIR).exists(),
+        !vault
+            .root
+            .join(PIPELINES_DIR)
+            .join(WORKTREE_DIR)
+            .join("_ghost.md")
+            .exists(),
         "no Pipelines/.worktree repo folder"
     );
 }

@@ -195,7 +195,13 @@ fn write_model_prices_fixture(path: &PathBuf) {
 }
 
 /// Create a vault directory structure with a run-state.json at each specified cost value.
-fn create_vault_with_costs(vault_dir: &TempDir, repo: &str, costs: &[f64]) -> Vec<String> {
+fn create_vault_with_costs(
+    ws: &aidp_testkit::TempWorkspace,
+    vault_dir: &TempDir,
+    repo: &str,
+    costs: &[f64],
+) -> Vec<String> {
+    common::bind_child_state(ws, vault_dir.path());
     let mut run_ids = Vec::new();
     for (idx, &cost) in costs.iter().enumerate() {
         let run_id = format!("20260921-000000-{:04x}", idx);
@@ -212,6 +218,8 @@ fn create_vault_with_costs(vault_dir: &TempDir, repo: &str, costs: &[f64]) -> Ve
             "run_id": run_id,
             "pipeline_path": "/tmp/pipeline.yaml",
             "pipeline_id": "test",
+            "repo": repo,
+            "feature": feature,
             "workspace_root": "/tmp/ws",
             "run_dir": run_state_dir.to_string_lossy().to_string(),
             "started_at": "2026-09-21T12:00:00Z",
@@ -225,8 +233,8 @@ fn create_vault_with_costs(vault_dir: &TempDir, repo: &str, costs: &[f64]) -> Ve
             }
         });
 
-        let run_state_path = run_state_dir.join("run-state.json");
-        fs::write(&run_state_path, run_state.to_string()).expect("Failed to write run-state.json");
+        aidp_core::run::testing::seed_state_json(&run_state_dir, &run_state.to_string())
+            .expect("seed the run");
 
         run_ids.push(run_id);
     }
@@ -613,7 +621,7 @@ fn scenario_5_anomaly_vault_disabled() {
 fn scenario_6_anomaly_insufficient_data() {
     let ws = workspace();
     let vault = TempDir::new().expect("Failed to create temp vault");
-    create_vault_with_costs(&vault, "demo", &[1.0, 2.0]);
+    create_vault_with_costs(&ws, &vault, "demo", &[1.0, 2.0]);
 
     let mut cmd = aidp(&ws);
     cmd.arg("cost")
@@ -658,7 +666,7 @@ fn scenario_6_anomaly_insufficient_data() {
 fn scenario_7_anomaly_with_outlier() {
     let ws = workspace();
     let vault = TempDir::new().expect("Failed to create temp vault");
-    create_vault_with_costs(&vault, "demo", &[1.00, 1.10, 1.20, 1.30, 20.00]);
+    create_vault_with_costs(&ws, &vault, "demo", &[1.00, 1.10, 1.20, 1.30, 20.00]);
 
     let mut cmd = aidp(&ws);
     cmd.arg("cost")
@@ -740,7 +748,7 @@ fn scenario_7_anomaly_with_outlier() {
 fn scenario_8_anomaly_no_outliers() {
     let ws = workspace();
     let vault = TempDir::new().expect("Failed to create temp vault");
-    create_vault_with_costs(&vault, "demo", &[5.0, 5.0, 5.0, 5.0]);
+    create_vault_with_costs(&ws, &vault, "demo", &[5.0, 5.0, 5.0, 5.0]);
 
     let mut cmd = aidp(&ws);
     cmd.arg("cost")

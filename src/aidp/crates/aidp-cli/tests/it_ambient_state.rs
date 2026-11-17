@@ -203,11 +203,10 @@ fn scope_resolve_writes_scope_json_with_contract_keys() {
     );
 }
 
-/// Scenario 11: with a real (test) vault, `run record-resume` still triggers
-/// the run's `_<run_id>.md` index note, proving the note-writing side effect
-/// survived the `save`/`save_state` split behind `load_in`/`record_resume`.
+/// Scenario 11: with a real (test) vault, `run record-resume` stores the new state in the
+/// database and writes no note and no state file into the vault.
 #[test]
-fn record_resume_with_vault_still_writes_run_index_note() {
+fn record_resume_with_vault_updates_the_stored_state_and_writes_no_note() {
     let ws = TempWorkspace::new("ambient-state-vault-note");
 
     let mut init_cmd = common::aidp(&ws);
@@ -240,13 +239,8 @@ fn record_resume_with_vault_still_writes_run_index_note() {
         .to_string();
     let run_dir_path = std::path::PathBuf::from(&run_dir);
     let note_path = run_dir_path.join(format!("_{run_id}.md"));
-    assert!(
-        note_path.exists(),
-        "run init itself should already have written the run's index note at {note_path:?}"
-    );
-    let note_before =
-        fs::read_to_string(&note_path).expect("run index note should be readable after init");
-
+    assert!(!note_path.exists(), "run init writes no run note");
+    assert!(!run_dir_path.join("run-state.json").exists());
     let mut resume_cmd = common::aidp(&ws);
     resume_cmd
         .arg("run")
@@ -264,18 +258,8 @@ fn record_resume_with_vault_still_writes_run_index_note() {
         String::from_utf8_lossy(&resume_output.stderr)
     );
 
-    assert!(
-        note_path.exists(),
-        "the run index note should still exist after record-resume at {note_path:?}"
-    );
-    let note_after =
-        fs::read_to_string(&note_path).expect("run index note should be readable after resume");
-    assert_ne!(
-        note_before, note_after,
-        "record-resume should have refreshed the note (it now carries workflow_run_id)"
-    );
-    assert!(
-        note_after.contains("wf-loc33"),
-        "the refreshed note should mention the recorded workflow_run_id, got: {note_after}"
-    );
+    assert!(!note_path.exists(), "record-resume writes no run note");
+    assert!(!run_dir_path.join("run-state.json").exists());
+    let stored = aidp_core::run::testing::stored_state_json(&run_dir_path, &run_id);
+    assert_eq!(stored["workflow_run_id"], "wf-loc33");
 }

@@ -12,10 +12,6 @@ use std::path::PathBuf;
 pub const RESULT_FILE: &str = "result.json";
 /// Output carrying why a stage stopped as `blocked`.
 pub const OUTPUT_BLOCKED_REASON: &str = "blocked_reason";
-const RUN_STATE_FILE: &str = "run-state.json";
-const STATES_KEY: &str = "stages";
-const NAME_KEY: &str = "name";
-const STAGE_DIR_KEY: &str = "stage_dir";
 const SHARD_MARKER: char = '#';
 const FILE_SUFFIX: &str = "_file";
 /// Keys `result.json` can never replace: run identity and file outputs the facts read.
@@ -38,15 +34,13 @@ fn last_stage(view: &NativeRunView) -> Option<&NativeStageView> {
 }
 
 fn stage_dir(view: &NativeRunView, name: &str) -> PathBuf {
-    std::fs::read_to_string(view.run_dir.join(RUN_STATE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    crate::runs::read_run_state(&view.run_dir)
         .and_then(|state| {
-            state[STATES_KEY]
-                .as_array()?
-                .iter()
-                .find(|row| row[NAME_KEY].as_str() == Some(name))
-                .and_then(|row| row[STAGE_DIR_KEY].as_str().map(PathBuf::from))
+            state
+                .stages
+                .into_iter()
+                .find(|stage| stage.name == name)
+                .map(|stage| stage.stage_dir)
         })
         .unwrap_or_else(|| view.run_dir.join(name))
 }

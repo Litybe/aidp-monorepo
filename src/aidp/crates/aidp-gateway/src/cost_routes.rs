@@ -4,38 +4,31 @@
 
 use crate::models::constants::ticket_cost::{GROUP_ROUTE, GROUP_STAGE};
 use crate::models::ticket_cost_brief::TicketCostBrief;
+use crate::run_costs::RunCosts;
 use crate::sessions::{RateLimitInfo, SessionRecord};
 use crate::ticket_cost::{
     aggregate_contextual, anomalies, run_of, ticket_cost, ticket_of, ticket_totals, AnomalyReport,
     CostContext, TicketCost,
 };
 use crate::usage::{in_range, UsageReport};
-use crate::vault_index::{self, VaultSnapshot};
-use aidp_core::models::run_state::RunState;
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::store::TicketStore;
 use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-/// Input of a pipeline run that holds its route (`code`, `art`, `map`, `doc`).
-const RUN_ROUTE_INPUT: &str = "route";
-
-/// The route of one run state: its `route` input, else its pipeline id.
-pub(crate) fn route_of_state(state: &RunState) -> Option<String> {
-    state
-        .inputs
-        .get(RUN_ROUTE_INPUT)
-        .and_then(|value| value.as_str())
+/// The route of a run from its `route` input and its pipeline id.
+pub(crate) fn route_of_parts(route_input: Option<&str>, pipeline_id: &str) -> Option<String> {
+    route_input
         .and_then(BudgetRoute::parse)
-        .or_else(|| route_of_template(&state.pipeline_id))
+        .or_else(|| route_of_template(pipeline_id))
         .map(|route| route.as_str().to_string())
 }
 
 /// The route name of a ticket: its note when the vault has one, else the route of its latest
 /// run in the index, else its sessions' template.
 pub(crate) fn route_of_key_in(
-    index: &VaultSnapshot,
+    index: &RunCosts,
     vault: &Path,
     key: &str,
     records: &[SessionRecord],
@@ -60,7 +53,7 @@ fn run_routes(
     records: &[SessionRecord],
     from: Option<&str>,
     to: Option<&str>,
-    index: &VaultSnapshot,
+    index: &RunCosts,
 ) -> HashMap<String, String> {
     let mut wanted: Vec<(&str, &str)> = records
         .iter()
@@ -84,7 +77,7 @@ pub fn usage_report(
     vault: &Path,
 ) -> UsageReport {
     let mut context = CostContext::default();
-    let index = vault_index::snapshot(vault);
+    let index = RunCosts::open(vault);
     if group_by == GROUP_ROUTE {
         context.run_routes = run_routes(records, from, to, &index);
     }
@@ -124,7 +117,7 @@ pub fn ticket_cost_report(
     if !has_sessions && !has_note {
         return None;
     }
-    let index = vault_index::refresh_ticket_changed(vault, key);
+    let index = RunCosts::open(vault);
     let stages = index.stage_rows(key);
     let route = route_of_key_in(&index, vault, key, records);
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);

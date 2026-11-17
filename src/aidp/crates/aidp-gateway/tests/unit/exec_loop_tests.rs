@@ -47,7 +47,7 @@ fn store_with_stage(dir: &std::path::Path, stage: &str) -> RunStore {
 
 #[test]
 fn false_condition_skips_the_stage_with_its_reason() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_REVIEW);
     let reason = when_skip_reason(CONDITION_TEXT);
     store.skip(STAGE_REVIEW, &reason).unwrap();
@@ -152,7 +152,7 @@ fn sub_rows_are_named_after_their_stage() {
 
 #[test]
 fn an_interrupted_row_restarts_once_then_fails() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     store.begin(STAGE_PLAN).unwrap();
     assert_eq!(
@@ -181,7 +181,7 @@ stages:
 
 #[test]
 fn the_executor_freezes_the_knowledge_blocks_in_the_run_store() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let state_dir = dir.path().join("state");
     std::fs::create_dir_all(&state_dir).unwrap();
     let pipeline_path = dir.path().join("p.yaml");
@@ -490,7 +490,7 @@ const BLOCKED_TWICE_VALUE: &str = "blocked-twice";
 /// A stage blocked twice is failed with the stable blocked-twice reason on its row.
 #[test]
 fn blocked_twice_fails_the_stage_with_its_reason() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     store.begin(STAGE_PLAN).unwrap();
     store
@@ -504,7 +504,7 @@ fn blocked_twice_fails_the_stage_with_its_reason() {
 /// The first blocked reply's own assumptions are journaled with the auto-answers.
 #[test]
 fn first_reply_assumptions_are_journaled_on_a_block() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let store = store_with_stage(dir.path(), STAGE_PLAN);
     let envelope: NativeReplyEnvelope =
         serde_json::from_str(BLOCKED_REPLY_WITH_ASSUMPTION).unwrap();
@@ -597,7 +597,7 @@ fn exit_code(code: i32) -> std::process::ExitStatus {
 }
 
 fn apply_outcome(runner: &ApplyRunner) -> TaskOutcome {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let tree = TaskWorktree {
         path: dir.path().join("iso"),
         base: "base".to_string(),
@@ -656,7 +656,7 @@ fn git_in(dir: &Path, args: &[&str]) {
 }
 
 fn verified_peer_write(isolated: bool) -> (TaskOutcome, bool) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     git_in(dir.path(), &["init", "-q"]);
     std::fs::write(dir.path().join("seed.txt"), "seed").unwrap();
     git_in(dir.path(), &["add", "-A"]);
