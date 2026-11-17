@@ -42,9 +42,11 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
+ "libc",
  "serde",
  "serde_json",
  "ureq",
+ "windows-sys 0.59.0",
  "winresource",
 ]
 
