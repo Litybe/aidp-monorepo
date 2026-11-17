@@ -321,3 +321,53 @@ fn route_mode_missing_key_or_service_without_from_unrouted_is_refused() {
     let err = route_mode(None, Some("svc".to_string()), false).unwrap_err();
     assert!(err.to_string().contains("KEY"), "{err}");
 }
+
+#[test]
+fn three_concurrent_editors_lose_no_edit() {
+    const TICKETS: usize = 30;
+    let workspace = TempWorkspace::new("concurrent-edit");
+    let vault = workspace.path().to_path_buf();
+    let state = workspace.path().join("state");
+    let seed = TicketStore::open_with(
+        &vault,
+        std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap()),
+    )
+    .unwrap();
+    for number in 0..TICKETS {
+        let mut ticket = crate::testing::sample_ticket(&format!("LOC-{number}"), "svc");
+        seed.save(&mut ticket, "# body\n", &serde_yaml::Mapping::new())
+            .unwrap();
+    }
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let workers: Vec<_> = (0..3)
+        .map(|worker| {
+            let (vault, state, barrier) = (vault.clone(), state.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                let database = std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap());
+                let store = TicketStore::open_with(&vault, database).unwrap();
+                barrier.wait();
+                for number in 0..TICKETS {
+                    let mut changes = TicketEdit::default();
+                    match worker {
+                        0 => changes.summary = Some("edited summary".to_string()),
+                        1 => changes.labels = Some("edited".to_string()),
+                        _ => changes.priority = Some(Priority::High),
+                    }
+                    edit(&store, &format!("LOC-{number}"), changes).unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let lost = (0..TICKETS)
+        .filter(|number| {
+            let (ticket, _, _) = seed.get(&format!("LOC-{number}")).unwrap();
+            ticket.summary != "edited summary"
+                || ticket.labels != ["edited"]
+                || ticket.priority != Priority::High
+        })
+        .count();
+    assert_eq!(lost, 0, "{lost} ticket(s) lost an edit");
+}

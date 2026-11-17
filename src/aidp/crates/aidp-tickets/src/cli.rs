@@ -270,34 +270,33 @@ pub fn edit(
         route_ticket(store, key, new_service, template.as_deref())?;
     }
 
-    let (mut ticket, body, extra) = store.get(key)?;
-    if let Some(p) = priority {
-        ticket.priority = p;
-    }
-    if service.is_none() {
-        if let Some(t) = &template {
-            ticket.template = Some(t.clone());
+    store.update(key, |ticket, body, _| {
+        if let Some(p) = priority {
+            ticket.priority = p;
         }
-    }
-    if let Some(tr) = track {
-        ticket.track = Some(tr);
-    }
-    if let Some(s) = summary {
-        ticket.summary = s;
-    }
-    if let Some(l) = &labels {
-        ticket.labels = split_csv(l);
-    }
-    if let Some(e) = epic {
-        ticket.epic = Some(e);
-    }
-
-    let body = match new_body {
-        Some(source) => note::normalise_body(&read_body(&source, &ticket.key, &ticket.summary)?),
-        None => body,
-    };
-    store.save(&mut ticket, &body, &extra)?;
-    Ok(serde_json::json!({ KEY_FIELD: ticket.key }))
+        if service.is_none() {
+            if let Some(t) = &template {
+                ticket.template = Some(t.clone());
+            }
+        }
+        if let Some(tr) = track {
+            ticket.track = Some(tr);
+        }
+        if let Some(s) = summary {
+            ticket.summary = s;
+        }
+        if let Some(l) = &labels {
+            ticket.labels = split_csv(l);
+        }
+        if let Some(e) = epic {
+            ticket.epic = Some(e);
+        }
+        if let Some(source) = new_body {
+            *body = note::normalise_body(&read_body(&source, &ticket.key, &ticket.summary)?);
+        }
+        Ok(())
+    })?;
+    Ok(serde_json::json!({ KEY_FIELD: key }))
 }
 
 /// Shared by `route` and `edit`: check the service and move the ticket.
@@ -311,9 +310,10 @@ fn route_ticket(
     TicketStore::check_service(store.vault_root(), service, false)?;
     store.move_to_service(key, service)?;
     if let Some(t) = template {
-        let (mut ticket, body, extra) = store.get(key)?;
-        ticket.template = Some(t.to_string());
-        store.save(&mut ticket, &body, &extra)?;
+        store.update(key, |ticket, _, _| {
+            ticket.template = Some(t.to_string());
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -424,15 +424,14 @@ fn apply_unrouted_route(
 ) -> anyhow::Result<()> {
     route_ticket(store, key, &route.service, route.template.as_deref())?;
 
-    let (mut ticket, body, extra) = store.get(key)?;
-    let from = ticket.status;
-    model::guard(from, Status::Todo, Actor::Cli, false)?;
-
-    ticket.track = route.track;
-    ticket.autopilot.blocked_reason = None;
-    ticket.status = Status::Todo;
-
-    store.save(&mut ticket, &body, &extra)?;
+    let from = store.update(key, |ticket, _, _| {
+        let from = ticket.status;
+        model::guard(from, Status::Todo, Actor::Cli, false)?;
+        ticket.track = route.track;
+        ticket.autopilot.blocked_reason = None;
+        ticket.status = Status::Todo;
+        Ok(from)
+    })?;
 
     ledger::append(
         store.vault_root(),
@@ -489,12 +488,12 @@ fn transition(
     actor: Actor,
     force: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    let (mut ticket, body, extra) = store.get(key)?;
-    let from = ticket.status;
-    model::guard(from, to, actor, force)?;
-
-    ticket.status = to;
-    store.save(&mut ticket, &body, &extra)?;
+    let from = store.update(key, |ticket, _, _| {
+        let from = ticket.status;
+        model::guard(from, to, actor, force)?;
+        ticket.status = to;
+        Ok(from)
+    })?;
 
     ledger::append(
         store.vault_root(),

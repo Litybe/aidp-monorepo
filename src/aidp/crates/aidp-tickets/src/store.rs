@@ -266,7 +266,48 @@ impl TicketStore {
                 .unwrap_or(false)
     }
 
+    /// Reads `key` and applies `apply` to it inside one IMMEDIATE transaction, so concurrent
+    /// editors (daemon, CLI processes) never overwrite each other's change. Nothing is written when
+    /// `apply` changed nothing. `apply` must not
+    /// use this store or its database; an `Err` from it rolls the write back.
+    pub fn update<R>(
+        &self,
+        key: &str,
+        apply: impl FnOnce(&mut Ticket, &mut String, &mut serde_yaml::Mapping) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
+        self.update_with(key, apply).map(|(_, result)| result)
+    }
+
+    /// [`Self::update`], also returning the ticket as it stands after `apply`.
+    pub fn update_with<R>(
+        &self,
+        key: &str,
+        apply: impl FnOnce(&mut Ticket, &mut String, &mut serde_yaml::Mapping) -> anyhow::Result<R>,
+    ) -> anyhow::Result<(Ticket, R)> {
+        safe_name::check("key", key)?;
+        self.database.write(|transaction| {
+            let (mut ticket, mut body, mut extra) = ticket_rows::fetch(transaction, key)?
+                .ok_or_else(|| {
+                    crate::ticket_error::TicketError::NotFound(
+                        crate::models::constants::messages::ticket_not_found(key),
+                    )
+                })?;
+            let before = (ticket.clone(), body.clone(), extra.clone());
+            let result = apply(&mut ticket, &mut body, &mut extra)?;
+            if before == (ticket.clone(), body.clone(), extra.clone()) {
+                return Ok((ticket, result));
+            }
+            safe_name::check("key", &ticket.key)?;
+            safe_name::check("service", &ticket.service)?;
+            ticket.recompute_derived();
+            ticket.updated = chrono::Utc::now();
+            ticket_rows::write(transaction, UPSERT_TICKET, &ticket, &body, &extra, false)?;
+            Ok((ticket, result))
+        })
+    }
+
     /// Recomputes derived fields, bumps `updated` and upserts the ticket in one transaction.
+    /// Last writer wins: use it to create a ticket, [`Self::update`] to change one.
     ///
     /// `ticket.key` and `ticket.service` are validated with [`safe_name::check`] first.
     pub fn save(
@@ -326,9 +367,10 @@ impl TicketStore {
     /// `service`'s shape is validated with [`safe_name::check`]; `key` by [`Self::get`].
     pub fn move_to_service(&self, key: &str, service: &str) -> anyhow::Result<()> {
         safe_name::check("service", service)?;
-        let (mut ticket, body, extra) = self.get(key)?;
-        ticket.service = service.to_string();
-        self.save(&mut ticket, &body, &extra)
+        self.update(key, |ticket, _, _| {
+            ticket.service = service.to_string();
+            Ok(())
+        })
     }
 
     /// Archives the given tickets that are `done`/`cancelled` and last updated more than

@@ -68,16 +68,22 @@ fn open_store(ctx: &PrActionContext<'_>) -> Option<TicketStore> {
 
 /// Moves an `in-review` ticket to `done` as the human who merged it, journaled like any transition.
 fn move_to_done(ctx: &PrActionContext<'_>, store: &TicketStore, key: &str) -> Option<Ticket> {
-    let (mut ticket, body, extra) = store.get(key).ok()?;
-    let from = ticket.status;
-    if from != Status::InReview || guard(from, Status::Done, Actor::Human, false).is_err() {
-        return None;
-    }
-    ticket.status = Status::Done;
-    if let Err(error) = store.save(&mut ticket, &body, &extra) {
-        error!("cannot save {key} after merge: {error}");
-        return None;
-    }
+    let moved = store.update_with(key, |ticket, _, _| {
+        let from = ticket.status;
+        if from != Status::InReview || guard(from, Status::Done, Actor::Human, false).is_err() {
+            return Ok(None);
+        }
+        ticket.status = Status::Done;
+        Ok(Some(from))
+    });
+    let (ticket, from) = match moved {
+        Ok((ticket, Some(from))) => (ticket, from),
+        Ok((_, None)) => return None,
+        Err(error) => {
+            error!("cannot save {key} after merge: {error}");
+            return None;
+        }
+    };
     let event = Event {
         ts: Utc::now(),
         key: key.to_string(),

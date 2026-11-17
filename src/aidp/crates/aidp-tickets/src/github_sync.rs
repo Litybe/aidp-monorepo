@@ -674,69 +674,79 @@ fn apply_issue(
         return Ok(());
     }
 
-    let (old, old_body, extra) = store.get(&key)?;
-    let mut ticket = old.clone();
-    let previous_label = state_labels::current(&old.labels, cfg);
-    let label_changed = previous_label.as_deref().map(str::to_ascii_lowercase)
-        != label.as_deref().map(str::to_ascii_lowercase);
-    let mut body = old_body.clone();
-    let mut events = Vec::new();
+    let apply = |current: &mut Ticket, current_body: &mut String| -> anyhow::Result<Vec<Event>> {
+        let old = current.clone();
+        let old_body = current_body.clone();
+        let mut ticket = old.clone();
+        let previous_label = state_labels::current(&old.labels, cfg);
+        let label_changed = previous_label.as_deref().map(str::to_ascii_lowercase)
+            != label.as_deref().map(str::to_ascii_lowercase);
+        let mut body = old_body.clone();
+        let mut events = Vec::new();
 
-    ticket.summary = issue.title.clone();
-    ticket.priority = priority_of(&issue.labels);
-    ticket.labels = issue.labels.clone();
-    ticket.milestone = issue.milestone.clone();
-    ticket.github = Some(meta);
-    if is_editable(&old) {
-        ticket.r#type = issue_type;
-        ticket.route = routed.as_ref().map(|r| r.route.clone());
-        if let Some(r) = &routed {
-            ticket.template = r.template.clone();
-            ticket.track = r.track;
-            ticket.flow = r.flow.clone();
-        }
-        body = merged_body(&fresh_body, &old_body);
-        let (status, reason) = decide(
-            Some((old.status, old.autopilot.blocked_reason.as_deref())),
-            label_changed,
-            &intent,
-            gates,
-            cfg,
-        );
-        let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
-        let triage_now = reason.as_deref() == Some(NEEDS_REFINE_REASON)
-            && old.autopilot.blocked_reason.as_deref() != Some(NEEDS_REFINE_REASON);
-        events = transition(&mut ticket, status, reason, &why, now)?;
-        if triage_now {
-            report.triaged += 1;
-        }
-    }
-    if label_changed {
-        let held_by_label = is_editable(&old)
-            || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
-        if held_by_label {
-            if intent == LabelIntent::ToTest {
-                ticket.autopilot.set_phase(Phase::ToTest, now);
-            } else if ticket.autopilot.phase() == Phase::ToTest {
-                ticket.autopilot.phase = None;
-                ticket.autopilot.phase_at = None;
+        ticket.summary = issue.title.clone();
+        ticket.priority = priority_of(&issue.labels);
+        ticket.labels = issue.labels.clone();
+        ticket.milestone = issue.milestone.clone();
+        ticket.github = Some(meta);
+        if is_editable(&old) {
+            ticket.r#type = issue_type;
+            ticket.route = routed.as_ref().map(|r| r.route.clone());
+            if let Some(r) = &routed {
+                ticket.template = r.template.clone();
+                ticket.track = r.track;
+                ticket.flow = r.flow.clone();
+            }
+            body = merged_body(&fresh_body, &old_body);
+            let (status, reason) = decide(
+                Some((old.status, old.autopilot.blocked_reason.as_deref())),
+                label_changed,
+                &intent,
+                gates,
+                cfg,
+            );
+            let why = journal_reason(label_changed, label.as_deref(), reason.as_deref());
+            let triage_now = reason.as_deref() == Some(NEEDS_REFINE_REASON)
+                && old.autopilot.blocked_reason.as_deref() != Some(NEEDS_REFINE_REASON);
+            events = transition(&mut ticket, status, reason, &why, now)?;
+            if triage_now {
+                report.triaged += 1;
             }
         }
-    }
+        if label_changed {
+            let held_by_label = is_editable(&old)
+                || (old.status == Status::InProgress && old.autopilot.session_id.is_none());
+            if held_by_label {
+                if intent == LabelIntent::ToTest {
+                    ticket.autopilot.set_phase(Phase::ToTest, now);
+                } else if ticket.autopilot.phase() == Phase::ToTest {
+                    ticket.autopilot.phase = None;
+                    ticket.autopilot.phase_at = None;
+                }
+            }
+        }
 
-    let mut compared = ticket.clone();
-    if let (Some(fresh), Some(previous)) = (compared.github.as_mut(), old.github.as_ref()) {
-        fresh.synced_at = previous.synced_at;
-    }
-    if compared == old && body == old_body {
-        report.unchanged += 1;
-        return Ok(());
-    }
-    report.updated += 1;
+        let mut compared = ticket.clone();
+        if let (Some(fresh), Some(previous)) = (compared.github.as_mut(), old.github.as_ref()) {
+            fresh.synced_at = previous.synced_at;
+        }
+        if compared == old && body == old_body {
+            report.unchanged += 1;
+            return Ok(Vec::new());
+        }
+        report.updated += 1;
+        *current = ticket;
+        *current_body = body;
+        Ok(events)
+    };
     if opts.dry_run {
+        let (mut current, mut current_body, _) = store.get(&key)?;
+        apply(&mut current, &mut current_body)?;
         return Ok(());
     }
-    store.save(&mut ticket, &body, &extra)?;
+    let events = store.update(&key, |current, current_body, _| {
+        apply(current, current_body)
+    })?;
     for e in events {
         journal(store, e);
     }
@@ -812,24 +822,34 @@ fn apply_closed(
     now: DateTime<Utc>,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let (old, body, extra) = store.get(key)?;
-    let mut ticket = old.clone();
-    if let Some(meta) = ticket.github.as_mut() {
-        meta.state = IssueState::Closed;
-        meta.synced_at = Some(now);
-    }
-    let (to, reason) = if is_editable(&old) && old.status != Status::Cancelled {
-        (Some(Status::Cancelled), CLOSED_UNDONE_REASON)
-    } else if old.status == Status::InReview {
-        (Some(Status::Done), CLOSED_REASON)
+    let apply = |current: &mut Ticket| -> anyhow::Result<(Vec<Event>, bool)> {
+        let old = current.clone();
+        let mut ticket = old.clone();
+        if let Some(meta) = ticket.github.as_mut() {
+            meta.state = IssueState::Closed;
+            meta.synced_at = Some(now);
+        }
+        let (to, reason) = if is_editable(&old) && old.status != Status::Cancelled {
+            (Some(Status::Cancelled), CLOSED_UNDONE_REASON)
+        } else if old.status == Status::InReview {
+            (Some(Status::Done), CLOSED_REASON)
+        } else {
+            (None, CLOSED_REASON)
+        };
+        let events = match to {
+            Some(to) => transition(&mut ticket, to, None, reason, now)?,
+            None => Vec::new(),
+        };
+        *current = ticket;
+        Ok((events, to == Some(Status::Cancelled)))
+    };
+    let (events, cancelled) = if opts.dry_run {
+        let (mut current, _, _) = store.get(key)?;
+        apply(&mut current)?
     } else {
-        (None, CLOSED_REASON)
+        store.update(key, |current, _, _| apply(current))?
     };
-    let events = match to {
-        Some(to) => transition(&mut ticket, to, None, reason, now)?,
-        None => Vec::new(),
-    };
-    if to == Some(Status::Cancelled) {
+    if cancelled {
         report.cancelled += 1;
     } else {
         report.updated += 1;
@@ -837,7 +857,6 @@ fn apply_closed(
     if opts.dry_run {
         return Ok(());
     }
-    store.save(&mut ticket, &body, &extra)?;
     for e in events {
         journal(store, e);
     }
@@ -922,10 +941,10 @@ fn write_labels(
     change: &state_labels::LabelEdit,
 ) -> anyhow::Result<()> {
     port.edit_labels(repo, number, &change.add, &change.remove)?;
-    let (mut ticket, body, extra) = store.get(key)?;
-    ticket.labels = state_labels::apply(&ticket.labels, change);
-    store.save(&mut ticket, &body, &extra)?;
-    Ok(())
+    store.update(key, |ticket, _, _| {
+        ticket.labels = state_labels::apply(&ticket.labels, change);
+        Ok(())
+    })
 }
 
 /// The GitHub coordinates of a mirror, refused for a local ticket.
@@ -979,10 +998,10 @@ pub fn label_ticket(
     };
     let change = state_labels::edit(&current, &WantedLabel::Exactly(label.clone()), cfg);
     let Some(change) = change else {
-        let (mut fresh, body, extra) = store.get(key)?;
-        if set_phase_of_label(&mut fresh, &label, cfg) {
-            store.save(&mut fresh, &body, &extra)?;
-        }
+        store.update(key, |fresh, _, _| {
+            set_phase_of_label(fresh, &label, cfg);
+            Ok(())
+        })?;
         return Ok(LabelOutcome {
             key: key.to_string(),
             label,
@@ -991,10 +1010,11 @@ pub fn label_ticket(
         });
     };
     port.edit_labels(&meta.repo, meta.number, &change.add, &change.remove)?;
-    let (mut fresh, body, extra) = store.get(key)?;
-    fresh.labels = state_labels::apply(&current, &change);
-    set_phase_of_label(&mut fresh, &label, cfg);
-    store.save(&mut fresh, &body, &extra)?;
+    store.update(key, |fresh, _, _| {
+        fresh.labels = state_labels::apply(&current, &change);
+        set_phase_of_label(fresh, &label, cfg);
+        Ok(())
+    })?;
     Ok(LabelOutcome {
         key: key.to_string(),
         label,
