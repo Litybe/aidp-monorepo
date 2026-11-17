@@ -18,6 +18,7 @@ aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
+aidp-state = { path = "../aidp-state" }
 aidp-flows = { path = "../aidp-flows" }
 serde.workspace = true
 rusqlite.workspace = true

@@ -1,19 +1,9 @@
 use aidp_core::vault::home_dir;
-use anyhow::anyhow;
 use std::path::PathBuf;
 
-/// Where the daemon persists everything: `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`.
-/// Fails when the variable is unset and no home directory resolves.
+/// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
-    if let Ok(d) = std::env::var("AIDP_GATEWAY_DIR") {
-        if !d.is_empty() {
-            return Ok(PathBuf::from(d));
-        }
-    }
-    let home = home_dir().ok_or_else(|| {
-        anyhow!("cannot resolve the gateway state directory: set AIDP_GATEWAY_DIR or a home directory (USERPROFILE / HOME)")
-    })?;
-    Ok(home.join(".aidp").join("gateway"))
+    aidp_state::state_dir()
 }
 
 /// The ai-dev-pipeline skill root: `$AIDP_SKILL_ROOT`, else the newest generation installed.
