@@ -52,6 +52,9 @@ stage settles or ends) and `aidp run reconcile` read it once and record the tota
 the run row (`runs.pixellab`, `runs.pixellab_balance`); the usage and Pixellab routes read those columns and
 nothing scans for the file.
 
+Runs imported before the usage was recorded get it from a one-time step at daemon start (`meta` row
+`pixellab_backfilled`): it reads each run's `pixellab-usage.json` files once.
+
 ## Knowledge notes
 
 The only generated notes left are the navigation notes of `Knowledge/` (`_Knowledge.md`, `_<repo>.md`,
