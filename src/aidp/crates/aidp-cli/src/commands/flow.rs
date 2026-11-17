@@ -417,10 +417,11 @@ fn issue_type_of(ctx: &Ctx, key: &str) -> anyhow::Result<IssueType> {
 
 fn flow_ticket(ctx: &Ctx, key: &str) -> Option<Value> {
     let vault = aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace())?;
-    let store = aidp_gateway::flows::store::FlowStore::new(
-        vault.root,
-        aidp_gateway::paths::state_dir().ok()?,
-    );
+    let state_dir = aidp_gateway::paths::state_dir().ok()?;
+    if !aidp_state::db_path(&state_dir).is_file() {
+        return None;
+    }
+    let store = aidp_gateway::flows::store::FlowStore::new(vault.root, state_dir);
     let entry = store.index_get(key)?;
     store.load_state(&entry.repo, key).map(|state| state.ticket)
 }
