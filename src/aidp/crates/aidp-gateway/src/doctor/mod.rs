@@ -323,6 +323,20 @@ impl Doctor {
         transient::classify(&text)
     }
 
+    /// True while the step of the incident is neither done nor skipped: the retry has not succeeded.
+    fn step_unfinished(&self, candidate: &DoctorCandidate) -> bool {
+        let Ok((_, state)) = self.executor().load(&candidate.key) else {
+            return false;
+        };
+        let step = candidate.step.as_deref().unwrap_or_default();
+        state.steps.get(step).is_some_and(|row| {
+            !matches!(
+                row.status,
+                aidp_flows::StepStatus::Done | aidp_flows::StepStatus::Skipped
+            )
+        })
+    }
+
     /// True when the step of the incident belongs to the test lane: a project-checkout flow, or a
     /// step or template named for tests.
     fn test_lane(&self, candidate: &DoctorCandidate) -> bool {
@@ -354,6 +368,9 @@ impl Doctor {
                 continue;
             }
             if incident.actions.iter().any(|action| action.ok) {
+                if self.step_unfinished(&incident.candidate) {
+                    continue;
+                }
                 let note = format!(
                     "recovered after {}",
                     incident
@@ -451,6 +468,21 @@ impl Doctor {
             ),
             ..DoctorDiagnosis::default()
         };
+        if fault == transient::Transient::UnityTestLane {
+            self.store.update(&id, &self.now(), |row| {
+                row.diagnosis = Some(diagnosis.clone())
+            });
+            self.close(
+                &id,
+                DoctorIncidentStatus::NeedsHuman,
+                format!(
+                    "blocked: {}; the scenario never ended, fix the test",
+                    fault.describe()
+                ),
+                true,
+            );
+            return;
+        }
         let test_lane = self.test_lane(&incident.candidate);
         let ticket_retries = self.store.retries(&incident.candidate.ticket, now_ms);
         let next = if ticket_retries >= MAX_TRANSIENT_RETRIES_PER_TICKET {
