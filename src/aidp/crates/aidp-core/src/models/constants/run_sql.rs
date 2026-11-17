@@ -46,3 +46,7 @@ pub const UNSETTLED_CLAUSE: &str = "native IS NOT NULL AND (is_final = 0 OR sett
 pub const MARK_REPORTED: &str = "UPDATE runs SET settled_seen = 1 WHERE run_id = ?1";
 /// The stored state document of a run.
 pub const SELECT_RUN_DATA: &str = "SELECT data FROM runs WHERE run_id = ?1";
+/// `legacy_documents.kind` of the original files of an imported run.
+pub const LEGACY_KIND_RUN: &str = "run";
+/// Keeps the original text of a legacy file next to the row imported from it.
+pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";

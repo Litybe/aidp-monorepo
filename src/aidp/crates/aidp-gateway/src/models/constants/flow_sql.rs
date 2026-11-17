@@ -46,3 +46,7 @@ pub const SELECT_ONE_FLOW: &str =
     "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
 pub const SELECT_EXPORT: &str =
     "SELECT state, runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
+/// `legacy_documents.kind` of the original files of an imported flow.
+pub const LEGACY_KIND_FLOW: &str = "flow";
+/// Keeps the original text of a legacy file next to the row imported from it.
+pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";

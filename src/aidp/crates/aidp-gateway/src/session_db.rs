@@ -302,7 +302,7 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
             .optional()?
             .is_some())
     })?;
-    if imported {
+    if imported || !dir.is_dir() {
         return Ok(None);
     }
     let mut records = Vec::new();

@@ -279,6 +279,7 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         }
         Cmd::Workflow { op } => commands::workflow::run(ctx, op),
         Cmd::Vault { op } => commands::vault::run(ctx, op),
+        Cmd::State { op } => commands::state::run(ctx, op),
         Cmd::Knowledge { op } => commands::knowledge::run(ctx, op),
         Cmd::Gateway { op } => commands::gateway::run(ctx, op),
         Cmd::Flow { op } => commands::flow::run(ctx, op),

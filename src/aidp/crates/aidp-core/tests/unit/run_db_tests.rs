@@ -252,3 +252,33 @@ fn a_state_built_in_memory_overwrites_like_before() {
     save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
     assert_eq!(load_from(&database, RUN_ID).unwrap().pending_gate, None);
 }
+
+#[test]
+fn a_missing_tree_writes_no_marker_and_a_later_real_tree_still_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("Pipelines");
+    let database = StateDb::open_in_memory().unwrap();
+    let writes = database.io_counts().1;
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+    assert_eq!(database.io_counts().1, writes);
+    assert!(import_report(&database, &tree).unwrap().is_none());
+
+    let run_dir = tree.join("cheat").join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let legacy = serde_json::to_string(&state(RUN_ID, &run_dir, StageStatus::Success)).unwrap();
+    let with_unknown = legacy.replacen('{', "{\"future_field\":{\"kept\":true},", 1);
+    std::fs::write(run_dir.join("run-state.json"), &with_unknown).unwrap();
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs, 1);
+
+    let stored: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT text FROM legacy_documents WHERE kind = 'run' AND key = ?1 AND name = 'run-state.json'",
+                [RUN_ID],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored, with_unknown);
+}
