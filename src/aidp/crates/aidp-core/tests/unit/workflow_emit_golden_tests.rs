@@ -128,11 +128,28 @@ fn with_fixed_ports<T>(action: impl FnOnce(&RunPorts) -> T) -> T {
     action(&ports)
 }
 
+/// Serialises the cases: they share one state database and one fixed run id.
+static FIXED_RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Deletes the run row of the fixed id, so a golden can init the same run id again.
+fn forget_fixed_run(workspace: &Path) {
+    let database = crate::run::database_for(None, workspace).expect("state database");
+    database
+        .write(|transaction| {
+            transaction.execute("DELETE FROM run_stages WHERE run_id = ?1", [FIXED_RUN_ID])?;
+            transaction.execute("DELETE FROM runs WHERE run_id = ?1", [FIXED_RUN_ID])?;
+            Ok(())
+        })
+        .expect("forget the fixed run");
+}
+
 fn init_state(
     template: &Path,
     workspace: &Path,
     inputs: &BTreeMap<String, Value>,
 ) -> anyhow::Result<RunState> {
+    let _one_at_a_time = FIXED_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    forget_fixed_run(workspace);
     let inputs_json = Value::Object(inputs.clone().into_iter().collect());
     with_fixed_ports(|ports| init_with(template, workspace, inputs_json, None, ports))
 }

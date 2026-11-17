@@ -1,6 +1,6 @@
 //! Starting a run: id allocation, effective pipeline, initial state.
 
-use super::db::{save, update_state};
+use super::db::{create, update_state};
 use super::layout::ticket_segment;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
@@ -276,7 +276,7 @@ pub fn init_with_mode(
         }
     }
 
-    save(&state)?;
+    create(&state)?;
     Ok(state)
 }
 

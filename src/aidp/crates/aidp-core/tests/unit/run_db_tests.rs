@@ -421,3 +421,20 @@ fn an_import_interrupted_between_batches_resumes_without_duplicating() {
     assert_eq!(documents, 7);
     assert!(import_tree(&database, &tree).unwrap().is_none());
 }
+
+#[test]
+fn creating_a_run_never_replaces_an_existing_one() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    create_in(&database, &state(RUN_ID, &dir, StageStatus::Success), None).unwrap();
+    let mut other = state(RUN_ID, &dir, StageStatus::Pending);
+    other.feature = Some("LOC-99".into());
+    let refusal = create_in(&database, &other, None).err().unwrap();
+    assert!(matches!(
+        refusal.downcast_ref::<crate::Error>(),
+        Some(crate::Error::Conflict(_))
+    ));
+    let kept = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(kept.feature.as_deref(), Some(FEATURE));
+    assert_eq!(revision(&database, RUN_ID).unwrap(), Some(1));
+}
