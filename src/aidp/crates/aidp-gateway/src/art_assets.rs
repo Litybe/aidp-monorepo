@@ -4,6 +4,7 @@
 //! (the files themselves are served by `GET /api/runs/:id/files/*path`).
 //! The scan of a finished run never changes, so it is cached by run id.
 
+use crate::models::constants::swr_cache::MAX_ART_SCANS;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::NativeRunManager;
 use crate::run_files::{list_files, FileKind};
@@ -99,6 +100,25 @@ struct Scan {
     stamp: String,
     images: Vec<ArtImage>,
     score: Option<f64>,
+    sequence: u64,
+}
+
+static SCAN_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Remembers a scan, dropping the oldest ones over `cap` so the cache stays bounded.
+fn remember(cache: &mut HashMap<String, Scan>, run_id: &str, mut scan: Scan, cap: usize) {
+    scan.sequence = SCAN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    cache.insert(run_id.to_string(), scan);
+    while cache.len() > cap {
+        let oldest = cache
+            .iter()
+            .min_by_key(|(_, scan)| scan.sequence)
+            .map(|(key, _)| key.clone());
+        match oldest {
+            Some(key) => cache.remove(&key),
+            None => break,
+        };
+    }
 }
 
 fn cache() -> &'static Mutex<HashMap<String, Scan>> {
@@ -172,6 +192,7 @@ fn scan_dir(run: &NativeRunView) -> Scan {
         stamp: String::new(),
         images,
         score: read_score(&run.run_dir),
+        sequence: 0,
     }
 }
 
@@ -197,7 +218,7 @@ fn scan(run: &NativeRunView) -> Scan {
     fresh.stamp = stamp;
     if terminal {
         if let Ok(mut c) = cache().lock() {
-            c.insert(run.run_id.clone(), fresh.clone());
+            remember(&mut c, &run.run_id, fresh.clone(), MAX_ART_SCANS);
         }
     }
     fresh
