@@ -64,7 +64,7 @@ steps:
 ### Step kinds
 
 - `action`: a subprocess `aidp ... --format json-compact` built by `AidpCommand`, with a timeout. Its exit code decides the outcome (see Exit codes).
-- `pipeline`: a native run (`mode: "native"`, autonomous by default) started by the gateway, origin `{kind: "flow", ref: <KEY>, label: <step>}`, cwd = the run's workspace. Inputs go in an ASCII-escaped JSON file. The executor awaits the native run, then reads the outcome from `run-state.json` and the stage artifacts `pr.json`, `pr-body.md`, `findings.json` and `verify.json` when present (outputs `pr_file`, `pr_body`, `findings`, `verify`), then the keys of the last stage's `result.json` (see Step outputs of a pipeline step). `engine: "workflow"` in `with` restores the session-driven workflow path. When the token budget is insufficient the step goes to `waiting_external` with reason `budget`.
+- `pipeline`: a native run (`mode: "native"`, autonomous by default) started by the gateway, origin `{kind: "flow", ref: <KEY>, label: <step>}`, cwd = the run's workspace. Inputs go in an ASCII-escaped JSON file. The executor awaits the native run, then reads the outcome from the run state in the database and the stage artifacts `pr.json`, `pr-body.md`, `findings.json` and `verify.json` when present (outputs `pr_file`, `pr_body`, `findings`, `verify`), then the keys of the last stage's `result.json` (see Step outputs of a pipeline step). `engine: "workflow"` in `with` restores the session-driven workflow path. When the token budget is insufficient the step goes to `waiting_external` with reason `budget`.
 
   In a flow that defines the `publish` block, every run also gets `publish: host`: it commits and never pushes.
 

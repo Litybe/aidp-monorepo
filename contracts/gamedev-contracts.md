@@ -204,7 +204,7 @@ utiliser tels quels ; le front gère un 404 comme « fonction pas encore disponi
   `GET /api/tickets` gagne `flowSummary { flowKey, status, phase, stepId, iteration, startedAt }` (null
   sans flow actif).
 - F2 (daemon) : `GET`/`PUT /api/settings/routing|budget|models` (YAML ↔ JSON, validé par le daemon
-  avant écriture de `TODO/routing.yaml` / `TODO/config.yaml`, `400` avec la liste des erreurs).
+  avant écriture de `routing.yaml` / `config.yaml` du dossier d'état du daemon, `400` avec la liste des erreurs).
 - P6 (daemon) : `GET /api/memory?status=&kind=&q=`, `GET /api/memory/:id`, `POST /api/memory`,
   `PATCH /api/memory/:id`, `POST /api/memory/:id/approve|archive`, `POST /api/memory/:id/merge`
   (`{ into }`), `GET /api/rag/search?q=&source=&budget=`, `POST /api/rag/reindex`,

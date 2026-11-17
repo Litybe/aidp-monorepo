@@ -47,7 +47,7 @@ export interface CostAnomaly {
 /** Token ceilings of `budget.per_ticket` (tokens, `0` = no ceiling); `default` covers a ticket without route. */
 export type PerTicketBudget = Record<Route | 'default', number>
 
-/** `dispatcher.night` of `TODO/config.yaml`; `start` and `end` are local `HH:MM`. */
+/** `dispatcher.night` of `config.yaml`; `start` and `end` are local `HH:MM`. */
 export interface NightSettings {
   enabled: boolean
   start: string
@@ -57,7 +57,7 @@ export interface NightSettings {
 }
 
 /**
- * `GET /api/settings/budget`: the keys of `TODO/config.yaml`, unchanged (snake_case). Utilizations and
+ * `GET /api/settings/budget`: the keys of `config.yaml`, unchanged (snake_case). Utilizations and
  * reserves are fractions 0..1, `stop_at_7d_percent` a percentage (`85` = 85 %) or `null` when unset.
  */
 export interface BudgetSettings {

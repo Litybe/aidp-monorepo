@@ -105,8 +105,9 @@ and `docs/adr/loc-39-cli-flag-contract.md`.
 | `aidp doctor` | Health-check the install (binary, templates, hooks, schemas, **vault**). Its `aidp_on_path` check verifies that the first `aidp` on PATH is the running, up-to-date release binary. Exits 6 on a failed check. Its `providers` check verifies each configured agent provider's binary is present and answers `--version` (`docs/providers.md`). | status |
 
 Vault maintenance (not part of a run): `aidp vault init --vault <path>` creates the skeleton, creates
-`.obsidian/` if missing, and pins the path in `~/.aidp/config.json`; `aidp vault reindex` regenerates
-every `_*.md` for every run in the vault (use after upgrading `aidp`, or if notes were hand-edited).
+`.obsidian/` if missing, and pins the path in `~/.aidp/config.json`. Run, ticket and flow state lives in
+the state database, not in notes of the vault, so there is nothing to regenerate per run;
+`aidp vault archive-legacy` moves the old state files and generated notes out of the vault (dry run unless `--apply`).
 
 **Findings merge** (called by the reviewer synthesis stage itself, not by you): `aidp findings merge
 --input <p> --input <p> ... --out <p> [--label <axe>=<p>] [--format json]` recomputes
@@ -807,7 +808,7 @@ tags: [aidp/knowledge-feature]
 A note with no frontmatter at all still resolves, on its filename and H1 — the base must stay editable
 with a plain text editor. Other commands: `rtk aidp knowledge list` (both layers, as JSON),
 `rtk aidp knowledge path`, `rtk aidp knowledge index` (regenerate `_<repo>.md` / `Features/_Features.md` /
-`_Knowledge.md` after a hand edit; `rtk aidp vault reindex` does it too). Inside a stage none of them need
+`_Knowledge.md` after a hand edit). Inside a stage none of them need
 a flag: `$AIDP_RUN` is exported by the prompt and locates the run's own base.
 
 `<repo>` is the git `origin` remote's repository name (falling back to the workspace directory name),

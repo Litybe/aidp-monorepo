@@ -501,10 +501,10 @@ et un éventuel `ambiguity` (plusieurs vaults à portée — épingle-en un). Po
 rtk aidp vault init --vault D:/AIDP/Vault
 ```
 
-Et pour régénérer toutes les notes `_*.md` (après une mise à jour d'`aidp`, ou une note supprimée) :
+Et pour régénérer les notes d'index de la base de connaissance (après une édition à la main) :
 
 ```bash
-rtk aidp vault reindex
+rtk aidp knowledge index
 ```
 
 ### Archiver l'ancien état (migration manuelle, une seule fois)
@@ -591,7 +591,7 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 | `rtk aidp vault status --format json-pretty` | Quel vault est retenu, par quelle source, combien de runs, et le segment `<repo>` de ce workspace. |
 | `rtk aidp vault init --vault <chemin>` | Crée le squelette (`Pipelines/`, `Knowledge/`, `.obsidian/`, notes d'index) et épingle le chemin dans `~/.aidp/config.json`. |
 | `rtk aidp vault archive-legacy [--apply] [--force] [--state-dir <dossier>]` | Archive l'ancien état (TODO, `run-state.json`, états de flow, notes générées, sessions, index) dans `<état>/legacy-archive/<horodatage>/`. Essai à blanc par défaut ; daemon arrêté pour `--apply`. |
-| `rtk aidp vault reindex` | Régénère toutes les notes `_*.md` de tous les runs du vault. |
+| `rtk aidp knowledge index` | Régénère les notes d'index `_*.md` de la base de connaissance. |
 | `rtk aidp status` | Liste les runs de ce repo — ceux du vault **et** les anciens restés dans `.aidp/pipelines/`. |
 | `rtk aidp run init … --no-vault` | Exception ponctuelle : garder les artefacts d'un run dans le repo. |
 | `rtk aidp knowledge list --format json-pretty` | Le socle du repo courant : notes transverses, et une ligne par note de feature (slug, nom, alias, tickets). |

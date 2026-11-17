@@ -11,7 +11,10 @@ aidp vault archive-legacy [--dry-run | --apply] [--force] [--state-dir <dir>] [-
 The state directory is `--state-dir`, else `$AIDP_GATEWAY_DIR`, else `~/.aidp/gateway`. It must already hold
 `state.db` (start the daemon once, or pass the right directory): the command never creates a database.
 **Stop the daemon first.** `--apply` refuses to run when `<state_dir>/daemon.pid` (written by
-`start-daemon.ps1`) names a live process; a dry run does not check.
+`start-daemon.ps1`: the pid on the first line, the process creation time on the second, which is ignored)
+names a live process; a dry run does not check. The daemon does not publish its state directory over
+HTTP, so a listener on its port cannot be tied to a state directory and is not probed. On Windows the
+liveness check still runs `tasklist`: the workspace forbids `unsafe`, which `OpenProcess` needs.
 
 ## Steps
 
@@ -22,11 +25,22 @@ The state directory is `--state-dir`, else `$AIDP_GATEWAY_DIR`, else `~/.aidp/ga
 2. The failures of those imports (stored in `meta`: unreadable ticket notes, run files, flow states, session
    records) and the files that are not in the database after the import (a run, flow or session id the
    database does not know) are listed. A category with any such failure is not archived unless `--force`.
+   For the tickets, every `<service>/*.md` and `<service>/archive/*.md` note is also compared with the
+   database by the content hash recorded at import (`ticket_imported_notes`; for a database imported before
+   that table existed, by modification time against the import time). A note whose ticket is absent is
+   imported by `--apply`; a note edited after the import is applied to a ticket the database never changed
+   since; when both changed, the database copy wins and the note is reported as a conflict that blocks the
+   `todo` category. Unparsed journal lines (`bad_events`) block it too. Files no importer reads
+   (attachments, boards, unknown state files) move with the folder and are listed in `listed`.
 3. `--apply` moves what remains into `<state_dir>/legacy-archive/<UTC yyyymmddThhmmssZ>/`, keeping the path
    relative to the vault root or the state directory, then writes `manifest.json` there (source,
-   destination, size, file count per entry; kept files; blocked categories; errors). A rename is tried first;
-   across volumes the file is copied, compared byte for byte, then the source is removed (a failed copy is
-   dropped and the source stays). Nothing is overwritten. A second run finds nothing and creates no folder.
+   destination, size, file count per entry; kept files; blocked categories; errors). A folder is renamed whole
+   when the volume allows it; otherwise it moves file by file: rename, else copy, compare byte for byte, then
+   remove that one source file. A verified copy is never deleted and no source tree is removed recursively;
+   source folders go only once empty. On the first error the move stops, everything already copied stays,
+   and the manifest (rewritten after every entry) lists per entry the `moved` and `remaining` files. A rerun
+   resumes: the remaining files go to a new folder. Nothing is overwritten. A second run with nothing left
+   finds nothing and creates no folder.
 
 ## What moves
 
@@ -60,3 +74,16 @@ generator slot):
 - it is at most 1 MiB.
 
 Nothing in `Knowledge/` is ever touched.
+
+## Moving the vault
+
+`aidp state rebind --vault <new path>` re-points the database at a vault folder that moved or was renamed
+(stop the daemon first). It sets `meta.vault_root`, renames the `runs_imported:`, `runs_import_report:`,
+`flows_imported:` and `flows_import_report:` markers to the new path, and rewrites the `run_dir`,
+`workspace_root` and `vault_root` columns and the paths inside the stored run state and daemon view.
+Tickets, flows and sessions hold no absolute path. A database refuses a vault other than the recorded one and
+names this command. A vault path that is not an existing directory records nothing, so a wrong
+`AIDP_VAULT` never locks the database.
+
+`aidp ticket import [--retry]` lists, and with `--retry` imports, the legacy notes that failed to import
+before or appeared since; `aidp doctor` counts the failed ones.

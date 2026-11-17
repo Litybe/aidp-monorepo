@@ -68,8 +68,9 @@ Résolution du vault, premier qui répond : `--vault` → `AIDP_VAULT` (`off` d�
 `~/.aidp/config.json` → auto-détection (le dossier contenant un `.obsidian/` le plus proche, voisins
 compris). Rien trouvé ⇒ ancien layout `.aidp/pipelines/`, inchangé.
 
-Les notes préfixées `_` sont **générées** et réécrites à chaque run — ne pas les éditer.
-`aidp vault status` dit où ça atterrit et pourquoi ; `aidp vault reindex` régénère tout.
+Les notes d'index de la base de connaissance préfixées `_` sont **générées** (`aidp knowledge index`) — ne pas les éditer.
+L'état des runs, des tickets et des flows vit dans la base d'état, plus dans le vault.
+`aidp vault status` dit où ça atterrit et pourquoi.
 Les runs d'avant la v7 restent dans `.aidp/pipelines/` et restent lisibles/resumables.
 
 ---
@@ -189,7 +190,7 @@ v7 embarque son **propre jeu de commandes** (dans `commands/`, installées par `
 | `/pipeline-new-v7 [id]` | scaffolder un nouveau template |
 | `/agent-new-v7 [name]` | scaffolder un nouveau sub-agent |
 
-Et côté vault, en terminal : `aidp vault status` (où ça atterrit et pourquoi), `aidp vault init --vault <chemin>` (créer + épingler), `aidp vault reindex` (régénérer les notes).
+Et côté vault, en terminal : `aidp vault status` (où ça atterrit et pourquoi), `aidp vault init --vault <chemin>` (créer + épingler), `aidp vault archive-legacy` (archiver l'ancien état hors du vault).
 
 ## Exit codes
 

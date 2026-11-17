@@ -62,7 +62,7 @@ pub fn ensure_knowledge_index(vault_root: &Path) {
 }
 
 /// Regenerate the knowledge-base index notes for every documented project, with
-/// no run in hand — used by `aidp knowledge index` and `aidp vault reindex`.
+/// no run in hand — used by `aidp knowledge index`.
 ///
 /// Needed on its own because the feature layer is edited by hand as much as it is
 /// written by pipelines: adding a feature note in Obsidian must be enough to see
