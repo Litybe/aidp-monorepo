@@ -584,9 +584,15 @@ impl RunStore {
     }
 
     /// Rolls the per-stage usage up into the run cost, as the stored run state carries it.
+    /// The price table is read before the update transaction opens, never inside it.
     pub fn finish_cost(&self) -> anyhow::Result<()> {
+        self.finish_cost_with(&PriceTable::from_env_or_embedded())
+    }
+
+    /// [`Self::finish_cost`] with an already loaded price table.
+    pub fn finish_cost_with(&self, prices: &PriceTable) -> anyhow::Result<()> {
         self.update(|state, _| {
-            state.cost = Some(rollup_cost(state));
+            state.cost = Some(rollup_cost(state, prices));
         })
     }
 
@@ -665,8 +671,7 @@ fn merge_usage(previous: Option<StageUsage>, added: &StageUsage) -> StageUsage {
     total
 }
 
-fn rollup_cost(state: &RunState) -> RunCost {
-    let prices = PriceTable::from_env_or_embedded();
+fn rollup_cost(state: &RunState, prices: &PriceTable) -> RunCost {
     let mut by_model: BTreeMap<String, StageUsage> = BTreeMap::new();
     let mut total_usd: Option<f64> = None;
     let mut tokens_billable = 0;
