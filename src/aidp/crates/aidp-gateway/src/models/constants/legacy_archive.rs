@@ -6,8 +6,6 @@ pub const ARCHIVE_DIR: &str = "legacy-archive";
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// `chrono` format of an archive folder name (UTC).
 pub const TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
-/// Pid file the start script writes next to the database.
-pub const DAEMON_PID_FILE: &str = "daemon.pid";
 /// Legacy ticket folder of the vault.
 pub const TODO_DIR: &str = "TODO";
 /// Legacy session records folder of the state directory.

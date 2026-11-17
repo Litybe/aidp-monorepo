@@ -24,6 +24,7 @@ pub mod client;
 pub mod cost_routes;
 pub mod cron;
 pub mod crypto;
+pub mod daemon_lock;
 pub mod dispatcher;
 pub mod doctor;
 pub mod flows;

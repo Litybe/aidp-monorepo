@@ -5,6 +5,7 @@ mod clock_port;
 mod common_scripted;
 mod concurrency;
 mod crypto_template_primitives;
+mod daemon_lock;
 mod dispatcher_pause;
 mod doctor_converge;
 mod doctor_flow;

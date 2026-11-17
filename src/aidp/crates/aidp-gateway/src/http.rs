@@ -414,6 +414,7 @@ pub struct ServeHandle {
     accept_thread: Option<std::thread::JoinHandle<()>>,
     flows_background: Option<crate::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
+    _daemon_lock: crate::daemon_lock::DaemonLock,
 }
 
 impl ServeHandle {
@@ -746,8 +747,9 @@ fn serve_on_with_auth(
     require_loopback_token: bool,
     environment: crate::models::runtime_environment::RuntimeEnvironment,
 ) -> anyhow::Result<ServeHandle> {
-    let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     crate::store::ensure_dir(&config.state_dir);
+    let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&config.state_dir)?;
+    let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
@@ -945,6 +947,7 @@ fn serve_on_with_auth(
         accept_thread: Some(accept_thread),
         flows_background,
         doctor_thread,
+        _daemon_lock: daemon_lock,
     })
 }
 

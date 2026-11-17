@@ -10,11 +10,11 @@ aidp vault archive-legacy [--dry-run | --apply] [--force] [--state-dir <dir>] [-
 
 The state directory is `--state-dir`, else `$AIDP_GATEWAY_DIR`, else `~/.aidp/gateway`. It must already hold
 `state.db` (start the daemon once, or pass the right directory): the command never creates a database.
-**Stop the daemon first.** `--apply` refuses to run when `<state_dir>/daemon.pid` (written by
-`start-daemon.ps1`: the pid on the first line, the process creation time on the second, which is ignored)
-names a live process; a dry run does not check. The daemon does not publish its state directory over
-HTTP, so a listener on its port cannot be tied to a state directory and is not probed. On Windows the
-liveness check still runs `tasklist`: the workspace forbids `unsafe`, which `OpenProcess` needs.
+**Stop the daemon first.** A daemon takes an exclusive advisory lock on `<state_dir>/daemon.lock` when it starts
+and holds it until the process ends; a second daemon on the same state directory refuses to start. `--apply` (and
+`aidp state rebind`) try to take the same lock and refuse when they cannot, or when the lock file cannot be opened
+at all: the check fails closed. A lock file with no holder, left by a stopped daemon, blocks nothing. A dry run does
+not check.
 
 ## Steps
 
