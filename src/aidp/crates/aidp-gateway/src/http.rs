@@ -47,9 +47,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{
-    channel, sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError,
+    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError,
 };
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -251,6 +251,26 @@ pub struct App {
     pub doctor: Option<Arc<crate::doctor::Doctor>>,
     /// Stale-while-revalidate caches of the worktree and memory listings.
     pub route_caches: crate::route_caches::RouteCaches,
+    /// Feeds the stop channel the Ctrl-C handler and `POST /api/gateway/shutdown` share.
+    pub stop_requests: Sender<()>,
+    /// Set by the first stop request, so a repeated one is answered as already stopping.
+    pub stopping: AtomicBool,
+}
+
+impl App {
+    /// Asks `serve()` to run its ordered stop; returns whether a stop was already requested.
+    pub fn request_stop(&self) -> bool {
+        let already = self.stopping.swap(true, Ordering::SeqCst);
+        if !already {
+            let _ = self.stop_requests.send(());
+        }
+        already
+    }
+}
+
+/// Whether a peer may call `POST /api/gateway/shutdown`: loopback addresses only.
+pub fn shutdown_peer_allowed(peer: Option<std::net::IpAddr>) -> bool {
+    peer.is_some_and(|ip| ip.is_loopback())
 }
 
 /// The JSON answer of a launch: a native run acknowledgement, or the session launch unchanged.
@@ -390,6 +410,7 @@ pub struct ServeHandle {
     port: u16,
     sessions: Arc<SessionManager>,
     shutdown: Arc<crate::shutdown::Shutdown>,
+    stop_requests: Receiver<()>,
     accept_thread: Option<std::thread::JoinHandle<()>>,
     flows_background: Option<crate::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
@@ -404,6 +425,16 @@ impl ServeHandle {
     /// The port the listener is actually bound to (never 0), from `Server::server_addr()`.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Sender the Ctrl-C handler uses: the same channel as the shutdown route.
+    pub fn stop_sender(&self) -> Sender<()> {
+        self.app.stop_requests.clone()
+    }
+
+    /// Waits up to `timeout` for a stop request; true when one arrived.
+    pub fn wait_stop_request(&self, timeout: Duration) -> bool {
+        self.stop_requests.recv_timeout(timeout).is_ok()
     }
 
     /// Stops admission, owned work and background services before returning.
@@ -717,6 +748,7 @@ fn serve_on_with_auth(
         });
     }
     let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+    let (stop_requests, stop_receiver) = channel::<()>();
 
     let port = listener.local_addr()?.port();
     let bound_ip = listener.local_addr()?.ip();
@@ -862,6 +894,8 @@ fn serve_on_with_auth(
         static_ui,
         doctor,
         route_caches: crate::route_caches::RouteCaches::default(),
+        stop_requests,
+        stopping: AtomicBool::new(false),
     });
     spawn_cache_invalidator(&app);
 
@@ -891,6 +925,7 @@ fn serve_on_with_auth(
         port,
         sessions,
         shutdown,
+        stop_requests: stop_receiver,
         accept_thread: Some(accept_thread),
         flows_background,
         doctor_thread,
@@ -1207,13 +1242,13 @@ pub fn serve(
         ..Default::default()
     };
     let handle = serve_on_with_environment(listener, config, environment)?;
-    let (stop_tx, stop_rx) = channel::<()>();
+    let stop_tx = handle.stop_sender();
     if let Err(e) = ctrlc::set_handler(move || {
         let _ = stop_tx.send(());
     }) {
         error!("cannot install the Ctrl-C handler: {e}");
     }
-    wait_for_stop(&handle, &stop_rx);
+    wait_for_stop(&handle);
     info!("stop requested — shutting down");
     handle.stop();
     Ok(())
@@ -1221,12 +1256,10 @@ pub fn serve(
 
 /// Blocks until a stop signal arrives or the accept thread exits. A lost signal
 /// channel (no Ctrl-C handler) never stops the daemon: it keeps polling the thread.
-fn wait_for_stop(handle: &ServeHandle, signals: &Receiver<()>) {
+fn wait_for_stop(handle: &ServeHandle) {
     while !handle.is_finished() {
-        match signals.recv_timeout(SIGNAL_POLL_INTERVAL) {
-            Ok(()) => return,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => thread::sleep(SIGNAL_POLL_INTERVAL),
+        if handle.wait_stop_request(SIGNAL_POLL_INTERVAL) {
+            return;
         }
     }
 }
@@ -1582,6 +1615,7 @@ fn handle(app: Arc<App>, mut req: Request) {
             &segs_for_gate,
         )
     };
+    let mut stop_after_reply = false;
     let reply = match decision {
         Gate::ForbiddenOrigin => {
             drain_body(&mut req);
@@ -1594,6 +1628,28 @@ fn handle(app: Arc<App>, mut req: Request) {
         Gate::ReadOnly => {
             drain_body(&mut req);
             err(HTTP_FORBIDDEN, READ_ONLY_MESSAGE)
+        }
+        Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
+            drain_body(&mut req);
+            if shutdown_peer_allowed(req.remote_addr().map(|peer| peer.ip())) {
+                stop_after_reply = true;
+                let already_stopping = app.stopping.load(Ordering::SeqCst);
+                Reply::Json(
+                    crate::models::constants::gateway_stop::HTTP_ACCEPTED,
+                    serde_json::to_value(
+                        crate::models::gateway_stop_accepted::GatewayStopAccepted {
+                            stopping: true,
+                            already_stopping,
+                        },
+                    )
+                    .unwrap_or_default(),
+                )
+            } else {
+                err(
+                    HTTP_FORBIDDEN,
+                    crate::models::constants::gateway_stop::NOT_LOOPBACK_MESSAGE,
+                )
+            }
         }
         Gate::Allow => {
             let body = read_body(&mut req, &method, app.max_body_bytes);
@@ -1689,6 +1745,15 @@ fn handle(app: Arc<App>, mut req: Request) {
             let _ = req.respond(r);
         }
     }
+    if stop_after_reply {
+        app.request_stop();
+    }
+}
+
+/// True for `POST /api/gateway/shutdown`.
+fn is_shutdown_route(method: &Method, segs: &[&str]) -> bool {
+    use crate::models::constants::gateway_stop::{SEGMENT_GATEWAY, SEGMENT_SHUTDOWN};
+    *method == Method::Post && segs == [SEGMENT_GATEWAY, SEGMENT_SHUTDOWN]
 }
 
 fn reply_status(reply: &Reply) -> u16 {
