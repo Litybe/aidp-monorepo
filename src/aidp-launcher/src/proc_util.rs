@@ -15,6 +15,20 @@ pub fn no_window(c: &mut Command) {
     c.creation_flags(CREATE_NO_WINDOW);
 }
 
+/// Creates the process suspended (no window, as `no_window`); it must be resumed with
+/// `process_handle::resume_main_thread`. Windows only.
+#[cfg(windows)]
+pub fn suspended(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    c.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+}
+
+/// No-op elsewhere.
+#[cfg(not(windows))]
+pub fn suspended(_c: &mut Command) {}
+
 /// Hides the console window of a command on Windows; no-op elsewhere.
 #[cfg(not(windows))]
 pub fn no_window(_c: &mut Command) {}

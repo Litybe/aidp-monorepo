@@ -5,6 +5,57 @@
 
 use std::time::Duration;
 
+/// Result of waiting on a process handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum WaitResult {
+    /// The process has exited.
+    Exited,
+    /// Still running after the timeout.
+    TimedOut,
+    /// The wait itself failed (`WAIT_FAILED`, abandoned, ...): the state is unknown. Never
+    /// treat it as "alive" in a loop: callers log it once and stop waiting.
+    Failed(u32),
+}
+
+/// Maps a `WaitForSingleObject` return value (`last_error` is read only on failure).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn classify_wait(ret: u32, last_error: impl FnOnce() -> u32) -> WaitResult {
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_TIMEOUT: u32 = 258;
+    match ret {
+        WAIT_OBJECT_0 => WaitResult::Exited,
+        WAIT_TIMEOUT => WaitResult::TimedOut,
+        // WAIT_FAILED (0xFFFFFFFF), WAIT_ABANDONED (0x80) or anything unexpected.
+        _ => WaitResult::Failed(last_error()),
+    }
+}
+
+/// Why `OpenProcess` / `open` failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// No process has this pid (the pid file is stale).
+    NoSuchProcess,
+    /// Anything else (access denied for an elevated process, ...): the process may well
+    /// exist, so it must not be considered stopped.
+    Other,
+}
+
+/// Classifies an OS error code of a failed open. `gone_code` is the code meaning "no such
+/// process" on the platform (`ERROR_INVALID_PARAMETER` = 87 on Windows, `ESRCH` = 3 on Linux).
+pub fn classify_open_error(code: Option<i32>, gone_code: i32) -> OpenFailure {
+    if code == Some(gone_code) {
+        OpenFailure::NoSuchProcess
+    } else {
+        OpenFailure::Other
+    }
+}
+
+/// Classification of an `io::Error` returned by `ProcHandle::open`.
+pub fn open_failure(e: &std::io::Error) -> OpenFailure {
+    classify_open_error(e.raw_os_error(), sys::NO_SUCH_PROCESS)
+}
+
 /// Owned reference to a running process, closed on drop. Dropping it never
 /// stops the process.
 pub struct ProcHandle {
@@ -13,7 +64,8 @@ pub struct ProcHandle {
 }
 
 impl ProcHandle {
-    /// Opens a handle on an existing process (SYNCHRONIZE, query, terminate).
+    /// Opens a handle on an existing process (SYNCHRONIZE, query, terminate, set quota; the
+    /// last one is required by `AssignProcessToJobObject`).
     pub fn open(pid: u32) -> std::io::Result<Self> {
         Ok(Self {
             pid,
@@ -37,15 +89,20 @@ impl ProcHandle {
         sys::image_path(&self.inner, self.pid)
     }
 
-    /// True while the process has not exited. No process creation, no disk.
+    /// True unless the process is known to have exited (a failed wait counts as alive: the
+    /// pid file must not be deleted on an unknown state). No process creation, no disk.
     pub fn is_alive(&self) -> bool {
-        !self.wait_timeout(Some(Duration::ZERO))
+        self.wait(Some(Duration::ZERO)) != WaitResult::Exited
     }
 
-    /// Waits for the process to exit. `None` blocks forever. Returns true if
-    /// the process exited.
-    pub fn wait_timeout(&self, timeout: Option<Duration>) -> bool {
+    /// Waits for the process to exit. `None` blocks forever.
+    pub fn wait(&self, timeout: Option<Duration>) -> WaitResult {
         sys::wait(&self.inner, self.pid, timeout)
+    }
+
+    /// Like `wait`, true only when the process exited.
+    pub fn wait_timeout(&self, timeout: Option<Duration>) -> bool {
+        self.wait(timeout) == WaitResult::Exited
     }
 
     /// Terminates the process (hard kill) and, on non-Windows, its process
@@ -94,6 +151,12 @@ impl TreeJob {
     }
 }
 
+/// Resumes a process created with `CREATE_SUSPENDED` (its only thread). Windows only; an
+/// error elsewhere. Returns the number of threads resumed.
+pub fn resume_main_thread(pid: u32) -> std::io::Result<u32> {
+    sys::resume_threads(pid)
+}
+
 /// Fills `buf` with OS random bytes.
 pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
     sys::random(buf)
@@ -102,13 +165,19 @@ pub fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
 #[cfg(windows)]
 mod sys {
     use super::Duration;
+    use super::{classify_wait, WaitResult};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Security::Cryptography::{
         BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
     };
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, OpenJobObjectW, TerminateJobObject,
     };
@@ -116,9 +185,14 @@ mod sys {
         JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_TERMINATE,
     };
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-        WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        GetProcessTimes, OpenProcess, OpenThread, QueryFullProcessImageNameW, ResumeThread,
+        TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_QUOTA, PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
     };
+
+    /// `ERROR_INVALID_PARAMETER`: what `OpenProcess` returns for a pid that does not exist.
+    /// (`ERROR_ACCESS_DENIED` = 5 means it exists but we may not open it.)
+    pub const NO_SUCH_PROCESS: i32 = 87;
 
     /// Closes the handle on drop.
     pub struct Owned(HANDLE);
@@ -146,7 +220,10 @@ mod sys {
         // SAFETY: plain FFI call; a null return means failure.
         let h = unsafe {
             OpenProcess(
-                SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                SYNCHRONIZE
+                    | PROCESS_QUERY_LIMITED_INFORMATION
+                    | PROCESS_TERMINATE
+                    | PROCESS_SET_QUOTA,
                 0,
                 pid,
             )
@@ -174,21 +251,65 @@ mod sys {
     }
 
     pub fn image_path(h: &Inner, _pid: u32) -> Option<String> {
-        let mut buf = [0u16; 1024];
+        // 32768 is the longest path Windows allows; a short buffer would make a valid
+        // daemon look like a foreign process and its pid file would be deleted.
+        let mut buf = vec![0u16; 32768];
         let mut len = buf.len() as u32;
         // SAFETY: buffer and length describe the same writable memory.
         let ok = unsafe { QueryFullProcessImageNameW(h.0, 0, buf.as_mut_ptr(), &mut len) };
         (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
 
-    pub fn wait(h: &Inner, _pid: u32, timeout: Option<Duration>) -> bool {
+    pub fn wait(h: &Inner, _pid: u32, timeout: Option<Duration>) -> WaitResult {
         let ms = match timeout {
             None => INFINITE,
             // INFINITE is u32::MAX: clamp below it.
             Some(d) => d.as_millis().min(u128::from(INFINITE - 1)) as u32,
         };
         // SAFETY: valid handle with SYNCHRONIZE access.
-        unsafe { WaitForSingleObject(h.0, ms) == WAIT_OBJECT_0 }
+        let ret = unsafe { WaitForSingleObject(h.0, ms) };
+        // SAFETY: reads the calling thread's last error.
+        classify_wait(ret, || unsafe { GetLastError() })
+    }
+
+    /// Resumes the threads of a process created suspended (Toolhelp snapshot of the system
+    /// threads, filtered by owner pid; `ResumeThread` on each). A process created with
+    /// `CREATE_SUSPENDED` has exactly one thread, so this only ever touches that one.
+    pub fn resume_threads(pid: u32) -> io::Result<u32> {
+        // SAFETY: plain FFI; INVALID_HANDLE_VALUE (not null) signals failure here.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let snap = Owned(snap);
+        // SAFETY: THREADENTRY32 is plain data; dwSize must be set before the first call.
+        let mut e: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        e.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut resumed = 0u32;
+        // SAFETY: valid snapshot handle and entry with dwSize set.
+        let mut more = unsafe { Thread32First(snap.0, &mut e) } != 0;
+        while more {
+            if e.th32OwnerProcessID == pid {
+                // SAFETY: plain FFI; a null return means failure.
+                let t = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, e.th32ThreadID) };
+                if t.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                let t = Owned(t);
+                // SAFETY: valid thread handle with THREAD_SUSPEND_RESUME; u32::MAX = failure.
+                if unsafe { ResumeThread(t.0) } == u32::MAX {
+                    return Err(io::Error::last_os_error());
+                }
+                resumed += 1;
+            }
+            // SAFETY: as above.
+            more = unsafe { Thread32Next(snap.0, &mut e) } != 0;
+        }
+        if resumed == 0 {
+            Err(io::Error::other("no thread found to resume"))
+        } else {
+            Ok(resumed)
+        }
     }
 
     pub fn terminate(h: &Inner, _pid: u32, _group: bool) -> bool {
@@ -251,9 +372,12 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::Duration;
+    use super::{Duration, WaitResult};
     use std::io;
     use std::time::Instant;
+
+    /// `ESRCH`: `kill(pid, 0)` on a pid that does not exist (`EPERM` = exists, not ours).
+    pub const NO_SUCH_PROCESS: i32 = 3;
 
     /// Pid only: there is no handle to own.
     pub struct Pid;
@@ -295,14 +419,14 @@ mod sys {
         }
     }
 
-    pub fn wait(_h: &Inner, pid: u32, timeout: Option<Duration>) -> bool {
+    pub fn wait(_h: &Inner, pid: u32, timeout: Option<Duration>) -> WaitResult {
         let start = Instant::now();
         loop {
             if gone(pid) {
-                return true;
+                return WaitResult::Exited;
             }
             match timeout {
-                Some(t) if start.elapsed() >= t => return false,
+                Some(t) if start.elapsed() >= t => return WaitResult::TimedOut,
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -331,8 +455,45 @@ mod sys {
         false
     }
 
+    pub fn resume_threads(_pid: u32) -> io::Result<u32> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
     pub fn random(buf: &mut [u8]) -> io::Result<()> {
         use std::io::Read;
         std::fs::File::open("/dev/urandom")?.read_exact(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_codes_are_classified() {
+        assert_eq!(classify_wait(0, || 9), WaitResult::Exited);
+        assert_eq!(classify_wait(258, || 9), WaitResult::TimedOut);
+        assert_eq!(classify_wait(0xFFFF_FFFF, || 6), WaitResult::Failed(6));
+        assert_eq!(classify_wait(0x80, || 0), WaitResult::Failed(0));
+    }
+
+    #[test]
+    fn open_errors_are_classified() {
+        // Windows: 87 = ERROR_INVALID_PARAMETER (no such pid), 5 = ERROR_ACCESS_DENIED.
+        assert_eq!(
+            classify_open_error(Some(87), 87),
+            OpenFailure::NoSuchProcess
+        );
+        assert_eq!(classify_open_error(Some(5), 87), OpenFailure::Other);
+        assert_eq!(classify_open_error(None, 87), OpenFailure::Other);
+    }
+
+    #[test]
+    fn missing_pid_is_no_such_process_on_this_platform() {
+        let e = match ProcHandle::open(4_000_000_000) {
+            Err(e) => e,
+            Ok(_) => panic!("pid must not exist"),
+        };
+        assert_eq!(open_failure(&e), OpenFailure::NoSuchProcess);
     }
 }

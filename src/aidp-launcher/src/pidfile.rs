@@ -1,11 +1,13 @@
 //! PID files and identity validation (PIDs are reused by Windows).
 //!
-//! Format: first line the pid, optional second line the process creation time
-//! (ticks, see `ProcHandle::creation_time`). The daemon's `daemon.pid` stays a
-//! single line so `start-daemon.ps1` can still read it; it is then validated
-//! by image path.
+//! Format: first line the pid, second line the process creation time (FILETIME ticks, see
+//! `ProcHandle::creation_time`). The launcher always writes BOTH lines, daemon included:
+//! `daemon.pid` has two lines. Other tools must read only the FIRST line as the pid
+//! (`start-daemon.ps1` does; so does the `aidp vault archive-legacy` daemon check). The
+//! second line is optional when reading: a one-line file written by the old script is
+//! validated by image path instead.
 
-use crate::process_handle::ProcHandle;
+use crate::process_handle::{open_failure, OpenFailure, ProcHandle};
 use std::path::Path;
 
 /// Content of a pid file.
@@ -78,23 +80,52 @@ pub fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// Re-attaches to the process of a pid file. A stale, unreadable or
-/// mismatching file means "not running" and is deleted.
-pub fn attach(path: &Path, expected_image: Option<&str>) -> Option<ProcHandle> {
-    let entry = read(path)?;
-    let ok = ProcHandle::open(entry.pid).ok().filter(|h| {
-        h.is_alive()
-            && identity_matches(
-                &entry,
-                h.creation_time(),
-                h.image_path().as_deref(),
-                expected_image,
-            )
-    });
-    if ok.is_none() {
+/// Outcome of a re-attach attempt.
+pub enum Attach {
+    /// No pid file, or it was stale / unreadable / for another process (deleted).
+    Stopped,
+    /// Re-attached to the live process.
+    Attached(ProcHandle),
+    /// The pid exists but cannot be opened (access denied: elevated process, ...). The file
+    /// is KEPT; the service must be reported as running but unmanageable, and never started
+    /// a second time.
+    Unmanageable { pid: u32, error: std::io::Error },
+}
+
+/// Re-attaches to the process of a pid file. A stale, unreadable or mismatching file means
+/// "not running" and is deleted. An open error other than "no such process" keeps the file.
+pub fn attach(path: &Path, expected_image: Option<&str>) -> Attach {
+    let Some(entry) = read(path) else {
+        return Attach::Stopped;
+    };
+    let handle = match ProcHandle::open(entry.pid) {
+        Ok(h) => h,
+        Err(error) => {
+            return match open_failure(&error) {
+                OpenFailure::NoSuchProcess => {
+                    remove(path);
+                    Attach::Stopped
+                }
+                OpenFailure::Other => Attach::Unmanageable {
+                    pid: entry.pid,
+                    error,
+                },
+            };
+        }
+    };
+    let ok = handle.is_alive()
+        && identity_matches(
+            &entry,
+            handle.creation_time(),
+            handle.image_path().as_deref(),
+            expected_image,
+        );
+    if ok {
+        Attach::Attached(handle)
+    } else {
         remove(path);
+        Attach::Stopped
     }
-    ok
 }
 
 #[cfg(test)]
@@ -197,7 +228,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(attach(&p, None).is_none());
+        assert!(matches!(attach(&p, None), Attach::Stopped));
         assert!(!p.exists());
     }
 
@@ -214,7 +245,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(attach(&p, None).is_none());
+        assert!(matches!(attach(&p, None), Attach::Stopped));
         assert!(!p.exists());
     }
 
@@ -230,7 +261,9 @@ mod tests {
             },
         )
         .unwrap();
-        let h = attach(&p, None).expect("attach");
+        let Attach::Attached(h) = attach(&p, None) else {
+            panic!("attach")
+        };
         assert!(h.is_alive());
         assert!(p.exists());
         remove(&p);

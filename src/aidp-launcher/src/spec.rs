@@ -16,8 +16,6 @@ pub struct Spec {
     /// Redirect stdout / stderr to these files (truncated) instead of pipes.
     pub stdout_file: Option<PathBuf>,
     pub stderr_file: Option<PathBuf>,
-    /// The launcher reads stdout/stderr through pipes and shows them in its log.
-    pub piped: bool,
     /// The process spawns children that must stop with it (web dev server).
     pub tree: bool,
 }
@@ -57,7 +55,6 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         env,
         stdout_file: Some(dir.join("daemon.out.log")),
         stderr_file: Some(dir.join("daemon.err.log")),
-        piped: false,
         tree: false,
     }
 }
@@ -73,10 +70,65 @@ pub fn windows_program(prog: &str) -> String {
     }
 }
 
-/// Web front: `web_cmd` split on whitespace, run in `src/aidp-studio`.
+/// Log file of web / desk output: `<data dir>/<name>.{out,err}.log`, truncated at each start
+/// (so each is bounded by one run of the service; only the daemon's own files live in
+/// `gateway_dir`). A file, not a pipe: the services outlive the launcher and must never get
+/// a broken pipe when it exits.
+pub fn data_log(name: &str, err: bool) -> PathBuf {
+    crate::config::data_dir().join(format!("{name}.{}.log", if err { "err" } else { "out" }))
+}
+
+/// Splits a command line into arguments: whitespace separated, double quotes group
+/// (`"C:\Program Files\nodejs\npm.cmd" run dev`), no escapes (backslashes are literal, as in
+/// Windows paths). An unterminated quote runs to the end.
+pub fn split_args(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut started) = (false, false);
+    for ch in line.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(cur);
+    }
+    out
+}
+
+/// Inverse of `split_args` for display in the settings (quotes arguments with whitespace).
+pub fn join_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.is_empty() || a.contains(char::is_whitespace) {
+                format!("\"{a}\"")
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Web front: `web_cmd` (see `split_args`), run in `src/aidp-studio`, output to
+/// `web.out.log` / `web.err.log` in the launcher data dir.
 pub fn web_spec(cfg: &Config) -> Option<Spec> {
-    let mut parts = cfg.web_cmd.split_whitespace();
+    let mut parts = split_args(&cfg.web_cmd).into_iter();
     let prog = parts.next()?;
+    let prog = prog.as_str();
     let program = if cfg!(windows) {
         windows_program(prog)
     } else {
@@ -84,12 +136,11 @@ pub fn web_spec(cfg: &Config) -> Option<Spec> {
     };
     Some(Spec {
         program,
-        args: parts.map(String::from).collect(),
+        args: parts.collect(),
         cwd: Some(Path::new(&cfg.repo_root).join("src").join("aidp-studio")),
         env: Vec::new(),
-        stdout_file: None,
-        stderr_file: None,
-        piped: true,
+        stdout_file: Some(data_log("web", false)),
+        stderr_file: Some(data_log("web", true)),
         tree: true,
     })
 }
@@ -104,9 +155,8 @@ pub fn desk_spec(cfg: &Config) -> Spec {
         args: cfg.desk_args.clone(),
         cwd: None,
         env: Vec::new(),
-        stdout_file: None,
-        stderr_file: None,
-        piped: true,
+        stdout_file: Some(data_log("desk", false)),
+        stderr_file: Some(data_log("desk", true)),
         tree: false,
     }
 }
@@ -116,13 +166,53 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Decodes the content of a token file: UTF-8 (BOM tolerated) or UTF-16LE/BE with BOM (what
+/// Windows PowerShell writes), whitespace and newlines trimmed. `None` when undecodable.
+pub fn decode_token(bytes: &[u8]) -> Option<String> {
+    let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        utf16(rest, u16::from_le_bytes)?
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        utf16(rest, u16::from_be_bytes)?
+    } else {
+        let b = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+        String::from_utf8(b.to_vec()).ok()?
+    };
+    Some(
+        text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .to_string(),
+    )
+}
+
+fn utf16(b: &[u8], f: fn([u8; 2]) -> u16) -> Option<String> {
+    if b.len() & 1 == 1 {
+        return None;
+    }
+    let units: Vec<u16> = b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect();
+    String::from_utf16(&units).ok()
+}
+
+/// Reads an existing token file (`None` when missing or blank). A non-empty file that cannot
+/// be decoded is an error: it must never be overwritten (that would rotate the token).
+pub fn read_token(path: &Path) -> std::io::Result<Option<String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    match decode_token(&bytes) {
+        Some(t) if !t.is_empty() => Ok(Some(t)),
+        Some(_) => Ok(None),
+        None => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "token file is not valid UTF-8/UTF-16 text",
+        )),
+    }
+}
+
 /// Reads the UI token, creating a 32-byte hex token file when missing.
 pub fn ensure_token(path: &Path) -> std::io::Result<String> {
-    if let Ok(t) = std::fs::read_to_string(path) {
-        let t = t.trim();
-        if !t.is_empty() {
-            return Ok(t.to_string());
-        }
+    if let Some(t) = read_token(path)? {
+        return Ok(t);
     }
     let mut b = [0u8; 32];
     crate::process_handle::random_bytes(&mut b)?;
@@ -135,8 +225,16 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
 }
 
 impl Spec {
-    /// Builds the command (no shell). Creates log files for redirections.
-    pub fn command(&self) -> std::io::Result<Command> {
+    /// Builds the command (no shell). Creates (truncates) the log files for redirections.
+    /// With `suspended` (Windows only) the process is created suspended and must be resumed.
+    ///
+    /// Handle inheritance (Windows): `std` calls `CreateProcessW` with `bInheritHandles=TRUE`
+    /// but only handles flagged inheritable are passed. `std` opens its files and pipes
+    /// non-inheritable and duplicates exactly the three stdio handles (null stdin, the two
+    /// log files) as inheritable for the child; the job object, process handles and sockets
+    /// of the launcher are created non-inheritable. Handles created by third-party code
+    /// (windowing, GL) are not under our control; none of them is known to be inheritable.
+    pub fn command(&self, suspended: bool) -> std::io::Result<Command> {
         use std::process::Stdio;
         let mut c = crate::proc_util::command(&self.program);
         c.args(&self.args).stdin(Stdio::null());
@@ -146,25 +244,24 @@ impl Spec {
         for (k, v) in &self.env {
             c.env(k, v);
         }
-        if self.piped {
-            c.stdout(Stdio::piped()).stderr(Stdio::piped());
-        } else {
-            for (f, is_out) in [(&self.stdout_file, true), (&self.stderr_file, false)] {
-                let s = match f {
-                    Some(p) => {
-                        if let Some(dir) = p.parent() {
-                            std::fs::create_dir_all(dir)?;
-                        }
-                        Stdio::from(std::fs::File::create(p)?)
+        for (f, is_out) in [(&self.stdout_file, true), (&self.stderr_file, false)] {
+            let s = match f {
+                Some(p) => {
+                    if let Some(dir) = p.parent() {
+                        std::fs::create_dir_all(dir)?;
                     }
-                    None => Stdio::null(),
-                };
-                if is_out {
-                    c.stdout(s);
-                } else {
-                    c.stderr(s);
+                    Stdio::from(std::fs::File::create(p)?)
                 }
+                None => Stdio::null(),
+            };
+            if is_out {
+                c.stdout(s);
+            } else {
+                c.stderr(s);
             }
+        }
+        if suspended {
+            crate::proc_util::suspended(&mut c);
         }
         #[cfg(unix)]
         if self.tree {
@@ -207,7 +304,7 @@ mod tests {
             env_of(&s, "AIDP_ALLOWED_ROOTS"),
             Some(cfg.allowed_roots.as_str())
         );
-        assert!(!s.piped && !s.tree);
+        assert!(!s.tree);
         assert_eq!(
             s.stdout_file,
             Some(Path::new("D:\\AIDP\\gateway").join("daemon.out.log"))
@@ -234,7 +331,7 @@ mod tests {
     fn web_spec_splits_command() {
         let s = web_spec(&Config::default()).unwrap();
         assert_eq!(s.args, ["run", "dev"]);
-        assert!(s.piped && s.tree);
+        assert!(s.tree);
         assert!(s.cwd.unwrap().ends_with("aidp-studio"));
         assert!(web_spec(&Config {
             web_cmd: "  ".into(),
@@ -252,10 +349,74 @@ mod tests {
     }
 
     #[test]
+    fn web_and_desk_log_to_files_not_pipes() {
+        for s in [
+            web_spec(&Config::default()).unwrap(),
+            desk_spec(&Config::default()),
+        ] {
+            let (o, e) = (s.stdout_file.unwrap(), s.stderr_file.unwrap());
+            assert!(o.to_string_lossy().ends_with(".out.log"));
+            assert!(e.to_string_lossy().ends_with(".err.log"));
+            assert_eq!(o.parent(), Some(crate::config::data_dir().as_path()));
+        }
+    }
+
+    #[test]
+    fn split_and_join_args_handle_quotes() {
+        assert_eq!(split_args("npm run dev"), ["npm", "run", "dev"]);
+        assert_eq!(
+            split_args(r#""C:\Program Files\nodejs\npm.cmd" run "my dir" x"#),
+            [r"C:\Program Files\nodejs\npm.cmd", "run", "my dir", "x"]
+        );
+        assert_eq!(split_args(r#"a "" b"#), ["a", "", "b"]);
+        assert_eq!(split_args("  "), Vec::<String>::new());
+        assert_eq!(
+            split_args(r#"open "unterminated x"#),
+            ["open", "unterminated x"]
+        );
+        let args = vec!["--url".to_string(), "a b".to_string()];
+        assert_eq!(split_args(&join_args(&args)), args);
+        let w = web_spec(&Config {
+            web_cmd: r#""C:\Program Files\nodejs\npm" run dev"#.into(),
+            ..Config::default()
+        })
+        .unwrap();
+        assert_eq!(w.args, ["run", "dev"]);
+    }
+
+    #[test]
+    fn token_decoding_handles_bom_and_utf16() {
+        assert_eq!(decode_token(b"\xEF\xBB\xBFabc\r\n").as_deref(), Some("abc"));
+        assert_eq!(decode_token(b"  abc \n").as_deref(), Some("abc"));
+        assert_eq!(
+            decode_token(&[0xFF, 0xFE, b'a', 0, b'b', 0, b'\r', 0, b'\n', 0]).as_deref(),
+            Some("ab")
+        );
+        assert_eq!(
+            decode_token(&[0xFE, 0xFF, 0, b'a', 0, b'b']).as_deref(),
+            Some("ab")
+        );
+        assert_eq!(decode_token(&[0xC3, 0x28]), None);
+    }
+
+    #[test]
+    fn undecodable_token_file_is_never_overwritten() {
+        let d = std::env::temp_dir().join(format!("aidp-launcher-tok2-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("bad.txt");
+        std::fs::write(&p, [0xC3, 0x28, 0x41]).unwrap();
+        assert!(ensure_token(&p).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), [0xC3, 0x28, 0x41]);
+        std::fs::write(&p, "  \n").unwrap(); // blank: regenerated
+        assert_eq!(ensure_token(&p).unwrap().len(), 64);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn desk_spec_uses_bin_dir_and_args() {
         let s = desk_spec(&Config::default());
         assert_eq!(s.args, ["--url", "http://127.0.0.1:3001"]);
-        assert!(s.piped && !s.tree);
+        assert!(!s.tree);
         assert!(s.program.contains("aidp-desk"));
     }
 
