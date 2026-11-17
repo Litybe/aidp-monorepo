@@ -70,7 +70,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     let live = Arc::new(Live {
         stdin: Mutex::new(Some(Box::new(writer.clone()))),
         handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
-        events: Mutex::new(Vec::new()),
+        events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_tool_uses: Mutex::new(HashSet::new()),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -211,7 +211,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     let live = Arc::new(Live {
         stdin: Mutex::new(Some(Box::new(writer.clone()))),
         handle: Mutex::new(None),
-        events: Mutex::new(Vec::new()),
+        events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_tool_uses: Mutex::new(HashSet::new()),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -324,7 +324,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         let live = Arc::new(Live {
             stdin: Mutex::new(Some(Box::new(writer.clone()))),
             handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
-            events: Mutex::new(Vec::new()),
+            events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
             workflow_tool_uses: Mutex::new(HashSet::new()),
             workflow_runs: Mutex::new(HashSet::new()),

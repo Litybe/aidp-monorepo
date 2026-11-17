@@ -121,6 +121,63 @@ pub fn read_jsonl<T: DeserializeOwned>(file: &Path) -> Vec<T> {
     read_jsonl_bounded(file).items
 }
 
+/// One page of a JSONL log read forward: the records, the lines consumed after the skipped ones
+/// and the byte offset after the last consumed line (`None` when the file ended inside the skip).
+pub struct JsonlPage<T> {
+    pub items: Vec<T>,
+    pub lines: usize,
+    pub offset: Option<u64>,
+}
+
+/// Up to `limit` records of a JSONL log, starting at byte `offset` when known, else after the
+/// first `skip` non-blank lines. A last line still being written is left for the next read;
+/// malformed lines are consumed without yielding a record.
+pub fn read_jsonl_page<T: DeserializeOwned>(
+    file: &Path,
+    offset: Option<u64>,
+    skip: usize,
+    limit: usize,
+) -> JsonlPage<T> {
+    let mut position = offset.unwrap_or(0);
+    let mut to_skip = if offset.is_some() { 0 } else { skip };
+    let mut page = JsonlPage {
+        items: Vec::new(),
+        lines: 0,
+        offset: None,
+    };
+    let Ok(mut handle) = fs::File::open(file) else {
+        return page;
+    };
+    if handle.seek(SeekFrom::Start(position)).is_err() {
+        return page;
+    }
+    let mut reader = std::io::BufReader::new(handle);
+    let mut line = Vec::new();
+    while page.lines < limit {
+        line.clear();
+        let read = match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            Ok(read) if read > 0 && line.last() == Some(&b'\n') => read,
+            _ => break,
+        };
+        position += read as u64;
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if to_skip > 0 {
+            to_skip -= 1;
+            continue;
+        }
+        page.lines += 1;
+        if let Ok(item) = serde_json::from_str(text) {
+            page.items.push(item);
+        }
+    }
+    page.offset = (to_skip == 0).then_some(position);
+    page
+}
+
 /// Records of the last [`MAX_SCAN_BYTES`] of a JSONL log, oldest first,
 /// scanned backwards in [`CHUNK_SIZE`] chunks. Blank and malformed lines
 /// are skipped, a trailing `\r` is stripped, and when the window stops

@@ -9,6 +9,7 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
+use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -1943,20 +1944,26 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
         if !forward(b": connected\n\n".to_vec()) {
             return;
         }
-        let mut sent = 0usize;
+        let mut cursor = crate::models::EventCursor::default();
         loop {
-            let evs = app.sessions.events(&id);
-            while sent < evs.len() {
-                if !forward(sse(&json!({ "type": "event", "event": evs[sent] }))) {
-                    return;
+            let running = app
+                .sessions
+                .get(&id)
+                .map(|rec| (rec.status == SessionStatus::Running, rec));
+            loop {
+                let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
+                if page.is_empty() {
+                    break;
                 }
-                sent += 1;
+                for event in page {
+                    if !forward(sse(&json!({ "type": "event", "event": event }))) {
+                        return;
+                    }
+                }
             }
-            match app.sessions.get(&id) {
-                Some(rec) if rec.status == SessionStatus::Running => {
-                    thread::sleep(Duration::from_millis(250))
-                }
-                Some(rec) => {
+            match running {
+                Some((true, _)) => thread::sleep(Duration::from_millis(250)),
+                Some((false, rec)) => {
                     forward(sse(
                         &json!({ "type": "done", "status": rec.status, "exitCode": rec.exit_code }),
                     ));

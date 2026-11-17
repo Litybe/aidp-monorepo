@@ -1515,3 +1515,94 @@ fn the_cost_reports_of_many_sessions_equal_those_of_the_full_list() {
     assert_eq!(json!(actual), json!(expected));
     assert_eq!(actual.len(), MANY_TICKETS);
 }
+
+fn running_session_with_events(
+    workspace: &TempWorkspace,
+    count: usize,
+) -> (Arc<SessionManager>, Arc<Live>, String) {
+    let manager = manager_in(workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    let id = "live-1".to_string();
+    let mut record = sample_record();
+    record.id = id.clone();
+    record.status = SessionStatus::Running;
+    record.event_count = 0;
+    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.live).insert(id.clone(), live.clone());
+    for index in 0..count {
+        manager.push_event(&id, &live, json!({ "type": "n", "n": index }));
+    }
+    (manager, live, id)
+}
+
+fn drain(manager: &SessionManager, id: &str, cursor: &mut crate::models::EventCursor) -> Vec<u64> {
+    let mut seen = Vec::new();
+    loop {
+        let page = manager.events_page(
+            id,
+            cursor,
+            crate::models::constants::session_events::EVENTS_PAGE_SIZE,
+        );
+        if page.is_empty() {
+            return seen;
+        }
+        seen.extend(page.iter().filter_map(|event| event["n"].as_u64()));
+    }
+}
+
+#[test]
+fn a_running_session_keeps_a_bounded_window_and_a_reader_still_sees_every_event() {
+    use crate::models::constants::session_events::MAX_LIVE_EVENTS;
+    let workspace = TempWorkspace::new("gateway-live-window");
+    let total = MAX_LIVE_EVENTS * 2 + 37;
+    let (manager, live, id) = running_session_with_events(&workspace, total);
+    assert_eq!(lock(&live.events).len(), MAX_LIVE_EVENTS);
+    assert_eq!(lock(&live.events).total(), total);
+    assert_eq!(manager.get(&id).unwrap().event_count as usize, total);
+
+    let mut cursor = crate::models::EventCursor::default();
+    let seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen, (0..total as u64).collect::<Vec<_>>());
+    assert_eq!(cursor.index, total);
+
+    manager.push_event(&id, &live, json!({ "type": "n", "n": total }));
+    assert_eq!(drain(&manager, &id, &mut cursor), vec![total as u64]);
+    assert!(manager.events(&id).len() <= total + 1);
+}
+
+#[test]
+fn a_reader_that_fell_behind_the_window_resumes_from_the_log_without_gap_or_repeat() {
+    use crate::models::constants::session_events::{EVENTS_PAGE_SIZE, MAX_LIVE_EVENTS};
+    let workspace = TempWorkspace::new("gateway-live-lagging-reader");
+    let (manager, live, id) = running_session_with_events(&workspace, EVENTS_PAGE_SIZE);
+    let mut cursor = crate::models::EventCursor::default();
+    let mut seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen.len(), EVENTS_PAGE_SIZE);
+    for index in EVENTS_PAGE_SIZE..EVENTS_PAGE_SIZE + MAX_LIVE_EVENTS + 300 {
+        manager.push_event(&id, &live, json!({ "type": "n", "n": index }));
+    }
+    assert!(lock(&live.events).first_index() > cursor.index);
+    seen.extend(drain(&manager, &id, &mut cursor));
+    let expected: Vec<u64> = (0..(EVENTS_PAGE_SIZE + MAX_LIVE_EVENTS + 300) as u64).collect();
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn a_finished_session_is_paged_from_its_log() {
+    let workspace = TempWorkspace::new("gateway-finished-session-events");
+    let (manager, _live, id) = running_session_with_events(&workspace, 450);
+    lock(&manager.live).remove(&id);
+    let mut cursor = crate::models::EventCursor::default();
+    let seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen, (0..450u64).collect::<Vec<_>>());
+    assert!(cursor.offset.is_some());
+}

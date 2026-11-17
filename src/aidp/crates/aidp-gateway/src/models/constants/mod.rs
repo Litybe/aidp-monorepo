@@ -38,6 +38,7 @@ pub mod question_reply;
 pub mod rag_mcp;
 pub mod runtime_api;
 pub mod session_context;
+pub mod session_events;
 pub mod session_profile;
 pub mod session_resume;
 pub mod session_sql;
