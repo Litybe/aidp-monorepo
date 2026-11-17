@@ -69,7 +69,7 @@ pub fn move_tree(source: &Path, destination: &Path, ops: &FileOps) -> MoveOutcom
     }
     let files = tree_files(source);
     for (position, file) in files.iter().enumerate() {
-        let target = if source.is_dir() {
+        let target = if source.is_dir() && file != source {
             destination.join(file.strip_prefix(source).unwrap_or(file))
         } else {
             destination.to_path_buf()
@@ -98,6 +98,9 @@ fn move_file(source: &Path, destination: &Path, ops: &FileOps) -> anyhow::Result
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
+    if is_link(source) {
+        return move_link(source, destination, ops);
+    }
     if destination.exists() {
         if !same_content(source, destination)? {
             bail!(
@@ -125,6 +128,55 @@ fn move_file(source: &Path, destination: &Path, ops: &FileOps) -> anyhow::Result
             destination.display()
         )
     })
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+/// Moves a symbolic link (or junction) by recreating it at the destination and removing the link
+/// itself, never what it points to: a link to a folder cannot be copied as a file.
+fn move_link(source: &Path, destination: &Path, ops: &FileOps) -> anyhow::Result<()> {
+    let target =
+        fs::read_link(source).with_context(|| format!("reading the link {}", source.display()))?;
+    if fs::symlink_metadata(destination).is_ok() {
+        match fs::read_link(destination) {
+            Ok(existing) if existing == target => {}
+            _ => bail!("{} already exists", destination.display()),
+        }
+    } else {
+        create_link(&target, source, destination)
+            .with_context(|| format!("recreating the link at {}", destination.display()))?;
+    }
+    remove_link(source, ops)
+}
+
+#[cfg(unix)]
+fn create_link(target: &Path, _source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, destination)
+}
+
+#[cfg(windows)]
+fn create_link(target: &Path, source: &Path, destination: &Path) -> std::io::Result<()> {
+    if fs::metadata(source).is_ok_and(|metadata| metadata.is_dir()) {
+        std::os::windows::fs::symlink_dir(target, destination)
+    } else {
+        std::os::windows::fs::symlink_file(target, destination)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn create_link(_target: &Path, _source: &Path, _destination: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+/// Removes the link `path` itself; a folder link on Windows goes through `remove_dir`.
+fn remove_link(path: &Path, ops: &FileOps) -> anyhow::Result<()> {
+    if cfg!(windows) && fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return fs::remove_dir(path)
+            .with_context(|| format!("removing the link {}", path.display()));
+    }
+    (ops.remove_file)(path).with_context(|| format!("removing the link {}", path.display()))
 }
 
 /// Clears the read-only attribute of a source file whose verified copy exists, so it can be removed.

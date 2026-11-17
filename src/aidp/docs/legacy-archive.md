@@ -53,8 +53,9 @@ imports again. The reports of an import that was interrupted and resumed add up 
    remove that one source file. A verified copy is never deleted and no source tree is removed recursively;
    source folders go only once empty. On the first error the move stops, everything already copied stays,
    and the manifest (rewritten after every entry) lists per entry the `moved` and `remaining` files. A rerun
-   resumes in the same folder (the latest one whose manifest says `complete: false`; the manifest it replaces is kept
-   as `manifest-previous-<n>.json`), so retries do not pile up copies. A read-only attribute on a source file is cleared
+   resumes in the same folder (the one whose `complete: false` manifest has the latest `created_at`; the manifest it replaces is kept
+   as `manifest-previous-<n>.json`, and the new `manifest.json` also lists every entry the earlier applies moved). A symbolic
+   link or junction in the tree is recreated in the archive and the link itself removed, never what it points to), so retries do not pile up copies. A read-only attribute on a source file is cleared
    once its copy is verified, and empty source folders are removed without following a link or junction. Nothing is overwritten. A second run with nothing left
    finds nothing and creates no folder.
 

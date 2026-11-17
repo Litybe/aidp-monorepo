@@ -153,3 +153,67 @@ fn removing_the_empty_folders_never_follows_a_link_to_a_folder() {
     assert!(outside.join("empty-inside").is_dir());
     assert!(source.join("link").exists());
 }
+
+#[cfg(unix)]
+mod links {
+    use super::*;
+
+    fn refuse_rename(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("cross-device link"))
+    }
+
+    #[test]
+    fn a_link_to_a_folder_is_recreated_at_the_destination_and_its_target_is_untouched() {
+        let root = TempWorkspace::new("archive-move-link");
+        let source = root.child("TODO");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("note.md"), "note").unwrap();
+        let target = root.child("elsewhere/attachments");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("a.png"), "png").unwrap();
+        std::os::unix::fs::symlink(&target, source.join("attachments")).unwrap();
+        let destination = root.child("archive/TODO");
+        let ops = FileOps {
+            rename: &refuse_rename,
+            remove_file: &|path| fs::remove_file(path),
+        };
+
+        let outcome = move_tree(&source, &destination, &ops);
+
+        assert_eq!(outcome.error, None);
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read_to_string(destination.join("note.md")).unwrap(),
+            "note"
+        );
+        let link = destination.join("attachments");
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert_eq!(fs::read_to_string(target.join("a.png")).unwrap(), "png");
+    }
+
+    #[test]
+    fn an_entry_that_is_itself_a_link_to_a_folder_moves_as_a_link() {
+        let root = TempWorkspace::new("archive-move-root-link");
+        let target = root.child("elsewhere/TODO");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("a.md"), "a").unwrap();
+        let source = root.child("TODO");
+        std::os::unix::fs::symlink(&target, &source).unwrap();
+        let destination = root.child("archive/TODO");
+        let ops = FileOps {
+            rename: &refuse_rename,
+            remove_file: &|path| fs::remove_file(path),
+        };
+
+        let outcome = move_tree(&source, &destination, &ops);
+
+        assert_eq!(outcome.error, None);
+        assert!(fs::symlink_metadata(&source).is_err());
+        assert_eq!(fs::read_link(&destination).unwrap(), target);
+        assert_eq!(fs::read_to_string(target.join("a.md")).unwrap(), "a");
+    }
+}
