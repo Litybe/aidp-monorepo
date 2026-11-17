@@ -163,6 +163,7 @@ pub mod ticket_transition_event;
 pub mod transcript_line;
 pub mod transcript_message;
 pub mod transcript_part;
+pub mod unsettled_runs;
 pub mod update_branch_request;
 pub mod user_message_body;
 pub mod user_message_event;

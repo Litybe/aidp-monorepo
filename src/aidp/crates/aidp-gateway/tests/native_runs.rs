@@ -455,6 +455,29 @@ fn ac1_dev_exemple_runs_one_session_per_plan_task_in_order() {
 }
 
 #[test]
+fn a_run_seen_final_is_never_listed_as_unsettled_again() {
+    let harness = dev_exemple_harness("native-unsettled");
+    let run_id = run_dev_exemple(&harness);
+    let restarted = harness.restarted_stack();
+
+    let first = restarted.manager.list_unsettled();
+    assert!(first.open.is_empty());
+    assert_eq!(first.newly_settled.len(), 1);
+    assert_eq!(first.newly_settled[0].run_id, run_id);
+
+    let second = restarted.manager.list_unsettled();
+    assert!(second.open.is_empty());
+    assert!(second.newly_settled.is_empty());
+    let listed: Vec<String> = restarted
+        .manager
+        .list()
+        .into_iter()
+        .map(|view| view.run_id)
+        .collect();
+    assert_eq!(listed, vec![run_id]);
+}
+
+#[test]
 fn ac1_native_run_state_has_the_keys_of_a_workflow_run_state() {
     let harness = dev_exemple_harness("native-ac1-keys");
     let run_id = run_dev_exemple(&harness);
