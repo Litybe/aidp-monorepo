@@ -449,3 +449,65 @@ fn the_dispatcher_state_of_the_vault_is_imported_when_the_state_dir_has_none() {
         .unwrap();
     assert!(stored.contains("\"mode\": \"paused\""));
 }
+
+fn write_manifest_of(plan: &LegacyArchiveReport, folder: &Path, complete: bool) {
+    let mut manifest = plan.clone();
+    manifest.applied = true;
+    manifest.complete = complete;
+    manifest.archive_dir = Some(folder.to_path_buf());
+    fs::create_dir_all(folder).unwrap();
+    write(
+        &folder.join(MANIFEST_FILE),
+        &serde_json::to_string_pretty(&manifest).unwrap(),
+    );
+}
+
+fn archive_folders(tree: &Tree) -> usize {
+    fs::read_dir(tree.state().join("legacy-archive"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn an_incomplete_archive_is_resumed_in_the_same_folder_and_its_manifest_is_kept() {
+    let tree = legacy_tree("archive-resume");
+    let plan = run(&tree.options(false)).unwrap();
+    let folder = tree.state().join("legacy-archive").join("20200101T000000Z");
+    write_manifest_of(&plan, &folder, false);
+
+    let report = run(&tree.options(true)).unwrap();
+    assert_eq!(report.archive_dir.as_deref(), Some(folder.as_path()));
+    assert_eq!(archive_folders(&tree), 1);
+    assert!(report.errors.is_empty() && report.complete);
+    assert!(folder.join("TODO").is_dir());
+    let kept = fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(PREVIOUS_MANIFEST_PREFIX)
+        })
+        .count();
+    assert_eq!(kept, 1);
+    let manifest: LegacyArchiveReport =
+        serde_json::from_str(&fs::read_to_string(folder.join(MANIFEST_FILE)).unwrap()).unwrap();
+    assert!(manifest.complete);
+}
+
+#[test]
+fn a_complete_archive_is_never_resumed() {
+    let tree = legacy_tree("archive-not-resumed");
+    let plan = run(&tree.options(false)).unwrap();
+    let folder = tree.state().join("legacy-archive").join("20200101T000000Z");
+    write_manifest_of(&plan, &folder, true);
+    let report = run(&tree.options(true)).unwrap();
+    assert_ne!(report.archive_dir.as_deref(), Some(folder.as_path()));
+    assert_eq!(archive_folders(&tree), 2);
+}

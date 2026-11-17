@@ -14,6 +14,9 @@ pub struct LegacyArchiveReport {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub archive_dir: Option<PathBuf>,
+    /// False while an apply has not finished or stopped on an error: the next apply resumes there.
+    #[serde(default = "complete_by_default")]
+    pub complete: bool,
     pub totals: Vec<LegacyArchiveTotal>,
     pub total_size: u64,
     pub entries: Vec<LegacyArchiveEntry>,
@@ -23,4 +26,8 @@ pub struct LegacyArchiveReport {
     /// Files moved with their folder that no importer reads (attachments, boards, unknown files).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub listed: Vec<LegacyArchiveIssue>,
+}
+
+fn complete_by_default() -> bool {
+    true
 }
