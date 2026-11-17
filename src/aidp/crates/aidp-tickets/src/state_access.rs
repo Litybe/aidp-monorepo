@@ -10,7 +10,8 @@ use crate::config;
 use crate::import;
 use crate::models::constants::sql::{SELECT_META, UPSERT_META};
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, LEGACY_TODO_DIR, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
+    CONFIG_FILE, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_TICKETS_IMPORTED, META_VAULT_ROOT,
+    ROUTING_FILE,
 };
 use aidp_state::StateDb;
 use anyhow::Context;
@@ -57,16 +58,23 @@ pub fn prepare(
                 .map_or_else(|| "in memory".to_string(), |path| path.display().to_string())
         );
     }
+    let needs_repair = imported.is_some()
+        && import::journal_path(vault_root).is_file()
+        && database
+            .read(|connection| Ok(meta_get(connection, META_JOURNAL_REPAIRED)?))?
+            .is_none();
     let vault_exists = vault_root.is_dir();
     let needs_record = recorded.is_none() && vault_exists;
     let needs_import = imported.is_none() && vault_root.join(LEGACY_TODO_DIR).is_dir();
-    if needs_record || needs_import {
+    if needs_record || needs_import || needs_repair {
         database.write(|transaction| {
             if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
                 transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
             }
             if needs_import && meta_get(transaction, META_TICKETS_IMPORTED)?.is_none() {
                 import::run(transaction, vault_root, config_dir.as_deref())?;
+            } else if needs_repair && meta_get(transaction, META_JOURNAL_REPAIRED)?.is_none() {
+                import::repair_journal(transaction, vault_root)?;
             }
             Ok(())
         })?;

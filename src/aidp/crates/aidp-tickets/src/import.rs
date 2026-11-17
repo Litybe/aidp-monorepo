@@ -3,13 +3,14 @@
 
 use crate::ledger::{self, Event};
 use crate::model::Ticket;
+use crate::models::bad_fragment::BadFragment;
 use crate::models::constants::sql::{
     COUNT_TICKETS, IMPORT_TICKET, RECORD_IMPORTED_NOTE, TICKET_EXISTS, UPSERT_META,
 };
 use crate::models::constants::state_keys::*;
 use crate::note;
 use crate::ticket_rows;
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -24,6 +25,8 @@ pub struct ImportReport {
     pub duplicates: usize,
     pub events: usize,
     pub bad_events: usize,
+    pub recovered_events: usize,
+    pub bad_fragments: Vec<BadFragment>,
     pub files: Vec<String>,
     pub failures: Vec<ImportFailure>,
 }
@@ -76,7 +79,54 @@ pub(crate) fn run(
         UPSERT_META,
         [META_TICKETS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
     )?;
+    if report.found {
+        mark_journal_repaired(transaction)?;
+    }
     Ok(())
+}
+
+fn mark_journal_repaired(transaction: &Connection) -> anyhow::Result<()> {
+    transaction.execute(
+        UPSERT_META,
+        [META_JOURNAL_REPAIRED, &chrono::Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// Path of the legacy journal of `vault_root`.
+pub(crate) fn journal_path(vault_root: &Path) -> PathBuf {
+    vault_root
+        .join(LEGACY_TODO_DIR)
+        .join(LEGACY_STATE_DIR)
+        .join(LEGACY_EVENTS_FILE)
+}
+
+/// One-time repair for a database imported before concatenated journal lines were decoded:
+/// re-reads the legacy journal if it still exists, inserts the events the database lacks and
+/// rewrites the event figures of the stored report. Records its own marker.
+pub(crate) fn repair_journal(transaction: &Connection, vault_root: &Path) -> anyhow::Result<()> {
+    let file = journal_path(vault_root);
+    let Some(outcome) = read_journal(transaction, &file, true)? else {
+        return Ok(());
+    };
+    if let Some(text) = crate::state_access::meta_get(transaction, META_IMPORT_REPORT)? {
+        if let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&text) {
+            let events = report["events"].as_u64().unwrap_or(0) + outcome.inserted as u64;
+            report["events"] = events.into();
+            report["repaired_events"] = outcome.inserted.into();
+            report["recovered_events"] = outcome.recovered.into();
+            report["bad_events"] = outcome.fragments.len().into();
+            report["bad_fragments"] = serde_json::to_value(&outcome.fragments)?;
+            transaction.execute(UPSERT_META, [META_IMPORT_REPORT, &report.to_string()])?;
+        }
+    }
+    tracing::info!(
+        "re-read the legacy journal {}: {} missing event(s) added, {} undecodable fragment(s)",
+        file.display(),
+        outcome.inserted,
+        outcome.fragments.len()
+    );
+    mark_journal_repaired(transaction)
 }
 
 /// Every legacy ticket note of `todo` with whether it sits in an `archive/` folder, in a stable order.
@@ -223,24 +273,93 @@ fn import_events(
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
     let file = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
-    let Ok(handle) = fs::File::open(&file) else {
+    let Some(outcome) = read_journal(transaction, &file, false)? else {
         return Ok(());
     };
-    for line in BufReader::new(handle).lines().map_while(Result::ok) {
-        let line = line.trim();
+    report.events += outcome.inserted;
+    report.recovered_events += outcome.recovered;
+    report.bad_events += outcome.fragments.len();
+    report.bad_fragments.extend(outcome.fragments);
+    report.files.push(file.display().to_string());
+    Ok(())
+}
+
+/// What reading the legacy journal did.
+struct JournalOutcome {
+    inserted: usize,
+    recovered: usize,
+    fragments: Vec<BadFragment>,
+}
+
+/// What one journal line holds: its complete events and the undecodable rest, if any.
+struct JournalLine {
+    events: Vec<Event>,
+    rest: Option<String>,
+}
+
+/// Decodes a line as a stream of JSON events: lines written by interleaved writers hold several.
+fn parse_line(line: &str) -> JournalLine {
+    let mut stream = serde_json::Deserializer::from_str(line).into_iter::<Event>();
+    let mut events = Vec::new();
+    let mut consumed = 0;
+    while let Some(Ok(event)) = stream.next() {
+        events.push(event);
+        consumed = stream.byte_offset();
+    }
+    let rest = line[consumed..].trim();
+    JournalLine {
+        events,
+        rest: (!rest.is_empty()).then(|| rest.to_string()),
+    }
+}
+
+/// Reads the journal into `ticket_events`, `None` when it cannot be opened. With `skip_existing`
+/// an event already in the table (same instant, key, transition, actor, reason, session) is kept
+/// once.
+fn read_journal(
+    connection: &Connection,
+    file: &Path,
+    skip_existing: bool,
+) -> anyhow::Result<Option<JournalOutcome>> {
+    let Ok(handle) = fs::File::open(file) else {
+        return Ok(None);
+    };
+    let mut outcome = JournalOutcome {
+        inserted: 0,
+        recovered: 0,
+        fragments: Vec::new(),
+    };
+    for (index, raw) in BufReader::new(handle)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .enumerate()
+    {
+        let text = String::from_utf8_lossy(&raw);
+        let line = text.trim();
         if line.is_empty() {
             continue;
         }
-        match serde_json::from_str::<Event>(line) {
-            Ok(event) => {
-                ledger::insert(transaction, &event)?;
-                report.events += 1;
-            }
-            Err(_) => report.bad_events += 1,
+        let parsed = parse_line(line);
+        if parsed.rest.is_some() || parsed.events.len() > 1 {
+            outcome.recovered += parsed.events.len();
+        }
+        for event in &parsed.events {
+            let written = if skip_existing {
+                ledger::insert_if_absent(connection, event)?
+            } else {
+                ledger::insert(connection, event)?;
+                true
+            };
+            outcome.inserted += usize::from(written);
+        }
+        if let Some(rest) = parsed.rest {
+            outcome.fragments.push(BadFragment {
+                line: index + 1,
+                text: rest,
+            });
         }
     }
-    report.files.push(file.display().to_string());
-    Ok(())
+    Ok(Some(outcome))
 }
 
 fn import_documents(

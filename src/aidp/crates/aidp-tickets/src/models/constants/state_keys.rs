@@ -4,6 +4,8 @@ pub const META_VAULT_ROOT: &str = "vault_root";
 pub const META_TICKETS_IMPORTED: &str = "tickets_imported";
 /// `meta` row holding the JSON report of the import.
 pub const META_IMPORT_REPORT: &str = "tickets_import_report";
+/// `meta` row set once the legacy journal was re-read for events lost to concatenated lines.
+pub const META_JOURNAL_REPAIRED: &str = "tickets_journal_repaired";
 /// `meta` row holding the last allocated ticket number.
 pub const META_COUNTER: &str = "tickets.counter";
 /// `meta` row holding the budget guard's learned statistics.

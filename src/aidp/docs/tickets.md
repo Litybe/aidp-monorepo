@@ -53,7 +53,13 @@ produce. Nothing enumerates ticket files; there are none.
   existing `<vault>/TODO/` tree is imported in one transaction: every note (live and `archive/`, all
   services including `unrouted`), the transition journal, the counter, the budget and sync files, and
   `config.yaml` / `routing.yaml` (copied if absent from the state directory). Notes that do not parse
-  are reported in the log and in the `tickets_import_report` row of `meta`. Old files are never
+  are reported in the log and in the `tickets_import_report` row of `meta`. A journal line is decoded
+  as a stream of JSON events (interleaved writers of the old format left several events on one line):
+  every complete event is imported, `recovered_events` counts those taken from such lines, and only an
+  undecodable remainder counts in `bad_events`, its raw text kept in `bad_fragments`. A database imported
+  before that fix is repaired once (`tickets_journal_repaired` marker): the journal, if it still exists, is
+  re-read and the events missing from `ticket_events` are inserted, an event being identified by
+  (instant, key, from, to, actor, reason, session). Old files are never
   modified or deleted; the generated `_TODO.md` / `_<service>.md` boards are no longer written.
   The marker is set only when the `TODO/` folder exists and the vault is an existing directory: a wrong
   or unset `AIDP_VAULT` records nothing. A vault whose `TODO/` was imported and archived keeps its
