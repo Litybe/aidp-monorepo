@@ -75,8 +75,51 @@ pub enum TerminateResult {
     Gone,
     /// We may not terminate it (access denied: elevated process, other integrity level).
     Denied,
+    /// The identity of the process could not be established (no creation time known and the
+    /// image path unreadable or different from the one seen at attach): nothing was killed, a
+    /// recycled pid must never be hit.
+    Unverified,
     /// Any other OS error (code).
     Failed(u32),
+}
+
+/// Whether a lazily re-opened process is still the one the handle was created for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Identity {
+    Same,
+    /// Positively another process (the pid was recycled).
+    Different,
+    /// Cannot tell.
+    Unknown,
+}
+
+/// Pid-reuse guard before a terminate. With a creation time known at open it must equal the
+/// live one. Without (re-attach of an old-style pid file), the image path seen at open must
+/// equal the live image path. Anything missing is `Unknown`, never `Same`. Pure.
+pub fn check_identity(
+    created: Option<u64>,
+    live_created: Option<u64>,
+    image: Option<&str>,
+    live_image: Option<&str>,
+) -> Identity {
+    match (created, live_created, image, live_image) {
+        (Some(c), Some(l), _, _) => {
+            if c == l {
+                Identity::Same
+            } else {
+                Identity::Different
+            }
+        }
+        (Some(_), None, _, _) => Identity::Unknown,
+        (None, _, Some(a), Some(b)) => {
+            if crate::pidfile::norm(a) == crate::pidfile::norm(b) {
+                Identity::Same
+            } else {
+                Identity::Different
+            }
+        }
+        (None, _, _, _) => Identity::Unknown,
+    }
 }
 
 /// Classifies the OS error of opening a process for termination. `denied` / `gone` are the
@@ -104,6 +147,8 @@ pub struct ProcHandle {
     can_terminate: bool,
     /// Creation time at open: identifies the process when the terminate handle is opened later.
     created: Option<u64>,
+    /// Image path at open: identifies the process when no creation time is known.
+    image: Option<String>,
     /// Handle with the terminate right, opened on first need.
     killer: std::sync::Mutex<Option<sys::Inner>>,
 }
@@ -126,11 +171,13 @@ impl ProcHandle {
 
     fn make(pid: u32, inner: sys::Inner, can_terminate: bool) -> std::io::Result<Self> {
         let created = sys::creation_time(&inner, pid);
+        let image = sys::image_path(&inner, pid);
         Ok(Self {
             pid,
             inner,
             can_terminate,
             created,
+            image,
             killer: std::sync::Mutex::new(None),
         })
     }
@@ -196,8 +243,15 @@ impl ProcHandle {
                     )
                 }
             };
-            if self.created.is_some() && sys::creation_time(&h, self.pid) != self.created {
-                return TerminateResult::Gone; // the pid now belongs to another process
+            match check_identity(
+                self.created,
+                sys::creation_time(&h, self.pid),
+                self.image.as_deref(),
+                sys::image_path(&h, self.pid).as_deref(),
+            ) {
+                Identity::Same => {}
+                Identity::Different => return TerminateResult::Gone, // recycled pid
+                Identity::Unknown => return TerminateResult::Unverified,
             }
             *k = Some(h);
         }
@@ -225,7 +279,7 @@ impl crate::graceful::Stoppable for ProcHandle {
     }
 }
 
-/// Windows job object used ONLY to stop a whole process tree (the web dev
+/// Windows job object used ONLY to stop a whole process tree (the daemon, the web dev
 /// server). It is named so a later launcher run can reopen it, and it has no
 /// kill-on-close limit: closing the launcher never stops the tree.
 pub struct TreeJob {
@@ -252,6 +306,11 @@ impl TreeJob {
     /// Terminates every process of the job.
     pub fn terminate(&self) -> bool {
         sys::job_terminate(&self.inner)
+    }
+
+    /// Whether the process belongs to the job (`None`: the OS cannot say).
+    pub fn contains(&self, p: &ProcHandle) -> Option<bool> {
+        sys::job_contains(&self.inner, &p.inner)
     }
 }
 
@@ -283,10 +342,11 @@ mod sys {
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, OpenJobObjectW, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, OpenJobObjectW,
+        TerminateJobObject,
     };
     use windows_sys::Win32::System::SystemServices::{
-        JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_TERMINATE,
+        JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_QUERY, JOB_OBJECT_TERMINATE,
     };
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, OpenThread, QueryFullProcessImageNameW, ResumeThread,
@@ -466,7 +526,7 @@ mod sys {
         // SAFETY: NUL terminated name.
         let h = unsafe {
             OpenJobObjectW(
-                JOB_OBJECT_TERMINATE | JOB_OBJECT_ASSIGN_PROCESS,
+                JOB_OBJECT_TERMINATE | JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY,
                 0,
                 n.as_ptr(),
             )
@@ -477,6 +537,14 @@ mod sys {
     pub fn job_assign(j: &JobInner, p: &Inner) -> bool {
         // SAFETY: both handles valid; the process handle has the needed rights.
         unsafe { AssignProcessToJobObject(j.0, p.0) != 0 }
+    }
+
+    pub fn job_contains(j: &JobInner, p: &Inner) -> Option<bool> {
+        let mut result = 0;
+        // SAFETY: both handles valid (process: PROCESS_QUERY_LIMITED_INFORMATION, job:
+        // JOB_OBJECT_QUERY, or all access when created); `result` is a valid out pointer.
+        let ok = unsafe { IsProcessInJob(p.0, j.0, &mut result) };
+        (ok != 0).then_some(result != 0)
     }
 
     pub fn job_terminate(j: &JobInner) -> bool {
@@ -601,6 +669,9 @@ mod sys {
     pub fn job_terminate(_j: &JobInner) -> bool {
         false
     }
+    pub fn job_contains(_j: &JobInner, _p: &Inner) -> Option<bool> {
+        None
+    }
 
     pub fn resume_threads(_pid: u32) -> io::Result<u32> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -653,6 +724,51 @@ mod tests {
             classify_terminate_open(None, 5, 87),
             TerminateResult::Failed(0)
         );
+    }
+
+    #[test]
+    fn identity_by_creation_time_then_by_image() {
+        use Identity::*;
+        assert_eq!(check_identity(Some(5), Some(5), None, None), Same);
+        assert_eq!(check_identity(Some(5), Some(6), None, None), Different);
+        assert_eq!(check_identity(Some(5), None, Some("a"), Some("a")), Unknown);
+        // No creation time: image path decides (case and slash insensitive).
+        assert_eq!(
+            check_identity(
+                None,
+                None,
+                Some("D:/AIDP/bin/aidp.exe"),
+                Some("d:\\aidp\\bin\\aidp.exe")
+            ),
+            Same
+        );
+        assert_eq!(
+            check_identity(None, Some(9), Some("a.exe"), Some("b.exe")),
+            Different
+        );
+        // Nothing to compare with: never guess.
+        assert_eq!(check_identity(None, None, None, Some("a.exe")), Unknown);
+        assert_eq!(check_identity(None, None, Some("a.exe"), None), Unknown);
+        assert_eq!(check_identity(None, None, None, None), Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unknown_identity_refuses_to_terminate() {
+        let mut c = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut h = ProcHandle::open(c.id()).unwrap();
+        // Simulate a handle with neither creation time nor image.
+        h.created = None;
+        h.image = None;
+        assert_eq!(h.terminate_group(), TerminateResult::Unverified);
+        assert!(h.is_alive());
+        // With the image known (old-style pid file validated at attach) it proceeds.
+        h.image = sys::image_path(&h.inner, h.pid);
+        assert_eq!(h.terminate_group(), TerminateResult::Done);
+        let _ = c.wait();
     }
 
     #[test]

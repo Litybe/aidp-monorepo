@@ -83,13 +83,18 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
         (Kind::Web, t.web),
         (Kind::Desk, t.desk),
     ];
+    let mut stopped_any = false;
     for (k, on) in affected {
         if on && before[k.idx()] {
             step(tx, format!("Stopping {}", k.label()));
             svc.stop(k, cfg, tx);
+            stopped_any = true;
         }
     }
-    thread::sleep(Duration::from_millis(800));
+    if stopped_any {
+        // One-shot pause so the OS releases the files of the stopped binaries before the build.
+        thread::sleep(Duration::from_millis(800));
+    }
     let root = Path::new(&cfg.repo_root);
     let mut ok = true;
     if t.daemon && ok {

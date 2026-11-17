@@ -40,7 +40,7 @@ pub fn format(e: &PidEntry) -> String {
     }
 }
 
-fn norm(p: &str) -> String {
+pub(crate) fn norm(p: &str) -> String {
     p.replace('/', "\\").to_lowercase()
 }
 

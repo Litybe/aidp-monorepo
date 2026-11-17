@@ -13,8 +13,6 @@ use std::time::{Duration, Instant};
 
 /// How long a stopped process gets to disappear after `TerminateProcess`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Name of the job object that holds the web dev server tree.
-const WEB_JOB: &str = "aidp-launcher-web";
 
 /// Managed services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +37,15 @@ impl Kind {
     /// Index in status arrays.
     pub fn idx(self) -> usize {
         self as usize
+    }
+
+    /// Name of the job object holding the tree of this service (`Spec::job`).
+    fn job_name(self) -> Option<&'static str> {
+        match self {
+            Kind::Daemon => Some(spec::DAEMON_JOB),
+            Kind::Web => Some(spec::WEB_JOB),
+            Kind::Desk => None,
+        }
     }
 
     fn tag(self) -> &'static str {
@@ -153,14 +160,21 @@ fn write_pid(path: &Path, handle: &ProcHandle, kind: Kind, tx: &Tx) {
     }
 }
 
-/// Windows only path for the web tree: create the process SUSPENDED, write its pid file, put
+/// Windows only path for a service with a job (web, daemon): create the process SUSPENDED, write its pid file, put
 /// it in the job object, then resume it, so no child (`npm.cmd` -> cmd -> node) can be created
-/// outside the job. The pid file exists BEFORE the resume: if the launcher dies in between,
+/// outside the job. The job is named and has no kill-on-close: closing the launcher never
+/// stops the tree. The pid file exists BEFORE the resume: if the launcher dies in between,
 /// the next launcher start re-attaches to the suspended process (shown running; Stop or
 /// Restart kills it) instead of leaking it unknown. Any failure kills the suspended process,
 /// removes the pid file and returns an error: the caller falls back to the plain
 /// start-then-assign path. (Type-checked only, never run on Windows.)
-fn launch_in_job(spec: &Spec, pid: &Path, kind: Kind, tx: &Tx) -> Result<Launched, String> {
+fn launch_in_job(
+    spec: &Spec,
+    name: &str,
+    pid: &Path,
+    kind: Kind,
+    tx: &Tx,
+) -> Result<Launched, String> {
     let (mut child, handle) = launch(spec, true)?;
     write_pid(pid, &handle, kind, tx);
     let fail = |child: &mut Child, msg: String| {
@@ -168,7 +182,7 @@ fn launch_in_job(spec: &Spec, pid: &Path, kind: Kind, tx: &Tx) -> Result<Launche
         pidfile::remove(pid);
         Err(msg)
     };
-    let Some(job) = TreeJob::open_or_create(WEB_JOB) else {
+    let Some(job) = TreeJob::open_or_create(name) else {
         return fail(&mut child, "job object unavailable".into());
     };
     if !job.assign(&handle) {
@@ -210,9 +224,7 @@ impl Services {
                     tx,
                     format!("[{}] re-attached to PID {}", kind.tag(), h.pid()),
                 );
-                let job = (kind == Kind::Web)
-                    .then(|| TreeJob::open(WEB_JOB))
-                    .flatten();
+                let job = kind.job_name().and_then(TreeJob::open);
                 self.install(kind, Arc::new(h), job, path, tx);
             }
             Attach::Stopped => lock(&self.slots[kind.idx()]).unmanaged = None,
@@ -362,12 +374,17 @@ impl Services {
 
     fn spawn(&self, kind: Kind, cfg: &Config, spec: &Spec, tx: &Tx) -> Result<(), String> {
         let path = pid_path(kind, cfg);
-        // Previous run's logs aside first (once, before any spawn attempt). On failure the
-        // start is refused and nothing is truncated.
-        spec.rotate_logs()?;
+        // Previous run's logs aside first (once, before any spawn attempt). A log that cannot
+        // be rotated (held by an orphan) never refuses the start: this run gets a fresh,
+        // uniquely named file instead, and the tail follows it.
+        let mut spec = spec.clone();
+        for note in spec.rotate_logs() {
+            log(tx, format!("[{}] {note}", kind.tag()));
+        }
+        let spec = &spec;
         let mut launched = None;
-        if spec.tree && cfg!(windows) {
-            match launch_in_job(spec, &path, kind, tx) {
+        if let (Some(name), true) = (spec.job, cfg!(windows)) {
+            match launch_in_job(spec, name, &path, kind, tx) {
                 Ok(l) => launched = Some(l),
                 Err(e) => log(
                     tx,
@@ -383,18 +400,19 @@ impl Services {
             None => {
                 let (child, handle) = launch(spec, false)?;
                 write_pid(&path, &handle, kind, tx);
-                let job = if spec.tree {
-                    TreeJob::open_or_create(WEB_JOB).inspect(|j| {
+                let job = spec.job.and_then(|name| {
+                    TreeJob::open_or_create(name).inspect(|j| {
                         if !j.assign(&handle) {
                             log(
                                 tx,
-                                "[web] could not assign the dev server to its job object",
+                                format!(
+                                    "[{}] could not assign the process to its job object",
+                                    kind.tag()
+                                ),
                             );
                         }
                     })
-                } else {
-                    None
-                };
+                });
                 (child, handle, job)
             }
         };
@@ -407,8 +425,9 @@ impl Services {
                 let _ = child.wait();
             });
         }
-        // The log files are fresh (previous ones rotated): restart their tails at offset 0.
-        let _ = tx.send(Msg::TailReset(kind.idx()));
+        // The log files are fresh (rotated, or fallback names): tail the files actually used,
+        // from offset 0.
+        let _ = tx.send(Msg::TailTo(kind.idx(), spec.log_paths()));
         log(
             tx,
             format!("[{}] started (PID {})", kind.tag(), handle.pid()),
@@ -443,27 +462,30 @@ impl Services {
             }
             return;
         };
+        // The job goes back in the slot whenever the service stays running and managed.
+        let keep = |job: Option<TreeJob>| {
+            if let Some(j) = job {
+                lock(&self.slots[kind.idx()]).job = Some(j);
+            }
+        };
         log(tx, format!("[{}] stopping", kind.label()));
+        let job = job.or_else(|| kind.job_name().and_then(TreeJob::open));
         if kind == Kind::Daemon {
-            if stop_daemon_gracefully(&h, cfg, tx) == Some(TerminateResult::Denied) {
+            let refused = stop_daemon_gracefully(&h, job.as_ref(), cfg, tx);
+            if refused.is_some_and(is_refusal) {
+                keep(job);
                 return; // reported; the service stays shown running and monitored
             }
         } else {
-            let job = job.or_else(|| {
-                (kind == Kind::Web)
-                    .then(|| TreeJob::open(WEB_JOB))
-                    .flatten()
-            });
             if let Some(j) = &job {
                 j.terminate();
             }
             // Always also terminate the main process: terminating an empty job (the dev
             // server was never assigned) succeeds without killing anything.
-            if h.terminate_group() == TerminateResult::Denied {
-                log_denied(kind, tx);
-                if let Some(j) = job {
-                    lock(&self.slots[kind.idx()]).job = Some(j); // still managed
-                }
+            let r = h.terminate_group();
+            if is_refusal(r) {
+                log_refused(kind, r, tx);
+                keep(job);
                 return;
             }
         }
@@ -472,6 +494,7 @@ impl Services {
                 tx,
                 format!("[{}] still alive after {STOP_TIMEOUT:?}", kind.tag()),
             );
+            keep(job);
             return;
         }
         clear(&self.slots, kind, &h, &pid_path(kind, cfg));
@@ -495,20 +518,125 @@ impl Services {
     }
 }
 
-fn log_denied(kind: Kind, tx: &Tx) {
+/// The kill did not happen and the service stays running and monitored.
+fn is_refusal(r: TerminateResult) -> bool {
+    matches!(r, TerminateResult::Denied | TerminateResult::Unverified)
+}
+
+fn log_refused(kind: Kind, r: TerminateResult, tx: &Tx) {
+    let why = if r == TerminateResult::Unverified {
+        "cannot terminate: identity of the process could not be verified (no creation time \
+         and image path unreadable or different); refusing rather than risk killing a \
+         recycled pid"
+    } else {
+        "cannot terminate: access denied (process of another integrity level or elevated)"
+    };
     log(
         tx,
         format!(
-            "[{}] cannot terminate: access denied (process of another integrity level or \
-             elevated); it stays running and monitored, stop it by hand",
+            "[{}] {why}; it stays running and monitored, stop it by hand",
             kind.tag()
         ),
     );
 }
 
-/// Asks the daemon to stop itself, then waits on its handle; terminates it as a last resort.
-/// Returns the result of the forced kill, if there was one.
-fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) -> Option<TerminateResult> {
+/// How a forced stop of a process that has (or not) a job object is carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForcePlan {
+    /// The process is a member of the job: terminate the job (whole tree).
+    WholeJob,
+    /// A job exists but membership is unknown: terminate the job and the process.
+    JobAndProcess,
+    /// Only the main process (no job, or not a member); the reason goes to the log.
+    ProcessOnly(&'static str),
+}
+
+/// Decides the forced stop. `member`: the answer of `IsProcessInJob` (`None` = unknown). Pure.
+pub fn force_plan(job_present: bool, member: Option<bool>) -> ForcePlan {
+    match (job_present, member) {
+        (true, Some(true)) => ForcePlan::WholeJob,
+        (true, None) => ForcePlan::JobAndProcess,
+        (true, Some(false)) => {
+            ForcePlan::ProcessOnly("the process is not a member of the job (older launcher)")
+        }
+        (false, _) => ForcePlan::ProcessOnly("no job object (started by an older launcher)"),
+    }
+}
+
+/// Carries the plan out. A job termination that succeeded counts as done: terminating the
+/// already dead main process afterwards answers "access denied" on Windows. Pure given the
+/// two closures.
+pub fn force_terminate(
+    plan: ForcePlan,
+    job_terminate: impl FnOnce() -> bool,
+    process_terminate: impl FnOnce() -> TerminateResult,
+) -> TerminateResult {
+    match plan {
+        ForcePlan::WholeJob => {
+            if job_terminate() {
+                TerminateResult::Done
+            } else {
+                process_terminate()
+            }
+        }
+        ForcePlan::JobAndProcess => {
+            let job_done = job_terminate();
+            let r = process_terminate();
+            if job_done && r != TerminateResult::Unverified {
+                TerminateResult::Done
+            } else {
+                r
+            }
+        }
+        ForcePlan::ProcessOnly(_) => process_terminate(),
+    }
+}
+
+/// The daemon as the graceful stop sees it: the hard kill takes its whole job when it has one.
+struct DaemonStop<'a> {
+    h: &'a ProcHandle,
+    job: Option<&'a TreeJob>,
+    tx: &'a Tx,
+}
+
+impl graceful::Stoppable for DaemonStop<'_> {
+    fn wait_exit(&self, timeout: Duration) -> bool {
+        self.h.wait_timeout(Some(timeout))
+    }
+
+    fn terminate(&self) -> TerminateResult {
+        let member = self.job.and_then(|j| j.contains(self.h));
+        let plan = force_plan(self.job.is_some(), member);
+        match plan {
+            ForcePlan::WholeJob | ForcePlan::JobAndProcess => log(
+                self.tx,
+                "[daemon] forced stop: terminating the whole job (the daemon and every \
+                 descendant, agent sessions included)",
+            ),
+            ForcePlan::ProcessOnly(why) => log(
+                self.tx,
+                format!(
+                    "[daemon] forced stop: {why}: only the main process is terminated, its \
+                     descendants may survive"
+                ),
+            ),
+        }
+        force_terminate(
+            plan,
+            || self.job.is_some_and(TreeJob::terminate),
+            || self.h.terminate_group(),
+        )
+    }
+}
+
+/// Asks the daemon to stop itself, then waits on its handle; terminates it (its whole job when
+/// it has one) as a last resort. Returns the result of the forced kill, if there was one.
+fn stop_daemon_gracefully(
+    h: &Arc<ProcHandle>,
+    job: Option<&TreeJob>,
+    cfg: &Config,
+    tx: &Tx,
+) -> Option<TerminateResult> {
     let token = cfg
         .lan_access
         .then(|| {
@@ -521,7 +649,11 @@ fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) -> Option<
     log(tx, "[daemon] arrêt propre demandé");
     let start = Instant::now();
     let outcome = graceful::stop_sequence(
-        h.as_ref(),
+        &DaemonStop {
+            h: h.as_ref(),
+            job,
+            tx,
+        },
         || match &request {
             Some(r) => graceful::send(r),
             None => Err(format!("daemon_url illisible: {}", cfg.daemon_url)),
@@ -541,7 +673,7 @@ fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) -> Option<
             reason,
             kill,
         } => {
-            if kill == TerminateResult::Denied {
+            if is_refusal(kill) {
                 log(
                     tx,
                     format!(
@@ -549,7 +681,7 @@ fn stop_daemon_gracefully(h: &Arc<ProcHandle>, cfg: &Config, tx: &Tx) -> Option<
                         waited.as_secs()
                     ),
                 );
-                log_denied(Kind::Daemon, tx);
+                log_refused(Kind::Daemon, kill, tx);
             } else {
                 log(
                     tx,
@@ -595,7 +727,7 @@ mod tests {
             env: vec![],
             stdout_file: None,
             stderr_file: None,
-            tree: false,
+            job: None,
         }
     }
 
@@ -649,6 +781,63 @@ mod tests {
         assert_eq!(s.all_status(), [false, true, true]);
         s.stop_many(&[Kind::Web, Kind::Desk], &cfg, &tx);
         assert_eq!(s.all_status(), [false; 3]);
+    }
+
+    #[test]
+    fn forced_stop_plan_with_job_without_job_and_unknown_membership() {
+        assert_eq!(force_plan(true, Some(true)), ForcePlan::WholeJob);
+        assert_eq!(force_plan(true, None), ForcePlan::JobAndProcess);
+        assert!(matches!(
+            force_plan(true, Some(false)),
+            ForcePlan::ProcessOnly(_)
+        ));
+        assert!(matches!(force_plan(false, None), ForcePlan::ProcessOnly(_)));
+        assert!(matches!(
+            force_plan(false, Some(true)),
+            ForcePlan::ProcessOnly(_)
+        ));
+    }
+
+    #[test]
+    fn forced_stop_terminates_the_job_not_just_the_process() {
+        use std::cell::Cell;
+        use TerminateResult::*;
+        let (j, p) = (Cell::new(0), Cell::new(0));
+        let run = |plan, job_ok: bool, proc_r| {
+            j.set(0);
+            p.set(0);
+            let r = force_terminate(
+                plan,
+                || {
+                    j.set(j.get() + 1);
+                    job_ok
+                },
+                || {
+                    p.set(p.get() + 1);
+                    proc_r
+                },
+            );
+            (r, j.get(), p.get())
+        };
+        // Member of the job: job only, process kill (which would say "denied") not attempted.
+        assert_eq!(run(ForcePlan::WholeJob, true, Denied), (Done, 1, 0));
+        // Job termination failed: fall back to the process.
+        assert_eq!(run(ForcePlan::WholeJob, false, Done), (Done, 1, 1));
+        // No job: process only, the job is never touched.
+        assert_eq!(run(ForcePlan::ProcessOnly("x"), true, Done), (Done, 0, 1));
+        assert_eq!(
+            run(ForcePlan::ProcessOnly("x"), true, Denied),
+            (Denied, 0, 1)
+        );
+        // Unknown membership: both; the dead process answering "denied" is not a failure.
+        assert_eq!(run(ForcePlan::JobAndProcess, true, Denied), (Done, 1, 1));
+        assert_eq!(run(ForcePlan::JobAndProcess, false, Denied), (Denied, 1, 1));
+        // Unknown identity is refused and reported, whatever the job said.
+        assert_eq!(
+            run(ForcePlan::ProcessOnly("x"), true, Unverified),
+            (Unverified, 0, 1)
+        );
+        assert!(is_refusal(Unverified) && is_refusal(Denied) && !is_refusal(Done));
     }
 
     #[test]

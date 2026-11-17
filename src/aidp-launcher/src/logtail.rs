@@ -82,7 +82,21 @@ impl Tail {
         }
     }
 
+    /// Follow `path` (the file a new run writes to) from its start. Forgets the old file.
+    pub fn retarget(&mut self, path: &Path) {
+        self.path = path.to_path_buf();
+        self.offset = 0;
+        self.partial.clear();
+    }
+
+    /// The file followed.
+    #[cfg(test)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Forget everything: the next poll reads from the start (the file was just truncated).
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.offset = 0;
         self.partial.clear();
@@ -173,6 +187,22 @@ mod tests {
         assert_eq!(t.poll(), vec!["a", "b"]);
         let mut missing = Tail::at_end(&d.join("nope.log"));
         assert!(missing.poll().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn retarget_follows_the_file_actually_used() {
+        let d = std::env::temp_dir().join(format!("aidp-launcher-tail3-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (old, alt) = (d.join("x.out.log"), d.join("x.out.20260101T000000Z.log"));
+        std::fs::write(&old, "held by an orphan\n").unwrap();
+        let mut t = Tail::at_end(&old);
+        t.retarget(&alt); // the start fell back to a fresh file (not created yet)
+        assert_eq!(t.path(), alt.as_path());
+        assert!(t.poll().is_empty());
+        std::fs::write(&alt, "new run\n").unwrap();
+        std::fs::write(&old, "held by an orphan\nmore orphan noise\n").unwrap();
+        assert_eq!(t.poll(), vec!["new run"]); // only the file actually used
         let _ = std::fs::remove_dir_all(&d);
     }
 

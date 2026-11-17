@@ -17,9 +17,17 @@ pub struct Spec {
     /// previous content aside first; `command` then opens them fresh.
     pub stdout_file: Option<PathBuf>,
     pub stderr_file: Option<PathBuf>,
-    /// The process spawns children that must stop with it (web dev server).
-    pub tree: bool,
+    /// Name of the job object that holds the process tree (daemon, web dev server): the
+    /// process spawns children that must be stopped with it on a forced stop. `None` for desk.
+    pub job: Option<&'static str>,
 }
+
+/// Job object of the daemon tree (agent sessions, their node / MCP servers, git...).
+pub const DAEMON_JOB: &str = "aidp-launcher-daemon";
+/// Job object of the web dev server tree.
+pub const WEB_JOB: &str = "aidp-launcher-web";
+/// At most this many fallback log files (`x.out.<UTC stamp>.log`) are kept per stream.
+pub const MAX_FALLBACK_LOGS: usize = 5;
 
 /// Name of the daemon executable.
 pub fn daemon_exe(cfg: &Config) -> PathBuf {
@@ -56,7 +64,7 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         env,
         stdout_file: Some(dir.join("daemon.out.log")),
         stderr_file: Some(dir.join("daemon.err.log")),
-        tree: false,
+        job: Some(DAEMON_JOB),
     }
 }
 
@@ -92,12 +100,17 @@ pub fn prev_log_path(p: &Path) -> PathBuf {
 }
 
 /// Share mode of the log files the launcher opens FOR THE CHILD (its stdout / stderr, inherited
-/// by the process). `FILE_SHARE_READ` only (1): everybody may read (tailing, an editor opened
-/// read-only) but nobody may write, delete or rename the file while a process holds it. A
-/// restart that finds the previous process still holding the file therefore fails in
-/// `rotate_logs` with an explicit message instead of silently truncating its output.
-/// (`std`'s default is `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, which would
-/// let the rename succeed under a live writer.) The launcher's own tail opens the files with
+/// by the process AND, on Windows, by every descendant that inherits handles). `FILE_SHARE_READ`
+/// only (1): everybody may read (tailing, an editor opened read-only) but nobody may write,
+/// delete or rename the file while a process holds it. Choice: it is the mode that cannot
+/// corrupt anything. With `FILE_SHARE_DELETE` the rename would succeed under a live writer, an
+/// orphan would keep appending to what is now `x.prev.log` (previous run mixed with a
+/// straggler, and the next replacement of `.prev.log` would fail anyway); with
+/// `FILE_SHARE_WRITE` a second writer could interleave. With READ only, an orphan still
+/// holding the log makes the rename fail, which is no longer fatal: `rotate_logs` then gives
+/// the new run a fresh, uniquely named file (`choose_log`), so a start can never be refused
+/// because of logs and the old file is left untouched. (`std`'s default is READ | WRITE |
+/// DELETE.) The launcher's own tail opens the files with
 /// `std::fs::File::open`, i.e. read access and the default share mode R|W|D: it asks nothing
 /// that conflicts with the child's handle and does not restrict the child, so tailing can
 /// never block the child.
@@ -123,6 +136,133 @@ pub fn rotate_log(p: &Path) -> Result<(), String> {
             prev.display()
         )
     })
+}
+
+/// UTC `YYYYMMDDTHHMMSSZ` of a unix time (civil-from-days, no dependency).
+pub fn utc_stamp(secs: u64) -> String {
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Fallback name of a log: `web.out.log` -> `web.out.<stamp>.log`, with `-2`, `-3`... appended
+/// to the stamp while `exists` says the name is taken.
+pub fn fallback_log_path(p: &Path, stamp: &str, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = name.unwrap_or_default();
+    let stem = name.strip_suffix(".log").unwrap_or(&name);
+    let mut n = 1;
+    loop {
+        let suffix = if n == 1 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let cand = p.with_file_name(format!("{stem}.{stamp}{suffix}.log"));
+        if !exists(&cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+/// `Some((stamp, n))` when `middle` is `YYYYMMDDTHHMMSSZ` optionally followed by `-n`.
+fn parse_stamp(middle: &str) -> Option<(String, u32)> {
+    let (stamp, n) = match middle.split_once('-') {
+        Some((s, n)) => (s, n.parse::<u32>().ok()?),
+        None => (middle, 1),
+    };
+    let b = stamp.as_bytes();
+    let ok = b.len() == 16
+        && b[8] == b'T'
+        && b[15] == b'Z'
+        && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit);
+    ok.then(|| (stamp.to_string(), n))
+}
+
+/// Among `names` (file names of a directory), the fallback logs of `base` (`x.out.log`) to
+/// delete so that only the `keep` newest remain. Pure.
+pub fn fallbacks_to_delete(names: &[String], base: &str, keep: usize) -> Vec<String> {
+    let stem = base.strip_suffix(".log").unwrap_or(base);
+    let mut found: Vec<((String, u32), &String)> = names
+        .iter()
+        .filter_map(|n| {
+            let mid = n
+                .strip_prefix(stem)?
+                .strip_prefix('.')?
+                .strip_suffix(".log")?;
+            Some((parse_stamp(mid)?, n))
+        })
+        .collect();
+    found.sort();
+    let excess = found.len().saturating_sub(keep);
+    found
+        .into_iter()
+        .take(excess)
+        .map(|(_, n)| n.clone())
+        .collect()
+}
+
+/// Deletes the oldest fallback logs of `p` beyond `keep`. Best effort, never fatal (a file an
+/// orphan still holds cannot be deleted and is simply skipped). One bounded directory listing
+/// (at most `LISTING_CAP` entries), done at service start only, which is an operation.
+pub fn prune_fallbacks(p: &Path, keep: usize) {
+    const LISTING_CAP: usize = 20_000;
+    let (Some(dir), Some(base)) = (p.parent(), p.file_name()) else {
+        return;
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let names: Vec<String> = rd
+        .take(LISTING_CAP)
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    for n in fallbacks_to_delete(&names, &base.to_string_lossy(), keep) {
+        let _ = std::fs::remove_file(dir.join(n));
+    }
+}
+
+/// Decides the file a run logs to. Normal case: rotate the previous log to `.prev.log` and use
+/// `p` again. If the rotation fails (typically an orphaned descendant of the previous run still
+/// holds the log), never refuse the start: use a fresh uniquely named file and say why.
+/// Returns the file to use and the explanation when it is a fallback.
+pub fn choose_log(
+    p: &Path,
+    stamp: &str,
+    exists: &dyn Fn(&Path) -> bool,
+) -> (PathBuf, Option<String>) {
+    match rotate_log(p) {
+        Ok(()) => (p.to_path_buf(), None),
+        Err(why) => {
+            let alt = fallback_log_path(p, stamp, exists);
+            let note = format!(
+                "log {} cannot be rotated ({why}); this run logs to {} instead",
+                p.display(),
+                alt.display()
+            );
+            (alt, Some(note))
+        }
+    }
 }
 
 /// Creates a fresh, empty log file for the child, with `CHILD_LOG_SHARE` on Windows. Never
@@ -202,7 +342,7 @@ pub fn web_spec(cfg: &Config) -> Option<Spec> {
         env: Vec::new(),
         stdout_file: Some(data_log("web", false)),
         stderr_file: Some(data_log("web", true)),
-        tree: true,
+        job: Some(WEB_JOB),
     })
 }
 
@@ -218,7 +358,9 @@ pub fn desk_spec(cfg: &Config) -> Spec {
         env: Vec::new(),
         stdout_file: Some(data_log("desk", false)),
         stderr_file: Some(data_log("desk", true)),
-        tree: false,
+        // No job on purpose: desk spawns the user's PTY shells, toast helpers and the URL
+        // opener (the browser would land in the job and be killed with it).
+        job: None,
     }
 }
 
@@ -287,12 +429,34 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
 
 impl Spec {
     /// Rotates the log files of the previous run (once per start, BEFORE the first spawn
-    /// attempt: `command` may be called twice by the suspended-start fallback).
-    pub fn rotate_logs(&self) -> Result<(), String> {
-        for f in [&self.stdout_file, &self.stderr_file].into_iter().flatten() {
-            rotate_log(f)?;
+    /// attempt: `command` may be called twice by the suspended-start fallback). Never fails:
+    /// a log that cannot be rotated is replaced in this spec by a fresh uniquely named file
+    /// (see `choose_log`) and the oldest fallback files beyond `MAX_FALLBACK_LOGS` are
+    /// deleted. Returns one explanation line per fallback.
+    pub fn rotate_logs(&mut self) -> Vec<String> {
+        let stamp = utc_stamp(now_secs());
+        let mut notes = Vec::new();
+        for f in [&mut self.stdout_file, &mut self.stderr_file]
+            .into_iter()
+            .flatten()
+        {
+            let base = f.clone();
+            let (used, note) = choose_log(&base, &stamp, &|c| c.exists());
+            // A new fallback counts as one of the kept files.
+            prune_fallbacks(&base, MAX_FALLBACK_LOGS - usize::from(note.is_some()));
+            *f = used;
+            notes.extend(note);
         }
-        Ok(())
+        notes
+    }
+
+    /// Files the process will write to (stdout then stderr): what the log tail must follow.
+    pub fn log_paths(&self) -> Vec<PathBuf> {
+        [&self.stdout_file, &self.stderr_file]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     /// Builds the command (no shell). Creates the (fresh) log files for redirections.
@@ -334,7 +498,7 @@ impl Spec {
             crate::proc_util::suspended(&mut c);
         }
         #[cfg(unix)]
-        if self.tree {
+        if self.job.is_some() {
             use std::os::unix::process::CommandExt;
             c.process_group(0);
         }
@@ -374,7 +538,7 @@ mod tests {
             env_of(&s, "AIDP_ALLOWED_ROOTS"),
             Some(cfg.allowed_roots.as_str())
         );
-        assert!(!s.tree);
+        assert_eq!(s.job, Some(DAEMON_JOB));
         assert_eq!(
             s.stdout_file,
             Some(Path::new("D:\\AIDP\\gateway").join("daemon.out.log"))
@@ -401,7 +565,7 @@ mod tests {
     fn web_spec_splits_command() {
         let s = web_spec(&Config::default()).unwrap();
         assert_eq!(s.args, ["run", "dev"]);
-        assert!(s.tree);
+        assert_eq!(s.job, Some(WEB_JOB));
         assert!(s.cwd.unwrap().ends_with("aidp-studio"));
         assert!(web_spec(&Config {
             web_cmd: "  ".into(),
@@ -486,7 +650,7 @@ mod tests {
     fn desk_spec_uses_bin_dir_and_args() {
         let s = desk_spec(&Config::default());
         assert_eq!(s.args, ["--url", "http://127.0.0.1:3001"]);
-        assert!(!s.tree);
+        assert_eq!(s.job, None);
         assert!(s.program.contains("aidp-desk"));
     }
 
@@ -528,19 +692,19 @@ mod tests {
     #[test]
     fn rotation_keeps_one_generation_and_starts_fresh() {
         let d = tmpdir("rot");
-        let sp = Spec {
+        let mut sp = Spec {
             program: "x".into(),
             args: vec![],
             cwd: None,
             env: vec![],
             stdout_file: Some(d.join("a.out.log")),
             stderr_file: Some(d.join("a.err.log")),
-            tree: false,
+            job: None,
         };
-        sp.rotate_logs().unwrap(); // nothing to rotate yet
+        assert!(sp.rotate_logs().is_empty()); // nothing to rotate yet
         std::fs::write(d.join("a.out.log"), "run1 crash").unwrap();
         std::fs::write(d.join("a.err.log"), "run1 err").unwrap();
-        sp.rotate_logs().unwrap();
+        assert!(sp.rotate_logs().is_empty());
         assert!(!d.join("a.out.log").exists());
         assert_eq!(
             std::fs::read_to_string(d.join("a.out.prev.log")).unwrap(),
@@ -549,7 +713,7 @@ mod tests {
         let _ = sp.command(false).unwrap(); // creates the fresh files
         assert_eq!(std::fs::read_to_string(d.join("a.out.log")).unwrap(), "");
         std::fs::write(d.join("a.out.log"), "run2").unwrap();
-        sp.rotate_logs().unwrap();
+        assert!(sp.rotate_logs().is_empty());
         // The older generation is replaced, not accumulated.
         assert_eq!(
             std::fs::read_to_string(d.join("a.out.prev.log")).unwrap(),
@@ -572,6 +736,97 @@ mod tests {
         let err = rotate_log(&log).unwrap_err();
         assert!(err.contains("cannot move the previous log"), "{err}");
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "keep me");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn utc_stamp_is_civil_time() {
+        assert_eq!(utc_stamp(0), "19700101T000000Z");
+        assert_eq!(utc_stamp(951_782_400 + 86_399), "20000229T235959Z");
+        assert_eq!(utc_stamp(1_700_000_000), "20231114T221320Z");
+    }
+
+    #[test]
+    fn fallback_names_are_unique_and_keep_the_stream() {
+        let none = |_: &Path| false;
+        let p = Path::new("/d/daemon.out.log");
+        assert_eq!(
+            fallback_log_path(p, "20260101T000000Z", &none),
+            Path::new("/d/daemon.out.20260101T000000Z.log")
+        );
+        let taken = |c: &Path| c.ends_with("daemon.out.20260101T000000Z.log");
+        assert_eq!(
+            fallback_log_path(p, "20260101T000000Z", &taken),
+            Path::new("/d/daemon.out.20260101T000000Z-2.log")
+        );
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_of_this_stream_only() {
+        let names: Vec<String> = [
+            "daemon.out.log",
+            "daemon.out.prev.log",
+            "daemon.out.20260101T000000Z.log",
+            "daemon.out.20260101T000000Z-2.log",
+            "daemon.out.20260102T000000Z.log",
+            "daemon.out.20260103T000000Z.log",
+            "daemon.err.20260101T000000Z.log",
+            "daemon.out.notes.log",
+            "other.out.20260101T000000Z.log",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            fallbacks_to_delete(&names, "daemon.out.log", 2),
+            [
+                "daemon.out.20260101T000000Z.log",
+                "daemon.out.20260101T000000Z-2.log"
+            ]
+        );
+        assert!(fallbacks_to_delete(&names, "daemon.out.log", 4).is_empty());
+        assert_eq!(fallbacks_to_delete(&names, "daemon.out.log", 0).len(), 4);
+    }
+
+    #[test]
+    fn blocked_rotation_falls_back_to_a_fresh_file_that_is_the_one_used() {
+        let d = tmpdir("fallback");
+        let mut sp = Spec {
+            program: "x".into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            stdout_file: Some(d.join("c.out.log")),
+            stderr_file: Some(d.join("c.err.log")),
+            job: None,
+        };
+        std::fs::write(d.join("c.out.log"), "held by an orphan").unwrap();
+        // A directory in the way of c.out.prev.log makes only the stdout rotation fail.
+        std::fs::create_dir_all(d.join("c.out.prev.log").join("x")).unwrap();
+        // Old fallbacks beyond the bound are removed.
+        for day in 1..=7 {
+            std::fs::write(d.join(format!("c.out.2026010{day}T000000Z.log")), "").unwrap();
+        }
+        let notes = sp.rotate_logs();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("cannot be rotated"), "{notes:?}");
+        let used = sp.stdout_file.clone().unwrap();
+        assert_ne!(used, d.join("c.out.log"));
+        assert!(notes[0].contains(&used.display().to_string()));
+        assert_eq!(sp.stderr_file, Some(d.join("c.err.log"))); // this stream rotated normally
+        assert_eq!(sp.log_paths(), vec![used.clone(), d.join("c.err.log")]);
+        // The held log is untouched; the run writes to the new file.
+        let _ = sp.command(false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.join("c.out.log")).unwrap(),
+            "held by an orphan"
+        );
+        assert!(used.exists());
+        let n = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("c.out.2026") || n.starts_with("c.out.20"))
+            .count();
+        assert_eq!(n, MAX_FALLBACK_LOGS, "old fallbacks pruned, new one kept");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
