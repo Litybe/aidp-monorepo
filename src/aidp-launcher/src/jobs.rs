@@ -15,6 +15,10 @@ pub enum Msg {
     Step(String),
     Done,
     ServiceDone(usize),
+    /// The log files of this service (index) were truncated by a start: tail from 0.
+    TailReset(usize),
+    /// The close sequence finished: every service is stopped.
+    ExitReady,
     Status([bool; 3]),
     Git(GitInfo),
     Branches(Vec<Branch>),

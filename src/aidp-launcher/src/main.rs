@@ -3,9 +3,11 @@
 mod app;
 mod builder;
 mod config;
+mod exit_plan;
 mod git;
 mod graceful;
 mod jobs;
+mod logtail;
 mod pidfile;
 mod proc_util;
 mod process_handle;
