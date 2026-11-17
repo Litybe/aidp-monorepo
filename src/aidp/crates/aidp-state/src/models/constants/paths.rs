@@ -16,3 +16,5 @@ pub const ALLOW_DEFAULT_STATE_ENV: &str = "AIDP_ALLOW_DEFAULT_STATE";
 pub const TEST_BINARY_DIR: &str = "deps";
 /// Error text when the default state database is refused.
 pub const DEFAULT_STATE_FORBIDDEN: &str = "refusing to open the default state database in a test or guarded process: bind the vault to an isolated state directory (aidp_state::IsolatedState)";
+/// Variable cargo sets in the environment of every test binary it runs.
+pub const CARGO_MANIFEST_DIR_ENV: &str = "CARGO_MANIFEST_DIR";
