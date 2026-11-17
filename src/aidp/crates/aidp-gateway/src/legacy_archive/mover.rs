@@ -3,82 +3,156 @@
 use anyhow::{bail, Context};
 use std::fs;
 use std::io::{BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const COMPARE_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Moves `source` to `destination`, creating its parents; never overwrites.
-/// On a failed copy or verification the partial copy is removed and `source` is left untouched.
+/// Which files of one entry reached the archive, which are still in place, and why it stopped.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct MoveOutcome {
+    pub moved: Vec<PathBuf>,
+    pub remaining: Vec<PathBuf>,
+    pub error: Option<String>,
+}
+
+/// The two filesystem calls a move may fail on; replaceable to prove the failure paths.
+pub struct FileOps<'a> {
+    pub rename: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    pub remove_file: &'a dyn Fn(&Path) -> std::io::Result<()>,
+}
+
+/// The real filesystem.
+pub const REAL_OPS: FileOps<'static> = FileOps {
+    rename: &|from, to| fs::rename(from, to),
+    remove_file: &|path| fs::remove_file(path),
+};
+
+/// Moves `source` to `destination`, creating its parents; never overwrites a different file.
 pub fn move_path(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    if destination.exists() {
-        bail!("{} already exists", destination.display());
+    let outcome = move_tree(source, destination, &REAL_OPS);
+    match outcome.error {
+        None => Ok(()),
+        Some(error) => bail!("{error}"),
     }
+}
+
+/// Moves a file, or a folder file by file; a verified copy is never discarded and a source folder
+/// is never removed recursively. Stops at the first error, keeping everything already moved.
+pub fn move_tree(source: &Path, destination: &Path, ops: &FileOps) -> MoveOutcome {
+    let mut outcome = MoveOutcome::default();
+    if source.is_dir() && destination.exists() && !destination.is_dir() {
+        outcome.error = Some(format!("{} already exists", destination.display()));
+        outcome.remaining = tree_files(source);
+        return outcome;
+    }
+    if !source.is_dir() && destination.exists() {
+        match same_content(source, destination) {
+            Ok(true) => {}
+            _ => {
+                outcome.error = Some(format!("{} already exists", destination.display()));
+                outcome.remaining = vec![source.to_path_buf()];
+                return outcome;
+            }
+        }
+    }
+    if let Some(parent) = destination.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            outcome.error = Some(format!("creating {}: {error}", parent.display()));
+            outcome.remaining = tree_files(source);
+            return outcome;
+        }
+    }
+    if !destination.exists() && (ops.rename)(source, destination).is_ok() {
+        outcome.moved = vec![source.to_path_buf()];
+        return outcome;
+    }
+    let files = tree_files(source);
+    for (position, file) in files.iter().enumerate() {
+        let target = if source.is_dir() {
+            destination.join(file.strip_prefix(source).unwrap_or(file))
+        } else {
+            destination.to_path_buf()
+        };
+        match move_file(file, &target, ops) {
+            Ok(()) => outcome.moved.push(file.clone()),
+            Err(error) => {
+                outcome.error = Some(format!("{}: {error:#}", file.display()));
+                outcome.remaining = files[position..].to_vec();
+                return outcome;
+            }
+        }
+    }
+    if source.is_dir() {
+        if let Err(error) = remove_empty_dirs(source) {
+            outcome.error = Some(format!(
+                "every file moved but {} could not be removed: {error}",
+                source.display()
+            ));
+        }
+    }
+    outcome
+}
+
+fn move_file(source: &Path, destination: &Path, ops: &FileOps) -> anyhow::Result<()> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    if fs::rename(source, destination).is_ok() {
+    if destination.exists() {
+        if !same_content(source, destination)? {
+            bail!(
+                "{} already exists with other content",
+                destination.display()
+            );
+        }
+    } else if (ops.rename)(source, destination).is_ok() {
         return Ok(());
+    } else if let Err(error) = fs::copy(source, destination)
+        .map(|_| ())
+        .map_err(anyhow::Error::from)
+        .and_then(|()| match same_content(source, destination)? {
+            true => Ok(()),
+            false => bail!("{} differs from its copy", source.display()),
+        })
+    {
+        let _ = fs::remove_file(destination);
+        return Err(error.context("copying"));
     }
-    copy_verify_remove(source, destination)
+    (ops.remove_file)(source).with_context(|| {
+        format!(
+            "removing the source after a verified copy (the copy in {} is kept)",
+            destination.display()
+        )
+    })
 }
 
-fn copy_verify_remove(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let outcome = copy_tree(source, destination).and_then(|()| verify_tree(source, destination));
-    if let Err(error) = outcome {
-        discard(destination);
-        return Err(error.context(format!("copying {}", source.display())));
-    }
-    let removed = if source.is_dir() {
-        fs::remove_dir_all(source)
-    } else {
-        fs::remove_file(source)
+fn tree_files(path: &Path) -> Vec<PathBuf> {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return Vec::new();
     };
-    if let Err(error) = removed {
-        discard(destination);
-        return Err(anyhow::Error::new(error).context(format!(
-            "removing {} after the copy (the copy was dropped)",
-            source.display()
-        )));
+    if !metadata.is_dir() {
+        return vec![path.to_path_buf()];
     }
-    Ok(())
+    let mut children: Vec<PathBuf> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    children.sort();
+    children
+        .iter()
+        .flat_map(|child| tree_files(child))
+        .collect()
 }
 
-fn discard(path: &Path) {
-    let _ = if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    };
-}
-
-fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    if source.is_dir() {
-        fs::create_dir_all(destination)?;
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &destination.join(entry.file_name()))?;
+fn remove_empty_dirs(dir: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            remove_empty_dirs(&path)?;
         }
-    } else {
-        fs::copy(source, destination)?;
     }
-    Ok(())
-}
-
-fn verify_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    if source.is_dir() {
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            verify_tree(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-        if !destination.is_dir() {
-            bail!("{} was not copied", destination.display());
-        }
-        return Ok(());
-    }
-    if !same_content(source, destination)? {
-        bail!("{} differs from its copy", source.display());
-    }
-    Ok(())
+    fs::remove_dir(dir)
 }
 
 fn same_content(left: &Path, right: &Path) -> std::io::Result<bool> {
@@ -99,15 +173,6 @@ fn same_content(left: &Path, right: &Path) -> std::io::Result<bool> {
             return Ok(false);
         }
     }
-}
-
-/// Copy, verify and remove without trying a rename first; the fallback path under test.
-#[cfg(test)]
-pub fn copy_then_remove(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    copy_verify_remove(source, destination)
 }
 
 #[cfg(test)]
