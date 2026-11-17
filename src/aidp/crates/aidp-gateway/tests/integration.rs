@@ -9,6 +9,7 @@ mod daemon_lock;
 mod dispatcher_pause;
 mod doctor_converge;
 mod doctor_flow;
+mod doctor_idle_pass;
 mod fake_git;
 mod flow_shutdown;
 mod game_code_flow;

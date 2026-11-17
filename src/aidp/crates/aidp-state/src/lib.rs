@@ -6,6 +6,7 @@ pub mod json_column;
 pub mod migrations;
 pub mod models;
 pub mod paths;
+#[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod vault_binding;
 
