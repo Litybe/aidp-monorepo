@@ -6,6 +6,7 @@ pub mod json_column;
 pub mod migrations;
 pub mod models;
 pub mod paths;
+pub mod statement_trace;
 pub mod vault_binding;
 
 pub use db::StateDb;

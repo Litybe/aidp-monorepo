@@ -138,3 +138,27 @@ fn concurrent_threads_write_through_one_handle() {
     }
     assert_eq!(count(&db), (THREADS * ROWS_PER_THREAD) as i64);
 }
+
+#[test]
+fn recorded_statements_are_those_the_current_thread_ran() {
+    let database = StateDb::open_in_memory().unwrap();
+    crate::statement_trace::start();
+    database
+        .read(|connection| {
+            Ok(
+                connection
+                    .query_row("SELECT COUNT(*) FROM meta", [], |row| row.get::<_, i64>(0))?,
+            )
+        })
+        .unwrap();
+    let other = std::thread::spawn(|| {
+        let elsewhere = StateDb::open_in_memory().unwrap();
+        elsewhere
+            .read(|connection| Ok(connection.execute_batch("SELECT 1")?))
+            .unwrap();
+    });
+    other.join().unwrap();
+    let statements = crate::statement_trace::finish();
+    assert_eq!(statements, ["SELECT COUNT(*) FROM meta"]);
+    assert!(crate::statement_trace::finish().is_empty());
+}

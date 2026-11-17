@@ -87,13 +87,21 @@ fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result
     })
 }
 
+/// State directories whose `config.yaml` this process already checked.
+static CONFIGURED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
+    let mut checked = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    if checked.iter().any(|known| known == dir) {
+        return Ok(());
+    }
     let file = dir.join(CONFIG_FILE);
     if std::fs::metadata(&file).is_err() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         std::fs::write(&file, config::default_yaml())
             .with_context(|| format!("writing {}", file.display()))?;
     }
+    checked.push(dir.to_path_buf());
     Ok(())
 }
 

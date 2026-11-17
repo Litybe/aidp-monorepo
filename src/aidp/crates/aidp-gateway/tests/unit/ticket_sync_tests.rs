@@ -174,3 +174,38 @@ fn after_tick_spawns_nothing_once_every_mirror_was_pushed() {
     );
     assert_eq!(port.edits.lock().unwrap().len(), writes_before);
 }
+
+#[test]
+fn failed_push_passes_back_off_exponentially_and_a_success_resets_them() {
+    assert_eq!(backoff_after(1), Duration::from_secs(30));
+    assert_eq!(backoff_after(2), Duration::from_secs(60));
+    assert_eq!(backoff_after(3), Duration::from_secs(120));
+    assert_eq!(backoff_after(40), PUSH_BACKOFF_CAP);
+
+    let workspace = vault(true);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let now = Instant::now();
+    assert!(push_wanted(&store, now), "never pushed: due");
+    record_push_result(workspace.path(), false, now);
+    assert!(!push_wanted(&store, now + Duration::from_secs(29)));
+    record_push_result(workspace.path(), false, now);
+    assert!(!push_wanted(&store, now + Duration::from_secs(59)));
+    assert!(push_wanted(&store, now + Duration::from_secs(61)));
+    record_push_result(workspace.path(), true, now);
+    assert!(push_wanted(&store, now));
+}
+
+#[test]
+fn the_push_watermark_survives_a_restart() {
+    let workspace = vault(true);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    assert_eq!(watermark_of(&store), None);
+    set_watermark(&store, 1_700_000_000_123);
+    PUSH_WATERMARKS
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .remove(workspace.path());
+    assert_eq!(watermark_of(&store), Some(1_700_000_000_123));
+}

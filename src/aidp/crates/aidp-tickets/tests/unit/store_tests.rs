@@ -424,3 +424,30 @@ fn only_a_new_ticket_or_a_changed_text_marks_the_ticket_text_dirty() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+#[test]
+fn reopening_the_store_parses_the_config_files_only_once_until_they_change() {
+    let workspace = TempWorkspace::new("config-parse-once");
+    let first = TicketStore::open(workspace.path()).unwrap();
+    let dir = first.config_dir().unwrap().to_path_buf();
+    let config_path = dir.join("config.yaml");
+    let parses = || {
+        *crate::store::CONFIG_PARSES
+            .lock()
+            .unwrap()
+            .get(&dir)
+            .unwrap_or(&0)
+    };
+    let warmed = parses();
+
+    for _ in 0..20 {
+        TicketStore::open(workspace.path()).unwrap();
+        crate::config::load(workspace.path());
+    }
+    assert_eq!(parses(), warmed);
+
+    fs::write(&config_path, "local:\n  key_prefix: NEW\n").unwrap();
+    let changed = TicketStore::open(workspace.path()).unwrap();
+    assert_eq!(changed.config().local.key_prefix, "NEW");
+    assert!(parses() > warmed);
+}

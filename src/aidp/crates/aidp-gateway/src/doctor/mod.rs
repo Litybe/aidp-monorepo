@@ -15,6 +15,7 @@ pub mod http_routes;
 pub mod policy;
 pub mod ports;
 pub mod preconditions;
+pub mod run_text_cache;
 pub mod store;
 pub mod transient;
 
@@ -98,6 +99,8 @@ pub struct Doctor {
     seen: Mutex<BTreeMap<String, i64>>,
     /// Trimmed views of the runs found final in the last `FRESH_RUN_HOURS`: they can still replace a paused run.
     recent_final: Mutex<BTreeMap<String, NativeRunView>>,
+    /// The text of [`Doctor::run_text`] by run id, with the row revision it was read at.
+    run_texts: run_text_cache::RunTextCache,
 }
 
 impl Doctor {
@@ -109,6 +112,7 @@ impl Doctor {
             pass: Mutex::new(()),
             seen: Mutex::new(BTreeMap::new()),
             recent_final: Mutex::new(BTreeMap::new()),
+            run_texts: run_text_cache::RunTextCache::default(),
         })
     }
 
@@ -323,6 +327,14 @@ impl Doctor {
     /// The pause reason, the stage reasons and the small stage replies of a run: what tells a
     /// passing fault from a real failure.
     pub fn run_text(&self, view: &NativeRunView) -> String {
+        let Some(revision) = self.deps.runs.revision(&view.run_id) else {
+            return self.read_run_text(view);
+        };
+        self.run_texts
+            .get_or_read(&view.run_id, revision, || self.read_run_text(view))
+    }
+
+    fn read_run_text(&self, view: &NativeRunView) -> String {
         let mut text = view.reason.clone().unwrap_or_default();
         for row in &view.stages {
             if let Some(reason) = &row.reason {

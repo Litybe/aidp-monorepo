@@ -495,6 +495,11 @@ impl TicketStore {
     }
 }
 
+/// How many times each config directory was parsed, for the tests proving the cache holds.
+#[cfg(test)]
+pub(crate) static CONFIG_PARSES: std::sync::LazyLock<Mutex<HashMap<PathBuf, usize>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
 type Stamp = Option<(SystemTime, u64)>;
 type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
 
@@ -525,6 +530,14 @@ fn load_configs(dir: &Path) -> (Config, Routing) {
         if *known == stamps {
             return (config.clone(), routing.clone());
         }
+    }
+    #[cfg(test)]
+    {
+        *CONFIG_PARSES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(dir.to_path_buf())
+            .or_default() += 1;
     }
     let config = config::load_dir(dir);
     let routing = config::load_routing_dir(dir);
