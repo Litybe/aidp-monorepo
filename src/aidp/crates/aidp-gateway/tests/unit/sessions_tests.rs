@@ -1659,3 +1659,25 @@ fn a_large_legacy_session_directory_imports_in_batches_and_only_once() {
         None
     );
 }
+
+#[test]
+fn a_write_the_final_guard_drops_is_reported_and_the_final_record_stays() {
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let mut finished = sample_record();
+    finished.status = SessionStatus::Done;
+    assert!(crate::session_db::save(&database, &finished).unwrap());
+
+    let mut stale = finished.clone();
+    stale.status = SessionStatus::Running;
+    stale.ended_at = None;
+    assert!(!crate::session_db::save(&database, &stale).unwrap());
+    assert_eq!(
+        crate::session_db::get(&database, &finished.id)
+            .unwrap()
+            .status,
+        SessionStatus::Done
+    );
+
+    finished.turns += 1;
+    assert!(crate::session_db::save(&database, &finished).unwrap());
+}

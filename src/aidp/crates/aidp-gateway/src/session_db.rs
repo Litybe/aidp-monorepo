@@ -47,8 +47,17 @@ fn write_row(
     )?)
 }
 
-pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<()> {
-    database.write(|transaction| write_row(transaction, UPSERT_SESSION, record).map(|_| ()))
+/// Upserts `record`; false, after a warning naming the session, when the stored record is final
+/// and `record` is not, so the write was dropped.
+pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<bool> {
+    let changed = database.write(|transaction| write_row(transaction, UPSERT_SESSION, record))? > 0;
+    if !changed {
+        tracing::warn!(
+            session_id = %record.id,
+            "a stale write to a final session was dropped"
+        );
+    }
+    Ok(changed)
 }
 
 fn decode(text: String) -> Option<SessionRecord> {
