@@ -11,7 +11,6 @@ const PAUSE_PATH: &str = "/dispatcher/pause";
 const RESUME_PATH: &str = "/dispatcher/resume";
 const DISPATCHER_PATH: &str = "/dispatcher";
 const RECENT_EVENTS_PATH: &str = "/events/recent?limit=500";
-const TODO_DIR: &str = "TODO";
 const CONFIG_FILE: &str = "config.yaml";
 const SEEDED_MARKER: &str = ".defaults-seeded";
 const INITIAL_CONFIG: &str = "dispatcher:\n  slots: 1\n  paused: false\n";
@@ -78,11 +77,10 @@ impl Daemon {
 fn boot(tag: &str) -> Daemon {
     let vault = Box::leak(Box::new(TempWorkspace::new(tag)));
     let vault_root = vault.path().to_path_buf();
-    fs::create_dir_all(vault_root.join(TODO_DIR)).unwrap();
-    let config = vault_root.join(TODO_DIR).join(CONFIG_FILE);
-    fs::write(&config, INITIAL_CONFIG).unwrap();
     let state = Box::leak(Box::new(TempWorkspace::new(&format!("{tag}-state"))));
     let state_dir = state.path().to_path_buf();
+    let config = state_dir.join(CONFIG_FILE);
+    fs::write(&config, INITIAL_CONFIG).unwrap();
     fs::write(state_dir.join(SEEDED_MARKER), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
     let port = listener.local_addr().unwrap().port();

@@ -607,7 +607,7 @@ names the allowed values:
   current executable). The launch is refused before anything is queued or spawned; see
   [Spawning claude](#spawning-claude).
 
-Dispatcher-started sessions go through the same validation (`<vault>/TODO/config.yaml`
+Dispatcher-started sessions go through the same validation (`config.yaml` of the state directory
 `dispatcher.model` / `dispatcher.permission_mode`): a typo there fails the launch loudly instead of
 being normalised. This is deliberate.
 The body also accepts an optional `contextFrom` (**Lot 6a**) — see
@@ -1128,7 +1128,7 @@ vault is remembered 20 seconds. `balance` is the first numeric value found under
 
 ### Ticket ceiling (`budget.per_ticket`)
 
-`<vault>/TODO/config.yaml`:
+`config.yaml` of the state directory:
 
 ```yaml
 budget:
@@ -1149,7 +1149,7 @@ ceiling the step goes `waiting_human` with reason `ticket-budget` and an inbox e
 pour GH-12 : tokens 3100000 / 3000000. Continuer ?" with the choices `approve` and `reject`; the bus
 publishes `ticket.budget_exceeded` (`key`, `ticket`, `step`, `what`, `used`, `limit`) next to the usual
 `flow.step_changed` and `flow.waiting_you`. `approve` raises the ceiling of that ticket only (what it
-already used plus one more allowance, kept in `<vault>/TODO/.state/ticket-budget.json`) and starts the
+already used plus one more allowance, kept in the `tickets.ticket_ceilings` row of the state database) and starts the
 step. `reject` escalates the run: the ticket becomes `blocked` with `blocked_reason: budget`. Manual
 requests are never held. The ceilings and what the ticket used are in `budget` and `pixellab` of
 `GET /api/tickets/:key/cost`.
@@ -1297,7 +1297,7 @@ other route in this API.
 | `GET /api/dispatcher` | `.state/dispatcher.json` — as of **Lot 10a** its `budget` object carries the persisted verdict from the last tick; the verdict lives in the state file itself now, rather than being injected by the handler. |
 | `GET /api/dispatcher/budget` | **Lot 10a.** The token-budget verdict explainer: both rolling windows (utilization and reset instant), the thresholds in force, the reserve per run (and whether it is learned or the static config default), the count of dispatcher sessions not yet reflected in the last usage snapshot, the persisted verdict, and the per-template learned-reserve stats. A `GET`, so it is allowed under `AIDP_READ_ONLY` — unlike `pause`/`resume`/`tick`. Served by `Dispatcher::budget_json` (`dispatcher.rs`). |
 | `GET /api/dispatcher/plan` | Dry-run plan; launches nothing. |
-| `POST /api/dispatcher/pause` / `/resume` / `/tick` | Control. `pause` and `resume` write `dispatcher.paused` in `TODO/config.yaml`; see below. |
+| `POST /api/dispatcher/pause` / `/resume` / `/tick` | Control. `pause` and `resume` write `dispatcher.paused` in `config.yaml` (state directory); see below. |
 
 Same auth and read-only rules as above: the three `GET` routes are unaffected by `AIDP_READ_ONLY`;
 `POST /api/dispatcher/pause`, `/resume` and `/tick` are mutating and therefore `403` in read-only
@@ -1316,7 +1316,7 @@ dispatcher pause never calls it.
 |---|---|
 | `200` | Body `{"paused": boolean}`: the effective state after the write. A call that changes nothing answers `200` without writing. |
 | `400` | The body is absent, the JSON is invalid, or `paused` is not a boolean. Nothing changes. |
-| `500` | `TODO/config.yaml` cannot be written. |
+| `500` | `config.yaml` (state directory) cannot be written. |
 
 **`POST /api/dispatcher/resume`** takes no body and answers the same `200` with `{"paused": false}`.
 
@@ -1521,7 +1521,7 @@ the dispatcher skips the ticket with that reason.
 **Copied local files.** After a creation (not a reuse), untracked files matching
 `dispatcher.worktree_copy` are copied from the project checkout, never overwriting. Default:
 `.claude/settings.local.json` and `.aidp/*.json`. A wildcard is honoured in the last path segment
-only. Set the list in `<vault>/TODO/config.yaml` (see [tickets](tickets.md#worktrees-and-the-cap)).
+only. Set the list in `config.yaml` of the state directory (see [tickets](tickets.md#worktrees-and-the-cap)).
 
 **Sessions.**
 
@@ -2814,7 +2814,7 @@ Published on every change of the holder or of the waiters:
 
 ## Settings — `/api/settings/{routing,budget,models}`
 
-The three routes read and write `TODO/routing.yaml` and `TODO/config.yaml` of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
+The three routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
 
 `PUT` takes a partial body. Every value is checked first: the keys and types against the daemon's own config types, the ranges, the times, the regular expressions and the route, track and tier names. Refused values are reported together, nothing is written, and the answer is `400`:
 

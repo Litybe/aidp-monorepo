@@ -97,13 +97,19 @@ fn send(r: ureq::Request, body: &str) -> ureq::Response {
         .unwrap_or_else(|e| e.into_response().expect("transport error"))
 }
 
+const INITIAL_CONFIG: &str = "dispatcher:\n  slots: 1\n  paused: false\n";
+
 fn vault_with_config(tag: &str) -> (PathBuf, PathBuf) {
     let ws = Box::leak(Box::new(TempWorkspace::new(tag)));
     let root = ws.path().to_path_buf();
-    fs::create_dir_all(root.join("TODO")).unwrap();
-    let cfg = root.join("TODO").join("config.yaml");
-    fs::write(&cfg, "dispatcher:\n  slots: 1\n  paused: false\n").unwrap();
+    let cfg = aidp_tickets::config::config_file(&root).unwrap();
     (root, cfg)
+}
+
+fn write_initial_config(vault: &Path) -> PathBuf {
+    let cfg = aidp_tickets::config::config_file(vault).unwrap();
+    fs::write(&cfg, INITIAL_CONFIG).unwrap();
+    cfg
 }
 
 fn read(p: &Path) -> Vec<u8> {
@@ -113,8 +119,9 @@ fn read(p: &Path) -> Vec<u8> {
 // 1. A mutating request with a foreign Origin is refused, even from loopback.
 #[test]
 fn foreign_origin_post_is_403_and_writes_nothing() {
-    let (vault, cfg) = vault_with_config("ag-1");
-    let d = boot_loopback("ag-1s", vault, "", "");
+    let (vault, _) = vault_with_config("ag-1");
+    let d = boot_loopback("ag-1s", vault.clone(), "", "");
+    let cfg = write_initial_config(&vault);
     let before = read(&cfg);
     let r = send(
         ureq::post(&d.url("/dispatcher/pause")).set("Origin", EVIL),
@@ -128,8 +135,9 @@ fn foreign_origin_post_is_403_and_writes_nothing() {
 // 2. Without Origin, the same request goes through and persists.
 #[test]
 fn no_origin_post_pauses_dispatcher() {
-    let (vault, cfg) = vault_with_config("ag-2");
-    let d = boot_loopback("ag-2s", vault, "", "");
+    let (vault, _) = vault_with_config("ag-2");
+    let d = boot_loopback("ag-2s", vault.clone(), "", "");
+    let cfg = write_initial_config(&vault);
     let r = send(
         ureq::post(&d.url("/dispatcher/pause")),
         r#"{"paused":true}"#,

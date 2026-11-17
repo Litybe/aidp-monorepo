@@ -81,7 +81,7 @@ impl IsolatedState {
     /// Binds `vault_root` (and everything under it) to a fresh database in a temp state directory.
     pub fn bind(vault_root: &Path) -> anyhow::Result<IsolatedState> {
         let state_dir = tempfile::Builder::new().prefix("aidp-state-").tempdir()?;
-        let database = Arc::new(StateDb::open_in(state_dir.path())?);
+        let database = StateDb::shared(&crate::paths::db_path(state_dir.path()))?;
         bind_vault(vault_root, database);
         Ok(IsolatedState {
             vault_root: vault_root.to_path_buf(),

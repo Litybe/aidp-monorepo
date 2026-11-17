@@ -14,7 +14,6 @@ const ROUTING_PATH: &str = "/api/settings/routing";
 const MODELS_PATH: &str = "/api/settings/models";
 const UNKNOWN_PATH: &str = "/api/settings/unknown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
-const TODO_DIR: &str = "TODO";
 const CONFIG_FILE: &str = "config.yaml";
 const ROUTING_FILE: &str = "routing.yaml";
 const SEEDED_MARKER: &str = ".defaults-seeded";
@@ -57,7 +56,12 @@ impl Daemon {
     }
 
     fn text(&self, name: &str) -> String {
-        fs::read_to_string(self.vault.join(TODO_DIR).join(name)).unwrap()
+        fs::read_to_string(
+            aidp_tickets::state_access::state_dir(&self.vault)
+                .unwrap()
+                .join(name),
+        )
+        .unwrap()
     }
 
     fn change_events(&self) -> Vec<Value> {
@@ -75,14 +79,9 @@ impl Daemon {
 fn boot(tag: &str, read_only: bool) -> Daemon {
     let vault = Box::leak(Box::new(TempWorkspace::new(tag)));
     let vault_root = vault.path().to_path_buf();
-    fs::create_dir_all(vault_root.join(TODO_DIR)).unwrap();
-    fs::write(vault_root.join(TODO_DIR).join(CONFIG_FILE), CONFIG_FIXTURE).unwrap();
-    fs::write(
-        vault_root.join(TODO_DIR).join(ROUTING_FILE),
-        ROUTING_FIXTURE,
-    )
-    .unwrap();
     let state = Box::leak(Box::new(TempWorkspace::new(&format!("{tag}-state"))));
+    fs::write(state.path().join(CONFIG_FILE), CONFIG_FIXTURE).unwrap();
+    fs::write(state.path().join(ROUTING_FILE), ROUTING_FIXTURE).unwrap();
     fs::write(state.path().join(SEEDED_MARKER), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();

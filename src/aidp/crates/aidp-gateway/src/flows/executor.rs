@@ -330,6 +330,9 @@ impl Executor {
             return;
         };
         let vault = self.store.vault_root();
+        if !vault.is_dir() {
+            return;
+        }
         if let Err(error) = self.write_ticket_status(vault, state, target) {
             tracing::debug!(key = %state.key, %error, "ticket status left unchanged");
         }

@@ -11,9 +11,16 @@
 //! - Scenario 7: reindex regenerates board and service indexes with correct sections
 
 use crate::common;
-use aidp_testkit::snapshot_tree;
 use common::*;
 use std::fs;
+
+/// The stored ticket, its text and the journal length: everything a refused command must leave alone.
+fn ticket_state(ws: &aidp_testkit::TempWorkspace) -> String {
+    let store = ticket_store(ws);
+    let (ticket, body, _) = store.get("LOC-1").expect("LOC-1 exists");
+    let journal = aidp_tickets::ledger::read(&ws.child("vault"), None, 1000);
+    format!("{ticket:?}|{body}|{}", journal.len())
+}
 
 /// Scenario 1: `aidp ticket new --service <unknown>` is rejected on stderr only.
 /// The command's own `run()` doc states the error is returned unrendered so
@@ -74,11 +81,13 @@ fn render_prints_the_raw_body_byte_for_byte() {
     fs::create_dir_all(&demo_dir).expect("Failed to create demo service");
 
     // Create LOC-1 with a known body
-    let ticket_path = ws.child("vault").join("TODO").join("demo").join("LOC-1.md");
-    fs::create_dir_all(ticket_path.parent().unwrap()).expect("Failed to create TODO/demo");
-
-    let content = "---\naidp: ticket\nkey: LOC-1\nsource: local\ntype: Task\nsummary: Test ticket\nstatus: todo\npriority: Medium\nservice: demo\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\nThis is the ticket body.\n\nIt can have multiple lines.\n";
-    fs::write(&ticket_path, content).expect("Failed to write LOC-1.md");
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Todo,
+        "This is the ticket body.\n\nIt can have multiple lines.\n",
+    );
 
     let mut cmd = aidp(&ws);
     cmd.arg("ticket")
@@ -124,19 +133,15 @@ fn an_illegal_transition_leaves_no_trace_on_disk() {
     fs::create_dir_all(&demo_dir).expect("Failed to create demo service");
 
     // Create LOC-1
-    let ticket_path = ws.child("vault").join("TODO").join("demo").join("LOC-1.md");
-    fs::create_dir_all(ticket_path.parent().unwrap()).expect("Failed to create TODO/demo");
-    fs::write(
-        &ticket_path,
-        "---\naidp: ticket\nkey: LOC-1\nsource: local\ntype: Task\nsummary: Test\nstatus: todo\npriority: Medium\nservice: demo\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\nBody\n",
-    )
-    .expect("Failed to write LOC-1.md");
-
-    // Create the demo directory for snapshotting (avoid picking up config.yaml from parent TODO)
-    let demo_ticket_dir = ws.child("vault").join("TODO").join("demo");
-
-    // Record the snapshot before the transition
-    let snapshot_before = snapshot_tree(&demo_ticket_dir);
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Todo,
+        "Body
+",
+    );
+    let snapshot_before = ticket_state(&ws);
 
     let mut cmd = aidp(&ws);
     cmd.arg("ticket")
@@ -164,7 +169,7 @@ fn an_illegal_transition_leaves_no_trace_on_disk() {
     );
 
     // Take snapshot after the transition
-    let snapshot_after = snapshot_tree(&demo_ticket_dir);
+    let snapshot_after = ticket_state(&ws);
 
     // Assert they are identical
     assert_eq!(
@@ -184,19 +189,15 @@ fn an_unknown_status_is_refused_by_the_parser_not_the_matrix() {
     fs::create_dir_all(&demo_dir).expect("Failed to create demo service");
 
     // Create LOC-1
-    let ticket_path = ws.child("vault").join("TODO").join("demo").join("LOC-1.md");
-    fs::create_dir_all(ticket_path.parent().unwrap()).expect("Failed to create TODO/demo");
-    fs::write(
-        &ticket_path,
-        "---\naidp: ticket\nkey: LOC-1\nsource: local\ntype: Task\nsummary: Test\nstatus: todo\npriority: Medium\nservice: demo\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\nBody\n",
-    )
-    .expect("Failed to write LOC-1.md");
-
-    // Create the demo directory for snapshotting (avoid picking up config.yaml from parent TODO)
-    let demo_ticket_dir = ws.child("vault").join("TODO").join("demo");
-
-    // Record the snapshot before the transition
-    let snapshot_before = snapshot_tree(&demo_ticket_dir);
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Todo,
+        "Body
+",
+    );
+    let snapshot_before = ticket_state(&ws);
 
     let mut cmd = aidp(&ws);
     cmd.arg("ticket")
@@ -230,7 +231,7 @@ fn an_unknown_status_is_refused_by_the_parser_not_the_matrix() {
     );
 
     // Take snapshot after the transition attempt
-    let snapshot_after = snapshot_tree(&demo_ticket_dir);
+    let snapshot_after = ticket_state(&ws);
 
     // Assert they are identical
     assert_eq!(
@@ -507,112 +508,108 @@ fn plan_exposes_both_skip_vocabularies_and_a_non_empty_launches() {
     );
 }
 
-/// Scenario 7: `aidp ticket reindex` regenerates the board and service indexes.
-/// Check exit code, output format, and the sections present in generated files.
+/// Scenario 7: `aidp ticket archive` archives nothing fresh and writes no board into the vault.
 #[test]
-fn reindex_regenerates_the_board_assertable_by_its_sections() {
+fn archive_reports_a_count_and_writes_nothing_to_the_vault() {
     let ws = workspace();
-
-    // Create the vault and demo service
     let demo_dir = ws.child("vault").join("Pipelines").join("demo");
     fs::create_dir_all(&demo_dir).expect("Failed to create demo service");
 
-    // Create a few test tickets
     for i in 1..=3 {
-        let mut cmd = aidp(&ws);
-        cmd.arg("ticket")
+        let output = aidp(&ws)
+            .arg("ticket")
             .arg("--vault")
             .arg(ws.child("vault"))
             .arg("new")
             .arg("--service")
             .arg("demo")
             .arg("--summary")
-            .arg(format!("Test ticket {}", i));
-
-        let msg = format!("Failed to create LOC-{}", i);
-        let output = cmd.output().expect(&msg);
+            .arg(format!("Test ticket {i}"))
+            .output()
+            .expect("Failed to create a ticket");
         assert_eq!(output.status.code(), Some(0));
     }
 
-    // Run reindex
-    let mut cmd = aidp(&ws);
-    cmd.arg("ticket")
+    let output = aidp(&ws)
+        .arg("ticket")
         .arg("--vault")
         .arg(ws.child("vault"))
-        .arg("reindex");
+        .arg("archive")
+        .output()
+        .expect("Failed to run ticket archive");
 
-    let output = cmd.output().expect("Failed to run ticket reindex");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "ticket reindex should exit 0"
-    );
-
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0));
     let parsed: serde_json::Value =
-        serde_json::from_str(&stdout_str).expect("reindex output should be valid JSON");
+        serde_json::from_slice(&output.stdout).expect("archive output should be valid JSON");
+    assert_eq!(parsed["archived"].as_i64(), Some(0));
+    assert!(!ws.child("vault").join("TODO").exists());
+}
 
+/// The CLI process and an in-process store handle on the same database see each other's writes.
+#[test]
+fn the_cli_and_a_daemon_side_handle_see_each_others_writes() {
+    let ws = workspace();
+    let demo_dir = ws.child("vault").join("Pipelines").join("demo");
+    fs::create_dir_all(&demo_dir).expect("Failed to create demo service");
+    let store = ticket_store(&ws);
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Todo,
+        "Body\n",
+    );
+
+    let output = aidp(&ws)
+        .args(["ticket", "status", "LOC-1", "queued", "--vault"])
+        .arg(ws.child("vault"))
+        .output()
+        .expect("Failed to run ticket status");
+    assert_eq!(output.status.code(), Some(0));
     assert_eq!(
-        parsed["archived"].as_i64().unwrap_or(-1),
-        0,
-        "archived count should be exactly 0"
+        store.get("LOC-1").unwrap().0.status,
+        aidp_tickets::model::Status::Queued
     );
 
-    // Verify _TODO.md exists and has expected sections IN ORDER
-    let todo_board = ws.child("vault").join("TODO").join("_TODO.md");
-    assert!(todo_board.exists(), "_TODO.md should exist");
+    let mut ticket = store.get("LOC-1").unwrap().0;
+    ticket.summary = "from the daemon".to_string();
+    store
+        .save(&mut ticket, "Body\n", &serde_yaml::Mapping::new())
+        .unwrap();
+    let shown = aidp(&ws)
+        .args(["ticket", "show", "LOC-1", "--vault"])
+        .arg(ws.child("vault"))
+        .output()
+        .expect("Failed to run ticket show");
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("from the daemon"));
+}
 
-    let board_content = fs::read_to_string(&todo_board).expect("Failed to read _TODO.md");
-
-    // Expected section titles IN ORDER
-    let expected_sections = vec![
-        "# Tickets",
-        "## Dispatcher",
-        "## À faire",
-        "## En cours",
-        "## En revue",
-        "## Bloqués",
-        "## Terminés (7 j)",
-        "## Par service",
-        "## Légende",
-    ];
-
-    // Verify each section exists
-    for section in &expected_sections {
-        assert!(
-            board_content.contains(section),
-            "_TODO.md should contain section: {}",
-            section
-        );
-    }
-
-    // Verify the sections appear in the correct order (offsets increase)
-    let mut last_offset = 0;
-    for section in &expected_sections {
-        let offset = board_content
-            .find(section)
-            .unwrap_or_else(|| panic!("section '{}' should exist in board_content", section));
-        assert!(
-            offset > last_offset,
-            "sections should appear in order; '{}' at offset {} but previous was at {}",
-            section,
-            offset,
-            last_offset
-        );
-        last_offset = offset;
-    }
-
-    // Verify _demo.md exists and contains wikilinks
-    let demo_index = ws.child("vault").join("TODO").join("demo").join("_demo.md");
-    assert!(demo_index.exists(), "_demo.md should exist");
-
-    let demo_content = fs::read_to_string(&demo_index).expect("Failed to read _demo.md");
-
-    // Should contain wikilinks to the created tickets (at least LOC-1)
-    assert!(
-        demo_content.contains("[[TODO/demo/LOC-1|LOC-1]]"),
-        "_demo.md should contain wikilink to LOC-1"
+/// `ticket edit --body-file` replaces the stored text and `render` returns it.
+#[test]
+fn edit_replaces_the_ticket_text_from_a_file() {
+    let ws = workspace();
+    fs::create_dir_all(ws.child("vault").join("Pipelines").join("demo")).unwrap();
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Todo,
+        "old\n",
     );
+    let file = ws.child("new-body.md");
+    fs::write(&file, "new text\n\n## Notes locales\nkept\n").unwrap();
 
-    // Assert nothing about the `updated:` line or the Age column (both non-deterministic)
+    let output = aidp(&ws)
+        .args(["ticket", "edit", "LOC-1", "--vault"])
+        .arg(ws.child("vault"))
+        .arg("--body-file")
+        .arg(&file)
+        .output()
+        .expect("Failed to run ticket edit");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        ticket_store(&ws).get("LOC-1").unwrap().1,
+        "new text\n\n## Notes locales\nkept\n"
+    );
 }

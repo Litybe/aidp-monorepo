@@ -118,6 +118,7 @@ impl Fixture {
             fs::create_dir_all(&config_dir).unwrap();
             fs::write(config_dir.join(FLOW_CONFIG_FILE), config).unwrap();
         }
+        aidp_tickets::testing::bind_state_dir(vault.path(), state.path());
         let registered = Projects::load(state.path()).add(project.to_str().unwrap());
         fs::create_dir_all(vault.path().join(PIPELINES_DIR).join(&registered.name)).unwrap();
         let store = TicketStore::open(vault.path()).unwrap();

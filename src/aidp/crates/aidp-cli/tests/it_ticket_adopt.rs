@@ -4,18 +4,14 @@ use crate::common;
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::model::Source;
 use common::*;
-use std::fs;
-use std::path::Path;
 
 const TICKET_TEMPLATE: &str = include_str!("fixtures/ticket_adopt/ticket.md");
 const KEY_PLACEHOLDER: &str = "{key}";
 const SOURCE_PLACEHOLDER: &str = "{source}";
 const EXTRA_FRONTMATTER_PLACEHOLDER: &str = "{extra_frontmatter}";
 
-/// Writes a ticket note from the fixture template; Jira-sourced when extra frontmatter is given.
-fn write_ticket(vault: &Path, key: &str, extra_frontmatter: &str) {
-    let dir = vault.join("TODO").join("demo");
-    fs::create_dir_all(&dir).expect("create TODO/demo");
+/// Seeds a ticket from the fixture template; GitHub-sourced when extra frontmatter is given.
+fn write_ticket(ws: &TempWorkspace, key: &str, extra_frontmatter: &str) {
     let source = if extra_frontmatter.is_empty() {
         Source::Local
     } else {
@@ -25,7 +21,10 @@ fn write_ticket(vault: &Path, key: &str, extra_frontmatter: &str) {
         .replace(KEY_PLACEHOLDER, key)
         .replace(SOURCE_PLACEHOLDER, source.as_str())
         .replace(EXTRA_FRONTMATTER_PLACEHOLDER, extra_frontmatter);
-    fs::write(dir.join(format!("{key}.md")), content).expect("write ticket");
+    let parsed = aidp_tickets::note::parse(&content).expect("fixture parses");
+    ticket_store(ws)
+        .restore(&parsed.ticket, &parsed.body, &parsed.extra, false)
+        .expect("seed the ticket");
 }
 
 fn render(ws: &TempWorkspace, key: &str) -> String {
@@ -55,8 +54,7 @@ fn adopt_help_lists_the_pr_flag() {
 #[test]
 fn render_prints_no_block_for_a_ticket_without_epic() {
     let ws = workspace();
-    let vault = ws.child("vault");
-    write_ticket(&vault, "LOC-3", "");
+    write_ticket(&ws, "LOC-3", "");
 
     assert_eq!(render(&ws, "LOC-3"), "Body.\n");
 }

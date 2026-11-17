@@ -62,16 +62,13 @@ fn issue(number: u64, body: &str, labels: &[&str]) -> GithubIssue {
 
 fn vault(with_repo: bool) -> TempWorkspace {
     let workspace = TempWorkspace::new("ticket-sync");
-    let todo = workspace.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
     if with_repo {
-        std::fs::write(todo.join("config.yaml"), "github:\n  repos: [o/r]\n").unwrap();
+        aidp_tickets::testing::write_config(workspace.path(), "github:\n  repos: [o/r]\n");
     }
-    std::fs::write(
-        todo.join("routing.yaml"),
+    aidp_tickets::testing::write_routing(
+        workspace.path(),
         "rules:\n  - { match: { label: dev }, service: code }\nrepos:\n  code: { route: code, flow: game-code }\n",
-    )
-    .unwrap();
+    );
     workspace
 }
 

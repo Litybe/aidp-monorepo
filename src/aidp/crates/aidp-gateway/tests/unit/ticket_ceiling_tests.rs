@@ -23,9 +23,7 @@ fn session(id: &str, ticket: &str, tokens: u64) -> SessionRecord {
 
 fn vault_with(config: &str) -> TempWorkspace {
     let vault = TempWorkspace::new("p5");
-    let todo = vault.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(todo.join("config.yaml"), config).unwrap();
+    aidp_tickets::testing::write_config(vault.path(), config);
     vault
 }
 

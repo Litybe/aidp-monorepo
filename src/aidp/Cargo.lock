@@ -50,6 +50,7 @@ dependencies = [
  "aidp-gateway",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
  "aidp-workspace-hack",
