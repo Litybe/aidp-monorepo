@@ -158,3 +158,27 @@ fn the_run_cost_is_stamped_with_the_price_table_loaded_before_the_transaction() 
         Some(CUSTOM_PRICING_VERSION)
     );
 }
+
+#[test]
+fn creating_a_second_store_for_the_same_run_id_is_refused() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    store.begin(PLAN).unwrap();
+    let mut again = cli_loads_the_run(&database);
+    again.feature = Some("LOC-99".into());
+    let workspace = again.workspace_root.clone();
+    let refusal = RunStore::create_in(
+        database.clone(),
+        again,
+        &StartNativeRun::default(),
+        workspace,
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(
+        refusal.downcast_ref::<aidp_core::Error>(),
+        Some(aidp_core::Error::Conflict(_))
+    ));
+    assert_eq!(cli_loads_the_run(&database).feature, None);
+    assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Running));
+}

@@ -165,3 +165,51 @@ fn reconcile_with_done_records_one_head_and_one_log_call() {
     assert_eq!(git.calls.head.load(Ordering::SeqCst), 1);
     assert_eq!(git.calls.log.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
+    let workspace = workspace_dir("collision");
+    let pipeline_path = workspace.join("pipe.yaml");
+    std::fs::write(&pipeline_path, MINIMAL_PIPELINE_YAML).unwrap();
+    let ids = FixedIdGen(FIXED_RUN_ID.to_string());
+    let git = RecordingGit::new();
+    let prices = PriceTable::from_json("{\"pricing_version\":\"test\",\"tiers\":{}}");
+    let first_clock = FixedClock::from_rfc3339(FIXED_TIMESTAMP);
+    let first_ports = RunPorts {
+        clock: &first_clock,
+        ids: &ids,
+        git: &git,
+        prices: &prices,
+    };
+    init_with(
+        &pipeline_path,
+        &workspace,
+        serde_json::json!({}),
+        None,
+        &first_ports,
+    )
+    .unwrap();
+
+    let later_clock = FixedClock::from_rfc3339("2026-06-06T00:00:00Z");
+    let later_ports = RunPorts {
+        clock: &later_clock,
+        ids: &ids,
+        git: &git,
+        prices: &prices,
+    };
+    let refusal = init_with(
+        &pipeline_path,
+        &workspace,
+        serde_json::json!({}),
+        None,
+        &later_ports,
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(
+        refusal.downcast_ref::<aidp_core::Error>(),
+        Some(aidp_core::Error::Conflict(_))
+    ));
+    let kept = aidp_core::run::load_in(None, &workspace, FIXED_RUN_ID).unwrap();
+    assert_eq!(kept.started_at, "2026-01-01T00:00:00+00:00");
+}

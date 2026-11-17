@@ -189,13 +189,19 @@ impl RunStore {
         let run_id = state.run_id.clone();
         let stored = run::find(&database, &run_id)?.is_some();
         let (state, view) = if stored {
-            let (committed, ()) = run::update_native(&database, &run_id, |fresh, _| {
+            let (committed, ()) = run::update_native(&database, &run_id, |fresh, stored_view| {
+                if stored_view.is_some() {
+                    return Err(anyhow::Error::new(aidp_core::Error::Conflict(format!(
+                        "run {} already has a daemon view",
+                        fresh.run_id
+                    ))));
+                }
                 *fresh = state;
                 Ok((columns, ()))
             })?;
             (committed, view)
         } else {
-            run::save_in(&database, &state, Some(&columns))?;
+            run::create_in(&database, &state, Some(&columns))?;
             (state, view)
         };
         Ok(RunStore {

@@ -57,6 +57,34 @@ pub fn save(state: &RunState) -> anyhow::Result<()> {
     save_in(&database, state, None)
 }
 
+/// Inserts the row of a new run; a run that already has this id is a [`crate::Error::Conflict`]
+/// and nothing is written. Every creation path uses this, never [`save`].
+pub fn create(state: &RunState) -> anyhow::Result<()> {
+    let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+    create_in(&database, state, None)
+}
+
+/// [`create`] into `database`, with the native columns of a run that has a daemon view.
+pub fn create_in(
+    database: &StateDb,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        let taken = transaction
+            .query_row(SELECT_NATIVE_STATUS, [&state.run_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if taken {
+            return Err(anyhow::Error::new(crate::Error::Conflict(format!(
+                "run {} already exists in the state database",
+                state.run_id
+            ))));
+        }
+        write_run(transaction, state, native)
+    })
+}
+
 /// [`save`] into `database`; a run holding a native view keeps its status columns unless `native`
 /// replaces them.
 pub fn save_in(
