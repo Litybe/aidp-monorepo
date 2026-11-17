@@ -13,7 +13,7 @@ use crate::usage::{in_range, UsageReport};
 use crate::vault_index::{self, VaultSnapshot};
 use aidp_core::models::run_state::RunState;
 use aidp_tickets::models::enums::BudgetRoute;
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::store::TicketStore;
 use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -149,15 +149,9 @@ pub fn ticket_costs_report(
         Vec::new()
     } else {
         TicketStore::open(vault)
-            .map(|store| {
-                store
-                    .list(&ListFilter {
-                        archived: true,
-                        ..ListFilter::default()
-                    })
-                    .into_iter()
-                    .map(|ticket| ticket.key)
-                    .collect()
+            .map(|store| match keys {
+                Some(keys) => store.statuses_of(keys).into_keys().collect(),
+                None => store.all_keys(),
             })
             .unwrap_or_default()
     };

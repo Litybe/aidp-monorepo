@@ -215,8 +215,8 @@ pub enum Cmd {
         #[command(subcommand)]
         op: gateway::Op,
     },
-    /// The local ticket backlog under `<vault>/TODO/`, only ever written by
-    /// `aidp`: an agent must never hand-edit a ticket's status or frontmatter.
+    /// The ticket backlog, kept in the aidp state database and only ever written by
+    /// `aidp`: an agent must never touch a ticket's state or text any other way.
     Ticket {
         /// The ticket operation.
         #[command(subcommand)]

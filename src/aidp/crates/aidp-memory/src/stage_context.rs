@@ -10,7 +10,6 @@ use crate::manager::MemoryManager;
 use crate::models::constants::knowledge::{
     DEMOTED_HEADING_PREFIX, HEADING_PREFIX, KNOWLEDGE_DIR, STAGE_QUERY_SEPARATOR,
 };
-use crate::models::constants::paths::{TICKETS_DIR, TICKET_EXTENSION};
 use crate::models::context_request::ContextRequest;
 use crate::models::enums::Route;
 use crate::models::shared_embedder::SharedEmbedder;
@@ -79,11 +78,9 @@ impl KnowledgeContextProvider {
         let vault = self.vault_root.as_ref()?;
         let issue = safe_issue(issue)?;
         let repo = aidp_core::vault::repo_segment(project_root);
-        let file = vault
-            .join(TICKETS_DIR)
-            .join(repo)
-            .join(format!("{issue}.{TICKET_EXTENSION}"));
-        std::fs::read_to_string(file).ok()
+        aidp_tickets::store::TicketStore::open(vault)
+            .ok()?
+            .note_text(issue, &repo)
     }
 
     fn install_glossary(&self) {

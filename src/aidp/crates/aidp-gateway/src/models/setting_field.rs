@@ -1,6 +1,6 @@
 use crate::models::enums::FieldKind;
 
-/// One editable leaf of `TODO/config.yaml`: its key path and how it is validated.
+/// One editable leaf of `config.yaml`: its key path and how it is validated.
 #[derive(Debug, Clone, Copy)]
 pub struct SettingField {
     pub path: &'static [&'static str],

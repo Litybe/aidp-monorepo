@@ -173,6 +173,7 @@ name = "aidp-memory"
 version = "7.11.0"
 dependencies = [
  "aidp-core",
+ "aidp-tickets",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",

@@ -1,4 +1,4 @@
-//! The ticket-autopilot dispatcher: turns `todo`/`queued` tickets under `<vault>/TODO/` into sessions.
+//! The ticket-autopilot dispatcher: turns `todo`/`queued` tickets of the ticket database into sessions.
 //! It only ever cancels its own queue entry and leaves the per-project limit to `start()`.
 
 use crate::bus::Bus;
@@ -51,10 +51,7 @@ use std::thread;
 use std::time::Duration as StdDuration;
 use tracing::{error, info, warn};
 
-const TODO_DIR: &str = "TODO";
-const STATE_DIR: &str = ".state";
 const LAUNCH_DIR: &str = "launch";
-const CONFIG_FILE: &str = "config.yaml";
 const DISPATCHER_STATE_FILE: &str = "dispatcher.json";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
 const DEFAULT_TICK_SECONDS: u64 = 60;
@@ -206,11 +203,10 @@ fn branch_for_ticket(issue_type: IssueType, key: &str) -> String {
     format!("{prefix}{key}")
 }
 
-/// `<vault>/TODO/.state/dispatcher.json`.
+/// `dispatcher.json`, in the state directory of the vault's database.
 fn dispatcher_state_path(vault_root: &Path) -> PathBuf {
-    vault_root
-        .join(TODO_DIR)
-        .join(STATE_DIR)
+    aidp_tickets::state_access::state_dir(vault_root)
+        .unwrap_or_default()
         .join(DISPATCHER_STATE_FILE)
 }
 
@@ -645,7 +641,7 @@ fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
 }
 
 /// tmp + rename write of plain text — the same atomic-write idiom as
-/// `write_inputs_file`, for `TODO/config.yaml` (`Dispatcher::set_paused`).
+/// `write_inputs_file`, for `config.yaml` (`Dispatcher::set_paused`).
 fn write_text_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1213,12 +1209,7 @@ impl Dispatcher {
         );
 
         let catalog = self.catalog();
-        let bug_keys: HashSet<String> = store
-            .list(&ListFilter::default())
-            .into_iter()
-            .filter(model::Ticket::is_bug)
-            .map(|ticket| ticket.key)
-            .collect();
+        let bug_keys = store.bug_keys();
         let mut holders = self.worktree_holders(store);
         let mut manual_warnings = exempt_manual_starts(
             &candidates,
@@ -1576,12 +1567,7 @@ impl Dispatcher {
     ) -> Option<String> {
         let holders = self.worktree_holders(store);
         let service_holders = holders.get(&ticket.service).map(Vec::as_slice)?;
-        let bug_keys: HashSet<String> = store
-            .list(&ListFilter::default())
-            .into_iter()
-            .filter(model::Ticket::is_bug)
-            .map(|ticket| ticket.key)
-            .collect();
+        let bug_keys = store.bug_keys();
         manual_cap_warning(
             service_holders,
             store.config().dispatcher.max_worktrees_per_project,
@@ -1911,7 +1897,7 @@ impl Dispatcher {
         })
     }
 
-    /// Set `dispatcher.paused` in `TODO/config.yaml`, then refresh the cache and emit.
+    /// Set `dispatcher.paused` in `config.yaml`, then refresh the cache and emit.
     /// The leaf is patched in place so comments, blank lines and key order survive; the whole `Config`
     /// is re-serialized only when the file is missing or its shape is out of reach of the patch.
     pub fn set_paused(&self, paused: bool, actor: &str) -> anyhow::Result<bool> {
@@ -1924,7 +1910,7 @@ impl Dispatcher {
             return Ok(paused);
         }
         cfg.dispatcher.paused = paused;
-        let path = self.vault_root.join(TODO_DIR).join(CONFIG_FILE);
+        let path = aidp_tickets::config::config_file(&self.vault_root)?;
         let text = match patched_paused_text(&path, paused) {
             Some(text) => text,
             None => serde_yaml::to_string(&cfg)?,
@@ -2071,11 +2057,8 @@ impl Dispatcher {
                 json!({ INPUT_PROMPT: body, INPUT_FEATURE: feature, INPUT_TRACK: l.track })
             }
         };
-        let inputs_path = store
-            .vault_root()
-            .join(TODO_DIR)
-            .join(STATE_DIR)
-            .join(LAUNCH_DIR)
+        let inputs_path = dispatcher_state_path(store.vault_root())
+            .with_file_name(LAUNCH_DIR)
             .join(format!("{}{INPUTS_FILE_SUFFIX}", l.key));
         if let Err(e) = write_inputs_file(&inputs_path, &inputs_value) {
             error!("cannot write inputs file for {}: {e}", l.key);
@@ -2687,16 +2670,11 @@ impl Dispatcher {
         let Ok(store) = TicketStore::open(&self.vault_root) else {
             return report;
         };
-        let statuses: HashMap<String, Status> = store
-            .list(&ListFilter {
-                archived: true,
-                ..ListFilter::default()
-            })
-            .into_iter()
-            .map(|ticket| (ticket.key, ticket.status))
-            .collect();
+        let worktrees = worktree_dirs(&self.vault_root);
+        let held_keys: Vec<String> = worktrees.iter().map(|(_, key, _)| key.clone()).collect();
+        let statuses = store.statuses_of(&held_keys);
         let projects = self.projects.list();
-        for (repo, key, path) in worktree_dirs(&self.vault_root) {
+        for (repo, key, path) in worktrees {
             if !matches!(
                 statuses.get(&key),
                 None | Some(Status::Done) | Some(Status::Cancelled)

@@ -81,15 +81,16 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
 
 /// `config.yaml` of the vault's state directory.
 pub fn config_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
-    config_dir(vault_root).map(|dir| dir.join(CONFIG_FILE))
+    state_dir(vault_root).map(|dir| dir.join(CONFIG_FILE))
 }
 
 /// `routing.yaml` of the vault's state directory.
 pub fn routing_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
-    config_dir(vault_root).map(|dir| dir.join(ROUTING_FILE))
+    state_dir(vault_root).map(|dir| dir.join(ROUTING_FILE))
 }
 
-fn config_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
+/// The directory of the vault's state database: config files, `dispatcher.json`, launch inputs.
+pub fn state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     ready(vault_root)?
         .config_dir
         .context("this state database has no directory for config files")

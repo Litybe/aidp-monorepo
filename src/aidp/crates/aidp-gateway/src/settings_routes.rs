@@ -1,5 +1,5 @@
-//! `GET` and `PUT` of `/api/settings/routing|budget|models`: `TODO/routing.yaml` and
-//! `TODO/config.yaml` as JSON. A `PUT` is checked against the daemon's own types before the file
+//! `GET` and `PUT` of `/api/settings/routing|budget|models`: `routing.yaml` and
+//! `config.yaml` (in the state directory) as JSON. A `PUT` is checked against the daemon's own types before the file
 //! is written (temporary file, then rename); the dispatcher rereads both files on every tick, so
 //! no restart is ever needed.
 
@@ -10,7 +10,7 @@ use crate::models::constants::settings::{
     DEFAULTS_KEYS, EVENT_SECTION_KEY, EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH,
     KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_TRACK,
     MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT, TEMP_SUFFIX,
-    TODO_DIR, TRACK_NAMES,
+    TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -81,7 +81,10 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
     match section {
         SettingsSection::Routing => Ok(routing_value(&config::load_routing(vault))),
         SettingsSection::Budget => to_json(&BudgetSettings::from(&config::load(vault))),
-        SettingsSection::Models => to_json(&ModelsSettings::new(load_policy(vault))),
+        SettingsSection::Models => to_json(&ModelsSettings::new(load_policy(&todo_file(
+            vault,
+            CONFIG_FILE,
+        )))),
     }
 }
 
@@ -131,7 +134,9 @@ fn routing_value(routing: &Routing) -> Value {
 }
 
 fn todo_file(vault: &Path, name: &str) -> PathBuf {
-    vault.join(TODO_DIR).join(name)
+    aidp_tickets::state_access::state_dir(vault)
+        .unwrap_or_default()
+        .join(name)
 }
 
 fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
@@ -692,7 +697,7 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
     let policy = normalize_models(body).map_err(SettingsFailure::Issues)?;
     let file = todo_file(vault, CONFIG_FILE);
     let _guard = lock(&WRITE_LOCK);
-    let changed = load_policy(vault) != policy;
+    let changed = load_policy(&todo_file(vault, CONFIG_FILE)) != policy;
     if changed {
         let value = (!policy.is_empty())
             .then(|| serde_yaml::to_value(&policy))
@@ -700,7 +705,13 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
             .map_err(|error| failure(ApiStatus::Internal, error))?;
         rewrite_sections(&file, config::default_yaml(), &[(KEY_MODELS, value)])?;
     }
-    Ok((to_json(&ModelsSettings::new(load_policy(vault)))?, changed))
+    Ok((
+        to_json(&ModelsSettings::new(load_policy(&todo_file(
+            vault,
+            CONFIG_FILE,
+        ))))?,
+        changed,
+    ))
 }
 
 #[cfg(test)]

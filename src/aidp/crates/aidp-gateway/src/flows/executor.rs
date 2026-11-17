@@ -19,7 +19,7 @@ use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
-use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY, TICKETS_DIR};
+use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
@@ -330,9 +330,6 @@ impl Executor {
             return;
         };
         let vault = self.store.vault_root();
-        if !vault.join(TICKETS_DIR).is_dir() {
-            return;
-        }
         if let Err(error) = self.write_ticket_status(vault, state, target) {
             tracing::debug!(key = %state.key, %error, "ticket status left unchanged");
         }

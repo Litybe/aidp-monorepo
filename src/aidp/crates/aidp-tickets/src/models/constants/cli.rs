@@ -139,8 +139,8 @@ pub const HELP_STATUS: &str = "Manual status transition, actor=human, journalled
 /// Help text of `aidp ticket route`.
 pub const HELP_ROUTE: &str = "Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of \"a KEY and --service\" or `--from-unrouted` is required; see [`route_mode`] for the exact validation";
 
-/// Help text of `aidp ticket reindex`.
-pub const HELP_REINDEX: &str =
+/// Help text of `aidp ticket archive`.
+pub const HELP_ARCHIVE: &str =
     "Archive the done/cancelled tickets older than `local.archive_after_days`";
 
 /// Help text of `aidp ticket start`.
