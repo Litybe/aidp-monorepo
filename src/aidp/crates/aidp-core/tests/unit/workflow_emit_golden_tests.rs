@@ -12,7 +12,7 @@ use crate::models::port::PlanSource;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::plan::{self, Plan};
-use crate::run::{init_with, record_resume_with, RunState};
+use crate::run::{apply_resume, init_with, RunState};
 use crate::skills;
 use crate::workflow_emit::{compile_with_source, Emitted};
 use aidp_testkit::EnvGuard;
@@ -138,17 +138,18 @@ fn init_state(
 }
 
 fn approve_gate(state: &mut RunState, gate: &str) {
-    with_fixed_ports(|ports| {
-        record_resume_with(state, None, &[gate.to_string()], None, None, ports)
-            .expect("gate approval is recorded")
-    });
+    apply_resume(state, None, &[gate.to_string()], None, None, FIXED_TIME);
 }
 
 fn cross_boundary(state: &mut RunState, composite: &str) {
-    with_fixed_ports(|ports| {
-        record_resume_with(state, None, &[], None, Some(composite.to_string()), ports)
-            .expect("boundary crossing is recorded")
-    });
+    apply_resume(
+        state,
+        None,
+        &[],
+        None,
+        Some(composite.to_string()),
+        FIXED_TIME,
+    );
 }
 
 fn compile_state(state: &RunState, plans: &dyn PlanSource) -> anyhow::Result<Emitted> {

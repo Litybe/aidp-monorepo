@@ -5,7 +5,6 @@ use super::{overall_status, RunState, RunStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_sql::*;
-use crate::models::persisted_base::PersistedBase;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use aidp_state::StateDb;
 use anyhow::Context;
@@ -51,14 +50,15 @@ fn plain_columns(state: &RunState) -> (String, bool) {
     )
 }
 
-/// Persists `state` in the database of its vault, workspace or the default one.
+/// Replaces the whole row of `state`, creating it when absent. Only for a run no other writer can
+/// know yet, the import and tests; a change to an existing run goes through [`update`].
 pub fn save(state: &RunState) -> anyhow::Result<()> {
     let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
     save_in(&database, state, None)
 }
 
-/// Writes the run row and its stage rows in one transaction. A run holding a native view keeps
-/// its status columns unless `native` replaces them.
+/// [`save`] into `database`; a run holding a native view keeps its status columns unless `native`
+/// replaces them.
 pub fn save_in(
     database: &StateDb,
     state: &RunState,
@@ -73,7 +73,7 @@ pub fn write_run(
     state: &RunState,
     native: Option<&NativeColumns>,
 ) -> anyhow::Result<()> {
-    write_run_at(transaction, state, native, now_ms())
+    write_run_row(transaction, state, native, now_ms())
 }
 
 /// [`write_run`] stamping the row `updated_at_ms` instead of now, as the import does.
@@ -83,69 +83,79 @@ pub fn write_run_at(
     native: Option<&NativeColumns>,
     updated_at_ms: i64,
 ) -> anyhow::Result<()> {
-    if let Some(merged) = merged_with_stored(transaction, state)? {
-        return write_run_row(transaction, &merged, native, updated_at_ms);
-    }
     write_run_row(transaction, state, native, updated_at_ms)
 }
 
-/// The state to store when another writer changed the row since `state` was loaded: every field
-/// `state` changed keeps its value, every other field takes the stored one. `None` when nothing
-/// changed meanwhile or `state` was not loaded from the database.
-fn merged_with_stored(
-    transaction: &Transaction,
-    state: &RunState,
-) -> anyhow::Result<Option<RunState>> {
-    let Some(base_text) = state.persisted_base.0.as_deref() else {
-        return Ok(None);
-    };
-    let stored: Option<String> = transaction
-        .query_row(SELECT_RUN_DATA, [&state.run_id], |row| row.get(0))
-        .optional()?;
-    let Some(stored_text) = stored.filter(|text| text != base_text) else {
-        return Ok(None);
-    };
-    let (Ok(base), Ok(stored)) = (
-        serde_json::from_str::<serde_json::Value>(base_text),
-        serde_json::from_str::<serde_json::Value>(&stored_text),
-    ) else {
-        return Ok(None);
-    };
-    let mine = serde_json::to_value(state)?;
-    let merged = merge_fields(&base, &stored, &mine);
-    let mut merged_state: RunState =
-        serde_json::from_value(merged).context("merging concurrent run state writes")?;
-    merged_state.persisted_base = PersistedBase(None);
-    Ok(Some(merged_state))
+fn run_not_found(run_id: &str) -> anyhow::Error {
+    anyhow::Error::new(crate::Error::NotFound(format!(
+        "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
+    )))
 }
 
-/// Top-level three-way merge: a field `mine` changed from `base` wins, the rest comes from `stored`.
-pub(crate) fn merge_fields(
-    base: &serde_json::Value,
-    stored: &serde_json::Value,
-    mine: &serde_json::Value,
-) -> serde_json::Value {
-    let (Some(base), Some(stored), Some(mine)) =
-        (base.as_object(), stored.as_object(), mine.as_object())
-    else {
-        return mine.clone();
-    };
-    let mut merged = stored.clone();
-    let names: std::collections::BTreeSet<&String> = base.keys().chain(mine.keys()).collect();
-    for name in names {
-        if base.get(name) == mine.get(name) {
-            continue;
+/// Reads run `run_id`, applies `apply` to the fresh state and writes it back in one IMMEDIATE
+/// transaction, bumping `revision`; nothing is written when `apply` changed nothing. `apply` must
+/// be pure and fast: no I/O, no subprocess, no call into this database.
+pub fn update<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    update_with(database, run_id, apply).map(|(_, result)| result)
+}
+
+/// [`update`], also returning the state as committed.
+pub fn update_with<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<(RunState, T)> {
+    database.write(|transaction| {
+        let stored: String = transaction
+            .query_row(SELECT_RUN_DATA, [run_id], |row| row.get(0))
+            .optional()?
+            .ok_or_else(|| run_not_found(run_id))?;
+        let mut state: RunState =
+            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let result = apply(&mut state)?;
+        if serde_json::to_string(&state).context("serializing the run state")? != stored {
+            write_run_row(transaction, &state, None, now_ms())?;
         }
-        match mine.get(name) {
-            Some(value) => {
-                merged.insert(name.clone(), value.clone());
-            }
-            None => {
-                merged.remove(name);
-            }
-        }
-    }
-    serde_json::Value::Object(merged)
+        Ok((state, result))
+    })
+}
+
+/// [`update`] for a run with a daemon view: `apply` gets the fresh state and the fresh view JSON,
+/// and returns the view columns to store. The state and the view commit together.
+pub fn update_native<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState, Option<&str>) -> anyhow::Result<(NativeColumns, T)>,
+) -> anyhow::Result<(RunState, T)> {
+    database.write(|transaction| {
+        let (stored, native): (String, Option<String>) = transaction
+            .query_row(SELECT_RUN_DATA_AND_NATIVE, [run_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?
+            .ok_or_else(|| run_not_found(run_id))?;
+        let mut state: RunState =
+            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let (columns, result) = apply(&mut state, native.as_deref())?;
+        write_run_row(transaction, &state, Some(&columns), now_ms())?;
+        Ok((state, result))
+    })
+}
+
+/// [`update_with`] for an in-memory `state`: applies `apply` to the fresh stored state and
+/// replaces `*state` with what was committed.
+pub fn update_state<T>(
+    state: &mut RunState,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+    let (committed, result) = update_with(&database, &state.run_id.clone(), apply)?;
+    *state = committed;
+    Ok(result)
 }
 
 fn write_run_row(
@@ -278,8 +288,7 @@ type RunRecordParts = (
 
 fn build(data: String, parts: RunRecordParts) -> anyhow::Result<RunRecord> {
     let (native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance) = parts;
-    let mut state: RunState = serde_json::from_str(&data).context("parsing a stored run state")?;
-    state.persisted_base = PersistedBase(Some(Arc::from(data.as_str())));
+    let state: RunState = serde_json::from_str(&data).context("parsing a stored run state")?;
     Ok(RunRecord {
         state,
         native,

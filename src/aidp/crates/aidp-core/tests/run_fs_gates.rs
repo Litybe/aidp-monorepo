@@ -17,7 +17,9 @@ fn record_resume_persists_runid_and_gates() {
         started_at: "t".into(),
         ..Default::default()
     };
+    aidp_core::run::save(&st).unwrap();
     record_resume(&mut st, Some("wf_1".into()), &["plan".into()], None, None).unwrap();
+    aidp_core::run::save(&st).unwrap();
     record_resume(
         &mut st,
         Some("wf_1".into()),
@@ -45,6 +47,7 @@ fn record_resume_tracks_and_clears_pending_gate() {
         started_at: "t".into(),
         ..Default::default()
     };
+    aidp_core::run::save(&st).unwrap();
     record_resume(&mut st, Some("wf_9".into()), &[], Some("plan".into()), None).unwrap();
     assert_eq!(st.workflow_run_id.as_deref(), Some("wf_9"));
     assert_eq!(st.pending_gate.as_deref(), Some("plan"));
@@ -52,9 +55,11 @@ fn record_resume_tracks_and_clears_pending_gate() {
         approved_gates(&st).is_empty(),
         "a pending gate must not leak into __approved"
     );
+    aidp_core::run::save(&st).unwrap();
     record_resume(&mut st, None, &["plan".into()], None, None).unwrap();
     assert_eq!(st.pending_gate, None);
     assert_eq!(approved_gates(&st), vec!["plan".to_string()]);
+    aidp_core::run::save(&st).unwrap();
     record_resume(&mut st, None, &["pr".into()], Some("pr".into()), None).unwrap();
     assert_eq!(
         st.pending_gate, None,
@@ -109,6 +114,7 @@ fn approve_gate_is_baked_before_the_first_emit() {
         started_at: "t".into(),
         ..Default::default()
     };
+    aidp_core::run::save(&st).unwrap();
     record_resume(&mut st, None, &to_approve, None, None).unwrap();
     assert_eq!(approved_gates(&st), vec!["pr".to_string()]);
     assert!(st.pending_gate.is_none());
@@ -197,6 +203,7 @@ fn recovered_anchor_is_persisted_through_record_resume() {
     std::fs::write(state.run_dir.join(WORKFLOW_RESULT_FILE), BARE_GATE_RESULT).unwrap();
     assert!(anchor_not_persisted(&state));
     let anchor = read_resume_anchor(&state.run_dir).unwrap().unwrap();
+    aidp_core::run::save(&state).unwrap();
     record_resume(
         &mut state,
         anchor.workflow_run_id,
@@ -214,9 +221,11 @@ fn recovered_anchor_is_persisted_through_record_resume() {
 #[test]
 fn recovered_anchor_never_reopens_an_approved_gate() {
     let mut state = resume_anchor_state();
+    aidp_core::run::save(&state).unwrap();
     record_resume(&mut state, None, &["plan".into()], None, None).unwrap();
     std::fs::write(state.run_dir.join(WORKFLOW_RESULT_FILE), BARE_GATE_RESULT).unwrap();
     let anchor = read_resume_anchor(&state.run_dir).unwrap().unwrap();
+    aidp_core::run::save(&state).unwrap();
     record_resume(
         &mut state,
         anchor.workflow_run_id,

@@ -100,6 +100,7 @@ fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
         let Some(awaiting) = emitted.awaiting_composite else {
             return Ok(emitted.script);
         };
+        aidp_core::run::save(&state).unwrap();
         record_resume_with(
             &mut state,
             None,

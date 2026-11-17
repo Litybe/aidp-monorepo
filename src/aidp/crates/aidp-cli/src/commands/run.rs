@@ -178,8 +178,13 @@ fn freeze_model_policy(
         .map_err(|message| anyhow::anyhow!(message))?;
     let config_file =
         vault.and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok());
-    aidp_core::model_policy::apply(run_state, config_file.as_deref(), &cli);
-    aidp_core::run::save(run_state)
+    let mut scratch = run_state.clone();
+    aidp_core::model_policy::apply(&mut scratch, config_file.as_deref(), &cli);
+    let overrides = scratch.model_overrides;
+    aidp_core::run::update_state(run_state, |fresh| {
+        fresh.model_overrides = overrides;
+        Ok(())
+    })
 }
 
 /// Builds the native launch request of `run exec`, registering the workspace as a project.

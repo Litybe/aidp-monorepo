@@ -1,6 +1,6 @@
 //! Run status verdict, resume anchors and gate approval.
 
-use super::db::save;
+use super::db::update_state;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::{Clock, SystemClock};
 use crate::cost::PriceTable;
@@ -45,31 +45,39 @@ pub fn overall_status(state: &RunState) -> RunStatus {
     }
 }
 
-/// Mark a stage `Skipped` (its `when:` evaluated false). Terminal, non-failing.
-pub fn stage_skip(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
-    let stage = state
+fn stage_named<'a>(state: &'a mut RunState, name: &str) -> anyhow::Result<&'a mut StageState> {
+    state
         .stages
         .iter_mut()
-        .find(|s| s.name == stage_name)
-        .ok_or_else(|| anyhow::anyhow!("stage not found: {stage_name}"))?;
+        .find(|s| s.name == name)
+        .ok_or_else(|| anyhow::anyhow!("stage not found: {name}"))
+}
+
+/// Marks a stage `Skipped` (its `when:` evaluated false) in `state` only; terminal, non-failing.
+pub fn mark_stage_skipped(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
+    let stage = stage_named(state, stage_name)?;
     stage.status = StageStatus::Skipped;
     stage.finished_at = Some(SystemClock.now_rfc3339());
-    save(state)?;
     Ok(())
 }
 
-/// Mark a stage `Success` without dispatch (e.g. a loop container whose body
-/// already completed). No tokens, zero duration.
-pub fn stage_complete_noop(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
-    let stage = state
-        .stages
-        .iter_mut()
-        .find(|s| s.name == stage_name)
-        .ok_or_else(|| anyhow::anyhow!("stage not found: {stage_name}"))?;
+/// Marks a stage `Success` without dispatch in `state` only. No tokens, zero duration.
+pub fn mark_stage_complete(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
+    let stage = stage_named(state, stage_name)?;
     stage.status = StageStatus::Success;
     stage.finished_at = Some(SystemClock.now_rfc3339());
-    save(state)?;
     Ok(())
+}
+
+/// Mark a stage `Skipped` (its `when:` evaluated false) and persist it. Terminal, non-failing.
+pub fn stage_skip(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
+    update_state(state, |fresh| mark_stage_skipped(fresh, stage_name))
+}
+
+/// Mark a stage `Success` without dispatch (e.g. a loop container whose body
+/// already completed) and persist it. No tokens, zero duration.
+pub fn stage_complete_noop(state: &mut RunState, stage_name: &str) -> anyhow::Result<()> {
+    update_state(state, |fresh| mark_stage_complete(fresh, stage_name))
 }
 
 /// Record the Workflow runId, newly-approved gates and the gate the run is paused at.
@@ -109,10 +117,32 @@ pub fn record_resume_with(
     crossed_boundary: Option<String>,
     ports: &RunPorts,
 ) -> anyhow::Result<()> {
+    let now = ports.clock.now_rfc3339();
+    update_state(state, |fresh| {
+        apply_resume(
+            fresh,
+            workflow_run_id,
+            approved_gates,
+            pending_gate,
+            crossed_boundary,
+            &now,
+        );
+        Ok(())
+    })
+}
+
+/// The in-memory half of [`record_resume`]: nothing is persisted.
+pub fn apply_resume(
+    state: &mut RunState,
+    workflow_run_id: Option<String>,
+    approved_gates: &[String],
+    pending_gate: Option<String>,
+    crossed_boundary: Option<String>,
+    now: &str,
+) {
     if let Some(rid) = workflow_run_id {
         state.workflow_run_id = Some(rid);
     }
-    let now = ports.clock.now_rfc3339();
     for g in approved_gates {
         let already = state
             .gates
@@ -121,7 +151,7 @@ pub fn record_resume_with(
         if !already {
             state.gates.push(GateDecision {
                 after_stage: g.clone(),
-                asked_at: Some(now.clone()),
+                asked_at: Some(now.to_string()),
                 decision: GateDecisionKind::Approve,
                 notes: None,
             });
@@ -142,8 +172,22 @@ pub fn record_resume_with(
             state.crossed_boundaries.push(cb);
         }
     }
-    save(state)?;
-    Ok(())
+}
+
+/// Records an abort decision for `gate` and clears it when pending, then persists.
+pub fn record_abort(state: &mut RunState, gate: &str, now: &str) -> anyhow::Result<()> {
+    update_state(state, |fresh| {
+        fresh.gates.push(GateDecision {
+            after_stage: gate.to_string(),
+            asked_at: Some(now.to_string()),
+            decision: GateDecisionKind::Abort,
+            notes: None,
+        });
+        if fresh.pending_gate.as_deref() == Some(gate) {
+            fresh.pending_gate = None;
+        }
+        Ok(())
+    })
 }
 
 /// Stage names of gates approved so far — seeds the emitted `__approved`.

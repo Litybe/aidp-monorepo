@@ -220,37 +220,132 @@ fn a_run_found_final_is_reported_once_by_the_unsettled_listing() {
     assert!(list_unsettled(&database).unwrap().is_empty());
 }
 
-#[test]
-fn two_copies_of_a_run_saved_in_turn_keep_each_others_fields() {
-    let database = StateDb::open_in_memory().unwrap();
-    let dir = PathBuf::from("/nonexistent/run-dir");
-    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
-    let mut gate_writer = load_from(&database, RUN_ID).unwrap();
-    let mut knowledge_writer = load_from(&database, RUN_ID).unwrap();
-    gate_writer.pending_gate = Some("review".into());
-    knowledge_writer
-        .stage_knowledge
-        .insert("plan".into(), "frozen".into());
-    save_in(&database, &gate_writer, None).unwrap();
-    save_in(&database, &knowledge_writer, None).unwrap();
-
-    let stored = load_from(&database, RUN_ID).unwrap();
-    assert_eq!(stored.pending_gate.as_deref(), Some("review"));
-    assert_eq!(
-        stored.stage_knowledge.get("plan").map(String::as_str),
-        Some("frozen")
-    );
+fn gate(name: &str) -> crate::models::run_state::GateDecision {
+    crate::models::run_state::GateDecision {
+        after_stage: name.into(),
+        asked_at: None,
+        decision: crate::run::GateDecisionKind::Approve,
+        notes: None,
+    }
 }
 
 #[test]
-fn a_state_built_in_memory_overwrites_like_before() {
+fn an_update_applies_to_the_fresh_row_and_bumps_the_revision_once() {
     let database = StateDb::open_in_memory().unwrap();
     let dir = PathBuf::from("/nonexistent/run-dir");
-    let mut first = state(RUN_ID, &dir, StageStatus::Pending);
-    first.pending_gate = Some("review".into());
-    save_in(&database, &first, None).unwrap();
     save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
-    assert_eq!(load_from(&database, RUN_ID).unwrap().pending_gate, None);
+    let before = revision(&database, RUN_ID).unwrap().unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.pending_gate = Some("review".into());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(revision(&database, RUN_ID).unwrap().unwrap(), before + 1);
+    update(&database, RUN_ID, |_| Ok(())).unwrap();
+    assert_eq!(revision(&database, RUN_ID).unwrap().unwrap(), before + 1);
+    assert!(update(&database, "missing", |_| Ok(())).is_err());
+}
+
+#[test]
+fn two_writers_appending_to_the_same_lists_keep_both_sides() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("one"));
+        fresh.stages.push(StageState {
+            name: "from-cli".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("two"));
+        fresh.stages.push(StageState {
+            name: "from-daemon".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    let stored = load_from(&database, RUN_ID).unwrap();
+    let gates: Vec<&str> = stored
+        .gates
+        .iter()
+        .map(|g| g.after_stage.as_str())
+        .collect();
+    assert_eq!(gates, ["one", "two"]);
+    let stages: Vec<&str> = stored.stages.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(stages, ["plan", "from-cli", "from-daemon"]);
+}
+
+#[test]
+fn a_stale_copy_updated_after_another_writer_keeps_that_writers_changes() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    let mut stale = load_from(&database, RUN_ID).unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.pending_gate = Some("review".into());
+        fresh.gates.push(gate("other-writer"));
+        Ok(())
+    })
+    .unwrap();
+    let (committed, ()) = update_with(&database, &stale.run_id.clone(), |fresh| {
+        fresh.stage_knowledge.insert("plan".into(), "frozen".into());
+        fresh.gates.push(gate("stale-writer"));
+        Ok(())
+    })
+    .unwrap();
+    stale = committed;
+    let stored = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(stored.pending_gate.as_deref(), Some("review"));
+    assert_eq!(stored.stage_knowledge["plan"], "frozen");
+    let gates: Vec<&str> = stored
+        .gates
+        .iter()
+        .map(|g| g.after_stage.as_str())
+        .collect();
+    assert_eq!(gates, ["other-writer", "stale-writer"]);
+    assert_eq!(stale.gates.len(), 2);
+}
+
+#[test]
+fn a_native_update_commits_the_state_and_the_view_together_from_the_fresh_row() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let native = |text: &str| NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: text.into(),
+    };
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::InProgress),
+        Some(&native("{\"n\":1}")),
+    )
+    .unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("cli"));
+        Ok(())
+    })
+    .unwrap();
+    let (committed, seen) = update_native(&database, RUN_ID, |fresh, view| {
+        assert_eq!(fresh.gates.len(), 1);
+        fresh.stages.push(StageState {
+            name: "daemon".into(),
+            ..Default::default()
+        });
+        Ok((native("{\"n\":2}"), view.map(str::to_string)))
+    })
+    .unwrap();
+    assert_eq!(seen.as_deref(), Some("{\"n\":1}"));
+    assert_eq!(committed.stages.len(), 2);
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(record.native.as_deref(), Some("{\"n\":2}"));
+    assert_eq!(record.state.gates.len(), 1);
 }
 
 #[test]

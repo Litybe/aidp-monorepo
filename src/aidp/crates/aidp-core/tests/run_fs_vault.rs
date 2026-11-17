@@ -114,6 +114,7 @@ fn reconcile_folds_agent_prose_into_the_stored_stage() {
         .to_string_lossy()
         .into_owned();
 
+    aidp_core::run::save(&st).unwrap();
     reconcile(
         &mut st,
         &serde_json::json!({

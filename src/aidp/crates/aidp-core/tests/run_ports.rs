@@ -144,6 +144,7 @@ fn reconcile_with_recording_git(label: &str, result: &str, base_sha: Option<&str
         prices: &prices,
     };
     let result: serde_json::Value = serde_json::from_str(result).unwrap();
+    aidp_core::run::save(&state).unwrap();
     reconcile_with(&mut state, &result, &ports).unwrap();
     let _ = std::fs::remove_dir_all(&workspace);
     git

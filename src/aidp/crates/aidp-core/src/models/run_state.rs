@@ -157,9 +157,6 @@ pub struct RunState {
     /// Knowledge block frozen per stage at compile time; an empty text means nothing was relevant.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_knowledge: BTreeMap<String, String>,
-    /// The stored text this state was loaded from; a save merges what other writers changed since.
-    #[serde(skip)]
-    pub persisted_base: crate::models::persisted_base::PersistedBase,
 }
 
 /// Run-level rollup of [`StageUsage`], attached best-effort by `reconcile`.
