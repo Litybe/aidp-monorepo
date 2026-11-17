@@ -33,6 +33,7 @@ pub mod pr_workspace_holder;
 pub mod process;
 pub mod project_checkout;
 pub mod question_reply;
+pub mod rag_mcp;
 pub mod runtime_api;
 pub mod session_context;
 pub mod session_profile;

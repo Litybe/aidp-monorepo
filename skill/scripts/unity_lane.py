@@ -147,7 +147,8 @@ def unity_pass(editor, project, out, mode, filt, deadline):
     log, xml = os.path.join(out, tag + ".log"), os.path.join(out, tag + ".xml")
     if os.path.isfile(xml):
         os.remove(xml)
-    cmd = [editor, "-batchmode", "-nographics", "-projectPath", project, "-logFile", log]
+    # PlayMode garde le rendu : avec -nographics les Animator ne jouent pas et les tests de scene ne finissent pas
+    cmd = [editor, "-batchmode"] + ([] if mode == "PlayMode" else ["-nographics"]) + ["-projectPath", project, "-logFile", log]
     if mode:
         cmd += ["-runTests", "-testPlatform", mode, "-testResults", xml]
         if filt:
@@ -184,8 +185,14 @@ def verify_locked(lane, project, source, ref, modes, filt, timeout):
     return build_result(lane, project, ref, sha, errors, tests, round(time.time() - start), out.replace("\\", "/") + "/<compile|EditMode|PlayMode>.log")
 
 
+LOCK_WAITED = [0.0]
+
+
 def with_lock(fn):
-    if not ub.acquire_lock(LOCK_WAIT):
+    started = time.time()
+    got = ub.acquire_lock(LOCK_WAIT)
+    LOCK_WAITED[0] += time.time() - started
+    if not got:
         raise Infra("verrou Unity batch occupe")
     try:
         return fn()
@@ -239,15 +246,33 @@ def main(argv=None):
             p.add_argument("--source", required=True)
             p.add_argument("--filter")
     a = ap.parse_args(argv)
+    started = time.time()
     try:
         validate_args(a)
         res = verify(a) if a.cmd == "verify" else baseline(a)
     except Infra as e:
+        log_call(a, started, 2, {"error": str(e)})
         print(json.dumps({"ok": False, "error": str(e)}))
         return 2
     print(json.dumps(res))
     ok = res["ok"] if "ok" in res else res["compile"]["ok"]  # baseline : reussie des que main compile
+    log_call(a, started, 0 if ok else 1, res)
     return 0 if ok else 1
+
+
+def log_call(a, started, code, res):
+    """Une ligne par appel dans calls.jsonl : qui, quoi, attente du verrou, duree, resultat. Jamais bloquant."""
+    try:
+        tests = {m: {k: t.get(k) for k in ("total", "failed", "new_failed", "error")} for m, t in (res.get("tests") or {}).items()}
+        line = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)), "cmd": a.cmd, "lane": a.lane,
+                "source": getattr(a, "source", None), "tests": a.tests, "filter": getattr(a, "filter", None),
+                "exit": code, "seconds": round(time.time() - started), "lock_wait_seconds": round(LOCK_WAITED[0]),
+                "sha": res.get("sha"), "compile_ok": (res.get("compile") or {}).get("ok"), "results": tests, "error": res.get("error")}
+        os.makedirs(OUT_DIR, exist_ok=True)
+        with open(os.path.join(OUT_DIR, "calls.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + chr(10))
+    except Exception:  # noqa: BLE001 - la mesure ne doit jamais casser une verification
+        pass
 
 
 if __name__ == "__main__":

@@ -62,17 +62,22 @@ pub fn fill_stage_knowledge(
     let Some(provider) = provider.filter(|_| settings.enabled) else {
         return 0;
     };
-    let mut filled = 0;
-    for stage in agent_stages(pipe) {
-        if !settings.covers(&stage.name) || state.stage_knowledge.contains_key(&stage.name) {
-            continue;
-        }
-        let request = stage_context_request(state, &settings, stage);
-        let block = provider.stage_context(&request).unwrap_or_default();
-        state.stage_knowledge.insert(stage.name.clone(), block);
-        filled += 1;
+    let pending: Vec<&Stage> = agent_stages(pipe)
+        .filter(|stage| {
+            settings.covers(&stage.name) && !state.stage_knowledge.contains_key(&stage.name)
+        })
+        .collect();
+    let requests: Vec<StageContextRequest> = pending
+        .iter()
+        .map(|stage| stage_context_request(state, &settings, stage))
+        .collect();
+    let blocks = provider.stage_contexts(&requests);
+    for (stage, block) in pending.iter().zip(blocks) {
+        state
+            .stage_knowledge
+            .insert(stage.name.clone(), block.unwrap_or_default());
     }
-    filled
+    pending.len()
 }
 
 /// [`fill_stage_knowledge`], then persists the state when it filled a stage.

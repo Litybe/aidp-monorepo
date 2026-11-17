@@ -261,3 +261,34 @@ fn a_service_given_a_running_model_serves_it_at_once() {
     assert_eq!(service.status().state, ModelState::Running);
     assert_eq!(service.embedder().unwrap().dim(), FAKE_DIM);
 }
+
+const COVERAGE_TOTAL: usize = 12;
+const COVERAGE_EMBEDDED: usize = 9;
+
+#[test]
+fn status_serves_the_cached_coverage_and_refreshes_it_in_the_background() {
+    let gateway = TempWorkspace::new("model-coverage");
+    let service =
+        ModelService::running(gateway.path(), Arc::new(Bus::new()), Arc::new(FakeEmbedder));
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = reads.clone();
+    service.set_coverage(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        ModelChunks {
+            total: COVERAGE_TOTAL,
+            embedded: COVERAGE_EMBEDDED,
+            stale: 0,
+        }
+    }));
+
+    let deadline = Instant::now() + WAIT;
+    while service.status().chunks.total != COVERAGE_TOTAL {
+        assert!(Instant::now() < deadline, "coverage never refreshed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(service.status().chunks.embedded, COVERAGE_EMBEDDED);
+    for _ in 0..5 {
+        service.status();
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
