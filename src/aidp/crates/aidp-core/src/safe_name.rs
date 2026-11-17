@@ -1,5 +1,5 @@
 //! Shape validation for the two fields that become (part of) a filesystem
-//! path under `<vault>/TODO/` — a ticket's `key` and `service`. Pure and
+//! path component — a ticket's `key` and `service`. Pure and
 //! I/O-free. Moved from `aidp-tickets` (LOC-27) so `aidp-core` can validate
 //! the same shapes; `aidp-tickets::safe_name` re-exports it unchanged.
 //!
@@ -7,7 +7,7 @@
 //! to use as a single path component without escaping whatever base
 //! directory it gets joined onto. Second, whether `value` is safe to land,
 //! unescaped, in the two places `index.rs` renders a ticket's `key` and
-//! `service` raw: the `[[TODO/<service>/<key>|<key>]]` wikilink built by
+//! `service` raw: the ticket wikilink built by
 //! `index.rs::ticket_link` and the Markdown table row built by
 //! `index.rs::dequeue_table` — plus whether it is safe as half of the
 //! `<key>.md` filename this becomes on disk, on every platform, since a

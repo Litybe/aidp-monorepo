@@ -132,7 +132,7 @@ impl TicketStore {
     pub fn list_live(&self, filter: &ListFilter) -> Vec<Ticket> {
         let done_label = StateLabel::Done.label(&self.config.github.label_prefix);
         let mut tickets = self.query(filter, true);
-        tickets.retain(|ticket| !ticket.labels.iter().any(|label| *label == done_label));
+        tickets.retain(|ticket| !ticket.labels.contains(&done_label));
         tickets
     }
 
