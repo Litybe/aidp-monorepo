@@ -455,6 +455,22 @@ impl DoctorRuns for ExtraRuns {
             .or_else(|| self.inner.get(run_id))
     }
 
+    fn revision(&self, run_id: &str) -> Option<i64> {
+        self.inner.revision(run_id)
+    }
+
+    fn list_unsettled(&self) -> aidp_gateway::models::unsettled_runs::UnsettledRuns {
+        let mut found = self.inner.list_unsettled();
+        for view in self.extra.lock().unwrap().iter().cloned() {
+            if view.status.is_terminal() {
+                found.newly_settled.push(view);
+            } else {
+                found.open.push(view);
+            }
+        }
+        found
+    }
+
     fn start(&self, request: StartNativeRun) -> anyhow::Result<String> {
         self.inner.start(request)
     }

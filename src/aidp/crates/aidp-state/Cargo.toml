@@ -9,6 +9,9 @@ description = "aidp state database: one SQLite file, one connection per process,
 [lints]
 workspace = true
 
+[features]
+statement-trace = ["rusqlite/trace"]
+
 [dependencies]
 rusqlite.workspace = true
 serde.workspace = true

@@ -1,5 +1,6 @@
 //! Records the SQL statements the current thread runs, so a test can count what a code path
-//! asks the database instead of counting closures. Off, and free, until [`start`] is called.
+//! asks the database instead of counting closures. Compiled only with the `statement-trace` feature,
+//! which test builds turn on; recording is off until [`start`] is called.
 
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use rusqlite::Connection;

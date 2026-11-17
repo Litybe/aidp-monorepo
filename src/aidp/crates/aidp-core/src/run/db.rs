@@ -422,12 +422,13 @@ pub fn list(database: &StateDb, filter: &RunFilter) -> anyhow::Result<Vec<RunRec
 /// here: they are marked, so the next call omits them). Newest first; a second value tells
 /// which of the returned records were final.
 pub fn list_unsettled(database: &StateDb) -> anyhow::Result<Vec<RunRecord>> {
+    let clause = format!("WHERE {UNSETTLED_CLAUSE} ORDER BY started_at_ms DESC, run_id DESC");
+    let peek = database.read(|connection| select_records(connection, &clause, &[]))?;
+    if peek.iter().all(|record| !record.is_final) {
+        return Ok(peek);
+    }
     database.write(|transaction| {
-        let records = select_records(
-            transaction,
-            &format!("WHERE {UNSETTLED_CLAUSE} ORDER BY started_at_ms DESC, run_id DESC"),
-            &[],
-        )?;
+        let records = select_records(transaction, &clause, &[])?;
         for record in records.iter().filter(|record| record.is_final) {
             transaction.execute(MARK_REPORTED, [&record.state.run_id])?;
         }

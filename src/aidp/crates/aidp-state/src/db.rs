@@ -73,6 +73,7 @@ impl StateDb {
         connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
         connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
         migrate(&mut connection)?;
+        #[cfg(feature = "statement-trace")]
         crate::statement_trace::install(&connection);
         Ok(StateDb {
             connection: Mutex::new(connection),
