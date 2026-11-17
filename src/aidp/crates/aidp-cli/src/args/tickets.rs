@@ -151,10 +151,10 @@ pub enum Op {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
-    /// Compare the legacy `TODO/` notes with the database; `--retry` imports what is missing.
+    /// Compare the legacy `TODO/` notes with the database; `--retry` inserts the notes whose key is missing.
     #[command(about = HELP_IMPORT)]
     Import {
-        /// Import the notes that failed before or appeared since, instead of only listing them.
+        /// Insert the notes whose key is absent from the database, instead of only listing them.
         #[arg(long)]
         retry: bool,
     },

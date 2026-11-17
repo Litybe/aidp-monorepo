@@ -16,9 +16,11 @@ pub const SELECT_TICKETS: &str = "SELECT data FROM tickets";
 pub const MAX_KEY_NUMBER: &str =
     "SELECT COALESCE(MAX(key_number), 0) FROM tickets WHERE key_prefix = ?1";
 /// Moves a ticket to another service.
-pub const UPDATE_SERVICE: &str = "UPDATE tickets SET service = ?2 WHERE key = ?1";
+pub const UPDATE_SERVICE: &str =
+    "UPDATE tickets SET service = ?2, revision = revision + 1 WHERE key = ?1";
 /// Marks a ticket archived.
-pub const MARK_ARCHIVED: &str = "UPDATE tickets SET archived = 1 WHERE key = ?1 AND archived = 0";
+pub const MARK_ARCHIVED: &str =
+    "UPDATE tickets SET archived = 1, revision = revision + 1 WHERE key = ?1 AND archived = 0";
 /// Tickets the archive sweep may archive.
 pub const SELECT_ARCHIVABLE: &str = "SELECT data FROM tickets WHERE archived = 0 AND status IN ('done', 'cancelled') AND updated_at_ms < ?1";
 /// Appends one journal event.
@@ -41,10 +43,13 @@ pub const SELECT_BY_PR: &str = "SELECT data FROM tickets WHERE pr_number = ?1 AN
 pub const SELECT_ALL_KEYS: &str = "SELECT key FROM tickets";
 /// Counts tickets, for the import report.
 pub const COUNT_TICKETS: &str = "SELECT COUNT(*) FROM tickets";
-/// Records the content hash of a note at import time.
-pub const RECORD_IMPORTED_NOTE: &str = "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(key) DO UPDATE SET path = excluded.path, content_hash = excluded.content_hash, archived = excluded.archived, imported_at_ms = excluded.imported_at_ms";
-/// The content hash recorded for a note.
-pub const SELECT_IMPORTED_NOTE_HASH: &str =
-    "SELECT content_hash FROM ticket_imported_notes WHERE key = ?1";
+/// Records the content hash of a note whose ticket row the import inserted, by note path.
+pub const RECORD_IMPORTED_NOTE: &str = "INSERT INTO ticket_imported_notes (path, key, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(path) DO UPDATE SET key = excluded.key, content_hash = excluded.content_hash, archived = excluded.archived, imported_at_ms = excluded.imported_at_ms";
+/// The key and content hash recorded for a note path.
+pub const SELECT_IMPORTED_NOTE: &str =
+    "SELECT key, content_hash FROM ticket_imported_notes WHERE path = ?1";
+/// The path of the note recorded for a key.
+pub const SELECT_IMPORTED_NOTE_PATH: &str =
+    "SELECT path FROM ticket_imported_notes WHERE key = ?1 LIMIT 1";
 /// The write counter of a ticket row.
 pub const SELECT_TICKET_REVISION: &str = "SELECT revision FROM tickets WHERE key = ?1";

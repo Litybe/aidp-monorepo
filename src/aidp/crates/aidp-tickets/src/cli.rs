@@ -560,7 +560,7 @@ pub fn archive(store: &TicketStore) -> anyhow::Result<serde_json::Value> {
     Ok(serde_json::json!({ ARCHIVED_FIELD: archived }))
 }
 
-/// Lists, and with `retry` imports, the legacy notes the database lacks or holds an older copy of.
+/// Lists, and with `retry` inserts, the legacy notes whose key the database lacks; never updates a ticket.
 pub fn import_notes(store: &TicketStore, retry: bool) -> anyhow::Result<serde_json::Value> {
     let outcome = crate::note_sync::sync(store.database(), store.vault_root(), retry)?;
     Ok(serde_json::json!({ APPLIED_FIELD: retry, SYNC_FIELD: outcome }))
