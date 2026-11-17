@@ -118,12 +118,26 @@ fn move_file(source: &Path, destination: &Path, ops: &FileOps) -> anyhow::Result
         let _ = fs::remove_file(destination);
         return Err(error.context("copying"));
     }
+    release_read_only(source);
     (ops.remove_file)(source).with_context(|| {
         format!(
             "removing the source after a verified copy (the copy in {} is kept)",
             destination.display()
         )
     })
+}
+
+/// Clears the read-only attribute of a source file whose verified copy exists, so it can be removed.
+#[allow(clippy::permissions_set_readonly_false)]
+fn release_read_only(path: &Path) {
+    let Ok(metadata) = fs::metadata(path) else {
+        return;
+    };
+    let mut permissions = metadata.permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(path, permissions);
+    }
 }
 
 fn tree_files(path: &Path) -> Vec<PathBuf> {
@@ -149,7 +163,7 @@ fn tree_files(path: &Path) -> Vec<PathBuf> {
 fn remove_empty_dirs(dir: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if path.is_dir() {
+        if fs::symlink_metadata(&path)?.file_type().is_dir() {
             remove_empty_dirs(&path)?;
         }
     }

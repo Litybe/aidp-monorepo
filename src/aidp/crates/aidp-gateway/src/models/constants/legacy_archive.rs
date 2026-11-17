@@ -4,6 +4,8 @@
 pub const ARCHIVE_DIR: &str = "legacy-archive";
 /// Manifest written in each archive folder.
 pub const MANIFEST_FILE: &str = "manifest.json";
+/// Name prefix under which a resumed archive keeps the manifest it replaces.
+pub const PREVIOUS_MANIFEST_PREFIX: &str = "manifest-previous-";
 /// `chrono` format of an archive folder name (UTC).
 pub const TIMESTAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 /// Legacy ticket folder of the vault.

@@ -107,3 +107,49 @@ fn content_comparison_catches_a_difference_of_equal_length() {
     fs::write(root.child("right"), "abc").unwrap();
     assert!(same_content(&root.child("left"), &root.child("right")).unwrap());
 }
+
+#[test]
+fn a_read_only_source_file_is_made_removable_before_its_verified_copy_is_dropped() {
+    let root = TempWorkspace::new("archive-read-only");
+    let source = populated_tree(&root, 3);
+    let locked = source.join("dir0/f0.md");
+    let mut permissions = fs::metadata(&locked).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&locked, permissions).unwrap();
+    let destination = root.child("archive/TODO");
+    fs::create_dir_all(&destination).unwrap();
+    let refuse_read_only = |path: &Path| {
+        if fs::metadata(path)?.permissions().readonly() {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        fs::remove_file(path)
+    };
+    let never_rename =
+        |_: &Path, _: &Path| -> std::io::Result<()> { Err(std::io::ErrorKind::Other.into()) };
+    let ops = FileOps {
+        rename: &never_rename,
+        remove_file: &refuse_read_only,
+    };
+    let outcome = move_tree(&source, &destination, &ops);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.moved.len(), 3);
+    assert!(!source.exists());
+    assert_eq!(
+        fs::read_to_string(destination.join("dir0/f0.md")).unwrap(),
+        "content 0"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn removing_the_empty_folders_never_follows_a_link_to_a_folder() {
+    let root = TempWorkspace::new("archive-link");
+    let outside = root.child("outside");
+    fs::create_dir_all(outside.join("empty-inside")).unwrap();
+    let source = root.child("TODO");
+    fs::create_dir_all(source.join("empty")).unwrap();
+    std::os::unix::fs::symlink(&outside, source.join("link")).unwrap();
+    assert!(remove_empty_dirs(&source).is_err());
+    assert!(outside.join("empty-inside").is_dir());
+    assert!(source.join("link").exists());
+}

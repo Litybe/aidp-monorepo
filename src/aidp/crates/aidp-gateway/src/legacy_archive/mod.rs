@@ -42,6 +42,7 @@ pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport
     });
     let mut report = LegacyArchiveReport {
         applied: false,
+        complete: false,
         force: options.force,
         vault_root: options.vault_root.clone(),
         state_dir: options.state_dir.clone(),
@@ -91,11 +92,53 @@ fn fresh_archive_dir(state_dir: &Path) -> PathBuf {
     candidate
 }
 
+/// The latest archive folder whose manifest says it is incomplete, which an interrupted or failed
+/// apply left behind.
+fn incomplete_archive_dir(state_dir: &Path) -> Option<PathBuf> {
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(state_dir.join(ARCHIVE_DIR))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders.into_iter().rev().find(|folder| {
+        std::fs::read_to_string(folder.join(MANIFEST_FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str::<LegacyArchiveReport>(&text).ok())
+            .is_some_and(|manifest| !manifest.complete)
+    })
+}
+
+/// Keeps the manifest of an earlier, incomplete apply next to the one about to replace it.
+fn keep_previous_manifest(archive_dir: &Path) -> anyhow::Result<()> {
+    let current = archive_dir.join(MANIFEST_FILE);
+    if !current.is_file() {
+        return Ok(());
+    }
+    let mut number = 1;
+    let mut kept = archive_dir.join(format!("{PREVIOUS_MANIFEST_PREFIX}{number}.json"));
+    while kept.exists() {
+        number += 1;
+        kept = archive_dir.join(format!("{PREVIOUS_MANIFEST_PREFIX}{number}.json"));
+    }
+    std::fs::copy(&current, &kept)
+        .with_context(|| format!("keeping the earlier manifest as {}", kept.display()))?;
+    Ok(())
+}
+
 fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
-    let archive_dir = fresh_archive_dir(&report.state_dir);
+    let archive_dir = match incomplete_archive_dir(&report.state_dir) {
+        Some(folder) => {
+            keep_previous_manifest(&folder)?;
+            folder
+        }
+        None => fresh_archive_dir(&report.state_dir),
+    };
     std::fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating {}", archive_dir.display()))?;
     report.applied = true;
+    report.complete = false;
     write_manifest(report, &archive_dir)?;
     for index in 0..report.entries.len() {
         let entry = &report.entries[index];
@@ -120,6 +163,8 @@ fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
         }
         write_manifest(report, &archive_dir)?;
     }
+    report.complete = report.errors.is_empty();
+    write_manifest(report, &archive_dir)?;
     report.archive_dir = Some(archive_dir);
     Ok(())
 }
