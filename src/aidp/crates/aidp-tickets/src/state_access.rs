@@ -1,11 +1,16 @@
 //! Finding and preparing the state database of a vault: binding lookup, vault check,
 //! one-time import, hand-edited config files and the JSON documents kept in `meta`.
+//!
+//! Nothing is recorded for a vault path that is not an existing directory (the vault root, the
+//! import marker), so a wrong or unset path never locks the database to an empty import. A vault
+//! without a `TODO/` folder records no ticket marker either: once the folder was imported and
+//! archived the marker exists already, and a vault that never had one costs one `stat` per process.
 
 use crate::config;
 use crate::import;
 use crate::models::constants::sql::{SELECT_META, UPSERT_META};
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
+    CONFIG_FILE, LEGACY_TODO_DIR, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
 };
 use aidp_state::StateDb;
 use anyhow::Context;
@@ -44,27 +49,31 @@ pub fn prepare(
     }
     let imported = database.read(|connection| Ok(meta_get(connection, META_TICKETS_IMPORTED)?))?;
     let recorded = database.read(|connection| Ok(meta_get(connection, META_VAULT_ROOT)?))?;
-    match recorded {
-        Some(existing) if existing != expected => anyhow::bail!(
-            "the state database {} serves the vault {existing}, not {expected}: pass --state-dir (or set AIDP_GATEWAY_DIR) to a directory of its own for this vault",
+    if let Some(existing) = recorded.as_ref().filter(|existing| **existing != expected) {
+        anyhow::bail!(
+            "the state database {} serves the vault {existing}, not {expected}: if the vault moved, run `aidp state rebind --vault {expected}`; otherwise pass --state-dir (or set AIDP_GATEWAY_DIR) to a directory of its own for this vault",
             database
                 .file_path()
                 .map_or_else(|| "in memory".to_string(), |path| path.display().to_string())
-        ),
-        _ => {}
+        );
     }
-    if imported.is_none() || recorded.is_none() {
+    let vault_exists = vault_root.is_dir();
+    let needs_record = recorded.is_none() && vault_exists;
+    let needs_import = imported.is_none() && vault_root.join(LEGACY_TODO_DIR).is_dir();
+    if needs_record || needs_import {
         database.write(|transaction| {
-            if meta_get(transaction, META_VAULT_ROOT)?.is_none() {
+            if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
                 transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
             }
-            if meta_get(transaction, META_TICKETS_IMPORTED)?.is_none() {
+            if needs_import && meta_get(transaction, META_TICKETS_IMPORTED)?.is_none() {
                 import::run(transaction, vault_root, config_dir.as_deref())?;
             }
             Ok(())
         })?;
     }
-    database.mark_ready(&ready_key);
+    if vault_exists || recorded.is_some() {
+        database.mark_ready(&ready_key);
+    }
     finish(config_dir, database)
 }
 

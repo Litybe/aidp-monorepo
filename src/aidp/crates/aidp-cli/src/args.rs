@@ -201,6 +201,12 @@ pub enum Cmd {
         #[command(subcommand)]
         op: VaultOp,
     },
+    /// The state database: re-point it at a vault that moved.
+    State {
+        /// The state operation.
+        #[command(subcommand)]
+        op: StateOp,
+    },
     /// v7: the per-project knowledge base — its two layers, and the
     /// create-or-update decision for a feature note.
     Knowledge {
@@ -329,6 +335,17 @@ pub enum CostOp {
         /// Only compare the last N runs.
         #[arg(long)]
         last: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum StateOp {
+    /// Point the state database at the vault given by `--vault` after the vault folder moved or was
+    /// renamed: updates the recorded vault, the import markers and the run paths. Stop the daemon first.
+    Rebind {
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
     },
 }
 

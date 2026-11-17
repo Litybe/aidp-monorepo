@@ -78,6 +78,7 @@ pub mod settings_routes;
 pub mod settings_yaml;
 pub mod shutdown;
 pub mod squad_prs;
+pub mod state_rebind;
 pub mod static_ui;
 pub mod store;
 pub mod swr_cache;

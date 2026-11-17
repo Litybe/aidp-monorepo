@@ -29,6 +29,7 @@ struct LegacyFlow {
     runtime: Runtime,
     journal: Vec<JournalLine>,
     reports: i64,
+    documents: Vec<(String, String)>,
 }
 
 fn marker_of(vault_root: &Path) -> String {
@@ -68,6 +69,9 @@ pub fn import_vault(
     vault_root: &Path,
     state_dir: &Path,
 ) -> anyhow::Result<Option<FlowImportReport>> {
+    if !vault_root.join(PIPELINES_DIR).is_dir() {
+        return Ok(None);
+    }
     let marker = marker_of(vault_root);
     let already = database.read(|connection| {
         Ok(connection
@@ -92,6 +96,7 @@ pub fn import_vault(
     .collect();
     let mut report = FlowImportReport::default();
     let found = scan(vault_root, &mut report);
+    let now_ms = chrono::Utc::now().timestamp_millis();
     database.write(|transaction| {
         let marked: Option<String> = transaction
             .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
@@ -134,6 +139,12 @@ pub fn import_vault(
                 continue;
             }
             report.flows += 1;
+            for (name, text) in &flow.documents {
+                transaction.execute(
+                    RECORD_LEGACY_DOCUMENT,
+                    params![LEGACY_KIND_FLOW, state.key, name, text, now_ms],
+                )?;
+            }
             for line in &flow.journal {
                 transaction.execute(
                     INSERT_JOURNAL,
@@ -191,7 +202,15 @@ fn scan(vault_root: &Path, report: &mut FlowImportReport) -> Vec<LegacyFlow> {
                 report.unreadable += 1;
                 continue;
             };
+            let documents = [LEGACY_STATE_FILE, LEGACY_RUNTIME_FILE]
+                .into_iter()
+                .filter_map(|name| {
+                    let text = aidp_core::text::read_text_lenient(&flow_dir.join(name)).ok()?;
+                    Some((name.to_string(), text))
+                })
+                .collect();
             found.push(LegacyFlow {
+                documents,
                 repo: name_of(&repo_dir),
                 runtime: read_json(&flow_dir.join(LEGACY_RUNTIME_FILE), Runtime::default()),
                 journal: read_jsonl(&flow_dir.join(LEGACY_JOURNAL_FILE)),

@@ -67,6 +67,9 @@ fn marker_of(tree: &Path) -> String {
 
 /// Imports every run below `tree` unless the database already did; `None` when it had.
 pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<RunImportReport>> {
+    if !tree.is_dir() {
+        return Ok(None);
+    }
     let marker = marker_of(tree);
     let already = database.read(|connection| {
         Ok(connection
@@ -84,9 +87,7 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
         ..RunImportReport::default()
     };
     let mut found = Vec::new();
-    if tree.is_dir() {
-        collect_run_dirs(tree, 0, &mut found);
-    }
+    collect_run_dirs(tree, 0, &mut found);
     let mut parsed = Vec::new();
     for run_dir in found {
         match read_run(&run_dir) {
@@ -97,6 +98,7 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
             }),
         }
     }
+    let now_ms = SystemClock.now_ms();
     database.write(|transaction| {
         let marked: Option<String> = transaction
             .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
@@ -106,7 +108,7 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
         if marked.is_some() {
             return Ok(());
         }
-        for (state, native, updated_at_ms) in &parsed {
+        for (state, native, updated_at_ms, documents) in &parsed {
             let present: i64 =
                 transaction.query_row(RUN_EXISTS, [&state.run_id], |row| row.get(0))?;
             if present > 0 {
@@ -114,6 +116,12 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
                 continue;
             }
             write_run_at(transaction, state, native.as_ref(), *updated_at_ms)?;
+            for (name, text) in documents {
+                transaction.execute(
+                    RECORD_LEGACY_DOCUMENT,
+                    rusqlite::params![LEGACY_KIND_RUN, state.run_id, name, text, now_ms],
+                )?;
+            }
             transaction.execute(MARK_SETTLED_SEEN, [&state.run_id])?;
             report.runs += 1;
             report.with_native_view += usize::from(native.is_some());
@@ -188,7 +196,7 @@ fn collect_run_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-type Imported = (RunState, Option<NativeColumns>, i64);
+type Imported = (RunState, Option<NativeColumns>, i64, Vec<(String, String)>);
 
 fn read_run(run_dir: &Path) -> anyhow::Result<Imported> {
     let state_path = run_dir.join(LEGACY_RUN_STATE_FILE);
@@ -200,10 +208,13 @@ fn read_run(run_dir: &Path) -> anyhow::Result<Imported> {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or_default();
-    let native = std::fs::read_to_string(run_dir.join(LEGACY_NATIVE_RUN_FILE))
-        .ok()
-        .and_then(|raw| native_columns(&raw));
-    Ok((state, native, updated_at_ms))
+    let native_text = std::fs::read_to_string(run_dir.join(LEGACY_NATIVE_RUN_FILE)).ok();
+    let native = native_text.as_deref().and_then(native_columns);
+    let mut documents = vec![(LEGACY_RUN_STATE_FILE.to_string(), text)];
+    if let Some(raw) = native_text {
+        documents.push((LEGACY_NATIVE_RUN_FILE.to_string(), raw));
+    }
+    Ok((state, native, updated_at_ms, documents))
 }
 
 fn native_columns(raw: &str) -> Option<NativeColumns> {
