@@ -30,6 +30,8 @@ const UNROUTED_NOTE: &str = include_str!("../fixtures/legacy_todo/unrouted.md");
 const BROKEN_NOTE: &str = include_str!("../fixtures/legacy_todo/broken.md");
 const BOARD_NOTE: &str = include_str!("../fixtures/legacy_todo/board.md");
 const EVENTS: &str = include_str!("../fixtures/legacy_todo/events.jsonl");
+const DAMAGED_EVENTS: &str = include_str!("../fixtures/legacy_todo/events_damaged.jsonl");
+const REAL_EVENTS: &str = include_str!("../fixtures/legacy_todo/real-events.jsonl");
 const COUNTER: &str = include_str!("../fixtures/legacy_todo/counter.json");
 const BUDGET_STATS: &str = include_str!("../fixtures/legacy_todo/budget-stats.json");
 const TICKET_BUDGET: &str = include_str!("../fixtures/legacy_todo/ticket-budget.json");
@@ -252,4 +254,142 @@ fn an_existing_config_in_the_state_directory_is_not_overwritten() {
 
     assert_eq!(store.config().local.key_prefix, "ZED");
     assert_eq!(fs::read_to_string(dir.join(ROUTING_FILE)).unwrap(), ROUTING);
+}
+
+fn journal_events(vault: &Path) -> usize {
+    ledger::read(vault, None, 100_000).len()
+}
+
+fn stored_report(store: &TicketStore) -> serde_json::Value {
+    let text = store
+        .database()
+        .read(|connection| {
+            Ok(crate::state_access::meta_get(
+                connection,
+                META_IMPORT_REPORT,
+            )?)
+        })
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn vault_with_journal(name: &str, journal: &str) -> TempWorkspace {
+    let workspace = TempWorkspace::new(name);
+    let todo = workspace.path().join(LEGACY_TODO_DIR);
+    write(&todo.join(SERVICE).join(LIVE_FILES[0].0), LIVE_FILES[0].1);
+    write(
+        &todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE),
+        journal,
+    );
+    workspace
+}
+
+#[test]
+fn a_line_is_decoded_as_a_stream_of_events() {
+    let one = r#"{"ts":"2026-11-10T13:42:08Z","key":"GH-1","to":"done","actor":"flow"}"#;
+    let two = one.replace("GH-1", "GH-2");
+
+    let both = parse_line(&format!("{one}{two}"));
+    assert_eq!(both.events.len(), 2);
+    assert_eq!(both.rest, None);
+
+    let truncated = parse_line(&format!("{one}{}", &two[..20]));
+    assert_eq!(truncated.events.len(), 1);
+    assert_eq!(truncated.rest.as_deref(), Some(&two[..20]));
+
+    let garbage = parse_line("not json at all");
+    assert!(garbage.events.is_empty());
+    assert_eq!(garbage.rest.as_deref(), Some("not json at all"));
+
+    let trailing = parse_line(&format!("{one} not json"));
+    assert_eq!(trailing.events.len(), 1);
+    assert_eq!(trailing.rest.as_deref(), Some("not json"));
+}
+
+#[test]
+fn concatenated_truncated_and_garbage_lines_lose_no_complete_event() {
+    let workspace = vault_with_journal("import-damaged", DAMAGED_EVENTS);
+    let store = TicketStore::open(workspace.path()).unwrap();
+
+    assert_eq!(journal_events(workspace.path()), 4);
+    let report = stored_report(&store);
+    assert_eq!(report["events"], 4);
+    assert_eq!(report["recovered_events"], 3);
+    assert_eq!(report["bad_events"], 2);
+    let fragments = report["bad_fragments"].as_array().unwrap();
+    assert_eq!(fragments[0]["line"], 2);
+    assert_eq!(
+        fragments[0]["text"],
+        r#"{"ts":"2026-11-10T18:21:10.101062700Z","key":"GH-3"#
+    );
+    assert_eq!(fragments[1]["line"], 5);
+    assert_eq!(
+        fragments[1]["text"],
+        r#"garbage {"ts":"2026-11-11T08:00:00Z"}"#
+    );
+}
+
+#[test]
+fn the_real_sample_journal_imports_every_json_object_it_holds() {
+    let present: usize = REAL_EVENTS
+        .lines()
+        .map(|line| {
+            serde_json::Deserializer::from_str(line)
+                .into_iter::<serde_json::Value>()
+                .filter(Result::is_ok)
+                .count()
+        })
+        .sum();
+    let workspace = vault_with_journal("import-real-journal", REAL_EVENTS);
+    let store = TicketStore::open(workspace.path()).unwrap();
+
+    assert_eq!(present, 705);
+    assert_eq!(journal_events(workspace.path()), present);
+    let report = stored_report(&store);
+    assert_eq!(report["events"], present);
+    assert_eq!(report["recovered_events"], 5);
+    assert_eq!(report["bad_events"], 0);
+    assert!(report["bad_fragments"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn the_repair_adds_only_the_missing_events_once() {
+    let workspace = vault_with_journal("import-repair", DAMAGED_EVENTS);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    store
+        .database()
+        .write(|transaction| {
+            transaction.execute(
+                "DELETE FROM ticket_events WHERE ticket_key IN ('GH-385', 'GH-343')",
+                [],
+            )?;
+            transaction.execute("DELETE FROM meta WHERE key = ?1", [META_JOURNAL_REPAIRED])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(journal_events(workspace.path()), 2);
+
+    for _ in 0..2 {
+        store
+            .database()
+            .write(|transaction| repair_journal(transaction, workspace.path()))
+            .unwrap();
+        assert_eq!(journal_events(workspace.path()), 4);
+    }
+
+    let report = stored_report(&store);
+    assert_eq!(report["repaired_events"], 0);
+    assert_eq!(report["events"], 6);
+    assert_eq!(report["bad_events"], 2);
+    let marker = store
+        .database()
+        .read(|connection| {
+            Ok(crate::state_access::meta_get(
+                connection,
+                META_JOURNAL_REPAIRED,
+            )?)
+        })
+        .unwrap();
+    assert!(marker.is_some());
 }

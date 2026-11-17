@@ -25,6 +25,9 @@ pub const MARK_ARCHIVED: &str =
 pub const SELECT_ARCHIVABLE: &str = "SELECT data FROM tickets WHERE archived = 0 AND status IN ('done', 'cancelled') AND updated_at_ms < ?1";
 /// Appends one journal event.
 pub const INSERT_EVENT: &str = "INSERT INTO ticket_events (at_ms, ticket_key, from_status, to_status, actor, reason, session_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+/// Appends one journal event unless an identical one (same instant, key, transition, actor,
+/// reason and session) is already there.
+pub const INSERT_EVENT_IF_ABSENT: &str = "INSERT INTO ticket_events (at_ms, ticket_key, from_status, to_status, actor, reason, session_id) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS (SELECT 1 FROM ticket_events WHERE at_ms = ?1 AND ticket_key = ?2 AND from_status IS ?3 AND to_status = ?4 AND actor = ?5 AND reason IS ?6 AND session_id IS ?7)";
 /// The newest events, optionally of one ticket (`?1` NULL means all), newest first.
 pub const SELECT_EVENTS: &str = "SELECT at_ms, ticket_key, from_status, to_status, actor, reason, session_id FROM ticket_events WHERE (?1 IS NULL OR ticket_key = ?1) ORDER BY id DESC LIMIT ?2";
 /// Reads one `meta` row.
