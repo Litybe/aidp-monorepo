@@ -165,19 +165,20 @@ Every string in a step's `with` (nested lists and objects included) may hold `{{
 
 ## Storage
 
-Per ticket, under `<vault>/Pipelines/<repo>/<KEY>/flow/`:
+Flow state lives in the SQLite state database (`<state_dir>/state.db`), never in the vault:
 
-| File | Content |
+| Table | Content |
 |---|---|
-| `state.json` | The frozen definition (with its version), step states, outputs, iterations, timestamps, `effects_applied`. Written atomically, before each effect. |
-| `journal.jsonl` | One line per transition: step, from, to, reason, actor, time. |
-| `_flow.md` | Generated note. Never edit it. |
+| `flows` | One row per ticket key: repo, service, flow, status, current step, activity flag, update time, report counter, the state JSON (the frozen definition with its version, step states, outputs, iterations, timestamps, `effects_applied`; written before each effect) and the runtime JSON (sessions, waits, inbox). The active runs are read through a partial index. |
+| `flow_journal` | One row per transition: step, from, to, reason, actor, time. |
 
-Index of active runs: `~/.aidp/gateway/flows/index.json`. No secret goes in `state.json` or the journal.
+Agents and operators read a run with `aidp flow status <KEY>` (the stored state, JSON) or `GET /api/flows/<KEY>` and `GET /api/flows/<KEY>/journal`. Under `<vault>/Pipelines/<repo>/<KEY>/flow/` only documents remain: `reports/<n>.md` (numbered by the counter of the `flows` row) and `inputs/`.
+
+The first start of the daemon imports the legacy `state.json`, `runtime.json`, `journal.jsonl` and `<state_dir>/flows/index.json` once (marker `flows_imported:<vault>` in `meta`); the old files are never modified or deleted. No secret goes in the state or the journal.
 
 ## Effects and restart recovery
 
-Every effect has a deterministic id `<step>:<iteration>:<kind>`. The executor records applied ids in `state.json`; an effect already applied is never replayed.
+Every effect has a deterministic id `<step>:<iteration>:<kind>`. The executor records applied ids in the flow state; an effect already applied is never replayed.
 
 At daemon start the executor reloads active runs and then:
 
@@ -222,7 +223,7 @@ entries:
 - `keep`: top-level steps before `step` that still run (workspace preparation, checkout).
 - `outputs`: outputs stored on skipped steps (by step id, loop body steps included), read by the
   conditions after `step` as if those steps had run.
-- The run records `entry` in `state.json`. `POST /api/flows` (and `POST /api/tickets/:key/flow`)
+- The run records `entry` in the flow state. `POST /api/flows` (and `POST /api/tickets/:key/flow`)
   accept `entry`; an unknown entry answers `404`.
 - Validation refuses (`bad_entry`) a `step` that is not a top-level step, a `keep` that is not a
   top-level step before it, and `outputs` of an unknown step.
