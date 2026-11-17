@@ -1,6 +1,8 @@
 //! `aidp state rebind`: points a state database at a vault that moved or was renamed. Rewrites the
 //! recorded vault root, the import markers keyed by vault path and the absolute paths stored in
-//! the run rows; the tickets, flows and sessions hold no absolute path, so they are untouched.
+//! the run rows and the recorded legacy note paths. A stored value is rewritten once, and only when it
+//! is the old root or lies under it at a path-component boundary; JSON documents are parsed and their
+//! string values rewritten. Everything runs in one transaction.
 
 use crate::models::constants::flow_sql::{META_FLOWS_IMPORTED_PREFIX, META_FLOWS_REPORT_PREFIX};
 use crate::models::state_rebind_report::StateRebindReport;
@@ -21,7 +23,10 @@ const KEYED_PREFIXES: [&str; 4] = [
 const VERBATIM_PREFIX: &str = "\\\\?\\";
 const SELECT_RUN_PATHS: &str =
     "SELECT run_id, run_dir, workspace_root, vault_root, data, native FROM runs";
-const UPDATE_RUN_PATHS: &str = "UPDATE runs SET run_dir = ?2, workspace_root = ?3, vault_root = ?4, data = ?5, native = ?6 WHERE run_id = ?1";
+const UPDATE_RUN_PATHS: &str = "UPDATE runs SET run_dir = ?2, workspace_root = ?3, vault_root = ?4, data = ?5, native = ?6, revision = revision + 1 WHERE run_id = ?1";
+const SELECT_NOTE_PATHS: &str = "SELECT path FROM ticket_imported_notes";
+const UPDATE_NOTE_PATH: &str = "UPDATE ticket_imported_notes SET path = ?2 WHERE path = ?1";
+const SELECT_MARKERS: &str = "SELECT key, value FROM meta WHERE key LIKE ?1 ESCAPE '\\'";
 
 type RunPathRow = (
     String,
@@ -32,7 +37,8 @@ type RunPathRow = (
     Option<String>,
 );
 
-/// Re-points the database at `new_vault`, which must be an existing directory.
+/// Re-points the database at `new_vault`, which must be an existing directory. The caller holds the
+/// daemon lock; everything is rewritten in one transaction.
 pub fn rebind(database: &StateDb, new_vault: &Path) -> anyhow::Result<StateRebindReport> {
     if !new_vault.is_dir() {
         bail!("{} is not an existing directory", new_vault.display());
@@ -40,45 +46,137 @@ pub fn rebind(database: &StateDb, new_vault: &Path) -> anyhow::Result<StateRebin
     let new_root = aidp_state::vault_binding::normalize(new_vault)
         .display()
         .to_string();
-    database.write(|transaction| {
-        let old_root = meta_get(transaction, META_VAULT_ROOT)?;
-        let mut report = StateRebindReport {
-            old_root: old_root.clone(),
-            new_root: new_root.clone(),
-            ..StateRebindReport::default()
-        };
-        meta_set(transaction, META_VAULT_ROOT, &new_root)?;
-        let Some(old) = old_root.filter(|old| *old != new_root) else {
-            return Ok(report);
-        };
-        report.markers_renamed = rename_markers(transaction, &old, &new_root)?;
-        report.runs_rewritten = rewrite_runs(transaction, &old, &new_root)?;
-        Ok(report)
-    })
+    database.write(|transaction| rebind_to(transaction, &new_root))
 }
 
-fn under(path: &str, root: &str) -> Option<String> {
-    let rest = path.strip_prefix(root)?;
-    (rest.is_empty() || rest.starts_with(['/', '\\'])).then(|| rest.to_string())
+/// The rewrite itself, inside the caller's transaction.
+pub(crate) fn rebind_to(
+    transaction: &Connection,
+    new_root: &str,
+) -> anyhow::Result<StateRebindReport> {
+    let new_root = trim_separators(new_root);
+    let old_root = meta_get(transaction, META_VAULT_ROOT)?;
+    let mut report = StateRebindReport {
+        old_root: old_root.clone(),
+        new_root: new_root.clone(),
+        ..StateRebindReport::default()
+    };
+    meta_set(transaction, META_VAULT_ROOT, &new_root)?;
+    let Some(old) = old_root
+        .map(|old| trim_separators(&old))
+        .filter(|old| *old != new_root && !old.is_empty())
+    else {
+        return Ok(report);
+    };
+    let mapping = Mapping::new(&old, &new_root);
+    report.markers_renamed = rename_markers(transaction, &mapping)?;
+    report.runs_rewritten = rewrite_runs(transaction, &mapping)?;
+    report.notes_rewritten = rewrite_note_paths(transaction, &mapping)?;
+    Ok(report)
 }
 
-fn rename_markers(connection: &Connection, old: &str, new: &str) -> anyhow::Result<usize> {
+fn trim_separators(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        path.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn plain(path: &str) -> &str {
+    path.strip_prefix(VERBATIM_PREFIX).unwrap_or(path)
+}
+
+fn has_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// The text after `root` when `path` is `root` itself or lies under it at a component boundary.
+fn under<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    let head = path.get(..root.len())?;
+    let same = if has_drive(root) {
+        head[..1].eq_ignore_ascii_case(&root[..1]) && head[1..] == root[1..]
+    } else {
+        head == root
+    };
+    let rest = &path[root.len()..];
+    (same && (rest.is_empty() || rest.starts_with(['/', '\\']))).then_some(rest)
+}
+
+/// The old root and its new location, in the verbatim and the plain spelling.
+struct Mapping {
+    pairs: Vec<(String, String)>,
+}
+
+impl Mapping {
+    fn new(old: &str, new: &str) -> Self {
+        let mut pairs = vec![(old.to_string(), new.to_string())];
+        let plain_pair = (plain(old).to_string(), plain(new).to_string());
+        if plain_pair != pairs[0] {
+            pairs.push(plain_pair);
+        }
+        pairs.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+        Self { pairs }
+    }
+
+    /// The value moved to the new root, computed once; `None` when it is not under the old one.
+    fn value(&self, text: &str) -> Option<String> {
+        self.pairs
+            .iter()
+            .find_map(|(from, to)| under(text, from).map(|rest| format!("{to}{rest}")))
+    }
+
+    fn json(&self, value: &mut serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => match self.value(text) {
+                Some(moved) => {
+                    *text = moved;
+                    true
+                }
+                None => false,
+            },
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .fold(false, |changed, item| self.json(item) | changed),
+            serde_json::Value::Object(fields) => fields
+                .values_mut()
+                .fold(false, |changed, item| self.json(item) | changed),
+            _ => false,
+        }
+    }
+
+    /// The JSON text with its string values moved, or `None` when nothing moved or it is not JSON.
+    fn json_text(&self, text: &str) -> Option<String> {
+        let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
+        self.json(&mut value).then(|| value.to_string())
+    }
+}
+
+fn rename_markers(connection: &Connection, mapping: &Mapping) -> anyhow::Result<usize> {
     let mut renamed = 0;
     for prefix in KEYED_PREFIXES {
-        let mut statement = connection.prepare("SELECT key, value FROM meta WHERE key LIKE ?1")?;
+        let mut statement = connection.prepare(SELECT_MARKERS)?;
         let rows = statement
             .query_map([format!("{}%", prefix.replace('%', "\\%"))], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         for (key, value) in rows {
-            let Some(tail) = key.strip_prefix(prefix).and_then(|path| under(path, old)) else {
+            let Some(tree) = key
+                .strip_prefix(prefix)
+                .and_then(|path| mapping.value(path))
+            else {
                 continue;
             };
-            let value = value.replace(old, new);
+            let value = mapping
+                .json_text(&value)
+                .or_else(|| mapping.value(&value))
+                .unwrap_or(value);
             connection.execute(
                 "INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)",
-                [format!("{prefix}{new}{tail}"), value],
+                [format!("{prefix}{tree}"), value],
             )?;
             connection.execute("DELETE FROM meta WHERE key = ?1", [&key])?;
             renamed += 1;
@@ -87,29 +185,7 @@ fn rename_markers(connection: &Connection, old: &str, new: &str) -> anyhow::Resu
     Ok(renamed)
 }
 
-fn plain(path: &str) -> &str {
-    path.strip_prefix(VERBATIM_PREFIX).unwrap_or(path)
-}
-
-fn json_escaped(path: &str) -> String {
-    path.replace('\\', "\\\\")
-}
-
-fn replace_everywhere(text: &str, pairs: &[(String, String)]) -> String {
-    pairs
-        .iter()
-        .fold(text.to_string(), |text, (from, to)| text.replace(from, to))
-}
-
-fn rewrite_runs(connection: &Connection, old: &str, new: &str) -> anyhow::Result<usize> {
-    let texts = [
-        (old.to_string(), new.to_string()),
-        (plain(old).to_string(), plain(new).to_string()),
-    ];
-    let in_json: Vec<(String, String)> = texts
-        .iter()
-        .map(|(from, to)| (json_escaped(from), json_escaped(to)))
-        .collect();
+fn rewrite_runs(connection: &Connection, mapping: &Mapping) -> anyhow::Result<usize> {
     let rows: Vec<RunPathRow> = {
         let mut statement = connection.prepare(SELECT_RUN_PATHS)?;
         let rows = statement
@@ -128,10 +204,15 @@ fn rewrite_runs(connection: &Connection, old: &str, new: &str) -> anyhow::Result
     };
     let mut rewritten = 0;
     for (run_id, run_dir, workspace, vault, data, native) in rows {
-        let touched = |text: &str| texts.iter().any(|(from, _)| under(text, from).is_some());
-        let moves =
-            touched(&run_dir) || touched(&workspace) || vault.as_deref().is_some_and(touched);
-        if !moves {
+        let new_dir = mapping.value(&run_dir);
+        let new_workspace = mapping.value(&workspace);
+        let new_vault = vault.as_deref().and_then(|text| mapping.value(text));
+        let new_data = mapping.json_text(&data);
+        let new_native = native.as_deref().and_then(|text| mapping.json_text(text));
+        if [&new_dir, &new_workspace, &new_vault, &new_data, &new_native]
+            .iter()
+            .all(|moved| moved.is_none())
+        {
             continue;
         }
         connection
@@ -139,19 +220,33 @@ fn rewrite_runs(connection: &Connection, old: &str, new: &str) -> anyhow::Result
                 UPDATE_RUN_PATHS,
                 rusqlite::params![
                     run_id,
-                    replace_everywhere(&run_dir, &texts),
-                    replace_everywhere(&workspace, &texts),
-                    vault
-                        .as_deref()
-                        .map(|text| replace_everywhere(text, &texts)),
-                    replace_everywhere(&data, &in_json),
-                    native
-                        .as_deref()
-                        .map(|text| replace_everywhere(text, &in_json)),
+                    new_dir.unwrap_or(run_dir),
+                    new_workspace.unwrap_or(workspace),
+                    new_vault.or(vault),
+                    new_data.unwrap_or(data),
+                    new_native.or(native),
                 ],
             )
             .with_context(|| format!("rewriting the paths of run {run_id}"))?;
         rewritten += 1;
+    }
+    Ok(rewritten)
+}
+
+fn rewrite_note_paths(connection: &Connection, mapping: &Mapping) -> anyhow::Result<usize> {
+    let paths = {
+        let mut statement = connection.prepare(SELECT_NOTE_PATHS)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    let mut rewritten = 0;
+    for path in paths {
+        if let Some(moved) = mapping.value(&path) {
+            connection.execute(UPDATE_NOTE_PATH, [&path, &moved])?;
+            rewritten += 1;
+        }
     }
     Ok(rewritten)
 }
