@@ -618,8 +618,8 @@ pub struct Config {
 /// degrades the dispatcher to "run with defaults" rather than crashing every
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
-    match crate::state_access::config_file(vault_root) {
-        Ok(file) => load_file(&file),
+    match crate::state_access::state_dir(vault_root) {
+        Ok(dir) => crate::store::cached_config(&dir),
         Err(_) => Config::default(),
     }
 }

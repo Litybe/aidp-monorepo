@@ -1,0 +1,24 @@
+//! SQL and `meta` keys of the sessions table.
+
+/// `meta` row marking the legacy `sessions/<id>.json` files as imported.
+pub const META_SESSIONS_IMPORTED: &str = "sessions_imported";
+/// Extension of a legacy session record.
+pub const LEGACY_RECORD_EXTENSION: &str = ".json";
+/// Rows a `search` with no limit returns.
+pub const DEFAULT_SEARCH_LIMIT: usize = 200;
+
+pub const UPSERT_SESSION: &str = "INSERT INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, project_name = excluded.project_name, status = excluded.status, is_final = excluded.is_final, started_at = excluded.started_at, ended_at = excluded.ended_at, archived = excluded.archived, template_id = excluded.template_id, target = excluded.target, title = excluded.title, origin_kind = excluded.origin_kind, origin_ref = excluded.origin_ref, ticket_key = excluded.ticket_key, workspace_key = excluded.workspace_key, cost_usd = excluded.cost_usd, data = excluded.data";
+pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
+pub const SELECT_SESSION: &str = "SELECT data FROM sessions WHERE id = ?1";
+pub const SESSION_EXISTS: &str = "SELECT 1 FROM sessions WHERE id = ?1";
+pub const DELETE_SESSION: &str = "DELETE FROM sessions WHERE id = ?1";
+pub const SELECT_OPEN_SESSIONS: &str =
+    "SELECT data FROM sessions WHERE is_final = 0 ORDER BY started_at";
+pub const COUNT_SESSIONS: &str = "SELECT COUNT(*) FROM sessions";
+pub const SELECT_ORPHANED_IDS: &str =
+    "SELECT id FROM sessions WHERE status = 'orphaned' ORDER BY id";
+pub const WORKSPACE_IN_USE: &str =
+    "SELECT 1 FROM sessions WHERE workspace_key = ?1 AND archived = 0 AND id != ?2 LIMIT 1";

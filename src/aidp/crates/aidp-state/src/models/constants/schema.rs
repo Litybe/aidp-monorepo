@@ -7,4 +7,6 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0002_tickets.sql"),
     include_str!("../../../migrations/0003_runs.sql"),
     include_str!("../../../migrations/0004_flows.sql"),
+    include_str!("../../../migrations/0005_sessions.sql"),
+    include_str!("../../../migrations/0006_ticket_updates.sql"),
 ];

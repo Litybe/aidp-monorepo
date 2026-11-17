@@ -139,6 +139,7 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         projects,
         bus,
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: Some(skill_root),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -431,6 +432,7 @@ fn dispatcher_with_snapshot(
         projects,
         bus: bus.clone(),
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -442,17 +444,14 @@ fn dispatcher_with_snapshot(
     (d, bus, vault_ws, state_ws)
 }
 
-/// The persisted dispatcher state file of the vault at `vault_root`.
-fn dispatcher_state_file(vault_root: &Path) -> PathBuf {
-    aidp_tickets::state_access::state_dir(vault_root)
-        .unwrap()
-        .join("dispatcher.json")
+/// The persisted dispatcher state of the vault at `vault_root`, `None` before the first write.
+fn persisted_dispatcher_state(vault_root: &Path) -> Option<Value> {
+    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE)
 }
 
 #[test]
 fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
     let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("busy-held", None);
-    let state_file = dispatcher_state_file(vault_ws.path());
 
     let busy_report = {
         let _held = d.tick_lock.lock().unwrap();
@@ -463,7 +462,7 @@ fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
     assert_eq!(busy_report["lastReason"], json!("test"));
     assert_eq!(busy_report["launched"], json!([]));
     assert!(
-        !state_file.exists(),
+        persisted_dispatcher_state(vault_ws.path()).is_none(),
         "a busy tick must not write the dispatcher state"
     );
     let tick_events = bus
@@ -847,6 +846,7 @@ fn dispatcher_waiting_with_template(
         projects,
         bus: bus.clone(),
         state: Mutex::new(state),
+        last_written_state: Mutex::new(None),
         skill_root: Some(skill_root.to_path_buf()),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -1288,9 +1288,7 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     );
 
     // The persisted `.state/dispatcher.json` carries the same shape.
-    let state_file = dispatcher_state_file(d.vault_root.as_path());
-    let persisted: Value =
-        serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    let persisted = persisted_dispatcher_state(d.vault_root.as_path()).unwrap();
     let persisted_skipped = persisted["lastPlan"]["skipped"]
         .as_array()
         .expect("lastPlan.skipped must be an array");

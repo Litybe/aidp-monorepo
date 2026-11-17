@@ -1731,12 +1731,11 @@ fn parse_query(q: &str) -> HashMap<String, String> {
 }
 
 fn status_json(app: &App) -> Value {
-    let all = app.sessions.list(None, None, 100_000);
     let autos = app.automations.list();
     json!({
         "uptimeSec": (now_ms() - app.started_ms) / 1000,
         "startedAt": app.started_at,
-        "sessions": { "running": app.sessions.running_count(), "queued": app.sessions.queue_depth(), "total": all.len() },
+        "sessions": { "running": app.sessions.running_count(), "queued": app.sessions.queue_depth(), "total": app.sessions.total() },
         "automations": { "enabled": autos.iter().filter(|a| a.enabled).count(), "total": autos.len() },
         "hooksEnabled": !app.hook_token.is_empty(),
         "skillRoot": app.skill_root.as_ref().map(|p| p.display().to_string()),
@@ -3099,7 +3098,11 @@ fn route(
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
             let group_by = qs(QUERY_GROUP_BY).unwrap_or_else(|| DEFAULT_USAGE_GROUP.to_string());
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.query(&crate::models::SessionQuery {
+                from: from.clone(),
+                to: to.clone(),
+                ..Default::default()
+            });
             if crate::ticket_cost::is_contextual_group(&group_by) {
                 let report = crate::cost_routes::usage_report(
                     &all,
@@ -3122,12 +3125,15 @@ fn route(
         (Method::Get, ["cost", "anomalies"]) => {
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.query(&crate::models::SessionQuery {
+                from: from.clone(),
+                to: to.clone(),
+                ..Default::default()
+            });
             let report = crate::cost_routes::anomaly_report(&all, from.as_deref(), to.as_deref());
             Reply::Json(HTTP_OK, json!(report))
         }
         (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
-            let all = app.sessions.list(None, None, 100_000);
             let keys: Option<Vec<String>> = qs(QUERY_KEYS).map(|raw| {
                 raw.split(',')
                     .map(str::trim)
@@ -3135,12 +3141,17 @@ fn route(
                     .map(str::to_string)
                     .collect()
             });
+            let all = app.sessions.query(&crate::models::SessionQuery {
+                tickets: keys.clone(),
+                with_ticket: true,
+                ..Default::default()
+            });
             let report =
                 crate::cost_routes::ticket_costs_report(&all, &app.vault_root, keys.as_deref());
             Reply::Json(HTTP_OK, json!(report))
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.ticket_window_records(key);
             let rate_limit = app.sessions.rate_limit();
             match crate::cost_routes::ticket_cost_report(
                 key,
@@ -3156,7 +3167,10 @@ fn route(
             Method::Get,
             ["tickets", key, crate::routes::TICKET_COST_SEGMENT, crate::issue_cost::DETAIL_SEGMENT],
         ) => {
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.query(&crate::models::SessionQuery {
+                ticket: Some(key.to_string()),
+                ..Default::default()
+            });
             Reply::Json(
                 HTTP_OK,
                 json!(crate::issue_cost::issue_cost_report(
@@ -3189,6 +3203,7 @@ fn route(
                 service: qs(QUERY_SERVICE),
                 source,
                 archived: false,
+                updated_since_ms: None,
             };
             let names_finished = filter
                 .status

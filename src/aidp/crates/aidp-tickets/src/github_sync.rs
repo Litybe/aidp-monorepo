@@ -851,11 +851,22 @@ pub fn push_labels(
     port: &dyn GithubPort,
     repos: &[GithubRepo],
 ) -> (u32, Vec<String>) {
+    push_labels_since(store, port, repos, None)
+}
+
+/// [`push_labels`] limited to the mirrors written after `since_ms` (all of them when `None`).
+pub fn push_labels_since(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    repos: &[GithubRepo],
+    since_ms: Option<i64>,
+) -> (u32, Vec<String>) {
     let cfg = &store.config().github;
     let mut pushed = 0;
     let mut errors = Vec::new();
     let mirrors = store.list(&ListFilter {
         source: Some(Source::Github),
+        updated_since_ms: since_ms,
         ..ListFilter::default()
     });
     for ticket in mirrors {
@@ -885,11 +896,20 @@ pub fn push_labels(
 
 /// [`push_labels`] over every configured repository: the daemon's write-back after a transition.
 pub fn push_configured_labels(store: &TicketStore, port: &dyn GithubPort) -> (u32, Vec<String>) {
+    push_configured_labels_since(store, port, None)
+}
+
+/// [`push_configured_labels`] limited to the mirrors written after `since_ms`.
+pub fn push_configured_labels_since(
+    store: &TicketStore,
+    port: &dyn GithubPort,
+    since_ms: Option<i64>,
+) -> (u32, Vec<String>) {
     let repos = store.config().github.repos.clone();
     if repos.is_empty() {
         return (0, Vec::new());
     }
-    push_labels(store, port, &repos)
+    push_labels_since(store, port, &repos, since_ms)
 }
 
 /// Applies `change` on GitHub, then records the new labels on the mirror.

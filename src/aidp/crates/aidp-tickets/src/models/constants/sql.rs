@@ -32,6 +32,9 @@ pub const UPSERT_META: &str = "INSERT INTO meta (key, value) VALUES (?1, ?2) ON 
 /// Keys of the live bug tickets.
 pub const SELECT_BUG_KEYS: &str =
     "SELECT key FROM tickets WHERE issue_type = 'Bug' AND archived = 0";
+/// The latest write time of the live tickets of one source written after an instant.
+pub const SELECT_LATEST_UPDATE: &str =
+    "SELECT MAX(updated_at_ms) FROM tickets WHERE source = ?1 AND updated_at_ms > ?2 AND archived = 0";
 /// The live ticket of a service (case-insensitive) carrying a PR number.
 pub const SELECT_BY_PR: &str = "SELECT data FROM tickets WHERE pr_number = ?1 AND service = ?2 COLLATE NOCASE AND archived = 0 ORDER BY created_at_ms, key LIMIT 1";
 /// Every ticket key, archived included.

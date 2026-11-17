@@ -193,6 +193,7 @@ pub fn list(store: &TicketStore, query: ListQuery, fmt: Format) -> anyhow::Resul
         service,
         source,
         archived,
+        updated_since_ms: None,
     };
     let mut tickets = store.list(&filter);
     if let Some(want) = &reason {

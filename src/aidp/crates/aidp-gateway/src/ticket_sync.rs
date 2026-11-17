@@ -6,9 +6,11 @@
 
 use aidp_integrations::github_issues::GhIssuePort;
 use aidp_tickets::github_sync::{self, SyncOptions};
+use aidp_tickets::model::Source;
 use aidp_tickets::models::github_port::GithubPort;
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +28,25 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// When the last periodic pull ended.
 static LAST_PULL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Per vault, the write time of the latest mirror whose label was pushed: later writes are pending.
+static PUSH_WATERMARKS: Mutex<Option<HashMap<PathBuf, i64>>> = Mutex::new(None);
+
+fn watermark_of(vault_root: &Path) -> Option<i64> {
+    PUSH_WATERMARKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|marks| marks.get(vault_root).copied())
+}
+
+fn set_watermark(vault_root: &Path, at_ms: i64) {
+    PUSH_WATERMARKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(vault_root.to_path_buf(), at_ms);
+}
 
 /// The query of `POST /api/tickets/sync`.
 #[derive(Debug, Clone, Default)]
@@ -108,12 +129,10 @@ pub fn ticket_view(ticket: &aidp_tickets::model::Ticket) -> Value {
 }
 
 /// Called by every dispatcher tick: starts, on a background thread, the periodic pull when it is
-/// due and the label write-back. No repository configured: nothing happens.
-pub fn after_tick(vault_root: &Path) {
-    let Ok(store) = TicketStore::open(vault_root) else {
-        return;
-    };
-    let cfg = store.config().github.clone();
+/// due and the label write-back when a mirror changed since the last push. No repository
+/// configured, or nothing to pull or push: no thread, no write, one indexed aggregate at most.
+pub fn after_tick(store: &TicketStore) {
+    let cfg = &store.config().github;
     if cfg.repos.is_empty() {
         return;
     }
@@ -121,10 +140,17 @@ pub fn after_tick(vault_root: &Path) {
         let last = LAST_PULL.lock().unwrap_or_else(|e| e.into_inner());
         last.is_none_or(|at| at.elapsed() >= Duration::from_secs(u64::from(cfg.sync_minutes) * 60))
     };
+    let push_due = match watermark_of(store.vault_root()) {
+        None => true,
+        Some(mark) => store.latest_update_since(Source::Github, mark).is_some(),
+    };
+    if !pull_due && !push_due {
+        return;
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let vault = PathBuf::from(vault_root);
+    let vault = PathBuf::from(store.vault_root());
     std::thread::spawn(move || {
         let port = Arc::new(GhIssuePort::new());
         background_pass(&vault, port.as_ref(), pull_due);
@@ -145,7 +171,12 @@ pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> 
             Err(e) => json!({ "error": format!("{e:#}") }),
         };
     }
-    let (pushed, errors) = github_sync::push_configured_labels(&store, port);
+    let since = watermark_of(vault_root);
+    let latest = store.latest_update_since(Source::Github, since.unwrap_or(-1));
+    let (pushed, errors) = github_sync::push_configured_labels_since(&store, port, since);
+    if errors.is_empty() {
+        set_watermark(vault_root, latest.or(since).unwrap_or_default());
+    }
     json!({ "labelsPushed": pushed, "errors": errors })
 }
 

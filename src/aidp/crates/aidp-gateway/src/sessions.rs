@@ -11,6 +11,7 @@ use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
+use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
@@ -18,6 +19,7 @@ use crate::models::enums::{
     MessageRole, PermissionMode, SessionEventKind, SessionKind, SessionStatus, StreamMessageType,
     TextBlockType,
 };
+use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
     AgentTask, ApiRefusal, ContentBlock, ContextUsage, LogSessionEvent, ProjectRef, ReplyContent,
@@ -30,7 +32,7 @@ use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{
     apply_task_result, apply_task_tool_use, context_usage, record_compaction,
 };
-use crate::store::{append_jsonl, ensure_dir, read_json, read_jsonl, write_json};
+use crate::store::{append_jsonl, ensure_dir, read_jsonl};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
@@ -96,10 +98,8 @@ const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// Attempts to read a session record a concurrent writer is replacing at load time.
-const RECORD_READ_ATTEMPTS: u32 = 50;
-/// Pause between two attempts of [`RECORD_READ_ATTEMPTS`].
-const RECORD_READ_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+/// Days of sessions the share of a rate-limit window reads (the longest window is seven).
+const WINDOW_LOOKBACK_DAYS: i64 = 8;
 const MSG_SYSTEM: &str = "system";
 const MSG_ASSISTANT: &str = "assistant";
 const MSG_USER: &str = "user";
@@ -498,7 +498,10 @@ pub struct SessionManager {
     /// The gateway state dir — the PARENT of `dir` (the `state_dir` argument
     /// of `load`). Where the rate-limit history and the queue file live.
     state_dir: PathBuf,
+    /// The records that are not final (queued or running) plus none of the past ones: the
+    /// rest live in the `sessions` table.
     index: Mutex<HashMap<String, SessionRecord>>,
+    database: Arc<aidp_state::StateDb>,
     live: Mutex<HashMap<String, Arc<Live>>>,
     bus: Arc<Bus>,
     projects: Arc<Projects>,
@@ -549,7 +552,7 @@ fn flow_test_checkout(
 }
 
 /// The admission key of a record: its workspace, else the checkout at its cwd.
-fn workspace_key_of(record: &SessionRecord) -> String {
+pub(crate) fn workspace_key_of(record: &SessionRecord) -> String {
     match &record.workspace {
         Some(workspace) => workspace.key(),
         None => project_workspace(&record.cwd).key(),
@@ -1085,17 +1088,12 @@ pub(crate) fn kill_tree(child: &mut Child) {
 /// How long the stdout reader sleeps between two exit polls of its child.
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Reads a listed session record, retrying while a writer's remove-then-rename leaves it
-/// absent or partial, so a live record is never dropped from the loaded index.
-fn read_record_with_retry(file: &Path) -> Option<SessionRecord> {
-    for _ in 0..RECORD_READ_ATTEMPTS {
-        if let Some(rec) = read_json::<Option<SessionRecord>>(file, None) {
-            return Some(rec);
-        }
-        thread::sleep(RECORD_READ_RETRY_INTERVAL);
-    }
-    warn!("session record {} unreadable at load", file.display());
-    None
+/// The state database of `state_dir`; an in-memory one (logged) when the file cannot be opened.
+fn open_database(state_dir: &Path) -> Arc<aidp_state::StateDb> {
+    aidp_state::StateDb::shared(&aidp_state::db_path(state_dir)).unwrap_or_else(|error| {
+        error!("state database unavailable, sessions are kept in memory only: {error:#}");
+        Arc::new(aidp_state::StateDb::open_in_memory().expect("in-memory database"))
+    })
 }
 
 /// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.
@@ -1128,30 +1126,27 @@ impl SessionManager {
     ) -> Arc<Self> {
         let dir = state_dir.join("sessions");
         ensure_dir(&dir);
-        let mut index = HashMap::new();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if !name.ends_with(".json") {
-                    continue;
-                }
-                if let Some(mut rec) = read_record_with_retry(&p) {
-                    if rec.status == SessionStatus::Running {
-                        rec.status = SessionStatus::Orphaned;
-                        if rec.ended_at.is_none() {
-                            rec.ended_at = Some(now_iso());
-                        }
-                        let _ = write_json(&p, &rec);
-                    }
-                    index.insert(rec.id.clone(), rec);
-                }
-            }
+        let database = open_database(state_dir);
+        match crate::session_db::import_directory(&database, &dir) {
+            Ok(Some(imported)) => info!("imported {imported} legacy session record(s)"),
+            Ok(None) => {}
+            Err(error) => warn!("legacy sessions not imported: {error:#}"),
         }
-        info!("{} persisted session(s) loaded", index.len());
+        let mut index = HashMap::new();
+        for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
+            if rec.status == SessionStatus::Running {
+                rec.status = SessionStatus::Orphaned;
+                if rec.ended_at.is_none() {
+                    rec.ended_at = Some(now_iso());
+                }
+                if let Err(error) = crate::session_db::save(&database, &rec) {
+                    error!("cannot save session {}: {error:#}", rec.id);
+                }
+                continue;
+            }
+            index.insert(rec.id.clone(), rec);
+        }
+        info!("{} open session(s) loaded", index.len());
         let rate_limit = crate::usage::latest_live_snapshot(state_dir, now_ms());
         info!(
             "{}",
@@ -1169,6 +1164,7 @@ impl SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
             index: Mutex::new(index),
+            database,
             live: Mutex::new(HashMap::new()),
             bus,
             projects,
@@ -1332,35 +1328,54 @@ impl SessionManager {
         Ok(())
     }
 
-    fn meta_file(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.json"))
-    }
     fn events_file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.events.jsonl"))
     }
 
     fn save(&self, rec: &SessionRecord) {
-        if let Err(e) = write_json(&self.meta_file(&rec.id), rec) {
-            error!("cannot save session {}: {e}", rec.id);
+        if let Err(e) = crate::session_db::save(&self.database, rec) {
+            error!("cannot save session {}: {e:#}", rec.id);
         }
     }
 
     /// Mutate a record under the index lock, then persist a snapshot of it.
     fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
-        let snapshot;
-        let r;
-        {
+        let mut work = Some(f);
+        let cached = {
             let mut idx = lock(&self.index);
-            let rec = idx.get_mut(id)?;
-            r = f(rec);
-            snapshot = rec.clone();
-        }
+            idx.get_mut(id).and_then(|rec| {
+                let result = (work.take()?)(rec);
+                Some((result, rec.clone()))
+            })
+        };
+        let (result, snapshot) = match cached {
+            Some(done) => done,
+            None => {
+                let mut rec = crate::session_db::get(&self.database, id)?;
+                let result = (work.take()?)(&mut rec);
+                (result, rec)
+            }
+        };
         self.save(&snapshot);
-        Some(r)
+        self.evict_if_idle(id);
+        Some(result)
+    }
+
+    /// Drops a final record that no live session uses from the in-memory index.
+    fn evict_if_idle(&self, id: &str) {
+        let mut idx = lock(&self.index);
+        let idle = idx
+            .get(id)
+            .is_some_and(|rec| crate::session_db::is_final(rec.status))
+            && !lock(&self.live).contains_key(id);
+        if idle {
+            idx.remove(id);
+        }
     }
 
     fn snapshot(&self, id: &str) -> Option<SessionRecord> {
-        lock(&self.index).get(id).cloned()
+        let cached = lock(&self.index).get(id).cloned();
+        cached.or_else(|| crate::session_db::get(&self.database, id))
     }
 
     fn push_event(&self, id: &str, live: &Live, mut ev: Value) {
@@ -2015,9 +2030,7 @@ impl SessionManager {
             return false;
         }
         let key = workspace_key_of(record);
-        !lock(&self.index)
-            .values()
-            .any(|other| other.id != record.id && !other.archived && workspace_key_of(other) == key)
+        !crate::session_db::workspace_in_use(&self.database, &key, &record.id)
     }
 
     /// Removes the scratch worktree of an archived session, keeping unsaved work on a ref.
@@ -2175,6 +2188,7 @@ impl SessionManager {
         });
         lock(&self.live).remove(id);
         lock(&self.session_writer_groups).remove(id);
+        self.evict_if_idle(id);
         if let Some(rec) = rec {
             let mut d = Self::summary(&rec);
             d["exitCode"] = json!(code);
@@ -2787,16 +2801,81 @@ impl SessionManager {
         q: Option<&str>,
         limit: usize,
     ) -> Vec<SessionRecord> {
-        let mut all: Vec<SessionRecord> = lock(&self.index)
-            .values()
-            .filter(|s| status.map(|st| s.status == st).unwrap_or(true))
-            .filter(|s| project_id.map(|p| s.project_id == p).unwrap_or(true))
-            .filter(|s| q.map(|n| matches_q(s, n)).unwrap_or(true))
-            .cloned()
-            .collect();
-        all.sort_by(|a, b| b.started_at.cmp(&a.started_at));
-        all.truncate(if limit == 0 { 200 } else { limit });
-        all
+        self.query(&SessionQuery {
+            status,
+            project_id: project_id.map(str::to_string),
+            text: q.map(str::to_string),
+            limit: Some(if limit == 0 {
+                DEFAULT_SEARCH_LIMIT
+            } else {
+                limit
+            }),
+            ..SessionQuery::default()
+        })
+    }
+
+    /// The sessions matching `query`, newest first. Queued and running sessions are answered
+    /// from memory; every other read is one SQL statement with the filters pushed down, and a
+    /// row that is still open is replaced by its fresher in-memory copy.
+    pub fn query(&self, query: &SessionQuery) -> Vec<SessionRecord> {
+        let open_only = matches!(
+            query.status,
+            Some(SessionStatus::Queued | SessionStatus::Running)
+        ) && query.from.is_none()
+            && query.to.is_none()
+            && query.ticket.is_none()
+            && query.tickets.is_none()
+            && !query.with_ticket;
+        if open_only {
+            let mut found: Vec<SessionRecord> = lock(&self.index)
+                .values()
+                .filter(|s| query.status.is_none_or(|st| s.status == st))
+                .filter(|s| {
+                    query
+                        .project_id
+                        .as_deref()
+                        .is_none_or(|p| s.project_id == p)
+                })
+                .filter(|s| query.text.as_deref().is_none_or(|n| matches_q(s, n)))
+                .cloned()
+                .collect();
+            found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+            found.truncate(query.limit.unwrap_or(usize::MAX));
+            return found;
+        }
+        let mut found = crate::session_db::query(&self.database, query);
+        let idx = lock(&self.index);
+        for record in &mut found {
+            if let Some(fresh) = idx.get(&record.id) {
+                *record = fresh.clone();
+            }
+        }
+        found
+    }
+
+    /// The sessions of ticket `key` plus every session started in the last days, which is what
+    /// the share of a rate-limit window needs.
+    pub fn ticket_window_records(&self, key: &str) -> Vec<SessionRecord> {
+        let mut records = self.query(&SessionQuery {
+            ticket: Some(key.to_string()),
+            ..SessionQuery::default()
+        });
+        let since = chrono::Utc::now() - chrono::Duration::days(WINDOW_LOOKBACK_DAYS);
+        let recent = self.query(&SessionQuery {
+            from: Some(since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            ..SessionQuery::default()
+        });
+        for record in recent {
+            if !records.iter().any(|known| known.id == record.id) {
+                records.push(record);
+            }
+        }
+        records
+    }
+
+    /// How many sessions are stored, past ones included.
+    pub fn total(&self) -> usize {
+        crate::session_db::count(&self.database)
     }
 
     pub fn running_count(&self) -> usize {
@@ -2812,7 +2891,7 @@ impl SessionManager {
         if let Some(l) = lock(&self.live).get(id).cloned() {
             return lock(&l.events).clone();
         }
-        if lock(&self.index).contains_key(id) {
+        if lock(&self.index).contains_key(id) || crate::session_db::exists(&self.database, id) {
             read_jsonl(&self.events_file(id))
         } else {
             Vec::new()
@@ -3043,38 +3122,32 @@ impl SessionManager {
         if self.is_running(id) {
             let _ = self.cancel(id);
         }
-        if lock(&self.index).remove(id).is_none() {
+        let cached = lock(&self.index).remove(id).is_some();
+        let stored = crate::session_db::delete(&self.database, id).unwrap_or(false);
+        if !cached && !stored {
             return false;
         }
-        for f in [self.meta_file(id), self.events_file(id)] {
-            let _ = std::fs::remove_file(f);
-        }
+        let _ = std::fs::remove_file(self.events_file(id));
         true
     }
 
     /// Drop every `orphaned` session and return the purged ids.
     /// Never call `self.delete()` here: it locks the index and would deadlock.
     pub fn purge_orphaned(&self) -> Vec<String> {
-        let mut ids: Vec<String> = {
+        let mut ids = crate::session_db::orphaned_ids(&self.database).unwrap_or_default();
+        {
             let mut idx = lock(&self.index);
-            let ids: Vec<String> = idx
-                .values()
-                .filter(|r| r.status == SessionStatus::Orphaned)
-                .map(|r| r.id.clone())
-                .collect();
             for id in &ids {
                 idx.remove(id);
+                let _ = crate::session_db::delete(&self.database, id);
             }
-            ids
-        };
+        }
         ids.sort();
         if ids.is_empty() {
             return ids;
         }
         for id in &ids {
-            for f in [self.meta_file(id), self.events_file(id)] {
-                let _ = std::fs::remove_file(f);
-            }
+            let _ = std::fs::remove_file(self.events_file(id));
         }
         self.bus.emit(
             EVENT_PURGED,

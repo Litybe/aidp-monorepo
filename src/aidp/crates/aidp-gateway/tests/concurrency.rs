@@ -598,9 +598,8 @@ fn scenario_5_bus_subscriber_queue_is_bounded() {
 }
 
 fn session_file_status(state_dir: &Path, id: &str) -> Option<String> {
-    let path = state_dir.join(SESSIONS_DIR).join(format!("{id}.json"));
-    let record: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
-    record["status"].as_str().map(str::to_string)
+    let database = aidp_state::StateDb::open_in(state_dir).ok()?;
+    aidp_gateway::session_db::get(&database, id).map(|record| record.status.as_str().to_string())
 }
 
 #[test]

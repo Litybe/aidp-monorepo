@@ -70,6 +70,7 @@ pub mod run_costs;
 pub mod run_files;
 pub mod runs;
 pub mod session_context;
+pub mod session_db;
 pub mod session_error;
 pub mod sessions;
 pub mod settings_routes;

@@ -1,0 +1,248 @@
+//! The `sessions` table of the state database: where session records live once written.
+
+use crate::models::constants::session_sql::*;
+use crate::models::enums::SessionStatus;
+use crate::models::SessionQuery;
+use crate::sessions::{workspace_key_of, SessionRecord};
+use crate::store::read_json;
+use aidp_state::StateDb;
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
+use std::path::Path;
+
+/// True for a status no live process or queue entry is waiting on.
+pub fn is_final(status: SessionStatus) -> bool {
+    !matches!(status, SessionStatus::Queued | SessionStatus::Running)
+}
+
+fn write_row(
+    transaction: &Transaction,
+    sql: &str,
+    record: &SessionRecord,
+) -> anyhow::Result<usize> {
+    let data = serde_json::to_string(record)?;
+    Ok(transaction.execute(
+        sql,
+        params![
+            record.id,
+            record.project_id,
+            record.project_name,
+            record.status.as_str(),
+            i64::from(is_final(record.status)),
+            record.started_at,
+            record.ended_at,
+            i64::from(record.archived),
+            record.template_id,
+            record.target,
+            record.title,
+            record.origin.kind,
+            record.origin.r#ref,
+            crate::ticket_cost::ticket_of(record),
+            workspace_key_of(record),
+            record.cost_usd,
+            data
+        ],
+    )?)
+}
+
+pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<()> {
+    database.write(|transaction| write_row(transaction, UPSERT_SESSION, record).map(|_| ()))
+}
+
+fn decode(text: String) -> Option<SessionRecord> {
+    serde_json::from_str(&text)
+        .map_err(|error| tracing::warn!(%error, "stored session unreadable"))
+        .ok()
+}
+
+pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
+    database
+        .read(|connection| {
+            Ok(connection
+                .query_row(SELECT_SESSION, [id], |row| row.get::<_, String>(0))
+                .optional()?)
+        })
+        .ok()
+        .flatten()
+        .and_then(decode)
+}
+
+pub fn exists(database: &StateDb, id: &str) -> bool {
+    database
+        .read(|connection| {
+            Ok(connection
+                .query_row(SESSION_EXISTS, [id], |_| Ok(()))
+                .optional()?
+                .is_some())
+        })
+        .unwrap_or(false)
+}
+
+pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
+    database.write(|transaction| Ok(transaction.execute(DELETE_SESSION, [id])? > 0))
+}
+
+pub fn count(database: &StateDb) -> usize {
+    database
+        .read(
+            |connection| Ok(connection.query_row(COUNT_SESSIONS, [], |row| row.get::<_, i64>(0))?),
+        )
+        .map(|total| usize::try_from(total).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// Every record that is not final: queued or running.
+pub fn open_records(database: &StateDb) -> anyhow::Result<Vec<SessionRecord>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(SELECT_OPEN_SESSIONS)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().filter_map(decode).collect())
+    })
+}
+
+pub fn orphaned_ids(database: &StateDb) -> anyhow::Result<Vec<String>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(SELECT_ORPHANED_IDS)?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    })
+}
+
+/// True when another unarchived session uses the workspace `key`.
+pub fn workspace_in_use(database: &StateDb, key: &str, except_id: &str) -> bool {
+    database
+        .read(|connection| {
+            Ok(connection
+                .query_row(WORKSPACE_IN_USE, [key, except_id], |_| Ok(()))
+                .optional()?
+                .is_some())
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Default)]
+struct Filter {
+    clauses: Vec<String>,
+    values: Vec<SqlValue>,
+}
+
+impl Filter {
+    fn bind(&mut self, clause: &str, value: SqlValue) {
+        self.values.push(value);
+        let slot = format!("?{}", self.values.len());
+        self.clauses.push(clause.replace('?', &slot));
+    }
+}
+
+/// The records matching `query`, newest first, with every filter pushed into SQL.
+pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
+    let mut filter = Filter::default();
+    if let Some(status) = query.status {
+        filter.bind("status = ?", status.as_str().to_string().into());
+    }
+    if let Some(project) = &query.project_id {
+        filter.bind("project_id = ?", project.clone().into());
+    }
+    if let Some(text) = query.text.as_deref().map(|text| text.trim().to_lowercase()) {
+        if !text.is_empty() {
+            filter.values.push(text.into());
+            let slot = filter.values.len();
+            filter.clauses.push(format!(
+                "(instr(lower(COALESCE(title, '')), ?{slot}) > 0 OR instr(lower(COALESCE(template_id, '')), ?{slot}) > 0 OR instr(lower(COALESCE(target, '')), ?{slot}) > 0 OR instr(lower(project_name), ?{slot}) > 0)"
+            ));
+        }
+    }
+    if let Some(from) = &query.from {
+        filter.bind("started_at >= ?", from.clone().into());
+    }
+    if let Some(to) = &query.to {
+        filter.bind("started_at < ?", to.clone().into());
+    }
+    if let Some(ticket) = &query.ticket {
+        filter.bind("ticket_key = ?", ticket.clone().into());
+    }
+    if let Some(tickets) = &query.tickets {
+        let mut slots = Vec::new();
+        for ticket in tickets {
+            filter.values.push(ticket.clone().into());
+            slots.push(format!("?{}", filter.values.len()));
+        }
+        filter
+            .clauses
+            .push(format!("ticket_key IN ({})", slots.join(", ")));
+    }
+    if query.with_ticket {
+        filter.clauses.push("ticket_key IS NOT NULL".to_string());
+    }
+    let Filter { clauses, values } = filter;
+    let mut sql = String::from("SELECT data FROM sessions");
+    if !clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
+    }
+    sql.push_str(" ORDER BY started_at DESC");
+    if let Some(limit) = query.limit {
+        sql.push_str(&format!(" LIMIT {limit}"));
+    }
+    database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(&sql)?;
+            let rows = statement
+                .query_map(params_from_iter(values.iter()), |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows.into_iter().filter_map(decode).collect())
+        })
+        .map_err(|error| tracing::warn!(%error, "sessions not read"))
+        .unwrap_or_default()
+}
+
+/// Imports the legacy `sessions/<id>.json` records once; `None` when it already did.
+pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option<usize>> {
+    let imported = database.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_SESSIONS_IMPORTED],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .is_some())
+    })?;
+    if imported {
+        return Ok(None);
+    }
+    let mut records = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let is_record = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(LEGACY_RECORD_EXTENSION));
+            if !is_record {
+                continue;
+            }
+            match read_json::<Option<SessionRecord>>(&path, None) {
+                Some(record) => records.push(record),
+                None => tracing::warn!("session record {} unreadable at import", path.display()),
+            }
+        }
+    }
+    let total = database.write(|transaction| {
+        let mut inserted = 0;
+        for record in &records {
+            inserted += write_row(transaction, IMPORT_SESSION, record)?;
+        }
+        transaction.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            [META_SESSIONS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(inserted)
+    })?;
+    Ok(Some(total))
+}

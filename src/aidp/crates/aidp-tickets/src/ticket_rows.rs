@@ -143,6 +143,9 @@ pub(crate) fn query(
     if !filter.archived {
         conditions.push("archived = 0".to_string());
     }
+    if let Some(since) = filter.updated_since_ms {
+        conditions.push(format!("updated_at_ms > {since}"));
+    }
     let mut sql = SELECT_TICKETS.to_string();
     if !conditions.is_empty() {
         sql.push_str(" WHERE ");
