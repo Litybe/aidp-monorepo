@@ -57,3 +57,13 @@ nothing scans for the file.
 The only generated notes left are the navigation notes of `Knowledge/` (`_Knowledge.md`, `_<repo>.md`,
 `Features/_Features.md`). They are written when a run ends (`reconcile` on a finished Workflow run, a native
 run reaching a final status) and by `aidp knowledge index`; they read the `Knowledge/` tree only.
+
+## Flows, sessions and the dispatcher
+
+The same database holds the flow runs (`flows`, `flow_journal`), the sessions (`sessions`) and the
+dispatcher state (the `dispatcher_state` row of `meta`). The daemon loads only the queued and running
+sessions into memory; past sessions are read with SQL (status, project, ticket, time range, text,
+limit). A session's event log, `sessions/<id>.events.jsonl`, stays an append-only file read on demand.
+The legacy `flows/`, `sessions/<id>.json` and `dispatcher.json` files are imported once and never
+modified or deleted. The three 60 s loops (dispatcher, flow recovery, doctor) do indexed reads only
+and write nothing while the system is idle; `StateDb::io_counts` lets a test prove it.

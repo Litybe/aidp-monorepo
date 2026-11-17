@@ -4,7 +4,7 @@
 
 use crate::models::constants::pixellab::{
     BALANCE_KEYS, BALANCE_MAX_DEPTH, GENERATIONS_REMAINING_LABEL, MAX_RUNS_PER_TICKET,
-    MAX_STAGE_DEPTH, USAGE_FILE,
+    MAX_STAGE_DEPTH, META_PIXELLAB_BACKFILLED, USAGE_FILE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -264,6 +264,47 @@ pub fn record_run(state: &aidp_core::models::run_state::RunState) {
     ) {
         tracing::warn!(%error, run = %state.run_id, "pixellab usage not recorded");
     }
+}
+
+/// Reads the usage files of every run that has no recorded Pixellab usage, once per database
+/// (marker in `meta`), and stores what they hold. Returns how many runs received a summary.
+pub fn backfill_runs(database: &aidp_state::StateDb) -> anyhow::Result<usize> {
+    use rusqlite::OptionalExtension;
+    let done = database.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_PIXELLAB_BACKFILLED],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .is_some())
+    })?;
+    if done {
+        return Ok(0);
+    }
+    let mut filled = 0;
+    for (run_id, run_dir) in aidp_core::run::pixellab_missing(database)? {
+        let summary = summarize_run(&run_id, Path::new(&run_dir));
+        if summary.usage.stages == 0 && summary.balance.is_none() {
+            continue;
+        }
+        let usage = serde_json::to_string(&summary.usage).ok();
+        let balance = summary
+            .balance
+            .as_ref()
+            .and_then(|snapshot| serde_json::to_string(snapshot).ok());
+        aidp_core::run::record_pixellab(database, &run_id, usage.as_deref(), balance.as_deref())?;
+        filled += 1;
+    }
+    database.write(|transaction| {
+        transaction.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            [META_PIXELLAB_BACKFILLED, &chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    })?;
+    Ok(filled)
 }
 
 /// The newest of `candidates` by date, the first of equal dates.

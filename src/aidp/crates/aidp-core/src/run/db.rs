@@ -424,6 +424,17 @@ pub fn revision(database: &StateDb, run_id: &str) -> anyhow::Result<Option<i64>>
     })
 }
 
+/// The id and directory of every run with no recorded Pixellab usage or balance.
+pub fn pixellab_missing(database: &StateDb) -> anyhow::Result<Vec<(String, String)>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(SELECT_PIXELLAB_MISSING)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+}
+
 /// Stores the Pixellab usage summary and balance (JSON) of a run.
 pub fn record_pixellab(
     database: &StateDb,
