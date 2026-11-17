@@ -70,6 +70,7 @@ enum DoctorCheckName {
     Vault,
     VaultAmbiguous,
     LegacyRuns,
+    TicketImport,
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
@@ -354,6 +355,9 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
             None,
         ));
     }
+    if let Some(check) = vs.root.as_deref().and_then(ticket_import_check) {
+        checks.push(check);
+    }
     if let Some(kd) = &vs.knowledge_dir {
         checks.push(knowledge_size_check(Path::new(kd)));
     }
@@ -361,6 +365,22 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
         checks.push(c);
     }
     checks
+}
+
+/// Legacy ticket notes the one-time import could not read; never blocking, the daemon runs without them.
+fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
+    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let unreadable = aidp_tickets::note_sync::unreadable_count(&database);
+    (unreadable > 0).then(|| {
+        DoctorCheck::new(
+            DoctorCheckName::TicketImport,
+            true,
+            format!(
+                "{unreadable} legacy ticket note(s) failed to import and are not in the database"
+            ),
+            Some("fix the notes under <vault>/TODO, then run `aidp ticket import --retry`".into()),
+        )
+    })
 }
 
 /// Knowledge-base size; never blocking, since an oversized base only risks the prompt budget.
@@ -760,3 +780,7 @@ mod doctor_providers_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/hook_detection_tests.rs"]
 mod hook_detection_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/doctor_ticket_import_tests.rs"]
+mod doctor_ticket_import_tests;
