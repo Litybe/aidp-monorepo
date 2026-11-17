@@ -10,6 +10,8 @@ pub enum Transient {
     McpConnect,
     /// The Unity compile gate timed out.
     UnityCompile,
+    /// A Unity test lane (PlayMode) timed out: the test hangs, a retry loops.
+    UnityTestLane,
     /// The agent session was lost.
     SessionLost,
     /// The provider is overloaded or the rate limit was hit.
@@ -22,6 +24,7 @@ impl Transient {
         match self {
             Self::McpConnect => DoctorCategory::McpConnectTimeout,
             Self::UnityCompile => DoctorCategory::UnityCompileTimeout,
+            Self::UnityTestLane => DoctorCategory::ProductBug,
             Self::SessionLost => DoctorCategory::SessionLost,
             Self::ApiOverload => DoctorCategory::ApiOverloaded,
         }
@@ -32,11 +35,16 @@ impl Transient {
         match self {
             Self::McpConnect => "MCP server connection timed out",
             Self::UnityCompile => "Unity compile gate timed out",
+            Self::UnityTestLane => "PlayMode test hung: the Unity test lane timed out",
             Self::SessionLost => "agent session lost",
             Self::ApiOverload => "API overloaded or rate limited",
         }
     }
 }
+
+const UNITY_TEST_LANE: [&str; 3] = ["unity-lane", "unity_lane", "timeout unity"];
+/// The real message of the compile gate (`unity_refresh`).
+const COMPILE_GATE: &str = "no compile result after";
 
 const SESSION_LOST: [&str; 5] = [
     "session lost",
@@ -62,6 +70,12 @@ pub fn classify(text: &str) -> Option<Transient> {
         || (lower.contains("mcp server") && lower.contains("connection") && timed_out)
     {
         return Some(Transient::McpConnect);
+    }
+    if timed_out
+        && !lower.contains(COMPILE_GATE)
+        && UNITY_TEST_LANE.iter().any(|needle| lower.contains(needle))
+    {
+        return Some(Transient::UnityTestLane);
     }
     if lower.contains("compile") && timed_out && (lower.contains("gate") || lower.contains("unity"))
     {
