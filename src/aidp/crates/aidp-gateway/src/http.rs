@@ -721,6 +721,25 @@ pub fn serve_on_embedded(
     serve_on_with_auth(listener, config, true, environment)
 }
 
+/// Imports every legacy source into `database` before anything reads the state, so a first start
+/// after an upgrade resumes the runs and flows that were in flight. Failures are logged, never fatal.
+fn import_legacy_state(database: &Arc<aidp_state::StateDb>, vault_root: &Path, state_dir: &Path) {
+    let started = std::time::Instant::now();
+    match crate::legacy_archive::import_all(database, vault_root, state_dir) {
+        Ok(failures) if failures.is_empty() => {}
+        Ok(failures) => {
+            for failure in &failures {
+                tracing::warn!(path = %failure.path, "legacy import: {}", failure.reason);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "legacy state not fully imported"),
+    }
+    if let Err(error) = aidp_core::run::database_for(Some(vault_root), vault_root) {
+        tracing::warn!(%error, "runs not imported");
+    }
+    tracing::info!("legacy import finished in {:?}", started.elapsed());
+}
+
 fn serve_on_with_auth(
     listener: TcpListener,
     mut config: HttpConfig,
@@ -732,13 +751,10 @@ fn serve_on_with_auth(
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
-        let vault_root = config.vault_root.clone();
+        import_legacy_state(&database, &config.vault_root, &config.state_dir);
+        let backfill_database = database.clone();
         std::thread::spawn(move || {
-            if let Err(error) = aidp_core::run::database_for(Some(&vault_root), &vault_root) {
-                tracing::warn!(%error, "runs not imported");
-                return;
-            }
-            match crate::pixellab_usage::backfill_runs(&database) {
+            match crate::pixellab_usage::backfill_runs(&backfill_database) {
                 Ok(filled) if filled > 0 => {
                     tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
                 }
