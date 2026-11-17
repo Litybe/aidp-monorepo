@@ -90,7 +90,7 @@ impl UnityModals for NoUnityModals {
 /// The body of `GET /api/unity/status` for a project id.
 pub type UnityProbe = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
 
-/// The `doctor:` section of `TODO/config.yaml`, read at every pass.
+/// The `doctor:` section of `config.yaml`, read at every pass.
 pub type DoctorSettings = Arc<dyn Fn() -> DoctorConfig + Send + Sync>;
 
 /// Local clone of a harness repository (`owner/name`), where a patch is cut from `origin/main`.

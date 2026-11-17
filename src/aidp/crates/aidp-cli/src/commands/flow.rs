@@ -20,7 +20,7 @@ use aidp_tickets::model::{IssueType, Ticket};
 use aidp_tickets::store::TicketStore;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
 
 mod bug;
@@ -391,18 +391,17 @@ pub(crate) fn foreign_authors(lines: &str, own_email: &str) -> Vec<String> {
     foreign
 }
 
-/// The ticket `key` of the vault (local or a GitHub mirror) and its note path; `None` for an unknown key.
-fn local_ticket(ctx: &Ctx, key: &str) -> Option<(Ticket, PathBuf)> {
+/// The ticket `key` of the vault (local or a GitHub mirror); `None` for an unknown key.
+fn local_ticket(ctx: &Ctx, key: &str) -> Option<Ticket> {
     let vault = aidp_core::vault::resolve(ctx.vault_flag(), &ctx.workspace())?;
     let store = TicketStore::open(&vault.root).ok()?;
-    let path = store.path_of(key)?;
     let (ticket, _, _) = store.get(key).ok()?;
-    Some((ticket, path))
+    Some(ticket)
 }
 
 /// The issue type of ticket `key`: the local ticket's, else Jira's, `Story` when unparsable.
 fn issue_type_of(ctx: &Ctx, key: &str) -> anyhow::Result<IssueType> {
-    if let Some((ticket, _)) = local_ticket(ctx, key) {
+    if let Some(ticket) = local_ticket(ctx, key) {
         return Ok(ticket.r#type);
     }
     let flow_ticket = flow_ticket(ctx, key);
@@ -561,7 +560,6 @@ fn refresh_start_refs(ctx: &Ctx, workspace: &Path, own_base: Option<&str>) -> an
 /// (a bug ticket: its parent's branch).
 pub(crate) fn base_branch_of(ctx: &Ctx, key: &str) -> Option<String> {
     local_ticket(ctx, key)?
-        .0
         .github
         .and_then(|github| github.base_branch)
         .filter(|base| !base.trim().is_empty())
@@ -637,7 +635,7 @@ fn pr_create(
 /// `body` ending with `Closes #<n>` when ticket `key` mirrors GitHub issue `<n>`: merging the pull
 /// request then closes the issue.
 fn closing_body(ctx: &Ctx, key: &str, body: String) -> String {
-    match local_ticket(ctx, key).and_then(|(ticket, _)| ticket.github) {
+    match local_ticket(ctx, key).and_then(|ticket| ticket.github) {
         Some(meta) => aidp_tickets::github_sync::with_closing_line(&body, meta.number),
         None => body,
     }
@@ -723,7 +721,7 @@ pub(crate) fn pr_title(heading: &TicketHeading) -> String {
 /// The type, business key and summary of ticket `key`: its local note, else the flow's ticket
 /// snapshot, completed from Jira when the snapshot lacks the type or the summary.
 fn ticket_heading(ctx: &Ctx, key: &str) -> anyhow::Result<TicketHeading> {
-    if let Some((ticket, _)) = local_ticket(ctx, key) {
+    if let Some(ticket) = local_ticket(ctx, key) {
         return Ok(TicketHeading {
             issue_type: ticket.r#type,
             key: ticket.key,

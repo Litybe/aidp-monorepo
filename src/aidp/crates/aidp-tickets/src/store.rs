@@ -6,18 +6,23 @@
 use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
 use crate::models::constants::sql::{
-    MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ARCHIVABLE, UPSERT_TICKET,
+    MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
+    SELECT_BY_PR, UPSERT_TICKET,
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
 use crate::state_access::{self, meta_get, meta_set};
 use crate::{safe_name, ticket_rows};
 use aidp_state::StateDb;
+use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
+
+/// Keys looked up per statement by [`TicketStore::statuses_of`].
+const STATUS_CHUNK: usize = 400;
 
 /// Per-service name reserved for the legacy archive folder; never a service.
 const ARCHIVE_DIR: &str = "archive";
@@ -152,6 +157,81 @@ impl TicketStore {
                 )
                 .into()
             })
+    }
+
+    /// The ticket of `key` rendered as a note (frontmatter and body), for text and route retrieval.
+    /// Only a ticket of `service` is returned.
+    pub fn note_text(&self, key: &str, service: &str) -> Option<String> {
+        let (ticket, body, extra) = self.get(key).ok()?;
+        (ticket.service == service).then(|| crate::note::render(&ticket, &body, &extra))
+    }
+
+    /// Keys of the live (not archived) bug tickets, from one indexed query.
+    pub fn bug_keys(&self) -> std::collections::HashSet<String> {
+        self.database
+            .read(|connection| {
+                let mut statement = connection.prepare_cached(SELECT_BUG_KEYS)?;
+                let keys = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                Ok(keys)
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!("listing bug tickets failed: {error:#}");
+                Default::default()
+            })
+    }
+
+    /// The status of each of `keys` that exists (archived included); unknown keys are absent.
+    pub fn statuses_of(&self, keys: &[String]) -> HashMap<String, Status> {
+        let mut statuses = HashMap::new();
+        for chunk in keys.chunks(STATUS_CHUNK) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let sql = format!("SELECT key, status FROM tickets WHERE key IN ({marks})");
+            let found = self.database.read(|connection| {
+                let mut statement = connection.prepare_cached(&sql)?;
+                let rows = statement
+                    .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            });
+            for (key, status) in found.unwrap_or_default() {
+                if let Ok(status) = status.parse() {
+                    statuses.insert(key, status);
+                }
+            }
+        }
+        statuses
+    }
+
+    /// The live ticket of `service` (case-insensitive) whose recorded PR has this number.
+    pub fn find_by_pr(&self, service: &str, number: u64) -> Option<Ticket> {
+        self.database
+            .read(|connection| {
+                let data: Option<String> = connection
+                    .query_row(
+                        SELECT_BY_PR,
+                        rusqlite::params![number as i64, service],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                Ok(data.and_then(|text| serde_json::from_str(&text).ok()))
+            })
+            .unwrap_or(None)
+    }
+
+    /// Every ticket key, archived included. Only for callers that truly need all of them.
+    pub fn all_keys(&self) -> Vec<String> {
+        self.database
+            .read(|connection| {
+                let mut statement = connection.prepare_cached(SELECT_ALL_KEYS)?;
+                let keys = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                Ok(keys)
+            })
+            .unwrap_or_default()
     }
 
     /// True when a ticket with this key exists, archived or not.

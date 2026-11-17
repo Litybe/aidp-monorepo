@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
 const REINDEX_NO_VAULT: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";
 const OBSIDIAN_DIR: &str = ".obsidian";
-const TODO_DIR: &str = "TODO";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -254,38 +253,6 @@ fn reindex_runs(
     refreshed
 }
 
-/// Refreshes the ticket board and returns the ticket count, or 0 when there is none.
-/// Best-effort: a vault with no `TODO/`, or a broken one, never turns a reindex red.
-fn reindex_tickets(root: &Path, diagnostics: &mut Vec<String>) -> usize {
-    if !root.join(TODO_DIR).is_dir() {
-        return 0;
-    }
-    match aidp_tickets::store::TicketStore::open(root) {
-        Ok(store) => {
-            let tickets = store.list(&aidp_tickets::store::ListFilter {
-                archived: true,
-                ..Default::default()
-            });
-            let report = aidp_tickets::index::refresh(root, &tickets);
-            if report.failed.is_empty() {
-                tickets.len()
-            } else {
-                diagnostics.push(format!(
-                    "aidp: vault reindex: ticket board refresh failed: {}",
-                    report.warnings().join("; ")
-                ));
-                0
-            }
-        }
-        Err(e) => {
-            diagnostics.push(format!(
-                "aidp: vault reindex: failed to open ticket store: {e}"
-            ));
-            0
-        }
-    }
-}
-
 fn reindex(
     ctx: &Ctx,
     vault: Option<PathBuf>,
@@ -298,9 +265,8 @@ fn reindex(
     let runs = reindex_runs(&resolved, &mut diagnostics);
     aidp_core::obsidian::ensure_dashboard(&resolved.root);
     let knowledge_bases = aidp_core::obsidian::refresh_knowledge(&resolved.root);
-    let tickets = reindex_tickets(&resolved.root, &mut diagnostics);
     Ok(CommandOutput::text(format!(
-        "reindexed {runs} run(s), {knowledge_bases} knowledge base(s) and {tickets} ticket(s) in {}",
+        "reindexed {runs} run(s) and {knowledge_bases} knowledge base(s) in {}",
         resolved.root.display()
     ))
     .with_diagnostics(diagnostics))

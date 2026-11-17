@@ -703,6 +703,10 @@ fn serve_on_with_auth(
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     crate::store::ensure_dir(&config.state_dir);
+    if !config.vault_root.as_os_str().is_empty() {
+        let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
+        aidp_state::bind_vault(&config.vault_root, database);
+    }
     let shutdown = Arc::new(crate::shutdown::Shutdown::new());
 
     let port = listener.local_addr()?.port();
@@ -2080,14 +2084,6 @@ fn list_worktrees(
     store: &TicketStore,
     project_filter: Option<&str>,
 ) -> Vec<WorktreeRow> {
-    let statuses: HashMap<String, Status> = store
-        .list(&ListFilter {
-            archived: true,
-            ..ListFilter::default()
-        })
-        .into_iter()
-        .map(|ticket| (ticket.key, ticket.status))
-        .collect();
     let runner = OsProcessRunner;
     let mut listed = Vec::new();
     for project in projects {
@@ -2100,6 +2096,8 @@ fn list_worktrees(
             }
         }
     }
+    let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
+    let statuses = store.statuses_of(&held_keys);
     std::thread::scope(|scope| {
         let workers: Vec<_> = listed
             .into_iter()
@@ -2432,7 +2430,7 @@ fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Valu
         tags: Vec::new(),
     };
 
-    let path = store.save(&mut ticket, &ticket_body, &serde_yaml::Mapping::new())?;
+    store.save(&mut ticket, &ticket_body, &serde_yaml::Mapping::new())?;
     ledger::append(
         store.vault_root(),
         &Event {
@@ -2446,10 +2444,10 @@ fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Valu
         },
     );
 
-    Ok(json!({ "key": key, "path": path.display().to_string() }))
+    Ok(json!({ "key": key }))
 }
 
-/// Moves a ticket note to a service and, when a template is given, saves it once more,
+/// Moves a ticket to a service and, when a template is given, saves it once more,
 /// as `aidp-tickets::cli` does.
 fn route_ticket_http(
     store: &TicketStore,
@@ -2458,16 +2456,13 @@ fn route_ticket_http(
     template: Option<&str>,
 ) -> anyhow::Result<Value> {
     TicketStore::check_service(store.vault_root(), service, false)?;
-    let path = store.move_to_service(key, service)?;
-    let path = match template {
-        Some(t) => {
-            let (mut ticket, body, extra) = store.get(key)?;
-            ticket.template = Some(t.to_string());
-            store.save(&mut ticket, &body, &extra)?
-        }
-        None => path,
-    };
-    Ok(json!({ "key": key, "path": path.display().to_string() }))
+    store.move_to_service(key, service)?;
+    if let Some(t) = template {
+        let (mut ticket, body, extra) = store.get(key)?;
+        ticket.template = Some(t.to_string());
+        store.save(&mut ticket, &body, &extra)?;
+    }
+    Ok(json!({ "key": key }))
 }
 
 /// Guards, applies and journals one status transition as `Actor::Human`, mirroring
@@ -2484,7 +2479,7 @@ fn transition_ticket_http(
     let from = ticket.status;
     model::guard(from, to, Actor::Human, force)?;
     ticket.status = to;
-    let path = store.save(&mut ticket, &body, &extra)?;
+    store.save(&mut ticket, &body, &extra)?;
     ledger::append(
         store.vault_root(),
         &Event {
@@ -2510,7 +2505,6 @@ fn transition_ticket_http(
         "key": key,
         "from": from.as_str(),
         "to": to.as_str(),
-        "path": path.display().to_string(),
     }))
 }
 

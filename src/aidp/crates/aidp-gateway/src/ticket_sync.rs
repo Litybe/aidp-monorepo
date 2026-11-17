@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 pub const SOURCE_GITHUB: &str = "github";
 
 const REFUSED_SOURCE: &str = "unknown ticket source (only `github`)";
-const NO_REPOS: &str = "no GitHub repository configured: set `github.repos` in TODO/config.yaml";
+const NO_REPOS: &str =
+    "no GitHub repository configured: set `github.repos` in config.yaml of the state directory";
 
 /// One background pass at a time.
 static RUNNING: AtomicBool = AtomicBool::new(false);

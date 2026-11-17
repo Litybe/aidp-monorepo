@@ -13,7 +13,7 @@ use aidp_integrations::models::update_outcome::UpdateOutcome;
 use aidp_integrations::{pr_actions, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{guard, Actor, Status, Ticket};
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::store::TicketStore;
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
@@ -51,17 +51,12 @@ fn find_ticket(
     number: u64,
 ) -> Option<Ticket> {
     let service = repo_name(repo);
-    let tickets = store.list(&ListFilter::default());
-    let by_number = tickets.iter().find(|ticket| {
-        ticket.service.eq_ignore_ascii_case(service)
-            && ticket.autopilot.pr.as_ref().and_then(|pr| pr.number) == Some(number)
-    });
-    if let Some(ticket) = by_number {
-        return Some(ticket.clone());
+    if let Some(ticket) = store.find_by_pr(service, number) {
+        return Some(ticket);
     }
     let branch = head_ref(ctx, repo, number)?;
     let key = ticket_key_of_branch(&branch)?;
-    tickets.into_iter().find(|ticket| ticket.key == key)
+    store.get(&key).ok().map(|(ticket, _, _)| ticket)
 }
 
 fn open_store(ctx: &PrActionContext<'_>) -> Option<TicketStore> {

@@ -3,7 +3,7 @@ use crate::models::dispatcher_section::DispatcherSection;
 use aidp_tickets::config::Config;
 use serde::Serialize;
 
-/// Body of `GET /api/settings/budget`: the YAML keys of `TODO/config.yaml`, unchanged.
+/// Body of `GET /api/settings/budget`: the YAML keys of `config.yaml`, unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BudgetSettings {
     pub budget: BudgetSection,

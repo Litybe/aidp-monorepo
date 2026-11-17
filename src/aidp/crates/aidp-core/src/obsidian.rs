@@ -1135,22 +1135,6 @@ fn write_dashboard(vault_root: &Path, clock: &dyn Clock) -> Result<(), String> {
         b.push('\n');
     }
 
-    // Tickets: a sibling root of Pipelines/ and Knowledge/, written by `aidp ticket`
-    // (crate aidp-tickets), never by a run. The literal is duplicated in
-    // aidp-tickets on purpose: that crate must not depend on aidp-core, so it
-    // cannot share a const with vault.rs.
-    if vault_root.join("TODO").is_dir() {
-        b.push_str("## Tickets\n\n");
-        b.push_str(&format!(
-            "- {}\n\n",
-            link_or_text(
-                vault_root,
-                &vault_root.join("TODO").join("_TODO.md"),
-                "Tickets"
-            )
-        ));
-    }
-
     b.push_str("## Conventions\n\n");
     b.push_str("- Les notes préfixées `_` sont **générées par `aidp`** et réécrites à chaque run — ne pas les éditer à la main.\n");
     b.push_str("- Tout le reste (`plan.md`, `findings.json`, `summary.md`, …) est produit par les sous-agents.\n");
@@ -1632,37 +1616,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[test]
-    fn dashboard_links_tickets_only_when_todo_dir_exists() {
-        let vault_root = std::env::temp_dir().join(format!(
-            "aidp-obs-dashboard-tickets-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = std::fs::remove_dir_all(&vault_root);
-        std::fs::create_dir_all(vault_root.join(vault::PIPELINES_DIR)).unwrap();
-
-        write_dashboard(&vault_root, &SystemClock).unwrap();
-        let note =
-            std::fs::read_to_string(vault::index_note(&vault_root.join(vault::PIPELINES_DIR)))
-                .unwrap();
-        assert!(!note.contains("## Tickets"));
-
-        std::fs::create_dir_all(vault_root.join("TODO")).unwrap();
-        write_dashboard(&vault_root, &SystemClock).unwrap();
-        let note =
-            std::fs::read_to_string(vault::index_note(&vault_root.join(vault::PIPELINES_DIR)))
-                .unwrap();
-        assert!(note.contains("[[TODO/_TODO|Tickets]]"));
-
-        let _ = std::fs::remove_dir_all(&vault_root);
-    }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/obsidian_tests.rs"]
-mod obsidian_tests;

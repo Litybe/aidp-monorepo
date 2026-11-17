@@ -29,5 +29,12 @@ pub const SELECT_EVENTS: &str = "SELECT at_ms, ticket_key, from_status, to_statu
 pub const SELECT_META: &str = "SELECT value FROM meta WHERE key = ?1";
 /// Writes one `meta` row.
 pub const UPSERT_META: &str = "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+/// Keys of the live bug tickets.
+pub const SELECT_BUG_KEYS: &str =
+    "SELECT key FROM tickets WHERE issue_type = 'Bug' AND archived = 0";
+/// The live ticket of a service (case-insensitive) carrying a PR number.
+pub const SELECT_BY_PR: &str = "SELECT data FROM tickets WHERE pr_number = ?1 AND service = ?2 COLLATE NOCASE AND archived = 0 ORDER BY created_at_ms, key LIMIT 1";
+/// Every ticket key, archived included.
+pub const SELECT_ALL_KEYS: &str = "SELECT key FROM tickets";
 /// Counts tickets, for the import report.
 pub const COUNT_TICKETS: &str = "SELECT COUNT(*) FROM tickets";

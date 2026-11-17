@@ -128,6 +128,9 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
             summary,
             labels,
             epic,
+            body_file,
+            body,
+            stdin,
         } => json_output(tickets::edit(
             &store,
             &key,
@@ -139,6 +142,8 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
                 summary,
                 labels,
                 epic,
+                body: (body_file.is_some() || body.is_some() || stdin)
+                    .then(|| BodySource::from_flags(body_file, body, stdin)),
             },
         )),
         Op::Status {
@@ -167,7 +172,7 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
         )),
         Op::Cancel { key, reason } => json_output(tickets::cancel(&store, &key, reason)),
         Op::Log { key, limit } => text_output(tickets::log(&store, key, limit, fmt(ctx))),
-        Op::Reindex => json_output(tickets::reindex(&store)),
+        Op::Archive => json_output(tickets::archive(&store)),
         Op::Plan => {
             let plan = tickets::plan(&store, ctx.explicit_skill_root(), fmt(ctx))?;
             Ok(text_or_empty(plan.text).with_diagnostics(plan.warnings))

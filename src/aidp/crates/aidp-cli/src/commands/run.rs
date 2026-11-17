@@ -175,8 +175,9 @@ fn freeze_model_policy(
 ) -> anyhow::Result<()> {
     let cli = aidp_core::model_policy::parse_cli_overrides(stage_model)
         .map_err(|message| anyhow::anyhow!(message))?;
-    let vault_root = vault.map(|resolved| resolved.root.as_path());
-    aidp_core::model_policy::apply(run_state, vault_root, &cli);
+    let config_file =
+        vault.and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok());
+    aidp_core::model_policy::apply(run_state, config_file.as_deref(), &cli);
     aidp_core::run::save(run_state)
 }
 

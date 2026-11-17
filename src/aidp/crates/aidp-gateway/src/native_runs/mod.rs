@@ -404,7 +404,10 @@ impl NativeRunManager {
         )?;
         aidp_core::model_policy::apply(
             &mut state,
-            vault.as_ref().map(|resolved| resolved.root.as_path()),
+            vault
+                .as_ref()
+                .and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok())
+                .as_deref(),
             &Default::default(),
         );
         run::save(&state)?;

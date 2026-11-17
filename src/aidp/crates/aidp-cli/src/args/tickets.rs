@@ -2,7 +2,7 @@
 
 use crate::models::{IssueTypeArg, PriorityArg, SourceArg, StatusArg, TrackArg};
 use aidp_tickets::models::constants::cli::{
-    HELP_BUDGET, HELP_DISPATCH, HELP_EDIT, HELP_LIST_REASON, HELP_NEW, HELP_PLAN, HELP_REINDEX,
+    HELP_ARCHIVE, HELP_BUDGET, HELP_DISPATCH, HELP_EDIT, HELP_LIST_REASON, HELP_NEW, HELP_PLAN,
     HELP_RENDER, HELP_ROUTE, HELP_ROUTE_FROM_UNROUTED, HELP_START, HELP_STATUS,
 };
 use clap::Subcommand;
@@ -74,7 +74,7 @@ pub enum Op {
         #[arg(value_name = "KEY")]
         key: String,
     },
-    /// Edit a ticket's frontmatter, never the body.
+    /// Edit a ticket's fields and, with `--body`, `--body-file` or `--stdin`, its text.
     /// `--service` delegates to `route`.
     #[command(about = HELP_EDIT)]
     Edit {
@@ -94,6 +94,15 @@ pub enum Op {
         labels: Option<String>,
         #[arg(long)]
         epic: Option<String>,
+        /// Replace the ticket text with the content of this file.
+        #[arg(long = "body-file")]
+        body_file: Option<PathBuf>,
+        /// Replace the ticket text with this text.
+        #[arg(long)]
+        body: Option<String>,
+        /// Replace the ticket text with the standard input.
+        #[arg(long)]
+        stdin: bool,
     },
     /// Manual status transition, actor=human, journalled.
     /// Refused with a non-zero exit if illegal.
@@ -142,9 +151,9 @@ pub enum Op {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
-    /// Regenerate `_TODO.md` and every `_<service>.md`, archiving old done tickets first.
-    #[command(about = HELP_REINDEX)]
-    Reindex,
+    /// Archive the done and cancelled tickets older than `local.archive_after_days`.
+    #[command(about = HELP_ARCHIVE)]
+    Archive,
     /// Start a pipeline run for one ticket now, bypassing the scheduler.
     /// Declared here for help and parsing only; `aidp-cli` serves it through the gateway client.
     #[command(about = HELP_START)]
@@ -180,7 +189,7 @@ pub enum Op {
         url: Option<String>,
     },
     /// Mirror the open issues of the configured GitHub repositories as tickets
-    /// (`TODO/<repo>/GH-<n>.md`), then write each mirror's state label back.
+    /// (`GH-<n>` of the repository's service), then write each mirror's state label back.
     /// Prints the sync report.
     Sync {
         /// Ticket source to pull; only `github` exists.
@@ -192,7 +201,7 @@ pub enum Op {
         /// Open issues read per repository (default: `github.limit`).
         #[arg(long)]
         limit: Option<u32>,
-        /// Compute the report, write nothing (no note, no label).
+        /// Compute the report, write nothing (no ticket, no label).
         #[arg(long)]
         dry_run: bool,
     },

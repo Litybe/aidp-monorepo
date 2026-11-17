@@ -11,7 +11,7 @@ use std::io::Read;
 const STDIN_MARKER: &str = "-";
 const NO_BODY: &str = "`aidp ticket comment` needs --body-file or --body";
 const NO_REPOS: &str =
-    "no GitHub repository configured: set `github.repos` in <vault>/TODO/config.yaml or pass --repo";
+    "no GitHub repository configured: set `github.repos` in the state directory's config.yaml or pass --repo";
 
 /// Everything `aidp ticket sync` accepts.
 pub struct SyncArgs {

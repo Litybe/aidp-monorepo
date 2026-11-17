@@ -58,13 +58,11 @@ const CATCH_UP_MAX_RUNS: usize = 200;
 const CATCH_UP_MAX_DEPTH: usize = 4;
 const TRIGGER_RUN: &str = "run";
 const TRIGGER_CATCH_UP: &str = "catch-up";
-/// Sources a finished run can change: its artefacts, its ticket mirror, its knowledge notes.
-pub const RUN_SOURCES: [Source; 3] = [Source::Run, Source::Ticket, Source::Knowledge];
+/// Sources a finished run can change: its artefacts and its knowledge notes.
+pub const RUN_SOURCES: [Source; 2] = [Source::Run, Source::Knowledge];
 const ISSUE_PREFIX: &str = "GH-";
 const PIPELINES_PREFIX: &str = "Pipelines";
-const TICKETS_DIR: &str = "TODO";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
-const TICKET_EXTENSION: &str = "md";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
 
@@ -301,11 +299,6 @@ impl MemoryHub {
                 source: Source::Run,
                 dir: self.vault_root.join(PIPELINES_PREFIX).join(&repo),
                 prefix: format!("{PIPELINES_PREFIX}/{repo}"),
-            },
-            IndexRoot {
-                source: Source::Ticket,
-                dir: self.vault_root.join(TICKETS_DIR).join(&repo),
-                prefix: format!("{TICKETS_DIR}/{repo}"),
             },
             IndexRoot {
                 source: Source::Knowledge,
@@ -591,13 +584,9 @@ impl MemoryHub {
             return None;
         }
         let issue = aidp_memory::context::safe_issue(issue)?;
-        let mirror = std::fs::read_to_string(
-            self.vault_root
-                .join(TICKETS_DIR)
-                .join(repo)
-                .join(format!("{issue}.{TICKET_EXTENSION}")),
-        )
-        .ok()?;
+        let mirror = aidp_tickets::store::TicketStore::open(&self.vault_root)
+            .ok()?
+            .note_text(issue, repo)?;
         aidp_memory::context::ticket_route(&mirror)
     }
 

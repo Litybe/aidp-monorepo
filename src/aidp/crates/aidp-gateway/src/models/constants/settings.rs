@@ -5,8 +5,6 @@ use crate::models::setting_field::SettingField;
 
 /// First path segment of the routes.
 pub const SETTINGS_SEGMENT: &str = "settings";
-/// Directory of the dispatcher files inside the vault.
-pub const TODO_DIR: &str = "TODO";
 /// Dispatcher configuration file.
 pub const CONFIG_FILE: &str = "config.yaml";
 /// Routing file.
