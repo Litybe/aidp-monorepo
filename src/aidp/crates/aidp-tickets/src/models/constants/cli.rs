@@ -128,7 +128,7 @@ pub const ISSUE_SPIKE: &str = "spike";
 pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{\"key\": ...}`";
 
 /// Help text of `aidp ticket import`.
-pub const HELP_IMPORT: &str = "Compare the legacy `TODO/` notes with the database: lists the notes that failed to import, appeared or changed since. With `--retry` imports them (a ticket the database changed since is never overwritten)";
+pub const HELP_IMPORT: &str = "Compare the legacy `TODO/` notes with the database. With `--retry`, inserts the notes whose key the database lacks; a note whose key exists never updates it and is listed as a conflict unless it is the note recorded at import";
 
 /// Help text of `aidp ticket render`.
 pub const HELP_RENDER: &str = "Print a ticket's body exactly as it will be passed as the `prompt` input (lot 9a) — no frontmatter, no added heading";

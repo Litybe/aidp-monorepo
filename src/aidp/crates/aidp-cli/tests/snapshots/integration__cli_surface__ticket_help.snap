@@ -16,7 +16,7 @@ Commands:
   route     Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of "a KEY and --service" or `--from-unrouted` is required; see [`route_mode`] for the exact validation
   cancel    `status <KEY> cancelled`, actor=human, default reason `cancelled-by-user`
   log       Read the transition journal, most recent last
-  import    Compare the legacy `TODO/` notes with the database: lists the notes that failed to import, appeared or changed since. With `--retry` imports them (a ticket the database changed since is never overwritten)
+  import    Compare the legacy `TODO/` notes with the database. With `--retry`, inserts the notes whose key the database lacks; a note whose key exists never updates it and is listed as a conflict unless it is the note recorded at import
   archive   Archive the done/cancelled tickets older than `local.archive_after_days`
   start     Start a dispatcher-driven pipeline run for one ticket right now, bypassing the scheduler. Declared here only so `clap` renders its help and parses its arguments — this crate stays HTTP-free by decision (no `ureq`, no `aidp-gateway` dependency), so `aidp-cli`'s `main.rs` (which already depends on both crates) intercepts `<BIN> ticket start` and calls the gateway client itself before [`crate::run`] is ever invoked. Reaching the `Start` arm in `run_inner` means that interception in `main.rs` was removed
   adopt     Adopt an existing PR for a ticket (actor human). Declared here for help and parsing only; `aidp-cli` serves it through the gateway client

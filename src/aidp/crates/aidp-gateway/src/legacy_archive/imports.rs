@@ -86,7 +86,7 @@ pub fn import_all(
 }
 
 /// Compares the legacy ticket notes with the database; with `apply`, first imports the missing
-/// ones and refreshes the ones only edited by hand. What stays is blocking for the tickets.
+/// ones. A note never updates a database ticket; every other difference blocks the tickets.
 fn note_issues(
     database: &StateDb,
     vault_root: &Path,
@@ -107,10 +107,6 @@ fn note_issues(
         &outcome.imported,
         "not in the database yet: --apply imports it before archiving",
     );
-    issues.extend(pending(
-        &outcome.refreshed,
-        "edited after the import: --apply updates the database ticket before archiving",
-    ));
     issues.extend(
         outcome
             .conflicts

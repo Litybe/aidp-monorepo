@@ -1,15 +1,14 @@
-//! Brings the legacy `TODO/` notes and the database back in line after the one-time import:
-//! notes the import skipped or that appeared or changed since. Never deletes, and never
-//! overwrites a ticket row the application changed after the import.
+//! Compares the legacy `TODO/` notes with the database after the one-time import. The only
+//! automatic action is inserting a note whose key the database lacks; a note never updates a row.
 
 use crate::import::{hash_text, legacy_notes, read_note, record_hash};
 use crate::models::constants::sql::{
-    IMPORT_TICKET, SELECT_IMPORTED_NOTE_HASH, SELECT_TICKET_REVISION, UPSERT_META, UPSERT_TICKET,
+    IMPORT_TICKET, SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS, UPSERT_META,
 };
 use crate::models::constants::state_keys::{
     CONFIG_FILE, LEGACY_BUDGET_STATS_FILE, LEGACY_COUNTER_FILE, LEGACY_DISPATCHER_FILE,
     LEGACY_EVENTS_FILE, LEGACY_GITHUB_SYNC_FILE, LEGACY_STATE_DIR, LEGACY_TICKET_BUDGET_FILE,
-    LEGACY_TODO_DIR, META_IMPORT_REPORT, META_TICKETS_IMPORTED, ROUTING_FILE,
+    LEGACY_TODO_DIR, META_IMPORT_REPORT, ROUTING_FILE,
 };
 use crate::models::note_issue::NoteIssue;
 use crate::models::note_sync::NoteSync;
@@ -17,15 +16,16 @@ use crate::state_access::meta_get;
 use crate::ticket_rows;
 use aidp_state::StateDb;
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Revision of a row no application write touched since the import.
-const UNTOUCHED_REVISION: i64 = 1;
 const NOTE_EXTENSION: &str = ".md";
+const REASON_EDITED: &str = "edited since the import: the database ticket was kept";
+const REASON_UNRECORDED: &str = "the database already has this ticket and no import recorded this note: the database ticket was kept";
 
-/// Compares every note of `<vault_root>/TODO` with the database. With `apply`, imports the notes
-/// whose ticket is absent and refreshes those whose ticket was not changed since the import;
-/// whatever is left (unreadable notes, tickets changed on both sides) is reported.
+/// Compares every note of `<vault_root>/TODO` with the database. With `apply`, inserts the notes
+/// whose key is absent. A note whose key exists is fine only when it is byte-identical to the note
+/// recorded at import; anything else is a conflict, reported the same way with or without `apply`.
 pub fn sync(database: &StateDb, vault_root: &Path, apply: bool) -> anyhow::Result<NoteSync> {
     let todo = vault_root.join(LEGACY_TODO_DIR);
     let mut outcome = NoteSync::default();
@@ -46,100 +46,70 @@ fn compare(
     apply: bool,
     outcome: &mut NoteSync,
 ) -> anyhow::Result<()> {
-    {
-        let imported_ms = imported_at_ms(transaction)?;
-        for (path, archived) in legacy_notes(todo) {
-            let shown = path.display().to_string();
-            let (ticket, body, extra, text) = match read_note(&path) {
-                Ok(note) => note,
-                Err(error) => {
-                    outcome.unreadable.push(NoteIssue {
-                        path: shown,
-                        key: None,
-                        reason: format!("{error:#}"),
-                    });
-                    continue;
-                }
-            };
-            let revision: Option<i64> = transaction
-                .query_row(SELECT_TICKET_REVISION, [&ticket.key], |row| row.get(0))
-                .optional()?;
-            let Some(revision) = revision else {
-                if apply {
-                    ticket_rows::write(
-                        transaction,
-                        IMPORT_TICKET,
-                        &ticket,
-                        &body,
-                        &extra,
-                        archived,
-                    )?;
-                    record_hash(transaction, &ticket.key, &path, &text, archived)?;
-                }
-                outcome.imported.push(shown);
-                continue;
-            };
-            let recorded: Option<String> = transaction
-                .query_row(SELECT_IMPORTED_NOTE_HASH, [&ticket.key], |row| row.get(0))
-                .optional()?;
-            let changed = match recorded {
-                Some(hash) => hash != hash_text(&text),
-                None => modified_ms(&path) > imported_ms,
-            };
-            if !changed {
-                continue;
-            }
-            if let Some((stored, stored_body, stored_extra)) =
-                ticket_rows::fetch(transaction, &ticket.key)?
-            {
-                if stored == ticket && stored_body == body && stored_extra == extra {
-                    if apply {
-                        record_hash(transaction, &ticket.key, &path, &text, archived)?;
-                    }
-                    continue;
-                }
-            }
-            if revision == UNTOUCHED_REVISION {
-                if apply {
-                    ticket_rows::write(
-                        transaction,
-                        UPSERT_TICKET,
-                        &ticket,
-                        &body,
-                        &extra,
-                        archived,
-                    )?;
-                    record_hash(transaction, &ticket.key, &path, &text, archived)?;
-                }
-                outcome.refreshed.push(shown);
-            } else {
-                outcome.conflicts.push(NoteIssue {
+    let mut claimed: BTreeMap<String, String> = BTreeMap::new();
+    for (path, archived) in legacy_notes(todo) {
+        let shown = path.display().to_string();
+        let (ticket, body, extra, text) = match read_note(&path) {
+            Ok(note) => note,
+            Err(error) => {
+                outcome.unreadable.push(NoteIssue {
                     path: shown,
-                    key: Some(ticket.key),
-                    reason: "edited after the import while the database ticket changed too: the database copy was kept".to_string(),
+                    key: None,
+                    reason: format!("{error:#}"),
                 });
+                continue;
             }
+        };
+        let exists = transaction
+            .query_row(TICKET_EXISTS, [&ticket.key], |row| row.get::<_, i64>(0))
+            .optional()?
+            .is_some();
+        if !exists && !claimed.contains_key(&ticket.key) {
+            if apply {
+                ticket_rows::write(transaction, IMPORT_TICKET, &ticket, &body, &extra, archived)?;
+                record_hash(transaction, &ticket.key, &path, &text, archived)?;
+            }
+            claimed.insert(ticket.key.clone(), shown.clone());
+            outcome.imported.push(shown);
+            continue;
         }
-        if apply {
-            refresh_report(transaction, outcome)?;
-        }
-        Ok(())
+        let recorded: Option<(String, String)> = transaction
+            .query_row(SELECT_IMPORTED_NOTE, [&shown], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?;
+        let reason = match recorded {
+            Some((key, hash)) if key == ticket.key && hash == hash_text(&text) => continue,
+            Some((key, _)) if key == ticket.key => REASON_EDITED.to_string(),
+            _ => match claimed.get(&ticket.key) {
+                Some(other) => duplicate_reason(other),
+                None => other_path(transaction, &ticket.key, &shown)?.map_or_else(
+                    || REASON_UNRECORDED.to_string(),
+                    |other| duplicate_reason(&other),
+                ),
+            },
+        };
+        outcome.conflicts.push(NoteIssue {
+            path: shown,
+            key: Some(ticket.key),
+            reason,
+        });
     }
+    if apply {
+        refresh_report(transaction, outcome)?;
+    }
+    Ok(())
 }
 
-fn imported_at_ms(transaction: &Connection) -> anyhow::Result<i64> {
-    Ok(meta_get(transaction, META_TICKETS_IMPORTED)?
-        .and_then(|text| chrono::DateTime::parse_from_rfc3339(&text).ok())
-        .map_or(i64::MAX, |moment| moment.timestamp_millis()))
+fn duplicate_reason(other: &str) -> String {
+    format!("another note ({other}) holds the same key: the database ticket was kept")
 }
 
-fn modified_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or_default()
+fn other_path(transaction: &Connection, key: &str, shown: &str) -> anyhow::Result<Option<String>> {
+    let recorded: Option<String> = transaction
+        .query_row(SELECT_IMPORTED_NOTE_PATH, [key], |row| row.get(0))
+        .optional()?;
+    Ok(recorded.filter(|path| path != shown))
 }
 
 /// Rewrites the note failures of the stored import report to the ones still unreadable.

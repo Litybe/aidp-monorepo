@@ -26,11 +26,12 @@ liveness check still runs `tasklist`: the workspace forbids `unsafe`, which `Ope
    records) and the files that are not in the database after the import (a run, flow or session id the
    database does not know) are listed. A category with any such failure is not archived unless `--force`.
    For the tickets, every `<service>/*.md` and `<service>/archive/*.md` note is also compared with the
-   database by the content hash recorded at import (`ticket_imported_notes`; for a database imported before
-   that table existed, by modification time against the import time). A note whose ticket is absent is
-   imported by `--apply`; a note edited after the import is applied to a ticket the database never changed
-   since; when both changed, the database copy wins and the note is reported as a conflict that blocks the
-   `todo` category. Unparsed journal lines (`bad_events`) block it too. Files no importer reads
+   database. A note never updates a database ticket: the only automatic action is `--apply` inserting a
+   note whose key is absent. For a key the database holds, the note is fine only when it is byte-identical
+   to the note recorded at import (`ticket_imported_notes`, recorded by path only for the note whose row
+   the import inserted). Anything else (edited note, no recorded import, the same key in another note) is a
+   conflict with its reason, identical in a dry run and with `--apply`, and blocks the `todo` category unless
+   `--force`; with `--force` the note is archived as is and the database ticket is left untouched. Unparsed journal lines (`bad_events`) block it too. Files no importer reads
    (attachments, boards, unknown state files) move with the folder and are listed in `listed`.
 3. `--apply` moves what remains into `<state_dir>/legacy-archive/<UTC yyyymmddThhmmssZ>/`, keeping the path
    relative to the vault root or the state directory, then writes `manifest.json` there (source,

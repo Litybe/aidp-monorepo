@@ -147,10 +147,12 @@ fn import_notes(
         match read_note(&path) {
             Ok((ticket, body, extra, text)) => {
                 let inserted = insert(transaction, &ticket, &body, &extra, is_archived)?;
-                record_hash(transaction, &ticket.key, &path, &text, is_archived)?;
                 if !inserted {
                     report.duplicates += 1;
-                } else if is_archived {
+                    continue;
+                }
+                record_hash(transaction, &ticket.key, &path, &text, is_archived)?;
+                if is_archived {
                     report.archived += 1;
                 } else {
                     report.tickets += 1;
@@ -168,7 +170,7 @@ fn import_notes(
     Ok(())
 }
 
-/// Remembers the content a note had when its ticket was imported or refreshed from it.
+/// Remembers the content of a note whose ticket row was inserted from it, by path.
 pub(crate) fn record_hash(
     transaction: &rusqlite::Connection,
     key: &str,
@@ -179,8 +181,8 @@ pub(crate) fn record_hash(
     transaction.execute(
         RECORD_IMPORTED_NOTE,
         rusqlite::params![
-            key,
             path.display().to_string(),
+            key,
             hash_text(text),
             archived,
             chrono::Utc::now().timestamp_millis()
