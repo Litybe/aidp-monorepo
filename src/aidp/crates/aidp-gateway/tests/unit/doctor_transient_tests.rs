@@ -22,6 +22,20 @@ fn a_unity_compile_gate_timeout_is_recognised() {
 }
 
 #[test]
+fn a_unity_test_lane_timeout_is_not_a_compile_gate() {
+    for text in [
+        "blocked: unity-lane — PlayMode complet et lots filtrés en timeout Unity (exit 2); compile OK",
+        "unity_lane timed out",
+    ] {
+        assert_eq!(classify(text), Some(Transient::UnityTestLane), "{text}");
+    }
+    assert_eq!(
+        classify("Unity compile: no compile result after 300 s, timed out"),
+        Some(Transient::UnityCompile)
+    );
+}
+
+#[test]
 fn a_lost_session_is_recognised() {
     for text in [
         "session lost while the stage ran",
