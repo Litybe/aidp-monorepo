@@ -55,6 +55,16 @@ impl ProcHandle {
     }
 }
 
+impl crate::graceful::Stoppable for ProcHandle {
+    fn wait_exit(&self, timeout: Duration) -> bool {
+        self.wait_timeout(Some(timeout))
+    }
+
+    fn terminate(&self) {
+        self.terminate_group();
+    }
+}
+
 /// Windows job object used ONLY to stop a whole process tree (the web dev
 /// server). It is named so a later launcher run can reopen it, and it has no
 /// kill-on-close limit: closing the launcher never stops the tree.
