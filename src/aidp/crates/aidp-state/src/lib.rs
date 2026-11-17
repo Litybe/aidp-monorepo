@@ -1,0 +1,12 @@
+//! `aidp-state`: the one SQLite database for ticket, run, flow and daemon state; one [`StateDb`] per file and process ([`StateDb::shared`]).
+//! Instants are integer epoch milliseconds (UTC) in `*_at_ms` columns, RFC 3339 only at the API edge; JSON goes in TEXT columns via [`to_json_text`].
+
+pub mod db;
+pub mod json_column;
+pub mod migrations;
+pub mod models;
+pub mod paths;
+
+pub use db::StateDb;
+pub use json_column::{from_json_text, to_json_text};
+pub use paths::{db_path, state_dir};

@@ -116,6 +116,7 @@ dependencies = [
  "aidp-flows",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
  "aidp-workspace-hack",
@@ -190,6 +191,19 @@ dependencies = [
  "tracing",
  "ureq",
  "walkdir",
+]
+
+[[package]]
+name = "aidp-state"
+version = "7.11.0"
+dependencies = [
+ "aidp-core",
+ "aidp-workspace-hack",
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
