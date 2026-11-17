@@ -39,6 +39,7 @@ use crate::models::enums::{InboxAction, InboxKind};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::unsettled_runs::UnsettledRuns;
 use crate::pr_workspace_holder;
 use crate::projects::Projects;
 use crate::session_error::SessionError;
@@ -56,7 +57,7 @@ use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
 use aidp_core::vault::Vault;
 use exec_loop::{run_lock_key, RunExec};
 use state::{RunControl, RunStore};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -279,6 +280,8 @@ impl LiveRun {
 pub struct NativeRunManager {
     deps: Arc<NativeDeps>,
     live: Mutex<HashMap<String, Arc<LiveRun>>>,
+    /// Ids of runs seen final: their files are never read again by the unsettled listing.
+    settled: Mutex<BTreeSet<String>>,
     start_guard: Mutex<()>,
     executor_guard: Mutex<()>,
     stopping: AtomicBool,
@@ -325,6 +328,7 @@ impl NativeRunManager {
         Arc::new(NativeRunManager {
             deps: Arc::new(deps),
             live: Mutex::new(HashMap::new()),
+            settled: Mutex::new(BTreeSet::new()),
             start_guard: Mutex::new(()),
             executor_guard: Mutex::new(()),
             stopping: AtomicBool::new(false),
@@ -567,14 +571,50 @@ impl NativeRunManager {
         RunStore::open(&run_dir).ok().map(|store| store.view())
     }
 
-    /// Every known run, newest first.
+    /// The run as the API shows it, from an index already read.
+    fn view_in(&self, index: &BTreeMap<String, PathBuf>, run_id: &str) -> Option<NativeRunView> {
+        if let Some(found) = lock(&self.live).get(run_id) {
+            return Some(found.store.view());
+        }
+        let run_dir = index.get(run_id)?;
+        RunStore::open(run_dir).ok().map(|store| store.view())
+    }
+
+    /// Every known run, newest first. The index file is read once.
     pub fn list(&self) -> Vec<NativeRunView> {
-        let mut runs: Vec<NativeRunView> = recovery::index_read(&self.deps.index_file)
+        let index = recovery::index_read(&self.deps.index_file);
+        let mut runs: Vec<NativeRunView> = index
             .keys()
-            .filter_map(|run_id| self.get(run_id))
+            .filter_map(|run_id| self.view_in(&index, run_id))
             .collect();
         runs.sort_by(|left, right| right.started_at.cmp(&left.started_at));
         runs
+    }
+
+    /// The live and non-final runs, newest first, and the runs found final for the first time.
+    /// A run seen final is never opened again; the index file is read once.
+    pub fn list_unsettled(&self) -> UnsettledRuns {
+        let index = recovery::index_read(&self.deps.index_file);
+        let mut found = UnsettledRuns::default();
+        for run_id in index.keys() {
+            let in_memory = lock(&self.live).contains_key(run_id);
+            if !in_memory && lock(&self.settled).contains(run_id) {
+                continue;
+            }
+            let Some(view) = self.view_in(&index, run_id) else {
+                continue;
+            };
+            if view.status.is_terminal() && !in_memory {
+                lock(&self.settled).insert(run_id.clone());
+                found.newly_settled.push(view);
+            } else {
+                found.open.push(view);
+            }
+        }
+        found
+            .open
+            .sort_by(|left, right| right.started_at.cmp(&left.started_at));
+        found
     }
 
     /// Waits until the run is no longer executing: done, failed, cancelled, paused or at a gate.
