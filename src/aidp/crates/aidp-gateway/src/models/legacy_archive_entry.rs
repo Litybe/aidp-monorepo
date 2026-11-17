@@ -13,4 +13,10 @@ pub struct LegacyArchiveEntry {
     pub is_dir: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub destination: Option<PathBuf>,
+    /// Source files moved to the archive; for a folder renamed as a whole, the folder itself.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub moved: Vec<PathBuf>,
+    /// Source files still in place because the move stopped before them.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub remaining: Vec<PathBuf>,
 }

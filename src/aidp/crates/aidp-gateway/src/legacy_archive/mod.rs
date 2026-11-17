@@ -94,18 +94,36 @@ fn apply(report: &mut LegacyArchiveReport) -> anyhow::Result<()> {
     std::fs::create_dir_all(&archive_dir)
         .with_context(|| format!("creating {}", archive_dir.display()))?;
     report.applied = true;
-    for entry in &mut report.entries {
+    write_manifest(report, &archive_dir)?;
+    for index in 0..report.entries.len() {
+        let entry = &report.entries[index];
         let destination = archive_dir.join(&entry.relative);
-        match mover::move_path(&entry.source, &destination) {
-            Ok(()) => entry.destination = Some(destination),
-            Err(error) => report.errors.push(LegacyArchiveIssue {
+        let outcome = mover::move_tree(&entry.source, &destination, &mover::REAL_OPS);
+        let entry = &mut report.entries[index];
+        if !outcome.moved.is_empty() {
+            entry.destination = Some(destination);
+        }
+        entry.moved = outcome.moved;
+        entry.remaining = outcome.remaining;
+        if let Some(error) = outcome.error {
+            report.errors.push(LegacyArchiveIssue {
                 category: entry.category,
                 path: entry.source.display().to_string(),
-                reason: format!("{error:#}"),
-            }),
+                reason: format!(
+                    "{error} ({} file(s) moved, {} left in place)",
+                    entry.moved.len(),
+                    entry.remaining.len()
+                ),
+            });
         }
+        write_manifest(report, &archive_dir)?;
     }
-    report.archive_dir = Some(archive_dir.clone());
+    report.archive_dir = Some(archive_dir);
+    Ok(())
+}
+
+fn write_manifest(report: &mut LegacyArchiveReport, archive_dir: &Path) -> anyhow::Result<()> {
+    report.archive_dir = Some(archive_dir.to_path_buf());
     let manifest = serde_json::to_string_pretty(report)?;
     std::fs::write(archive_dir.join(MANIFEST_FILE), manifest)
         .with_context(|| format!("writing the manifest in {}", archive_dir.display()))

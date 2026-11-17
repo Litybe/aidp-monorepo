@@ -121,6 +121,8 @@ impl Scanner<'_> {
             files,
             is_dir: path.is_dir(),
             destination: None,
+            moved: Vec::new(),
+            remaining: Vec::new(),
         });
     }
 
