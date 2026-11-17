@@ -1,14 +1,8 @@
 /// JSON key naming the ticket in command outputs.
 pub const KEY_FIELD: &str = "key";
 
-/// JSON key carrying the note's path in command outputs.
-pub const PATH_FIELD: &str = "path";
-
-/// JSON key carrying the archived count in `aidp ticket reindex`'s output.
+/// JSON key carrying the archived count in `aidp ticket archive`'s output.
 pub const ARCHIVED_FIELD: &str = "archived";
-
-/// JSON key, always present, listing every index file that could not be written.
-pub const WARNINGS_FIELD: &str = "warnings";
 
 /// JSON key carrying the previous status in a transition output.
 pub const FROM_FIELD: &str = "from";
@@ -146,7 +140,8 @@ pub const HELP_STATUS: &str = "Manual status transition, actor=human, journalled
 pub const HELP_ROUTE: &str = "Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of \"a KEY and --service\" or `--from-unrouted` is required; see [`route_mode`] for the exact validation";
 
 /// Help text of `aidp ticket reindex`.
-pub const HELP_REINDEX: &str = "Regenerate `_TODO.md` and every `_<service>.md`, sweeping old done/cancelled tickets into `archive/` first";
+pub const HELP_REINDEX: &str =
+    "Archive the done/cancelled tickets older than `local.archive_after_days`";
 
 /// Help text of `aidp ticket start`.
 pub const HELP_START: &str = "Start a dispatcher-driven pipeline run for one ticket right now, bypassing the scheduler. Declared here only so `clap` renders its help and parses its arguments — this crate stays HTTP-free by decision (no `ureq`, no `aidp-gateway` dependency), so `aidp-cli`'s `main.rs` (which already depends on both crates) intercepts `aidp ticket start` and calls the gateway client itself before [`crate::run`] is ever invoked. Reaching the `Start` arm in `run_inner` means that interception in `main.rs` was removed";

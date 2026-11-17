@@ -1,0 +1,45 @@
+dispatcher:
+  paused: true
+  launch: flow
+  slots: 1                      # voie dev : 3 issues en parallèle (worktrees)
+  test_slots: 1                 # voie test Unity : une issue à la fois, checkout principal
+  max_worktrees_per_project: 10 # worktrees conservés (tickets bloqués compris) ; le parallélisme reste limité par slots
+  tick_seconds: 60
+  max_attempts: 2
+  night:
+    enabled: false
+    end: "07:00"
+    heavy_after_reset: false
+    heavy_window_minutes: 30
+    start: "22:00"
+github:
+  repos:
+  - repo: Litybe/PixelHood
+    service: PixelHood
+    key_prefix: GH
+  sync_minutes: 10
+  ready_required: true
+  native_dependencies: true
+budget:
+  max_utilization_5h: 0.95      # n'arrête les lancements que près de la limite de l'abonnement
+  max_utilization_7d: 0.95
+  reserve_per_run_5h: 0.01
+  reserve_per_run_7d: 0.01
+  learn: false                  # pas de réserve apprise au-dessus de celles-ci
+  unknown_policy: allow         # relevé périmé (après un reset) : ne bloque pas
+  per_ticket:
+    code: 0
+    art: 0
+    map: 0
+    doc: 0
+    default: 0
+  pixellab:
+    min_reserve: 0
+    per_ticket: 10
+doctor:
+  enabled: true
+  harness_repos:                # clones locaux où le doctor peut ouvrir une PR de harness
+    Litybe/aidp: D:\AIDP\src\aidp
+    Litybe/aidp-skill: D:\AIDP\skill
+    Litybe/aidp-studio: D:\AIDP\src\aidp-studio
+    Litybe/aidp-unity: D:\AIDP\src\aidp-unity

@@ -19,8 +19,7 @@ pub fn force_required(from: &str, to: &str, actor: &str) -> String {
     format!("cannot transition `{from}` -> `{to}` as `{actor}`: {FORCE_REQUIRED}")
 }
 
-/// Builds the "ticket not found under <root>" message `TicketStore::get`
-/// and `TicketStore::move_to_service` both raise.
-pub fn ticket_not_found_under(key: &str, root: &str) -> String {
-    format!("ticket `{key}` not found under {root}")
+/// Builds the "ticket not found" message `TicketStore::get` raises.
+pub fn ticket_not_found(key: &str) -> String {
+    format!("ticket `{key}` not found")
 }

@@ -1,5 +1,5 @@
 //! Mirrors the open issues of the configured GitHub repositories onto
-//! `<vault>/TODO/<service>/<KEY>.md` (plan §3.2, G1), and writes each
+//! tickets of the state database (plan §3.2, G1), and writes each
 //! ticket's state back as its single `aidp:*` label (G2).
 //!
 //! Contract kept from the retired Jira sync: an unknown issue is created, a
@@ -34,7 +34,7 @@ use crate::models::constants::github::{
     ACCEPTANCE_CRITERION_PATTERN, BUG_LABEL, CLOSED_REASON, CLOSED_UNDONE_REASON, CLOSES_PREFIX,
     CLOSING_KEYWORD_PATTERN, DEPENDENCY_THREADS, GATE_REASON_PREFIX, LABEL_CHANGED_PREFIX,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, NOTES_LOCALES_HEADING, NOT_READY_REASON,
-    PRIORITY_LABEL_PREFIX, SKIP_REASON, SYNC_STATE_FILE, VALID_REGEX,
+    PRIORITY_LABEL_PREFIX, SKIP_REASON, VALID_REGEX,
 };
 use crate::models::enums::issue_state::IssueState;
 use crate::models::enums::state_label::StateLabel;
@@ -44,18 +44,12 @@ use crate::models::github_port::GithubPort;
 use crate::note;
 use crate::routing::{route, RouteFacts};
 use crate::state_labels::{self, LabelIntent, WantedLabel};
-use crate::store::{write_atomic, ListFilter, TicketStore};
+use crate::store::{ListFilter, TicketStore};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
-
-/// Vault folder holding the ticket notes.
-const TODO_DIR: &str = "TODO";
-
-/// Hidden folder under `TODO/` holding sync state.
-const STATE_DIR: &str = ".state";
 
 /// The source a sync report names.
 const SOURCE_GITHUB: &str = "github";
@@ -79,7 +73,7 @@ pub struct SyncOptions {
     pub limit: Option<u32>,
 }
 
-/// The outcome of one [`sync`], persisted to `TODO/.state/github-sync.json` (not on a dry run).
+/// The outcome of one [`sync`], persisted in the state database (not on a dry run).
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub source: &'static str,
@@ -195,22 +189,14 @@ pub fn sync(
 }
 
 fn persist(store: &TicketStore, report: &mut Report) {
-    let path = store
-        .vault_root()
-        .join(TODO_DIR)
-        .join(STATE_DIR)
-        .join(SYNC_STATE_FILE);
-    match serde_json::to_string_pretty(&report) {
-        Ok(text) => {
-            if let Err(e) = write_atomic(&path, &text) {
-                report
-                    .errors
-                    .push(format!("failed to write {SYNC_STATE_FILE}: {e}"));
-            }
-        }
-        Err(e) => report
+    if let Err(error) = crate::state_access::save_document(
+        store.vault_root(),
+        crate::models::constants::state_keys::META_GITHUB_SYNC,
+        report,
+    ) {
+        report
             .errors
-            .push(format!("failed to serialize {SYNC_STATE_FILE}: {e}")),
+            .push(format!("failed to store the sync report: {error:#}"));
     }
 }
 
@@ -643,7 +629,7 @@ fn apply_issue(
     };
     let fresh_body = build_body(&key, issue);
 
-    if store.path_of(&key).is_none() {
+    if !store.contains(&key) {
         let (status, reason) = decide(None, true, &intent, gates, cfg);
         let mut ticket = Ticket {
             key: key.clone(),

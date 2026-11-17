@@ -85,7 +85,7 @@ pub struct ParsedNote {
 /// That last check is what closes the path-traversal hole a hand-edited
 /// note can otherwise open: a frontmatter carrying `key: "../../escaped"` or
 /// `service: "../.."` would, without it, parse successfully and later let
-/// `TicketStore::save` write outside `<vault>/TODO/`. Every caller of this
+/// `TicketStore::save` write a ticket under a hostile key or service. Every caller of this
 /// function already treats a parse failure as "skip this one note, keep
 /// going" ([`crate::store`]'s `collect_notes` reports it on stderr and moves
 /// on; `list` still succeeds) — never let this particular failure become an
@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn parse_refuses_a_key_carrying_wikilink_breakout_characters() {
         // The review's payload would otherwise be interpolated unescaped by
-        // `index.rs::ticket_link` into the generated `_TODO.md` and break out
+        // a wikilink renderer and break out
         // of the `[[...]]` wikilink. Quoted in the YAML so the frontmatter
         // itself stays valid — the point is that `safe_name::check` refuses
         // it, not that YAML chokes on it.

@@ -211,6 +211,7 @@ name = "aidp-testkit"
 version = "7.11.0"
 dependencies = [
  "aidp-agents",
+ "aidp-state",
  "aidp-workspace-hack",
  "tempfile",
 ]
@@ -220,12 +221,14 @@ name = "aidp-tickets"
 version = "7.11.0"
 dependencies = [
  "aidp-core",
+ "aidp-state",
  "aidp-testkit",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
  "insta",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",

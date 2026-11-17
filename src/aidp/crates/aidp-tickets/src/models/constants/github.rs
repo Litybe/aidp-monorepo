@@ -61,9 +61,6 @@ pub const PRIORITY_LABEL_PREFIX: &str = "prio:";
 /// Label that makes a mirror a `Bug`.
 pub const BUG_LABEL: &str = "bug";
 
-/// File, under `TODO/.state/`, the last GitHub sync report is written to.
-pub const SYNC_STATE_FILE: &str = "github-sync.json";
-
 /// Heading of the local notes section that every update preserves.
 pub const NOTES_LOCALES_HEADING: &str = "## Notes locales";
 
