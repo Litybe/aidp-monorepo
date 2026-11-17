@@ -261,6 +261,7 @@ pub fn init_with_mode(
         escalations: Vec::new(),
         model_overrides: BTreeMap::new(),
         stage_knowledge: BTreeMap::new(),
+        persisted_base: Default::default(),
     };
 
     state.plan = plan_layers;

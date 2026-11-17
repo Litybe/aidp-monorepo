@@ -44,3 +44,5 @@ pub const MARK_SETTLED_SEEN: &str =
 pub const UNSETTLED_CLAUSE: &str = "native IS NOT NULL AND (is_final = 0 OR settled_seen = 0)";
 /// Marks final runs of a listing as reported.
 pub const MARK_REPORTED: &str = "UPDATE runs SET settled_seen = 1 WHERE run_id = ?1";
+/// The stored state document of a run.
+pub const SELECT_RUN_DATA: &str = "SELECT data FROM runs WHERE run_id = ?1";

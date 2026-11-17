@@ -219,3 +219,36 @@ fn a_run_found_final_is_reported_once_by_the_unsettled_listing() {
     assert_eq!(list_unsettled(&database).unwrap().len(), 1);
     assert!(list_unsettled(&database).unwrap().is_empty());
 }
+
+#[test]
+fn two_copies_of_a_run_saved_in_turn_keep_each_others_fields() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    let mut gate_writer = load_from(&database, RUN_ID).unwrap();
+    let mut knowledge_writer = load_from(&database, RUN_ID).unwrap();
+    gate_writer.pending_gate = Some("review".into());
+    knowledge_writer
+        .stage_knowledge
+        .insert("plan".into(), "frozen".into());
+    save_in(&database, &gate_writer, None).unwrap();
+    save_in(&database, &knowledge_writer, None).unwrap();
+
+    let stored = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(stored.pending_gate.as_deref(), Some("review"));
+    assert_eq!(
+        stored.stage_knowledge.get("plan").map(String::as_str),
+        Some("frozen")
+    );
+}
+
+#[test]
+fn a_state_built_in_memory_overwrites_like_before() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let mut first = state(RUN_ID, &dir, StageStatus::Pending);
+    first.pending_gate = Some("review".into());
+    save_in(&database, &first, None).unwrap();
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    assert_eq!(load_from(&database, RUN_ID).unwrap().pending_gate, None);
+}
