@@ -79,6 +79,15 @@ pub struct ReindexJob {
     pub embed_only: bool,
 }
 
+impl ReindexJob {
+    /// Whether `other` would index the same project and sources; the trigger only says why.
+    fn same_work(&self, other: &ReindexJob) -> bool {
+        self.project == other.project
+            && self.sources == other.sources
+            && self.embed_only == other.embed_only
+    }
+}
+
 /// What `enqueue_reindex` did with a job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Enqueued {
@@ -86,7 +95,7 @@ pub enum Enqueued {
     Started,
     /// A worker is running; the job waits behind it.
     Queued,
-    /// An identical job already waits.
+    /// A job for the same project and sources already waits; a full one upgrades it.
     Duplicate,
 }
 
@@ -358,7 +367,12 @@ impl MemoryHub {
     /// Queues a re-index; one worker thread drains the queue, one job at a time.
     pub fn enqueue_reindex(self: &Arc<Self>, job: ReindexJob) -> Enqueued {
         let mut queue = lock(&self.queue);
-        if queue.jobs.contains(&job) {
+        if let Some(pending) = queue
+            .jobs
+            .iter_mut()
+            .find(|pending| pending.same_work(&job))
+        {
+            pending.full |= job.full;
             return Enqueued::Duplicate;
         }
         queue.jobs.push_back(job);

@@ -527,3 +527,59 @@ fn an_issue_key_that_climbs_out_or_names_another_service_has_no_route() {
     assert!(hub.ticket_route("repo", "../secret").is_none());
     assert!(hub.ticket_route("repo", "secret").is_none());
 }
+
+fn queued_job(trigger: &str, full: bool) -> ReindexJob {
+    ReindexJob {
+        project: project(),
+        sources: vec![Source::Doc],
+        full,
+        trigger: trigger.to_string(),
+        embed_only: false,
+    }
+}
+
+#[test]
+fn a_job_for_the_same_work_is_not_queued_twice_and_a_full_one_upgrades_it() {
+    let state = TempWorkspace::new("mem-state");
+    let hub = hub(&state);
+    lock(&hub.queue).running = true;
+
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", false)),
+        Enqueued::Queued
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", false)),
+        Enqueued::Duplicate
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("merge", false)),
+        Enqueued::Duplicate
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", true)),
+        Enqueued::Duplicate
+    );
+    let mut other_sources = queued_job("api", false);
+    other_sources.sources = vec![Source::Code];
+    assert_eq!(hub.enqueue_reindex(other_sources), Enqueued::Queued);
+
+    let queue = lock(&hub.queue);
+    assert_eq!(queue.jobs.len(), 2);
+    assert!(queue.jobs[0].full);
+    assert_eq!(queue.jobs[0].trigger, "api");
+}
+
+#[test]
+fn a_flood_of_identical_requests_leaves_one_pending_job() {
+    let state = TempWorkspace::new("mem-state");
+    let hub = hub(&state);
+    lock(&hub.queue).running = true;
+    for index in 0..500 {
+        hub.enqueue_reindex(queued_job(
+            if index % 2 == 0 { "api" } else { "merge" },
+            false,
+        ));
+    }
+    assert_eq!(lock(&hub.queue).jobs.len(), 1);
+}
