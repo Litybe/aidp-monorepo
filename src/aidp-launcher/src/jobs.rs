@@ -17,8 +17,9 @@ pub enum Msg {
     Step(String),
     Done,
     ServiceDone(usize),
-    /// The log files of this service (index) were truncated by a start: tail from 0.
-    TailReset(usize),
+    /// A start of this service (index) chose these log files (stdout, stderr; a fallback name
+    /// when the rotation was blocked): tail exactly them, from offset 0.
+    TailTo(usize, Vec<std::path::PathBuf>),
     /// An operation (start / stop) concerning this service (index) begins. Sent only by
     /// `OpGuard::begin`.
     OpBegin(usize, OpId),

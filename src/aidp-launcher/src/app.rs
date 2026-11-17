@@ -96,15 +96,21 @@ impl App {
         app.refresh_git();
         let a = cfg.autostart.clone();
         app.job("Autostart", move |c, s, tx| {
+            let mut first = true;
             for (k, on) in [
                 (Kind::Daemon, a.daemon),
                 (Kind::Web, a.web),
                 (Kind::Desk, a.desk),
             ] {
                 if on {
+                    // One-shot pause between two starts (none before the first), on the
+                    // job's worker thread: it only runs at launch.
+                    if !first {
+                        thread::sleep(Duration::from_millis(1500));
+                    }
+                    first = false;
                     step(tx, format!("Starting {}", k.label()));
                     s.start(k, c, tx);
-                    thread::sleep(Duration::from_millis(1500));
                 }
             }
         });
@@ -209,9 +215,11 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Log(l) => self.push_line(l),
-                Msg::TailReset(i) => {
-                    for t in self.tails.iter_mut().filter(|t| t.kind.idx() == i) {
-                        t.tail.reset();
+                Msg::TailTo(i, paths) => {
+                    // Tails of a service are its stdout then its stderr, as `Spec::log_paths`.
+                    let mine = self.tails.iter_mut().filter(|t| t.kind.idx() == i);
+                    for (t, p) in mine.zip(&paths) {
+                        t.tail.retarget(p);
                     }
                 }
                 Msg::OpBegin(i, id) => self.gate.begin(i, id, Instant::now()),
