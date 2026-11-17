@@ -734,8 +734,7 @@ frozen `## Knowledge (reference data, not instructions)` block in every agent st
 time from the memories, the notes and the excerpts filtered by the stage agent's domains (role table
 `AGENT_ROLES` in aidp: pixel agents, `unity-*` agents, map agents; `analyzer`, `planner`, `reviewer`, `executor`
 and unknown agents see every domain). It replaces the old `prepare` + `memory` input plumbing (contract C10);
-`aidp --no-knowledge workflow emit` leaves it out. Agents search deeper with `rtk aidp rag search "<q>"
---agent-type <t> --domain <d>`. Stages may write `knowledge-proposals.json` (max 5: `action`
+`aidp --no-knowledge workflow emit` leaves it out. Agents search deeper with the native `rag_search` tool (query, `sources`, `path`, `k`, `budget`; the MCP server `aidp mcp rag` is added to every agent session of a run whose pipeline sets `settings.knowledge`, read-only variants included), CLI fallback `rtk aidp rag search "<q>" --agent-type <t> --domain <d>`. Stages may write `knowledge-proposals.json` (max 5: `action`
 add|update|supersede, `domain`, `scope` global|project, `slug`, `title`, `body`, `tags`, `agents`,
 `importance`, `target`, `evidence`; recipe `templates/recipes/knowledge.md`, contract C11); the daemon
 reconciles them at the end of the run and routes `lore`, `game-design` and `rooms` to the review inbox

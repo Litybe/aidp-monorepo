@@ -200,7 +200,7 @@ Recettes : `templates/recipes/memory.md` (C10, leçons courtes) et `templates/re
   `dev-unity`, `review-unity`, `fix-review-unity`, `review`), `art` (`art-*`, `pixelart`), `map`, `doc`,
   `tooling` (`dev-aidp`, `dev-studio`, `flow-doctor`) ; sans `route` (`bug-write`, `issue-refine`,
   `merge-conflict`), la route du ticket. `aidp --no-knowledge workflow emit` coupe le bloc.
-- **À la demande** : plus de lecture complète de la BIBLE ou du code. Index `00_INDEX`, puis
+- **À la demande** : plus de lecture complète de la BIBLE ou du code. Index `00_INDEX`, puis l'outil `rag_search` ou, à défaut,
   `rtk aidp rag search "<requête>" --agent-type <type> [--domain <domaine>] [--source bible|code|run|knowledge|...]
   --budget 1500` (recherche hybride BM25 + vecteurs, élargie par le glossaire) et lecture des seules lignes
   citées (`path:Lx-Ly`).

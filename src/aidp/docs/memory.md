@@ -50,7 +50,7 @@ searched as its `summary` then its body; its frontmatter is dropped.
 
 Hybrid retrieval, used automatically when the daemon model is running (`--lexical` forces BM25):
 
-- BM25 and graph candidates are ranked as below, and the vector side ranks every stored vector of
+- BM25 and graph candidates are ranked as below, and the vector side ranks, in RAM, every stored vector of
   the same project (and `--source` filter) by cosine similarity with the query (at least 60
   candidates, `5 x k`; 400 with `--path`; cosine under 0.05 is dropped).
 - The two ranked lists are fused by reciprocal rank fusion, `1 / (60 + rank)` per list; a hit found
@@ -68,6 +68,28 @@ Hybrid retrieval, used automatically when the daemon model is running (`--lexica
 4. Packing: hits are kept in order while their Markdown rendering fits the budget (tokens are
    characters / 4). A hit that does not fit is skipped so a smaller one can enter; if the first hit
    alone is too big it is cut. Each excerpt carries its citation `path:L<start>-L<end>`.
+
+### The `rag_search` tool
+
+`aidp mcp rag [--project P] [--daemon-url U]` is a stdio MCP server (JSON-RPC 2.0, one message per line,
+logs on stderr) with one tool, `rag_search`, so an agent can query the index at any time without a shell.
+
+| Argument | Meaning |
+|---|---|
+| `query` (required) | The question or keywords. |
+| `project` | Project id, name or path; defaults to the `--project` the launcher passed (the run's project). |
+| `sources` | Subset of `bible`, `doc`, `code`, `knowledge`, `run`, `ticket`, `memory` (the curated memories are the `memory` source, so there is no separate `memory_search`). |
+| `path` | Glob on the indexed path. |
+| `k`, `budget` | Hits before packing (10) and token budget of the excerpts (1500). |
+
+The reply is text: a first line `rag_search: <n> hit(s) | hybrid` (or `lexical only`), then per hit
+`path:Lstart-Lend | title | source | score` and the excerpt. The server calls `GET /api/rag/search` of the
+daemon (`--daemon-url`, else `AIDP_GATEWAY_URL`, else `http://127.0.0.1:3001`; `AIDP_UI_TOKEN` as bearer),
+so it uses the daemon's loaded embedding model. When the daemon does not answer it runs the lexical search
+of `aidp rag search --lexical` on the local index and says `lexical only (daemon unreachable...)`.
+A search error is returned as a tool result with `isError`, never as a crash. Claude Code sessions of a
+run get it automatically when the pipeline sets `settings.knowledge`; see
+[native-execution.md](native-execution.md#the-rag-tool).
 
 ## Knowledge notes
 
@@ -274,6 +296,21 @@ project that has no vector or whose vector comes from another model, so a model 
 the next `rag index`. A memory rewritten by `memory add/edit/...` has no vector until the next
 `rag index`; BM25 still finds it meanwhile. The daemon embeds the memories of a project and of `_global`
 right after the ingestion of a finished run.
+
+The vector side does not read `chunk_vectors` row by row. Per database file, project and model, the
+process keeps the vectors as one contiguous f32 matrix with the parallel chunk rowids, loaded by one
+ordered scan (the load is logged: project, vectors, bytes, `elapsed_ms`); the cosine runs in RAM with
+the same scoring, tie-breaks (best cosine, then lowest rowid) and 0.05 floor as before. The knowledge
+block freeze, `GET /api/rag/search` and the CLI share that code. A counter row, `vector_generation`,
+is bumped by triggers on every insert, update or delete of `chunk_vectors` and on a change of a
+chunk's project or source, whichever process writes; each search reads it (one row) and reloads the
+matrix when it moved, so a stale matrix is never served. The knowledge block freeze opens the store and
+installs the glossary once for all the stages of a run.
+
+`GET /api/memory/model` never counts chunks in the request: it serves the coverage (`chunks`) it
+holds, and a request older than one second behind starts one background refresh. The refresh reuses
+its last counts while `vector_generation` and the newest chunk rowid are unchanged and the counts are
+under 300 s old. The coverage is zeros until the first refresh finishes after the daemon starts.
 
 ## CLI
 

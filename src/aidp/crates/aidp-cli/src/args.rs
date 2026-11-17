@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub mod flow;
 pub mod gateway;
 pub mod gh;
+pub mod mcp;
 pub mod memory;
 pub mod project;
 pub mod tickets;
@@ -232,6 +233,12 @@ pub enum Cmd {
         /// The rag operation.
         #[command(subcommand)]
         op: memory::RagOp,
+    },
+    /// MCP servers that give agent sessions native tools, such as `rag_search`.
+    Mcp {
+        /// The MCP server to run.
+        #[command(subcommand)]
+        op: mcp::McpOp,
     },
     /// Project memory: lessons and decisions injected into pipeline stages.
     Memory {

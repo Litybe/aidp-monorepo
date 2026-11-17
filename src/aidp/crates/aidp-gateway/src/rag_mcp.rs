@@ -1,0 +1,67 @@
+//! The MCP configuration that gives an agent session the `rag_search` tool of the daemon.
+
+use crate::models::constants::flow_execution::{AIDP_BIN_ENV, GATEWAY_URL_ENV, UI_TOKEN_ENV};
+use crate::models::constants::rag_mcp::{
+    ALLOWED_TOOL, DAEMON_URL_FLAG, PROJECT_FLAG, SERVER_NAME, SUBCOMMAND_ARGS,
+};
+use aidp_agents::{McpConfiguration, McpServerConfig, McpTransport};
+use aidp_core::models::knowledge_settings::KnowledgeSettings;
+use aidp_core::models::pipeline::Settings;
+use std::collections::BTreeMap;
+
+fn variable<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    environment
+        .iter()
+        .rev()
+        .find(|(key, value)| key == name && !value.is_empty())
+        .map(|(_, value)| value.as_str())
+}
+
+/// The project the `rag` server searches for a run: its own, when the pipeline sets `settings.knowledge`.
+pub(crate) fn project_of(settings: &Settings, project_id: &str) -> Option<String> {
+    KnowledgeSettings::from_settings(settings)
+        .enabled
+        .then(|| project_id.to_string())
+}
+
+/// `allowed` plus the `rag_search` tool when a `rag` project is set.
+pub(crate) fn allowed_tools(allowed: &[String], rag_project: Option<&str>) -> Vec<String> {
+    let mut tools = allowed.to_vec();
+    if rag_project.is_some() {
+        tools.push(ALLOWED_TOOL.to_string());
+    }
+    tools
+}
+
+/// The stdio server `aidp mcp rag` for `project`, from the session environment; `None` without an aidp binary.
+pub(crate) fn configuration(
+    environment: &[(String, String)],
+    project: &str,
+) -> Option<McpConfiguration> {
+    let binary = variable(environment, AIDP_BIN_ENV)?;
+    let mut args: Vec<String> = SUBCOMMAND_ARGS.iter().map(|arg| arg.to_string()).collect();
+    args.extend([PROJECT_FLAG.to_string(), project.to_string()]);
+    if let Some(url) = variable(environment, GATEWAY_URL_ENV) {
+        args.extend([DAEMON_URL_FLAG.to_string(), url.to_string()]);
+    }
+    let env: BTreeMap<String, String> = variable(environment, UI_TOKEN_ENV)
+        .map(|token| (UI_TOKEN_ENV.to_string(), token.to_string()))
+        .into_iter()
+        .collect();
+    Some(McpConfiguration {
+        servers: vec![McpServerConfig {
+            name: SERVER_NAME.to_string(),
+            transport: McpTransport::Stdio,
+            url: None,
+            headers: BTreeMap::new(),
+            command: Some(binary.to_string()),
+            args,
+            env,
+        }],
+        environment: BTreeMap::new(),
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/rag_mcp_tests.rs"]
+mod tests;

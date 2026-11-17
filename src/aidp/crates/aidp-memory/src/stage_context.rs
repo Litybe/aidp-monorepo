@@ -86,20 +86,22 @@ impl KnowledgeContextProvider {
         std::fs::read_to_string(file).ok()
     }
 
-    fn build(&self, request: &StageContextRequest) -> Result<Option<String>> {
-        let project = resolve_project(None, Some(&self.gateway_dir), &request.project_root)?;
+    fn install_glossary(&self) {
         if let Some(vault) = &self.vault_root {
             glossary::install_from_dir(&vault.join(KNOWLEDGE_DIR));
         }
-        let store = MemoryStore::open_in(&self.gateway_dir)?;
+    }
+
+    fn build(&self, store: &MemoryStore, request: &StageContextRequest) -> Result<Option<String>> {
+        let project = resolve_project(None, Some(&self.gateway_dir), &request.project_root)?;
         let embedder = self.shared_embedder();
         let retriever: Box<dyn Retriever + '_> = match embedder {
             Some(embedder) => Box::new(HybridRetriever::new(
-                &store,
+                store,
                 Some(project.root.clone()),
                 embedder,
             )),
-            None => Box::new(Bm25Retriever::new(&store, Some(project.root.clone()))),
+            None => Box::new(Bm25Retriever::new(store, Some(project.root.clone()))),
         };
         let mirror = request
             .issue
@@ -130,7 +132,7 @@ impl KnowledgeContextProvider {
         context.budget_tokens = request.budget_tokens;
         context.domains = domains_for_route(&request.agent_type, context.route);
         context.agent_type = Some(request.agent_type.clone());
-        let block = MemoryManager::new(&store).context(&context, retriever.as_ref())?;
+        let block = MemoryManager::new(store).context(&context, retriever.as_ref())?;
         let markdown = demote_headings(block.markdown.trim());
         Ok((!markdown.is_empty()).then_some(markdown))
     }
@@ -138,13 +140,31 @@ impl KnowledgeContextProvider {
 
 impl ContextProvider for KnowledgeContextProvider {
     fn stage_context(&self, request: &StageContextRequest) -> Option<String> {
-        match self.build(request) {
-            Ok(block) => block,
+        self.stage_contexts(std::slice::from_ref(request))
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
+    fn stage_contexts(&self, requests: &[StageContextRequest]) -> Vec<Option<String>> {
+        self.install_glossary();
+        let store = match MemoryStore::open_in(&self.gateway_dir) {
+            Ok(store) => store,
             Err(error) => {
-                tracing::warn!(stage = %request.stage_id, %error, "knowledge block not built");
-                None
+                tracing::warn!(%error, "knowledge block not built");
+                return vec![None; requests.len()];
             }
-        }
+        };
+        requests
+            .iter()
+            .map(|request| match self.build(&store, request) {
+                Ok(block) => block,
+                Err(error) => {
+                    tracing::warn!(stage = %request.stage_id, %error, "knowledge block not built");
+                    None
+                }
+            })
+            .collect()
     }
 }
 

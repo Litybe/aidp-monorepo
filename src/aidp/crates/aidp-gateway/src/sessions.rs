@@ -446,6 +446,9 @@ pub struct StartRequest {
     /// Extra `--allowedTools` rules appended to the launch tail.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_tools: Vec<String>,
+    /// Project key the session's `rag` MCP server searches; when set the session gets that server and tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rag_project: Option<String>,
     /// Extra directories the session may read and write, appended as `--add-dir` to the launch tail.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_dirs: Vec<PathBuf>,
@@ -2518,7 +2521,9 @@ impl SessionManager {
         } else {
             launch_tail
         };
-        let launch_tail = with_allowed_tools(launch_tail, &req.allowed_tools);
+        let allowed_tools =
+            crate::rag_mcp::allowed_tools(&req.allowed_tools, req.rag_project.as_deref());
+        let launch_tail = with_allowed_tools(launch_tail, &allowed_tools);
         let launch_tail = with_add_dirs(launch_tail, &req.add_dirs);
 
         let resolved = self.resolve_workspace(&req, &origin, &project)?;
@@ -2603,8 +2608,14 @@ impl SessionManager {
             return Ok(Launch::Queued(Box::new(self.queue.enqueue(entry))));
         }
 
+        let additional_mcp_configuration = req
+            .rag_project
+            .as_deref()
+            .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
+            .map(Arc::new);
         let agent_spec = AgentSpec {
             mcp_configuration,
+            additional_mcp_configuration,
             work_dir: workspace.path.clone(),
             prompt: prompt.clone(),
             model: launch_model,

@@ -4,7 +4,7 @@
 
 use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::constants::model_service::TRIGGER_EMBED_PENDING;
+use crate::models::constants::model_service::{COVERAGE_MAX_AGE_SECS, TRIGGER_EMBED_PENDING};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
@@ -21,6 +21,7 @@ use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
 use aidp_memory::models::ingest_report::IngestReport;
 use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
+use aidp_memory::vector_cache::vector_generation;
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
     Indexer, KnowledgeIngestor, Memory, MemoryError, MemoryManager, MemoryStore, ProjectRef,
@@ -32,6 +33,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Published by the flow executor after a successful `gh.merge`: `{ key, repo }`.
 pub const EVENT_FLOW_MERGED: &str = "flow.merged";
@@ -105,6 +107,8 @@ pub struct RunFacts {
     pub pr: Option<u64>,
 }
 
+type CoverageMemo = ((i64, i64), Instant, ModelChunks);
+
 /// The shared memory store of the daemon, opened once, with its background work.
 pub struct MemoryHub {
     state_dir: PathBuf,
@@ -115,6 +119,7 @@ pub struct MemoryHub {
     ledger: Mutex<()>,
     ingest_gate: Mutex<()>,
     model: Arc<ModelService>,
+    coverage_memo: Mutex<Option<CoverageMemo>>,
 }
 
 impl MemoryHub {
@@ -157,6 +162,7 @@ impl MemoryHub {
             ledger: Mutex::new(()),
             ingest_gate: Mutex::new(()),
             model: model.clone(),
+            coverage_memo: Mutex::new(None),
         });
         let weak = Arc::downgrade(&hub);
         model.set_coverage(Arc::new(move || {
@@ -178,17 +184,40 @@ impl MemoryHub {
     }
 
     fn chunk_coverage(&self) -> ModelChunks {
+        let generation = self
+            .store()
+            .and_then(|store| {
+                store.read(|connection| {
+                    let newest: i64 = connection.query_row(
+                        "SELECT COALESCE(MAX(rowid), 0) FROM chunks",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    Ok((vector_generation(connection)?, newest))
+                })
+            })
+            .ok();
+        let mut memo = lock(&self.coverage_memo);
+        if let (Some((seen, at, chunks)), Some(generation)) = (memo.as_ref(), generation) {
+            if *seen == generation && at.elapsed().as_secs() < COVERAGE_MAX_AGE_SECS {
+                return *chunks;
+            }
+        }
         let counts = self.store().and_then(|store| {
             store.read(|connection| vector_counts(connection, DEFAULT_MODEL_NAME))
         });
-        match counts {
+        let chunks = match counts {
             Ok((embedded, stale, total)) => ModelChunks {
                 total,
                 embedded,
                 stale,
             },
-            Err(_) => ModelChunks::default(),
+            Err(_) => return ModelChunks::default(),
+        };
+        if let Some(generation) = generation {
+            *memo = Some((generation, Instant::now(), chunks));
         }
+        chunks
     }
 
     /// The retriever the CLI builds: hybrid when the model is installed, BM25 otherwise.
