@@ -19,6 +19,14 @@ fn holder_key(engine: &Arc<FlowEngine>) -> Option<String> {
         .map(|holder| holder.flow_key)
 }
 
+/// A step turns `running` before the executor takes the resource for it, so a test waits for the
+/// holder instead of reading it the moment the status changes.
+fn wait_for_holder(engine: &Arc<FlowEngine>, key: &str) {
+    wait_for("the editor to be held", || {
+        holder_key(engine).as_deref() == Some(key)
+    });
+}
+
 fn waiting_reason(engine: &Arc<FlowEngine>, key: &str) -> Option<String> {
     engine
         .get(key)
@@ -63,7 +71,7 @@ fn it_second_flow_waits_for_the_editor_and_resumes_when_the_first_ends() {
     tick(&engine);
 
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
-    assert_eq!(holder_key(&engine).as_deref(), Some("LOC-2"));
+    wait_for_holder(&engine, "LOC-2");
     assert_eq!(harness.sessions.launch_count(), 2);
     wait_for("the first flow to finish", || {
         run_status(&engine, "LOC-1") == FlowStatus::Done
@@ -94,7 +102,7 @@ fn it_waiters_are_served_in_arrival_order() {
         step_status(&engine, "LOC-3", STEP_DEVELOP),
         Some(StepStatus::WaitingExternal)
     );
-    assert_eq!(holder_key(&engine).as_deref(), Some("LOC-2"));
+    wait_for_holder(&engine, "LOC-2");
     engine.abort("LOC-2", ACTOR).unwrap();
     engine.abort("LOC-3", ACTOR).unwrap();
 }
@@ -111,7 +119,7 @@ fn it_abort_of_the_holder_frees_the_editor_for_the_waiter() {
     engine.abort("LOC-1", ACTOR).unwrap();
 
     wait_step(&engine, "LOC-2", STEP_DEVELOP, StepStatus::Running);
-    assert_eq!(holder_key(&engine).as_deref(), Some("LOC-2"));
+    wait_for_holder(&engine, "LOC-2");
     engine.abort("LOC-2", ACTOR).unwrap();
     assert_eq!(holder_key(&engine), None);
 }
