@@ -1,4 +1,6 @@
-//! Cheap detection of a daemon running against a state directory: its pid file.
+//! Cheap detection of a daemon running against a state directory: its pid file. The file has two
+//! lines (pid, then process creation time); only the first is read. A port probe is not possible:
+//! the daemon does not publish its state directory over HTTP, so a listener cannot be tied to one.
 
 use crate::models::constants::legacy_archive::DAEMON_PID_FILE;
 use anyhow::bail;
@@ -10,7 +12,12 @@ pub fn ensure_stopped(state_dir: &Path) -> anyhow::Result<()> {
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Ok(());
     };
-    let Ok(pid) = text.trim().trim_start_matches('\u{feff}').parse::<u32>() else {
+    let first_line = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .unwrap_or("");
+    let Ok(pid) = first_line.trim().parse::<u32>() else {
         return Ok(());
     };
     if is_alive(pid) {

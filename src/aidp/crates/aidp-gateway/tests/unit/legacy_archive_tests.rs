@@ -331,6 +331,12 @@ fn a_running_daemon_blocks_the_apply_but_not_the_dry_run() {
     assert!(format!("{refused:#}").contains("stop it first"));
     assert!(tree.vault().join("TODO").exists());
     assert!(run(&tree.options(false)).is_ok());
+    write(
+        &tree.state().join(DAEMON_PID_FILE),
+        &format!("{}\r\n133801234567890123\r\n", std::process::id()),
+    );
+    let refused = run(&tree.options(true)).unwrap_err();
+    assert!(format!("{refused:#}").contains("stop it first"));
     write(&tree.state().join(DAEMON_PID_FILE), "not a pid");
     assert!(run(&tree.options(true)).is_ok());
 }
