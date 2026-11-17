@@ -1136,3 +1136,23 @@ impl Drop for World {
         }
     }
 }
+
+#[test]
+fn an_idle_doctor_pass_reads_the_indexes_and_writes_nothing() {
+    let world = world("doctor-idle", Investigation::Broken);
+    let database = world.engine.executor().store().database().unwrap();
+    world.doctor.tick();
+    let before_files = aidp_testkit::tree_stamps(world.root.path());
+    let before = database.io_counts();
+
+    world.doctor.tick();
+
+    let after = database.io_counts();
+    assert_eq!(after.1, before.1, "no write");
+    assert!(after.0 - before.0 <= 2, "{} reads", after.0 - before.0);
+    let mut files_before = before_files;
+    let mut files_after = aidp_testkit::tree_stamps(world.root.path());
+    files_before.retain(|name, _| !name.contains("state.db"));
+    files_after.retain(|name, _| !name.contains("state.db"));
+    assert_eq!(files_after, files_before);
+}

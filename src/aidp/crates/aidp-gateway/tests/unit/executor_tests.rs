@@ -2165,3 +2165,29 @@ fn a_status_document_is_merged_only_in_the_merged_state() {
     assert!(!status_is_merged(&json!({ "state": "open" })));
     assert!(!status_is_merged(&json!({})));
 }
+
+#[test]
+fn an_idle_recovery_tick_runs_one_indexed_read_and_touches_nothing() {
+    let harness = Harness::new("idle-recovery");
+    let engine = harness.engine();
+    let database = engine.executor().store().database().unwrap();
+    crate::flows::recovery::tick(&engine);
+    let root = harness.workspace.path();
+    let files_before = aidp_testkit::tree_stamps(root);
+    let counts_before = database.io_counts();
+
+    assert_eq!(crate::flows::recovery::tick(&engine), 0);
+
+    let counts_after = database.io_counts();
+    assert_eq!(counts_after.1, counts_before.1, "no write");
+    assert_eq!(
+        counts_after.0 - counts_before.0,
+        1,
+        "one read of the active flows"
+    );
+    let mut files_after = aidp_testkit::tree_stamps(root);
+    let mut files_before = files_before;
+    files_after.retain(|name, _| !name.contains("state.db"));
+    files_before.retain(|name, _| !name.contains("state.db"));
+    assert_eq!(files_after, files_before);
+}

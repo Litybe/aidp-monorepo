@@ -33,6 +33,37 @@ pub fn snapshot_tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// Size and modification time of every file and directory below `dir`, keyed by relative path
+/// with `/` separators, so two readings prove nothing was created, removed or rewritten.
+pub fn tree_stamps(dir: &Path) -> BTreeMap<String, (u64, Option<std::time::SystemTime>)> {
+    fn walk(
+        base: &Path,
+        dir: &Path,
+        out: &mut BTreeMap<String, (u64, Option<std::time::SystemTime>)>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(meta) = fs::metadata(&path) {
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, (meta.len(), meta.modified().ok()));
+            }
+            if path.is_dir() {
+                walk(base, &path, out);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

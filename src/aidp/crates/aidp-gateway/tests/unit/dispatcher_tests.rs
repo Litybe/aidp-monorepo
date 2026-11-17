@@ -1632,3 +1632,49 @@ fn only_final_native_statuses_end_a_ticket() {
         Some(lifecycle::SessionOutcome::Done)
     ));
 }
+
+const IDLE_READ_BUDGET: u64 = 3;
+const STATE_DB_PREFIX: &str = "state.db";
+
+/// The stamps of `dir` without the database files, whose own counters are checked apart.
+fn files_stamps(
+    dir: &Path,
+) -> std::collections::BTreeMap<String, (u64, Option<std::time::SystemTime>)> {
+    let mut stamps = aidp_testkit::tree_stamps(dir);
+    stamps.retain(|name, _| !name.starts_with(STATE_DB_PREFIX));
+    stamps
+}
+
+#[test]
+fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
+    let (dispatcher, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("idle-tick", None);
+    dispatcher.tick("warm-up");
+    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    let sessions = aidp_state::StateDb::shared(&aidp_state::db_path(state_ws.path())).unwrap();
+    let files_before = (
+        files_stamps(vault_ws.path()),
+        files_stamps(vault_ws.state_dir()),
+        files_stamps(state_ws.path()),
+    );
+    let (tickets_before, sessions_before) = (tickets.io_counts(), sessions.io_counts());
+
+    dispatcher.tick("idle");
+
+    let (tickets_after, sessions_after) = (tickets.io_counts(), sessions.io_counts());
+    assert_eq!(
+        tickets_after.1, tickets_before.1,
+        "an idle tick writes nothing"
+    );
+    assert_eq!(
+        sessions_after.1, sessions_before.1,
+        "an idle tick writes no session"
+    );
+    let reads = tickets_after.0 - tickets_before.0 + sessions_after.0 - sessions_before.0;
+    assert!(reads <= IDLE_READ_BUDGET, "{reads} reads in one idle tick");
+    let files_after = (
+        files_stamps(vault_ws.path()),
+        files_stamps(vault_ws.state_dir()),
+        files_stamps(state_ws.path()),
+    );
+    assert_eq!(files_after, files_before);
+}

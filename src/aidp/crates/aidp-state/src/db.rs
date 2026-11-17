@@ -7,6 +7,7 @@ use anyhow::Context;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ pub struct StateDb {
     connection: Mutex<Connection>,
     path: Option<PathBuf>,
     ready_keys: Mutex<HashSet<String>>,
+    reads: AtomicU64,
+    writes: AtomicU64,
 }
 
 impl StateDb {
@@ -74,6 +77,8 @@ impl StateDb {
             connection: Mutex::new(connection),
             path,
             ready_keys: Mutex::new(HashSet::new()),
+            reads: AtomicU64::new(0),
+            writes: AtomicU64::new(0),
         })
     }
 
@@ -109,11 +114,21 @@ impl StateDb {
         schema_version(&self.lock())
     }
 
+    /// How many reads and write transactions this handle ran since it opened, in that order.
+    /// Tests compare two readings to prove a code path is silent.
+    pub fn io_counts(&self) -> (u64, u64) {
+        (
+            self.reads.load(Ordering::Relaxed),
+            self.writes.load(Ordering::Relaxed),
+        )
+    }
+
     /// Runs a read on the shared connection.
     pub fn read<T>(
         &self,
         work: impl FnOnce(&Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         work(&self.lock())
     }
 
@@ -122,6 +137,7 @@ impl StateDb {
         &self,
         work: impl FnOnce(&Transaction) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
+        self.writes.fetch_add(1, Ordering::Relaxed);
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = work(&transaction)?;
