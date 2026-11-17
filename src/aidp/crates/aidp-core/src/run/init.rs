@@ -1,6 +1,6 @@
 //! Starting a run: id allocation, effective pipeline, initial state.
 
-use super::db::save;
+use super::db::{save, update_state};
 use super::layout::ticket_segment;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
@@ -261,7 +261,6 @@ pub fn init_with_mode(
         escalations: Vec::new(),
         model_overrides: BTreeMap::new(),
         stage_knowledge: BTreeMap::new(),
-        persisted_base: Default::default(),
     };
 
     state.plan = plan_layers;
@@ -282,7 +281,7 @@ pub fn init_with_mode(
 }
 
 /// Freeze [`RunState::knowledge_snapshot`] from disk, and persist it, unless this run already
-/// has one.
+/// has one. The disk is read before the transaction; a snapshot another writer froze meanwhile wins.
 pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     if state.knowledge_snapshot.is_some() {
         return Ok(());
@@ -303,6 +302,10 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     if has_feature_writer {
         snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state));
     }
-    state.knowledge_snapshot = Some(snap);
-    save(state)
+    update_state(state, |fresh| {
+        if fresh.knowledge_snapshot.is_none() {
+            fresh.knowledge_snapshot = Some(snap);
+        }
+        Ok(())
+    })
 }

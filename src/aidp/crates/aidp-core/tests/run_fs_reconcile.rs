@@ -32,6 +32,7 @@ fn reconcile_without_jsonl_records_source_budget() {
             }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     let outcome = reconcile(&mut st, &result);
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
     let code = st.stages.iter().find(|s| s.name == "code").unwrap();
@@ -66,6 +67,7 @@ fn reconcile_gated_run_keeps_unreached_stages_pending() {
             "code": { "status": "completed", "metrics": { "tokens_used": 42 } }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     let code = st.stages.iter().find(|s| s.name == "code").unwrap();
     assert_eq!(code.status, StageStatus::Success);
@@ -104,6 +106,7 @@ fn reconcile_clears_a_stale_verification_signal_once_the_output_is_fixed() {
     };
     let result = serde_json::json!({ "status": "done", "results": {} });
 
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     let stage = &st.stages[0];
     assert!(
@@ -121,6 +124,7 @@ fn reconcile_clears_a_stale_verification_signal_once_the_output_is_fixed() {
         "# Summary\n\nEverything is fine now, plenty of real content here.\n",
     )
     .unwrap();
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     let stage = &st.stages[0];
     assert_eq!(
@@ -182,6 +186,7 @@ fn reconcile_folds_plan_task_results() {
             "implement#T2": { "status": "failed", "summary": "nope" }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     let tasks = &st.plan_schedules["implement"].tasks;
     let t = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
@@ -254,6 +259,7 @@ fn plan_task_accounting_holds_for_one_task_and_for_many() {
         "summary": "documented the limitation",
         "metrics": { "tokens_used": 24_000 }
     });
+    aidp_core::run::save(&one).unwrap();
     let anomalies = reconcile(
         &mut one,
         &serde_json::json!({
@@ -282,6 +288,7 @@ fn plan_task_accounting_holds_for_one_task_and_for_many() {
     assert!(anomalies.is_empty(), "nothing to report: {anomalies:?}");
 
     let mut many = planned_run("acctN", &["T1", "T2", "T3"]);
+    aidp_core::run::save(&many).unwrap();
     let anomalies = reconcile(
         &mut many,
         &serde_json::json!({
@@ -306,6 +313,7 @@ fn plan_task_accounting_holds_for_one_task_and_for_many() {
 #[test]
 fn a_zero_task_count_under_a_successful_stage_is_reported() {
     let mut st = planned_run("acct0", &["T1"]);
+    aidp_core::run::save(&st).unwrap();
     let anomalies = reconcile(
         &mut st,
         &serde_json::json!({
@@ -340,6 +348,7 @@ fn a_zero_task_count_under_a_successful_stage_is_reported() {
 #[test]
 fn a_zero_task_count_is_not_reported_when_the_stage_itself_failed() {
     let mut failed = planned_run("acctko", &["T1", "T2"]);
+    aidp_core::run::save(&failed).unwrap();
     let anomalies = reconcile(
         &mut failed,
         &serde_json::json!({
@@ -360,6 +369,7 @@ fn a_zero_task_count_is_not_reported_when_the_stage_itself_failed() {
     assert!(!render_summary(&failed).contains("⚠ inconsistent"));
 
     let mut pending = planned_run("acctpend", &["T1"]);
+    aidp_core::run::save(&pending).unwrap();
     let anomalies = reconcile(
         &mut pending,
         &serde_json::json!({ "status": "paused", "at": "plan", "results": {} }),
@@ -375,6 +385,7 @@ fn a_zero_task_count_is_not_reported_when_the_stage_itself_failed() {
 #[test]
 fn carry_over_task_outcomes_restores_what_reconcile_recorded() {
     let mut done = planned_run("acctcarry", &["T1", "T2"]);
+    aidp_core::run::save(&done).unwrap();
     reconcile(
         &mut done,
         &serde_json::json!({
@@ -435,6 +446,7 @@ fn record_plan_schedules_preserves_known_outcomes() {
         started_at: "t".into(),
         ..Default::default()
     };
+    aidp_core::run::save(&st).unwrap();
     record_plan_schedules(
         &mut st,
         vec![sched(vec![
@@ -443,6 +455,7 @@ fn record_plan_schedules_preserves_known_outcomes() {
         ])],
     )
     .unwrap();
+    aidp_core::run::save(&st).unwrap();
     record_plan_schedules(
         &mut st,
         vec![sched(vec![
@@ -498,6 +511,7 @@ fn reconcile_records_skills_not_loaded_and_keeps_the_stage_successful() {
             }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     assert_eq!(
         st.stages[0].skills_not_loaded,
@@ -521,6 +535,7 @@ fn reconcile_folds_plan_task_skills_not_loaded_into_the_parent_stage() {
             "implement#T2": { "status": "completed", "summary": "ok" }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     assert_eq!(
         st.stages[0].skills_not_loaded,

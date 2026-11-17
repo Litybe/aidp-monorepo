@@ -90,6 +90,7 @@ fn freezes_the_block_of_every_agent_stage_once() {
     let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
@@ -138,6 +139,7 @@ fn stages_setting_restricts_the_block() {
     let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
@@ -152,6 +154,7 @@ fn disabled_or_providerless_changes_nothing() {
     let off = pipeline::parse(DISABLED).unwrap();
     let on = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &off, Some(&provider)).unwrap();
@@ -167,6 +170,7 @@ fn an_empty_answer_is_frozen_and_adds_no_section() {
     let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let before = build_prompt_text(&pipe, &state, "implement").unwrap();
     let provider = FakeProvider::replying(None);
 
@@ -185,6 +189,7 @@ fn the_prompt_carries_the_block_after_the_goal_and_only_where_frozen() {
     let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let before_plan = build_prompt_text(&pipe, &state, "plan").unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
@@ -205,6 +210,7 @@ fn the_script_escapes_the_block_for_javascript() {
     let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
 

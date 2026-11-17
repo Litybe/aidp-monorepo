@@ -81,6 +81,7 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
     let result: serde_json::Value =
         serde_json::from_str(RECONCILE_RESULT).expect("reconcile result fixture is JSON");
 
+    aidp_core::run::save(&state).unwrap();
     let outcome = reconcile(&mut state, &result);
 
     assert!(outcome.is_ok(), "reconcile must succeed: {outcome:?}");

@@ -50,3 +50,5 @@ pub const SELECT_RUN_DATA: &str = "SELECT data FROM runs WHERE run_id = ?1";
 pub const LEGACY_KIND_RUN: &str = "run";
 /// Keeps the original text of a legacy file next to the row imported from it.
 pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";
+/// The stored state document and daemon view of a run.
+pub const SELECT_RUN_DATA_AND_NATIVE: &str = "SELECT data, native FROM runs WHERE run_id = ?1";

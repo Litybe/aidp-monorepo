@@ -17,7 +17,7 @@ Indexes: by ticket (`feature`, newest first), by repo, by status for the non-fin
 `is_final = 0`), recent first, by `workflow_run_id`, by `run_dir`, and a partial index for the daemon
 runs not yet settled. `status` is the daemon status of a native run (`pending`, `running`, `waiting_gate`,
 `paused`, `done`, `failed`, `cancelled`), else the verdict of `run::overall_status`; `is_final` is true for
-`done`, `failed` and `cancelled`. `revision` grows by one on every save, from any process.
+`done`, `failed` and `cancelled`. `revision` grows by one on every write, from any process. A change to an existing run goes through `run::update`, which re-reads the row, applies a pure closure to the fresh state and writes it back in one IMMEDIATE transaction (the daemon's `RunStore` does the same for the state and the native view), so the daemon and the CLI never overwrite each other. `run::save` replaces a whole row and is only for creating a run, the import and tests.
 
 ## Reading and writing
 

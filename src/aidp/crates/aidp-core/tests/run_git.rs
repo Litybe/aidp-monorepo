@@ -51,6 +51,7 @@ fn reconcile_folds_workflow_result() {
             "review": { "status": "needs_review", "summary": "see findings" }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     let code = st.stages.iter().find(|s| s.name == "code").unwrap();
     assert_eq!(code.status, StageStatus::Success);
@@ -107,6 +108,7 @@ fn reconcile_folds_workflow_result() {
         code.verification
     );
 
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &result).unwrap();
     assert_eq!(
         st.stages
@@ -172,6 +174,7 @@ fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
         "gate": "pr",
         "results": { "code": { "status": "completed" } }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &paused).unwrap();
     assert_eq!(
         st.head_sha_end.as_deref(),
@@ -190,6 +193,7 @@ fn reconcile_skips_git_anchoring_and_scope_verify_on_a_paused_result() {
         "status": "done",
         "results": { "code": { "status": "completed" } }
     });
+    aidp_core::run::save(&st).unwrap();
     reconcile(&mut st, &done).unwrap();
     assert_eq!(
         st.head_sha_end.as_deref(),

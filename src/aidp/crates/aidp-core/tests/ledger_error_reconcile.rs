@@ -51,6 +51,7 @@ fn reconcile_never_fails_on_ledger_error() {
             "code": { "status": "completed", "metrics": { "tokens_used": 100 } }
         }
     });
+    aidp_core::run::save(&st).unwrap();
     let outcome = reconcile(&mut st, &result);
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
     let code = st.stages.iter().find(|s| s.name == "code").unwrap();
