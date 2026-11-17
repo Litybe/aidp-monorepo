@@ -10,4 +10,5 @@ pub mod proposal_fields;
 pub mod remote;
 pub mod schema;
 pub mod sessions;
+pub mod vector_cache;
 pub mod words;

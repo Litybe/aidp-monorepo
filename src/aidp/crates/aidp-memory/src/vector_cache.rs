@@ -2,6 +2,9 @@
 
 use crate::error::Result;
 use crate::models::constants::embedding::{BYTES_PER_COMPONENT, MIN_COSINE, SCAN_PRUNE_FACTOR};
+use crate::models::constants::vector_cache::{
+    IDLE_TTL, MAX_CACHED_BYTES, MAX_CACHED_MATRICES, SWEEP_INTERVAL,
+};
 use crate::models::enums::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
@@ -9,14 +12,51 @@ use crate::vectors::{cosine_row, norm};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-type Slot = Arc<Mutex<Option<(i64, Arc<VectorMatrix>)>>>;
 type CacheKey = (PathBuf, String, String, usize);
 
-static CACHE: LazyLock<Mutex<HashMap<CacheKey, Slot>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// One cached matrix, its recency and its size, readable without locking the matrix itself.
+#[derive(Default)]
+struct Slot {
+    matrix: Mutex<Option<(i64, Arc<VectorMatrix>)>>,
+    last_used_ms: AtomicU64,
+    bytes: AtomicUsize,
+}
+
+/// How many matrices, how many bytes and how long a [`VectorCache`] may hold them.
+#[derive(Debug, Clone, Copy)]
+pub struct CacheBounds {
+    pub idle_ttl: Duration,
+    pub max_matrices: usize,
+    pub max_bytes: usize,
+}
+
+impl Default for CacheBounds {
+    fn default() -> Self {
+        Self {
+            idle_ttl: IDLE_TTL,
+            max_matrices: MAX_CACHED_MATRICES,
+            max_bytes: MAX_CACHED_BYTES,
+        }
+    }
+}
+
+/// Matrices keyed by database file, project, model and dimension, evicted when idle or over a bound.
+pub struct VectorCache {
+    slots: Mutex<HashMap<CacheKey, Arc<Slot>>>,
+    bounds: CacheBounds,
+    sweeper_running: AtomicBool,
+}
+
+static GLOBAL: LazyLock<VectorCache> = LazyLock::new(|| VectorCache::new(CacheBounds::default()));
+static ANCHOR: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn millis_at(instant: Instant) -> u64 {
+    u64::try_from(instant.saturating_duration_since(*ANCHOR).as_millis()).unwrap_or(u64::MAX)
+}
 
 const GENERATION_SQL: &str = "SELECT value FROM vector_generation WHERE id = 1";
 
@@ -119,54 +159,169 @@ pub fn vector_generation(connection: &Connection) -> Result<i64> {
     Ok(connection.query_row(GENERATION_SQL, [], |row| row.get(0))?)
 }
 
-/// The matrix of `project` and `model`, reloaded only when a write changed the vectors since it was built.
-/// A database without a file is read each time.
+/// The matrix of `project` and `model` from the process-wide cache; see [`VectorCache::matrix`].
 pub fn matrix_for(
     store: &MemoryStore,
     project: &str,
     model: &str,
     dim: usize,
 ) -> Result<Arc<VectorMatrix>> {
-    let Some(path) = store.file_path() else {
-        return store.read(|connection| {
-            Ok(Arc::new(VectorMatrix::load(
-                connection, project, model, dim,
-            )?))
-        });
-    };
-    let key = (
-        path.to_path_buf(),
-        project.to_string(),
-        model.to_string(),
-        dim,
-    );
-    let slot = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(key)
-        .or_default()
-        .clone();
-    let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.read(|connection| {
-        let generation = vector_generation(connection)?;
-        if let Some((cached, matrix)) = guard.as_ref() {
-            if *cached == generation {
-                return Ok(matrix.clone());
+    GLOBAL.matrix(store, project, model, dim, Some(&GLOBAL))
+}
+
+/// Drops every matrix of the process-wide cache that has been idle for too long.
+pub fn evict_idle() -> usize {
+    GLOBAL.evict_idle_at(Instant::now())
+}
+
+impl VectorCache {
+    /// An empty cache with the given bounds.
+    pub fn new(bounds: CacheBounds) -> Self {
+        Self {
+            slots: Mutex::new(HashMap::new()),
+            bounds,
+            sweeper_running: AtomicBool::new(false),
+        }
+    }
+
+    fn slots(&self) -> MutexGuard<'_, HashMap<CacheKey, Arc<Slot>>> {
+        self.slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The matrix of `project` and `model`, reloaded only when a write changed the vectors since it
+    /// was built. A database without a file is read each time. With `sweep`, an idle sweeper
+    /// thread is running while the cache holds anything.
+    pub fn matrix(
+        &self,
+        store: &MemoryStore,
+        project: &str,
+        model: &str,
+        dim: usize,
+        sweep: Option<&'static VectorCache>,
+    ) -> Result<Arc<VectorMatrix>> {
+        let Some(path) = store.file_path() else {
+            return store.read(|connection| {
+                Ok(Arc::new(VectorMatrix::load(
+                    connection, project, model, dim,
+                )?))
+            });
+        };
+        let key = (
+            path.to_path_buf(),
+            project.to_string(),
+            model.to_string(),
+            dim,
+        );
+        let slot = self.slots().entry(key).or_default().clone();
+        slot.last_used_ms
+            .store(millis_at(Instant::now()), Ordering::Relaxed);
+        let mut guard = slot
+            .matrix
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let matrix = store.read(|connection| {
+            let generation = vector_generation(connection)?;
+            if let Some((cached, matrix)) = guard.as_ref() {
+                if *cached == generation {
+                    return Ok(matrix.clone());
+                }
+            }
+            let started = Instant::now();
+            let matrix = Arc::new(VectorMatrix::load(connection, project, model, dim)?);
+            tracing::info!(
+                project,
+                model,
+                vectors = matrix.len(),
+                bytes = matrix.bytes(),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "vector matrix loaded"
+            );
+            *guard = Some((generation, matrix.clone()));
+            Ok(matrix)
+        })?;
+        drop(guard);
+        slot.bytes.store(matrix.bytes(), Ordering::Relaxed);
+        slot.last_used_ms
+            .store(millis_at(Instant::now()), Ordering::Relaxed);
+        self.enforce_bounds(&slot);
+        if let Some(global) = sweep {
+            global.ensure_sweeper();
+        }
+        Ok(matrix)
+    }
+
+    /// Drops the least recently used slots while the cache holds too many matrices or bytes;
+    /// `keep` (the matrix just used) stays.
+    fn enforce_bounds(&self, keep: &Arc<Slot>) {
+        let mut slots = self.slots();
+        loop {
+            let bytes: usize = slots
+                .values()
+                .map(|slot| slot.bytes.load(Ordering::Relaxed))
+                .sum();
+            if slots.len() <= self.bounds.max_matrices && bytes <= self.bounds.max_bytes {
+                return;
+            }
+            let victim = slots
+                .iter()
+                .filter(|(_, slot)| !Arc::ptr_eq(slot, keep))
+                .min_by_key(|(_, slot)| slot.last_used_ms.load(Ordering::Relaxed))
+                .map(|(key, _)| key.clone());
+            match victim {
+                Some(key) => {
+                    slots.remove(&key);
+                }
+                None => return,
             }
         }
-        let started = Instant::now();
-        let matrix = Arc::new(VectorMatrix::load(connection, project, model, dim)?);
-        tracing::info!(
-            project,
-            model,
-            vectors = matrix.len(),
-            bytes = matrix.bytes(),
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "vector matrix loaded"
-        );
-        *guard = Some((generation, matrix.clone()));
-        Ok(matrix)
-    })
+    }
+
+    /// Drops every matrix not used in the idle time to live before `now`; returns how many went.
+    pub fn evict_idle_at(&self, now: Instant) -> usize {
+        let idle = u64::try_from(self.bounds.idle_ttl.as_millis()).unwrap_or(u64::MAX);
+        let limit = millis_at(now).saturating_sub(idle);
+        let mut slots = self.slots();
+        let before = slots.len();
+        slots.retain(|_, slot| slot.last_used_ms.load(Ordering::Relaxed) > limit);
+        before - slots.len()
+    }
+
+    /// Matrices cached for the database file `path`.
+    pub fn cached_for(&self, path: &std::path::Path) -> usize {
+        self.slots().keys().filter(|key| key.0 == path).count()
+    }
+
+    /// Matrices cached.
+    pub fn len(&self) -> usize {
+        self.slots().len()
+    }
+
+    /// Whether nothing is cached.
+    pub fn is_empty(&self) -> bool {
+        self.slots().is_empty()
+    }
+
+    fn ensure_sweeper(&'static self) {
+        if self.sweeper_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("vector-cache-sweeper".to_string())
+            .spawn(move || loop {
+                std::thread::sleep(SWEEP_INTERVAL);
+                self.evict_idle_at(Instant::now());
+                let slots = self.slots();
+                if slots.is_empty() {
+                    self.sweeper_running.store(false, Ordering::SeqCst);
+                    return;
+                }
+            });
+        if spawned.is_err() {
+            self.sweeper_running.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 #[cfg(test)]
