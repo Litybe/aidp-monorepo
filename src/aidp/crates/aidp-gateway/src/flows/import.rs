@@ -205,7 +205,7 @@ fn scan(vault_root: &Path, report: &mut FlowImportReport) -> Vec<LegacyFlow> {
             let documents = [LEGACY_STATE_FILE, LEGACY_RUNTIME_FILE]
                 .into_iter()
                 .filter_map(|name| {
-                    let text = aidp_core::text::read_text_lenient(&flow_dir.join(name)).ok()?;
+                    let text = aidp_core::text::read_text_lenient(flow_dir.join(name)).ok()?;
                     Some((name.to_string(), text))
                 })
                 .collect();

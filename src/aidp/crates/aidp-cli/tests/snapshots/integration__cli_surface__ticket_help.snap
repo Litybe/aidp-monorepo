@@ -7,7 +7,7 @@ The ticket backlog, kept in the aidp state database and only ever written by `<B
 Usage: <BIN> ticket [OPTIONS] <COMMAND>
 
 Commands:
-  new       Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{key, path, warnings}`
+  new       Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{"key": ...}`
   list      List tickets in dequeue order
   show      Show one ticket: frontmatter + body (json = `Ticket` + body)
   render    Print a ticket's body exactly as it will be passed as the `prompt` input (lot 9a) — no frontmatter, no added heading
@@ -16,6 +16,7 @@ Commands:
   route     Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of "a KEY and --service" or `--from-unrouted` is required; see [`route_mode`] for the exact validation
   cancel    `status <KEY> cancelled`, actor=human, default reason `cancelled-by-user`
   log       Read the transition journal, most recent last
+  import    Compare the legacy `TODO/` notes with the database: lists the notes that failed to import, appeared or changed since. With `--retry` imports them (a ticket the database changed since is never overwritten)
   archive   Archive the done/cancelled tickets older than `local.archive_after_days`
   start     Start a dispatcher-driven pipeline run for one ticket right now, bypassing the scheduler. Declared here only so `clap` renders its help and parses its arguments — this crate stays HTTP-free by decision (no `ureq`, no `aidp-gateway` dependency), so `aidp-cli`'s `main.rs` (which already depends on both crates) intercepts `<BIN> ticket start` and calls the gateway client itself before [`crate::run`] is ever invoked. Reaching the `Start` arm in `run_inner` means that interception in `main.rs` was removed
   adopt     Adopt an existing PR for a ticket (actor human). Declared here for help and parsing only; `aidp-cli` serves it through the gateway client
