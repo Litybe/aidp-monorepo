@@ -189,7 +189,7 @@ stages:
         typecheck`, `rtk npm run build`, `rtk npx vitest run`, then a smoke boot:
         `npx vite preview --port 4173 --strictPort` in the background, `curl -s
         http://127.0.0.1:4173/` must answer the app's index.html, then stop it.
-        Finally, informational only: `curl -s http://127.0.0.1:3001/api/health`
+        Finally, informational only: `curl -s http://127.0.0.1:3001/api/diagnostics`
         says whether a daemon is reachable. Record each command with its exit
         code and, on failure, the trimmed real error. Fix only what is
         trivially and unambiguously broken by the change; anything else is

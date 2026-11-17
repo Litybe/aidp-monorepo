@@ -464,6 +464,7 @@ fn lan_static_front_is_public_and_api_is_not() {
         200
     );
     assert_eq!(call(ureq::get(&d.url("/health"))).status(), 401);
+    assert_eq!(call(ureq::get(&d.url("/diagnostics"))).status(), 401);
     assert_eq!(
         call(ureq::get(&d.url("/health")).set("X-Aidp-Token", &token)).status(),
         200

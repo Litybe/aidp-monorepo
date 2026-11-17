@@ -2658,7 +2658,7 @@ impl Dispatcher {
         }
     }
 
-    /// Record a failed deletion for `GET /api/health` and publish `worktree.remove_failed`.
+    /// Record a failed deletion for `GET /api/diagnostics` and publish `worktree.remove_failed`.
     fn report_remove_failure(&self, failure: &WorktreeRemoveFailure) {
         warn!(
             ticket_key = %failure.key,

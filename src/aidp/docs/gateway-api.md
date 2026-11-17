@@ -12,7 +12,7 @@ State lives under `$AIDP_GATEWAY_DIR`, or `~/.aidp/gateway` when that variable i
 `automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json` (the
 persisted queue entries, keyed by `projectId`), `rate-limit.jsonl` (the append-only rate-limit
 change log behind `GET /api/usage/rate-limit`). The daemon seeds no default automation.
-`GET /api/health` reports this directory's total size by walking it recursively.
+`GET /api/diagnostics` reports this directory's path only; the daemon never walks it.
 
 `GET /api/gateway/status` reports `vault` as an absolute, normalized path, or `null` when the vault is
 disabled (`AIDP_VAULT` set to `off`, `none`, `0`, `false` or `-`, case-insensitive) or unresolved. The
@@ -206,7 +206,7 @@ The consequence for testing: a test that forgets `ServeHandle::stop()` leaves th
 
 The daemon's start/stop contract is exercised by integration tests in `crates/aidp-gateway/tests/http_contract.rs` and primitives pinned in `tests/util_primitives.rs`. Two standing constraints apply when extending them:
 
-1. `GET /api/health` is off-limits from a test binary. The endpoint re-executes `<current_exe> doctor --format json-compact`, which in a test binary resolves to the test binary itself (which has no `doctor` subcommand). Each probe is bounded at 5s, both probes run concurrently and their results are cached for 30s, so a cold health check costs at most one 5s timeout. Integration tests verify the route exists; in-process harnesses omit it to keep the test budget under 60s.
+1. `GET /api/diagnostics` is off-limits from a test binary. The endpoint re-executes `<current_exe> doctor --format json-compact`, which in a test binary resolves to the test binary itself (which has no `doctor` subcommand). Each probe is bounded at 5s, both probes run concurrently and their results are cached for 30s, so a cold health check costs at most one 5s timeout. `GET /api/health` is a pure in-memory liveness probe and is safe to call. Integration tests verify the diagnostics route exists; in-process harnesses omit it to keep the test budget under 60s.
 
 2. No assertion may depend on a response body's size from SSE endpoints (e.g., `GET /api/sessions/:id/stream`). The event stream pads each batch with `pad_sse_batch` to smooth out timing variations; response sizes are not load-bearing and vary per batch. Assertions must extract and compare individual event payloads instead.
 
@@ -428,8 +428,8 @@ capped at 300 s. A scan that finds the run clears the entry.
 `automations.bus`, `dispatcher.timer`, `dispatcher.bus` and `runs.watcher` — run each iteration inside
 `catch_unwind` (`threads::guarded`). A panic ends that iteration, is logged as
 `[gateway] resident loop <name> panicked: <message>` and counted, and the loop goes on. The
-shutdown checks stay outside the guard. `GET /api/health` reports the live loops and the panic count
-under `threads` (see [`GET /api/health`](#get-apihealth)).
+shutdown checks stay outside the guard. `GET /api/diagnostics` reports the live loops and the panic count
+under `threads` (see [`GET /api/diagnostics`](#get-apidiagnostics)).
 
 ## The session record
 
@@ -1393,6 +1393,15 @@ value fed the last tick's decision — that provenance is not itself persisted. 
 
 ### `GET /api/health`
 
+Pure liveness probe, answered from memory: no disk access, no subprocess, no lock a slow task can hold.
+Same auth rules as every other route.
+
+```json
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.11.0" }
+```
+
+### `GET /api/diagnostics`
+
 One-shot rollup of daemon health for a diagnostics/status page. Not exempt from the auth gate — a
 gated health endpoint cannot itself diagnose a token misconfiguration from off-loopback, but the
 operator checking it is expected to be on loopback.
@@ -1412,7 +1421,7 @@ operator checking it is expected to be on loopback.
   },
   "providers": [{ "id": "claude", "program": "claude", "found": true, "version": "<string or null>" }],
   "claudeLogin": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" },
-  "stateDir": { "path": "…", "bytes": 123456, "files": 42 },
+  "stateDir": { "path": "…" },
   "sessions": { "running": 1, "orphaned": 3 },
   "auth": { "uiTokenConfigured": true, "readOnly": false },
   "threads": {
@@ -1434,7 +1443,7 @@ operator checking it is expected to be on loopback.
 | `hooks.webhooksEnabled` | bool | `AIDP_HOOK_TOKEN` is set. |
 | `hooks.hooksInstalled` | bool | Read from doctor's own `hooks_installed` check. |
 | `claudeLogin` | object | Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
-| `stateDir.bytes` / `stateDir.files` | number | A recursive walk of the state directory, not a sum of known filenames. |
+| `stateDir.path` | string | The state directory. Its size is no longer computed. |
 | `sessions.running` / `sessions.orphaned` | number | Live count and count of `running`-at-boot records not yet cleaned up. |
 | `auth.uiTokenConfigured` | bool | Whether `AIDP_UI_TOKEN` is set. |
 | `auth.readOnly` | bool | Whether `AIDP_READ_ONLY` is on. |
@@ -1554,7 +1563,7 @@ saves any unsaved work, then removes the worktree and its branch (see
 [tickets](tickets.md#worktree-lifecycle)). The daemon also sweeps every `.worktree` under
 `<vault>/Pipelines/*/*/` at startup and on `POST /api/health/cleanup`, removing those whose ticket
 is `done`, `cancelled` or unknown. The cleanup response gains `worktrees: {removed[], failed[]}`.
-A failed removal appears in `GET /api/health` under `worktreesRemoveFailed`, as rows
+A failed removal appears in `GET /api/diagnostics` under `worktreesRemoveFailed`, as rows
 `{key, path, error, attempts}`.
 
 CLI: `aidp gateway worktrees list [--project <id>]` and `aidp gateway worktrees prune [--dry-run]`.
@@ -2557,7 +2566,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
   so new model ids need no code change. De-duplicating the three PATH resolvers and a
   `ProcessRunner` seam are LOC-32/LOC-36, not this Lot.
 
-- **`GET /api/health` is deliberately not exercised in in-process tests.** It shells out to `<current_exe> doctor`, which in a test binary is the test binary itself, and costs up to ~5s on a cold cache. Integration tests that verify the health route exist; in-process harnesses omit that route.
+- **`GET /api/diagnostics` is deliberately not exercised in in-process tests.** It shells out to `<current_exe> doctor`, which in a test binary is the test binary itself, and costs up to ~5s on a cold cache. Integration tests that verify the health route exist; in-process harnesses omit that route.
 - **A session fixture missing a non-`serde(default)` field is silently dropped by `SessionManager::load`.** The loader deserializes to `Option<SessionRecord>`, and an incomplete fixture rounds to `None` — the entire session file is skipped without error or warning. Fixtures used in tests must be complete and structurally valid, and the test must assert the fixture's presence before relying on it.
 - **`unread` defaults to `false` and `PATCH` is its only writer in this Lot.** Auto-marking a
   session unread when new output arrives (and clearing it on view) is a viewer-side policy left to
@@ -2648,7 +2657,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **`aidp doctor` is a shell-out, deliberately.** The gateway crate has no `aidp-core` dependency,
   and `fn doctor` is private to the bin crate, so an in-process call is impossible without either
   dependency.
-- **`GET /api/health` is gated even though that limits its own usefulness as a diagnostic.** A
+- **`GET /api/diagnostics` is gated even though that limits its own usefulness as a diagnostic.** A
   misconfigured `AIDP_UI_TOKEN` makes the health check itself 401 from off-loopback — accepted
   because the operator checking it is expected to be on loopback.
 - **No gateway section exists yet in `USER-GUIDE.md` or `README.md`.** Creating one is out of this

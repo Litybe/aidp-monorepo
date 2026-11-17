@@ -341,6 +341,8 @@ fn queue_promote_and_cancel_route_shapes_are_stable_and_distinct() {
 
 #[test]
 fn health_route_shapes_are_stable_and_distinct() {
+    let diagnostics = segs_of("/api/diagnostics");
+    assert_eq!(diagnostics.as_slice(), ["diagnostics"]);
     let health = segs_of("/api/health");
     assert_eq!(health.as_slice(), ["health"]);
 

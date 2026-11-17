@@ -67,7 +67,7 @@ copy, and `rtk cargo clean` never breaks a running session. In this skill, a `do
 `target/debug` or worktree build, a different binary from the running one, or older than the sources
 (slugs `absent`, `target_build`, `mismatch`, `older_than_running`, `older_than_sources`); the fix is a
 fresh build copied into `D:\AIDP\bin`. The gateway reports the same verdict as the `aidpBinary` block of
-`GET /api/health`. Its `skill_compat` check fails when the installed `aidp` is older than the
+`GET /api/diagnostics`. Its `skill_compat` check fails when the installed `aidp` is older than the
 `min_aidp_version` declared in this file's frontmatter; the fix is the same. Its `ci_autopilot_hooks`
 check is red by design in the gamedev profile.
 
@@ -75,7 +75,7 @@ Agent providers: `~/.aidp/config.json` may hold a `providers` key (default provi
 `program`/`args`, tier-to-model map). A stage picks its provider by: stage `provider:`, then template
 `settings.providers.<role>`, then launch override, then `providers.default`, then `claude`; an unknown
 provider is refused by name. `rtk aidp doctor` has a `providers` check (binary present, `--version`) and
-`GET /api/health` lists `providers[]`. See `docs/providers.md`.
+`GET /api/diagnostics` lists `providers[]`. See `docs/providers.md`.
 
 **LOC-32:** `aidp-core` exposes four small ports so the rest of the workspace stops calling the system
 directly: `clock.rs` (`Clock`/`SystemClock`/`FixedClock`), `id.rs` (`IdGen`/`SystemIdGen`/`FixedIdGen`),
@@ -669,7 +669,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
   auth gate (`AIDP_UI_TOKEN`, `AIDP_READ_ONLY`), the LOC-26 access policy (`AIDP_ALLOWED_ORIGINS`
   for mutating cross-origin calls and CORS, header-only tokens with no `?token=`, single-use SSE
   tokens via `POST /api/events/token`, the `X-Hub-Signature-256` webhook signature), the request-body bound (`AIDP_MAX_BODY_BYTES`,
-  `413`), `GET /api/health` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
+  `413`), `GET /api/diagnostics` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
   state-dir size, orphaned sessions), the shell-free `claude` spawn and its `AIDP_CLAUDE_BIN` override, and the `POST /api/sessions` input
   validation (`permissionMode`/`effort` enums, `model` allow-list). It also covers the LOC-29
   bounds: `AIDP_MAX_INFLIGHT_REQUESTS` (`503` beyond it, distinct from the `413` body bound),

@@ -1755,7 +1755,18 @@ fn status_json(app: &App) -> Value {
     })
 }
 
-fn health_payload(app: &App) -> Value {
+/// Liveness body of `GET /api/health`, built from memory only.
+fn liveness_payload(app: &App) -> Value {
+    json!({
+        "ok": true,
+        "uptimeSec": (now_ms() - app.started_ms) / 1000,
+        "startedAt": app.started_at,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// Full report of `GET /api/diagnostics`: doctor, login, providers, threads.
+fn diagnostics_payload(app: &App) -> Value {
     let mut v =
         crate::health::health_json(&app.state_dir, &app.sessions, !app.hook_token.is_empty());
     v["auth"] = json!({
@@ -2786,7 +2797,8 @@ fn route(
         }
         (Method::Get, ["gateway", "status"]) => Reply::Json(HTTP_OK, status_json(app)),
 
-        (Method::Get, ["health"]) => Reply::Json(HTTP_OK, health_payload(app)),
+        (Method::Get, ["health"]) => Reply::Json(HTTP_OK, liveness_payload(app)),
+        (Method::Get, ["diagnostics"]) => Reply::Json(HTTP_OK, diagnostics_payload(app)),
         (Method::Post, ["health", "cleanup"]) => {
             let ids = app.sessions.purge_orphaned();
             let sweep = app.dispatcher.sweep_worktrees();

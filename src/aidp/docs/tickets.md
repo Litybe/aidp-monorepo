@@ -652,7 +652,7 @@ A ticket that already owns its worktree is never held back by the cap. A manual 
 - **Ticket cancelled**: same save, then removal.
 - **`blocked: pr-closed`**: the worktree stays, since the PR can be reopened.
 - **Removal failure** (a Windows lock from an IDE, say): 3 attempts, then `worktree.remove_failed`
-  and a line in `GET /api/health`. The next sweep retries.
+  and a line in `GET /api/diagnostics`. The next sweep retries.
 - **Sweep**: at daemon start and on `POST /api/health/cleanup`, each `.worktree` whose ticket is
   `done`, `cancelled` or unknown is saved then removed. `aidp gateway worktrees list|prune` shows
   and runs the same sweep.

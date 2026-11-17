@@ -1,4 +1,4 @@
-//! Data source behind `GET /api/health`.
+//! Data source behind `GET /api/diagnostics`.
 //! Doctor is obtained by shelling out to the gateway's own binary, degrading gracefully.
 
 use crate::models::doctor_summary::{
@@ -30,10 +30,10 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// How long a doctor or login probe result is reused before it is run again.
 const PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
 
-/// Key of the resident-loop snapshot in the `GET /api/health` body.
+/// Key of the resident-loop snapshot in the `GET /api/diagnostics` body.
 const THREADS_KEY: &str = "threads";
 
-/// Key of the worktrees whose deletion keeps failing in the `GET /api/health` body.
+/// Key of the worktrees whose deletion keeps failing in the `GET /api/diagnostics` body.
 const WORKTREES_REMOVE_FAILED_KEY: &str = "worktreesRemoveFailed";
 
 /// Key of the purged session ids in the `POST /api/health/cleanup` body.
@@ -45,7 +45,7 @@ const CLEANUP_COUNT_KEY: &str = "count";
 /// Key of the worktree sweep result in the `POST /api/health/cleanup` body.
 const CLEANUP_WORKTREES_KEY: &str = "worktrees";
 
-/// Key of the `aidp` binary report in the `GET /api/health` body.
+/// Key of the `aidp` binary report in the `GET /api/diagnostics` body.
 const AIDP_BINARY_KEY: &str = "aidpBinary";
 
 /// Key carrying the failure reason in a degraded `aidpBinary` block.
@@ -317,7 +317,7 @@ fn cached<T: Clone>(slot: &CacheSlot<T>, ttl: Duration, compute: impl FnOnce() -
     }
 }
 
-/// A worktree the dispatcher could not delete, reported by `GET /api/health`.
+/// A worktree the dispatcher could not delete, reported by `GET /api/diagnostics`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeRemoveFailure {
@@ -619,7 +619,7 @@ fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Val
     })
 }
 
-/// Assemble the `GET /api/health` JSON body.
+/// Assemble the `GET /api/diagnostics` JSON body.
 pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: bool) -> Value {
     let (doctor, login_probe, aidp_binary) = runtime_health_inputs(sessions);
     let doctor_ok = doctor.get(OK_KEY).and_then(Value::as_bool).unwrap_or(false);
@@ -631,8 +631,6 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
     let login = login_state_from(login_probe, sessions);
     let login_expired =
         login.get(LOGIN_STATE_KEY).and_then(Value::as_str) == Some(LoginState::Expired.as_str());
-
-    let (bytes, files) = crate::store::dir_size(state_dir);
 
     let running = sessions.running_count();
     let orphaned = sessions
@@ -649,8 +647,6 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         "claudeLogin": login,
         "stateDir": {
             "path": state_dir.display().to_string(),
-            "bytes": bytes,
-            "files": files,
         },
         "sessions": {
             "running": running,
