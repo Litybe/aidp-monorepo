@@ -6,7 +6,7 @@ use crate::models::constants::flow_sql::*;
 use crate::models::JournalLine;
 use crate::store::{read_json, read_jsonl};
 use aidp_flows::FlowState;
-use aidp_state::StateDb;
+use aidp_state::{import_state, StateDb};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,11 +65,25 @@ pub fn import_report(
 }
 
 /// Imports every `Pipelines/<repo>/<KEY>/flow/` of the vault once per database; `None` when it
-/// already did.
+/// already did (or was given up). A flow that cannot be read or written is counted as unreadable
+/// and skipped, never failing its batch.
 pub fn import_vault(
     database: &StateDb,
     vault_root: &Path,
     state_dir: &Path,
+) -> anyhow::Result<Option<FlowImportReport>> {
+    import_vault_in_batches(database, vault_root, state_dir, FLOW_IMPORT_BATCH, None)
+}
+
+/// [`import_vault`] with its batch size, stopping early after `stop_after` batches (a test of an
+/// interrupted import). The report adds up every pass of a resumed import. An import failing the
+/// same way several times in a row is given up until `aidp state import --retry`.
+pub fn import_vault_in_batches(
+    database: &StateDb,
+    vault_root: &Path,
+    state_dir: &Path,
+    batch_size: usize,
+    stop_after: Option<usize>,
 ) -> anyhow::Result<Option<FlowImportReport>> {
     if !vault_root.join(PIPELINES_DIR).is_dir() {
         return Ok(None);
@@ -86,6 +100,46 @@ pub fn import_vault(
     if already {
         return Ok(None);
     }
+    let kind = format!("{IMPORT_KIND_FLOWS}{}", marker_suffix(&marker));
+    if import_state::failure(database, &kind)?.is_some() {
+        tracing::debug!(
+            "the legacy flow import was given up; `aidp state import --retry` retries it"
+        );
+        return Ok(None);
+    }
+    match import_pass(
+        database, vault_root, state_dir, &marker, batch_size, stop_after,
+    ) {
+        Ok(report) => {
+            import_state::note_success(database, &kind)?;
+            Ok(report)
+        }
+        Err(error) => {
+            let text = format!("{error:#}");
+            let paths = [vault_root.join(PIPELINES_DIR).display().to_string()];
+            if import_state::note_failure(database, &kind, &text, &paths)? {
+                tracing::warn!("legacy flow import given up: {text}");
+            }
+            Err(error)
+        }
+    }
+}
+
+fn marker_suffix(marker: &str) -> &str {
+    marker
+        .strip_prefix(META_FLOWS_IMPORTED_PREFIX)
+        .unwrap_or(marker)
+}
+
+fn import_pass(
+    database: &StateDb,
+    vault_root: &Path,
+    state_dir: &Path,
+    marker: &str,
+    batch_size: usize,
+    stop_after: Option<usize>,
+) -> anyhow::Result<Option<FlowImportReport>> {
+    let progress_key = format!("{META_FLOWS_PROGRESS_PREFIX}{}", marker_suffix(marker));
     let legacy_times: BTreeMap<String, String> = read_json(
         &state_dir.join(LEGACY_INDEX_DIR).join(LEGACY_INDEX_FILE),
         BTreeMap::<String, Value>::new(),
@@ -96,10 +150,28 @@ pub fn import_vault(
         Some((key, at))
     })
     .collect();
-    let mut report = FlowImportReport::default();
+    let earlier: FlowImportReport = database
+        .read(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT value FROM meta WHERE key = ?1",
+                    [&progress_key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?)
+        })?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut report = FlowImportReport {
+        unreadable: 0,
+        ..earlier
+    };
     let locations = locations(vault_root);
     let now_ms = chrono::Utc::now().timestamp_millis();
-    for batch in locations.chunks(FLOW_IMPORT_BATCH) {
+    for (index, batch) in locations.chunks(batch_size.max(1)).enumerate() {
+        if stop_after.is_some_and(|limit| index >= limit) {
+            return Ok(None);
+        }
         let found: Vec<LegacyFlow> = batch
             .iter()
             .filter_map(|(repo_dir, flow_dir)| load(repo_dir, flow_dir, &mut report))
@@ -107,57 +179,31 @@ pub fn import_vault(
         database.write(|transaction| {
             for flow in &found {
                 let state = &flow.state;
-                let updated_at = legacy_times
-                    .get(&state.key)
-                    .cloned()
-                    .or_else(|| state.started_at.clone())
-                    .unwrap_or_default();
-                let service = state
-                    .ticket
-                    .get(TICKET_SERVICE)
-                    .and_then(Value::as_str)
-                    .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
-                    .map(str::to_string);
-                let inserted = transaction.execute(
-                    INSERT_IMPORTED_FLOW,
-                    params![
-                        state.key,
-                        flow.repo,
-                        service,
-                        state.def.id,
-                        state.status.as_wire(),
-                        state.current,
-                        i64::from(is_active(state.status)),
-                        updated_at,
-                        flow.reports,
-                        serde_json::to_string(state)?,
-                        serde_json::to_string(&flow.runtime)?
-                    ],
-                )?;
-                if inserted == 0 {
-                    continue;
-                }
-                report.flows += 1;
-                for (name, text) in &flow.documents {
-                    transaction.execute(
-                        RECORD_LEGACY_DOCUMENT,
-                        params![LEGACY_KIND_FLOW, state.key, name, text, now_ms],
-                    )?;
-                }
-                for line in &flow.journal {
-                    transaction.execute(
-                        INSERT_JOURNAL,
-                        params![state.key, line.at, line.line, line.actor, line.id],
-                    )?;
-                    report.journal_lines += 1;
+                let written = import_state::guarded(transaction, || {
+                    write_flow(transaction, flow, &legacy_times, now_ms)
+                })?;
+                match written {
+                    Ok(Some(lines)) => {
+                        report.flows += 1;
+                        report.journal_lines += lines;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!("flow {} not imported: {error}", state.key);
+                        report.unreadable += 1;
+                    }
                 }
             }
+            transaction.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                [&progress_key, &serde_json::to_string(&report)?],
+            )?;
             Ok(())
         })?;
     }
     database.write(|transaction| {
         let marked: Option<String> = transaction
-            .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
+            .query_row("SELECT value FROM meta WHERE key = ?1", [marker], |row| {
                 row.get(0)
             })
             .optional()?;
@@ -166,12 +212,13 @@ pub fn import_vault(
         }
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [&marker, &chrono::Utc::now().to_rfc3339()],
+            [marker, &chrono::Utc::now().to_rfc3339()],
         )?;
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [&report_key_of(vault_root), &serde_json::to_string(&report)?],
         )?;
+        transaction.execute("DELETE FROM meta WHERE key = ?1", [&progress_key])?;
         Ok(())
     })?;
     if report.flows > 0 || report.unreadable > 0 {
@@ -184,6 +231,59 @@ pub fn import_vault(
         );
     }
     Ok(Some(report))
+}
+
+/// Writes one legacy flow; `Some(journal lines written)`, or `None` when the flow was stored already.
+fn write_flow(
+    transaction: &rusqlite::Connection,
+    flow: &LegacyFlow,
+    legacy_times: &BTreeMap<String, String>,
+    now_ms: i64,
+) -> anyhow::Result<Option<usize>> {
+    let state = &flow.state;
+    let updated_at = legacy_times
+        .get(&state.key)
+        .cloned()
+        .or_else(|| state.started_at.clone())
+        .unwrap_or_default();
+    let service = state
+        .ticket
+        .get(TICKET_SERVICE)
+        .and_then(Value::as_str)
+        .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
+        .map(str::to_string);
+    let inserted = transaction.execute(
+        INSERT_IMPORTED_FLOW,
+        params![
+            state.key,
+            flow.repo,
+            service,
+            state.def.id,
+            state.status.as_wire(),
+            state.current,
+            i64::from(is_active(state.status)),
+            updated_at,
+            flow.reports,
+            serde_json::to_string(state)?,
+            serde_json::to_string(&flow.runtime)?
+        ],
+    )?;
+    if inserted == 0 {
+        return Ok(None);
+    }
+    for (name, text) in &flow.documents {
+        transaction.execute(
+            RECORD_LEGACY_DOCUMENT,
+            params![LEGACY_KIND_FLOW, state.key, name, text, now_ms],
+        )?;
+    }
+    for line in &flow.journal {
+        transaction.execute(
+            INSERT_JOURNAL,
+            params![state.key, line.at, line.line, line.actor, line.id],
+        )?;
+    }
+    Ok(Some(flow.journal.len()))
 }
 
 fn child_dirs(dir: &Path) -> Vec<PathBuf> {

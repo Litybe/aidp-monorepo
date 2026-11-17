@@ -4,6 +4,10 @@
 pub const META_RUNS_IMPORTED_PREFIX: &str = "runs_imported:";
 /// `meta` row prefix holding the JSON report of one run import.
 pub const META_RUNS_REPORT_PREFIX: &str = "runs_import_report:";
+/// `meta` key prefix of the progress of a run import that did not finish.
+pub const META_RUNS_PROGRESS_PREFIX: &str = "runs_import_progress:";
+/// Importer kind recorded when the run import is given up.
+pub const IMPORT_KIND_RUNS: &str = "runs:";
 /// Legacy run state file, read only by the import.
 pub const LEGACY_RUN_STATE_FILE: &str = "run-state.json";
 /// Legacy native view file, read only by the import.

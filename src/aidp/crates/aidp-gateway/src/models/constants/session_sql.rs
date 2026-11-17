@@ -4,6 +4,10 @@
 pub const META_SESSIONS_IMPORTED: &str = "sessions_imported";
 /// `meta` row listing the legacy session files the import could not read.
 pub const META_SESSIONS_REPORT: &str = "sessions_import_report";
+/// `meta` row holding how many legacy records an unfinished import already brought in.
+pub const META_SESSIONS_PROGRESS: &str = "sessions_import_progress";
+/// Importer kind recorded when the session import is given up.
+pub const IMPORT_KIND_SESSIONS: &str = "sessions";
 /// Extension of a legacy session record.
 pub const LEGACY_RECORD_EXTENSION: &str = ".json";
 /// Rows a paged read of the sessions holds in memory at once.

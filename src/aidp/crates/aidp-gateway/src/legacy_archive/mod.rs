@@ -2,7 +2,7 @@
 //! vault and the state directory, after making sure their importers ran. Never deletes.
 
 mod imports;
-pub use imports::import_all;
+pub use imports::{ensure_imported, import_all};
 mod mover;
 mod notes;
 mod scan;

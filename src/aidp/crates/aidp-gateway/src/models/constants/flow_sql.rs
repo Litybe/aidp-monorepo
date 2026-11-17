@@ -4,6 +4,10 @@
 pub const META_FLOWS_IMPORTED_PREFIX: &str = "flows_imported:";
 /// `meta` row prefix of the report an import stored; the key ends with the vault path.
 pub const META_FLOWS_REPORT_PREFIX: &str = "flows_import_report:";
+/// `meta` row prefix of the totals an unfinished flow import already brought in.
+pub const META_FLOWS_PROGRESS_PREFIX: &str = "flows_import_progress:";
+/// Importer kind prefix recorded when the flow import is given up.
+pub const IMPORT_KIND_FLOWS: &str = "flows:";
 /// Folder of the vault holding one folder per repo.
 pub const PIPELINES_DIR: &str = "Pipelines";
 /// Folder of a flow inside its ticket folder.

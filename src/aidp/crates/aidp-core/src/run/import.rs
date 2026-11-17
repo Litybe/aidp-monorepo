@@ -5,9 +5,10 @@ use super::db::write_run_at;
 use super::RunState;
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::run_sql::*;
+use crate::models::run_import_progress::RunImportProgress;
 use crate::models::run_import_report::{RunImportFailure, RunImportReport};
 use crate::models::run_record::NativeColumns;
-use aidp_state::StateDb;
+use aidp_state::{import_state, StateDb};
 use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,11 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
 
 /// [`import_tree`] reading and writing `batch_size` runs per transaction. The marker is written
 /// by the last batch only, so an import that stops early (a crash, or `stop_after` batches) is
-/// resumed by the next call: a run already stored is skipped, never written twice.
+/// resumed by the next call: a run already stored is skipped, never written twice, and the
+/// stored report adds up every pass. A run that cannot be read or written is counted and
+/// skipped, never failing its batch; an import that fails the same way
+/// [`FAILURE_LIMIT`](aidp_state::models::constants::import_state::FAILURE_LIMIT) times in a row is
+/// given up until `aidp state import --retry`.
 pub(super) fn import_tree_in_batches(
     database: &StateDb,
     tree: &Path,
@@ -88,10 +93,55 @@ pub(super) fn import_tree_in_batches(
     if marker_present(database, &marker)? {
         return Ok(None);
     }
-    let mut report = RunImportReport {
-        tree: tree.display().to_string(),
-        ..RunImportReport::default()
-    };
+    let kind = format!("{IMPORT_KIND_RUNS}{}", marker_suffix(&marker));
+    if import_state::failure(database, &kind)?.is_some() {
+        tracing::debug!(tree = %tree.display(), "the legacy run import was given up; `aidp state import --retry` retries it");
+        return Ok(None);
+    }
+    match import_pass(database, tree, &marker, batch_size, stop_after) {
+        Ok(report) => {
+            import_state::note_success(database, &kind)?;
+            Ok(report)
+        }
+        Err(error) => {
+            let text = format!("{error:#}");
+            if import_state::note_failure(database, &kind, &text, &[tree.display().to_string()])? {
+                tracing::warn!(tree = %tree.display(), "legacy run import given up: {text}");
+            }
+            Err(error)
+        }
+    }
+}
+
+fn progress_key(marker: &str) -> String {
+    format!("{META_RUNS_PROGRESS_PREFIX}{}", marker_suffix(marker))
+}
+
+fn read_progress(database: &StateDb, key: &str) -> anyhow::Result<RunImportProgress> {
+    let text = database.read(|connection| {
+        Ok(connection
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?)
+    })?;
+    Ok(text
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+fn import_pass(
+    database: &StateDb,
+    tree: &Path,
+    marker: &str,
+    batch_size: usize,
+    stop_after: Option<usize>,
+) -> anyhow::Result<Option<RunImportReport>> {
+    let progress_key = progress_key(marker);
+    let progress = read_progress(database, &progress_key)?;
+    let mut report = progress.report;
+    report.tree = tree.display().to_string();
+    let through = progress.through;
     let mut found = Vec::new();
     collect_run_dirs(tree, 0, &mut found);
     let now_ms = SystemClock.now_ms();
@@ -101,39 +151,66 @@ pub(super) fn import_tree_in_batches(
         }
         let mut parsed = Vec::new();
         for run_dir in batch {
+            let counted = !through.is_empty() && run_dir.display().to_string() <= through;
             match read_run(run_dir) {
-                Ok(entry) => parsed.push(entry),
-                Err(error) => report.unreadable.push(RunImportFailure {
-                    path: run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
-                    error: format!("{error:#}"),
-                }),
+                Ok(entry) => parsed.push((counted, run_dir.clone(), entry)),
+                Err(error) => note_unreadable(
+                    &mut report,
+                    run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
+                    format!("{error:#}"),
+                ),
             }
         }
+        let last_dir = batch.last().map(|dir| dir.display().to_string());
         database.write(|transaction| {
-            for (state, native, updated_at_ms, documents) in &parsed {
+            for (counted, run_dir, (state, native, updated_at_ms, documents)) in &parsed {
                 let present: i64 =
                     transaction.query_row(RUN_EXISTS, [&state.run_id], |row| row.get(0))?;
                 if present > 0 {
-                    report.already_present += 1;
+                    if !counted {
+                        report.already_present += 1;
+                    }
                     continue;
                 }
-                write_run_at(transaction, state, native.as_ref(), *updated_at_ms)?;
-                for (name, text) in documents {
-                    transaction.execute(
-                        RECORD_LEGACY_DOCUMENT,
-                        rusqlite::params![LEGACY_KIND_RUN, state.run_id, name, text, now_ms],
-                    )?;
+                let written = import_state::guarded(transaction, || {
+                    write_run_at(transaction, state, native.as_ref(), *updated_at_ms)?;
+                    for (name, text) in documents {
+                        transaction.execute(
+                            RECORD_LEGACY_DOCUMENT,
+                            rusqlite::params![LEGACY_KIND_RUN, state.run_id, name, text, now_ms],
+                        )?;
+                    }
+                    transaction.execute(MARK_SETTLED_SEEN, [&state.run_id])?;
+                    Ok(())
+                })?;
+                match written {
+                    Ok(()) => {
+                        report.runs += 1;
+                        report.with_native_view += usize::from(native.is_some());
+                    }
+                    Err(error) => note_unreadable(
+                        &mut report,
+                        run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
+                        error,
+                    ),
                 }
-                transaction.execute(MARK_SETTLED_SEEN, [&state.run_id])?;
-                report.runs += 1;
-                report.with_native_view += usize::from(native.is_some());
+            }
+            if let Some(last) = &last_dir {
+                let saved = RunImportProgress {
+                    report: report.clone(),
+                    through: last.clone(),
+                };
+                transaction.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                    [&progress_key, &serde_json::to_string(&saved)?],
+                )?;
             }
             Ok(())
         })?;
     }
     database.write(|transaction| {
         let marked: Option<String> = transaction
-            .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
+            .query_row("SELECT value FROM meta WHERE key = ?1", [marker], |row| {
                 row.get(0)
             })
             .optional()?;
@@ -142,15 +219,16 @@ pub(super) fn import_tree_in_batches(
         }
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            [&marker, &SystemClock.now_rfc3339()],
+            [marker, &SystemClock.now_rfc3339()],
         )?;
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [
-                format!("{META_RUNS_REPORT_PREFIX}{}", marker_suffix(&marker)),
+                format!("{META_RUNS_REPORT_PREFIX}{}", marker_suffix(marker)),
                 serde_json::to_string(&report)?,
             ],
         )?;
+        transaction.execute("DELETE FROM meta WHERE key = ?1", [&progress_key])?;
         Ok(())
     })?;
     if report.runs > 0 || !report.unreadable.is_empty() {
@@ -162,6 +240,13 @@ pub(super) fn import_tree_in_batches(
         );
     }
     Ok(Some(report))
+}
+
+/// Adds a failure to the report unless an earlier pass already listed that path.
+fn note_unreadable(report: &mut RunImportReport, path: String, error: String) {
+    if report.unreadable.iter().all(|known| known.path != path) {
+        report.unreadable.push(RunImportFailure { path, error });
+    }
 }
 
 fn marker_present(database: &StateDb, marker: &str) -> anyhow::Result<bool> {

@@ -405,8 +405,8 @@ fn an_import_interrupted_between_batches_resumes_without_duplicating() {
     let report = crate::run::import::import_tree_in_batches(&database, &tree, 3, None)
         .unwrap()
         .unwrap();
-    assert_eq!(report.already_present, 6);
-    assert_eq!(report.runs, 1);
+    assert_eq!(report.already_present, 0);
+    assert_eq!(report.runs, 7);
     assert_eq!(report.unreadable.len(), 1);
     assert_eq!(count(&database, None).unwrap(), 7);
     let documents: i64 = database
@@ -437,4 +437,68 @@ fn creating_a_run_never_replaces_an_existing_one() {
     let kept = load_from(&database, RUN_ID).unwrap();
     assert_eq!(kept.feature.as_deref(), Some(FEATURE));
     assert_eq!(revision(&database, RUN_ID).unwrap(), Some(1));
+}
+
+fn legacy_tree(root: &Path, ids: &[&str]) -> PathBuf {
+    let tree = root.join("Pipelines");
+    for run_id in ids {
+        let run_dir = tree.join(REPO).join(FEATURE).join(run_id);
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let legacy = serde_json::to_string(&state(run_id, &run_dir, StageStatus::Success)).unwrap();
+        std::fs::write(run_dir.join("run-state.json"), legacy).unwrap();
+    }
+    tree
+}
+
+fn execute(database: &StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_run_whose_row_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = legacy_tree(root.path(), &[RUN_ID, OTHER_RUN_ID]);
+    let database = StateDb::open_in_memory().unwrap();
+    execute(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON runs WHEN new.run_id = '20260102-000000-bbbb' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].error.contains("refused row"));
+    assert!(load_from(&database, RUN_ID).is_ok());
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+}
+
+#[test]
+fn an_import_failing_the_same_way_three_times_is_given_up_until_an_explicit_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = legacy_tree(root.path(), &[RUN_ID]);
+    let database = StateDb::open_in_memory().unwrap();
+    execute(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key LIKE 'runs_imported:%' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(import_tree(&database, &tree).is_err());
+    }
+    let given_up = aidp_state::import_state::failures(&database).unwrap();
+    assert_eq!(given_up.len(), 1);
+    assert!(given_up[0].kind.starts_with("runs:"));
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+
+    execute(&database, "DROP TRIGGER no_marker");
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs + report.already_present, 1);
+    assert!(aidp_state::import_state::failures(&database)
+        .unwrap()
+        .is_empty());
 }

@@ -347,6 +347,16 @@ pub enum StateOp {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// List the legacy imports (tickets, runs, flows, sessions) that were given up after failing the
+    /// same way several times; `--retry` forgets them and imports again. Stop the daemon first.
+    Import {
+        /// Forget the given-up imports and run them again now.
+        #[arg(long)]
+        retry: bool,
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

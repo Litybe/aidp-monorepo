@@ -107,3 +107,97 @@ fn the_legacy_files_are_imported_once_and_left_untouched() {
     let again = import_vault(&database, &root.child("vault"), &root.child("state")).unwrap();
     assert!(again.is_none());
 }
+
+fn legacy_flows(root: &TempWorkspace, keys: &[&str]) {
+    for key in keys {
+        let flow_dir = root
+            .child("vault/Pipelines")
+            .join(REPO)
+            .join(key)
+            .join("flow");
+        std::fs::create_dir_all(&flow_dir).unwrap();
+        std::fs::write(
+            flow_dir.join("state.json"),
+            serde_json::to_string(&state(key, FlowStatus::Running)).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            flow_dir.join("journal.jsonl"),
+            "{\"at\":\"t\",\"line\":\"one\"}\n",
+        )
+        .unwrap();
+    }
+}
+
+fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_resumed_flow_import_reports_every_flow_it_brought_in() {
+    let root = TempWorkspace::new("flow-import-resume");
+    legacy_flows(&root, &["GH-1", "GH-2", "GH-3", "GH-4", "GH-5"]);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let vault = root.child("vault");
+    let state_dir = root.child("state");
+    let interrupted =
+        crate::flows::import::import_vault_in_batches(&database, &vault, &state_dir, 2, Some(2))
+            .unwrap();
+    assert!(interrupted.is_none());
+    let report =
+        crate::flows::import::import_vault_in_batches(&database, &vault, &state_dir, 2, None)
+            .unwrap()
+            .unwrap();
+    assert_eq!((report.flows, report.journal_lines), (5, 5));
+}
+
+#[test]
+fn a_flow_row_that_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
+    let root = TempWorkspace::new("flow-import-bad-row");
+    legacy_flows(&root, &["GH-1", "GH-2", "GH-3"]);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON flows WHEN new.key = 'GH-2' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let report = import_vault(&database, &root.child("vault"), &root.child("state"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((report.flows, report.unreadable), (2, 1));
+    assert!(
+        import_vault(&database, &root.child("vault"), &root.child("state"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_flow_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
+    let root = TempWorkspace::new("flow-import-give-up");
+    legacy_flows(&root, &["GH-1"]);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key LIKE 'flows_imported:%' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(import_vault(&database, &root.child("vault"), &root.child("state")).is_err());
+    }
+    assert!(
+        import_vault(&database, &root.child("vault"), &root.child("state"))
+            .unwrap()
+            .is_none()
+    );
+    run_sql(&database, "DROP TRIGGER no_marker");
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    assert!(
+        import_vault(&database, &root.child("vault"), &root.child("state"))
+            .unwrap()
+            .is_some()
+    );
+}
