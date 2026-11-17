@@ -33,6 +33,7 @@ rand_chacha = { version = "0.9", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["alloc", "derive"] }
 serde_core = { version = "1", default-features = false, features = ["alloc", "result", "std"] }
 serde_json = { version = "1", features = ["raw_value"] }
+smallvec = { version = "1", default-features = false, features = ["const_generics"] }
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tracing-core = { version = "0.1" }
 uuid = { version = "1", features = ["v4"] }
