@@ -2,8 +2,8 @@
 
 use crate::models::{IssueTypeArg, PriorityArg, SourceArg, StatusArg, TrackArg};
 use aidp_tickets::models::constants::cli::{
-    HELP_ARCHIVE, HELP_BUDGET, HELP_DISPATCH, HELP_EDIT, HELP_LIST_REASON, HELP_NEW, HELP_PLAN,
-    HELP_RENDER, HELP_ROUTE, HELP_ROUTE_FROM_UNROUTED, HELP_START, HELP_STATUS,
+    HELP_ARCHIVE, HELP_BUDGET, HELP_DISPATCH, HELP_EDIT, HELP_IMPORT, HELP_LIST_REASON, HELP_NEW,
+    HELP_PLAN, HELP_RENDER, HELP_ROUTE, HELP_ROUTE_FROM_UNROUTED, HELP_START, HELP_STATUS,
 };
 use clap::Subcommand;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[derive(Subcommand, Debug)]
 pub enum Op {
     /// Create a new local ticket; body precedence `--body-file` > `--body` > `--stdin` > template.
-    /// Prints `{key, path, warnings}`.
+    /// Prints `{"key": ...}`.
     #[command(about = HELP_NEW)]
     New {
         #[arg(long)]
@@ -150,6 +150,13 @@ pub enum Op {
         key: Option<String>,
         #[arg(long, default_value_t = 50)]
         limit: usize,
+    },
+    /// Compare the legacy `TODO/` notes with the database; `--retry` imports what is missing.
+    #[command(about = HELP_IMPORT)]
+    Import {
+        /// Import the notes that failed before or appeared since, instead of only listing them.
+        #[arg(long)]
+        retry: bool,
     },
     /// Archive the done and cancelled tickets older than `local.archive_after_days`.
     #[command(about = HELP_ARCHIVE)]

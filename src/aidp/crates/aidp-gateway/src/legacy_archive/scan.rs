@@ -14,7 +14,9 @@ use aidp_core::models::constants::run_sql::{
     IMPORT_MAX_DEPTH, LEGACY_NATIVE_RUN_FILE, LEGACY_RUN_STATE_FILE, RUN_EXISTS,
 };
 use aidp_state::StateDb;
-use aidp_tickets::models::constants::state_keys::LEGACY_TODO_DIR;
+use aidp_tickets::models::constants::state_keys::{
+    LEGACY_EVENTS_FILE, LEGACY_STATE_DIR, LEGACY_TODO_DIR,
+};
 use rusqlite::OptionalExtension;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -156,9 +158,40 @@ impl Scanner<'_> {
 
     fn todo(&mut self) {
         let todo = self.vault_root.join(LEGACY_TODO_DIR);
-        if todo.is_dir() {
-            self.add(ArchiveCategory::Todo, self.vault_root, &todo);
+        if !todo.is_dir() {
+            return;
         }
+        let skipped = self
+            .database
+            .read(|connection| {
+                Ok(aidp_tickets::state_access::meta_get(
+                    connection,
+                    META_TICKETS_REPORT,
+                )?)
+            })
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|report| report["bad_events"].as_u64())
+            .unwrap_or(0);
+        if skipped > 0 {
+            let journal = todo.join(LEGACY_STATE_DIR).join(LEGACY_EVENTS_FILE);
+            self.fail(
+                ArchiveCategory::Todo,
+                &journal,
+                &format!(
+                    "{skipped} journal line(s) could not be parsed and are not in the database"
+                ),
+            );
+        }
+        for path in aidp_tickets::note_sync::unimported_files(&todo) {
+            self.plan.listed.push(LegacyArchiveIssue {
+                category: ArchiveCategory::Todo,
+                path: path.display().to_string(),
+                reason: "no importer reads this file: it moves with the folder".to_string(),
+            });
+        }
+        self.add(ArchiveCategory::Todo, self.vault_root, &todo);
     }
 
     fn walk(&mut self, dir: &Path, depth: usize, inside_run: bool) {

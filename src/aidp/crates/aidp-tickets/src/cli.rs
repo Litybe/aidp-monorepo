@@ -4,9 +4,10 @@
 use crate::ledger::{self, Event};
 use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use crate::models::constants::cli::{
-    ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON, ERRORS_FIELD, FROM_FIELD,
-    FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD, NO_PREVIOUS_STATUS,
-    NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
+    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON, ERRORS_FIELD,
+    FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD, NO_PREVIOUS_STATUS,
+    NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, SYNC_FIELD, TICKET_FIELD, TO_FIELD,
+    UNROUTED_SERVICE,
 };
 use crate::models::enums::cli_kind::IssueTypeName;
 use crate::models::track::Track;
@@ -557,6 +558,12 @@ fn log_text_line(e: &Event) -> String {
 pub fn archive(store: &TicketStore) -> anyhow::Result<serde_json::Value> {
     let archived = store.archive_sweep()?;
     Ok(serde_json::json!({ ARCHIVED_FIELD: archived }))
+}
+
+/// Lists, and with `retry` imports, the legacy notes the database lacks or holds an older copy of.
+pub fn import_notes(store: &TicketStore, retry: bool) -> anyhow::Result<serde_json::Value> {
+    let outcome = crate::note_sync::sync(store.database(), store.vault_root(), retry)?;
+    Ok(serde_json::json!({ APPLIED_FIELD: retry, SYNC_FIELD: outcome }))
 }
 
 /// The local, no-daemon preview of [`plan::plan`], rendered in `fmt`, with no running sessions.

@@ -36,3 +36,5 @@ pub const LEGACY_TICKET_BUDGET_FILE: &str = "ticket-budget.json";
 pub const LEGACY_GITHUB_SYNC_FILE: &str = "github-sync.json";
 /// Extension of a legacy ticket note.
 pub const LEGACY_NOTE_EXTENSION: &str = ".md";
+/// Legacy dispatcher state, kept under the legacy machine-state folder.
+pub const LEGACY_DISPATCHER_FILE: &str = "dispatcher.json";

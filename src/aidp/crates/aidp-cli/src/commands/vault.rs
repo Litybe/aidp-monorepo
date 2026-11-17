@@ -330,6 +330,11 @@ fn render_archive_text(report: &aidp_gateway::models::LegacyArchiveReport) -> St
         "left in place, not provably legacy",
         &report.kept,
     );
+    render_issues(
+        &mut lines,
+        "moved with their folder, in no importer's scope",
+        &report.listed,
+    );
     render_issues(&mut lines, "errors while moving", &report.errors);
     match (&report.archive_dir, report.applied) {
         (Some(dir), _) => lines.push(format!("archived into {}", dir.display())),

@@ -125,7 +125,10 @@ pub const ISSUE_BUG: &str = "bug";
 pub const ISSUE_SPIKE: &str = "spike";
 
 /// Help text of `aidp ticket new`.
-pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{key, path, warnings}`";
+pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{\"key\": ...}`";
+
+/// Help text of `aidp ticket import`.
+pub const HELP_IMPORT: &str = "Compare the legacy `TODO/` notes with the database: lists the notes that failed to import, appeared or changed since. With `--retry` imports them (a ticket the database changed since is never overwritten)";
 
 /// Help text of `aidp ticket render`.
 pub const HELP_RENDER: &str = "Print a ticket's body exactly as it will be passed as the `prompt` input (lot 9a) — no frontmatter, no added heading";
@@ -160,3 +163,8 @@ pub const HELP_LIST_REASON: &str = "Keep only tickets whose `autopilot.blocked_r
 
 /// Help text of the `--from-unrouted` flag of `aidp ticket route`.
 pub const HELP_ROUTE_FROM_UNROUTED: &str = "Non-interactive batch: re-route every ticket parked under `service: unrouted` against the current routing rules, moving and unblocking every one that now matches. Mutually exclusive with KEY/`--service`";
+
+/// Field of the `aidp ticket import` output telling whether the notes were imported.
+pub const APPLIED_FIELD: &str = "applied";
+/// Field of the `aidp ticket import` output holding the comparison.
+pub const SYNC_FIELD: &str = "notes";

@@ -354,3 +354,101 @@ fn a_missing_database_is_an_error_that_names_the_state_directory() {
     assert!(error.contains("no state database"));
     assert!(!root.child("state/state.db").exists());
 }
+
+const NEW_NOTE: &str = include_str!("../../../aidp-tickets/tests/fixtures/legacy_todo/live_b.md");
+
+fn ticket_count(tree: &Tree) -> i64 {
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM tickets", [], |row| row.get(0))?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_note_created_after_the_import_blocks_the_archive_until_it_is_imported() {
+    let tree = legacy_tree("archive-new-note");
+    assert!(run(&tree.options(false)).unwrap().blocked.is_empty());
+    let late = tree.vault().join("TODO/PixelHood/GH-389.md");
+    write(&late, NEW_NOTE);
+
+    let planned = run(&tree.options(false)).unwrap();
+    assert!(planned
+        .blocked
+        .iter()
+        .any(|issue| issue.category == ArchiveCategory::Todo && issue.path.ends_with("GH-389.md")));
+    assert!(planned
+        .entries
+        .iter()
+        .all(|entry| entry.category != ArchiveCategory::Todo));
+    assert_eq!(ticket_count(&tree), 1);
+
+    let applied = run(&tree.options(true)).unwrap();
+    assert!(applied.blocked.is_empty() && applied.errors.is_empty());
+    assert_eq!(ticket_count(&tree), 2);
+    assert!(!tree.vault().join("TODO").exists());
+    let archived = applied
+        .archive_dir
+        .unwrap()
+        .join("TODO/PixelHood/GH-389.md");
+    assert_eq!(fs::read_to_string(archived).unwrap(), NEW_NOTE);
+}
+
+#[test]
+fn unparsed_journal_lines_block_the_tickets_unless_forced() {
+    let tree = legacy_tree("archive-bad-events");
+    write(
+        &tree.vault().join("TODO/.state/ticket-events.jsonl"),
+        "not json\n",
+    );
+    let refused = run(&tree.options(true)).unwrap();
+    assert!(refused
+        .blocked
+        .iter()
+        .any(|issue| issue.category == ArchiveCategory::Todo
+            && issue.reason.contains("journal line")));
+    assert!(tree.vault().join("TODO").exists());
+    let mut forced = tree.options(true);
+    forced.force = true;
+    run(&forced).unwrap();
+    assert!(!tree.vault().join("TODO").exists());
+}
+
+#[test]
+fn attachments_under_the_ticket_folder_are_listed_and_moved_with_it() {
+    let tree = legacy_tree("archive-attachments");
+    write(&tree.vault().join("TODO/PixelHood/GH-378/shot.png"), "png");
+    let report = run(&tree.options(true)).unwrap();
+    assert!(report
+        .listed
+        .iter()
+        .any(|issue| issue.path.ends_with("shot.png")));
+    assert!(report
+        .archive_dir
+        .unwrap()
+        .join("TODO/PixelHood/GH-378/shot.png")
+        .is_file());
+}
+
+#[test]
+fn the_dispatcher_state_of_the_vault_is_imported_when_the_state_dir_has_none() {
+    let tree = legacy_tree("archive-vault-dispatcher");
+    fs::remove_file(tree.state().join("dispatcher.json")).unwrap();
+    write(
+        &tree.vault().join("TODO/.state/dispatcher.json"),
+        "{\"paused\": true, \"mode\": \"paused\"}",
+    );
+    run(&tree.options(true)).unwrap();
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&tree.state())).unwrap();
+    let stored: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT value FROM meta WHERE key = 'dispatcher_state'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(stored.contains("\"mode\": \"paused\""));
+}

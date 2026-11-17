@@ -3,7 +3,9 @@
 
 use crate::ledger::{self, Event};
 use crate::model::Ticket;
-use crate::models::constants::sql::{COUNT_TICKETS, IMPORT_TICKET, TICKET_EXISTS, UPSERT_META};
+use crate::models::constants::sql::{
+    COUNT_TICKETS, IMPORT_TICKET, RECORD_IMPORTED_NOTE, TICKET_EXISTS, UPSERT_META,
+};
 use crate::models::constants::state_keys::*;
 use crate::note;
 use crate::ticket_rows;
@@ -39,7 +41,8 @@ pub struct ImportFailure {
     pub error: String,
 }
 
-/// Imports the `TODO/` tree of `vault_root` (when it exists) and sets the `tickets_imported` marker.
+/// Imports the `TODO/` tree of `vault_root` and sets the `tickets_imported` marker. The caller
+/// checked that the tree exists: nothing is recorded for a vault with none.
 pub(crate) fn run(
     transaction: &Transaction,
     vault_root: &Path,
@@ -74,6 +77,31 @@ pub(crate) fn run(
         [META_TICKETS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
     )?;
     Ok(())
+}
+
+/// Every legacy ticket note of `todo` with whether it sits in an `archive/` folder, in a stable order.
+pub(crate) fn legacy_notes(todo: &Path) -> Vec<(PathBuf, bool)> {
+    let folders = service_folders(todo);
+    let live = folders.iter().map(|folder| (folder.clone(), false));
+    let archived = folders
+        .iter()
+        .map(|folder| (folder.join(LEGACY_ARCHIVE_DIR), true));
+    live.chain(archived)
+        .flat_map(|(folder, is_archived)| {
+            notes_in(&folder)
+                .into_iter()
+                .map(move |path| (path, is_archived))
+        })
+        .collect()
+}
+
+/// SHA-256 of a note's text, as lowercase hex.
+pub(crate) fn hash_text(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn service_folders(todo: &Path) -> Vec<PathBuf> {
@@ -115,41 +143,58 @@ fn import_notes(
     todo: &Path,
     report: &mut ImportReport,
 ) -> anyhow::Result<()> {
-    let folders = service_folders(todo);
-    let live = folders.iter().map(|folder| (folder.clone(), false));
-    let archived = folders
-        .iter()
-        .map(|folder| (folder.join(LEGACY_ARCHIVE_DIR), true));
-    for (folder, is_archived) in live.chain(archived) {
-        for path in notes_in(&folder) {
-            match read_note(&path) {
-                Ok((ticket, body, extra)) => {
-                    let inserted = insert(transaction, &ticket, &body, &extra, is_archived)?;
-                    if !inserted {
-                        report.duplicates += 1;
-                    } else if is_archived {
-                        report.archived += 1;
-                    } else {
-                        report.tickets += 1;
-                    }
+    for (path, is_archived) in legacy_notes(todo) {
+        match read_note(&path) {
+            Ok((ticket, body, extra, text)) => {
+                let inserted = insert(transaction, &ticket, &body, &extra, is_archived)?;
+                record_hash(transaction, &ticket.key, &path, &text, is_archived)?;
+                if !inserted {
+                    report.duplicates += 1;
+                } else if is_archived {
+                    report.archived += 1;
+                } else {
+                    report.tickets += 1;
                 }
-                Err(error) => {
-                    tracing::warn!("not importing {}: {error}", path.display());
-                    report.failures.push(ImportFailure {
-                        path: path.display().to_string(),
-                        error: format!("{error:#}"),
-                    });
-                }
+            }
+            Err(error) => {
+                tracing::warn!("not importing {}: {error}", path.display());
+                report.failures.push(ImportFailure {
+                    path: path.display().to_string(),
+                    error: format!("{error:#}"),
+                });
             }
         }
     }
     Ok(())
 }
 
-fn read_note(path: &Path) -> anyhow::Result<(Ticket, String, serde_yaml::Mapping)> {
+/// Remembers the content a note had when its ticket was imported or refreshed from it.
+pub(crate) fn record_hash(
+    transaction: &rusqlite::Connection,
+    key: &str,
+    path: &Path,
+    text: &str,
+    archived: bool,
+) -> anyhow::Result<()> {
+    transaction.execute(
+        RECORD_IMPORTED_NOTE,
+        rusqlite::params![
+            key,
+            path.display().to_string(),
+            hash_text(text),
+            archived,
+            chrono::Utc::now().timestamp_millis()
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn read_note(
+    path: &Path,
+) -> anyhow::Result<(Ticket, String, serde_yaml::Mapping, String)> {
     let text = fs::read_to_string(path)?;
     let parsed = note::parse(&text)?;
-    Ok((parsed.ticket, parsed.body, parsed.extra))
+    Ok((parsed.ticket, parsed.body, parsed.extra, text))
 }
 
 fn insert(
