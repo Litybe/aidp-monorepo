@@ -7,4 +7,5 @@ pub struct LegacyArchivePlan {
     pub entries: Vec<LegacyArchiveEntry>,
     pub kept: Vec<LegacyArchiveIssue>,
     pub failures: Vec<LegacyArchiveIssue>,
+    pub listed: Vec<LegacyArchiveIssue>,
 }

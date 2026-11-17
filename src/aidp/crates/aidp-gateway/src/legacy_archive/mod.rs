@@ -3,6 +3,7 @@
 
 mod daemon;
 mod imports;
+pub use imports::import_all;
 mod mover;
 mod notes;
 mod scan;
@@ -23,7 +24,7 @@ pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport
         daemon::ensure_stopped(&options.state_dir)?;
     }
     let (database, import_failures) =
-        imports::ensure_imported(&options.vault_root, &options.state_dir)?;
+        imports::ensure_imported(&options.vault_root, &options.state_dir, options.apply)?;
     let mut plan = scan::scan(&options.vault_root, &options.state_dir, &database);
     let mut failures = import_failures;
     failures.append(&mut plan.failures);
@@ -52,6 +53,7 @@ pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport
         kept: plan.kept,
         blocked: failures,
         errors: Vec::new(),
+        listed: plan.listed,
     };
     if options.apply && !report.entries.is_empty() {
         apply(&mut report)?;

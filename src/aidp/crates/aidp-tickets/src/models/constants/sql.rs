@@ -41,3 +41,10 @@ pub const SELECT_BY_PR: &str = "SELECT data FROM tickets WHERE pr_number = ?1 AN
 pub const SELECT_ALL_KEYS: &str = "SELECT key FROM tickets";
 /// Counts tickets, for the import report.
 pub const COUNT_TICKETS: &str = "SELECT COUNT(*) FROM tickets";
+/// Records the content hash of a note at import time.
+pub const RECORD_IMPORTED_NOTE: &str = "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(key) DO UPDATE SET path = excluded.path, content_hash = excluded.content_hash, archived = excluded.archived, imported_at_ms = excluded.imported_at_ms";
+/// The content hash recorded for a note.
+pub const SELECT_IMPORTED_NOTE_HASH: &str =
+    "SELECT content_hash FROM ticket_imported_notes WHERE key = ?1";
+/// The write counter of a ticket row.
+pub const SELECT_TICKET_REVISION: &str = "SELECT revision FROM tickets WHERE key = ?1";

@@ -20,4 +20,7 @@ pub struct LegacyArchiveReport {
     pub kept: Vec<LegacyArchiveIssue>,
     pub blocked: Vec<LegacyArchiveIssue>,
     pub errors: Vec<LegacyArchiveIssue>,
+    /// Files moved with their folder that no importer reads (attachments, boards, unknown files).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub listed: Vec<LegacyArchiveIssue>,
 }

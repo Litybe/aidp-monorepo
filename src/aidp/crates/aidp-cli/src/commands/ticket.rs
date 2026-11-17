@@ -172,6 +172,7 @@ fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput
         )),
         Op::Cancel { key, reason } => json_output(tickets::cancel(&store, &key, reason)),
         Op::Log { key, limit } => text_output(tickets::log(&store, key, limit, fmt(ctx))),
+        Op::Import { retry } => json_output(tickets::import_notes(&store, retry)),
         Op::Archive => json_output(tickets::archive(&store)),
         Op::Plan => {
             let plan = tickets::plan(&store, ctx.explicit_skill_root(), fmt(ctx))?;

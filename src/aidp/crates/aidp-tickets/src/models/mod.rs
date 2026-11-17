@@ -11,5 +11,7 @@ pub mod github_issue;
 pub mod github_meta;
 pub mod github_port;
 pub mod milestone;
+pub mod note_issue;
+pub mod note_sync;
 pub mod token_amount;
 pub mod track;

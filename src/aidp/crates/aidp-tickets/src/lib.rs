@@ -22,6 +22,7 @@ pub mod model;
 pub mod models;
 pub mod night_mode;
 pub mod note;
+pub mod note_sync;
 pub mod order;
 pub mod plan;
 pub mod routing;
