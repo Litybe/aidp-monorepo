@@ -8,3 +8,11 @@ pub const GATEWAY_DIR_NAME: &str = "gateway";
 pub const DB_FILE: &str = "state.db";
 /// Error text when neither the variable nor a home directory resolves.
 pub const UNRESOLVED_STATE_DIR: &str = "cannot resolve the gateway state directory: set AIDP_GATEWAY_DIR or a home directory (USERPROFILE / HOME)";
+/// Environment variable that makes the default state directory unusable.
+pub const FORBID_DEFAULT_STATE_ENV: &str = "AIDP_FORBID_DEFAULT_STATE";
+/// Environment variable that lifts the default-state guard, even inside a test binary.
+pub const ALLOW_DEFAULT_STATE_ENV: &str = "AIDP_ALLOW_DEFAULT_STATE";
+/// Directory name holding cargo test binaries.
+pub const TEST_BINARY_DIR: &str = "deps";
+/// Error text when the default state database is refused.
+pub const DEFAULT_STATE_FORBIDDEN: &str = "refusing to open the default state database in a test or guarded process: bind the vault to an isolated state directory (aidp_state::IsolatedState)";

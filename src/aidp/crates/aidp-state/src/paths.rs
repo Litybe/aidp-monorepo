@@ -1,11 +1,51 @@
 //! The one place that resolves where the state database lives.
 
 use crate::models::constants::paths::{
-    DB_FILE, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, UNRESOLVED_STATE_DIR,
+    ALLOW_DEFAULT_STATE_ENV, DB_FILE, DEFAULT_STATE_FORBIDDEN, FORBID_DEFAULT_STATE_ENV,
+    GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, TEST_BINARY_DIR, UNRESOLVED_STATE_DIR,
 };
-use aidp_core::vault::home_dir;
 use anyhow::anyhow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static FORBID_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+/// The user home directory: `USERPROFILE`, else `HOME`.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/// Makes every later fallback to the default state directory an error in this process.
+pub fn forbid_default_state() {
+    FORBID_DEFAULT.store(true, Ordering::SeqCst);
+}
+
+/// Whether the default state directory may not be used: the process flag, `AIDP_FORBID_DEFAULT_STATE`,
+/// or a cargo test binary (`target/<profile>/deps`), unless `AIDP_ALLOW_DEFAULT_STATE` is set.
+pub fn default_state_forbidden() -> bool {
+    if std::env::var_os(ALLOW_DEFAULT_STATE_ENV).is_some() {
+        return false;
+    }
+    FORBID_DEFAULT.load(Ordering::SeqCst)
+        || std::env::var_os(FORBID_DEFAULT_STATE_ENV).is_some()
+        || std::env::current_exe()
+            .ok()
+            .and_then(|exe| {
+                exe.parent()
+                    .and_then(|dir| dir.file_name().map(|n| n == TEST_BINARY_DIR))
+            })
+            .unwrap_or(false)
+}
+
+/// The state directory for the shared default database; an error while the default is forbidden.
+pub fn default_state_dir() -> anyhow::Result<PathBuf> {
+    if default_state_forbidden() {
+        anyhow::bail!(DEFAULT_STATE_FORBIDDEN);
+    }
+    state_dir()
+}
 
 /// Where the daemon persists everything: `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`.
 /// Fails when the variable is unset and no home directory resolves.

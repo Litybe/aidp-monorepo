@@ -1,7 +1,7 @@
 //! Process-wide binding of a vault root to the state database its code must use.
 
 use crate::db::StateDb;
-use crate::paths::{db_path, state_dir};
+use crate::paths::{db_path, default_state_dir};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -67,7 +67,7 @@ pub fn resolve_for_vault(vault_root: &Path) -> anyhow::Result<(Arc<StateDb>, Pat
     if let Some(found) = found {
         return Ok(found);
     }
-    let database = StateDb::shared(&db_path(&state_dir()?))?;
+    let database = StateDb::shared(&db_path(&default_state_dir()?))?;
     Ok((database, root))
 }
 

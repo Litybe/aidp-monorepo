@@ -10,7 +10,6 @@ description = "aidp state database: one SQLite file, one connection per process,
 workspace = true
 
 [dependencies]
-aidp-core = { path = "../aidp-core" }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
