@@ -21,6 +21,9 @@ tempfile.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 
+[dev-dependencies]
+aidp-state = { path = ".", features = ["statement-trace"] }
+
 [[test]]
 name = "integration"
 path = "tests/integration.rs"

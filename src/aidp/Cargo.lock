@@ -201,6 +201,7 @@ dependencies = [
 name = "aidp-state"
 version = "7.13.0"
 dependencies = [
+ "aidp-state",
  "aidp-workspace-hack",
  "anyhow",
  "rusqlite",
