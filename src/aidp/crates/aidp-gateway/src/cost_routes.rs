@@ -14,7 +14,8 @@ use crate::usage::{in_range, UsageReport};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::store::TicketStore;
 use aidp_tickets::ticket_route::{route_of_template, route_of_ticket};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// The route of a run from its `route` input and its pipeline id.
@@ -25,13 +26,28 @@ pub(crate) fn route_of_parts(route_input: Option<&str>, pipeline_id: &str) -> Op
         .map(|route| route.as_str().to_string())
 }
 
+/// The route of the first record of ticket `key` whose template tells one.
+pub(crate) fn template_route_of<I>(records: I, key: &str) -> Option<String>
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
+    records.into_iter().find_map(|record| {
+        let record = record.borrow();
+        (ticket_of(record) == Some(key))
+            .then(|| record.template_id.as_deref().and_then(route_of_template))
+            .flatten()
+            .map(|route| route.as_str().to_string())
+    })
+}
+
 /// The route name of a ticket: its note when the vault has one, else the route of its latest
-/// run in the index, else its sessions' template.
+/// run in the index, else `fallback` (its sessions' template).
 pub(crate) fn route_of_key_in(
     index: &RunCosts,
     vault: &Path,
     key: &str,
-    records: &[SessionRecord],
+    fallback: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
     let from_note = (!vault.as_os_str().is_empty())
         .then(|| TicketStore::open(vault).ok())
@@ -39,63 +55,82 @@ pub(crate) fn route_of_key_in(
         .and_then(|store| store.get(key).ok())
         .and_then(|(ticket, _, _)| route_of_ticket(&ticket))
         .map(|route| route.as_str().to_string());
-    from_note.or_else(|| index.route_of(key)).or_else(|| {
-        records
-            .iter()
-            .filter(|record| ticket_of(record) == Some(key))
-            .find_map(|record| record.template_id.as_deref().and_then(route_of_template))
-            .map(|route| route.as_str().to_string())
-    })
+    from_note.or_else(|| index.route_of(key)).or_else(fallback)
+}
+
+/// What one pass over the sessions in range tells the route and stage lookups.
+#[derive(Default)]
+struct RangeFacts {
+    runs: HashSet<(String, String)>,
+    tickets: BTreeSet<String>,
+    template_routes: HashMap<String, String>,
+}
+
+fn range_facts<I>(records: I, from: Option<&str>, to: Option<&str>) -> RangeFacts
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
+    let mut facts = RangeFacts::default();
+    for record in records {
+        let record = record.borrow();
+        if !in_range(&record.started_at, from, to) {
+            continue;
+        }
+        let Some(ticket) = ticket_of(record) else {
+            continue;
+        };
+        if let Some(run) = run_of(record) {
+            facts.runs.insert((ticket.to_string(), run.to_string()));
+        }
+        if !facts.template_routes.contains_key(ticket) {
+            if let Some(route) = record.template_id.as_deref().and_then(route_of_template) {
+                facts
+                    .template_routes
+                    .insert(ticket.to_string(), route.as_str().to_string());
+            }
+        }
+        facts.tickets.insert(ticket.to_string());
+    }
+    facts
 }
 
 /// The route of every run that has a session in range, read from the run index.
-fn run_routes(
-    records: &[SessionRecord],
-    from: Option<&str>,
-    to: Option<&str>,
-    index: &RunCosts,
-) -> HashMap<String, String> {
-    let mut wanted: Vec<(&str, &str)> = records
+fn run_routes(facts: &RangeFacts, index: &RunCosts) -> HashMap<String, String> {
+    facts
+        .runs
         .iter()
-        .filter(|record| in_range(&record.started_at, from, to))
-        .filter_map(|record| Some((ticket_of(record)?, run_of(record)?)))
-        .collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    wanted
-        .into_iter()
-        .filter_map(|(ticket, run)| Some((run.to_string(), index.route_of_run(ticket, run)?)))
+        .filter_map(|(ticket, run)| Some((run.clone(), index.route_of_run(ticket, run)?)))
         .collect()
 }
 
-/// `GET /api/usage` for the groupings that read tickets, stages or routes.
-pub fn usage_report(
-    records: &[SessionRecord],
+/// `GET /api/usage` for the groupings that read tickets, stages or routes. `records` is read
+/// twice at most (once for the lookups, once to aggregate), never collected.
+pub fn usage_report<R>(
+    records: R,
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
     vault: &Path,
-) -> UsageReport {
+) -> UsageReport
+where
+    R: IntoIterator + Copy,
+    R::Item: Borrow<SessionRecord>,
+{
     let mut context = CostContext::default();
-    let index = RunCosts::open(vault);
-    if group_by == GROUP_ROUTE {
-        context.run_routes = run_routes(records, from, to, &index);
-    }
     if group_by == GROUP_STAGE || group_by == GROUP_ROUTE {
-        let mut tickets: Vec<&str> = records
-            .iter()
-            .filter(|record| in_range(&record.started_at, from, to))
-            .filter_map(ticket_of)
-            .collect();
-        tickets.sort_unstable();
-        tickets.dedup();
-        for key in tickets {
+        let index = RunCosts::open(vault);
+        let facts = range_facts(records, from, to);
+        if group_by == GROUP_ROUTE {
+            context.run_routes = run_routes(&facts, &index);
+        }
+        for key in &facts.tickets {
             if group_by == GROUP_STAGE {
-                context
-                    .stages
-                    .insert(key.to_string(), index.stage_rows(key));
-            } else if let Some(route) = route_of_key_in(&index, vault, key, records) {
-                context.routes.insert(key.to_string(), route);
+                context.stages.insert(key.clone(), index.stage_rows(key));
+            } else if let Some(route) = route_of_key_in(&index, vault, key, || {
+                facts.template_routes.get(key).cloned()
+            }) {
+                context.routes.insert(key.clone(), route);
             }
         }
     }
@@ -119,7 +154,7 @@ pub fn ticket_cost_report(
     }
     let index = RunCosts::open(vault);
     let stages = index.stage_rows(key);
-    let route = route_of_key_in(&index, vault, key, records);
+    let route = route_of_key_in(&index, vault, key, || template_route_of(records, key));
     let mut report = ticket_cost(key, records, &stages, route, rate_limit);
     if !vault.as_os_str().is_empty() {
         let (budget, pixellab) = crate::ticket_ceiling::report(vault, key, records);
@@ -131,11 +166,15 @@ pub fn ticket_cost_report(
 
 /// `GET /api/tickets/costs`: the dollars and the tokens of each ticket, in one pass over the
 /// sessions. `keys` limits the answer; a ticket no session and no note knows is left out.
-pub fn ticket_costs_report(
-    records: &[SessionRecord],
+pub fn ticket_costs_report<I>(
+    records: I,
     vault: &Path,
     keys: Option<&[String]>,
-) -> BTreeMap<String, TicketCostBrief> {
+) -> BTreeMap<String, TicketCostBrief>
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let wanted: Option<HashSet<&str>> = keys.map(|keys| keys.iter().map(String::as_str).collect());
     let mut costs = ticket_totals(records, wanted.as_ref());
     let noted: Vec<String> = if vault.as_os_str().is_empty() {
@@ -160,11 +199,11 @@ pub fn ticket_costs_report(
 }
 
 /// `GET /api/cost/anomalies`.
-pub fn anomaly_report(
-    records: &[SessionRecord],
-    from: Option<&str>,
-    to: Option<&str>,
-) -> AnomalyReport {
+pub fn anomaly_report<I>(records: I, from: Option<&str>, to: Option<&str>) -> AnomalyReport
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     anomalies(records, from, to)
 }
 

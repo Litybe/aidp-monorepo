@@ -118,7 +118,7 @@ fn the_route_of_a_ticket_comes_from_its_latest_run_state() {
             &crate::run_costs::RunCosts::open(vault.path()),
             vault.path(),
             "GH-7",
-            &[]
+            || None
         )
         .as_deref(),
         Some("art")

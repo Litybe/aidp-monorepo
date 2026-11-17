@@ -8,7 +8,9 @@ use crate::store::read_json;
 use aidp_state::StateDb;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
 
 /// True for a status no live process or queue entry is waiting on.
 pub fn is_final(status: SessionStatus) -> bool {
@@ -138,8 +140,7 @@ impl Filter {
     }
 }
 
-/// The records matching `query`, newest first, with every filter pushed into SQL.
-pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
+fn build_filter(query: &SessionQuery) -> Filter {
     let mut filter = Filter::default();
     if let Some(status) = query.status {
         filter.bind("status = ?", status.as_str().to_string().into());
@@ -178,28 +179,115 @@ pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
     if query.with_ticket {
         filter.clauses.push("ticket_key IS NOT NULL".to_string());
     }
-    let Filter { clauses, values } = filter;
-    let mut sql = String::from("SELECT data FROM sessions");
+    filter
+}
+
+fn select_sql(clauses: &[String], tail: &str) -> String {
+    let mut sql = String::from("SELECT id, started_at, data FROM sessions");
     if !clauses.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&clauses.join(" AND "));
     }
-    sql.push_str(" ORDER BY started_at DESC");
+    sql.push_str(tail);
+    sql
+}
+
+type StoredRow = (String, String, String);
+
+fn read_rows(database: &StateDb, sql: &str, values: &[SqlValue]) -> anyhow::Result<Vec<StoredRow>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(sql)?;
+        let rows = statement
+            .query_map(params_from_iter(values.iter()), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+}
+
+/// The records matching `query`, newest first, with every filter pushed into SQL.
+pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
+    let Filter { clauses, values } = build_filter(query);
+    let mut tail = String::from(" ORDER BY started_at DESC");
     if let Some(limit) = query.limit {
-        sql.push_str(&format!(" LIMIT {limit}"));
+        tail.push_str(&format!(" LIMIT {limit}"));
     }
-    database
-        .read(|connection| {
-            let mut statement = connection.prepare_cached(&sql)?;
-            let rows = statement
-                .query_map(params_from_iter(values.iter()), |row| {
-                    row.get::<_, String>(0)
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows.into_iter().filter_map(decode).collect())
-        })
+    read_rows(database, &select_sql(&clauses, &tail), &values)
         .map_err(|error| tracing::warn!(%error, "sessions not read"))
         .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, _, data)| decode(data))
+        .collect()
+}
+
+/// The records matching `query`, newest first, read a page at a time: memory stays at one page
+/// however many sessions match, and the database is free between two pages.
+pub fn pages(database: Arc<StateDb>, query: &SessionQuery) -> impl Iterator<Item = SessionRecord> {
+    let Filter { clauses, values } = build_filter(query);
+    SessionPages {
+        database,
+        clauses,
+        values,
+        cursor: None,
+        buffer: VecDeque::new(),
+        remaining: query.limit.unwrap_or(usize::MAX),
+        exhausted: false,
+    }
+}
+
+struct SessionPages {
+    database: Arc<StateDb>,
+    clauses: Vec<String>,
+    values: Vec<SqlValue>,
+    cursor: Option<(String, String)>,
+    buffer: VecDeque<SessionRecord>,
+    remaining: usize,
+    exhausted: bool,
+}
+
+impl SessionPages {
+    fn fill(&mut self) {
+        let mut clauses = self.clauses.clone();
+        let mut values = self.values.clone();
+        if let Some((started_at, id)) = &self.cursor {
+            values.push(started_at.clone().into());
+            let started_slot = values.len();
+            values.push(id.clone().into());
+            let id_slot = values.len();
+            clauses.push(format!(
+                "(started_at < ?{started_slot} OR (started_at = ?{started_slot} AND id < ?{id_slot}))"
+            ));
+        }
+        let tail = format!(
+            " ORDER BY started_at DESC, id DESC LIMIT {}",
+            SESSION_PAGE_SIZE.min(self.remaining)
+        );
+        let rows = read_rows(&self.database, &select_sql(&clauses, &tail), &values)
+            .map_err(|error| tracing::warn!(%error, "sessions not read"))
+            .unwrap_or_default();
+        if rows.len() < SESSION_PAGE_SIZE {
+            self.exhausted = true;
+        }
+        if let Some((id, started_at, _)) = rows.last() {
+            self.cursor = Some((started_at.clone(), id.clone()));
+        }
+        self.buffer
+            .extend(rows.into_iter().filter_map(|(_, _, data)| decode(data)));
+    }
+}
+
+impl Iterator for SessionPages {
+    type Item = SessionRecord;
+
+    fn next(&mut self) -> Option<SessionRecord> {
+        if self.buffer.is_empty() && !self.exhausted && self.remaining > 0 {
+            self.fill();
+        }
+        let record = self.buffer.pop_front()?;
+        self.remaining -= 1;
+        Some(record)
+    }
 }
 
 /// Imports the legacy `sessions/<id>.json` records once; `None` when it already did.

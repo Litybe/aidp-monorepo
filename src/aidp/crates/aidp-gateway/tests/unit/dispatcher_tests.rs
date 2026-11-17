@@ -1678,3 +1678,21 @@ fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
     );
     assert_eq!(files_after, files_before);
 }
+
+#[test]
+fn a_plan_built_from_a_shared_in_progress_list_does_not_read_it_again() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("shared-list", None);
+    let store = TicketStore::open(vault_ws.path()).unwrap();
+    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    dispatcher.build_plan(&store, None);
+
+    let before = tickets.io_counts();
+    dispatcher.build_plan(&store, None);
+    let alone = tickets.io_counts().0 - before.0;
+
+    let before = tickets.io_counts();
+    dispatcher.build_plan(&store, Some(Vec::new()));
+    let shared = tickets.io_counts().0 - before.0;
+
+    assert_eq!(alone, shared + 1, "one in-progress query is saved");
+}

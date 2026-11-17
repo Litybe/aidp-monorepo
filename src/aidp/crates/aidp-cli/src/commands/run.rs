@@ -236,8 +236,11 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
     let state_dir = aidp_gateway::paths::state_dir()?;
     let bus = std::sync::Arc::new(aidp_gateway::bus::Bus::new());
     let projects = std::sync::Arc::new(aidp_gateway::projects::Projects::load(&state_dir));
-    let sessions =
-        aidp_gateway::sessions::SessionManager::load(&state_dir, bus.clone(), projects.clone());
+    let sessions = aidp_gateway::sessions::SessionManager::try_load(
+        &state_dir,
+        bus.clone(),
+        projects.clone(),
+    )?;
     let deps = NativeDeps::new(
         sessions,
         projects,
