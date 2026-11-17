@@ -405,7 +405,7 @@ fn chunk_source_file(
     (raw, Some(note))
 }
 
-fn delete_chunks(
+pub(crate) fn delete_chunks(
     transaction: &Transaction,
     project: &str,
     source: Source,
@@ -418,7 +418,7 @@ fn delete_chunks(
     Ok(())
 }
 
-fn insert_chunks(
+pub(crate) fn insert_chunks(
     transaction: &Transaction,
     project: &ProjectRef,
     source: Source,

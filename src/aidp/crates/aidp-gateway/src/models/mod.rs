@@ -120,6 +120,7 @@ pub mod native_runs_list;
 pub mod native_stage_view;
 pub mod no_pr_status_source;
 pub mod pending_agent_question;
+pub mod pending_ticket_text;
 pub mod permission_decision;
 pub mod pipeline_launch;
 pub mod plan_slot_state;
