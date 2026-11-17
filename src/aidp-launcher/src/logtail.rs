@@ -108,6 +108,9 @@ impl Tail {
             }
         };
         let mut buf = Vec::new();
+        // `File::open` = read access with std's default share mode (read | write | delete): it
+        // never conflicts with the child's handle (see `spec::CHILD_LOG_SHARE`) and never
+        // restricts it, so tailing cannot block the child.
         let read = std::fs::File::open(&self.path)
             .and_then(|mut f| {
                 f.seek(SeekFrom::Start(from))?;

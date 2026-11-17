@@ -1,6 +1,8 @@
 use crate::git::{Branch, GitInfo};
+use crate::tail_gate::OpId;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -17,11 +19,12 @@ pub enum Msg {
     ServiceDone(usize),
     /// The log files of this service (index) were truncated by a start: tail from 0.
     TailReset(usize),
-    /// An operation (start / stop) concerning this service (index) begins.
-    OpBegin(usize),
-    /// The operation ended (stopped, start failed, or service up / exited / bound): one
-    /// final read.
-    OpEnd(usize),
+    /// An operation (start / stop) concerning this service (index) begins. Sent only by
+    /// `OpGuard::begin`.
+    OpBegin(usize, OpId),
+    /// The operation ended (stopped, start failed, service up / exited / bound, or the
+    /// guard was dropped by a panic): one final read. Sent only by `OpGuard::drop`.
+    OpEnd(usize, OpId),
     /// The service exited by itself: one final read.
     SelfExit(usize),
     /// The close sequence finished: every service is stopped.
@@ -60,6 +63,36 @@ impl Tx {
             c.request_repaint();
         }
         r
+    }
+}
+
+/// An operation of the log tail gate. `begin` sends `OpBegin`; the end (`OpEnd`) is sent when
+/// the guard is dropped, whatever the path: normal return, early return, `?`, or a panic
+/// unwinding the stack. Move the guard into the thread that finishes the operation.
+#[must_use = "dropping the guard ends the operation at once"]
+pub struct OpGuard {
+    tx: Tx,
+    kind: usize,
+    id: OpId,
+}
+
+impl OpGuard {
+    pub fn begin(tx: &Tx, kind: usize) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let _ = tx.send(Msg::OpBegin(kind, id));
+        Self {
+            tx: tx.clone(),
+            kind,
+            id,
+        }
+    }
+}
+
+impl Drop for OpGuard {
+    fn drop(&mut self) {
+        // A closed channel (the app is gone) is fine: nobody reads any more.
+        let _ = self.tx.send(Msg::OpEnd(self.kind, self.id));
     }
 }
 
@@ -142,4 +175,82 @@ pub fn run_streamed(cmd: &mut Command, tag: &'static str, tx: &Tx) -> bool {
         }
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tail_gate::Gate;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::Instant;
+
+    /// Feeds the gate like `App::drain` does and checks that the periodic reads stop.
+    fn replay(rx: &Receiver<Msg>, g: &mut Gate, now: Instant) {
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                Msg::OpBegin(k, id) => g.begin(k, id, now),
+                Msg::OpEnd(k, id) => g.end(k, id),
+                _ => {}
+            }
+        }
+    }
+
+    fn assert_no_read_after_final(g: &mut Gate, t0: Instant) {
+        let mut reads = 0;
+        // First tick: the one final read; the following ones must read nothing.
+        assert_eq!(g.tick(t0, &mut |_| reads += 1), None);
+        assert_eq!(reads, 1);
+        for s in 1..600 {
+            let now = t0 + std::time::Duration::from_secs(s);
+            assert_eq!(g.tick(now, &mut |_| reads += 1), None);
+        }
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn guard_ends_the_operation_on_normal_drop() {
+        let (s, rx) = channel();
+        let tx = Tx::new(s);
+        let t0 = Instant::now();
+        let mut g = Gate::default();
+        {
+            let _op = OpGuard::begin(&tx, 1);
+            replay(&rx, &mut g, t0);
+            assert!(g.tick(t0, &mut |_| {}).is_some());
+        }
+        replay(&rx, &mut g, t0);
+        assert_no_read_after_final(&mut g, t0);
+    }
+
+    #[test]
+    fn guard_ends_the_operation_when_the_code_panics() {
+        let (s, rx) = channel();
+        let tx = Tx::new(s);
+        let t0 = Instant::now();
+        let mut g = Gate::default();
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            let _op = OpGuard::begin(&tx, 0);
+            panic!("boom between OpBegin and OpEnd");
+        }));
+        assert!(r.is_err());
+        replay(&rx, &mut g, t0);
+        assert_no_read_after_final(&mut g, t0);
+    }
+
+    #[test]
+    fn guard_moved_into_a_panicking_thread_still_ends() {
+        let (s, rx) = channel();
+        let tx = Tx::new(s);
+        let t0 = Instant::now();
+        let mut g = Gate::default();
+        let op = OpGuard::begin(&tx, 2);
+        let h = thread::spawn(move || {
+            let _op = op;
+            panic!("probe thread died");
+        });
+        assert!(h.join().is_err());
+        replay(&rx, &mut g, t0);
+        assert_no_read_after_final(&mut g, t0);
+    }
 }

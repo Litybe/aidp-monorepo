@@ -1,6 +1,7 @@
 //! Graceful stop of the daemon: `POST /api/gateway/shutdown`, then a wait on the process
 //! handle, then `TerminateProcess` only as a last resort. The decision logic is pure.
 
+use crate::process_handle::TerminateResult;
 use std::time::Duration;
 
 /// Path of the daemon's shutdown route.
@@ -72,7 +73,7 @@ pub trait Stoppable {
     /// Waits up to `timeout`; true when the process exited.
     fn wait_exit(&self, timeout: Duration) -> bool;
     /// Hard kill.
-    fn terminate(&self);
+    fn terminate(&self) -> TerminateResult;
 }
 
 /// How the stop ended.
@@ -80,8 +81,12 @@ pub trait Stoppable {
 pub enum Outcome {
     /// The process exited after the request, within the grace time.
     Graceful { waited: Duration },
-    /// The process was terminated; `reason` says why.
-    Forced { waited: Duration, reason: String },
+    /// The process was terminated (or `kill` says why not); `reason` says why it came to that.
+    Forced {
+        waited: Duration,
+        reason: String,
+        kill: TerminateResult,
+    },
 }
 
 /// Runs the stop: `send` the request, wait through the handle, terminate as a last resort.
@@ -98,8 +103,9 @@ pub fn stop_sequence(
     if process.wait_exit(wait) {
         return Outcome::Graceful { waited: clock() };
     }
-    process.terminate();
+    let kill = process.terminate();
     Outcome::Forced {
+        kill,
         waited: clock(),
         reason: failure.unwrap_or_else(|| "délai dépassé".to_string()),
     }
@@ -143,8 +149,9 @@ mod tests {
                 }
             }
         }
-        fn terminate(&self) {
+        fn terminate(&self) -> TerminateResult {
             self.killed.set(true);
+            TerminateResult::Done
         }
     }
 
@@ -221,7 +228,8 @@ mod tests {
             outcome,
             Outcome::Forced {
                 waited: GRACE_TIMEOUT,
-                reason: "délai dépassé".into()
+                reason: "délai dépassé".into(),
+                kill: TerminateResult::Done
             }
         );
         assert!(fake.killed.get());
@@ -235,7 +243,8 @@ mod tests {
             outcome,
             Outcome::Forced {
                 waited: FALLBACK_TIMEOUT,
-                reason: "requête refusée (HTTP 403)".into()
+                reason: "requête refusée (HTTP 403)".into(),
+                kill: TerminateResult::Done
             }
         );
         assert_eq!(*fake.waits.borrow(), vec![FALLBACK_TIMEOUT]);
