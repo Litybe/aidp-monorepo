@@ -23,6 +23,7 @@ type CacheKey = (PathBuf, String, String, usize);
 struct Slot {
     matrix: Mutex<Option<(i64, Arc<VectorMatrix>)>>,
     last_used_ms: AtomicU64,
+    last_used_sequence: AtomicU64,
     bytes: AtomicUsize,
 }
 
@@ -49,6 +50,7 @@ pub struct VectorCache {
     slots: Mutex<HashMap<CacheKey, Arc<Slot>>>,
     bounds: CacheBounds,
     sweeper_running: AtomicBool,
+    use_sequence: AtomicU64,
 }
 
 static GLOBAL: LazyLock<VectorCache> = LazyLock::new(|| VectorCache::new(CacheBounds::default()));
@@ -181,7 +183,18 @@ impl VectorCache {
             slots: Mutex::new(HashMap::new()),
             bounds,
             sweeper_running: AtomicBool::new(false),
+            use_sequence: AtomicU64::new(0),
         }
+    }
+
+    /// Marks `slot` as used now: wall time for the idle limit, a strictly increasing counter for LRU order.
+    fn touch(&self, slot: &Slot) {
+        slot.last_used_ms
+            .store(millis_at(Instant::now()), Ordering::Relaxed);
+        slot.last_used_sequence.store(
+            self.use_sequence.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
     }
 
     fn slots(&self) -> MutexGuard<'_, HashMap<CacheKey, Arc<Slot>>> {
@@ -215,8 +228,7 @@ impl VectorCache {
             dim,
         );
         let slot = self.slots().entry(key).or_default().clone();
-        slot.last_used_ms
-            .store(millis_at(Instant::now()), Ordering::Relaxed);
+        self.touch(&slot);
         let mut guard = slot
             .matrix
             .lock()
@@ -243,8 +255,7 @@ impl VectorCache {
         })?;
         drop(guard);
         slot.bytes.store(matrix.bytes(), Ordering::Relaxed);
-        slot.last_used_ms
-            .store(millis_at(Instant::now()), Ordering::Relaxed);
+        self.touch(&slot);
         self.enforce_bounds(&slot);
         if let Some(global) = sweep {
             global.ensure_sweeper();
@@ -267,7 +278,7 @@ impl VectorCache {
             let victim = slots
                 .iter()
                 .filter(|(_, slot)| !Arc::ptr_eq(slot, keep))
-                .min_by_key(|(_, slot)| slot.last_used_ms.load(Ordering::Relaxed))
+                .min_by_key(|(_, slot)| slot.last_used_sequence.load(Ordering::Relaxed))
                 .map(|(key, _)| key.clone());
             match victim {
                 Some(key) => {
@@ -281,10 +292,15 @@ impl VectorCache {
     /// Drops every matrix not used in the idle time to live before `now`; returns how many went.
     pub fn evict_idle_at(&self, now: Instant) -> usize {
         let idle = u64::try_from(self.bounds.idle_ttl.as_millis()).unwrap_or(u64::MAX);
-        let limit = millis_at(now).saturating_sub(idle);
+        let now_ms = millis_at(now);
         let mut slots = self.slots();
         let before = slots.len();
-        slots.retain(|_, slot| slot.last_used_ms.load(Ordering::Relaxed) > limit);
+        slots.retain(|_, slot| {
+            slot.last_used_ms
+                .load(Ordering::Relaxed)
+                .saturating_add(idle)
+                > now_ms
+        });
         before - slots.len()
     }
 
