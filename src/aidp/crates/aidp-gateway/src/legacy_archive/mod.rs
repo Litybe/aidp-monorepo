@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport> {
     let _daemon_free = options
         .apply
-        .then(|| crate::daemon_lock::DaemonLock::exclusive(&options.state_dir))
+        .then(|| crate::daemon_lock::DaemonLock::exclusive_with(&options.state_dir, options.force))
         .transpose()?;
     let (database, import_failures) =
         imports::ensure_imported(&options.vault_root, &options.state_dir, options.apply)?;

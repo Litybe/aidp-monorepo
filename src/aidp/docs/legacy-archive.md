@@ -14,7 +14,20 @@ The state directory is `--state-dir`, else `$AIDP_GATEWAY_DIR`, else `~/.aidp/ga
 and holds it until the process ends; a second daemon on the same state directory refuses to start. `--apply` (and
 `aidp state rebind`) try to take the same lock and refuse when they cannot, or when the lock file cannot be opened
 at all: the check fails closed. A lock file with no holder, left by a stopped daemon, blocks nothing. A dry run does
-not check.
+not check. The lock is taken before the daemon binds its port or logs that it listens.
+
+On a filesystem that cannot lock files at all (an error other than "would block", such as `ENOLCK` or
+"unsupported"), the daemon still starts but logs a loud warning that single-instance protection is unavailable.
+`--apply`, `aidp state rebind` and `aidp state import --retry` cannot tell whether a daemon runs there, so they
+refuse unless `--force` is given: stop every daemon on that state directory yourself first.
+
+## Imports that keep failing
+
+A one-time importer (tickets, runs, flows, sessions) skips a file it cannot read or write, counts it in its report
+and commits the rest. An importer that itself fails the same way three starts in a row is given up: it is no
+longer attempted at start, `aidp doctor` names it and `archive-legacy` lists it as blocking its category.
+`aidp state import` lists the given-up imports; `aidp state import --retry` (daemon stopped) forgets them and
+imports again. The reports of an import that was interrupted and resumed add up every pass.
 
 ## Steps
 

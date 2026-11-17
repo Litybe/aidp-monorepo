@@ -50,3 +50,27 @@ fn two_daemons_on_distinct_state_directories_coexist() {
     first.stop();
     second.stop();
 }
+
+#[test]
+fn a_second_daemon_is_refused_before_it_binds_its_port() {
+    let workspace = TempWorkspace::new("daemon-lock-before-bind");
+    let first = serve_on(listener(), config(workspace.path())).expect("first daemon");
+    let taken = listener();
+    let port = taken.local_addr().unwrap().port();
+
+    let refusal = aidp_gateway::http::serve(
+        std::net::IpAddr::from([127, 0, 0, 1]),
+        port,
+        Some(workspace.path().to_path_buf()),
+        None,
+    )
+    .err()
+    .expect("second daemon refused");
+
+    assert!(
+        format!("{refusal:#}").contains("daemon is running"),
+        "{refusal:#}"
+    );
+    drop(taken);
+    first.stop();
+}

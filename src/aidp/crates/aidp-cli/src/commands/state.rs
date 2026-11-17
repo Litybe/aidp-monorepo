@@ -6,8 +6,12 @@ const VAULT_REQUIRED: &str = "pass --vault <path> (the vault's new location)";
 
 pub fn run(ctx: &Ctx, op: StateOp) -> anyhow::Result<CommandOutput> {
     match op {
-        StateOp::Rebind { state_dir } => rebind(ctx, state_dir),
-        StateOp::Import { retry, state_dir } => import(ctx, retry, state_dir),
+        StateOp::Rebind { state_dir, force } => rebind(ctx, state_dir, force),
+        StateOp::Import {
+            retry,
+            state_dir,
+            force,
+        } => import(ctx, retry, state_dir, force),
     }
 }
 
@@ -23,6 +27,7 @@ fn import(
     ctx: &Ctx,
     retry: bool,
     state_dir: Option<std::path::PathBuf>,
+    force: bool,
 ) -> anyhow::Result<CommandOutput> {
     let state_dir = match state_dir {
         Some(dir) => dir,
@@ -42,7 +47,8 @@ fn import(
         issues: Vec::new(),
     };
     if retry {
-        let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive(&state_dir)?;
+        let _daemon_free =
+            aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
         outcome.cleared = aidp_state::import_state::clear_failures(&database)?;
         if let Some(vault) = ctx.vault_override() {
             let (_, issues) =
@@ -53,7 +59,11 @@ fn import(
     Ok(CommandOutput::text(serde_json::to_string_pretty(&outcome)?))
 }
 
-fn rebind(ctx: &Ctx, state_dir: Option<std::path::PathBuf>) -> anyhow::Result<CommandOutput> {
+fn rebind(
+    ctx: &Ctx,
+    state_dir: Option<std::path::PathBuf>,
+    force: bool,
+) -> anyhow::Result<CommandOutput> {
     let vault = ctx
         .vault_override()
         .ok_or_else(|| anyhow::anyhow!(VAULT_REQUIRED))?;
@@ -67,7 +77,7 @@ fn rebind(ctx: &Ctx, state_dir: Option<std::path::PathBuf>) -> anyhow::Result<Co
         "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR)",
         state_dir.display()
     );
-    let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive(&state_dir)?;
+    let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
     let database = aidp_state::StateDb::shared(&file)?;
     let report = aidp_gateway::state_rebind::rebind(&database, &vault.root)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&report)?))

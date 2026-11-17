@@ -36,3 +36,53 @@ fn a_lock_that_cannot_be_opened_fails_closed() {
     assert!(DaemonLock::exclusive(dir.path()).is_err());
     assert!(DaemonLock::exclusive(&dir.path().join("missing-dir")).is_err());
 }
+
+fn unsupported() -> std::io::Error {
+    std::io::Error::from(std::io::ErrorKind::Unsupported)
+}
+
+#[test]
+fn a_filesystem_without_locks_lets_the_daemon_start_unprotected_but_stops_the_maintenance() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join(DAEMON_LOCK_FILE)).unwrap();
+    let daemon = DaemonLock::settle(
+        file.try_clone().unwrap(),
+        Err(TryLockError::Error(unsupported())),
+        dir.path(),
+        LockPolicy::Daemon,
+    )
+    .unwrap();
+    assert!(!daemon.is_protected());
+
+    let refused = DaemonLock::settle(
+        file.try_clone().unwrap(),
+        Err(TryLockError::Error(unsupported())),
+        dir.path(),
+        LockPolicy::Maintenance { force: false },
+    )
+    .unwrap_err();
+    assert!(format!("{refused:#}").contains("--force"));
+
+    let forced = DaemonLock::settle(
+        file,
+        Err(TryLockError::Error(unsupported())),
+        dir.path(),
+        LockPolicy::Maintenance { force: true },
+    )
+    .unwrap();
+    assert!(!forced.is_protected());
+}
+
+#[test]
+fn a_real_lock_error_other_than_unsupported_still_fails_closed_for_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join(DAEMON_LOCK_FILE)).unwrap();
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert!(DaemonLock::settle(
+        file,
+        Err(TryLockError::Error(denied)),
+        dir.path(),
+        LockPolicy::Daemon
+    )
+    .is_err());
+}

@@ -743,12 +743,29 @@ fn import_legacy_state(database: &Arc<aidp_state::StateDb>, vault_root: &Path, s
 
 fn serve_on_with_auth(
     listener: TcpListener,
-    mut config: HttpConfig,
+    config: HttpConfig,
     require_loopback_token: bool,
     environment: crate::models::runtime_environment::RuntimeEnvironment,
 ) -> anyhow::Result<ServeHandle> {
     crate::store::ensure_dir(&config.state_dir);
     let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&config.state_dir)?;
+    serve_locked(
+        listener,
+        config,
+        require_loopback_token,
+        environment,
+        daemon_lock,
+    )
+}
+
+/// [`serve_on_with_auth`] for a caller that already holds the daemon lock of the state directory.
+fn serve_locked(
+    listener: TcpListener,
+    mut config: HttpConfig,
+    require_loopback_token: bool,
+    environment: crate::models::runtime_environment::RuntimeEnvironment,
+    daemon_lock: crate::daemon_lock::DaemonLock,
+) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
@@ -1205,6 +1222,8 @@ pub fn serve(
         }
         None => state_dir()?,
     };
+    crate::store::ensure_dir(&dir);
+    let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&dir)?;
     let hook_token = std::env::var(ENV_HOOK_TOKEN).unwrap_or_default();
     if hook_token.is_empty() {
         warn!("AIDP_HOOK_TOKEN not set — inbound webhooks (/api/hooks/:id) are disabled");
@@ -1260,7 +1279,7 @@ pub fn serve(
         ui_dir: crate::static_ui::ui_dir_or_env(ui_dir),
         ..Default::default()
     };
-    let handle = serve_on_with_environment(listener, config, environment)?;
+    let handle = serve_locked(listener, config, false, environment, daemon_lock)?;
     let stop_tx = handle.stop_sender();
     if let Err(e) = ctrlc::set_handler(move || {
         let _ = stop_tx.send(());
