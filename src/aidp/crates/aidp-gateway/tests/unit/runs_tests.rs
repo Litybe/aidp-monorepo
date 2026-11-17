@@ -427,7 +427,7 @@ fn negative_cache_ttl_does_not_overflow_on_max_misses() {
 fn write_bare_run_state(run_dir: &Path, extra: Value) {
     fs::create_dir_all(run_dir).unwrap();
     let state = bare_run_state(extra);
-    aidp_core::run::testing::seed_state_json(&run_dir, &(serde_json::to_string(&state).unwrap()))
+    aidp_core::run::testing::seed_state_json(run_dir, &(serde_json::to_string(&state).unwrap()))
         .unwrap();
 }
 

@@ -114,8 +114,8 @@ approved) with the bundle as its workspace:
   evidence/flow-state.json        state.json of the flow
   evidence/flow-journal.jsonl     journal of the flow
   evidence/flow-runtime.json      sessions, waits, inbox of the flow
-  evidence/run-state.json         of the run behind the step, when there is one
-  evidence/native-run.json
+  evidence/run-state.json         of the run behind the step, when there is one (exported from the state database)
+  evidence/native-run.json        the daemon's view of that run (exported from the state database)
   evidence/stages/<stage>/        replies and results (.json, .md, 64 KiB at most each)
   evidence/daemon.err.log.tail    last 200 lines of the daemon's log naming the key, the ticket
                                   or the run, or carrying WARN or ERROR (last 256 KiB read)
