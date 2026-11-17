@@ -20,6 +20,7 @@ aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-gateway = { path = "../aidp-gateway" }
+aidp-state = { path = "../aidp-state" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-flows = { path = "../aidp-flows" }
 aidp-memory = { path = "../aidp-memory" }

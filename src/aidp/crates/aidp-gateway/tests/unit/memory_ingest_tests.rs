@@ -498,14 +498,17 @@ fn concurrent_ingestions_of_one_run_ingest_it_once() {
 }
 
 #[test]
-fn an_issue_key_that_climbs_out_of_the_tickets_folder_has_no_route() {
+fn an_issue_key_that_climbs_out_or_names_another_service_has_no_route() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
     let hub = vault_hub(&state, &vault, false);
-    let tickets = vault.path().join(TICKETS_DIR);
-    fs::create_dir_all(tickets.join("repo")).unwrap();
-    fs::write(tickets.join("repo/ok.md"), "---\nroute: code\n---\n").unwrap();
-    fs::write(tickets.join("secret.md"), "---\nroute: art\n---\n").unwrap();
+    let mut routed = aidp_tickets::testing::sample_ticket("ok", "repo");
+    routed.route = Some("code".to_string());
+    aidp_tickets::testing::seed_ticket(vault.path(), &routed, "body\n");
+    let mut secret = aidp_tickets::testing::sample_ticket("secret", "elsewhere");
+    secret.route = Some("art".to_string());
+    aidp_tickets::testing::seed_ticket(vault.path(), &secret, "body\n");
     assert!(hub.ticket_route("repo", "ok").is_some());
     assert!(hub.ticket_route("repo", "../secret").is_none());
+    assert!(hub.ticket_route("repo", "secret").is_none());
 }

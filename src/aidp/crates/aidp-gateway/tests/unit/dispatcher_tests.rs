@@ -444,9 +444,8 @@ fn dispatcher_with_snapshot(
 
 /// The persisted dispatcher state file of the vault at `vault_root`.
 fn dispatcher_state_file(vault_root: &Path) -> PathBuf {
-    vault_root
-        .join("TODO")
-        .join(".state")
+    aidp_tickets::state_access::state_dir(vault_root)
+        .unwrap()
         .join("dispatcher.json")
 }
 
@@ -474,9 +473,6 @@ fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
         .count();
     assert_eq!(tick_events, 0, "a busy tick must not emit dispatcher.tick");
 }
-
-const TODO_DIR: &str = "TODO";
-const CONFIG_FILE: &str = "config.yaml";
 
 #[test]
 fn tick_runs_normally_once_the_lock_is_released() {
@@ -655,7 +651,8 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 
     assert!(outcome);
     let config_text =
-        std::fs::read_to_string(vault_ws.path().join(TODO_DIR).join(CONFIG_FILE)).unwrap();
+        std::fs::read_to_string(aidp_tickets::config::config_file(vault_ws.path()).unwrap())
+            .unwrap();
     assert!(
         config_text.contains(PAUSED_CONFIG_LINE),
         "config.yaml must hold the paused flag: {config_text}"
@@ -678,7 +675,7 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 #[test]
 fn set_paused_keeps_the_comments_of_config_yaml() {
     let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-comments", None);
-    let path = vault_ws.path().join(TODO_DIR).join(CONFIG_FILE);
+    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
     let original = "# header comment kept
 dispatcher:
   # why paused
@@ -1124,15 +1121,10 @@ fn dispatcher_paused_with_template(
         s.mode = "normal".to_string();
         s.wait_until = None;
     }
-    // `TicketStore::open` creates `TODO/` (and a default `config.yaml`)
-    // on first use — do that once so the directory exists before this
-    // overwrites the file.
-    TicketStore::open(d.vault_root.as_path()).expect("open store to create TODO/");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_path(),
         "dispatcher:\n  paused: true\n  slots: 5\n",
-    )
-    .unwrap();
+    );
     (d, bus, vault_ws, state_ws, skill_ws)
 }
 
@@ -1188,11 +1180,7 @@ fn it_forced_start_during_pause_still_respects_the_slot_ceiling() {
     let _claude = stub_claude_bin();
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) =
         dispatcher_paused_with_template("pause-no-slot");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
-        "dispatcher:\n  paused: true\n  slots: 0\n",
-    )
-    .unwrap();
+    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 0\n");
 
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-slot");
     let project_dir = _project_ws.path();
@@ -1264,15 +1252,10 @@ fn dispatcher_normal_with_bad_permission_mode(
         s.mode = "normal".to_string();
         s.wait_until = None;
     }
-    // `TicketStore::open` creates `TODO/` (and a default `config.yaml`) on
-    // first use — do that once so the directory exists before this
-    // overwrites the file.
-    TicketStore::open(d.vault_root.as_path()).expect("open store to create TODO/");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
+    aidp_tickets::testing::write_config(
+        &d.vault_root,
         "dispatcher:\n  permission_mode: not-a-real-mode\n  slots: 5\n",
-    )
-    .unwrap();
+    );
     (d, bus, vault_ws, state_ws, skill_ws)
 }
 

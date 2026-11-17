@@ -226,12 +226,7 @@ fn at_night_a_heavy_ticket_starts_just_after_a_reset() {
 fn the_model_policy_can_make_a_heavy_template_light() {
     let vault = TempWorkspace::new("gates-policy-vault");
     let skill = skill_with_templates();
-    std::fs::create_dir_all(vault.path().join("TODO")).unwrap();
-    std::fs::write(
-        vault.path().join("TODO").join("config.yaml"),
-        "models:\n  code:\n    plan: sonnet\n",
-    )
-    .unwrap();
+    aidp_tickets::testing::write_config(vault.path(), "models:\n  code:\n    plan: sonnet\n");
     let candidates = [ticket("GH-1", "heavy", "code", false)];
     assert!(held(
         &setup(true, 0.0),

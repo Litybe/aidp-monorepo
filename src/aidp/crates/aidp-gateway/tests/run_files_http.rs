@@ -66,8 +66,7 @@ fn boot() -> Fixture {
         .save(&mut ticket(), "", &serde_yaml::Mapping::new())
         .unwrap();
 
-    let state_dir = workspace.child("state");
-    fs::create_dir_all(&state_dir).unwrap();
+    let state_dir = aidp_tickets::state_access::state_dir(vault.path()).unwrap();
     fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
     let run_dir = workspace.child("run");
     fs::create_dir_all(run_dir.join("plan")).unwrap();

@@ -334,12 +334,6 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
             ├── _Features.md                      note générée : le tableau des features
             ├── saut-mural.md                     règles, flux, carte du code, cas limites
             └── dash.md
-└── TODO/                                         tickets locaux — HORS des runs
-    ├── _TODO.md                                  tableau de bord généré
-    ├── config.yaml, routing.yaml                 édités à la main
-    ├── pixelhood/                                un dossier par service
-    │   └── LOC-1.md                              une note par ticket local
-    └── .state/                                   compteur + journal des transitions
 ```
 
 **Amorcer un projet** (à faire une fois, avant tout le reste) :
@@ -587,10 +581,10 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 | `rtk aidp knowledge resolve --name "<feature>"` | Nouvelle feature ou feature existante : `update` + le fichier à éditer, `create` + le chemin à écrire, ou `ambiguous` + les candidates. Répétable (`--name` plusieurs fois), les clés de ticket comptent. |
 | `rtk aidp knowledge index` | Régénère les notes d'index du socle (`_<repo>.md`, `Features/_Features.md`, `_Knowledge.md`) — à lancer après une édition à la main. |
 | `rtk aidp knowledge path` | Les chemins résolus des deux couches. |
-| `rtk aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local dans `TODO/<service>/<KEY>.md` ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
+| `rtk aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local (base d'état aidp, pas le vault) ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
 
-Contrairement à `Pipelines/` et `Knowledge/`, `TODO/` n'est pas créé par `rtk aidp vault init` : c'est la
-première commande `rtk aidp ticket` qui le crée à la demande.
+Les tickets ne sont pas dans le vault : ils vivent dans la base SQLite d'état d'aidp et se modifient avec
+`rtk aidp ticket …` (`edit --body-file` pour le texte), l'API de la passerelle ou la synchro GitHub.
 
 Dans un stage, ces commandes n'ont besoin d'aucun flag : `$AIDP_RUN` est exporté par le prompt et
 localise le socle du run.

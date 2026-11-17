@@ -741,3 +741,32 @@ mod tests {
         );
     }
 }
+
+/// The state directory the `aidp` child of `ws` resolves (its `HOME`-relative gateway dir).
+pub fn gateway_dir(ws: &TempWorkspace) -> PathBuf {
+    ws.child("home").join(".aidp").join("gateway")
+}
+
+/// The ticket store of `ws`'s vault, on the database the `aidp` child uses.
+pub fn ticket_store(ws: &TempWorkspace) -> aidp_tickets::store::TicketStore {
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&gateway_dir(ws)))
+        .expect("open the state database");
+    aidp_state::bind_vault(&ws.child("vault"), database.clone());
+    aidp_tickets::store::TicketStore::open_with(&ws.child("vault"), database)
+        .expect("open the ticket store")
+}
+
+/// Seeds a local ticket of `service` through the store API.
+pub fn seed_ticket(
+    ws: &TempWorkspace,
+    key: &str,
+    service: &str,
+    status: aidp_tickets::model::Status,
+    body: &str,
+) {
+    let mut ticket = aidp_tickets::testing::sample_ticket(key, service);
+    ticket.status = status;
+    ticket_store(ws)
+        .save(&mut ticket, body, &serde_yaml::Mapping::new())
+        .expect("seed a ticket");
+}

@@ -190,25 +190,19 @@ fn an_invalid_track_is_refused_before_any_write_and_a_valid_one_is_stored() {
 
     assert_eq!(refused.status.code(), usage_code());
     assert!(stderr_of(&refused).contains("[possible values: quick, standard, deep, bug]"));
-    assert!(!vault.join("TODO").join("cheat-profile-service").exists());
+    let store = || {
+        let database =
+            aidp_state::StateDb::shared(&aidp_state::db_path(&common::gateway_dir(&ws))).unwrap();
+        aidp_tickets::store::TicketStore::open_with(&vault, database).unwrap()
+    };
+    assert!(store().list(&Default::default()).is_empty());
 
     let accepted = new_ticket("deep");
 
     assert!(accepted.status.success(), "{}", stderr_of(&accepted));
-    let note = fs::read_dir(vault.join("TODO").join("cheat-profile-service"))
-        .expect("service dir should exist")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.extension().is_some_and(|ext| ext == "md")
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| !name.starts_with('_'))
-        })
-        .expect("a ticket note should be written");
-    let content = fs::read_to_string(note).expect("read ticket note");
-    assert!(content.contains("track: deep"), "{content}");
+    let tickets = store().list(&Default::default());
+    assert_eq!(tickets.len(), 1);
+    assert_eq!(tickets[0].track, Some(aidp_tickets::Track::Deep));
 }
 
 #[test]

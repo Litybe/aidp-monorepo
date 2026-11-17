@@ -251,17 +251,15 @@ session outside a pipeline run (also `workspace`, `external` resume and reply `a
 read-only lane (ceiling 3) beside a writer; a writer on a busy workspace queues as `workspace-busy`. See
 `docs/gateway-api.md`.
 
-**Local tickets** (`aidp ticket`) — no pipeline stage calls it, but it is not free of sessions: the
-gateway's dispatcher starts sessions from the tickets in `TODO/`, under a slot ceiling, a
+**Tickets** (`aidp ticket`) — no pipeline stage calls it, but it is not free of sessions: the
+gateway's dispatcher starts sessions from the tickets, under a slot ceiling, a
 one-session-per-project rule, and a token-budget verdict. The verbs, on one command:
-`new|list|show|render|edit|status|route|cancel|log|reindex|sync|start|plan|dispatch|budget|adopt`.
+`new|list|show|render|edit|status|route|cancel|log|archive|sync|start|plan|dispatch|budget|adopt`.
 Two guardrails shape what the dispatcher launches: a `waiting-on:<KEY>` skip while blockers are
 unfinished, and adoption of an existing PR at launch time or by hand with
-`aidp ticket adopt <KEY> --pr <url|number>` (`POST /api/tickets/:key/adopt`). Tickets
-live as Markdown notes at
-`<vault>/TODO/<service>/<KEY>.md`, with generated `_TODO.md` (board) and `_<service>.md`
-(per-service)
-indexes regenerated on every call. See `docs/tickets.md` for the full command surface and note format.
+`aidp ticket adopt <KEY> --pr <url|number>` (`POST /api/tickets/:key/adopt`). Tickets live in the
+aidp state database (SQLite), not in the vault: agents never touch ticket state or text any other
+way than `aidp ticket …`. See `docs/tickets.md` for the full command surface and stored format.
 
 **Ticket flows** (`aidp flow`) — the per-ticket workflow engine, run by the daemon, not by a pipeline stage:
 `validate|show|list|start|status|approve|verdict|retry|skip|pause|resume|abort`. `validate` and `show`
@@ -307,11 +305,11 @@ Templates never write to GitHub: the workflow calls these two verbs. Contract in
    only source of truth.
 5. **MUST** pick the template via `AskUserQuestion` — never infer it.
 6. **MUST** accumulate the full list of approved gates across resumes (see §6).
-7. **MUST NOT** edit `status:` or `autopilot:` in a `TODO/**` note; use `aidp ticket status`. Other
-   frontmatter keys stay hand-editable, but `key:`/`service:` must be a single safe path component
-   (no `/`, `\`, `:`, no `..`, not empty, never starting with `_`/`.`, no control character, none of
-   `[`, `]`, `|`, `#` or a backtick, and not a Windows reserved device name like `CON`/`NUL`/`COM1`)
-   or `aidp ticket` refuses the note and drops it from `list` — see `docs/tickets.md`.
+7. **MUST NOT** touch ticket state or text any other way than `aidp ticket …` (`status`, `edit`,
+   `route`, …): tickets are rows of the aidp state database, not vault notes. `key:`/`service:` must
+   be a single safe path component (no `/`, `\`, `:`, no `..`, not empty, never starting with `_`/`.`,
+   no control character, none of `[`, `]`, `|`, `#` or a backtick, and not a Windows reserved device
+   name like `CON`/`NUL`/`COM1`) or `aidp ticket` refuses it — see `docs/tickets.md`.
 
 ---
 

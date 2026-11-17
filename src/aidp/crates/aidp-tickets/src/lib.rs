@@ -29,6 +29,7 @@ pub mod safe_name;
 pub mod state_access;
 pub mod state_labels;
 pub mod store;
+pub mod testing;
 pub mod ticket_error;
 pub mod ticket_route;
 mod ticket_rows;

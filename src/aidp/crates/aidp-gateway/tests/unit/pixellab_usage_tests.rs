@@ -157,13 +157,10 @@ fn the_balance_report_has_nulls_before_any_stage_recorded_one() {
 fn the_balance_report_compares_the_balance_with_the_reserve() {
     let vault = TempWorkspace::new("p5");
     forget_balance(vault.path());
-    let todo = vault.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(
-        todo.join("config.yaml"),
+    aidp_tickets::testing::write_config(
+        vault.path(),
         "budget:\n  pixellab:\n    min_reserve: 10\n",
-    )
-    .unwrap();
+    );
     write_usage(
         &vault.path().join("Pipelines/repo/GH-1/run-1"),
         "generate",
