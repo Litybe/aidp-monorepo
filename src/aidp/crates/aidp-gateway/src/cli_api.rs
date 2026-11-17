@@ -9,7 +9,7 @@ use crate::models::enums::engine::Engine;
 use crate::models::WorkspaceRequest;
 use crate::routes::{
     AUTOMATIONS, AUTOMATION_RUNS, DISPATCHER, DISPATCHER_PAUSE, DISPATCHER_RESUME, EVENTS_RECENT,
-    GATEWAY_STATUS, PRESETS, PROJECTS, PROJECTS_IMPORT, QUEUE, SESSIONS,
+    GATEWAY_SHUTDOWN, GATEWAY_STATUS, PRESETS, PROJECTS, PROJECTS_IMPORT, QUEUE, SESSIONS,
 };
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -80,6 +80,11 @@ pub fn serve(
 
 pub fn status(url: &Option<String>) -> Result<Reply> {
     Ok(Reply::new(get(url, GATEWAY_STATUS)?, TextView::Status))
+}
+
+/// Asks the daemon to run its ordered shutdown, as Ctrl-C does (`202`; loopback callers only).
+pub fn stop(url: &Option<String>) -> Result<Reply> {
+    Ok(Reply::raw(post(url, GATEWAY_SHUTDOWN, json!({}))?))
 }
 
 pub fn sessions(url: &Option<String>, status: Option<&str>, limit: usize) -> Result<Reply> {
