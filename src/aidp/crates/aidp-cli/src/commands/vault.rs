@@ -257,16 +257,23 @@ fn archive_legacy(
         )?,
     };
     let output = CommandOutput::text(rendered);
-    if report.errors.is_empty() {
-        Ok(output)
-    } else {
-        Ok(output
+    if !report.errors.is_empty() {
+        return Ok(output
             .with_exit(aidp_core::ExitStatus::Internal)
             .with_failure(anyhow::anyhow!(
                 "{} item(s) could not be moved",
                 report.errors.len()
-            )))
+            )));
     }
+    if apply && !force && !report.blocked.is_empty() {
+        return Ok(output
+            .with_exit(aidp_core::ExitStatus::PolicyRefusal)
+            .with_diagnostics(vec![format!(
+                "{} failure(s) blocked their category: it was not archived (see the report; --force archives it as is)",
+                report.blocked.len()
+            )]));
+    }
+    Ok(output)
 }
 
 fn render_issues(
