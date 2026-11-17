@@ -1,8 +1,9 @@
 //! The one place that resolves where the state database lives.
 
 use crate::models::constants::paths::{
-    ALLOW_DEFAULT_STATE_ENV, DB_FILE, DEFAULT_STATE_FORBIDDEN, FORBID_DEFAULT_STATE_ENV,
-    GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, TEST_BINARY_DIR, UNRESOLVED_STATE_DIR,
+    ALLOW_DEFAULT_STATE_ENV, CARGO_MANIFEST_DIR_ENV, DB_FILE, DEFAULT_STATE_FORBIDDEN,
+    FORBID_DEFAULT_STATE_ENV, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, TEST_BINARY_DIR,
+    UNRESOLVED_STATE_DIR,
 };
 use anyhow::anyhow;
 use std::path::{Path, PathBuf};
@@ -23,20 +24,30 @@ pub fn forbid_default_state() {
 }
 
 /// Whether the default state directory may not be used: the process flag, `AIDP_FORBID_DEFAULT_STATE`,
-/// or a cargo test binary (`target/<profile>/deps`), unless `AIDP_ALLOW_DEFAULT_STATE` is set.
+/// or a cargo test binary (`target/<profile>/deps` and `CARGO_MANIFEST_DIR` set), unless `AIDP_ALLOW_DEFAULT_STATE` is set.
 pub fn default_state_forbidden() -> bool {
     if std::env::var_os(ALLOW_DEFAULT_STATE_ENV).is_some() {
         return false;
     }
     FORBID_DEFAULT.load(Ordering::SeqCst)
         || std::env::var_os(FORBID_DEFAULT_STATE_ENV).is_some()
-        || std::env::current_exe()
-            .ok()
-            .and_then(|exe| {
-                exe.parent()
-                    .and_then(|dir| dir.file_name().map(|n| n == TEST_BINARY_DIR))
-            })
-            .unwrap_or(false)
+        || std::env::current_exe().is_ok_and(|exe| {
+            is_cargo_test_binary(&exe, std::env::var_os(CARGO_MANIFEST_DIR_ENV).is_some())
+        })
+}
+
+/// A cargo test binary: `target/<profile>/deps/<exe>` run by cargo (its manifest variable is set).
+pub fn is_cargo_test_binary(exe: &Path, run_by_cargo: bool) -> bool {
+    let mut ancestors = exe.ancestors().skip(1);
+    let in_deps = ancestors
+        .next()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == TEST_BINARY_DIR);
+    run_by_cargo
+        && in_deps
+        && ancestors
+            .nth(1)
+            .is_some_and(|dir| dir.file_name().is_some())
 }
 
 /// The state directory for the shared default database; an error while the default is forbidden.
