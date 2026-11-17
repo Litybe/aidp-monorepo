@@ -290,6 +290,9 @@ impl Iterator for SessionPages {
     }
 }
 
+/// Records read and written per transaction by the import.
+const SESSION_IMPORT_BATCH: usize = 50;
+
 /// Imports the legacy `sessions/<id>.json` records once; `None` when it already did.
 pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option<usize>> {
     let imported = database.read(|connection| {
@@ -305,18 +308,26 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
     if imported || !dir.is_dir() {
         return Ok(None);
     }
-    let mut records = Vec::new();
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(LEGACY_RECORD_EXTENSION))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
     let mut unreadable: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for path in entries.flatten().map(|entry| entry.path()) {
-            let is_record = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(LEGACY_RECORD_EXTENSION));
-            if !is_record {
-                continue;
-            }
-            match read_json::<Option<SessionRecord>>(&path, None) {
+    let mut total = 0;
+    for batch in paths.chunks(SESSION_IMPORT_BATCH) {
+        let mut records = Vec::new();
+        for path in batch {
+            match read_json::<Option<SessionRecord>>(path, None) {
                 Some(record) => records.push(record),
                 None => {
                     tracing::warn!("session record {} unreadable at import", path.display());
@@ -324,12 +335,15 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
                 }
             }
         }
+        total += database.write(|transaction| {
+            let mut inserted = 0;
+            for record in &records {
+                inserted += write_row(transaction, IMPORT_SESSION, record)?;
+            }
+            Ok(inserted)
+        })?;
     }
-    let total = database.write(|transaction| {
-        let mut inserted = 0;
-        for record in &records {
-            inserted += write_row(transaction, IMPORT_SESSION, record)?;
-        }
+    database.write(|transaction| {
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [META_SESSIONS_IMPORTED, &chrono::Utc::now().to_rfc3339()],
@@ -338,7 +352,7 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [META_SESSIONS_REPORT, &serde_json::to_string(&unreadable)?],
         )?;
-        Ok(inserted)
+        Ok(())
     })?;
     Ok(Some(total))
 }

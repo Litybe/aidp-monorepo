@@ -1629,3 +1629,33 @@ fn a_stale_manager_cannot_move_an_orphaned_record_back_to_running() {
     assert_eq!(stored.status, SessionStatus::Orphaned);
     assert!(stored.ended_at.is_some());
 }
+
+#[test]
+fn a_large_legacy_session_directory_imports_in_batches_and_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let total = 130;
+    for index in 0..total {
+        let mut record = sample_record();
+        record.id = format!("sess-{index:03}");
+        write_json(&dir.path().join(format!("{}.json", record.id)), &record).unwrap();
+    }
+    std::fs::write(dir.path().join("broken.json"), "{ not json").unwrap();
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+
+    let imported = crate::session_db::import_directory(&database, dir.path()).unwrap();
+    assert_eq!(imported, Some(total));
+    let stored: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(stored, total as i64);
+    let unreadable = crate::session_db::import_unreadable(&database)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unreadable.len(), 1);
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+}

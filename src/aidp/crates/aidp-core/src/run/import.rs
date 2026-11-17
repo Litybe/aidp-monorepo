@@ -13,6 +13,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+/// Runs read and written per transaction by the import.
+pub(super) const RUN_IMPORT_BATCH: usize = 50;
 const NATIVE_FINAL_STATUSES: [&str; 3] = ["done", "failed", "cancelled"];
 
 static DONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -67,19 +69,23 @@ fn marker_of(tree: &Path) -> String {
 
 /// Imports every run below `tree` unless the database already did; `None` when it had.
 pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<RunImportReport>> {
+    import_tree_in_batches(database, tree, RUN_IMPORT_BATCH, None)
+}
+
+/// [`import_tree`] reading and writing `batch_size` runs per transaction. The marker is written
+/// by the last batch only, so an import that stops early (a crash, or `stop_after` batches) is
+/// resumed by the next call: a run already stored is skipped, never written twice.
+pub(super) fn import_tree_in_batches(
+    database: &StateDb,
+    tree: &Path,
+    batch_size: usize,
+    stop_after: Option<usize>,
+) -> anyhow::Result<Option<RunImportReport>> {
     if !tree.is_dir() {
         return Ok(None);
     }
     let marker = marker_of(tree);
-    let already = database.read(|connection| {
-        Ok(connection
-            .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?
-            .is_some())
-    })?;
-    if already {
+    if marker_present(database, &marker)? {
         return Ok(None);
     }
     let mut report = RunImportReport {
@@ -88,17 +94,43 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
     };
     let mut found = Vec::new();
     collect_run_dirs(tree, 0, &mut found);
-    let mut parsed = Vec::new();
-    for run_dir in found {
-        match read_run(&run_dir) {
-            Ok(entry) => parsed.push(entry),
-            Err(error) => report.unreadable.push(RunImportFailure {
-                path: run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
-                error: format!("{error:#}"),
-            }),
-        }
-    }
     let now_ms = SystemClock.now_ms();
+    for (index, batch) in found.chunks(batch_size.max(1)).enumerate() {
+        if stop_after.is_some_and(|limit| index >= limit) {
+            return Ok(None);
+        }
+        let mut parsed = Vec::new();
+        for run_dir in batch {
+            match read_run(run_dir) {
+                Ok(entry) => parsed.push(entry),
+                Err(error) => report.unreadable.push(RunImportFailure {
+                    path: run_dir.join(LEGACY_RUN_STATE_FILE).display().to_string(),
+                    error: format!("{error:#}"),
+                }),
+            }
+        }
+        database.write(|transaction| {
+            for (state, native, updated_at_ms, documents) in &parsed {
+                let present: i64 =
+                    transaction.query_row(RUN_EXISTS, [&state.run_id], |row| row.get(0))?;
+                if present > 0 {
+                    report.already_present += 1;
+                    continue;
+                }
+                write_run_at(transaction, state, native.as_ref(), *updated_at_ms)?;
+                for (name, text) in documents {
+                    transaction.execute(
+                        RECORD_LEGACY_DOCUMENT,
+                        rusqlite::params![LEGACY_KIND_RUN, state.run_id, name, text, now_ms],
+                    )?;
+                }
+                transaction.execute(MARK_SETTLED_SEEN, [&state.run_id])?;
+                report.runs += 1;
+                report.with_native_view += usize::from(native.is_some());
+            }
+            Ok(())
+        })?;
+    }
     database.write(|transaction| {
         let marked: Option<String> = transaction
             .query_row("SELECT value FROM meta WHERE key = ?1", [&marker], |row| {
@@ -107,24 +139,6 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
             .optional()?;
         if marked.is_some() {
             return Ok(());
-        }
-        for (state, native, updated_at_ms, documents) in &parsed {
-            let present: i64 =
-                transaction.query_row(RUN_EXISTS, [&state.run_id], |row| row.get(0))?;
-            if present > 0 {
-                report.already_present += 1;
-                continue;
-            }
-            write_run_at(transaction, state, native.as_ref(), *updated_at_ms)?;
-            for (name, text) in documents {
-                transaction.execute(
-                    RECORD_LEGACY_DOCUMENT,
-                    rusqlite::params![LEGACY_KIND_RUN, state.run_id, name, text, now_ms],
-                )?;
-            }
-            transaction.execute(MARK_SETTLED_SEEN, [&state.run_id])?;
-            report.runs += 1;
-            report.with_native_view += usize::from(native.is_some());
         }
         transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
@@ -148,6 +162,17 @@ pub fn import_tree(database: &StateDb, tree: &Path) -> anyhow::Result<Option<Run
         );
     }
     Ok(Some(report))
+}
+
+fn marker_present(database: &StateDb, marker: &str) -> anyhow::Result<bool> {
+    database.read(|connection| {
+        Ok(connection
+            .query_row("SELECT value FROM meta WHERE key = ?1", [marker], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?
+            .is_some())
+    })
 }
 
 fn marker_suffix(marker: &str) -> &str {

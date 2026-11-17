@@ -377,3 +377,47 @@ fn a_missing_tree_writes_no_marker_and_a_later_real_tree_still_imports() {
         .unwrap();
     assert_eq!(stored, with_unknown);
 }
+
+#[test]
+fn an_import_interrupted_between_batches_resumes_without_duplicating() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("Pipelines");
+    let database = StateDb::open_in_memory().unwrap();
+    let ids: Vec<String> = (0..7)
+        .map(|index| format!("20260101-00000{index}-aaaa"))
+        .collect();
+    for run_id in &ids {
+        let run_dir = tree.join(REPO).join(FEATURE).join(run_id);
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let legacy = serde_json::to_string(&state(run_id, &run_dir, StageStatus::Success)).unwrap();
+        std::fs::write(run_dir.join("run-state.json"), legacy).unwrap();
+    }
+    let bad_dir = tree.join(REPO).join(FEATURE).join("20260101-000009-bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::write(bad_dir.join("run-state.json"), "{ not json").unwrap();
+
+    let interrupted =
+        crate::run::import::import_tree_in_batches(&database, &tree, 3, Some(2)).unwrap();
+    assert!(interrupted.is_none());
+    assert_eq!(count(&database, None).unwrap(), 6);
+    assert!(import_report(&database, &tree).unwrap().is_none());
+
+    let report = crate::run::import::import_tree_in_batches(&database, &tree, 3, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.already_present, 6);
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.unreadable.len(), 1);
+    assert_eq!(count(&database, None).unwrap(), 7);
+    let documents: i64 = database
+        .read(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM legacy_documents", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(documents, 7);
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+}
