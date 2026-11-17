@@ -10,6 +10,9 @@ const NOTE_FILE: &str = "Pipelines/game/GH-1/analysis.md";
 const ARCHIVE_DIR: &str = "legacy-archive";
 const MANIFEST_FILE: &str = "manifest.json";
 const USAGE_EXIT_CODE: i32 = 7;
+const POLICY_REFUSAL_EXIT_CODE: i32 = 4;
+const JOURNAL_FILE: &str = "TODO/.state/ticket-events.jsonl";
+const UNDECODABLE_LINE: &str = "not json at all\n";
 
 struct Fixture {
     ws: TempWorkspace,
@@ -93,4 +96,26 @@ fn it_apply_and_dry_run_exclude_each_other() {
     let output = fixture.run(&["--apply", "--dry-run"]);
     assert_eq!(output.status.code(), Some(USAGE_EXIT_CODE));
     assert!(fixture.vault().join(COUNTER_FILE).is_file());
+}
+
+#[test]
+fn it_apply_exits_with_a_policy_refusal_when_a_category_is_blocked() {
+    let fixture = Fixture::new("archive-cli-blocked");
+    fs::write(fixture.vault().join(JOURNAL_FILE), UNDECODABLE_LINE).unwrap();
+
+    let dry = fixture.run(&[]);
+    assert_eq!(dry.status.code(), Some(0));
+    let dry_report: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(dry_report["blocked"].as_array().unwrap().len(), 1);
+
+    let applied = fixture.run(&["--apply"]);
+    assert_eq!(applied.status.code(), Some(POLICY_REFUSAL_EXIT_CODE));
+    let report: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    assert_eq!(report["blocked"].as_array().unwrap().len(), 1);
+    assert!(fixture.vault().join(COUNTER_FILE).is_file());
+    assert!(!fixture.state().join(ARCHIVE_DIR).exists());
+
+    let forced = fixture.run(&["--apply", "--force"]);
+    assert_eq!(forced.status.code(), Some(0));
+    assert!(!fixture.vault().join("TODO").exists());
 }

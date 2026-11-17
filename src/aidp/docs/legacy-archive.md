@@ -45,6 +45,18 @@ not check.
    once its copy is verified, and empty source folders are removed without following a link or junction. Nothing is overwritten. A second run with nothing left
    finds nothing and creates no folder.
 
+## Exit code
+
+A dry run exits 0 whatever it finds. `--apply` prints the full report, then exits:
+
+| Code | When |
+|---|---|
+| 0 | every category was archived (or nothing was left to archive) |
+| 4 | at least one category is blocked (`blocked` in the report) and was not archived; with `--force` the blocked categories are archived as is, the report still lists them and the exit code is 0 |
+| 1 | an error occurred while moving (`errors` in the report); it takes precedence over 4 |
+
+A script can therefore tell a finished migration (0) from one that moved nothing or only part of the state.
+
 ## What moves
 
 | Category | Moved |
