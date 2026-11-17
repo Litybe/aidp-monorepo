@@ -10,6 +10,7 @@ members = [
   "crates/aidp-testkit",
   "crates/aidp-agents",
   "crates/aidp-memory",
+  "crates/aidp-state",
   "crates/aidp-workspace-hack",
 ]
 
