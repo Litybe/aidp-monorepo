@@ -16,6 +16,7 @@ mod it_external_input;
 mod it_findings;
 mod it_flow;
 mod it_gates;
+mod it_gateway_stop;
 mod it_gateway_workspace;
 mod it_gh_pr_actions;
 mod it_gh_pr_comment;

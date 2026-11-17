@@ -68,6 +68,11 @@ pub enum Op {
         #[arg(long)]
         url: Option<String>,
     },
+    /// Stop the daemon cleanly, as Ctrl-C does (accepted from the loopback address only).
+    Stop {
+        #[arg(long)]
+        url: Option<String>,
+    },
     /// List sessions.
     Sessions {
         #[arg(long)]

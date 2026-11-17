@@ -29,6 +29,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             Ok(CommandOutput::empty())
         }
         Op::Status { url } => render(ctx, cli_api::status(&url)?),
+        Op::Stop { url } => render(ctx, cli_api::stop(&url)?),
         Op::Sessions { url, status, limit } => {
             render(ctx, cli_api::sessions(&url, status.as_deref(), limit)?)
         }

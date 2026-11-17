@@ -2,6 +2,7 @@
 
 /// Gateway status route.
 pub const GATEWAY_STATUS: &str = "/api/gateway/status";
+pub const GATEWAY_SHUTDOWN: &str = "/api/gateway/shutdown";
 /// Sessions collection route.
 pub const SESSIONS: &str = "/api/sessions";
 /// Automations collection route.
