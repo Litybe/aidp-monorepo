@@ -224,7 +224,12 @@ fn apply_moves_exactly_the_legacy_files_and_writes_a_manifest() {
         .filter(|file| file.starts_with("legacy-archive/") && !file.ends_with(MANIFEST_FILE))
         .collect();
     assert_eq!(archived.len(), moved_total);
-    assert_eq!(after.len(), before.len() + 1);
+    let created = [
+        MANIFEST_FILE,
+        crate::models::constants::daemon_lock::DAEMON_LOCK_FILE,
+    ]
+    .len();
+    assert_eq!(after.len(), before.len() + created);
     let manifest: LegacyArchiveReport =
         serde_json::from_str(&fs::read_to_string(archive.join(MANIFEST_FILE)).unwrap()).unwrap();
     assert_eq!(manifest.entries.len(), report.entries.len());
@@ -323,21 +328,13 @@ fn a_flow_state_document_in_a_stage_folder_named_flow_is_not_moved() {
 #[test]
 fn a_running_daemon_blocks_the_apply_but_not_the_dry_run() {
     let tree = legacy_tree("archive-daemon");
-    write(
-        &tree.state().join(DAEMON_PID_FILE),
-        &std::process::id().to_string(),
-    );
+    let daemon = crate::daemon_lock::DaemonLock::acquire(&tree.state()).unwrap();
     let refused = run(&tree.options(true)).unwrap_err();
     assert!(format!("{refused:#}").contains("stop it first"));
     assert!(tree.vault().join("TODO").exists());
     assert!(run(&tree.options(false)).is_ok());
-    write(
-        &tree.state().join(DAEMON_PID_FILE),
-        &format!("{}\r\n133801234567890123\r\n", std::process::id()),
-    );
-    let refused = run(&tree.options(true)).unwrap_err();
-    assert!(format!("{refused:#}").contains("stop it first"));
-    write(&tree.state().join(DAEMON_PID_FILE), "not a pid");
+    drop(daemon);
+    write(&tree.state().join("daemon.lock"), "stale, no holder");
     assert!(run(&tree.options(true)).is_ok());
 }
 

@@ -1,7 +1,6 @@
 //! `aidp vault archive-legacy`: moves the legacy state files the database replaced out of the
 //! vault and the state directory, after making sure their importers ran. Never deletes.
 
-mod daemon;
 mod imports;
 pub use imports::import_all;
 mod mover;
@@ -20,9 +19,10 @@ use std::path::{Path, PathBuf};
 
 /// Plans the archive and, with `options.apply`, performs it and writes its manifest.
 pub fn run(options: &LegacyArchiveOptions) -> anyhow::Result<LegacyArchiveReport> {
-    if options.apply {
-        daemon::ensure_stopped(&options.state_dir)?;
-    }
+    let _daemon_free = options
+        .apply
+        .then(|| crate::daemon_lock::DaemonLock::exclusive(&options.state_dir))
+        .transpose()?;
     let (database, import_failures) =
         imports::ensure_imported(&options.vault_root, &options.state_dir, options.apply)?;
     let mut plan = scan::scan(&options.vault_root, &options.state_dir, &database);

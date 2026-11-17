@@ -1,6 +1,6 @@
 # Gateway HTTP API
 
-`aidp gateway serve` runs a resident daemon (default `http://127.0.0.1:3001`) that owns every
+`aidp gateway serve` runs a resident daemon (one per state directory: it holds `daemon.lock` there while it runs) (default `http://127.0.0.1:3001`) that owns every
 session, project, automation and preset — see `crates/aidp-gateway/src/http.rs`. The viewer
 proxies `/api/*` to it verbatim; the daemon accepts each path with or without the `/api` prefix, so
 every route below works both as `GET /api/sessions` and `GET /sessions`. The one exception is a

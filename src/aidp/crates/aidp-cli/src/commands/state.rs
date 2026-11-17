@@ -24,6 +24,7 @@ fn rebind(ctx: &Ctx, state_dir: Option<std::path::PathBuf>) -> anyhow::Result<Co
         "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR)",
         state_dir.display()
     );
+    let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive(&state_dir)?;
     let database = aidp_state::StateDb::shared(&file)?;
     let report = aidp_gateway::state_rebind::rebind(&database, &vault.root)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&report)?))
