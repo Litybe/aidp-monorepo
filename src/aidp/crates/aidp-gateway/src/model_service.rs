@@ -4,8 +4,9 @@
 
 use crate::bus::Bus;
 use crate::models::constants::model_service::{
-    COVERAGE_POLL_SECS, COVERAGE_THREAD, EVENT_MEMORY_MODEL, MODEL_LOAD_PANIC, MODEL_LOAD_THREAD,
-    MODEL_THREAD_FAILED,
+    COVERAGE_POLL_SECS, COVERAGE_THREAD, DEFAULT_IDLE_UNLOAD_MINUTES, EVENT_MEMORY_MODEL,
+    IDLE_CHECK_SECS, IDLE_THREAD, MODEL_LOAD_PANIC, MODEL_LOAD_THREAD, MODEL_THREAD_FAILED,
+    RELOAD_POLL_MILLIS,
 };
 use crate::models::model_settings_file::ModelSettingsFile;
 use crate::sync::lock;
@@ -19,8 +20,8 @@ use aidp_memory::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 /// Finds and loads the model; replaced by a fake in tests.
 pub trait ModelLoader: Send + Sync {
@@ -70,6 +71,15 @@ struct Inner {
     error: Option<String>,
     dim: Option<usize>,
     generation: u64,
+    last_used: Instant,
+    idle_unloaded: bool,
+}
+
+/// How long a running model may stay unused, and how often that is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdlePolicy {
+    pub idle: Duration,
+    pub check: Duration,
 }
 
 /// State machine `stopped -> loading -> running | error`, back to `stopped` on stop.
@@ -81,6 +91,8 @@ pub struct ModelService {
     coverage_cache: Arc<Mutex<CoverageCache>>,
     coverage_refreshing: Arc<AtomicBool>,
     inner: Mutex<Inner>,
+    me: Weak<ModelService>,
+    idle_override: Mutex<Option<Option<IdlePolicy>>>,
 }
 
 impl ModelService {
@@ -95,7 +107,7 @@ impl ModelService {
         bus: Arc<Bus>,
         loader: Arc<dyn ModelLoader>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             gateway_dir: gateway_dir.to_path_buf(),
             bus,
             loader,
@@ -109,7 +121,11 @@ impl ModelService {
                 error: None,
                 dim: None,
                 generation: 0,
+                last_used: Instant::now(),
+                idle_unloaded: false,
             }),
+            me: me.clone(),
+            idle_override: Mutex::new(None),
         })
     }
 
@@ -163,12 +179,90 @@ impl ModelService {
         }
     }
 
-    /// The model when it is running.
+    /// The model when it is running, which counts as a use. A model unloaded for being idle starts
+    /// loading again and is `None` until it has.
     pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
-        let inner = lock(&self.inner);
-        (inner.state == ModelState::Running)
-            .then(|| inner.embedder.clone())
-            .flatten()
+        let reload = {
+            let mut inner = lock(&self.inner);
+            if inner.state == ModelState::Running {
+                inner.last_used = Instant::now();
+                return inner.embedder.clone();
+            }
+            inner.state == ModelState::Stopped && inner.idle_unloaded
+        };
+        if reload {
+            if let Some(service) = self.me.upgrade() {
+                service.start();
+            }
+        }
+        None
+    }
+
+    /// [`ModelService::embedder`], waiting up to `wait` for a model that is loading or reloading
+    /// after an idle unload; for background jobs. A model stopped on purpose is `None` at once.
+    pub fn embedder_waiting(&self, wait: Duration) -> Option<Arc<dyn Embedder>> {
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(embedder) = self.embedder() {
+                return Some(embedder);
+            }
+            if lock(&self.inner).state != ModelState::Loading || Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(RELOAD_POLL_MILLIS));
+        }
+    }
+
+    /// Replaces the idle policy read from `memory/model.json` (`None` never unloads); it applies
+    /// to the next load.
+    pub fn set_idle_policy(&self, policy: Option<IdlePolicy>) {
+        *lock(&self.idle_override) = Some(policy);
+    }
+
+    fn idle_policy(&self) -> Option<IdlePolicy> {
+        if let Some(policy) = *lock(&self.idle_override) {
+            return policy;
+        }
+        let minutes = read_settings(&self.gateway_dir)
+            .and_then(|settings| settings.idle_unload_minutes)
+            .unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES);
+        (minutes > 0).then(|| IdlePolicy {
+            idle: Duration::from_secs(minutes * 60),
+            check: Duration::from_secs(IDLE_CHECK_SECS),
+        })
+    }
+
+    fn watch_idle(self: &Arc<Self>, generation: u64) {
+        let Some(policy) = self.idle_policy() else {
+            return;
+        };
+        let service = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name(IDLE_THREAD.to_string())
+            .spawn(move || loop {
+                std::thread::sleep(policy.check);
+                let unloaded = {
+                    let mut inner = lock(&service.inner);
+                    if inner.generation != generation || inner.state != ModelState::Running {
+                        return;
+                    }
+                    if inner.last_used.elapsed() < policy.idle {
+                        continue;
+                    }
+                    inner.generation += 1;
+                    inner.state = ModelState::Stopped;
+                    inner.loaded_at = None;
+                    inner.idle_unloaded = true;
+                    inner.embedder.take()
+                };
+                tracing::info!("embedding model unloaded after being idle");
+                drop(unloaded);
+                service.publish();
+                return;
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "embedding model idle watch not started");
+        }
     }
 
     /// Starts loading on a background thread; `false` when the model is not installed.
@@ -183,6 +277,7 @@ impl ModelService {
             }
             inner.state = ModelState::Loading;
             inner.error = None;
+            inner.idle_unloaded = false;
             inner.generation += 1;
             inner.generation
         };
@@ -204,7 +299,8 @@ impl ModelService {
         true
     }
 
-    fn finish_load(&self, generation: u64, outcome: Result<Arc<dyn Embedder>, String>) {
+    fn finish_load(self: &Arc<Self>, generation: u64, outcome: Result<Arc<dyn Embedder>, String>) {
+        let mut loaded = false;
         {
             let mut inner = lock(&self.inner);
             if inner.generation != generation || inner.state != ModelState::Loading {
@@ -216,6 +312,8 @@ impl ModelService {
                     inner.embedder = Some(embedder);
                     inner.state = ModelState::Running;
                     inner.loaded_at = Some(chrono::Utc::now().to_rfc3339());
+                    inner.last_used = Instant::now();
+                    loaded = true;
                 }
                 Err(message) => {
                     tracing::warn!(error = %message, "embedding model not loaded");
@@ -225,6 +323,9 @@ impl ModelService {
             }
         }
         self.publish();
+        if loaded {
+            self.watch_idle(generation);
+        }
     }
 
     /// Unloads the model, cancelling a load in progress; the memory is freed once in-flight users finish.
@@ -235,6 +336,7 @@ impl ModelService {
             inner.state = ModelState::Stopped;
             inner.loaded_at = None;
             inner.error = None;
+            inner.idle_unloaded = false;
             inner.embedder.take()
         };
         drop(released);
@@ -252,7 +354,12 @@ impl ModelService {
     pub fn set_autostart(&self, autostart: bool) -> std::io::Result<()> {
         let dir = self.gateway_dir.join(MEMORY_DIR);
         std::fs::create_dir_all(&dir)?;
-        let text = serde_json::to_string_pretty(&ModelSettingsFile { autostart })?;
+        let idle_unload_minutes =
+            read_settings(&self.gateway_dir).and_then(|settings| settings.idle_unload_minutes);
+        let text = serde_json::to_string_pretty(&ModelSettingsFile {
+            autostart,
+            idle_unload_minutes,
+        })?;
         std::fs::write(dir.join(MODEL_SETTINGS_FILE), text)?;
         self.publish();
         Ok(())

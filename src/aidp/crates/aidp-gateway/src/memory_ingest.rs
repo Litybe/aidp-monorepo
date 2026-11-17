@@ -4,7 +4,9 @@
 
 use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::constants::model_service::{COVERAGE_MAX_AGE_SECS, TRIGGER_EMBED_PENDING};
+use crate::models::constants::model_service::{
+    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING,
+};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
@@ -179,6 +181,12 @@ impl MemoryHub {
         self.model.embedder()
     }
 
+    /// [`MemoryHub::embedder`] for background work: waits for a model reloading after an idle unload.
+    fn worker_embedder(&self) -> Option<Arc<dyn Embedder>> {
+        self.model
+            .embedder_waiting(std::time::Duration::from_secs(RELOAD_WAIT_SECS))
+    }
+
     fn chunk_coverage(&self) -> ModelChunks {
         let generation = self
             .store()
@@ -232,7 +240,7 @@ impl MemoryHub {
 
     /// Gives the memory chunks of the project and of `_global` their vectors; failures are logged.
     pub fn embed_memories(&self, project: &ProjectRef) {
-        let Some(embedder) = self.embedder() else {
+        let Some(embedder) = self.worker_embedder() else {
             return;
         };
         let outcome = self.store().and_then(|store| {
@@ -406,7 +414,7 @@ impl MemoryHub {
             extra_roots: self.extra_roots(&job.project),
             global_knowledge: self.global_knowledge_root(),
         };
-        let embedder = self.embedder();
+        let embedder = self.worker_embedder();
         let mut indexer = Indexer::new(&store);
         if let Some(model) = embedder.as_deref() {
             indexer = indexer.with_embedder(model);
@@ -416,7 +424,7 @@ impl MemoryHub {
 
     fn run_embed_pending(&self, store: &MemoryStore) -> Result<IndexReport, MemoryError> {
         let started = std::time::Instant::now();
-        let embedder = self.embedder().ok_or_else(|| {
+        let embedder = self.worker_embedder().ok_or_else(|| {
             MemoryError::Embedding("the embedding model is not running".to_string())
         })?;
         let projects: Vec<String> = store.read(|connection| {
@@ -537,7 +545,7 @@ impl MemoryHub {
             return Ok(total);
         }
         let store = self.store()?;
-        let embedder = self.embedder();
+        let embedder = self.worker_embedder();
         let repo = aidp_core::vault::repo_segment(&project.root);
         let mut ingestor = KnowledgeIngestor::new(&store, &self.vault_root, &repo, &project.key);
         if let Some(model) = embedder.as_deref() {
