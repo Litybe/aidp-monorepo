@@ -60,9 +60,7 @@ D:/AIDP/Vault/                                 le vault
             ├── _issue-42.md                   MOC de la feature : tous ses runs
             ├── explore/                        recherche partagée entre les runs de la feature
             └── 20260825-091015-29f0/          un run
-                ├── _20260825-091015-29f0.md   note du run : stages, inputs, gates, follow-ups
                 └── implement/
-                    ├── _implement.md          note du stage : résumé de l'agent, liens, artefacts
                     └── changed-files.json     l'artefact
 ```
 

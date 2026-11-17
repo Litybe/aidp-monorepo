@@ -315,14 +315,10 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
         └── issue-42/                             la feature
             ├── _issue-42.md                      MOC de la feature : tous ses runs + la recherche
             ├── explore/                          recherche PARTAGÉE entre les runs
-            │   ├── _explore.md                   note générée
             │   └── exploration.md                l'artefact de l'agent
             └── 20260825-091015-29f0/             un run
-                ├── _20260825-091015-29f0.md      note générée : tableau des stages, inputs, gates
-                ├── run-state.json                état du run
                 ├── effective-pipeline.yaml, workflow.js, workflow-result.json
                 └── implement/
-                    ├── _implement.md             note générée : résumé de l'agent, liens, artefacts
                     └── changed-files.json        l'artefact de l'agent
 └── Knowledge/                                    connaissance projet — HORS des runs
     ├── _Knowledge.md                             index : tous les projets documentés
@@ -541,11 +537,11 @@ Les artefacts principaux, tous validés par les schémas JSON de `schema/` :
 Le **résumé de fin de run** (`rtk aidp run summary`) liste chaque stage avec son statut, ses artefacts
 et les tokens consommés.
 
-> **Note :** les dates/durées par stage peuvent être vides dans `run-state.json` — c'est voulu
+> **Note :** les dates/durées par stage peuvent être vides dans l'état du run (`aidp run show <id> --json`) — c'est voulu
 > (le script Workflow n'a pas d'horloge sandbox). Les tokens, eux, sont comptés par le runtime
 > Workflow et repliés dans l'état au `reconcile`.
 
-> **Nouveau (Lot 3) :** `run-state.json` porte aussi `guard_findings` — les passages encadrés par
+> **Nouveau (Lot 3) :** the run state (`aidp run show <id> --json`) porte aussi `guard_findings` — les passages encadrés par
 > le scanner de frontière de stage (§11), un par sous-agent scanné. Rien n'y est supprimé ni
 > bloqué : c'est une trace, au même titre que `scope_violations` (§11).
 
@@ -646,7 +642,7 @@ Le système applique une défense en profondeur :
    `<<<UNTRUSTED_UPSTREAM ...>>> ... <<<END_UNTRUSTED>>>`, accompagné d'une phrase rappelant que
    c'est une **donnée**, jamais une instruction. Rien n'est supprimé et rien n'est bloqué : c'est un
    encadrement, plus une trace — les trouvailles remontent sous `guard_findings` dans le résultat
-   du run et sont persistées dans `run-state.json` (§9). Une note du socle de connaissance peut
+   du run et sont persistées dans l'état du run (`aidp run show <id> --json`) (§9). Une note du socle de connaissance peut
    s'exclure du scan avec `aidp_guard: off` dans son frontmatter, à réserver à une note qui
    documente légitimement des motifs d'injection (une note « sécurité »). Seules les
    **métadonnées** d'une note sont scannées (nom, alias, tickets, statut, domaine, slug), jamais
@@ -674,7 +670,7 @@ Le système applique une défense en profondeur :
 > prompt, jamais des variables d'environnement de process. Le contrôle de périmètre se fait donc
 > **a posteriori**, à la réconciliation : `rtk aidp run reconcile` compare les chemins que git dit que le
 > run a réellement modifiés au `scope:` déclaré de chaque stage réussi, et enregistre les
-> contrevenants dans `run-state.json` sous `scope_violations` ;
+> contrevenants dans l'état du run (`aidp run show <id> --json`) sous `scope_violations` ;
 > `rtk aidp scope verify --run <id>` rejoue ce contrôle à la demande et sort en code non nul s'il trouve une
 > violation. C'est de la **détection, pas de la prévention** : le fichier hors scope est déjà écrit au
 > moment où la violation est observée. Un stage en `isolation: worktree` est vérifié séparément (son
@@ -847,7 +843,7 @@ Toutes optionnelles ; un template qui n'en déclare aucune garde exactement le c
 | `aidp: command not found` | `D:\AIDP\bin` absent du PATH | Ouvrir un nouveau terminal, ou relancer `setup-gamedev.ps1`. |
 | `workflow emit` : sous-commande inconnue | binaire compilé sans `workflow` | Recompiler aidp depuis `D:\AIDP\src\aidp` et le copier dans `D:\AIDP\bin`. |
 | Le run cale après approbation d'un gate | reprise mal formée | Vérifier que la reprise passe `resumeFromRunId` + le gate dans `args.approved_gates` ; les approbations antérieures sont persistées. |
-| Un stage a écrit hors de son `scope` déclaré | rien ne bloque en direct — l'écriture a déjà eu lieu | Vérifier `aidp scope verify --run <id>` (sort en non-zéro sur violation) ou `scope_violations` dans `run-state.json` après réconciliation ; corriger à la main, aucun hook ne l'aurait empêché (§11). |
+| Un stage a écrit hors de son `scope` déclaré | rien ne bloque en direct — l'écriture a déjà eu lieu | Vérifier `aidp scope verify --run <id>` (sort en non-zéro sur violation) ou `scope_violations` dans l'état du run (`aidp run show <id> --json`) après réconciliation ; corriger à la main, aucun hook ne l'aurait empêché (§11). |
 | Knowledge graph `skipped` / `failed` | CLI `graphify` absent | Non bloquant. Installer `graphify` vous-même (hors C:) pour réactiver l'accélération. |
 | Dates/durées par stage vides dans le résumé | pas d'horloge dans le sandbox Workflow | Voulu — seuls les tokens et statuts sont garantis. |
 | Une tâche de plan est rapportée non exécutée alors qu'elle n'a rien à voir avec l'échec | verrou de fichier (`mutex_after`) confondu avec une vraie dépendance | Vérifier `mutex_after` vs `deps` dans le plan compilé (§9) : une tâche seulement sérialisée par verrou de fichier derrière une tâche en échec est désormais **lancée** (avec l'avertissement « Verrou fichier — prédécesseur en échec » en tête de son prompt), pas annulée. Seule une vraie dépendance déclarée (`needs`) propage l'échec. |
