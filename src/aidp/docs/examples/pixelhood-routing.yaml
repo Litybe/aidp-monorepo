@@ -1,7 +1,7 @@
-# TODO/routing.yaml for PixelHood (plan gamedev §3.1 and §3.2).
+# routing.yaml for PixelHood (plan gamedev §3.1 and §3.2).
 #
-# Copy it to <vault>/TODO/routing.yaml. It is not part of the vault: the vault only holds
-# the notes aidp writes.
+# Copy it to <state dir>/routing.yaml (`$AIDP_GATEWAY_DIR`, default `~/.aidp/gateway`). It is not
+# part of the vault: the vault only holds the knowledge and the documents the runs write.
 #
 # A GitHub issue is routed by its labels, first matching rule wins. `service:` (or its synonym
 # `route:`) names an entry of `repos:`; that entry gives the route family (`route:`: code, art,

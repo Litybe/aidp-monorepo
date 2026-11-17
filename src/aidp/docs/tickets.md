@@ -55,6 +55,14 @@ produce. Nothing enumerates ticket files; there are none.
   `config.yaml` / `routing.yaml` (copied if absent from the state directory). Notes that do not parse
   are reported in the log and in the `tickets_import_report` row of `meta`. Old files are never
   modified or deleted; the generated `_TODO.md` / `_<service>.md` boards are no longer written.
+  The marker is set only when the `TODO/` folder exists and the vault is an existing directory: a wrong
+  or unset `AIDP_VAULT` records nothing. A vault whose `TODO/` was imported and archived keeps its
+  marker, so nothing re-runs. The content hash of each imported note is kept (`ticket_imported_notes`);
+  `aidp ticket import [--retry]` lists and retries the notes that failed or appeared since.
+- **Concurrent writers.** Every ticket row has a `revision`. A change to an existing ticket goes through
+  `TicketStore::update(key, closure)`, which re-reads the row and applies the closure in one IMMEDIATE
+  transaction, so the daemon and several CLI processes never overwrite each other. `save` is only for
+  creating a ticket.
 
 ## Stored text format
 

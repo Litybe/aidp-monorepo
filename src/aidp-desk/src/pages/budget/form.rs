@@ -46,7 +46,7 @@ pub struct DispatcherSection {
     pub night: Night,
 }
 
-/// `GET /api/settings/budget`: the keys of `TODO/config.yaml`, unchanged (snake_case).
+/// `GET /api/settings/budget`: the keys of `config.yaml` (state directory), unchanged (snake_case).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct BudgetSettings {

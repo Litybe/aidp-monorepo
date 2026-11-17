@@ -1,5 +1,5 @@
 // `GET`/`PUT /api/settings/{routing,models}` (C11, F2 daemon) and the catalogs of gateway-api.md.
-// The JSON keys are the YAML keys of `TODO/routing.yaml` and `TODO/config.yaml` (snake_case).
+// The JSON keys are the YAML keys of `routing.yaml` and `config.yaml` (state directory) (snake_case).
 
 import type { Route } from './budget'
 
@@ -31,7 +31,7 @@ export interface RoutingRepo {
   route?: Route
 }
 
-/** `TODO/routing.yaml` as JSON; `PUT` replaces each section it carries as a whole. */
+/** `routing.yaml` as JSON; `PUT` replaces each section it carries as a whole. */
 export interface RoutingSettings {
   defaults: { track?: Track }
   rules: RoutingRule[]

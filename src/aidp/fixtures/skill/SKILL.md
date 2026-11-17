@@ -168,7 +168,7 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
 
 Useful commands: `aidp vault status --format json-pretty` (where it resolves and why),
 `aidp vault init --vault <path>` (create the skeleton + pin it in `~/.aidp/config.json`),
-`aidp vault reindex` (regenerate every `_*.md`). Per-run escape hatch: `aidp run init --no-vault`.
+`aidp vault archive-legacy` (move the legacy state files out of the vault; dry run unless `--apply`). Per-run escape hatch: `aidp run init --no-vault`.
 Knowledge base: `aidp knowledge list` (both layers), `aidp knowledge resolve --name "<feature>"`
 (create-or-update decision), `aidp knowledge index` (refresh the index notes after a hand edit),
 `aidp knowledge path`, `aidp knowledge stats` (note counts, oversized notes, handle collisions),

@@ -271,7 +271,7 @@ section of the flow page.
 
 ## Settings
 
-`TODO/config.yaml`, read at every pass:
+`config.yaml` of the state directory, read at every pass:
 
 ```yaml
 doctor:
