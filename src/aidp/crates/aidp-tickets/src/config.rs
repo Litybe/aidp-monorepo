@@ -630,7 +630,7 @@ pub fn load_dir(config_dir: &Path) -> Config {
 }
 
 fn load_file(file: &Path) -> Config {
-    let text = match fs::read_to_string(&file) {
+    let text = match fs::read_to_string(file) {
         Ok(t) => t,
         Err(_) => return Config::default(),
     };
@@ -852,7 +852,7 @@ pub fn load_routing_dir(config_dir: &Path) -> Routing {
 }
 
 fn load_routing_file(file: &Path) -> Routing {
-    let text = match fs::read_to_string(&file) {
+    let text = match fs::read_to_string(file) {
         Ok(t) => t,
         Err(_) => return Routing::default(),
     };

@@ -25,9 +25,7 @@ const ALL_FLAG: &str = "--all";
 const RUN_CMD: &str = "run";
 const START_OP: &str = "start";
 const RECONCILE_OP: &str = "reconcile";
-const TICKET_CMD: &str = "ticket";
 const VAULT_CMD: &str = "vault";
-const NEW_OP: &str = "new";
 const REINDEX_OP: &str = "reindex";
 const PIPELINE_FLAG: &str = "--pipeline";
 const WORKSPACE_ROOT_FLAG: &str = "--workspace-root";
@@ -35,9 +33,6 @@ const NO_VAULT_FLAG: &str = "--no-vault";
 const RUN_FLAG: &str = "--run";
 const FROM_FLAG: &str = "--from";
 const VAULT_FLAG: &str = "--vault";
-const SERVICE_FLAG: &str = "--service";
-const SUMMARY_FLAG: &str = "--summary";
-const ALLOW_UNKNOWN_SERVICE_FLAG: &str = "--allow-unknown-service";
 const CURRENT_DIR: &str = ".";
 
 const MODEL_PRICES_ENV: &str = "AIDP_MODEL_PRICES";
@@ -55,17 +50,11 @@ const WORKFLOW_SCRIPT_FILE: &str = "workflow.js";
 const RUN_IN_FLIGHT_FILE: &str = "run-in-flight";
 const RUN_STATE_FILE: &str = "run-state.json";
 
-const DEMO_SERVICE: &str = "demo";
-const FIRST_SUMMARY: &str = "first";
-const SECOND_SUMMARY: &str = "second";
-
 const RUN_NOTE_PREFIX: &str = "_";
 const RUN_NOTE_SUFFIX: &str = ".md";
 
 const RUN_ID_FIELD: &str = "run_id";
 const RUN_DIR_FIELD: &str = "run_dir";
-const KEY_FIELD: &str = "key";
-const WARNINGS_FIELD: &str = "warnings";
 const OK_FIELD: &str = "ok";
 const FAILED_FIELD: &str = "failed";
 const STAGES_FIELD: &str = "stages";
@@ -126,21 +115,6 @@ fn stdout_json(output: &Output) -> Value {
     })
 }
 
-/// The non-empty `warnings` array of a ticket command's JSON envelope.
-fn non_empty_warnings(envelope: &Value) -> Vec<String> {
-    let warnings: Vec<String> = envelope[WARNINGS_FIELD]
-        .as_array()
-        .unwrap_or_else(|| panic!("`warnings` should be an array, got: {envelope}"))
-        .iter()
-        .map(|warning| warning.as_str().unwrap_or_default().to_string())
-        .collect();
-    assert!(
-        !warnings.is_empty(),
-        "warnings should not be empty: {envelope}"
-    );
-    warnings
-}
-
 /// Runs `aidp run start --no-vault` on the pipeline at `pipeline_path`.
 fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
     aidp(ws)
@@ -149,16 +123,6 @@ fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
         .args([WORKSPACE_ROOT_FLAG, CURRENT_DIR, NO_VAULT_FLAG])
         .output()
         .expect("run start should execute")
-}
-
-/// Runs `aidp ticket new --vault . --service demo` with the given summary.
-fn ticket_new(ws: &TempWorkspace, summary: &str) -> Output {
-    aidp(ws)
-        .args([TICKET_CMD, NEW_OP, VAULT_FLAG, CURRENT_DIR])
-        .args([SERVICE_FLAG, DEMO_SERVICE, SUMMARY_FLAG, summary])
-        .arg(ALLOW_UNKNOWN_SERVICE_FLAG)
-        .output()
-        .expect("ticket new should execute")
 }
 
 #[test]

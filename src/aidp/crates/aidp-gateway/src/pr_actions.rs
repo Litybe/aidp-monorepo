@@ -56,7 +56,7 @@ fn find_ticket(
     }
     let branch = head_ref(ctx, repo, number)?;
     let key = ticket_key_of_branch(&branch)?;
-    store.get(&key).ok().map(|(ticket, _, _)| ticket)
+    store.get(key).ok().map(|(ticket, _, _)| ticket)
 }
 
 fn open_store(ctx: &PrActionContext<'_>) -> Option<TicketStore> {
