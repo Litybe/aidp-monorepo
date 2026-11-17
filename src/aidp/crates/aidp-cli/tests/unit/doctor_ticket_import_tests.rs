@@ -19,3 +19,23 @@ fn notes_that_failed_to_import_are_counted_in_the_check_and_name_the_retry_comma
     assert!(check.detail.starts_with("1 legacy ticket note"));
     assert!(check.fix.unwrap().contains("aidp ticket import --retry"));
 }
+
+#[test]
+fn an_import_given_up_is_named_in_a_check_with_the_retry_command() {
+    let workspace = TempWorkspace::new("doctor-import-given-up");
+    let vault = workspace.child("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let _state = aidp_state::vault_binding::IsolatedState::bind(&vault).unwrap();
+    assert!(import_given_up_check(&vault.display().to_string()).is_none());
+    let (database, _) = aidp_state::resolve_for_vault(&vault).unwrap();
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        aidp_state::import_state::note_failure(&database, "flows:/vault", "disk full", &[])
+            .unwrap();
+    }
+
+    let check = import_given_up_check(&vault.display().to_string()).expect("one import given up");
+
+    assert!(check.ok, "non-blocking");
+    assert!(check.detail.contains("flows:/vault"));
+    assert!(check.fix.unwrap().contains("aidp state import --retry"));
+}

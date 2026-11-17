@@ -71,6 +71,7 @@ enum DoctorCheckName {
     VaultAmbiguous,
     LegacyRuns,
     TicketImport,
+    ImportGivenUp,
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
@@ -358,6 +359,9 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     if let Some(check) = vs.root.as_deref().and_then(ticket_import_check) {
         checks.push(check);
     }
+    if let Some(check) = vs.root.as_deref().and_then(import_given_up_check) {
+        checks.push(check);
+    }
     if let Some(kd) = &vs.knowledge_dir {
         checks.push(knowledge_size_check(Path::new(kd)));
     }
@@ -379,6 +383,25 @@ fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
                 "{unreadable} legacy ticket note(s) failed to import and are not in the database"
             ),
             Some("fix the notes under <vault>/TODO, then run `aidp ticket import --retry`".into()),
+        )
+    })
+}
+
+/// Legacy imports given up after failing the same way several times; never blocking, the daemon
+/// runs without them.
+fn import_given_up_check(vault_root: &str) -> Option<DoctorCheck> {
+    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let given_up = aidp_state::import_state::failures(&database).ok()?;
+    (!given_up.is_empty()).then(|| {
+        let names: Vec<String> = given_up
+            .iter()
+            .map(|failed| format!("{} ({})", failed.kind, failed.error))
+            .collect();
+        DoctorCheck::new(
+            DoctorCheckName::ImportGivenUp,
+            true,
+            format!("legacy import given up: {}", names.join("; ")),
+            Some("fix the cause, then run `aidp state import --retry`".into()),
         )
     })
 }

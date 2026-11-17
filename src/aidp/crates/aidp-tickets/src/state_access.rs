@@ -10,10 +10,10 @@ use crate::config;
 use crate::import;
 use crate::models::constants::sql::{COUNT_IMPORTED_NOTES, SELECT_META, UPSERT_META};
 use crate::models::constants::state_keys::{
-    CONFIG_FILE, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED, META_NOTE_HASHES_RECOVERED,
-    META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
+    CONFIG_FILE, IMPORT_KIND_TICKETS, LEGACY_TODO_DIR, META_JOURNAL_REPAIRED,
+    META_NOTE_HASHES_RECOVERED, META_TICKETS_IMPORTED, META_VAULT_ROOT, ROUTING_FILE,
 };
-use aidp_state::StateDb;
+use aidp_state::{import_state, StateDb};
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
@@ -68,9 +68,11 @@ pub fn prepare(
         && database.read(|connection| Ok(hashes_missing(connection)?))?;
     let vault_exists = vault_root.is_dir();
     let needs_record = recorded.is_none() && vault_exists;
-    let needs_import = imported.is_none() && vault_root.join(LEGACY_TODO_DIR).is_dir();
+    let needs_import = imported.is_none()
+        && vault_root.join(LEGACY_TODO_DIR).is_dir()
+        && import_state::failure(&database, IMPORT_KIND_TICKETS)?.is_none();
     if needs_record || needs_import || needs_repair || needs_recovery {
-        database.write(|transaction| {
+        let outcome = database.write(|transaction| {
             if needs_record && meta_get(transaction, META_VAULT_ROOT)?.is_none() {
                 transaction.execute(UPSERT_META, [META_VAULT_ROOT, expected.as_str()])?;
             }
@@ -83,7 +85,11 @@ pub fn prepare(
                 import::recover_hashes(transaction, vault_root)?;
             }
             Ok(())
-        })?;
+        });
+        if needs_import {
+            settle_import(&database, vault_root, &outcome)?;
+        }
+        outcome?;
     }
     if vault_exists || recorded.is_some() {
         database.mark_ready(&ready_key);
@@ -98,6 +104,30 @@ fn hashes_missing(connection: &Connection) -> rusqlite::Result<bool> {
     }
     let recorded: i64 = connection.query_row(COUNT_IMPORTED_NOTES, [], |row| row.get(0))?;
     Ok(recorded == 0)
+}
+
+/// Counts a failed one-time ticket import and gives it up after the same failure in a row; a
+/// pass that worked forgets the earlier failures.
+fn settle_import(
+    database: &StateDb,
+    vault_root: &Path,
+    outcome: &anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    match outcome {
+        Ok(()) => import_state::note_success(database, IMPORT_KIND_TICKETS),
+        Err(error) => {
+            let paths = [vault_root.join(LEGACY_TODO_DIR).display().to_string()];
+            if import_state::note_failure(
+                database,
+                IMPORT_KIND_TICKETS,
+                &format!("{error:#}"),
+                &paths,
+            )? {
+                tracing::warn!("legacy ticket import given up: {error:#}");
+            }
+            Ok(())
+        }
+    }
 }
 
 fn finish(config_dir: Option<PathBuf>, database: Arc<StateDb>) -> anyhow::Result<VaultState> {

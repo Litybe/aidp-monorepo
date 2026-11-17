@@ -1681,3 +1681,81 @@ fn a_write_the_final_guard_drops_is_reported_and_the_final_record_stays() {
     finished.turns += 1;
     assert!(crate::session_db::save(&database, &finished).unwrap());
 }
+
+fn session_directory(count: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for index in 0..count {
+        let mut record = sample_record();
+        record.id = format!("sess-{index:03}");
+        write_json(&dir.path().join(format!("{}.json", record.id)), &record).unwrap();
+    }
+    dir
+}
+
+fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_resumed_session_import_reports_every_record_it_brought_in() {
+    let dir = session_directory(7);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let interrupted =
+        crate::session_db::import_directory_in_batches(&database, dir.path(), 3, Some(2)).unwrap();
+    assert_eq!(interrupted, None);
+    let resumed =
+        crate::session_db::import_directory_in_batches(&database, dir.path(), 3, None).unwrap();
+    assert_eq!(resumed, Some(7));
+}
+
+#[test]
+fn a_session_row_that_cannot_be_written_is_listed_and_skipped_and_the_batch_commits() {
+    let dir = session_directory(3);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON sessions WHEN new.id = 'sess-001' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let imported = crate::session_db::import_directory(&database, dir.path()).unwrap();
+    assert_eq!(imported, Some(2));
+    let unreadable = crate::session_db::import_unreadable(&database)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unreadable.len(), 1);
+    assert!(unreadable[0].ends_with("sess-001.json"));
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
+    let dir = session_directory(2);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key = 'sessions_imported' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(crate::session_db::import_directory(&database, dir.path()).is_err());
+    }
+    assert_eq!(
+        aidp_state::import_state::failures(&database).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+    run_sql(&database, "DROP TRIGGER no_marker");
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    assert!(crate::session_db::import_directory(&database, dir.path())
+        .unwrap()
+        .is_some());
+}

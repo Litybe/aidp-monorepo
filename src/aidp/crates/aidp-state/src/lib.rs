@@ -2,6 +2,7 @@
 //! Instants are integer epoch milliseconds (UTC) in `*_at_ms` columns, RFC 3339 only at the API edge; JSON goes in TEXT columns via [`to_json_text`].
 
 pub mod db;
+pub mod import_state;
 pub mod json_column;
 pub mod migrations;
 pub mod models;

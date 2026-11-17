@@ -5,7 +5,7 @@ use crate::models::enums::SessionStatus;
 use crate::models::SessionQuery;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
-use aidp_state::StateDb;
+use aidp_state::{import_state, StateDb};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, OptionalExtension, Transaction};
 use std::collections::VecDeque;
@@ -302,8 +302,21 @@ impl Iterator for SessionPages {
 /// Records read and written per transaction by the import.
 const SESSION_IMPORT_BATCH: usize = 50;
 
-/// Imports the legacy `sessions/<id>.json` records once; `None` when it already did.
+/// Imports the legacy `sessions/<id>.json` records once; `None` when it already did (or was given
+/// up). A record that cannot be read or written is listed as unreadable and skipped.
 pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option<usize>> {
+    import_directory_in_batches(database, dir, SESSION_IMPORT_BATCH, None)
+}
+
+/// [`import_directory`] with its batch size, stopping early after `stop_after` batches (a test of
+/// an interrupted import). The count adds up every pass of a resumed import. An import failing
+/// the same way several times in a row is given up until `aidp state import --retry`.
+pub fn import_directory_in_batches(
+    database: &StateDb,
+    dir: &Path,
+    batch_size: usize,
+    stop_after: Option<usize>,
+) -> anyhow::Result<Option<usize>> {
     let imported = database.read(|connection| {
         Ok(connection
             .query_row(
@@ -317,6 +330,38 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
     if imported || !dir.is_dir() {
         return Ok(None);
     }
+    if import_state::failure(database, IMPORT_KIND_SESSIONS)?.is_some() {
+        tracing::debug!(
+            "the legacy session import was given up; `aidp state import --retry` retries it"
+        );
+        return Ok(None);
+    }
+    match import_pass(database, dir, batch_size, stop_after) {
+        Ok(total) => {
+            import_state::note_success(database, IMPORT_KIND_SESSIONS)?;
+            Ok(total)
+        }
+        Err(error) => {
+            let text = format!("{error:#}");
+            if import_state::note_failure(
+                database,
+                IMPORT_KIND_SESSIONS,
+                &text,
+                &[dir.display().to_string()],
+            )? {
+                tracing::warn!("legacy session import given up: {text}");
+            }
+            Err(error)
+        }
+    }
+}
+
+fn import_pass(
+    database: &StateDb,
+    dir: &Path,
+    batch_size: usize,
+    stop_after: Option<usize>,
+) -> anyhow::Result<Option<usize>> {
     let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -332,12 +377,25 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
         .unwrap_or_default();
     paths.sort();
     let mut unreadable: Vec<String> = Vec::new();
-    let mut total = 0;
-    for batch in paths.chunks(SESSION_IMPORT_BATCH) {
+    let mut total: usize = database.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_SESSIONS_PROGRESS],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0))
+    })?;
+    for (index, batch) in paths.chunks(batch_size.max(1)).enumerate() {
+        if stop_after.is_some_and(|limit| index >= limit) {
+            return Ok(None);
+        }
         let mut records = Vec::new();
         for path in batch {
             match read_json::<Option<SessionRecord>>(path, None) {
-                Some(record) => records.push(record),
+                Some(record) => records.push((path, record)),
                 None => {
                     tracing::warn!("session record {} unreadable at import", path.display());
                     unreadable.push(path.display().to_string());
@@ -346,9 +404,24 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
         }
         total += database.write(|transaction| {
             let mut inserted = 0;
-            for record in &records {
-                inserted += write_row(transaction, IMPORT_SESSION, record)?;
+            for (path, record) in &records {
+                match import_state::guarded(transaction, || {
+                    write_row(transaction, IMPORT_SESSION, record)
+                })? {
+                    Ok(count) => inserted += count,
+                    Err(error) => {
+                        tracing::warn!("session record {} not imported: {error}", path.display());
+                        unreadable.push(path.display().to_string());
+                    }
+                }
             }
+            transaction.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                [
+                    META_SESSIONS_PROGRESS.to_string(),
+                    (total + inserted).to_string(),
+                ],
+            )?;
             Ok(inserted)
         })?;
     }
@@ -361,6 +434,7 @@ pub fn import_directory(database: &StateDb, dir: &Path) -> anyhow::Result<Option
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
             [META_SESSIONS_REPORT, &serde_json::to_string(&unreadable)?],
         )?;
+        transaction.execute("DELETE FROM meta WHERE key = ?1", [META_SESSIONS_PROGRESS])?;
         Ok(())
     })?;
     Ok(Some(total))

@@ -511,3 +511,42 @@ fn a_complete_archive_is_never_resumed() {
     assert_ne!(report.archive_dir.as_deref(), Some(folder.as_path()));
     assert_eq!(archive_folders(&tree), 2);
 }
+
+fn count_of(database: &aidp_state::StateDb, table: &'static str) -> i64 {
+    database
+        .read(|connection| {
+            Ok(
+                connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_failing_ticket_import_does_not_skip_the_run_flow_and_session_imports() {
+    let tree = legacy_tree("import-independent");
+    let database = std::sync::Arc::new(aidp_state::StateDb::open_in(&tree.state()).unwrap());
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES ('vault_root', '/another/vault')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    aidp_state::bind_vault(&tree.vault(), database.clone());
+    let issues =
+        crate::legacy_archive::import_all(&database, &tree.vault(), &tree.state()).unwrap();
+    aidp_state::unbind_vault(&tree.vault());
+    assert!(issues.iter().any(|found| {
+        found.category == crate::models::enums::ArchiveCategory::Todo
+            && found.reason.contains("importing the legacy tickets")
+    }));
+    assert_eq!(count_of(&database, "tickets"), 0);
+    assert_eq!(count_of(&database, "runs"), 1);
+    assert_eq!(count_of(&database, "flows"), 1);
+    assert_eq!(count_of(&database, "sessions"), 1);
+}

@@ -378,3 +378,57 @@ fn recovery_leaves_a_row_with_a_bumped_revision_a_conflict_and_runs_once() {
         .unwrap();
     assert!(marker.is_some());
 }
+
+fn run_sql(database: &StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_note_whose_row_cannot_be_written_is_reported_and_skipped_and_the_import_commits() {
+    let workspace = TempWorkspace::new("note-bad-row");
+    let vault = vault(&workspace);
+    write(&vault.join("TODO").join(SERVICE).join("GH-389.md"), NOTE_B);
+    let database = database(&workspace);
+    run_sql(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON tickets WHEN new.key = 'GH-389' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let store = TicketStore::open_with(&vault, database.clone()).unwrap();
+    assert!(store.get("GH-378").is_ok());
+    assert!(store.get("GH-389").is_err());
+    assert_eq!(unreadable_count(&database), 1);
+    let imported = database
+        .read(|connection| Ok(meta_get(connection, META_TICKETS_IMPORTED)?))
+        .unwrap();
+    assert!(imported.is_some());
+}
+
+#[test]
+fn a_ticket_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
+    let workspace = TempWorkspace::new("note-give-up");
+    let vault = vault(&workspace);
+    let database = database(&workspace);
+    run_sql(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key = 'tickets_imported' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(TicketStore::open_with(&vault, database.clone()).is_err());
+    }
+    assert_eq!(
+        aidp_state::import_state::failures(&database).unwrap().len(),
+        1
+    );
+    assert!(TicketStore::open_with(&vault, database.clone()).is_ok());
+    run_sql(&database, "DROP TRIGGER no_marker");
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    drop(database);
+    let retried = Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap());
+    let store = TicketStore::open_with(&vault, retried).unwrap();
+    assert!(store.get("GH-378").is_ok());
+}

@@ -45,3 +45,6 @@ pub const LEGACY_DISPATCHER_FILE: &str = "dispatcher.json";
 
 /// Write counter of a ticket row nothing wrote since the import (the column default).
 pub const IMPORTED_REVISION: i64 = 1;
+
+/// Importer kind recorded when the ticket import is given up.
+pub const IMPORT_KIND_TICKETS: &str = "tickets";

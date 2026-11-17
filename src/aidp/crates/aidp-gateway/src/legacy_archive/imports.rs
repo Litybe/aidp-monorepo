@@ -38,51 +38,139 @@ pub fn ensure_imported(
 
 /// Runs every one-time importer (tickets, runs, flows, sessions, dispatcher state) whose marker is
 /// missing, in order, and returns what could not be imported. The vault must be bound to `database`.
+/// Each importer runs on its own: one that fails is reported as an issue of its category and the
+/// others still run.
 pub fn import_all(
     database: &Arc<StateDb>,
     vault_root: &Path,
     state_dir: &Path,
 ) -> anyhow::Result<Vec<LegacyArchiveIssue>> {
     let mut failures = Vec::new();
-    tracing::info!("legacy import: tickets");
-    aidp_tickets::state_access::ready(vault_root).context("importing the legacy tickets")?;
-    failures.extend(ticket_failures(database)?);
     let pipelines = vault_root.join(PIPELINES_DIR);
+    tracing::info!("legacy import: tickets");
+    step(
+        &mut failures,
+        ArchiveCategory::Todo,
+        vault_root.join(TODO_DIR),
+        || {
+            aidp_tickets::state_access::ready(vault_root)
+                .context("importing the legacy tickets")?;
+            ticket_failures(database)
+        },
+    );
     tracing::info!("legacy import: runs (the first import of a large vault can take a while)");
-    aidp_core::run::import_tree(database, &pipelines).context("importing the legacy runs")?;
-    if let Some(report) = aidp_core::run::import_report(database, &pipelines)? {
-        failures.extend(
+    step(
+        &mut failures,
+        ArchiveCategory::Runs,
+        pipelines.clone(),
+        || {
+            aidp_core::run::import_tree(database, &pipelines)
+                .context("importing the legacy runs")?;
+            Ok(run_failures(database, &pipelines)?)
+        },
+    );
+    tracing::info!("legacy import: flows");
+    step(
+        &mut failures,
+        ArchiveCategory::Flows,
+        pipelines.clone(),
+        || {
+            crate::flows::import::import_vault(database, vault_root, state_dir)
+                .context("importing the legacy flows")?;
+            let mut found = Vec::new();
+            if let Some(report) = crate::flows::import::import_report(database, vault_root)? {
+                if report.unreadable > 0 {
+                    found.push(issue(
+                        ArchiveCategory::Flows,
+                        pipelines.display().to_string(),
+                        format!("{} flow state file(s) unreadable", report.unreadable),
+                    ));
+                }
+            }
+            Ok(found)
+        },
+    );
+    tracing::info!("legacy import: sessions");
+    let sessions = state_dir.join(SESSIONS_DIR);
+    step(
+        &mut failures,
+        ArchiveCategory::Sessions,
+        sessions.clone(),
+        || {
+            crate::session_db::import_directory(database, &sessions)
+                .context("importing the legacy sessions")?;
+            Ok(crate::session_db::import_unreadable(database)?
+                .unwrap_or_default()
+                .into_iter()
+                .map(|path| {
+                    issue(
+                        ArchiveCategory::Sessions,
+                        path,
+                        "unreadable session record".to_string(),
+                    )
+                })
+                .collect())
+        },
+    );
+    tracing::info!("legacy import: dispatcher state");
+    step(
+        &mut failures,
+        ArchiveCategory::Dispatcher,
+        state_dir.join(DISPATCHER_FILE),
+        || import_dispatcher(database, vault_root, state_dir),
+    );
+    for given_up in aidp_state::import_state::failures(database)? {
+        failures.push(issue(
+            category_of(&given_up.kind),
+            given_up.paths.first().cloned().unwrap_or_default(),
+            format!(
+                "import given up after {} identical failures ({}): run `aidp state import --retry`",
+                given_up.attempts, given_up.error
+            ),
+        ));
+    }
+    Ok(failures)
+}
+
+/// Runs one importer; its issues are kept, its error becomes one issue of `category`.
+fn step(
+    failures: &mut Vec<LegacyArchiveIssue>,
+    category: ArchiveCategory,
+    path: std::path::PathBuf,
+    importer: impl FnOnce() -> anyhow::Result<Vec<LegacyArchiveIssue>>,
+) {
+    match importer() {
+        Ok(found) => failures.extend(found),
+        Err(error) => failures.push(issue(
+            category,
+            path.display().to_string(),
+            format!("{error:#}"),
+        )),
+    }
+}
+
+fn category_of(kind: &str) -> ArchiveCategory {
+    if kind.starts_with("runs") {
+        ArchiveCategory::Runs
+    } else if kind.starts_with("flows") {
+        ArchiveCategory::Flows
+    } else if kind.starts_with("sessions") {
+        ArchiveCategory::Sessions
+    } else {
+        ArchiveCategory::Todo
+    }
+}
+
+fn run_failures(database: &StateDb, pipelines: &Path) -> anyhow::Result<Vec<LegacyArchiveIssue>> {
+    Ok(aidp_core::run::import_report(database, pipelines)?
+        .map(|report| {
             report
                 .unreadable
                 .into_iter()
-                .map(|failure| issue(ArchiveCategory::Runs, failure.path, failure.error)),
-        );
-    }
-    tracing::info!("legacy import: flows");
-    crate::flows::import::import_vault(database, vault_root, state_dir)
-        .context("importing the legacy flows")?;
-    if let Some(report) = crate::flows::import::import_report(database, vault_root)? {
-        if report.unreadable > 0 {
-            failures.push(issue(
-                ArchiveCategory::Flows,
-                pipelines.display().to_string(),
-                format!("{} flow state file(s) unreadable", report.unreadable),
-            ));
-        }
-    }
-    tracing::info!("legacy import: sessions");
-    crate::session_db::import_directory(database, &state_dir.join(SESSIONS_DIR))
-        .context("importing the legacy sessions")?;
-    for path in crate::session_db::import_unreadable(database)?.unwrap_or_default() {
-        failures.push(issue(
-            ArchiveCategory::Sessions,
-            path,
-            "unreadable session record".to_string(),
-        ));
-    }
-    tracing::info!("legacy import: dispatcher state");
-    failures.extend(import_dispatcher(database, vault_root, state_dir)?);
-    Ok(failures)
+                .map(|failure| issue(ArchiveCategory::Runs, failure.path, failure.error))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Compares the legacy ticket notes with the database; with `apply`, first imports the missing

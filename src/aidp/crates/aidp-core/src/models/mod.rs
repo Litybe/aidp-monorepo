@@ -22,6 +22,7 @@ pub mod port;
 pub mod process;
 pub mod prompt_form;
 pub mod rule_violation;
+pub mod run_import_progress;
 pub mod run_import_report;
 pub mod run_record;
 pub mod run_state;

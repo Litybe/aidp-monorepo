@@ -250,16 +250,24 @@ fn import_notes(
     for (path, is_archived) in legacy_notes(todo) {
         match read_note(&path) {
             Ok((ticket, body, extra, text)) => {
-                let inserted = insert(transaction, &ticket, &body, &extra, is_archived)?;
-                if !inserted {
-                    report.duplicates += 1;
-                    continue;
-                }
-                record_hash(transaction, &ticket.key, &path, &text, is_archived)?;
-                if is_archived {
-                    report.archived += 1;
-                } else {
-                    report.tickets += 1;
+                let written = aidp_state::import_state::guarded(transaction, || {
+                    let inserted = insert(transaction, &ticket, &body, &extra, is_archived)?;
+                    if inserted {
+                        record_hash(transaction, &ticket.key, &path, &text, is_archived)?;
+                    }
+                    Ok(inserted)
+                })?;
+                match written {
+                    Ok(false) => report.duplicates += 1,
+                    Ok(true) if is_archived => report.archived += 1,
+                    Ok(true) => report.tickets += 1,
+                    Err(error) => {
+                        tracing::warn!("not importing {}: {error}", path.display());
+                        report.failures.push(ImportFailure {
+                            path: path.display().to_string(),
+                            error,
+                        });
+                    }
                 }
             }
             Err(error) => {
