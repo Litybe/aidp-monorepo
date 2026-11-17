@@ -191,36 +191,6 @@ fn collect_lines_newest_first<T: DeserializeOwned>(region: &[u8], sink: &mut Vec
     }
 }
 
-/// Recursive size of `dir`: `(total bytes, file count)`. Never panics —
-/// an unreadable directory or entry (permissions, a broken symlink, a
-/// concurrent delete) is simply skipped rather than propagated, since this
-/// exists only to report an approximate state-dir footprint for
-/// `GET /api/health`.
-pub fn dir_size(dir: &Path) -> (u64, usize) {
-    let mut bytes: u64 = 0;
-    let mut files: usize = 0;
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return (0, 0),
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.is_dir() {
-            let (b, f) = dir_size(&path);
-            bytes += b;
-            files += f;
-        } else if meta.is_file() {
-            bytes += meta.len();
-            files += 1;
-        }
-        // Anything else (symlink to nowhere, special file) is skipped.
-    }
-    (bytes, files)
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/store_tests.rs"]
 mod store_tests;

@@ -5,25 +5,6 @@ use std::io::BufWriter;
 use std::sync::Arc;
 use std::thread;
 
-#[test]
-fn dir_size_counts_bytes_and_files_exactly() {
-    let _ws = TempWorkspace::new("store-dirsize");
-    let dir = _ws.path();
-    fs::write(dir.join("a.txt"), "hello").unwrap(); // 5 bytes
-    fs::write(dir.join("b.txt"), "world!").unwrap(); // 6 bytes
-
-    let (bytes, files) = dir_size(dir);
-    assert_eq!(bytes, 11);
-    assert_eq!(files, 2);
-}
-
-#[test]
-fn dir_size_on_missing_dir_is_zero() {
-    let _ws = TempWorkspace::new("store-dirsize-missing");
-    let missing = _ws.path().join("does-not-exist");
-    assert_eq!(dir_size(&missing), (0, 0));
-}
-
 const WRITES_PER_THREAD: usize = 1_000;
 const WRITER_THREADS: usize = 2;
 const STATE_FILE: &str = "state.json";

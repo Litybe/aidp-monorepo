@@ -89,7 +89,7 @@ Sessions of an autonomous native run use the `autonomous` profile: `AskUserQuest
 ## Health
 
 - `aidp doctor` has a `providers` check: for each configured provider, the binary is found and answers `--version`.
-- `GET /api/health` returns a `providers` array of `{id, program, found, version}`. See [gateway-api.md](gateway-api.md).
+- `GET /api/diagnostics` returns a `providers` array of `{id, program, found, version}`. See [gateway-api.md](gateway-api.md).
 
 ## Testing with FakeProvider
 

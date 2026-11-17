@@ -53,7 +53,13 @@ const UPPER_CASE_ENCODINGS: &str = " GZIP ,BR ";
 const WILDCARD: &str = "*";
 const DEEP_ROUTES: &[&str] = &["/board", "/board/GH-12", "/inbox/", "/issues/GH-3.5"];
 const MISSING_ASSETS: &[&str] = &["/assets/missing.js", "/missing.css", "/assets/gone.woff2"];
-const API_PATHS: &[&str] = &["/api", "/api/", "/api/health", "/api/events"];
+const API_PATHS: &[&str] = &[
+    "/api",
+    "/api/",
+    "/api/health",
+    "/api/diagnostics",
+    "/api/events",
+];
 const NOT_API_PATHS: &[&str] = &["/", "/apiary", "/board/api", "//api/health"];
 const TRAVERSALS: &[&str] = &[
     "/../secret.txt",

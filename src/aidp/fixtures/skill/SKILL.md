@@ -30,13 +30,13 @@ update it, and `cargo clean` no longer breaks a running session.
 `aidp doctor`'s `aidp_on_path` check fails (exit 6) when the first `aidp` on PATH is absent, a
 `target/debug` or worktree build, a different binary from the running one, or older than the sources
 (slugs `absent`, `target_build`, `mismatch`, `older_than_running`, `older_than_sources`); the fix is
-`/pipeline-setup-v7`. The gateway reports the same verdict as the `aidpBinary` block of `GET /api/health`.
+`/pipeline-setup-v7`. The gateway reports the same verdict as the `aidpBinary` block of `GET /api/diagnostics`.
 
 Agent providers: `~/.aidp/config.json` may hold a `providers` key (default provider, per-provider
 `program`/`args`, tier-to-model map). A stage picks its provider by: stage `provider:`, then template
 `settings.providers.<role>`, then launch override, then `providers.default`, then `claude`; an unknown
 provider is refused by name. `aidp doctor` has a `providers` check (binary present, `--version`) and
-`GET /api/health` lists `providers[]`. See `docs/providers.md`.
+`GET /api/diagnostics` lists `providers[]`. See `docs/providers.md`.
 
 **LOC-32:** `aidp-core` exposes four small ports so the rest of the workspace stops calling the system
 directly: `clock.rs` (`Clock`/`SystemClock`/`FixedClock`), `id.rs` (`IdGen`/`SystemIdGen`/`FixedIdGen`),
@@ -729,7 +729,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
   auth gate (`AIDP_UI_TOKEN`, `AIDP_READ_ONLY`), the LOC-26 access policy (`AIDP_ALLOWED_ORIGINS`
   for mutating cross-origin calls and CORS, header-only tokens with no `?token=`, single-use SSE
   tokens via `POST /api/events/token`, the `X-Hub-Signature-256` webhook signature), the request-body bound (`AIDP_MAX_BODY_BYTES`,
-  `413`), `GET /api/health` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
+  `413`), `GET /api/diagnostics` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
   state-dir size, orphaned sessions), the adaptive CI probe (`GET /api/ci/probe-state`), the
   shell-free `claude` spawn and its `AIDP_CLAUDE_BIN` override, and the `POST /api/sessions` input
   validation (`permissionMode`/`effort` enums, `model` allow-list). It also covers the LOC-29

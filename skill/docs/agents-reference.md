@@ -176,7 +176,7 @@ and a stalled SSE client is disconnected with one `overflow` bus event; every ou
 a shared ureq agent with explicit connect/read/write timeouts, and a test forbids ureq free functions
 in `crates/*/src/`; `POST /api/dispatcher/tick` runs the local tick, and any tick can answer
 `{"mode":"busy"}`; the automations scheduler never overlaps two runs of one automation
-(`automation.skipped`, `skipped: "already running"`); `GET /api/health` gains a `threads` object and
+(`automation.skipped`, `skipped: "already running"`); `GET /api/diagnostics` gains a `threads` object and
 caches its probes; `tokio` is gone from the dependency tree — see
 [Concurrency and resource bounds — LOC-29](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#concurrency-and-resource-bounds--loc-29).
 Gateway HTTP errors go through `ApiError`, a typed enum mapped to a status and a body of
