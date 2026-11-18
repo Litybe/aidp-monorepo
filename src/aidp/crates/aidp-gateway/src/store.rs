@@ -12,7 +12,7 @@ pub fn ensure_dir(dir: &Path) {
 }
 
 pub fn read_json<T: DeserializeOwned>(file: &Path, fallback: T) -> T {
-    match fs::read_to_string(file) {
+    match aidp_state::read_text_file(file) {
         Ok(txt) => serde_json::from_str(&txt).unwrap_or(fallback),
         Err(_) => fallback,
     }

@@ -14,7 +14,7 @@ pub fn load_notifications_pr() -> NotificationsPrConfig {
 
 /// The PR notification toggles stored in `path`; all on when the file or key is missing or malformed.
 pub fn load_notifications_pr_from(path: &Path) -> NotificationsPrConfig {
-    std::fs::read_to_string(path)
+    aidp_core::text::read_text_file(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|root| root.get(NOTIFICATIONS_KEY)?.get(PR_KEY).cloned())

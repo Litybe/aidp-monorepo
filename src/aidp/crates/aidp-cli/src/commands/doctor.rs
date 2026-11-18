@@ -72,6 +72,7 @@ enum DoctorCheckName {
     LegacyRuns,
     TicketImport,
     ImportGivenUp,
+    ConfigFile,
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
@@ -359,6 +360,9 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     if let Some(check) = vs.root.as_deref().and_then(ticket_import_check) {
         checks.push(check);
     }
+    if let Some(check) = vs.root.as_deref().and_then(config_file_check) {
+        checks.push(check);
+    }
     if let Some(check) = vs.root.as_deref().and_then(import_given_up_check) {
         checks.push(check);
     }
@@ -383,6 +387,22 @@ fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
                 "{unreadable} legacy ticket note(s) failed to import and are not in the database"
             ),
             Some("fix the notes under <vault>/TODO, then run `aidp ticket import --retry`".into()),
+        )
+    })
+}
+
+/// `config.yaml` or `routing.yaml` that does not parse: blocking, the daemon stays paused and never rewrites it.
+fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
+    let root = Path::new(vault_root);
+    if !root.is_dir() {
+        return None;
+    }
+    aidp_tickets::config::config_error(root).map(|error| {
+        DoctorCheck::new(
+            DoctorCheckName::ConfigFile,
+            false,
+            error,
+            Some("fix the YAML by hand (UTF-8, BOM or UTF-16 are accepted); aidp never rewrites an invalid file".into()),
         )
     })
 }

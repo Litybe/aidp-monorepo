@@ -140,9 +140,13 @@ fn todo_file(vault: &Path, name: &str) -> PathBuf {
 }
 
 fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
-    match std::fs::read_to_string(file) {
+    match aidp_state::read_text_file(file) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(failure(
+            ApiStatus::Conflict,
+            format!("{} cannot be edited: {error}", file.display()),
+        )),
         Err(error) => Err(failure(ApiStatus::Io, error)),
     }
 }

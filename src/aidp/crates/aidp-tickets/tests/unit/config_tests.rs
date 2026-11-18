@@ -1,6 +1,7 @@
 //! Tests for the Jira defaults of the dispatcher configuration.
 
 use super::*;
+use std::fs;
 
 /// Dispatcher config selecting the flow launch mode.
 const FLOW_LAUNCH_CONFIG: &str = "dispatcher:\n  launch: flow\n";
@@ -151,4 +152,41 @@ fn routing_loads_a_well_formed_full_file() {
         routing.template_for("cheat-alerts-service"),
         Some("dev-csharp")
     );
+}
+
+/// A BOM (UTF-8) or a UTF-16 file reads as the YAML it holds, never as defaults.
+#[test]
+fn a_config_file_with_a_bom_or_in_utf16_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    let text = "dispatcher:\n  paused: true\n  slots: 7\n";
+    let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+    utf8.extend_from_slice(text.as_bytes());
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    for bytes in [utf8, utf16] {
+        fs::write(&file, &bytes).unwrap();
+        let config = load_dir(dir.path());
+        assert!(config.dispatcher.paused);
+        assert_eq!(config.dispatcher.slots, 7);
+        assert_eq!(config_error_dir(dir.path()), None);
+    }
+}
+
+/// An unparseable `config.yaml` or `routing.yaml` is reported with its file name; blank or absent is fine.
+#[test]
+fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+    fs::write(dir.path().join(CONFIG_FILE), "  \n").unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+    fs::write(dir.path().join(CONFIG_FILE), "dispatcher: [oops\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+    fs::write(dir.path().join(CONFIG_FILE), "dispatcher:\n  slots: many\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+    fs::write(dir.path().join(CONFIG_FILE), "").unwrap();
+    fs::write(dir.path().join(ROUTING_FILE), "repos: {a\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(ROUTING_FILE));
 }

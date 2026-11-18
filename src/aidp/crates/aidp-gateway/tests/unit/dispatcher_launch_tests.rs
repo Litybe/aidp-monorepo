@@ -123,6 +123,7 @@ fn rig(tag: &str, config: &str) -> Rig {
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };

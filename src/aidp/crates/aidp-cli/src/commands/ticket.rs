@@ -67,6 +67,9 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
 /// Serves the verbs that work on the local store, with no daemon.
 fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
     let vault = ticket_vault_root_for(ctx, loc)?;
+    if vault.is_dir() {
+        aidp_tickets::config::require_valid(&vault)?;
+    }
     let store = TicketStore::open(&vault)?;
     match op {
         Op::New {

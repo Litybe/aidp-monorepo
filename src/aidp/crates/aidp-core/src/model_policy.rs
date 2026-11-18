@@ -19,7 +19,7 @@ const CLI_SEPARATOR: char = '=';
 
 /// The policy of the config file `config_file`; a missing or invalid file yields an empty policy.
 pub fn load_policy(config_file: &Path) -> ModelPolicy {
-    let Ok(text) = std::fs::read_to_string(config_file) else {
+    let Ok(text) = aidp_state::read_text_file(config_file) else {
         return ModelPolicy::new();
     };
     let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
