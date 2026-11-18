@@ -26,3 +26,5 @@ pub const BUSY_TIMEOUT_MS: u64 = 5000;
 pub const DROP_CHECKPOINT_WAIT_MS: u64 = 250;
 /// Statement that folds the `-wal` file into the database and truncates it to zero bytes.
 pub const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
+/// Pause between two attempts to switch a freshly created file to WAL.
+pub const WAL_RETRY_SLEEP_MS: u64 = 10;
