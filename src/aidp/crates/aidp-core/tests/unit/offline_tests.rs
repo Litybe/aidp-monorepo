@@ -64,6 +64,24 @@ fn the_real_runner_refuses_git_push_fetch_and_pull_while_the_switch_is_on() {
             "{verb}: {refused}"
         );
     }
+    let scratch_dir = scratch.path().to_string_lossy().to_string();
+    let global_option_cases: [Vec<&str>; 4] = [
+        vec!["-C", scratch_dir.as_str(), "fetch", "origin"],
+        vec!["-c", "k=v", "push"],
+        vec!["--git-dir=x", "-c", "k=v", "pull"],
+        vec!["--work-tree", "w", "--no-pager", "fetch"],
+    ];
+    for case in global_option_cases {
+        let spec = ProcessSpec::new("git").args(case.iter().map(|arg| arg.to_string()));
+        let refused = OsProcessRunner.output(&spec).unwrap_err();
+        assert!(
+            refused.to_string().contains(OFFLINE_ENV),
+            "{case:?}: {refused}"
+        );
+    }
+    let status = ProcessSpec::new("git").args(["-C", scratch_dir.as_str(), "status"]);
+    let not_refused = OsProcessRunner.output(&status);
+    assert!(not_refused.is_ok() || !not_refused.unwrap_err().to_string().contains(OFFLINE_ENV));
     let local = OsProcessRunner
         .output(&ProcessSpec::new("git").args(vec!["--version".to_string()]))
         .unwrap();
