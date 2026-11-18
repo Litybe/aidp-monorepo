@@ -92,7 +92,11 @@ stages:
         null), view (side | low top-down | high top-down; Sidescroller = side),
         size (int px), pose, directions (list of north|south|east|west; « dos »
         = north, « face » = south), animations [{tag, direction, frames,
-        keep_first_frame, description}]}. A missing row or table = null.
+        keep_first_frame, description}], vfx {tool, base_sprite (path),
+        placement, effect, export} for an effect table (rows Outil, Sprite de
+        base, Placement, Effet, Export)}. A missing row or table = null. A VFX
+        is built with `vfx_workbench` on its base animation sprite and only
+        the effect is exported.
         Input `source` (character:<id> or a path) still wins over ref_image /
         character_id. (6) Write context.json: repo, projectRoot, baseBranch,
         branch, issue (number or null), title, request, criteria (list),
