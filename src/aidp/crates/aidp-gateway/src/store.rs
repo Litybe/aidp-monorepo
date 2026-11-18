@@ -37,11 +37,58 @@ pub fn read_json_checked<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, 
         .map_err(|error| error.to_string())
 }
 
+/// The list at `file` and the reason it was not loaded: a missing file is an empty list, an
+/// unreadable one is an empty list that its owner must never save over.
+pub fn load_list<T: DeserializeOwned>(file: &Path) -> (Vec<T>, Option<String>) {
+    match read_json_checked::<Vec<T>>(file) {
+        Ok(list) => (list.unwrap_or_default(), None),
+        Err(error) => {
+            tracing::error!(
+                "{} cannot be read, it is left untouched: {error}",
+                file.display()
+            );
+            (Vec::new(), Some(error))
+        }
+    }
+}
+
+/// The refusal of a write to `file` when its load failed with `load_error`.
+pub fn ensure_writable(file: &Path, load_error: Option<&str>) -> anyhow::Result<()> {
+    match load_error {
+        Some(error) => anyhow::bail!(
+            "{} cannot be read and is left untouched: {error}",
+            file.display()
+        ),
+        None => Ok(()),
+    }
+}
+
+/// The unreadable-document report of `relative` under `state_dir` holding a `T`, when it is one.
+pub fn document_error_of<T: DeserializeOwned>(
+    state_dir: &Path,
+    relative: &str,
+) -> Option<UnreadableDocument> {
+    read_json_checked::<T>(&state_dir.join(relative))
+        .err()
+        .map(|error| UnreadableDocument {
+            file: relative.to_string(),
+            error: format!("{relative}: {error}"),
+        })
+}
+
 /// Every gateway JSON document under `state_dir` that exists but cannot be read.
 pub fn unreadable_documents(state_dir: &Path) -> Vec<UnreadableDocument> {
-    crate::automations::document_error(state_dir)
-        .into_iter()
-        .collect()
+    [
+        crate::automations::document_error(state_dir),
+        crate::projects::document_error(state_dir),
+        crate::presets::document_error(state_dir),
+        crate::queue::document_error(state_dir),
+        crate::doctor::store::document_error(state_dir),
+        crate::pr_marks::document_error(state_dir),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Extension appended to every temporary document written by [`write_json`].

@@ -1,7 +1,7 @@
 //! The project registry: the repos the gateway may launch sessions in.
 
 use crate::ids::new_id;
-use crate::store::{read_json, write_json};
+use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::sync::lock;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -50,6 +50,7 @@ impl Project {
 
 pub struct Projects {
     file: PathBuf,
+    load_error: Option<String>,
     list: Mutex<Vec<Project>>,
 }
 
@@ -72,10 +73,15 @@ fn basename(p: &str) -> String {
         .unwrap_or_else(|| p.to_string())
 }
 
+/// The unreadable-document report of `projects.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<Vec<Project>>(state_dir, PROJECTS_FILE)
+}
+
 impl Projects {
     pub fn load(dir: &Path) -> Self {
         let file = dir.join(PROJECTS_FILE);
-        let mut list: Vec<Project> = read_json(&file, Vec::new());
+        let (mut list, load_error): (Vec<Project>, _) = load_list(&file);
         for p in &mut list {
             p.path = to_forward_slashes(&p.path)
                 .trim_end_matches(SLASH)
@@ -84,11 +90,15 @@ impl Projects {
         }
         Projects {
             file,
+            load_error,
             list: Mutex::new(list),
         }
     }
 
     fn save(&self, list: &[Project]) {
+        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
+            return;
+        }
         if let Err(e) = write_json(&self.file, &list) {
             tracing::warn!(error = %e, "cannot save projects");
         }
