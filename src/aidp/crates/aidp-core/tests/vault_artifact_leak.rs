@@ -129,6 +129,7 @@ fn reconcile_flags_stray_vault_path_as_leak_not_violation() {
         ],
     );
 
+    aidp_core::run::save(&st).unwrap();
     let outcome = reconcile(&mut st, &done_result());
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
 
@@ -181,6 +182,7 @@ fn reconcile_does_not_flag_vault_shaped_paths_in_legacy_mode() {
         &["commit", "-q", "-m", "implement: legacy artefact"],
     );
 
+    aidp_core::run::save(&st).unwrap();
     let outcome = reconcile(&mut st, &done_result());
     assert!(outcome.is_ok(), "reconcile must succeed: {:?}", outcome);
 

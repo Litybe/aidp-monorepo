@@ -323,3 +323,22 @@ fn fourth_plan_session_on_one_key_is_queued() {
     );
     assert_eq!(queue_reason(true), QueueReason::ReadOnlyCeiling);
 }
+
+const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
+const QUEUE_FILE_NAME: &str = "queue.json";
+
+#[test]
+fn a_corrupt_queue_file_is_never_overwritten_and_is_reported() {
+    let workspace = temp_dir("corrupt");
+    let dir = workspace.path();
+    let file = dir.join(QUEUE_FILE_NAME);
+    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
+    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    queue.enqueue(entry("p1", 0, "2026-01-01T00:00:00Z"));
+    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
+    let files: Vec<String> = crate::store::unreadable_documents(dir)
+        .into_iter()
+        .map(|document| document.file)
+        .collect();
+    assert_eq!(files, vec![QUEUE_FILE_NAME.to_string()]);
+}

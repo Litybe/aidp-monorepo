@@ -85,17 +85,17 @@ fn env(tag: &str) -> Env {
 }
 
 fn boot(env: &Env, projects: Vec<Value>) -> (ServeHandle, u16) {
-    let state: &'static TempWorkspace = Box::leak(Box::new(TempWorkspace::new("gw-manual-state")));
-    fs::write(state.path().join(".defaults-seeded"), "").unwrap();
+    let state_dir = aidp_tickets::state_access::state_dir(env.vault.path()).unwrap();
+    fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
     fs::write(
-        state.path().join("projects.json"),
+        state_dir.join("projects.json"),
         serde_json::to_vec(&projects).unwrap(),
     )
     .unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state.path().to_path_buf(),
+        state_dir,
         vault_root: env.vault.path().to_path_buf(),
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),
@@ -146,8 +146,7 @@ fn stored(vault: &Path) -> Ticket {
 }
 
 fn write_dispatcher_config(vault: &Path, yaml: &str) {
-    TicketStore::open(vault).unwrap();
-    fs::write(vault.join("TODO").join("config.yaml"), yaml).unwrap();
+    aidp_tickets::testing::write_config(vault, yaml);
 }
 
 fn start_path() -> String {

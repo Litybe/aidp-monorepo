@@ -18,8 +18,6 @@ use std::time::Duration;
 const CONFIG_FLOW: &str = include_str!("../fixtures/dispatcher_launch/config_flow.yaml");
 const CONFIG_SESSION: &str = include_str!("../fixtures/dispatcher_launch/config_session.yaml");
 const FLOW_FIXTURE_DIR: &str = "tests/fixtures/dispatcher_launch";
-const TODO_FOLDER: &str = "TODO";
-const CONFIG_NAME: &str = "config.yaml";
 const SERVICE: &str = "svc";
 const REPO: &str = "launch-repo";
 const KEY: &str = "FLOW-1";
@@ -86,9 +84,7 @@ struct Rig {
 fn rig(tag: &str, config: &str) -> Rig {
     let vault = TempWorkspace::new(&format!("dispatcher-launch-vault-{tag}"));
     let state = TempWorkspace::new(&format!("dispatcher-launch-state-{tag}"));
-    let todo = vault.path().join(TODO_FOLDER);
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(todo.join(CONFIG_NAME), config).unwrap();
+    aidp_tickets::testing::write_config(vault.path(), config);
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(state.path()));
     let sessions = SessionManager::load(state.path(), bus.clone(), projects.clone());
@@ -121,11 +117,13 @@ fn rig(tag: &str, config: &str) -> Rig {
         projects,
         bus,
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
@@ -387,11 +385,7 @@ const ROUTING_LANES: &str = include_str!("../fixtures/dispatcher_launch/routing_
 /// A rig whose project is named `SERVICE`, with the lane config and routing, flows attached.
 fn lane_rig(tag: &str) -> Rig {
     let rig = rig(tag, CONFIG_LANES);
-    std::fs::write(
-        rig._vault.path().join(TODO_FOLDER).join("routing.yaml"),
-        ROUTING_LANES,
-    )
-    .unwrap();
+    aidp_tickets::testing::write_routing(rig._vault.path(), ROUTING_LANES);
     let project = rig._state.child(SERVICE);
     std::fs::create_dir_all(&project).unwrap();
     rig.dispatcher.projects.add(project.to_str().unwrap());

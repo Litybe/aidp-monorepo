@@ -289,7 +289,7 @@ pub fn drain_journal(cursor: &mut JournalCursor, journal: &Path) -> Vec<Value> {
 /// is a liveness feature — the session's stdout stream goes silent for the
 /// run's entire duration — and each poll here is an incremental byte-range
 /// read of a small local file (the largest real journal is a few tens of
-/// KB), not `runs.rs`'s full JSON parse of `run-state.json`.
+/// KB), not `runs.rs`'s full read of the stored run state.
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Drain the journal and call `on_progress` once per payload, inserting

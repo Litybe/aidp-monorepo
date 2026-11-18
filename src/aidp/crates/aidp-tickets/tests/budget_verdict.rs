@@ -10,9 +10,6 @@
 //! Every fixture below builds a "fresh" window with `resets_at_s * 1000 >
 //! now_ms` unless a test is deliberately exercising staleness.
 
-use std::fs;
-use std::path::PathBuf;
-
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::budget::{
     verdict, BudgetStats, RateSnapshot, Sample, Verdict, Window, WindowKind,
@@ -108,17 +105,6 @@ fn assert_close(actual: f64, expected: f64, msg: &str) {
         (actual - expected).abs() < 1e-9,
         "{msg}: expected {expected}, got {actual}"
     );
-}
-
-/// A nanosecond-suffixed temp dir, the pattern this crate's other tests
-/// already use (see `tests/plan_dispatch.rs::temp_dir_with_suffix` and
-/// Mirrors the private `BudgetStats::path` layout so a test can read back
-/// what `save` wrote without a public accessor for it.
-fn budget_stats_path(vault_root: &std::path::Path) -> PathBuf {
-    vault_root
-        .join("TODO")
-        .join(".state")
-        .join("budget-stats.json")
 }
 
 // ---------------------------------------------------------------------
@@ -438,8 +424,11 @@ fn percentiles_are_computed_over_at_most_the_last_30_samples() {
     let _workspace = TempWorkspace::new("budget-verdict-percentile-cap");
     let root = _workspace.path();
     stats.save(root).expect("save must succeed");
-    let text = fs::read_to_string(budget_stats_path(root)).expect("read budget-stats.json");
-    let json: serde_json::Value = serde_json::from_str(&text).expect("valid json");
+    let json: serde_json::Value = aidp_tickets::state_access::load_document(
+        root,
+        aidp_tickets::models::constants::state_keys::META_BUDGET_STATS,
+    )
+    .expect("the saved statistics document");
     assert_eq!(json["templates"]["tmpl"]["samples"], 30);
     assert_eq!(
         json["templates"]["tmpl"]["deltas_5h"]

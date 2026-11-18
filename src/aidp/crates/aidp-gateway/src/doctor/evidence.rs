@@ -1,6 +1,7 @@
 //! The evidence bundle of an incident: copies of what broke, gathered by the daemon so the
 //! investigation reads files instead of reaching into the daemon.
 
+use crate::flows::store::FlowExport;
 use crate::models::constants::doctor::{
     DAEMON_ERR_LOG, EVIDENCE_DIR, EVIDENCE_INDEX_FILE, LOG_LEVELS, LOG_TAIL_BYTES, LOG_TAIL_LINES,
 };
@@ -8,13 +9,16 @@ use crate::models::native_run_view::NativeRunView;
 use crate::models::DoctorCandidate;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-const FLOW_FILES: [&str; 3] = ["state.json", "journal.jsonl", "runtime.json"];
-const RUN_FILES: [&str; 2] = ["run-state.json", "native-run.json"];
+const FLOW_STATE_EXPORT: &str = "flow-state.json";
+const FLOW_JOURNAL_EXPORT: &str = "flow-journal.jsonl";
+const FLOW_RUNTIME_EXPORT: &str = "flow-runtime.json";
+/// Names of the run documents exported from the database into the bundle.
+const RUN_STATE_EXPORT: &str = "run-state.json";
+const RUN_VIEW_EXPORT: &str = "native-run.json";
 const STAGE_FILE_EXTENSIONS: [&str; 2] = ["json", "md"];
 const STAGE_FILE_MAX_BYTES: u64 = 64 * 1024;
-const FLOW_PREFIX: &str = "flow-";
 const STAGES_DIR: &str = "stages";
 const LOG_FILE: &str = "daemon.err.log.tail";
 const PR_FILE: &str = "pr-status.json";
@@ -25,8 +29,8 @@ const INCIDENT_KEY: &str = "incident";
 /// What the bundle is built from.
 pub struct EvidenceSource<'a> {
     pub candidate: &'a DoctorCandidate,
-    /// `Pipelines/<repo>/<KEY>/flow/` of the flow, when the incident has one.
-    pub flow_dir: Option<PathBuf>,
+    /// State, runtime and journal of the flow exported from the database, when it has one.
+    pub flow: Option<FlowExport>,
     pub run: Option<NativeRunView>,
     pub state_dir: &'a Path,
     pub pr_status: Option<Value>,
@@ -40,19 +44,21 @@ pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Resul
     let evidence = bundle.join(EVIDENCE_DIR);
     std::fs::create_dir_all(&evidence)?;
     let mut files = Vec::new();
-    if let Some(flow_dir) = &source.flow_dir {
-        for name in FLOW_FILES {
-            copy_into(
-                &flow_dir.join(name),
-                &evidence.join(format!("{FLOW_PREFIX}{name}")),
-                &mut files,
-            );
-        }
+    if let Some(flow) = &source.flow {
+        write_text(&evidence.join(FLOW_STATE_EXPORT), &flow.state, &mut files);
+        write_text(
+            &evidence.join(FLOW_JOURNAL_EXPORT),
+            &flow.journal,
+            &mut files,
+        );
+        write_text(
+            &evidence.join(FLOW_RUNTIME_EXPORT),
+            &flow.runtime,
+            &mut files,
+        );
     }
     if let Some(run) = &source.run {
-        for name in RUN_FILES {
-            copy_into(&run.run_dir.join(name), &evidence.join(name), &mut files);
-        }
+        export_run(&run.run_id, &run.run_dir, &evidence, &mut files);
         copy_stage_files(&run.run_dir, &evidence.join(STAGES_DIR), &mut files);
     }
     let needles = needles(source.candidate);
@@ -76,6 +82,27 @@ pub fn write_bundle(bundle: &Path, source: &EvidenceSource<'_>) -> anyhow::Resul
         &mut files,
     );
     Ok(files)
+}
+
+/// Writes the stored state and daemon view of the run into the bundle, from the database.
+fn export_run(run_id: &str, run_dir: &Path, evidence: &Path, files: &mut Vec<String>) {
+    let Ok((database, _)) = aidp_state::resolve_for_vault(run_dir) else {
+        return;
+    };
+    let Ok(Some(record)) = aidp_core::run::find(&database, run_id) else {
+        return;
+    };
+    if let Ok(text) = serde_json::to_string_pretty(&record.state) {
+        write_text(&evidence.join(RUN_STATE_EXPORT), &text, files);
+    }
+    if let Some(view) = record
+        .native
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|value| serde_json::to_string_pretty(&value).ok())
+    {
+        write_text(&evidence.join(RUN_VIEW_EXPORT), &view, files);
+    }
 }
 
 fn needles(candidate: &DoctorCandidate) -> Vec<String> {

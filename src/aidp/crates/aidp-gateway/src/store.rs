@@ -12,10 +12,83 @@ pub fn ensure_dir(dir: &Path) {
 }
 
 pub fn read_json<T: DeserializeOwned>(file: &Path, fallback: T) -> T {
-    match fs::read_to_string(file) {
+    match aidp_state::read_text_file(file) {
         Ok(txt) => serde_json::from_str(&txt).unwrap_or(fallback),
         Err(_) => fallback,
     }
+}
+
+/// A gateway JSON document that exists but cannot be read or parsed.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UnreadableDocument {
+    pub file: String,
+    pub error: String,
+}
+
+/// The document at `file`: `Ok(None)` when it does not exist, `Err` when it exists but cannot be
+/// read or parsed.
+pub fn read_json_checked<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, String> {
+    if !file.exists() {
+        return Ok(None);
+    }
+    let text = aidp_state::read_text_file(file).map_err(|error| error.to_string())?;
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// The list at `file` and the reason it was not loaded: a missing file is an empty list, an
+/// unreadable one is an empty list that its owner must never save over.
+pub fn load_list<T: DeserializeOwned>(file: &Path) -> (Vec<T>, Option<String>) {
+    match read_json_checked::<Vec<T>>(file) {
+        Ok(list) => (list.unwrap_or_default(), None),
+        Err(error) => {
+            tracing::error!(
+                "{} cannot be read, it is left untouched: {error}",
+                file.display()
+            );
+            (Vec::new(), Some(error))
+        }
+    }
+}
+
+/// The refusal of a write to `file` when its load failed with `load_error`.
+pub fn ensure_writable(file: &Path, load_error: Option<&str>) -> anyhow::Result<()> {
+    match load_error {
+        Some(error) => anyhow::bail!(
+            "{} cannot be read and is left untouched: {error}",
+            file.display()
+        ),
+        None => Ok(()),
+    }
+}
+
+/// The unreadable-document report of `relative` under `state_dir` holding a `T`, when it is one.
+pub fn document_error_of<T: DeserializeOwned>(
+    state_dir: &Path,
+    relative: &str,
+) -> Option<UnreadableDocument> {
+    read_json_checked::<T>(&state_dir.join(relative))
+        .err()
+        .map(|error| UnreadableDocument {
+            file: relative.to_string(),
+            error: format!("{relative}: {error}"),
+        })
+}
+
+/// Every gateway JSON document under `state_dir` that exists but cannot be read.
+pub fn unreadable_documents(state_dir: &Path) -> Vec<UnreadableDocument> {
+    [
+        crate::automations::document_error(state_dir),
+        crate::projects::document_error(state_dir),
+        crate::presets::document_error(state_dir),
+        crate::queue::document_error(state_dir),
+        crate::doctor::store::document_error(state_dir),
+        crate::pr_marks::document_error(state_dir),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Extension appended to every temporary document written by [`write_json`].
@@ -121,6 +194,63 @@ pub fn read_jsonl<T: DeserializeOwned>(file: &Path) -> Vec<T> {
     read_jsonl_bounded(file).items
 }
 
+/// One page of a JSONL log read forward: the records, the lines consumed after the skipped ones
+/// and the byte offset after the last consumed line (`None` when the file ended inside the skip).
+pub struct JsonlPage<T> {
+    pub items: Vec<T>,
+    pub lines: usize,
+    pub offset: Option<u64>,
+}
+
+/// Up to `limit` records of a JSONL log, starting at byte `offset` when known, else after the
+/// first `skip` non-blank lines. A last line still being written is left for the next read;
+/// malformed lines are consumed without yielding a record.
+pub fn read_jsonl_page<T: DeserializeOwned>(
+    file: &Path,
+    offset: Option<u64>,
+    skip: usize,
+    limit: usize,
+) -> JsonlPage<T> {
+    let mut position = offset.unwrap_or(0);
+    let mut to_skip = if offset.is_some() { 0 } else { skip };
+    let mut page = JsonlPage {
+        items: Vec::new(),
+        lines: 0,
+        offset: None,
+    };
+    let Ok(mut handle) = fs::File::open(file) else {
+        return page;
+    };
+    if handle.seek(SeekFrom::Start(position)).is_err() {
+        return page;
+    }
+    let mut reader = std::io::BufReader::new(handle);
+    let mut line = Vec::new();
+    while page.lines < limit {
+        line.clear();
+        let read = match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            Ok(read) if read > 0 && line.last() == Some(&b'\n') => read,
+            _ => break,
+        };
+        position += read as u64;
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if to_skip > 0 {
+            to_skip -= 1;
+            continue;
+        }
+        page.lines += 1;
+        if let Ok(item) = serde_json::from_str(text) {
+            page.items.push(item);
+        }
+    }
+    page.offset = (to_skip == 0).then_some(position);
+    page
+}
+
 /// Records of the last [`MAX_SCAN_BYTES`] of a JSONL log, oldest first,
 /// scanned backwards in [`CHUNK_SIZE`] chunks. Blank and malformed lines
 /// are skipped, a trailing `\r` is stripped, and when the window stops
@@ -189,36 +319,6 @@ fn collect_lines_newest_first<T: DeserializeOwned>(region: &[u8], sink: &mut Vec
             sink.push(item);
         }
     }
-}
-
-/// Recursive size of `dir`: `(total bytes, file count)`. Never panics —
-/// an unreadable directory or entry (permissions, a broken symlink, a
-/// concurrent delete) is simply skipped rather than propagated, since this
-/// exists only to report an approximate state-dir footprint for
-/// `GET /api/health`.
-pub fn dir_size(dir: &Path) -> (u64, usize) {
-    let mut bytes: u64 = 0;
-    let mut files: usize = 0;
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return (0, 0),
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.is_dir() {
-            let (b, f) = dir_size(&path);
-            bytes += b;
-            files += f;
-        } else if meta.is_file() {
-            bytes += meta.len();
-            files += 1;
-        }
-        // Anything else (symlink to nowhere, special file) is skipped.
-    }
-    (bytes, files)
 }
 
 #[cfg(test)]

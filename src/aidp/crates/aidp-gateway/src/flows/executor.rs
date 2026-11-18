@@ -12,14 +12,14 @@ use super::registry::{
     ActionContext, PipelineLaunch, ProbeContext, Registry, SessionStart, SessionState,
     DEFAULT_AUTONOMOUS, WITH_AUTONOMOUS, WITH_AUTO_APPROVE_GATES, WITH_ENGINE,
 };
-use super::store::{is_active, FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
+use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
-use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY, TICKETS_DIR};
+use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
@@ -330,7 +330,7 @@ impl Executor {
             return;
         };
         let vault = self.store.vault_root();
-        if !vault.join(TICKETS_DIR).is_dir() {
+        if !vault.is_dir() {
             return;
         }
         if let Err(error) = self.write_ticket_status(vault, state, target) {
@@ -346,34 +346,35 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let tickets = TicketStore::open(vault)?;
         let ticket_key = pipeline_inputs::ticket_key(state);
-        let (mut ticket, body, extra) = tickets.get(ticket_key)?;
-        let from = ticket.status;
-        let flow_changed = ticket.autopilot.flow.as_deref() != Some(state.def.id.as_str());
-        if from == target && !flow_changed {
-            return Ok(());
-        }
-        let moves = from != target;
-        if moves {
-            guard(from, target, Actor::Flow, false)?;
-            ticket.status = target;
-        }
-        if target == Status::Blocked {
-            let refused = state.steps.values().any(|step| {
-                step.status == StepStatus::Escalated
-                    && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
-            });
-            let reason = if refused {
-                FlowTicketReason::Budget
-            } else if state.status == FlowStatus::Failed {
-                FlowTicketReason::Failed
-            } else {
-                FlowTicketReason::Escalated
-            };
-            ticket.autopilot.blocked_reason = Some(reason.as_str().to_string());
-        }
-        ticket.autopilot.flow = Some(state.def.id.clone());
-        tickets.save(&mut ticket, &body, &extra)?;
-        if moves {
+        let from = tickets.update(ticket_key, |ticket, _, _| {
+            let from = ticket.status;
+            let flow_changed = ticket.autopilot.flow.as_deref() != Some(state.def.id.as_str());
+            if from == target && !flow_changed {
+                return Ok(None);
+            }
+            let moves = from != target;
+            if moves {
+                guard(from, target, Actor::Flow, false)?;
+                ticket.status = target;
+            }
+            if target == Status::Blocked {
+                let refused = state.steps.values().any(|step| {
+                    step.status == StepStatus::Escalated
+                        && step.reason.as_deref() == Some(StepReason::TicketBudget.as_str())
+                });
+                let reason = if refused {
+                    FlowTicketReason::Budget
+                } else if state.status == FlowStatus::Failed {
+                    FlowTicketReason::Failed
+                } else {
+                    FlowTicketReason::Escalated
+                };
+                ticket.autopilot.blocked_reason = Some(reason.as_str().to_string());
+            }
+            ticket.autopilot.flow = Some(state.def.id.clone());
+            Ok(Some((from, moves)))
+        })?;
+        if let Some((from, true)) = from {
             ledger::append(
                 vault,
                 &ledger::Event {
@@ -1209,13 +1210,8 @@ impl Executor {
         if self.stopping.load(Ordering::SeqCst) {
             return 0;
         }
-        self.restore_resources();
-        let mut active: Vec<IndexEntry> = self
-            .store
-            .index()
-            .into_values()
-            .filter(|entry| is_active(entry.status))
-            .collect();
+        let mut active: Vec<IndexEntry> = self.store.index_active().into_values().collect();
+        self.restore_resources(&active);
         if let Some(owner_id) = owner_id {
             if let Some(position) = active.iter().position(|entry| {
                 self.store
@@ -1323,13 +1319,8 @@ impl Executor {
     }
 
     /// Rebuilds the holders from the persisted runs: a running pipeline step with a resource holds it.
-    fn restore_resources(self: &Arc<Self>) {
-        for entry in self
-            .store
-            .index()
-            .into_values()
-            .filter(|entry| is_active(entry.status))
-        {
+    fn restore_resources(self: &Arc<Self>, active: &[IndexEntry]) {
+        for entry in active {
             let Ok((_, state)) = self.load(&entry.key) else {
                 continue;
             };

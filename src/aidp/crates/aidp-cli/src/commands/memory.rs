@@ -24,9 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const PIPELINES_PREFIX: &str = "Pipelines";
-const TICKETS_DIR: &str = "TODO";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
-const TICKET_EXTENSION: &str = "md";
 const REF_SEPARATOR: char = ':';
 const NO_RESULT: &str = "Aucun resultat.";
 const NO_MEMORY: &str = "Aucune memoire.";
@@ -553,11 +551,6 @@ pub(super) fn extra_roots(ctx: &Ctx, project: &ProjectRef) -> Vec<IndexRoot> {
             prefix: format!("{PIPELINES_PREFIX}/{repo}"),
         },
         IndexRoot {
-            source: Source::Ticket,
-            dir: vault.root.join(TICKETS_DIR).join(&repo),
-            prefix: format!("{TICKETS_DIR}/{repo}"),
-        },
-        IndexRoot {
             source: Source::Knowledge,
             dir: vault.knowledge_dir(&repo),
             prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
@@ -579,12 +572,9 @@ fn ticket_mirror(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String>
     let vault = ctx.vault_override()?;
     let issue = safe_issue(issue)?;
     let repo = aidp_core::vault::repo_segment(&project.root);
-    let file: PathBuf = vault
-        .root
-        .join(TICKETS_DIR)
-        .join(repo)
-        .join(format!("{issue}.{TICKET_EXTENSION}"));
-    std::fs::read_to_string(file).ok()
+    aidp_tickets::store::TicketStore::open(&vault.root)
+        .ok()?
+        .note_text(issue, &repo)
 }
 
 fn issue_text(ctx: &Ctx, project: &ProjectRef, issue: &str) -> Option<String> {

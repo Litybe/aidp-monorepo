@@ -431,3 +431,25 @@ fn automation_start_request_is_autonomous() {
     );
     assert_eq!(request.env, autonomous_env());
 }
+
+const CORRUPT_AUTOMATIONS: &str = "[{ \"id\": \"broken";
+const AUTOMATIONS_FILE_NAME: &str = "automations.json";
+
+#[test]
+fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
+    let workspace = TempWorkspace::new("automations-corrupt");
+    let dir = workspace.path();
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join(AUTOMATIONS_FILE_NAME);
+    std::fs::write(&file, CORRUPT_AUTOMATIONS).unwrap();
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(Projects::load(dir));
+    let sessions = SessionManager::load(dir, bus.clone(), projects.clone());
+    let engine = AutomationEngine::load(dir, sessions, projects, bus);
+    assert!(engine.upsert(noop_automation("created")).is_err());
+    assert!(!engine.delete("anything"));
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        CORRUPT_AUTOMATIONS.as_bytes()
+    );
+}

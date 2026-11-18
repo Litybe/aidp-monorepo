@@ -10,11 +10,12 @@ members = [
   "crates/aidp-testkit",
   "crates/aidp-agents",
   "crates/aidp-memory",
+  "crates/aidp-state",
   "crates/aidp-workspace-hack",
 ]
 
 [workspace.package]
-version = "7.11.0"
+version = "7.13.0"
 edition = "2021"
 license = "MIT"
 authors = ["aidp v4"]

@@ -15,6 +15,7 @@ pub mod http_routes;
 pub mod policy;
 pub mod ports;
 pub mod preconditions;
+pub mod run_text_cache;
 pub mod store;
 pub mod transient;
 
@@ -22,14 +23,16 @@ use crate::flows::executor::Executor;
 use crate::flows::facts;
 use crate::flows::registry::SessionState;
 use crate::flows::registry::{FlowAction, SubprocessAction};
+use crate::flows::store::FlowExport;
 use crate::flows::FlowEngine;
 use crate::models::constants::doctor::{
     AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
     DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
-    EVIDENCE_DIR, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT, INVESTIGATION_RETRY_DELAY_MS,
-    MAX_ACTIONS_PER_INCIDENT, MAX_INVESTIGATION_FAILURES, MAX_TRANSIENT_RETRIES_PER_TICKET,
-    OBSOLETE_NOTE, PARAM_PATTERN, PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE,
-    SLICE, TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
+    EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
+    INVESTIGATION_RETRY_DELAY_MS, INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT,
+    MAX_INVESTIGATION_FAILURES, MAX_TRANSIENT_RETRIES_PER_TICKET, OBSOLETE_NOTE, PARAM_PATTERN,
+    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX,
+    TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -94,6 +97,10 @@ pub struct Doctor {
     pass: Mutex<()>,
     /// Epoch milliseconds a stuck condition was first seen, by incident id.
     seen: Mutex<BTreeMap<String, i64>>,
+    /// Trimmed views of the runs found final in the last `FRESH_RUN_HOURS`: they can still replace a paused run.
+    recent_final: Mutex<BTreeMap<String, NativeRunView>>,
+    /// The text of [`Doctor::run_text`] by run id, with the row revision it was read at.
+    run_texts: run_text_cache::RunTextCache,
 }
 
 impl Doctor {
@@ -104,6 +111,8 @@ impl Doctor {
             store,
             pass: Mutex::new(()),
             seen: Mutex::new(BTreeMap::new()),
+            recent_final: Mutex::new(BTreeMap::new()),
+            run_texts: run_text_cache::RunTextCache::default(),
         })
     }
 
@@ -221,7 +230,7 @@ impl Doctor {
         let executor = self.executor();
         let flows: Vec<DoctorFlowSnapshot> = executor
             .store()
-            .index()
+            .index_active()
             .into_values()
             .filter_map(|entry| {
                 let state = executor.store().load_state(&entry.repo, &entry.key)?;
@@ -240,7 +249,7 @@ impl Doctor {
                 })
             })
             .collect();
-        let runs = self.deps.runs.list();
+        let runs = self.runs_for_detection(&flows);
         let sessions = executor.ports().sessions.clone();
         let live = |id: &str| match self.deps.runs.get(id) {
             Some(view) => live_of_view(&view),
@@ -272,9 +281,60 @@ impl Doctor {
         found
     }
 
+    /// The runs detection reads: the non-final ones, the recent final ones in trimmed form (a
+    /// newer run replaces an older paused one) and the final runs a failed flow step launched.
+    fn runs_for_detection(&self, flows: &[DoctorFlowSnapshot]) -> Vec<NativeRunView> {
+        let listing = self.deps.runs.list_unsettled();
+        let now_ms = self.now_ms();
+        let mut recent = crate::sync::lock(&self.recent_final);
+        for view in listing.newly_settled {
+            recent.insert(view.run_id.clone(), trimmed(view));
+        }
+        recent.retain(|_, view| {
+            detect::millis_of(&view.started_at).is_some_and(|at| now_ms - at <= FRESH_RUN_MS)
+        });
+        let mut runs = listing.open;
+        let mut known: std::collections::BTreeSet<String> =
+            runs.iter().map(|view| view.run_id.clone()).collect();
+        let launched = flows
+            .iter()
+            .filter(|snapshot| {
+                matches!(
+                    snapshot.state.status,
+                    aidp_flows::FlowStatus::Failed | aidp_flows::FlowStatus::Escalated
+                )
+            })
+            .flat_map(|snapshot| snapshot.sessions.iter())
+            .filter(|(effect, _)| effect.ends_with(START_PIPELINE_SUFFIX))
+            .map(|(_, id)| id.clone());
+        for run_id in launched {
+            if known.contains(&run_id) {
+                continue;
+            }
+            if let Some(view) = self.deps.runs.get(&run_id) {
+                known.insert(run_id);
+                runs.push(view);
+            }
+        }
+        for (run_id, view) in recent.iter() {
+            if known.insert(run_id.clone()) {
+                runs.push(view.clone());
+            }
+        }
+        runs
+    }
+
     /// The pause reason, the stage reasons and the small stage replies of a run: what tells a
     /// passing fault from a real failure.
     pub fn run_text(&self, view: &NativeRunView) -> String {
+        let Some(revision) = self.deps.runs.revision(&view.run_id) else {
+            return self.read_run_text(view);
+        };
+        self.run_texts
+            .get_or_read(&view.run_id, revision, || self.read_run_text(view))
+    }
+
+    fn read_run_text(&self, view: &NativeRunView) -> String {
         let mut text = view.reason.clone().unwrap_or_default();
         for row in &view.stages {
             if let Some(reason) = &row.reason {
@@ -601,10 +661,16 @@ impl Doctor {
         Some(result)
     }
 
+    /// Starts the investigation run; offline, it is skipped and logged once.
     fn investigate(&self, incident: &DoctorIncident) {
+        if aidp_core::offline::is_offline() {
+            static SKIPPED: std::sync::Once = std::sync::Once::new();
+            SKIPPED.call_once(|| tracing::info!("{INVESTIGATION_SKIPPED_OFFLINE}"));
+            return;
+        }
         let id = incident.candidate.id.clone();
         let bundle = self.bundle_dir(&incident.candidate);
-        let (project_id, flow_dir, pr_status) = self.flow_context(&incident.candidate);
+        let (project_id, flow, pr_status) = self.flow_context(&incident.candidate);
         let Some(project_id) = project_id.or_else(|| incident.candidate.project_id.clone()) else {
             self.close(
                 &id,
@@ -627,7 +693,7 @@ impl Doctor {
         let convergence = self.convergence(&incident.candidate, pr_status.as_ref());
         let source = evidence::EvidenceSource {
             candidate: &incident.candidate,
-            flow_dir,
+            flow,
             run,
             state_dir: &self.deps.state_dir,
             pr_status,
@@ -883,11 +949,11 @@ impl Doctor {
         request
     }
 
-    /// The project id, the flow directory and the live PR status of a flow incident.
+    /// The project id, the stored flow export and the live PR status of a flow incident.
     fn flow_context(
         &self,
         candidate: &DoctorCandidate,
-    ) -> (Option<String>, Option<PathBuf>, Option<Value>) {
+    ) -> (Option<String>, Option<FlowExport>, Option<Value>) {
         let executor = self.executor();
         let Ok((repo, state)) = executor.load(&candidate.key) else {
             return (None, None, None);
@@ -897,10 +963,10 @@ impl Doctor {
             .sessions
             .project_for(&state.ticket)
             .map(|project| project.id);
-        let flow_dir = executor.store().flow_dir(&repo, &candidate.key);
+        let flow = executor.store().export(&repo, &candidate.key);
         let source = executor.registry().pr_status_source();
         let pr_status = facts::status_within(source, &candidate.ticket, LIVE_STATUS_TIMEOUT);
-        (project, Some(flow_dir), pr_status)
+        (project, flow, pr_status)
     }
 
     /// Reads the end of the running investigation, then decides, acts and reports.
@@ -1296,6 +1362,15 @@ pub fn bundle_name(id: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A run view without its stages, plan and journals: what `replaced` reads.
+fn trimmed(mut view: NativeRunView) -> NativeRunView {
+    view.stages.clear();
+    view.plan.clear();
+    view.assumptions.clear();
+    view.escalations.clear();
+    view
 }
 
 #[cfg(test)]

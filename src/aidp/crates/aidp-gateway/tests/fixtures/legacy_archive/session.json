@@ -1,0 +1,17 @@
+{
+    "autoClose": false,
+    "cwd": "/tmp/some-project",
+    "endedAt": "2026-09-01T10:05:00Z",
+    "engine": "v7",
+    "eventCount": 12,
+    "exitCode": 0,
+    "id": "s1",
+    "origin": { "kind": "cli" },
+    "permissionMode": "default",
+    "projectId": "proj",
+    "projectName": "Project",
+    "prompt": "run",
+    "startedAt": "2026-09-01T10:00:00Z",
+    "status": "done",
+    "turns": 3
+}

@@ -1,6 +1,6 @@
 //! Freezes the knowledge block of each agent stage, so every re-emit of a run gives the same prompt.
 
-use super::layout::save;
+use super::db::update_state;
 use super::RunState;
 use crate::context_provider::ContextProvider;
 use crate::models::constants::knowledge_context::{
@@ -80,16 +80,23 @@ pub fn fill_stage_knowledge(
     pending.len()
 }
 
-/// [`fill_stage_knowledge`], then persists the state when it filled a stage.
+/// [`fill_stage_knowledge`] on a copy (the provider may be slow), then freezes the blocks it
+/// filled in the stored state; a stage another writer froze meanwhile keeps its block.
 pub fn ensure_stage_knowledge(
     state: &mut RunState,
     pipe: &Pipeline,
     provider: Option<&dyn ContextProvider>,
 ) -> anyhow::Result<()> {
-    if fill_stage_knowledge(state, pipe, provider) > 0 {
-        save(state)?;
+    let mut filled = state.clone();
+    if fill_stage_knowledge(&mut filled, pipe, provider) == 0 {
+        return Ok(());
     }
-    Ok(())
+    update_state(state, |fresh| {
+        for (stage, block) in filled.stage_knowledge {
+            fresh.stage_knowledge.entry(stage).or_insert(block);
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

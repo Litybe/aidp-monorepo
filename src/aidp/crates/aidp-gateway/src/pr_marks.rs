@@ -1,6 +1,6 @@
 //! Local per-machine marks on pull requests, persisted in `pr-marks.json`.
 
-use crate::store::write_json;
+use crate::store::{document_error_of, ensure_writable, write_json, UnreadableDocument};
 use crate::sync::lock;
 use aidp_integrations::models::pr_mark::PrMark;
 use std::collections::BTreeMap;
@@ -25,6 +25,11 @@ pub fn read_marks(file: &Path) -> BTreeMap<String, PrMark> {
     })
 }
 
+/// The unreadable-document report of `pr-marks.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<BTreeMap<String, PrMark>>(state_dir, MARKS_FILE)
+}
+
 impl PrMarks {
     pub fn new(state_dir: &Path) -> Self {
         PrMarks {
@@ -41,6 +46,12 @@ impl PrMarks {
     /// Applies `change` to the mark of `key`, creating it when absent, and saves the file.
     pub fn update(&self, key: &str, change: impl FnOnce(&mut PrMark)) -> anyhow::Result<PrMark> {
         let _guard = lock(&self.writer);
+        let load_error = document_error_of::<BTreeMap<String, PrMark>>(
+            self.file.parent().unwrap_or(Path::new("")),
+            MARKS_FILE,
+        )
+        .map(|document| document.error);
+        ensure_writable(&self.file, load_error.as_deref())?;
         let mut marks = read_marks(&self.file);
         let mark = marks.entry(key.to_string()).or_default();
         change(mark);
@@ -49,3 +60,7 @@ impl PrMarks {
         Ok(updated)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/pr_marks_tests.rs"]
+mod tests;

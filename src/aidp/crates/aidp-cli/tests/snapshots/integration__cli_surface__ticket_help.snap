@@ -2,12 +2,12 @@
 source: crates/aidp-cli/tests/cli_surface.rs
 expression: normalized
 ---
-The local ticket backlog under `<vault>/TODO/`, only ever written by `<BIN>`: an agent must never hand-edit a ticket's status or frontmatter
+The ticket backlog, kept in the aidp state database and only ever written by `<BIN>`: an agent must never touch a ticket's state or text any other way
 
 Usage: <BIN> ticket [OPTIONS] <COMMAND>
 
 Commands:
-  new       Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{key, path, warnings}`
+  new       Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{"key": ...}`
   list      List tickets in dequeue order
   show      Show one ticket: frontmatter + body (json = `Ticket` + body)
   render    Print a ticket's body exactly as it will be passed as the `prompt` input (lot 9a) — no frontmatter, no added heading
@@ -16,10 +16,11 @@ Commands:
   route     Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of "a KEY and --service" or `--from-unrouted` is required; see [`route_mode`] for the exact validation
   cancel    `status <KEY> cancelled`, actor=human, default reason `cancelled-by-user`
   log       Read the transition journal, most recent last
-  reindex   Regenerate `_TODO.md` and every `_<service>.md`, sweeping old done/cancelled tickets into `archive/` first
+  import    Compare the legacy `TODO/` notes with the database. With `--retry`, inserts the notes whose key the database lacks; a note whose key exists never updates it and is listed as a conflict unless it is the note recorded at import
+  archive   Archive the done/cancelled tickets older than `local.archive_after_days`
   start     Start a dispatcher-driven pipeline run for one ticket right now, bypassing the scheduler. Declared here only so `clap` renders its help and parses its arguments — this crate stays HTTP-free by decision (no `ureq`, no `aidp-gateway` dependency), so `aidp-cli`'s `main.rs` (which already depends on both crates) intercepts `<BIN> ticket start` and calls the gateway client itself before [`crate::run`] is ever invoked. Reaching the `Start` arm in `run_inner` means that interception in `main.rs` was removed
   adopt     Adopt an existing PR for a ticket (actor human). Declared here for help and parsing only; `aidp-cli` serves it through the gateway client
-  sync      Mirror the open issues of the configured GitHub repositories as tickets (`TODO/<repo>/GH-<n>.md`), then write each mirror's state label back. Prints the sync report
+  sync      Mirror the open issues of the configured GitHub repositories as tickets (`GH-<n>` of the repository's service), then write each mirror's state label back. Prints the sync report
   label     Replace the single `aidp:*` state label of a GitHub mirror's issue. `STATE` is a suffix such as `review` or a full label such as `aidp:review`
   close     Close the issue of a GitHub mirror (a bug merged into its parent branch is not closed by GitHub itself)
   comment   Post a comment on the issue of a GitHub mirror

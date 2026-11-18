@@ -147,10 +147,16 @@ fn issue(number: u64, title: &str, body: &str, labels: &[&str]) -> GithubIssue {
 
 fn vault(name: &str) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
-    let todo = workspace.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(todo.join("config.yaml"), CONFIG).unwrap();
-    std::fs::write(todo.join("routing.yaml"), ROUTING).unwrap();
+    std::fs::write(
+        crate::config::config_file(workspace.path()).unwrap(),
+        CONFIG,
+    )
+    .unwrap();
+    std::fs::write(
+        crate::config::routing_file(workspace.path()).unwrap(),
+        ROUTING,
+    )
+    .unwrap();
     workspace
 }
 
@@ -189,12 +195,10 @@ fn first_sync_creates_mirrors_routed_triaged_or_held() {
     assert_eq!(report.unrouted, 1);
     assert_eq!(report.triaged, 1);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert!(workspace
-        .path()
-        .join("TODO")
-        .join(SERVICE)
-        .join("GH-1.md")
-        .is_file());
+    assert!(!workspace.path().join("TODO").exists());
+    assert!(TicketStore::open(workspace.path())
+        .unwrap()
+        .contains("GH-1"));
 
     let (dash, body) = get(&workspace, "GH-1");
     assert_eq!(dash.status, Status::Todo);
@@ -403,7 +407,7 @@ fn a_dry_run_writes_nothing() {
     )
     .unwrap();
     assert_eq!(report.created, 1);
-    assert!(store.path_of("GH-2").is_none());
+    assert!(!store.contains("GH-2"));
     assert!(port.edited().is_empty());
 }
 

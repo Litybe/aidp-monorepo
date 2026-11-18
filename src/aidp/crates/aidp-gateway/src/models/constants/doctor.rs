@@ -47,6 +47,8 @@ pub const RETRY_BACKOFF_BASE_MS: i64 = 2 * 60 * 1000;
 pub const RUN_ENDED_GRACE_MINUTES: i64 = 3;
 /// Hours a paused run outside any flow stays an incident.
 pub const FRESH_RUN_HOURS: i64 = 24;
+/// `FRESH_RUN_HOURS` in milliseconds.
+pub const FRESH_RUN_MS: i64 = FRESH_RUN_HOURS * 60 * 60 * 1000;
 /// Templates whose runs are the art pipeline's: the doctor never treats their art findings.
 pub const ART_TEMPLATE_PREFIXES: [&str; 2] = ["art-", "pixelart"];
 /// Note of an incident closed without investigation because it is no longer a live failure.
@@ -261,3 +263,7 @@ pub const NO_MODAL_CHANNEL: &str =
     "no channel closes a Unity modal window: the playtest package cannot run while the editor's main thread is blocked";
 /// Commits `rebuild_branch` replays at most.
 pub const REBUILD_MAX_COMMITS: usize = 50;
+
+/// Logged once when the offline switch stops the automatic investigation.
+pub const INVESTIGATION_SKIPPED_OFFLINE: &str =
+    "AIDP_OFFLINE is set: the flow-doctor investigation is not launched automatically";

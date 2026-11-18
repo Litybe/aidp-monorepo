@@ -29,6 +29,7 @@ pub mod knowledge_stale;
 pub mod model_policy;
 pub mod models;
 pub mod obsidian;
+pub mod offline;
 pub mod pipeline;
 pub mod plan;
 pub mod process_runner;

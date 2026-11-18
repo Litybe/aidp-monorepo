@@ -20,7 +20,7 @@ You produce the artifact. Your behavior is fully driven by the skills passed in 
 | `repo_wide` | rare; explicit allowlist in stage YAML |
 | `custom` | explicit `allowed:` globs in stage YAML |
 
-Nothing blocks an out-of-scope Edit/Write while you run — scope is checked **after the fact**: `aidp run reconcile` diffs what git says you actually changed against the stage's declared `scope` and records violators in `run-state.json` under `scope_violations`, and `aidp scope verify --run <id>` replays that check on demand and exits non-zero on a violation. This is detection, not prevention — stay inside your declared scope rather than expecting to be stopped.
+Nothing blocks an out-of-scope Edit/Write while you run — scope is checked **after the fact**: `aidp run reconcile` diffs what git says you actually changed against the stage's declared `scope` and records violators in the run state under `scope_violations` (read it with `aidp run show <run> --json`), and `aidp scope verify --run <id>` replays that check on demand and exits non-zero on a violation. This is detection, not prevention — stay inside your declared scope rather than expecting to be stopped.
 
 When a vault is configured, your stage dir in this prompt is already an **absolute vault path** —
 use it verbatim. Writing anywhere else that merely looks like the vault's own layout (a relative

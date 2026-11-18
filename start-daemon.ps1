@@ -11,7 +11,7 @@ $env:AIDP_SOURCE_ROOT = 'D:\AIDP\src\aidp'
 $env:AIDP_ALLOWED_ROOTS = 'D:\CLAUDE_UNITY\mixandjam-celestemovement;D:\AIDP\Vault;C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug'
 
 $pidFile = 'D:\AIDP\gateway\daemon.pid'
-$old = Get-Content $pidFile -ErrorAction SilentlyContinue
+$old = Get-Content $pidFile -TotalCount 1 -ErrorAction SilentlyContinue
 if ($old -and (Get-Process -Id ([int]$old) -ErrorAction SilentlyContinue)) { "daemon déjà lancé (PID $old)"; exit 0 }
 
 $serveArgs = @('gateway', 'serve', '--ui-dir', 'D:\AIDP\src\aidp-studio\dist')

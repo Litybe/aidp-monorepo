@@ -9,7 +9,7 @@ use crate::models::attention_read_request::AttentionReadRequest;
 use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
-use crate::models::constants::vault_index::EVENT_TICKET_KEY;
+use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -47,9 +47,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{
-    channel, sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError,
+    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError,
 };
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -148,11 +148,6 @@ const QUERY_GROUP_BY: &str = "groupBy";
 const QUERY_KEYS: &str = "keys";
 const CACHE_INVALIDATOR_THREAD: &str = "cache-invalidator";
 const MEMORY_EVENT_PREFIX: &str = "memory.";
-const RUN_EVENTS: [&str; 3] = [
-    crate::native_runs::EVENT_RUN_STARTED,
-    crate::native_runs::EVENT_RUN_STAGE_CHANGED,
-    crate::native_runs::EVENT_RUN_ENDED,
-];
 const QUERY_SERVICE: &str = "service";
 const QUERY_SOURCE: &str = "source";
 const SESSION_NOT_FOUND: &str = "session not found";
@@ -256,6 +251,26 @@ pub struct App {
     pub doctor: Option<Arc<crate::doctor::Doctor>>,
     /// Stale-while-revalidate caches of the worktree and memory listings.
     pub route_caches: crate::route_caches::RouteCaches,
+    /// Feeds the stop channel the Ctrl-C handler and `POST /api/gateway/shutdown` share.
+    pub stop_requests: Sender<()>,
+    /// Set by the first stop request, so a repeated one is answered as already stopping.
+    pub stopping: AtomicBool,
+}
+
+impl App {
+    /// Asks `serve()` to run its ordered stop; returns whether a stop was already requested.
+    pub fn request_stop(&self) -> bool {
+        let already = self.stopping.swap(true, Ordering::SeqCst);
+        if !already {
+            let _ = self.stop_requests.send(());
+        }
+        already
+    }
+}
+
+/// Whether a peer may call `POST /api/gateway/shutdown`: loopback addresses only.
+pub fn shutdown_peer_allowed(peer: Option<std::net::IpAddr>) -> bool {
+    peer.is_some_and(|ip| ip.is_loopback())
 }
 
 /// The JSON answer of a launch: a native run acknowledgement, or the session launch unchanged.
@@ -395,9 +410,11 @@ pub struct ServeHandle {
     port: u16,
     sessions: Arc<SessionManager>,
     shutdown: Arc<crate::shutdown::Shutdown>,
+    stop_requests: Receiver<()>,
     accept_thread: Option<std::thread::JoinHandle<()>>,
     flows_background: Option<crate::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
+    _daemon_lock: crate::daemon_lock::DaemonLock,
 }
 
 impl ServeHandle {
@@ -409,6 +426,16 @@ impl ServeHandle {
     /// The port the listener is actually bound to (never 0), from `Server::server_addr()`.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Sender the Ctrl-C handler uses: the same channel as the shutdown route.
+    pub fn stop_sender(&self) -> Sender<()> {
+        self.app.stop_requests.clone()
+    }
+
+    /// Waits up to `timeout` for a stop request; true when one arrived.
+    pub fn wait_stop_request(&self, timeout: Duration) -> bool {
+        self.stop_requests.recv_timeout(timeout).is_ok()
     }
 
     /// Stops admission, owned work and background services before returning.
@@ -436,7 +463,19 @@ impl ServeHandle {
         }
         self.app.native_runs.try_shutdown()?;
         self.sessions.try_shutdown()?;
+        self.checkpoint_databases();
         Ok(())
+    }
+
+    /// Folds the write-ahead logs of the state and memory databases into their files, so a clean
+    /// stop leaves no `-wal` behind. A failure is logged: the next open folds the log anyway.
+    fn checkpoint_databases(&self) {
+        if let Err(error) = aidp_state::checkpoint_open_databases() {
+            tracing::warn!(%error, "state database not checkpointed at shutdown");
+        }
+        if let Err(error) = self.app.memory.checkpoint() {
+            tracing::warn!(%error, "memory database not checkpointed at shutdown");
+        }
     }
 
     /// True once the accept thread has exited (or was already joined).
@@ -478,7 +517,10 @@ fn dispatcher_pause_reply(result: anyhow::Result<bool>) -> Reply {
             Ok(value) => Reply::Json(HTTP_OK, value),
             Err(error) => err(HTTP_INTERNAL_ERROR, error),
         },
-        Err(error) => err(HTTP_INTERNAL_ERROR, error),
+        Err(error) => match error.downcast_ref::<crate::models::ApiRefusal>() {
+            Some(refusal) => err(refusal.status.status(), &refusal.message),
+            None => err(HTTP_INTERNAL_ERROR, error),
+        },
     }
 }
 
@@ -695,15 +737,69 @@ pub fn serve_on_embedded(
     serve_on_with_auth(listener, config, true, environment)
 }
 
+/// Imports every legacy source into `database` before anything reads the state, so a first start
+/// after an upgrade resumes the runs and flows that were in flight. Failures are logged, never fatal.
+fn import_legacy_state(database: &Arc<aidp_state::StateDb>, vault_root: &Path, state_dir: &Path) {
+    let started = std::time::Instant::now();
+    match crate::legacy_archive::import_all(database, vault_root, state_dir) {
+        Ok(failures) if failures.is_empty() => {}
+        Ok(failures) => {
+            for failure in &failures {
+                tracing::warn!(path = %failure.path, "legacy import: {}", failure.reason);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "legacy state not fully imported"),
+    }
+    if let Err(error) = aidp_core::run::database_for(Some(vault_root), vault_root) {
+        tracing::warn!(%error, "runs not imported");
+    }
+    tracing::info!("legacy import finished in {:?}", started.elapsed());
+}
+
 fn serve_on_with_auth(
+    listener: TcpListener,
+    config: HttpConfig,
+    require_loopback_token: bool,
+    environment: crate::models::runtime_environment::RuntimeEnvironment,
+) -> anyhow::Result<ServeHandle> {
+    aidp_core::offline::announce();
+    crate::store::ensure_dir(&config.state_dir);
+    let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&config.state_dir)?;
+    serve_locked(
+        listener,
+        config,
+        require_loopback_token,
+        environment,
+        daemon_lock,
+    )
+}
+
+/// [`serve_on_with_auth`] for a caller that already holds the daemon lock of the state directory.
+fn serve_locked(
     listener: TcpListener,
     mut config: HttpConfig,
     require_loopback_token: bool,
     environment: crate::models::runtime_environment::RuntimeEnvironment,
+    daemon_lock: crate::daemon_lock::DaemonLock,
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
-    crate::store::ensure_dir(&config.state_dir);
+    if !config.vault_root.as_os_str().is_empty() {
+        let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
+        aidp_state::bind_vault(&config.vault_root, database.clone());
+        import_legacy_state(&database, &config.vault_root, &config.state_dir);
+        let backfill_database = database.clone();
+        std::thread::spawn(move || {
+            match crate::pixellab_usage::backfill_runs(&backfill_database) {
+                Ok(filled) if filled > 0 => {
+                    tracing::info!("recorded the Pixellab usage of {filled} imported run(s)")
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "Pixellab usage not backfilled"),
+            }
+        });
+    }
     let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+    let (stop_requests, stop_receiver) = channel::<()>();
 
     let port = listener.local_addr()?.port();
     let bound_ip = listener.local_addr()?.ip();
@@ -732,7 +828,7 @@ fn serve_on_with_auth(
         );
     }
     child_environment.extend(runtime_environment(&config, &gateway_url));
-    let sessions = SessionManager::load(&config.state_dir, bus.clone(), projects.clone())
+    let sessions = SessionManager::try_load(&config.state_dir, bus.clone(), projects.clone())?
         .with_runtime_environment(child_environment);
     for (configuration_id, configuration) in environment.initial_mcp_configurations {
         sessions
@@ -849,8 +945,9 @@ fn serve_on_with_auth(
         static_ui,
         doctor,
         route_caches: crate::route_caches::RouteCaches::default(),
+        stop_requests,
+        stopping: AtomicBool::new(false),
     });
-    crate::vault_index::warm(&app.vault_root, &app.state_dir);
     spawn_cache_invalidator(&app);
 
     let server =
@@ -879,9 +976,11 @@ fn serve_on_with_auth(
         port,
         sessions,
         shutdown,
+        stop_requests: stop_receiver,
         accept_thread: Some(accept_thread),
         flows_background,
         doctor_thread,
+        _daemon_lock: daemon_lock,
     })
 }
 
@@ -912,10 +1011,6 @@ fn spawn_cache_invalidator(app: &Arc<App>) {
                 let kind = event["type"].as_str().unwrap_or_default();
                 if kind.starts_with(MEMORY_EVENT_PREFIX) {
                     app.route_caches.memory.clear();
-                } else if RUN_EVENTS.contains(&kind) || kind == crate::runs::SESSION_RUN_EVENT {
-                    if let Some(key) = event[EVENT_TICKET_KEY].as_str() {
-                        crate::vault_index::refresh_ticket_changed(&app.vault_root, key);
-                    }
                 }
             }
         });
@@ -1133,9 +1228,18 @@ pub fn serve(
     ui_dir: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let dir = match state_dir_opt {
-        Some(dir) => dir,
+        Some(dir) => {
+            if let Some(warning) =
+                crate::paths::state_dir_mismatch_warning(&dir, state_dir().ok().as_deref())
+            {
+                warn!("{warning}");
+            }
+            dir
+        }
         None => state_dir()?,
     };
+    crate::store::ensure_dir(&dir);
+    let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&dir)?;
     let hook_token = std::env::var(ENV_HOOK_TOKEN).unwrap_or_default();
     if hook_token.is_empty() {
         warn!("AIDP_HOOK_TOKEN not set — inbound webhooks (/api/hooks/:id) are disabled");
@@ -1191,14 +1295,14 @@ pub fn serve(
         ui_dir: crate::static_ui::ui_dir_or_env(ui_dir),
         ..Default::default()
     };
-    let handle = serve_on_with_environment(listener, config, environment)?;
-    let (stop_tx, stop_rx) = channel::<()>();
+    let handle = serve_locked(listener, config, false, environment, daemon_lock)?;
+    let stop_tx = handle.stop_sender();
     if let Err(e) = ctrlc::set_handler(move || {
         let _ = stop_tx.send(());
     }) {
         error!("cannot install the Ctrl-C handler: {e}");
     }
-    wait_for_stop(&handle, &stop_rx);
+    wait_for_stop(&handle);
     info!("stop requested — shutting down");
     handle.stop();
     Ok(())
@@ -1206,12 +1310,10 @@ pub fn serve(
 
 /// Blocks until a stop signal arrives or the accept thread exits. A lost signal
 /// channel (no Ctrl-C handler) never stops the daemon: it keeps polling the thread.
-fn wait_for_stop(handle: &ServeHandle, signals: &Receiver<()>) {
+fn wait_for_stop(handle: &ServeHandle) {
     while !handle.is_finished() {
-        match signals.recv_timeout(SIGNAL_POLL_INTERVAL) {
-            Ok(()) => return,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => thread::sleep(SIGNAL_POLL_INTERVAL),
+        if handle.wait_stop_request(SIGNAL_POLL_INTERVAL) {
+            return;
         }
     }
 }
@@ -1567,6 +1669,7 @@ fn handle(app: Arc<App>, mut req: Request) {
             &segs_for_gate,
         )
     };
+    let mut stop_after_reply = false;
     let reply = match decision {
         Gate::ForbiddenOrigin => {
             drain_body(&mut req);
@@ -1579,6 +1682,28 @@ fn handle(app: Arc<App>, mut req: Request) {
         Gate::ReadOnly => {
             drain_body(&mut req);
             err(HTTP_FORBIDDEN, READ_ONLY_MESSAGE)
+        }
+        Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
+            drain_body(&mut req);
+            if shutdown_peer_allowed(req.remote_addr().map(|peer| peer.ip())) {
+                stop_after_reply = true;
+                let already_stopping = app.stopping.load(Ordering::SeqCst);
+                Reply::Json(
+                    crate::models::constants::gateway_stop::HTTP_ACCEPTED,
+                    serde_json::to_value(
+                        crate::models::gateway_stop_accepted::GatewayStopAccepted {
+                            stopping: true,
+                            already_stopping,
+                        },
+                    )
+                    .unwrap_or_default(),
+                )
+            } else {
+                err(
+                    HTTP_FORBIDDEN,
+                    crate::models::constants::gateway_stop::NOT_LOOPBACK_MESSAGE,
+                )
+            }
         }
         Gate::Allow => {
             let body = read_body(&mut req, &method, app.max_body_bytes);
@@ -1674,6 +1799,15 @@ fn handle(app: Arc<App>, mut req: Request) {
             let _ = req.respond(r);
         }
     }
+    if stop_after_reply {
+        app.request_stop();
+    }
+}
+
+/// True for `POST /api/gateway/shutdown`.
+fn is_shutdown_route(method: &Method, segs: &[&str]) -> bool {
+    use crate::models::constants::gateway_stop::{SEGMENT_GATEWAY, SEGMENT_SHUTDOWN};
+    *method == Method::Post && segs == [SEGMENT_GATEWAY, SEGMENT_SHUTDOWN]
 }
 
 fn reply_status(reply: &Reply) -> u16 {
@@ -1738,12 +1872,11 @@ fn parse_query(q: &str) -> HashMap<String, String> {
 }
 
 fn status_json(app: &App) -> Value {
-    let all = app.sessions.list(None, None, 100_000);
     let autos = app.automations.list();
     json!({
         "uptimeSec": (now_ms() - app.started_ms) / 1000,
         "startedAt": app.started_at,
-        "sessions": { "running": app.sessions.running_count(), "queued": app.sessions.queue_depth(), "total": all.len() },
+        "sessions": { "running": app.sessions.running_count(), "queued": app.sessions.queue_depth(), "total": app.sessions.total() },
         "automations": { "enabled": autos.iter().filter(|a| a.enabled).count(), "total": autos.len() },
         "hooksEnabled": !app.hook_token.is_empty(),
         "skillRoot": app.skill_root.as_ref().map(|p| p.display().to_string()),
@@ -1755,13 +1888,34 @@ fn status_json(app: &App) -> Value {
     })
 }
 
-fn health_payload(app: &App) -> Value {
+/// Liveness body of `GET /api/health`, built from memory only.
+fn liveness_payload(app: &App) -> Value {
+    json!({
+        "ok": true,
+        "uptimeSec": (now_ms() - app.started_ms) / 1000,
+        "startedAt": app.started_at,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// Full report of `GET /api/diagnostics`: doctor, login, providers, threads.
+fn diagnostics_payload(app: &App) -> Value {
     let mut v =
         crate::health::health_json(&app.state_dir, &app.sessions, !app.hook_token.is_empty());
     v["auth"] = json!({
         "uiTokenConfigured": !app.ui_token.is_empty(),
         "readOnly": app.read_only,
     });
+    let config_error = app.dispatcher.refresh_config_error();
+    v["config"] = json!({ "ok": config_error.is_none(), "error": config_error });
+    if config_error.is_some() {
+        v["ok"] = json!(false);
+    }
+    let documents = crate::store::unreadable_documents(&app.state_dir);
+    if !documents.is_empty() {
+        v["ok"] = json!(false);
+    }
+    v["documents"] = json!(documents);
     v["threads"]["requestsInFlight"] = json!(app.inflight_requests.load(Ordering::SeqCst));
     v["threads"]["requestsCeiling"] = json!(app.max_inflight_requests);
     v
@@ -1919,20 +2073,26 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
         if !forward(b": connected\n\n".to_vec()) {
             return;
         }
-        let mut sent = 0usize;
+        let mut cursor = crate::models::EventCursor::default();
         loop {
-            let evs = app.sessions.events(&id);
-            while sent < evs.len() {
-                if !forward(sse(&json!({ "type": "event", "event": evs[sent] }))) {
-                    return;
+            let running = app
+                .sessions
+                .get(&id)
+                .map(|rec| (rec.status == SessionStatus::Running, rec));
+            loop {
+                let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
+                if page.is_empty() {
+                    break;
                 }
-                sent += 1;
+                for event in page {
+                    if !forward(sse(&json!({ "type": "event", "event": event }))) {
+                        return;
+                    }
+                }
             }
-            match app.sessions.get(&id) {
-                Some(rec) if rec.status == SessionStatus::Running => {
-                    thread::sleep(Duration::from_millis(250))
-                }
-                Some(rec) => {
+            match running {
+                Some((true, _)) => thread::sleep(Duration::from_millis(250)),
+                Some((false, rec)) => {
                     forward(sse(
                         &json!({ "type": "done", "status": rec.status, "exitCode": rec.exit_code }),
                     ));
@@ -2069,14 +2229,6 @@ fn list_worktrees(
     store: &TicketStore,
     project_filter: Option<&str>,
 ) -> Vec<WorktreeRow> {
-    let statuses: HashMap<String, Status> = store
-        .list(&ListFilter {
-            archived: true,
-            ..ListFilter::default()
-        })
-        .into_iter()
-        .map(|ticket| (ticket.key, ticket.status))
-        .collect();
     let runner = OsProcessRunner;
     let mut listed = Vec::new();
     for project in projects {
@@ -2089,6 +2241,8 @@ fn list_worktrees(
             }
         }
     }
+    let held_keys: Vec<String> = listed.iter().map(|(_, key, _)| key.clone()).collect();
+    let statuses = store.statuses_of(&held_keys);
     std::thread::scope(|scope| {
         let workers: Vec<_> = listed
             .into_iter()
@@ -2421,7 +2575,7 @@ fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Valu
         tags: Vec::new(),
     };
 
-    let path = store.save(&mut ticket, &ticket_body, &serde_yaml::Mapping::new())?;
+    store.save(&mut ticket, &ticket_body, &serde_yaml::Mapping::new())?;
     ledger::append(
         store.vault_root(),
         &Event {
@@ -2435,10 +2589,10 @@ fn create_local_ticket(store: &TicketStore, body: &Value) -> anyhow::Result<Valu
         },
     );
 
-    Ok(json!({ "key": key, "path": path.display().to_string() }))
+    Ok(json!({ "key": key }))
 }
 
-/// Moves a ticket note to a service and, when a template is given, saves it once more,
+/// Moves a ticket to a service and, when a template is given, saves it once more,
 /// as `aidp-tickets::cli` does.
 fn route_ticket_http(
     store: &TicketStore,
@@ -2447,16 +2601,14 @@ fn route_ticket_http(
     template: Option<&str>,
 ) -> anyhow::Result<Value> {
     TicketStore::check_service(store.vault_root(), service, false)?;
-    let path = store.move_to_service(key, service)?;
-    let path = match template {
-        Some(t) => {
-            let (mut ticket, body, extra) = store.get(key)?;
+    store.move_to_service(key, service)?;
+    if let Some(t) = template {
+        store.update(key, |ticket, _, _| {
             ticket.template = Some(t.to_string());
-            store.save(&mut ticket, &body, &extra)?
-        }
-        None => path,
-    };
-    Ok(json!({ "key": key, "path": path.display().to_string() }))
+            Ok(())
+        })?;
+    }
+    Ok(json!({ "key": key }))
 }
 
 /// Guards, applies and journals one status transition as `Actor::Human`, mirroring
@@ -2469,11 +2621,12 @@ fn transition_ticket_http(
     reason: Option<String>,
     force: bool,
 ) -> anyhow::Result<Value> {
-    let (mut ticket, body, extra) = store.get(key)?;
-    let from = ticket.status;
-    model::guard(from, to, Actor::Human, force)?;
-    ticket.status = to;
-    let path = store.save(&mut ticket, &body, &extra)?;
+    let from = store.update(key, |ticket, _, _| {
+        let from = ticket.status;
+        model::guard(from, to, Actor::Human, force)?;
+        ticket.status = to;
+        Ok(from)
+    })?;
     ledger::append(
         store.vault_root(),
         &Event {
@@ -2499,16 +2652,16 @@ fn transition_ticket_http(
         "key": key,
         "from": from.as_str(),
         "to": to.as_str(),
-        "path": path.display().to_string(),
     }))
 }
 
 /// Puts the ticket in `phase` and, for a GitHub mirror, writes the matching state label
 /// (`to-test`, `testing`); a label failure is left to the next label write-back.
 fn apply_phase_http(store: &TicketStore, key: &str, phase: model::Phase) -> anyhow::Result<()> {
-    let (mut ticket, body, extra) = store.get(key)?;
-    ticket.autopilot.set_phase(phase, SystemClock.now_utc());
-    store.save(&mut ticket, &body, &extra)?;
+    let (ticket, _) = store.update_with(key, |ticket, _, _| {
+        ticket.autopilot.set_phase(phase, SystemClock.now_utc());
+        Ok(())
+    })?;
     if ticket.github.is_some() && phase != model::Phase::Dev {
         let port = aidp_integrations::github_issues::GhIssuePort::new();
         if let Err(error) =
@@ -2630,13 +2783,14 @@ fn manual_start_ticket(
     if let Some(service) = &overrides.service {
         store.move_to_service(key, service)?;
     }
-    let (mut ticket, body, extra) = store.get(key)?;
-    overrides.apply(&mut ticket);
-    if transition {
-        ticket.status = Status::Queued;
-    }
-    ticket.autopilot.manual_priority = Some(true);
-    store.save(&mut ticket, &body, &extra)?;
+    store.update(key, |ticket, _, _| {
+        overrides.apply(ticket);
+        if transition {
+            ticket.status = Status::Queued;
+        }
+        ticket.autopilot.manual_priority = Some(true);
+        Ok(())
+    })?;
     if transition {
         ledger::append(
             store.vault_root(),
@@ -2786,7 +2940,8 @@ fn route(
         }
         (Method::Get, ["gateway", "status"]) => Reply::Json(HTTP_OK, status_json(app)),
 
-        (Method::Get, ["health"]) => Reply::Json(HTTP_OK, health_payload(app)),
+        (Method::Get, ["health"]) => Reply::Json(HTTP_OK, liveness_payload(app)),
+        (Method::Get, ["diagnostics"]) => Reply::Json(HTTP_OK, diagnostics_payload(app)),
         (Method::Post, ["health", "cleanup"]) => {
             let ids = app.sessions.purge_orphaned();
             let sweep = app.dispatcher.sweep_worktrees();
@@ -3104,7 +3259,11 @@ fn route(
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
             let group_by = qs(QUERY_GROUP_BY).unwrap_or_else(|| DEFAULT_USAGE_GROUP.to_string());
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.stream(crate::models::SessionQuery {
+                from: from.clone(),
+                to: to.clone(),
+                ..Default::default()
+            });
             if crate::ticket_cost::is_contextual_group(&group_by) {
                 let report = crate::cost_routes::usage_report(
                     &all,
@@ -3127,12 +3286,15 @@ fn route(
         (Method::Get, ["cost", "anomalies"]) => {
             let from = qs(QUERY_FROM).map(|v| crate::usage::normalize_bound(&v));
             let to = qs(QUERY_TO).map(|v| crate::usage::normalize_bound(&v));
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.stream(crate::models::SessionQuery {
+                from: from.clone(),
+                to: to.clone(),
+                ..Default::default()
+            });
             let report = crate::cost_routes::anomaly_report(&all, from.as_deref(), to.as_deref());
             Reply::Json(HTTP_OK, json!(report))
         }
         (Method::Get, ["tickets", crate::routes::TICKET_COSTS_SEGMENT]) => {
-            let all = app.sessions.list(None, None, 100_000);
             let keys: Option<Vec<String>> = qs(QUERY_KEYS).map(|raw| {
                 raw.split(',')
                     .map(str::trim)
@@ -3140,12 +3302,17 @@ fn route(
                     .map(str::to_string)
                     .collect()
             });
+            let all = app.sessions.stream(crate::models::SessionQuery {
+                tickets: keys.clone(),
+                with_ticket: true,
+                ..Default::default()
+            });
             let report =
                 crate::cost_routes::ticket_costs_report(&all, &app.vault_root, keys.as_deref());
             Reply::Json(HTTP_OK, json!(report))
         }
         (Method::Get, ["tickets", key, crate::routes::TICKET_COST_SEGMENT]) => {
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.ticket_window_records(key);
             let rate_limit = app.sessions.rate_limit();
             match crate::cost_routes::ticket_cost_report(
                 key,
@@ -3161,7 +3328,10 @@ fn route(
             Method::Get,
             ["tickets", key, crate::routes::TICKET_COST_SEGMENT, crate::issue_cost::DETAIL_SEGMENT],
         ) => {
-            let all = app.sessions.list(None, None, 100_000);
+            let all = app.sessions.query(&crate::models::SessionQuery {
+                ticket: Some(key.to_string()),
+                ..Default::default()
+            });
             Reply::Json(
                 HTTP_OK,
                 json!(crate::issue_cost::issue_cost_report(
@@ -3194,6 +3364,7 @@ fn route(
                 service: qs(QUERY_SERVICE),
                 source,
                 archived: false,
+                updated_since_ms: None,
             };
             let names_finished = filter
                 .status

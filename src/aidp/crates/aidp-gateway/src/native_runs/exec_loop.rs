@@ -1643,7 +1643,7 @@ impl RunExec {
         let row = stage.and_then(|name| view.stage(name));
         let payload = NativeRunEvent {
             run_id: view.run_id.clone(),
-            ticket_key: crate::vault_index::ticket_key_of_run_dir(&view.run_dir),
+            ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
             template_id: view.template_id.clone(),
             status: view.status,
             stage: stage.map(str::to_string),

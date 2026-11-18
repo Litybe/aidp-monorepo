@@ -1,0 +1,59 @@
+//! SQL and `meta` keys of the flow tables.
+
+/// `meta` row prefix marking a vault's flow tree as imported; the key ends with the vault path.
+pub const META_FLOWS_IMPORTED_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_FLOWS_IMPORTED_PREFIX;
+/// `meta` row prefix of the report an import stored; the key ends with the vault path.
+pub const META_FLOWS_REPORT_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_FLOWS_REPORT_PREFIX;
+/// `meta` row prefix of the totals an unfinished flow import already brought in.
+pub const META_FLOWS_PROGRESS_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_FLOWS_PROGRESS_PREFIX;
+/// Importer kind prefix recorded when the flow import is given up.
+pub const IMPORT_KIND_FLOWS: &str = aidp_state::models::constants::plain_path::IMPORT_KIND_FLOWS;
+/// Folder of the vault holding one folder per repo.
+pub const PIPELINES_DIR: &str = "Pipelines";
+/// Folder of a flow inside its ticket folder.
+pub const FLOW_DIR: &str = "flow";
+/// Legacy flow state file, read only by the import.
+pub const LEGACY_STATE_FILE: &str = "state.json";
+/// Legacy flow runtime file, read only by the import.
+pub const LEGACY_RUNTIME_FILE: &str = "runtime.json";
+/// Legacy flow journal file, read only by the import.
+pub const LEGACY_JOURNAL_FILE: &str = "journal.jsonl";
+/// Legacy run index folder of the state directory, read only by the import.
+pub const LEGACY_INDEX_DIR: &str = "flows";
+/// Legacy run index file, read only by the import.
+pub const LEGACY_INDEX_FILE: &str = "index.json";
+/// Folder of the numbered test reports.
+pub const REPORTS_DIR: &str = "reports";
+/// Folder of the inputs of a flow.
+pub const INPUTS_DIR: &str = "inputs";
+/// Extension of a report.
+pub const REPORT_EXTENSION: &str = "md";
+
+pub const FLOW_COLUMNS: &str = "key, repo, service, flow, status, current_step, updated_at";
+pub const UPSERT_FLOW: &str = "INSERT INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, state) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state";
+pub const INSERT_IMPORTED_FLOW: &str = "INSERT OR IGNORE INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, report_count, state, runtime) \
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+pub const SELECT_STATE: &str = "SELECT state FROM flows WHERE key = ?1 AND state IS NOT NULL";
+pub const SELECT_RUNTIME: &str = "SELECT runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
+pub const UPSERT_RUNTIME: &str = "INSERT INTO flows (key, repo, runtime) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET runtime = excluded.runtime";
+pub const BUMP_REPORT_COUNT: &str =
+    "UPDATE flows SET report_count = report_count + 1 WHERE key = ?1 RETURNING report_count";
+pub const INSERT_JOURNAL: &str =
+    "INSERT INTO flow_journal (key, at, line, actor, entry_id) VALUES (?1, ?2, ?3, ?4, ?5)";
+pub const SELECT_JOURNAL: &str =
+    "SELECT at, line, actor, entry_id FROM flow_journal WHERE key = ?1 ORDER BY seq";
+pub const SELECT_ALL_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE state IS NOT NULL ORDER BY key";
+pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1 ORDER BY key";
+pub const SELECT_ONE_FLOW: &str =
+    "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
+pub const SELECT_EXPORT: &str =
+    "SELECT state, runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
+/// `legacy_documents.kind` of the original files of an imported flow.
+pub const LEGACY_KIND_FLOW: &str = "flow";
+/// Keeps the original text of a legacy file next to the row imported from it.
+pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";

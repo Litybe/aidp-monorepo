@@ -7,7 +7,7 @@ use crate::launcher::RunLauncher;
 use crate::models::enums::engine::Engine;
 use crate::models::launched_run::LaunchedRun;
 use crate::sessions::{Origin, StartRequest};
-use crate::store::{read_json, write_json};
+use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::sync::lock;
 use crate::time::now_iso;
 use anyhow::anyhow;
@@ -62,6 +62,7 @@ pub struct Preset {
 
 pub struct Presets {
     file: PathBuf,
+    load_error: Option<String>,
     list: Mutex<Vec<Preset>>,
     bus: Arc<Bus>,
 }
@@ -74,18 +75,27 @@ fn opt_str(v: &Value, key: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+/// The unreadable-document report of `presets.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<Vec<Preset>>(state_dir, PRESETS_FILE)
+}
+
 impl Presets {
     pub fn load(dir: &Path, bus: Arc<Bus>) -> Self {
         let file = dir.join(PRESETS_FILE);
-        let list: Vec<Preset> = read_json(&file, Vec::new());
+        let (list, load_error): (Vec<Preset>, _) = load_list(&file);
         Presets {
             file,
+            load_error,
             list: Mutex::new(list),
             bus,
         }
     }
 
     fn save(&self, list: &[Preset]) {
+        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
+            return;
+        }
         if let Err(e) = write_json(&self.file, &list) {
             tracing::warn!(error = %e, "cannot save presets");
         }
@@ -101,6 +111,7 @@ impl Presets {
 
     /// Create or update from a JSON document (a non-empty `id` ⇒ update).
     pub fn upsert(&self, input: Value) -> anyhow::Result<Preset> {
+        ensure_writable(&self.file, self.load_error.as_deref())?;
         let id = input[KEY_ID]
             .as_str()
             .filter(|s| !s.is_empty())

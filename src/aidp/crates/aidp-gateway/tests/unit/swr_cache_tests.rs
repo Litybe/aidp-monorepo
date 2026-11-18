@@ -136,3 +136,50 @@ fn concurrent_first_reads_of_a_key_compute_once() {
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+const EVICT_AFTER: Duration = Duration::from_millis(40);
+const SMALL_SWEEP: usize = 3;
+const SMALL_CAP: usize = 6;
+
+fn small_cache() -> SwrCache<u32, u32> {
+    SwrCache::with_limits(
+        LONG_TTL,
+        EvictionLimits {
+            evict_after: EVICT_AFTER,
+            sweep_above: SMALL_SWEEP,
+            max_entries: SMALL_CAP,
+        },
+    )
+}
+
+#[test]
+fn entries_nobody_refreshed_for_a_while_are_dropped_when_new_ones_arrive() {
+    let cache = small_cache();
+    for key in 0..4 {
+        cache.get(key, move || Ok::<_, String>(key)).unwrap();
+    }
+    std::thread::sleep(EVICT_AFTER * 2);
+    cache.get(100, move || Ok::<_, String>(100)).unwrap();
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.get(100, move || Err::<u32, _>("recomputed")), Ok(100));
+}
+
+#[test]
+fn a_flood_of_distinct_keys_never_exceeds_the_cap() {
+    let cache = small_cache();
+    for key in 0..500 {
+        cache.get(key, move || Ok::<_, String>(key)).unwrap();
+        assert!(cache.len() <= SMALL_CAP);
+    }
+    assert_eq!(cache.len(), SMALL_CAP);
+    assert_eq!(cache.get(499, move || Err::<u32, _>("recomputed")), Ok(499));
+}
+
+#[test]
+fn a_computed_key_leaves_no_in_flight_marker_behind() {
+    let cache = small_cache();
+    for key in 0..50 {
+        cache.get(key, move || Ok::<_, String>(key)).unwrap();
+    }
+    assert!(lock(&cache.shared.flights).is_empty());
+}

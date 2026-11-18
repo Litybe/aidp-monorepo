@@ -30,6 +30,8 @@ fn write_run_state(vault: &Path, ticket: &str, run: &str, pipeline: &str, route:
         inputs["route"] = json!(route);
     }
     let state = json!({
+        "repo": "Repo",
+        "feature": ticket,
         "run_id": run,
         "pipeline_path": "p.yaml",
         "pipeline_id": pipeline,
@@ -40,7 +42,7 @@ fn write_run_state(vault: &Path, ticket: &str, run: &str, pipeline: &str, route:
         "plan": [],
         "stages": [],
     });
-    std::fs::write(dir.join("run-state.json"), state.to_string()).unwrap();
+    aidp_core::run::testing::seed_state_json(&dir, &(state.to_string())).unwrap();
 }
 
 #[test]
@@ -113,10 +115,10 @@ fn the_route_of_a_ticket_comes_from_its_latest_run_state() {
     );
     assert_eq!(
         route_of_key_in(
-            &vault_index::snapshot(vault.path()),
+            &crate::run_costs::RunCosts::open(vault.path()),
             vault.path(),
             "GH-7",
-            &[]
+            || None
         )
         .as_deref(),
         Some("art")

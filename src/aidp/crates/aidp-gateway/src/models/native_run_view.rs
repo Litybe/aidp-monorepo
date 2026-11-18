@@ -6,7 +6,7 @@ use aidp_core::models::escalation::Escalation;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// A native run as the API shows it and as the daemon persists it beside `run-state.json`.
+/// A native run as the API shows it and as the daemon persists it in the `runs.native` column.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeRunView {
@@ -24,7 +24,7 @@ pub struct NativeRunView {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
-    /// Stage names grouped in dependency layers, as `run-state.json` records them.
+    /// Stage names grouped in dependency layers, as the stored run state records them.
     #[serde(default)]
     pub plan: Vec<Vec<String>>,
     pub stages: Vec<NativeStageView>,

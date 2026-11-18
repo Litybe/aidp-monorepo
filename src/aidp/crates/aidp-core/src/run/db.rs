@@ -1,0 +1,597 @@
+//! The run tables of the state database: the one place run state is read and written.
+
+use super::import::ensure_imported;
+use super::{overall_status, RunState, RunStatus};
+use crate::clock::{Clock, SystemClock};
+use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
+use crate::models::constants::run_sql::*;
+use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
+use aidp_state::StateDb;
+use anyhow::Context;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use std::path::Path;
+use std::sync::Arc;
+
+/// The input of a run that names its budget route.
+const ROUTE_INPUT: &str = "route";
+
+/// The database serving a run: the one bound to its vault, else to its workspace (a legacy
+/// `.aidp/pipelines` run), else the default state database of the process. Imports the run
+/// tree of the vault or workspace into it the first time.
+pub fn database_for(
+    vault_root: Option<&Path>,
+    workspace_root: &Path,
+) -> anyhow::Result<Arc<StateDb>> {
+    let anchor = vault_root.unwrap_or(workspace_root);
+    let (database, _) = aidp_state::resolve_for_vault(anchor)?;
+    ensure_imported(&database, vault_root, workspace_root);
+    Ok(database)
+}
+
+fn now_ms() -> i64 {
+    SystemClock.now_ms()
+}
+
+fn millis_of(rfc3339: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .ok()
+        .map(|moment| moment.timestamp_millis())
+}
+
+fn path_text(path: &Path) -> String {
+    aidp_state::plain_path_str(&path.to_string_lossy())
+}
+
+fn plain_columns(state: &RunState) -> (String, bool) {
+    let status = overall_status(state);
+    (
+        status.as_str().to_string(),
+        matches!(status, RunStatus::Done | RunStatus::Failed),
+    )
+}
+
+/// Replaces the whole row of `state`, creating it when absent. Only for a run no other writer can
+/// know yet, the import and tests; a change to an existing run goes through [`update`].
+pub fn save(state: &RunState) -> anyhow::Result<()> {
+    let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+    save_in(&database, state, None)
+}
+
+/// Inserts the row of a new run; a run that already has this id is a [`crate::Error::Conflict`]
+/// and nothing is written. Every creation path uses this, never [`save`].
+pub fn create(state: &RunState) -> anyhow::Result<()> {
+    let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+    create_in(&database, state, None)
+}
+
+/// [`create`] into `database`, with the native columns of a run that has a daemon view.
+pub fn create_in(
+    database: &StateDb,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        let taken = transaction
+            .query_row(SELECT_NATIVE_STATUS, [&state.run_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if taken {
+            return Err(anyhow::Error::new(crate::Error::Conflict(format!(
+                "run {} already exists in the state database",
+                state.run_id
+            ))));
+        }
+        write_run(transaction, state, native)
+    })
+}
+
+/// [`save`] into `database`; a run holding a native view keeps its status columns unless `native`
+/// replaces them.
+pub fn save_in(
+    database: &StateDb,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+) -> anyhow::Result<()> {
+    database.write(|transaction| write_run(transaction, state, native))
+}
+
+/// [`save_in`] inside a transaction the caller owns.
+pub fn write_run(
+    transaction: &Transaction,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+) -> anyhow::Result<()> {
+    write_run_row(transaction, state, native, now_ms())
+}
+
+/// [`write_run`] stamping the row `updated_at_ms` instead of now, as the import does.
+pub fn write_run_at(
+    transaction: &Transaction,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+    updated_at_ms: i64,
+) -> anyhow::Result<()> {
+    write_run_row(transaction, state, native, updated_at_ms)
+}
+
+fn run_not_found(run_id: &str) -> anyhow::Error {
+    anyhow::Error::new(crate::Error::NotFound(format!(
+        "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
+    )))
+}
+
+/// Reads run `run_id`, applies `apply` to the fresh state and writes it back in one IMMEDIATE
+/// transaction, bumping `revision`; nothing is written when `apply` changed nothing. `apply` must
+/// be pure and fast: no I/O, no subprocess, no call into this database.
+pub fn update<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    update_with(database, run_id, apply).map(|(_, result)| result)
+}
+
+/// [`update`], also returning the state as committed.
+pub fn update_with<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<(RunState, T)> {
+    database.write(|transaction| {
+        let stored: String = transaction
+            .query_row(SELECT_RUN_DATA, [run_id], |row| row.get(0))
+            .optional()?
+            .ok_or_else(|| run_not_found(run_id))?;
+        let mut state: RunState =
+            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let result = apply(&mut state)?;
+        if serde_json::to_string(&state).context("serializing the run state")? != stored {
+            write_run_row(transaction, &state, None, now_ms())?;
+        }
+        Ok((state, result))
+    })
+}
+
+/// [`update`] for a run with a daemon view: `apply` gets the fresh state and the fresh view JSON,
+/// and returns the view columns to store. The state and the view commit together.
+pub fn update_native<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(&mut RunState, Option<&str>) -> anyhow::Result<(NativeColumns, T)>,
+) -> anyhow::Result<(RunState, T)> {
+    database.write(|transaction| {
+        let (stored, native): (String, Option<String>) = transaction
+            .query_row(SELECT_RUN_DATA_AND_NATIVE, [run_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?
+            .ok_or_else(|| run_not_found(run_id))?;
+        let mut state: RunState =
+            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let (columns, result) = apply(&mut state, native.as_deref())?;
+        write_run_row(transaction, &state, Some(&columns), now_ms())?;
+        Ok((state, result))
+    })
+}
+
+/// [`update_with`] for an in-memory `state`: applies `apply` to the fresh stored state and
+/// replaces `*state` with what was committed.
+pub fn update_state<T>(
+    state: &mut RunState,
+    apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let database = database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+    let (committed, result) = update_with(&database, &state.run_id.clone(), apply)?;
+    *state = committed;
+    Ok(result)
+}
+
+fn write_run_row(
+    transaction: &Transaction,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+    updated_at_ms: i64,
+) -> anyhow::Result<()> {
+    let existing = transaction
+        .query_row(SELECT_NATIVE_STATUS, [&state.run_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })
+        .optional()?;
+    let (status, is_final, ended_at_ms, native_json) = match (native, existing) {
+        (Some(columns), _) => (
+            columns.status.clone(),
+            columns.is_final,
+            columns.ended_at.as_deref().and_then(millis_of),
+            Some(columns.json.clone()),
+        ),
+        (None, Some((status, is_final, ended, true))) => (status, is_final, ended, None),
+        (None, _) => {
+            let (status, is_final) = plain_columns(state);
+            (status, is_final, None, None)
+        }
+    };
+    let ended_at_ms = if is_final {
+        ended_at_ms.or_else(|| Some(now_ms()))
+    } else {
+        None
+    };
+    let (cost_usd, tokens_billable) = state.cost.as_ref().map_or((None, None), |cost| {
+        (cost.total_usd, i64::try_from(cost.tokens_billable).ok())
+    });
+    let route_input = state
+        .inputs
+        .get(ROUTE_INPUT)
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+    transaction.execute(
+        UPSERT_RUN,
+        params![
+            state.run_id,
+            state.pipeline_id,
+            state.repo,
+            state.feature,
+            state.mode,
+            route_input,
+            path_text(&state.run_dir),
+            path_text(&state.workspace_root),
+            state.vault_root.as_deref().map(path_text),
+            status,
+            is_final,
+            state.workflow_run_id,
+            state.started_at,
+            millis_of(&state.started_at).unwrap_or_else(now_ms),
+            updated_at_ms,
+            ended_at_ms,
+            cost_usd,
+            tokens_billable,
+            serde_json::to_string(state).context("serializing the run state")?,
+            native_json,
+        ],
+    )?;
+    transaction.execute(DELETE_RUN_STAGES, [&state.run_id])?;
+    let mut insert = transaction.prepare_cached(INSERT_RUN_STAGE)?;
+    for (position, stage) in state.stages.iter().enumerate() {
+        let usage = stage.usage.as_ref();
+        let count = |value: Option<u64>| value.and_then(|number| i64::try_from(number).ok());
+        insert.execute(params![
+            state.run_id,
+            i64::try_from(position)?,
+            stage.name,
+            serde_json::to_value(stage.status)?
+                .as_str()
+                .unwrap_or_default(),
+            stage.started_at,
+            stage.finished_at,
+            count(stage.duration_ms),
+            count(stage.tokens_used),
+            usage.and_then(|used| used.model.clone()),
+            usage.and_then(|used| used.agent_type.clone()),
+            usage.map(|used| serde_json::to_value(used.bucket)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))),
+            usage.map(|used| serde_json::to_value(used.source)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))),
+            count(usage.map(|used| used.input)).unwrap_or(0),
+            count(usage.map(|used| used.output)).unwrap_or(0),
+            count(usage.map(|used| used.cache_creation)).unwrap_or(0),
+            count(usage.map(|used| used.cache_read)).unwrap_or(0),
+            usage.and_then(|used| used.cost_usd),
+            usage.and_then(|used| used.pricing_version.clone()),
+            usage.and_then(|used| used.tool_calls).map(i64::from),
+        ])?;
+    }
+    Ok(())
+}
+
+fn record_of(row: &Row) -> rusqlite::Result<(String, RunRecordParts)> {
+    Ok((
+        row.get(1)?,
+        (
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+            row.get(6)?,
+            row.get(7)?,
+            row.get(8)?,
+        ),
+    ))
+}
+
+type RunRecordParts = (
+    Option<String>,
+    String,
+    bool,
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+
+fn build(data: String, parts: RunRecordParts) -> anyhow::Result<RunRecord> {
+    let (native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance) = parts;
+    let state: RunState = serde_json::from_str(&data).context("parsing a stored run state")?;
+    Ok(RunRecord {
+        state,
+        native,
+        status,
+        is_final,
+        revision,
+        updated_at_ms,
+        pixellab,
+        pixellab_balance,
+    })
+}
+
+fn select_records(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Vec<RunRecord>> {
+    let sql = format!("SELECT {RUN_COLUMNS} FROM runs {clause}");
+    let mut statement = connection.prepare_cached(&sql)?;
+    let rows = statement.query_map(arguments, record_of)?;
+    let mut records = Vec::new();
+    for row in rows {
+        let (data, parts) = row?;
+        match build(data, parts) {
+            Ok(record) => records.push(record),
+            Err(error) => tracing::warn!(%error, "a stored run state is unreadable"),
+        }
+    }
+    Ok(records)
+}
+
+/// The run `run_id`, by primary key.
+pub fn find(database: &StateDb, run_id: &str) -> anyhow::Result<Option<RunRecord>> {
+    database.read(|connection| {
+        Ok(select_records(connection, "WHERE run_id = ?1", &[&run_id])?
+            .into_iter()
+            .next())
+    })
+}
+
+/// The run stored for `run_dir`, if any.
+pub fn find_by_dir(database: &StateDb, run_dir: &Path) -> anyhow::Result<Option<RunRecord>> {
+    let dir = path_text(run_dir);
+    database.read(|connection| {
+        Ok(select_records(connection, "WHERE run_dir = ?1", &[&dir])?
+            .into_iter()
+            .next())
+    })
+}
+
+/// The run whose Workflow tool run id is `workflow_run_id`, the newest when several match.
+pub fn find_by_workflow_run_id(
+    database: &StateDb,
+    workflow_run_id: &str,
+) -> anyhow::Result<Option<RunRecord>> {
+    database.read(|connection| {
+        Ok(select_records(
+            connection,
+            "WHERE workflow_run_id = ?1 ORDER BY started_at_ms DESC LIMIT 1",
+            &[&workflow_run_id],
+        )?
+        .into_iter()
+        .next())
+    })
+}
+
+/// The `revision` of the run stored for `run_dir`, one indexed query; `None` when absent.
+pub fn revision_by_dir(database: &StateDb, run_dir: &Path) -> anyhow::Result<Option<i64>> {
+    let dir = path_text(run_dir);
+    database.read(|connection| {
+        Ok(connection
+            .query_row(
+                "SELECT revision FROM runs WHERE run_dir = ?1",
+                [&dir],
+                |row| row.get(0),
+            )
+            .optional()?)
+    })
+}
+
+/// Runs matching `filter`, newest first.
+pub fn list(database: &StateDb, filter: &RunFilter) -> anyhow::Result<Vec<RunRecord>> {
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut arguments: Vec<&dyn rusqlite::ToSql> = Vec::new();
+    if let Some(repo) = &filter.repo {
+        clauses.push("repo = ?");
+        arguments.push(repo);
+    }
+    if let Some(feature) = &filter.feature {
+        clauses.push("feature = ?");
+        arguments.push(feature);
+    }
+    if let Some(run_dir) = &filter.run_dir {
+        clauses.push("run_dir = ?");
+        arguments.push(run_dir);
+    }
+    if let Some(workspace_root) = &filter.workspace_root {
+        clauses.push("workspace_root = ?");
+        arguments.push(workspace_root);
+    }
+    if let Some(mode) = &filter.mode {
+        clauses.push("mode = ?");
+        arguments.push(mode);
+    }
+    if filter.only_open {
+        clauses.push("is_final = 0");
+    }
+    if filter.with_native {
+        clauses.push("native IS NOT NULL");
+    }
+    let limit = filter.limit.map(|limit| limit as i64).unwrap_or(-1);
+    arguments.push(&limit);
+    let numbered: Vec<String> = clauses
+        .iter()
+        .enumerate()
+        .map(|(index, clause)| clause.replace('?', &format!("?{}", index + 1)))
+        .collect();
+    let where_clause = if numbered.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {} ", numbered.join(" AND "))
+    };
+    let clause = format!(
+        "{where_clause}ORDER BY started_at_ms DESC, run_id DESC LIMIT ?{}",
+        arguments.len()
+    );
+    database.read(|connection| select_records(connection, &clause, &arguments))
+}
+
+/// The daemon runs that are not final, and the final ones no listing reported yet (reported
+/// here: they are marked, so the next call omits them). Newest first; a second value tells
+/// which of the returned records were final.
+pub fn list_unsettled(database: &StateDb) -> anyhow::Result<Vec<RunRecord>> {
+    let clause = format!("WHERE {UNSETTLED_CLAUSE} ORDER BY started_at_ms DESC, run_id DESC");
+    let peek = database.read(|connection| select_records(connection, &clause, &[]))?;
+    if peek.iter().all(|record| !record.is_final) {
+        return Ok(peek);
+    }
+    database.write(|transaction| {
+        let records = select_records(transaction, &clause, &[])?;
+        for record in records.iter().filter(|record| record.is_final) {
+            transaction.execute(MARK_REPORTED, [&record.state.run_id])?;
+        }
+        Ok(records)
+    })
+}
+
+/// The daemon runs of `repo` that ended at or after `since_ms`, newest first.
+pub fn list_ended_since(
+    database: &StateDb,
+    repo: &str,
+    since_ms: i64,
+    limit: usize,
+) -> anyhow::Result<Vec<RunRecord>> {
+    database.read(|connection| {
+        select_records(
+            connection,
+            "WHERE native IS NOT NULL AND repo = ?1 AND ended_at_ms >= ?2 ORDER BY ended_at_ms DESC LIMIT ?3",
+            &[&repo, &since_ms, &(limit as i64)],
+        )
+    })
+}
+
+/// Every repo segment some run recorded, sorted.
+pub fn repos(database: &StateDb) -> anyhow::Result<Vec<String>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT repo FROM runs WHERE repo IS NOT NULL ORDER BY repo",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    })
+}
+
+/// The workspaces recorded by the newest runs of `repo`, newest first, without duplicates.
+pub fn workspaces_of_repo(
+    database: &StateDb,
+    repo: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT workspace_root FROM runs WHERE repo = ?1 ORDER BY started_at_ms DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![repo, limit as i64], |row| {
+            row.get::<_, String>(0)
+        })?;
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect())
+    })
+}
+
+/// How many runs the database holds, optionally for one repo.
+pub fn count(database: &StateDb, repo: Option<&str>) -> anyhow::Result<u64> {
+    database.read(|connection| {
+        let total: i64 = match repo {
+            Some(repo) => connection.query_row(
+                "SELECT COUNT(*) FROM runs WHERE repo = ?1",
+                [repo],
+                |row| row.get(0),
+            )?,
+            None => connection.query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))?,
+        };
+        Ok(u64::try_from(total).unwrap_or(0))
+    })
+}
+
+/// The `revision` of a run row, bumped by every save from any process; `None` when absent.
+pub fn revision(database: &StateDb, run_id: &str) -> anyhow::Result<Option<i64>> {
+    database.read(|connection| {
+        Ok(connection
+            .query_row(SELECT_REVISION, [run_id], |row| row.get(0))
+            .optional()?)
+    })
+}
+
+/// The id and directory of every run with no recorded Pixellab usage or balance.
+pub fn pixellab_missing(database: &StateDb) -> anyhow::Result<Vec<(String, String)>> {
+    database.read(|connection| {
+        let mut statement = connection.prepare_cached(SELECT_PIXELLAB_MISSING)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+}
+
+/// Stores the Pixellab usage summary and balance (JSON) of a run.
+pub fn record_pixellab(
+    database: &StateDb,
+    run_id: &str,
+    usage: Option<&str>,
+    balance: Option<&str>,
+) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        transaction.execute(SET_PIXELLAB, params![run_id, usage, balance])?;
+        Ok(())
+    })
+}
+
+/// Loads a run's persisted state through the database of its vault or workspace.
+pub fn load_in(
+    vault: Option<&crate::vault::Vault>,
+    workspace_root: &Path,
+    run_id: &str,
+) -> anyhow::Result<RunState> {
+    let database = database_for(vault.map(|vault| vault.root.as_path()), workspace_root)?;
+    load_from(&database, run_id)
+}
+
+/// Loads run `run_id` from `database`; a [`crate::Error::NotFound`] when it holds none.
+pub fn load_from(database: &StateDb, run_id: &str) -> anyhow::Result<RunState> {
+    find(database, run_id)?
+        .map(|record| record.state)
+        .ok_or_else(|| {
+            anyhow::Error::new(crate::Error::NotFound(format!(
+                "{FAILED_TO_READ_RUN_STATE} {run_id}: no such run in the state database"
+            )))
+        })
+}
+
+/// The run directory recorded for `run_id`, else the legacy path under the workspace.
+pub fn run_dir_for_in(
+    vault: Option<&crate::vault::Vault>,
+    workspace_root: &Path,
+    run_id: &str,
+) -> std::path::PathBuf {
+    load_in(vault, workspace_root, run_id)
+        .map(|state| state.run_dir)
+        .unwrap_or_else(|_| workspace_root.join(LEGACY_WORKSPACE_PIPELINES).join(run_id))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/run_db_tests.rs"]
+mod tests;

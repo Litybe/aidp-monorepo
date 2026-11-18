@@ -64,6 +64,15 @@ pub fn allowed_roots(
     }
 }
 
+/// True when `path` is `root` or lies under it, whatever the verbatim (`\\?\`) spelling of either.
+pub fn is_inside_root(path: &str, root: &str) -> bool {
+    aidp_state::plain_path::path_under(
+        &aidp_state::plain_path_str(path),
+        &aidp_state::plain_path_str(root),
+    )
+    .is_some()
+}
+
 /// Canonical directory of `raw` when it is absolute, free of `..`, existing and under one of `roots`.
 pub fn check_path_allowed(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, ApiError> {
     let path = Path::new(raw);
@@ -77,12 +86,13 @@ pub fn check_path_allowed(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, ApiEr
         .ok()
         .filter(|resolved| resolved.is_dir())
         .ok_or_else(|| failure(ApiStatus::BadRequest, MISSING_DIR_MESSAGE))?;
+    let plain = aidp_state::plain_path(&canonical);
     let allowed = roots
         .iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())
-        .any(|root| canonical.starts_with(root));
+        .any(|root| is_inside_root(&plain.to_string_lossy(), &root.to_string_lossy()));
     if allowed {
-        Ok(canonical)
+        Ok(plain)
     } else {
         Err(failure(ApiStatus::Forbidden, OUTSIDE_ROOTS_MESSAGE))
     }

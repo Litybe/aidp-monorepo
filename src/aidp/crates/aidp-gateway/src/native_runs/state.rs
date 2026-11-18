@@ -1,5 +1,5 @@
-//! Native run state: `run-state.json` written through aidp-core, `native-run.json` beside it.
-//! Every transition goes through [`RunStore`], so both files and the vault notes stay in step.
+//! Native run state: the run state and the daemon's view of it, one database row.
+//! Every transition goes through [`RunStore`], which writes both in one transaction.
 
 use super::agent_board::AgentBoard;
 use super::autonomy::{reply_assumptions, reply_escalations};
@@ -12,22 +12,21 @@ use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::native_stage_view::NativeStageView;
-use crate::store::write_json;
 use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
+use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
 use aidp_core::run::{self, RunCost, RunState, StageStatus, StageUsage};
+use aidp_state::StateDb;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
-
-/// File holding the [`NativeRunView`] of a run, next to `run-state.json`.
-pub const NATIVE_RUN_FILE: &str = "native-run.json";
 
 const UNKNOWN_MODEL: &str = "unknown";
 
@@ -112,8 +111,9 @@ struct Inner {
     view: NativeRunView,
 }
 
-/// The single writer of a run's two state files.
+/// The single writer of a run's state row.
 pub struct RunStore {
+    database: Arc<StateDb>,
     inner: Mutex<Inner>,
 }
 
@@ -121,9 +121,23 @@ fn now() -> String {
     SystemClock.now_rfc3339()
 }
 
-fn persist(inner: &Inner) -> anyhow::Result<()> {
-    run::save(&inner.state)?;
-    write_json(&inner.view.run_dir.join(NATIVE_RUN_FILE), &inner.view)
+fn columns_of(view: &NativeRunView) -> anyhow::Result<NativeColumns> {
+    Ok(NativeColumns {
+        status: view.status.as_str().to_string(),
+        is_final: view.status.is_terminal(),
+        ended_at: view.ended_at.clone(),
+        json: serde_json::to_string(view)?,
+    })
+}
+
+/// The stored view of a run, with the autonomy fields read from the state it belongs to.
+fn view_of(text: Option<&str>, state: &RunState, run_id: &str) -> anyhow::Result<NativeRunView> {
+    let text = text.ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
+    let mut view: NativeRunView = serde_json::from_str(text)?;
+    view.autonomous = state.autonomous || view.request.autonomous;
+    view.assumptions = state.assumptions.clone();
+    view.escalations = state.escalations.clone();
+    Ok(view)
 }
 
 fn state_stage<'a>(state: &'a mut RunState, name: &str) -> Option<&'a mut run::StageState> {
@@ -133,6 +147,17 @@ fn state_stage<'a>(state: &'a mut RunState, name: &str) -> Option<&'a mut run::S
 impl RunStore {
     /// Wraps a freshly initialised run, with one pending row per stage.
     pub fn create(
+        state: RunState,
+        request: &StartNativeRun,
+        workspace: PathBuf,
+    ) -> anyhow::Result<RunStore> {
+        let database = run::database_for(state.vault_root.as_deref(), &state.workspace_root)?;
+        Self::create_in(database, state, request, workspace)
+    }
+
+    /// [`RunStore::create`] writing to `database`, the one the daemon serves.
+    pub fn create_in(
+        database: Arc<StateDb>,
         state: RunState,
         request: &StartNativeRun,
         workspace: PathBuf,
@@ -160,27 +185,46 @@ impl RunStore {
             assumptions: Vec::new(),
             escalations: Vec::new(),
         };
-        let inner = Inner {
-            frozen: false,
-            state,
-            view,
+        let columns = columns_of(&view)?;
+        let run_id = state.run_id.clone();
+        let stored = run::find(&database, &run_id)?.is_some();
+        let (state, view) = if stored {
+            let (committed, ()) = run::update_native(&database, &run_id, |fresh, stored_view| {
+                if stored_view.is_some() {
+                    return Err(anyhow::Error::new(aidp_core::Error::Conflict(format!(
+                        "run {} already has a daemon view",
+                        fresh.run_id
+                    ))));
+                }
+                *fresh = state;
+                Ok((columns, ()))
+            })?;
+            (committed, view)
+        } else {
+            run::create_in(&database, &state, Some(&columns))?;
+            (state, view)
         };
-        persist(&inner)?;
         Ok(RunStore {
-            inner: Mutex::new(inner),
+            database,
+            inner: Mutex::new(Inner {
+                frozen: false,
+                state,
+                view,
+            }),
         })
     }
 
-    /// Loads a run from its directory.
-    pub fn open(run_dir: &Path) -> anyhow::Result<RunStore> {
-        let state_text = std::fs::read_to_string(run_dir.join(run::RUN_STATE_FILE))?;
-        let view_text = std::fs::read_to_string(run_dir.join(NATIVE_RUN_FILE))?;
-        let state: RunState = serde_json::from_str(&state_text)?;
-        let mut view: NativeRunView = serde_json::from_str(&view_text)?;
-        view.autonomous = state.autonomous || view.request.autonomous;
-        view.assumptions = state.assumptions.clone();
-        view.escalations = state.escalations.clone();
+    /// Loads a run from the database; an error when it holds no daemon view of `run_id`.
+    pub fn open(database: &Arc<StateDb>, run_id: &str) -> anyhow::Result<RunStore> {
+        let record = run::find(database, run_id)?
+            .ok_or_else(|| anyhow::anyhow!("no run `{run_id}` in the state database"))?;
+        let view_text = record
+            .native
+            .ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
+        let state = record.state;
+        let view = view_of(Some(&view_text), &state, run_id)?;
         Ok(RunStore {
+            database: database.clone(),
             inner: Mutex::new(Inner {
                 frozen: false,
                 state,
@@ -206,16 +250,36 @@ impl RunStore {
         lock(&self.inner).frozen = true;
     }
 
+    /// Applies `change` to the stored state and view as they are now, in one transaction, then
+    /// takes what was committed as the in-memory copy. `change` must be pure and fast: it runs
+    /// inside the database transaction and must not call back into this store or the database.
+    fn try_update<R>(
+        &self,
+        change: impl FnOnce(&mut RunState, &mut NativeRunView) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
+        let mut inner = lock(&self.inner);
+        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
+        let run_id = inner.view.run_id.clone();
+        let mut committed_view = None;
+        let (state, result) = run::update_native(&self.database, &run_id, |state, native| {
+            let mut view = view_of(native, state, &run_id)?;
+            let result = change(state, &mut view)?;
+            let columns = columns_of(&view)?;
+            committed_view = Some(view);
+            Ok((columns, result))
+        })?;
+        inner.state = state;
+        if let Some(view) = committed_view {
+            inner.view = view;
+        }
+        Ok(result)
+    }
+
     fn update<R>(
         &self,
         change: impl FnOnce(&mut RunState, &mut NativeRunView) -> R,
     ) -> anyhow::Result<R> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        let Inner { state, view, .. } = &mut *inner;
-        let result = change(state, view);
-        persist(&inner)?;
-        Ok(result)
+        self.try_update(|state, view| Ok(change(state, view)))
     }
 
     pub fn status(&self) -> NativeRunStatus {
@@ -236,7 +300,13 @@ impl RunStore {
             } else {
                 view.ended_at = None;
             }
-        })
+        })?;
+        if status.is_terminal() {
+            let state = lock(&self.inner).state.clone();
+            crate::pixellab_usage::record_run(&state);
+            aidp_core::obsidian::refresh_knowledge_of_run(&state);
+        }
+        Ok(())
     }
 
     /// Adds the knowledge blocks of stages not frozen yet; a stage already frozen keeps its block.
@@ -311,7 +381,9 @@ impl RunStore {
             let escalated = reply_escalations(name, envelope);
             state.escalations.extend(escalated.iter().cloned());
             view.escalations.extend(escalated);
-        })
+        })?;
+        crate::pixellab_usage::record_run(&lock(&self.inner).state);
+        Ok(())
     }
 
     /// Journals the auto-answered questions of `stage` in the run state and the view.
@@ -361,29 +433,29 @@ impl RunStore {
 
     /// Skips a stage whose condition is false or whose dependency failed.
     pub fn skip(&self, name: &str, reason: &str) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        let row = inner.view.stage_or_insert(name);
-        row.status = NativeStageStatus::Skipped;
-        row.reason = Some(reason.to_string());
-        row.finished_at = Some(now());
-        if inner.state.stages.iter().any(|stage| stage.name == name) {
-            run::stage_skip(&mut inner.state, name)?;
-        }
-        persist(&inner)
+        self.try_update(|state, view| {
+            let row = view.stage_or_insert(name);
+            row.status = NativeStageStatus::Skipped;
+            row.reason = Some(reason.to_string());
+            row.finished_at = Some(now());
+            if state.stages.iter().any(|stage| stage.name == name) {
+                run::mark_stage_skipped(state, name)?;
+            }
+            Ok(())
+        })
     }
 
     /// Marks a loop container done without a session: its body already ran.
     pub fn complete_container(&self, name: &str) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        let row = inner.view.stage_or_insert(name);
-        row.status = NativeStageStatus::Done;
-        row.finished_at = Some(now());
-        if inner.state.stages.iter().any(|stage| stage.name == name) {
-            run::stage_complete_noop(&mut inner.state, name)?;
-        }
-        persist(&inner)
+        self.try_update(|state, view| {
+            let row = view.stage_or_insert(name);
+            row.status = NativeStageStatus::Done;
+            row.finished_at = Some(now());
+            if state.stages.iter().any(|stage| stage.name == name) {
+                run::mark_stage_complete(state, name)?;
+            }
+            Ok(())
+        })
     }
 
     /// Puts rows back to pending, for the next iteration of a loop or a retry.
@@ -449,24 +521,22 @@ impl RunStore {
 
     /// Records a gate as waiting for a human.
     pub fn wait_for_gate(&self, stage: &str) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        run::record_resume(&mut inner.state, None, &[], Some(stage.to_string()), None)?;
-        inner.view.pending_gate = Some(stage.to_string());
-        inner.view.status = NativeRunStatus::WaitingGate;
-        inner.view.reason = Some(stage.to_string());
-        persist(&inner)
+        self.update(|state, view| {
+            run::apply_resume(state, None, &[], Some(stage.to_string()), None, &now());
+            view.pending_gate = Some(stage.to_string());
+            view.status = NativeRunStatus::WaitingGate;
+            view.reason = Some(stage.to_string());
+        })
     }
 
     /// Records a gate as approved and clears the pending one.
     pub fn approve_gate(&self, stage: &str) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        run::record_resume(&mut inner.state, None, &[stage.to_string()], None, None)?;
-        if inner.view.pending_gate.as_deref() == Some(stage) {
-            inner.view.pending_gate = None;
-        }
-        persist(&inner)
+        self.update(|state, view| {
+            run::apply_resume(state, None, &[stage.to_string()], None, None, &now());
+            if view.pending_gate.as_deref() == Some(stage) {
+                view.pending_gate = None;
+            }
+        })
     }
 
     pub fn is_gate_approved(&self, stage: &str) -> bool {
@@ -477,24 +547,14 @@ impl RunStore {
 
     /// Records a composite as crossed, so the next compilation goes through it.
     pub fn cross_boundary(&self, composite: &str) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        run::record_resume(
-            &mut inner.state,
-            None,
-            &[],
-            None,
-            Some(composite.to_string()),
-        )?;
-        persist(&inner)
+        self.update(|state, _| {
+            run::apply_resume(state, None, &[], None, Some(composite.to_string()), &now());
+        })
     }
 
     /// Stores the schedule of a plan-driven stage, keeping outcomes already recorded.
     pub fn record_schedule(&self, schedule: ScheduleState) -> anyhow::Result<()> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        run::record_plan_schedules(&mut inner.state, vec![schedule])?;
-        persist(&inner)
+        self.update(|state, _| run::merge_plan_schedules(state, vec![schedule]))
     }
 
     /// Sets the outcome of one plan task in the stage schedule.
@@ -529,10 +589,16 @@ impl RunStore {
         })
     }
 
-    /// Rolls the per-stage usage up into the run cost, as `run-state.json` carries it.
+    /// Rolls the per-stage usage up into the run cost, as the stored run state carries it.
+    /// The price table is read before the update transaction opens, never inside it.
     pub fn finish_cost(&self) -> anyhow::Result<()> {
+        self.finish_cost_with(&PriceTable::from_env_or_embedded())
+    }
+
+    /// [`Self::finish_cost`] with an already loaded price table.
+    pub fn finish_cost_with(&self, prices: &PriceTable) -> anyhow::Result<()> {
         self.update(|state, _| {
-            state.cost = Some(rollup_cost(state));
+            state.cost = Some(rollup_cost(state, prices));
         })
     }
 
@@ -611,8 +677,7 @@ fn merge_usage(previous: Option<StageUsage>, added: &StageUsage) -> StageUsage {
     total
 }
 
-fn rollup_cost(state: &RunState) -> RunCost {
-    let prices = PriceTable::from_env_or_embedded();
+fn rollup_cost(state: &RunState, prices: &PriceTable) -> RunCost {
     let mut by_model: BTreeMap<String, StageUsage> = BTreeMap::new();
     let mut total_usd: Option<f64> = None;
     let mut tokens_billable = 0;
@@ -636,3 +701,7 @@ fn rollup_cost(state: &RunState) -> RunCost {
         by_model,
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/run_store_tests.rs"]
+mod tests;

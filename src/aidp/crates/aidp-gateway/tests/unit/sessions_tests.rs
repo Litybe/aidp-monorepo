@@ -1,11 +1,15 @@
 use super::*;
 use crate::models::enums::PermissionMode;
+use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
 
 /// Pause between two probes of a held child's release flag.
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
 const OVERSIZE_IMAGE_BYTES: usize = 5 * 1024 * 1024 + 1;
 const SCRATCH_NAME: &str = "archive-scratch";
+const VERBATIM_WORKTREE: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
+const PLAIN_WORKTREE: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
+const VERBATIM_MARKER_ESCAPED: &str = r"\\\\?\\";
 const GIT_PROGRAM: &str = "git";
 const GIT_IDENTITY: &[&str] = &[
     "-c",
@@ -434,9 +438,9 @@ fn purge_orphaned_removes_only_orphaned_records_and_their_files() {
     assert!(mgr.get("orphan-a").is_none());
     assert!(mgr.get("orphan-b").is_none());
 
-    assert!(!sessions_dir.join("orphan-a.json").exists());
+    assert!(sessions_dir.join("orphan-a.json").exists());
     assert!(!sessions_dir.join("orphan-a.events.jsonl").exists());
-    assert!(!sessions_dir.join("orphan-b.json").exists());
+    assert!(sessions_dir.join("orphan-b.json").exists());
     assert!(!sessions_dir.join("orphan-b.events.jsonl").exists());
     assert!(sessions_dir.join("keep-me.json").exists());
 }
@@ -1152,6 +1156,7 @@ fn scratch_session(manager: &SessionManager, project_id: &str, id: &str) -> Work
     record.project_id = project_id.to_string();
     record.cwd = workspace.path.to_string_lossy().to_string();
     record.workspace = Some(workspace.clone());
+    manager.save(&record);
     lock(&manager.index).insert(id.to_string(), record);
     workspace
 }
@@ -1344,7 +1349,7 @@ fn an_explicit_workspace_on_a_project_test_checkout_is_accepted() {
         .expect("test checkout is an allowed root");
     assert_eq!(
         resolved.workspace.path,
-        checkout.canonicalize().expect("canonical checkout")
+        aidp_state::plain_path(&checkout.canonicalize().expect("canonical checkout"))
     );
 }
 
@@ -1357,4 +1362,433 @@ fn an_explicit_workspace_on_an_unrelated_path_is_still_refused() {
         .expect("unrelated path must be refused");
     let refusal = error.downcast_ref::<ApiRefusal>().expect("typed refusal");
     assert_eq!(refusal.status, crate::models::enums::ApiStatus::Forbidden);
+}
+
+#[test]
+fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
+    let ws = TempWorkspace::new("gateway-session-startup");
+    let state_dir = ws.path().join("state");
+    let sessions_dir = state_dir.join("sessions");
+    ensure_dir(&sessions_dir);
+    for (id, status, title) in [
+        ("past-a", SessionStatus::Done, "alpha"),
+        ("past-b", SessionStatus::Failed, "beta"),
+        ("was-running", SessionStatus::Running, "gamma"),
+        ("waiting", SessionStatus::Queued, "delta"),
+    ] {
+        let mut rec = sample_record();
+        rec.id = id.to_string();
+        rec.status = status;
+        rec.title = Some(title.to_string());
+        write_json(&sessions_dir.join(format!("{id}.json")), &rec).unwrap();
+    }
+    let before = std::fs::read(sessions_dir.join("was-running.json")).unwrap();
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let mgr = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
+
+    let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
+    assert_eq!(resident, vec!["waiting".to_string()]);
+    assert_eq!(mgr.total(), 4);
+    assert_eq!(mgr.get("past-a").unwrap().status, SessionStatus::Done);
+    assert_eq!(
+        mgr.get("was-running").unwrap().status,
+        SessionStatus::Orphaned
+    );
+    assert_eq!(mgr.list(Some(SessionStatus::Done), None, 0).len(), 1);
+    let found = mgr.search(None, None, Some("BET"), 10);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "past-b");
+    assert_eq!(
+        std::fs::read(sessions_dir.join("was-running.json")).unwrap(),
+        before
+    );
+    assert!(lock(&mgr.index).len() == 1, "reads never fill the index");
+}
+
+#[test]
+fn loading_fails_when_the_state_database_cannot_be_opened() {
+    let workspace = TempWorkspace::new("gateway-load-no-database");
+    let state_dir = workspace.child("state");
+    std::fs::create_dir_all(aidp_state::db_path(&state_dir)).unwrap();
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let error = SessionManager::try_load(&state_dir, bus, projects)
+        .err()
+        .expect("a state database that cannot be opened must stop the load");
+    let text = format!("{error:#}");
+    assert!(text.contains("state.db"), "{text}");
+    assert!(text.contains("cannot be opened"), "{text}");
+}
+
+const MANY_SESSIONS: usize = 1100;
+const MANY_TICKETS: usize = 40;
+const FLOW_ORIGIN: &str = "flow";
+
+fn seed_many(manager: &SessionManager) {
+    for index in 0..MANY_SESSIONS {
+        let mut record = sample_record();
+        record.id = format!("many-{index:05}");
+        record.started_at = format!(
+            "2026-10-{:02}T{:02}:{:02}:00.000Z",
+            1 + index / 1440 % 28,
+            index / 60 % 24,
+            index % 60
+        );
+        record.origin = Origin {
+            kind: FLOW_ORIGIN.to_string(),
+            r#ref: Some(format!("GH-{}", index % MANY_TICKETS)),
+            label: None,
+        };
+        record.usage = Some(TokenUsage {
+            input: 10,
+            output: index as u64 % 7,
+            cache_read: 100,
+            cache_create: 1,
+        });
+        record.cost_usd = Some(0.5);
+        crate::session_db::save(&manager.database, &record).unwrap();
+    }
+}
+
+fn manager_in(workspace: &TempWorkspace) -> Arc<SessionManager> {
+    let state_dir = workspace.child("state");
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    SessionManager::load(&state_dir, bus, projects)
+}
+
+#[test]
+fn the_paged_read_matches_the_full_read_one_page_at_a_time() {
+    let workspace = TempWorkspace::new("gateway-paged-sessions");
+    let manager = manager_in(&workspace);
+    seed_many(&manager);
+    let query = SessionQuery {
+        with_ticket: true,
+        ..SessionQuery::default()
+    };
+    let full: Vec<String> = manager.query(&query).into_iter().map(|r| r.id).collect();
+    let (reads_before, _) = manager.database.io_counts();
+    let paged: Vec<String> = manager
+        .stream(query.clone())
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    let (reads_after, _) = manager.database.io_counts();
+    assert_eq!(paged.len(), MANY_SESSIONS);
+    assert_eq!(paged, full);
+    let pages = MANY_SESSIONS.div_ceil(crate::models::constants::session_sql::SESSION_PAGE_SIZE);
+    assert_eq!((reads_after - reads_before) as usize, pages);
+    let limited = SessionQuery {
+        limit: Some(300),
+        ..query
+    };
+    assert_eq!(manager.stream(limited).into_iter().count(), 300);
+}
+
+#[test]
+fn the_cost_reports_of_many_sessions_equal_those_of_the_full_list() {
+    let workspace = TempWorkspace::new("gateway-streamed-reports");
+    let manager = manager_in(&workspace);
+    seed_many(&manager);
+    let vault = workspace.child("vault");
+    let range = SessionQuery {
+        from: Some("2026-10-01T00:00:00.000Z".to_string()),
+        ..SessionQuery::default()
+    };
+    let all = manager.query(&range);
+    let streamed = manager.stream(range);
+    assert_eq!(all.len(), MANY_SESSIONS);
+
+    let expected = crate::usage::aggregate(&all, None, None, "day").unwrap();
+    let actual = crate::usage::aggregate(&streamed, None, None, "day").unwrap();
+    assert_eq!(json!(actual), json!(expected));
+
+    let expected = crate::cost_routes::anomaly_report(&all, None, None);
+    let actual = crate::cost_routes::anomaly_report(&streamed, None, None);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.n, MANY_TICKETS);
+
+    let expected = crate::cost_routes::usage_report(&all, None, None, "ticket", &vault);
+    let actual = crate::cost_routes::usage_report(&streamed, None, None, "ticket", &vault);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.totals.sessions as usize, MANY_SESSIONS);
+
+    let expected = crate::cost_routes::ticket_costs_report(&all, &vault, None);
+    let actual = crate::cost_routes::ticket_costs_report(&streamed, &vault, None);
+    assert_eq!(json!(actual), json!(expected));
+    assert_eq!(actual.len(), MANY_TICKETS);
+}
+
+fn running_session_with_events(
+    workspace: &TempWorkspace,
+    count: usize,
+) -> (Arc<SessionManager>, Arc<Live>, String) {
+    let manager = manager_in(workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    let id = "live-1".to_string();
+    let mut record = sample_record();
+    record.id = id.clone();
+    record.status = SessionStatus::Running;
+    record.event_count = 0;
+    lock(&manager.index).insert(id.clone(), record);
+    lock(&manager.live).insert(id.clone(), live.clone());
+    for index in 0..count {
+        manager.push_event(&id, &live, json!({ "type": "n", "n": index }));
+    }
+    (manager, live, id)
+}
+
+fn drain(manager: &SessionManager, id: &str, cursor: &mut crate::models::EventCursor) -> Vec<u64> {
+    let mut seen = Vec::new();
+    loop {
+        let page = manager.events_page(
+            id,
+            cursor,
+            crate::models::constants::session_events::EVENTS_PAGE_SIZE,
+        );
+        if page.is_empty() {
+            return seen;
+        }
+        seen.extend(page.iter().filter_map(|event| event["n"].as_u64()));
+    }
+}
+
+#[test]
+fn a_running_session_keeps_a_bounded_window_and_a_reader_still_sees_every_event() {
+    use crate::models::constants::session_events::MAX_LIVE_EVENTS;
+    let workspace = TempWorkspace::new("gateway-live-window");
+    let total = MAX_LIVE_EVENTS * 2 + 37;
+    let (manager, live, id) = running_session_with_events(&workspace, total);
+    assert_eq!(lock(&live.events).len(), MAX_LIVE_EVENTS);
+    assert_eq!(lock(&live.events).total(), total);
+    assert_eq!(manager.get(&id).unwrap().event_count as usize, total);
+
+    let mut cursor = crate::models::EventCursor::default();
+    let seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen, (0..total as u64).collect::<Vec<_>>());
+    assert_eq!(cursor.index, total);
+
+    manager.push_event(&id, &live, json!({ "type": "n", "n": total }));
+    assert_eq!(drain(&manager, &id, &mut cursor), vec![total as u64]);
+    assert!(manager.events(&id).len() <= total + 1);
+}
+
+#[test]
+fn a_reader_that_fell_behind_the_window_resumes_from_the_log_without_gap_or_repeat() {
+    use crate::models::constants::session_events::{EVENTS_PAGE_SIZE, MAX_LIVE_EVENTS};
+    let workspace = TempWorkspace::new("gateway-live-lagging-reader");
+    let (manager, live, id) = running_session_with_events(&workspace, EVENTS_PAGE_SIZE);
+    let mut cursor = crate::models::EventCursor::default();
+    let mut seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen.len(), EVENTS_PAGE_SIZE);
+    for index in EVENTS_PAGE_SIZE..EVENTS_PAGE_SIZE + MAX_LIVE_EVENTS + 300 {
+        manager.push_event(&id, &live, json!({ "type": "n", "n": index }));
+    }
+    assert!(lock(&live.events).first_index() > cursor.index);
+    seen.extend(drain(&manager, &id, &mut cursor));
+    let expected: Vec<u64> = (0..(EVENTS_PAGE_SIZE + MAX_LIVE_EVENTS + 300) as u64).collect();
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn a_finished_session_is_paged_from_its_log() {
+    let workspace = TempWorkspace::new("gateway-finished-session-events");
+    let (manager, _live, id) = running_session_with_events(&workspace, 450);
+    lock(&manager.live).remove(&id);
+    let mut cursor = crate::models::EventCursor::default();
+    let seen = drain(&manager, &id, &mut cursor);
+    assert_eq!(seen, (0..450u64).collect::<Vec<_>>());
+    assert!(cursor.offset.is_some());
+}
+
+#[test]
+fn a_stale_manager_cannot_move_an_orphaned_record_back_to_running() {
+    let workspace = TempWorkspace::new("gateway-stale-writer");
+    let stale = manager_in(&workspace);
+    let mut record = sample_record();
+    record.status = SessionStatus::Running;
+    record.ended_at = None;
+    crate::session_db::save(&stale.database, &record).unwrap();
+    lock(&stale.index).insert(record.id.clone(), record.clone());
+
+    let restarted = manager_in(&workspace);
+    assert_eq!(
+        restarted.get(&record.id).unwrap().status,
+        SessionStatus::Orphaned
+    );
+
+    stale.update(&record.id, |held| held.turns += 1);
+
+    let stored = restarted.get(&record.id).unwrap();
+    assert_eq!(stored.status, SessionStatus::Orphaned);
+    assert!(stored.ended_at.is_some());
+}
+
+#[test]
+fn a_large_legacy_session_directory_imports_in_batches_and_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let total = 130;
+    for index in 0..total {
+        let mut record = sample_record();
+        record.id = format!("sess-{index:03}");
+        write_json(&dir.path().join(format!("{}.json", record.id)), &record).unwrap();
+    }
+    std::fs::write(dir.path().join("broken.json"), "{ not json").unwrap();
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+
+    let imported = crate::session_db::import_directory(&database, dir.path()).unwrap();
+    assert_eq!(imported, Some(total));
+    let stored: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(stored, total as i64);
+    let unreadable = crate::session_db::import_unreadable(&database)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unreadable.len(), 1);
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_legacy_session_with_verbatim_paths_is_imported_with_plain_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = sample_record();
+    record.cwd = VERBATIM_WORKTREE.to_string();
+    record.workspace = Some(Workspace {
+        kind: WorkspaceKind::Ticket,
+        path: PathBuf::from(VERBATIM_WORKTREE),
+        branch: None,
+        name: None,
+    });
+    write_json(&dir.path().join("sess-1.json"), &record).unwrap();
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+
+    crate::session_db::import_directory(&database, dir.path()).unwrap();
+
+    let stored = crate::session_db::get(&database, &record.id).unwrap();
+    assert_eq!(stored.cwd, PLAIN_WORKTREE);
+    assert_eq!(
+        stored.workspace.unwrap().path,
+        PathBuf::from(PLAIN_WORKTREE)
+    );
+    let data: String = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT data FROM sessions", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert!(!data.contains(VERBATIM_MARKER_ESCAPED), "{data}");
+}
+
+#[test]
+fn a_write_the_final_guard_drops_is_reported_and_the_final_record_stays() {
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let mut finished = sample_record();
+    finished.status = SessionStatus::Done;
+    assert!(crate::session_db::save(&database, &finished).unwrap());
+
+    let mut stale = finished.clone();
+    stale.status = SessionStatus::Running;
+    stale.ended_at = None;
+    assert!(!crate::session_db::save(&database, &stale).unwrap());
+    assert_eq!(
+        crate::session_db::get(&database, &finished.id)
+            .unwrap()
+            .status,
+        SessionStatus::Done
+    );
+
+    finished.turns += 1;
+    assert!(crate::session_db::save(&database, &finished).unwrap());
+}
+
+fn session_directory(count: usize) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for index in 0..count {
+        let mut record = sample_record();
+        record.id = format!("sess-{index:03}");
+        write_json(&dir.path().join(format!("{}.json", record.id)), &record).unwrap();
+    }
+    dir
+}
+
+fn run_sql(database: &aidp_state::StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_resumed_session_import_reports_every_record_it_brought_in() {
+    let dir = session_directory(7);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let interrupted =
+        crate::session_db::import_directory_in_batches(&database, dir.path(), 3, Some(2)).unwrap();
+    assert_eq!(interrupted, None);
+    let resumed =
+        crate::session_db::import_directory_in_batches(&database, dir.path(), 3, None).unwrap();
+    assert_eq!(resumed, Some(7));
+}
+
+#[test]
+fn a_session_row_that_cannot_be_written_is_listed_and_skipped_and_the_batch_commits() {
+    let dir = session_directory(3);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON sessions WHEN new.id = 'sess-001' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let imported = crate::session_db::import_directory(&database, dir.path()).unwrap();
+    assert_eq!(imported, Some(2));
+    let unreadable = crate::session_db::import_unreadable(&database)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unreadable.len(), 1);
+    assert!(unreadable[0].ends_with("sess-001.json"));
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
+    let dir = session_directory(2);
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key = 'sessions_imported' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(crate::session_db::import_directory(&database, dir.path()).is_err());
+    }
+    assert_eq!(
+        aidp_state::import_state::failures(&database).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        crate::session_db::import_directory(&database, dir.path()).unwrap(),
+        None
+    );
+    run_sql(&database, "DROP TRIGGER no_marker");
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    assert!(crate::session_db::import_directory(&database, dir.path())
+        .unwrap()
+        .is_some());
 }

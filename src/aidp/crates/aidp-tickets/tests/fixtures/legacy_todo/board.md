@@ -1,0 +1,4 @@
+---
+aidp: artifact
+---
+generated board

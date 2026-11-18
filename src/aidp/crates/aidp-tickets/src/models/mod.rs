@@ -2,6 +2,7 @@
 //! from `model.rs`'s own domain types.
 
 pub mod adopted_pr;
+pub mod bad_fragment;
 pub mod blocker_link;
 pub mod bug_rearm;
 pub mod constants;
@@ -11,5 +12,7 @@ pub mod github_issue;
 pub mod github_meta;
 pub mod github_port;
 pub mod milestone;
+pub mod note_issue;
+pub mod note_sync;
 pub mod token_amount;
 pub mod track;

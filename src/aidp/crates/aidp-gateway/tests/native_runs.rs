@@ -81,7 +81,6 @@ const RECOMMENDED_CHOICE: &str = "Postgres";
 const RECOMMENDED_REASON: &str = "recommended";
 const BLOCKED_TWICE_REASON: &str = "blocked-twice";
 const RETRY_HEADING: &str = "Autonomous retry";
-const RUN_STATE_FILE: &str = "run-state.json";
 const MODE_KEY: &str = "mode";
 const NATIVE_MODE: &str = "native";
 const ORIGINAL_README: &str = "original\n";
@@ -264,7 +263,7 @@ impl Harness {
         let vault = root.child("vault");
         let home = root.child("home");
         let workspace = root.child("workspace");
-        let state_dir = root.child("state");
+        let state_dir = root.state_dir().to_path_buf();
         for directory in [&vault, &home, &state_dir] {
             std::fs::create_dir_all(directory).unwrap();
         }
@@ -354,8 +353,7 @@ impl Harness {
     }
 
     fn state_json(&self, run_id: &str) -> Value {
-        let file = self.view(run_id).run_dir.join(RUN_STATE_FILE);
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        aidp_core::run::testing::stored_state_json(&self.view(run_id).run_dir, run_id)
     }
 }
 
@@ -408,8 +406,7 @@ fn workflow_state(harness: &Harness) -> Value {
         vault.as_ref(),
     )
     .expect("workflow-mode init");
-    let text = std::fs::read_to_string(state.run_dir.join(RUN_STATE_FILE)).unwrap();
-    serde_json::from_str(&text).unwrap()
+    aidp_core::run::testing::stored_state_json(&state.run_dir, &state.run_id)
 }
 
 fn row_status(view: &NativeRunView, name: &str) -> NativeStageStatus {
@@ -452,6 +449,29 @@ fn ac1_dev_exemple_runs_one_session_per_plan_task_in_order() {
     }
     assert!(harness.workspace.join("src/greeting.txt").is_file());
     assert!(harness.workspace.join("tests/greeting_check.txt").is_file());
+}
+
+#[test]
+fn a_run_seen_final_is_never_listed_as_unsettled_again() {
+    let harness = dev_exemple_harness("native-unsettled");
+    let run_id = run_dev_exemple(&harness);
+    let restarted = harness.restarted_stack();
+
+    let first = restarted.manager.list_unsettled();
+    assert!(first.open.is_empty());
+    assert_eq!(first.newly_settled.len(), 1);
+    assert_eq!(first.newly_settled[0].run_id, run_id);
+
+    let second = restarted.manager.list_unsettled();
+    assert!(second.open.is_empty());
+    assert!(second.newly_settled.is_empty());
+    let listed: Vec<String> = restarted
+        .manager
+        .list()
+        .into_iter()
+        .map(|view| view.run_id)
+        .collect();
+    assert_eq!(listed, vec![run_id]);
 }
 
 #[test]

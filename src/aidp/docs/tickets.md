@@ -9,46 +9,68 @@ wrong thing.
    it.
 2. **`FeatureNote.tickets`** — the list of ticket keys in a knowledge note's frontmatter (`tickets:
    [LOC-12, LOC-15]`), used to find a feature note by ticket id. Unrelated to this document.
-3. **A local ticket** — what this document is about: a Markdown note under
-   `<vault>/TODO/<service>/<KEY>.md`, created and transitioned only by `aidp ticket …`.
+3. **A ticket** — what this document is about: a row of the `tickets` table of the aidp state
+   database (`<state dir>/state.db`, SQLite), created and transitioned only by `aidp ticket …`, the
+   gateway HTTP API and the GitHub sync.
    `aidp ticket` starts no session and runs no daemon. Where this document says "ticket" from here
    on, it means this third sense.
 
 ## Scope of this lot
 
-`aidp ticket` and the `TODO/` folder it owns: the model, the note format, the verbs, the status
+`aidp ticket` and the ticket tables it owns: the model, the stored text format, the verbs, the status
 machine, the dequeue order, `config.yaml`, `routing.yaml`'s `rules:` and `repos:` sections, the
 resident dispatcher ([The dispatcher](#the-dispatcher)), and its token-budget guard
 ([Budget](#budget)). What remains is the viewer's Tickets page — see
 [Out of scope](#out-of-scope).
 
-## The `TODO/` folder
+## Where tickets live
+
+SQLite is the source of truth for ticket state and ticket text (summary, body, `## Notes locales`,
+unknown frontmatter keys). The vault holds no ticket: it is for knowledge and for the documents runs
+produce. Nothing enumerates ticket files; there are none.
 
 ```
-<vault>/TODO/
-  _TODO.md                     generated: board (todo/in-progress/in-review/blocked/done, per-service counts, dispatcher placeholder)
+<state dir>/                   $AIDP_GATEWAY_DIR, or ~/.aidp/gateway (the daemon's --state-dir)
+  state.db                     tickets, ticket_events, and `meta` documents (key counter, budget
+                               statistics, raised ceilings, last GitHub sync report)
   config.yaml                  hand-edited: slots, thresholds, budget, local prefix
   routing.yaml                 hand-edited: rules: (ticket → service) + repos: (service → template/track)
-  unrouted/                    tickets whose service could not be inferred
-  <service>/                   one folder per service
-    _<service>.md               generated: service index
-    LOC-12.md                   local ticket (source: local)
-    archive/                    done/cancelled tickets past archive_after_days
-  .state/                      hidden from Obsidian, machine only
-    counter.json                next local number
-    ticket-events.jsonl         append-only transition journal
+  dispatcher.json              the dispatcher's last state
+  launch/<KEY>.inputs.json     inputs file handed to a launched run
 ```
 
-Two rules to leave with:
+- **The CLI and the daemon share one file.** `aidp ticket …` resolves `state.db` from
+  `$AIDP_GATEWAY_DIR`; the daemon binds the database of its `--state-dir` to its vault at startup, so
+  everything inside the daemon uses it. Start the CLI with the same `AIDP_GATEWAY_DIR` as a daemon
+  run with `--state-dir`. A database records the vault it serves; opening it for another vault is an
+  error.
+- **Tickets are edited through `aidp`.** `aidp ticket edit KEY --body-file F` (or `--body`,
+  `--stdin`) replaces the text; `--summary`, `--priority`… change fields; the gateway API and the
+  GitHub sync write too. Obsidian no longer edits tickets.
+- **A status is only ever written by `aidp`.** Never by an agent session. A session that needs a
+  ticket state change asks a human — it does not touch ticket state.
+- **Import.** The first time a store opens on a database without the `tickets_imported` marker, an
+  existing `<vault>/TODO/` tree is imported in one transaction: every note (live and `archive/`, all
+  services including `unrouted`), the transition journal, the counter, the budget and sync files, and
+  `config.yaml` / `routing.yaml` (copied if absent from the state directory). Notes that do not parse
+  are reported in the log and in the `tickets_import_report` row of `meta`. A journal line is decoded
+  as a stream of JSON events (interleaved writers of the old format left several events on one line):
+  every complete event is imported, `recovered_events` counts those taken from such lines, and only an
+  undecodable remainder counts in `bad_events`, its raw text kept in `bad_fragments`. A database imported
+  before that fix is repaired once (`tickets_journal_repaired` marker): the journal, if it still exists, is
+  re-read and the events missing from `ticket_events` are inserted, an event being identified by
+  (instant, key, from, to, actor, reason, session). Old files are never
+  modified or deleted; the generated `_TODO.md` / `_<service>.md` boards are no longer written.
+  The marker is set only when the `TODO/` folder exists and the vault is an existing directory: a wrong
+  or unset `AIDP_VAULT` records nothing. A vault whose `TODO/` was imported and archived keeps its
+  marker, so nothing re-runs. The content hash of each imported note is kept (`ticket_imported_notes`);
+  `aidp ticket import [--retry]` lists, and with `--retry` inserts, the notes whose key the database lacks; a note never updates an existing ticket and is listed as a conflict unless it is the note recorded at import (`aidp vault archive-legacy` reports each such conflict as a blocker, see [legacy-archive.md](legacy-archive.md)).
+- **Concurrent writers.** Every ticket row has a `revision`. A change to an existing ticket goes through
+  `TicketStore::update(key, closure)`, which re-reads the row and applies the closure in one IMMEDIATE
+  transaction, so the daemon and several CLI processes never overwrite each other. `save` is only for
+  creating a ticket.
 
-- **A note whose name starts with `_` is generated.** `aidp` rewrites `_TODO.md` and every
-  `_<service>.md` on each command that touches a ticket. Never hand-edit one; never rely on hand
-  edits surviving.
-- **A status is only ever written by `aidp`.** Never by hand in Obsidian, never by an agent session.
-  A session that needs a ticket state change asks a human, or waits for a future lot's dispatcher —
-  it does not open the note and change `status:` itself.
-
-## Note format
+## Stored text format
 
 ### Frontmatter
 
@@ -100,27 +122,25 @@ tags: [aidp/ticket, aidp/ticket/todo, service/pixelhood, source/local]
 (never touched by aidp)
 ```
 
-The frontmatter is rewritten on every save, but **unknown keys are preserved** — a field this lot
-does not know about round-trips unchanged. **`## Notes locales` survives byte-for-byte**: `aidp`
-never touches it. Notes are UTF-8 without a BOM, with `\n` line endings; Windows
-must not introduce `\r\n`.
+**Unknown keys are preserved** — a field this build does not know about round-trips unchanged.
+**`## Notes locales` survives byte-for-byte**, including a GitHub sync update. Text is stored as
+UTF-8 with `\n` line endings.
 
-`priority_rank` and `tags` are **derived and stored**, not read as input. Editing `priority:` by
-hand in Obsidian changes nothing else until the next `aidp ticket` command recomputes and rewrites
-`priority_rank` — until then it is stale.
+`priority_rank` and `tags` are **derived and stored**, not read as input: every save recomputes them.
+`aidp ticket show` renders a ticket in this note shape; the same text is what a ticket is stored as
+(fields in the row, body and unknown keys in their own columns).
 
-`key:` and `service:` are used as filesystem path components, so each must be a single safe path component:
+`key:` and `service:` stay single safe path components (they appear in worktree and run folder names), so each must be:
 not empty or whitespace-only; not starting with `_` or `.` (which also rules out `.`
 and `..`); containing no `/`, `\` or `:`; containing no control character; and containing none of
 `[`, `]`, `|`, `#` or a backtick, since these values are interpolated unescaped into the
-`[[wikilink]]` and the Markdown table row that the generated `_TODO.md` and `_<service>.md` notes
-build — one of these characters would let the value break out of the link or the table row. The
+`[[wikilink]]` and Markdown table row that run notes build — one of these characters would let the
+value break out of the link or the table row. The
 value must also not be a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
 `LPT1`–`LPT9`, case-insensitively, with or without an extension), which would otherwise fail much
 later with a raw OS error. The store refuses a note whose `key:` or `service:` breaks any of
-this — whether the value comes from the command line or is read back from a hand-edited
-frontmatter — and skips it from every listing with one line on stderr rather than crashing
-anything. This is what stops a hand-edited note from making `aidp ticket` write outside the vault;
+this — whether the value comes from the command line, the API or an imported note (which is then
+reported, not imported). This is what stops a poisoned key from making `aidp` write outside the vault;
 there is still no charset allowlist beyond the characters above, so a key of the usual
 `ABC-123` shape keeps working. The rule is enforced on read as well as on write: a
 note already on disk whose `key:`/`service:` carries one of these refused characters stops
@@ -133,20 +153,20 @@ sections — Objective, Technical impacts, Acceptance criteria.
 
 | Verb | What it does | Flags |
 |---|---|---|
-| `new` | Creates a local ticket. Body defaults to the vision §5.1 template (see [Note format](#note-format)) when none is given; prints `{key, path, warnings}` (see [Index warnings](#index-warnings)). | `--service <repo>` `--summary "<text>"` `--type story\|task\|bug\|spike` `--priority highest\|high\|medium\|low\|lowest` `--body-file <md>` \| `--body "<md>"` \| `--stdin` `--labels a,b` `--template <id>` `--track quick\|standard\|deep` `--epic <KEY>` |
+| `new` | Creates a local ticket. Body defaults to the vision §5.1 template (see [Note format](#note-format)) when none is given; prints `{key}`. | `--service <repo>` `--summary "<text>"` `--type story\|task\|bug\|spike` `--priority highest\|high\|medium\|low\|lowest` `--body-file <md>` \| `--body "<md>"` \| `--stdin` `--labels a,b` `--template <id>` `--track quick\|standard\|deep` `--epic <KEY>` |
 | `list` | Lists tickets in dequeue order; `text` is one line per ticket. | `--status s1,s2` `--service X` `--source github\|local` `--reason <blocked_reason>` `--archived` `--format text\|json-compact\|json-pretty` |
 | `show` | Prints frontmatter + body; `json` returns the Ticket plus body. | `<KEY>` `--format` |
 | `render` | Prints the body exactly as it will be passed as `prompt` to a future dispatched run — a way to check it now. | `<KEY>` |
-| `sync` | Mirrors the open issues of `github.repos` into `TODO/<repo>/GH-<n>.md`, then writes the state labels back; prints the report. See [GitHub issues as tickets](#github-issues-as-tickets). | `--source github` `--repo owner/name` `--limit N` `--dry-run` |
+| `sync` | Mirrors the open issues of `github.repos` into `GH-<n>` tickets of the repository's service, then writes the state labels back; prints the report. See [GitHub issues as tickets](#github-issues-as-tickets). | `--source github` `--repo owner/name` `--limit N` `--dry-run` |
 | `label` | Replaces the single `aidp:*` state label of a mirror's issue. | `<KEY> <STATE>` |
 | `comment` | Posts a comment on a mirror's issue. | `<KEY>` `--body-file F` \| `--body T` `--cost-footer` |
 | `adopt` | Attaches an existing PR to a `todo` or `queued` ticket and moves it to `in-review` without launching a session; actor `human`, `autopilot.adopted: true`. Reaches the daemon. | `<KEY> --pr <url\|number>` `--url` |
-| `edit` | Changes frontmatter fields only; `--service` delegates to `route`. | `<KEY>` `--priority` `--service` `--template` `--track` `--summary` `--labels` `--epic` |
+| `edit` | Changes fields and, with a body flag, the ticket text; `--service` delegates to `route`. | `<KEY>` `--priority` `--service` `--template` `--track` `--summary` `--labels` `--epic` `--body-file <md>` \| `--body "<md>"` \| `--stdin` |
 | `status` | Manual transition, actor `human`, journalled. Refuses an illegal transition explicitly. | `<KEY> <status>` `--reason "<text>"` `--force` |
 | `route` | Assigns or reassigns the service (and optionally the template). | `<KEY> --service <repo>` `--template <id>` `--from-unrouted` |
 | `cancel` | Cancels a ticket. | `<KEY>` `--reason` |
 | `log` | Reads the transition journal, one ticket or all. | `[<KEY>]` `--limit 50` `--format` |
-| `reindex` | Regenerates `_TODO.md` and every `_<service>.md`, sweeps `archive/`; prints `{archived, warnings}` (see [Index warnings](#index-warnings)). | — |
+| `archive` | Marks `done`/`cancelled` tickets older than `local.archive_after_days` as archived (hidden from `list` unless `--archived`); prints `{archived}`. | — |
 | `start` | Pushes a ticket to the front (`manual_priority`) and launches it as soon as its project is free; reaches the daemon. | `<KEY>` `--force` `--service` `--template` `--track` `--url` |
 | `plan` | Shows what the dispatcher would launch. Answers locally with an empty running set, so its `ProjectBusy`/`NoSlot` verdicts are optimistic compared to the daemon's; `aidp gateway dispatcher status` is the daemon-aware view. | `--format` |
 | `dispatch` | Asks the daemon to tick now, or to show its plan. | `--dry-run` `--url` |
@@ -154,15 +174,9 @@ sections — Objective, Technical impacts, Acceptance criteria.
 
 `--reason` on `list` filters to tickets whose `autopilot.blocked_reason` matches — for example
 `aidp ticket list --status blocked --reason needs-routing` lists exactly the unrouted tickets.
-`--from-unrouted` on `route` re-evaluates every note under `TODO/unrouted/` in one batch instead of
-naming a single `<KEY>`, so it takes no `<KEY>` argument; each note that now matches a rule in
+`--from-unrouted` on `route` re-evaluates every ticket of the `unrouted` service in one batch instead of
+naming a single `<KEY>`, so it takes no `<KEY>` argument; each ticket that now matches a rule in
 `routing.yaml` is moved to its resolved service and returned to `todo`.
-
-#### Index warnings
-
-`new` and `reindex` always print a `warnings` array; it is `[]` normally. A non-empty `warnings`
-means an index note (`_TODO.md` or a `_<service>.md`) could not be written. Each entry names the
-file, and stderr carries the same error. The exit code stays 0: the ticket itself was saved.
 
 ### Flag validation
 
@@ -174,7 +188,7 @@ Create a local ticket:
 
 ```bash
 aidp ticket new --service pixelhood --summary "Dash" --type story --priority medium
-# {"key": "LOC-1", "path": ".../TODO/pixelhood/LOC-1.md", "warnings": []}
+# {"key": "LOC-1"}
 ```
 
 List in dequeue order:
@@ -193,7 +207,7 @@ Block one with a reason:
 
 ```bash
 aidp ticket status LOC-1 blocked --reason "attente specs"
-# journals the transition, rewrites _TODO.md and _pixelhood.md
+# journals the transition
 ```
 
 ## Status model
@@ -249,7 +263,8 @@ session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp
 `dispatcher` (every transition in the table above, plus `todo → queued → in-progress` on launch).
 The actor `sync` is the GitHub sync.
 
-`log`'s `--limit` is served by a bounded read from the end of the journal, so it stays cheap as the
+`log --limit N` keeps the N most recent events (ordered by instant, then by insertion) and lists them oldest first, so the
+last line is always the newest; it is served by a bounded read from the end of the journal, so it stays cheap as the
 file grows. The file itself is never rotated nor truncated: it keeps its exact path,
 `.state/ticket-events.jsonl`, and its one-JSON-object-per-line format.
 
@@ -280,7 +295,7 @@ Sort key: `(manual, milestone, priority, source, issue number, created, key)`, a
 
 ## `config.yaml`
 
-`<vault>/TODO/config.yaml`, not secret, hand-edited, read on every command:
+`config.yaml` in the state directory, not secret, hand-edited, read on every command (a stamp-checked cache; an old `<vault>/TODO/config.yaml` is copied there once):
 
 ```yaml
 dispatcher:
@@ -329,9 +344,13 @@ resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is
 the token-budget verdict (see [Budget](#budget)). A leftover `jira:` section is ignored. The `github:` section is described in [GitHub issues as tickets](#github-issues-as-tickets). No secret
 lives in the vault.
 
+### Reading the file
+
+`config.yaml` and `routing.yaml` are read as UTF-8 with or without a byte-order mark, or as UTF-16 with a mark (what PowerShell 5 `Out-File` writes). A file that does not parse is never replaced by defaults and never rewritten: the dispatcher stays paused ("configuration invalid"), claims nothing and runs no GitHub sync, `GET /api/dispatcher` and `GET /api/diagnostics` carry the error (`configError`, `config.error`), `aidp doctor` reports a failing `config_file` check, and the daemon logs one line each time the file changes state. `aidp ticket` verbs fail with the parse error, `PUT /api/settings/*` and the pause route answer with an error and leave the file byte-identical. A missing or blank file still means the defaults.
+
 ## `routing.yaml`
 
-`<vault>/TODO/routing.yaml` has three sections:
+`routing.yaml` in the state directory has three sections:
 
 ```yaml
 defaults:
@@ -413,11 +432,11 @@ deliberate design decision, not an oversight:
 
 The backlog of a game lives in GitHub issues. `aidp ticket sync --source github` (and the daemon,
 every `github.sync_minutes`) mirrors every open issue of the repositories named in
-`github.repos` into `TODO/<service>/GH-<n>.md`. The note body is the issue title and body; the
+`github.repos` into `GH-<n>` tickets. The ticket body is the issue title and body; the
 section `## Notes locales` is yours and survives every update.
 
 ```yaml
-# <vault>/TODO/config.yaml
+# <state dir>/config.yaml
 github:
   repos:                         # a bare "owner/name", or a mapping
     - Litybe/PixelHood           # service = the repository name (PixelHood), key prefix GH
@@ -442,7 +461,9 @@ github:
 
 Reads and writes go through the `gh` CLI (`gh issue list --json number,title,body,labels,milestone,state,url,createdAt,updatedAt`, `gh api` for the rest); a missing `gh` login is reported per repository in the sync report.
 
-**Sync outcome.** One report is printed (and kept in `TODO/.state/github-sync.json`):
+**Offline switch.** `AIDP_OFFLINE=1` (also `true`, `yes`, `on`) turns off every outbound GitHub call of the daemon and the CLI: the periodic pull, the label write-back, `aidp ticket sync|label|close|comment`, comments and PR actions. No `gh` process is spawned and `git push|fetch|pull` is refused by the process runner (the doctor harness-PR actions included); the daemon logs one line at startup and the CLI verbs fail with `AIDP_OFFLINE is set`. Set it before starting a daemon on a copy of a vault: a copied `config.yaml` may still enable `github.sync` and the write-back to the real repository.
+
+**Sync outcome.** One report is printed (and kept in the `tickets.github_sync` row of `meta`):
 
 | Field | Meaning |
 |---|---|
@@ -504,15 +525,15 @@ labels (the eleven `aidp:*`, `code`, `art`, `map`, `doc`, `prio:high`, `prio:low
 
 ## Vault resolution
 
+When the resolved vault directory does not exist, `aidp ticket` verbs served from the database (`list`, `show`, `log`, `new`, ...) print one warning on stderr and keep exit code 0; `import`, `archive` and `plan`, which work on the vault's files, fail with an error.
+
 `aidp ticket` follows the same `--vault` / `AIDP_VAULT` precedence as every other `aidp` command, but
 it **fails explicitly when no vault resolves** — it does not fall back to `.aidp/` the way the
 knowledge commands do. A ticket store with no vault would have nowhere durable to live; refusing
 outright is preferred to silently writing beside the repo.
 
-`TODO/` is created by `aidp ticket` itself, the first time it runs against a vault — not by `aidp
-vault init`, which only creates `Pipelines/` and `Knowledge/`. Two creation paths for two sibling
-roots under the vault, and that split is deliberate: `vault init` sets up the pipeline substrate;
-`TODO/` only exists once someone actually uses the ticket store.
+The state database is created by the first command that opens a store (`aidp ticket …` or the
+daemon), not by `aidp vault init`, which only creates `Pipelines/` and `Knowledge/`.
 
 ## `--force`
 
@@ -597,8 +618,8 @@ project and blocks the dispatcher from touching it, but consumes none of the dis
 dispatcher never writes `queue.json` and never reimplements the one-session-per-project rule: it
 submits every launch to `SessionManager::start`'s verdict, and if it loses the race for a project it
 cancels its own queue entry immediately and returns the ticket to `todo`. It writes its state to
-`TODO/.state/dispatcher.json` — slots used, mode, the last plan's launches and skips — which
-`_TODO.md` renders in its Dispatcher section. The gate `pr` is pre-approved for every session the
+`dispatcher.json` of the state directory — slots used, mode, the last plan's launches and skips —
+served by `GET /api/dispatcher`. The gate `pr` is pre-approved for every session the
 dispatcher starts, so an autonomous run never stalls on its own PR; any other gate blocks the ticket
 as `blocked: gate:<stage>` while the session keeps running and keeps its slot.
 
@@ -652,7 +673,7 @@ A ticket that already owns its worktree is never held back by the cap. A manual 
 - **Ticket cancelled**: same save, then removal.
 - **`blocked: pr-closed`**: the worktree stays, since the PR can be reopened.
 - **Removal failure** (a Windows lock from an IDE, say): 3 attempts, then `worktree.remove_failed`
-  and a line in `GET /api/health`. The next sweep retries.
+  and a line in `GET /api/diagnostics`. The next sweep retries.
 - **Sweep**: at daemon start and on `POST /api/health/cleanup`, each `.worktree` whose ticket is
   `done`, `cancelled` or unknown is saved then removed. `aidp gateway worktrees list|prune` shows
   and runs the same sweep.
@@ -736,7 +757,7 @@ by the usage limit is never charged as a failed attempt.
 
 Each dispatcher session end that brackets a clean before/after pair of usage snapshots — no window
 reset in between — is recorded as one sample per template at
-`<vault>/TODO/.state/budget-stats.json`:
+the `tickets.budget_stats` row of `meta`:
 
 ```json
 {
@@ -766,9 +787,8 @@ it returns the configured values unchanged when learning is off or the mix is em
 
 ### Exposure
 
-The verdict is explainable through four surfaces: `aidp ticket budget`, `GET
-/api/dispatcher/budget`, the `budget` object nested inside `GET /api/dispatcher`, and a Budget table
-in `_TODO.md`.
+The verdict is explainable through three surfaces: `aidp ticket budget`, `GET
+/api/dispatcher/budget` and the `budget` object nested inside `GET /api/dispatcher`.
 
 ### Two boundaries this lot does not move
 

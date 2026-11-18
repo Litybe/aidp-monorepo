@@ -181,3 +181,26 @@ fn paginates_with_a_cursor() {
     assert_eq!(second[0].run_id, "r1");
     assert!(next.is_none());
 }
+
+#[test]
+fn the_scan_cache_keeps_only_the_most_recent_runs() {
+    use super::{remember, Scan};
+    use std::collections::HashMap;
+    const CAP: usize = 5;
+    let mut cache: HashMap<String, Scan> = HashMap::new();
+    for index in 0..40 {
+        let scan = Scan {
+            stamp: "done".to_string(),
+            images: Vec::new(),
+            score: None,
+            sequence: 0,
+        };
+        remember(&mut cache, &format!("run-{index}"), scan, CAP);
+        assert!(cache.len() <= CAP);
+    }
+    let mut kept: Vec<&String> = cache.keys().collect();
+    kept.sort();
+    assert_eq!(cache.len(), CAP);
+    assert!(cache.contains_key("run-39") && cache.contains_key("run-35"));
+    assert!(!cache.contains_key("run-34") && !cache.contains_key("run-0"));
+}

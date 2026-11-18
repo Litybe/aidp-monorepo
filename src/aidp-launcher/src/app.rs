@@ -1,15 +1,41 @@
 use crate::builder::{self, Targets};
 use crate::config::Config;
+use crate::exit_plan::{self, Decision, Phase};
 use crate::git::{self, Branch, GitInfo};
 use crate::jobs::{log, step, Msg, Tx};
-use crate::services::{Kind, Services};
+use crate::logtail::Tail;
+use crate::services::{self, Kind, Services};
+use crate::tail_gate::Gate;
 use eframe::egui;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_LOG: usize = 5000;
+
+/// One tailed service log file.
+struct Tailed {
+    kind: Kind,
+    tag: String,
+    tail: Tail,
+}
+
+/// Tails of the stdout / stderr files of every service, starting at their current end.
+fn build_tails(cfg: &Config) -> Vec<Tailed> {
+    Kind::ALL
+        .into_iter()
+        .flat_map(|kind| {
+            services::log_files(kind, cfg)
+                .into_iter()
+                .map(move |(path, tag)| Tailed {
+                    kind,
+                    tag,
+                    tail: Tail::at_end(&path),
+                })
+        })
+        .collect()
+}
 
 /// Launcher application state.
 pub struct App {
@@ -28,27 +54,28 @@ pub struct App {
     lines: Vec<String>,
     stop_on_exit: bool,
     show_settings: bool,
+    tails: Vec<Tailed>,
+    gate: Gate,
+    exit_phase: Phase,
+    /// Close the window as soon as the stop sequence is done.
+    close_when_done: bool,
 }
 
 impl App {
     /// Builds the app, starts the status poller and autostarts services.
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let cfg = Config::load();
         let (tx, rx) = channel();
+        let tx = Tx::new(tx);
+        tx.set_ctx(cc.egui_ctx.clone());
         let services = Arc::new(Services::default());
         let shared = Arc::new(Mutex::new(cfg.clone()));
-        {
-            let (shared, services, tx) = (shared.clone(), services.clone(), tx.clone());
-            thread::spawn(move || loop {
-                let c = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if tx.send(Msg::Status(services.all_status(&c))).is_err() {
-                    break;
-                }
-                thread::sleep(Duration::from_secs(2));
-            });
-        }
         let mut app = App {
-            draft_args: cfg.desk_args.join(" "),
+            draft_args: crate::spec::join_args(&cfg.desk_args),
+            tails: build_tails(&cfg),
+            gate: Gate::default(),
+            exit_phase: Phase::Idle,
+            close_when_done: false,
             draft: cfg.clone(),
             cfg: shared,
             services,
@@ -64,18 +91,26 @@ impl App {
             stop_on_exit: false,
             show_settings: false,
         };
+        app.services.attach_all(&cfg, &app.tx);
+        app.status = app.services.all_status();
         app.refresh_git();
         let a = cfg.autostart.clone();
         app.job("Autostart", move |c, s, tx| {
+            let mut first = true;
             for (k, on) in [
                 (Kind::Daemon, a.daemon),
                 (Kind::Web, a.web),
                 (Kind::Desk, a.desk),
             ] {
                 if on {
+                    // One-shot pause between two starts (none before the first), on the
+                    // job's worker thread: it only runs at launch.
+                    if !first {
+                        thread::sleep(Duration::from_millis(1500));
+                    }
+                    first = false;
                     step(tx, format!("Starting {}", k.label()));
                     s.start(k, c, tx);
-                    thread::sleep(Duration::from_millis(1500));
                 }
             }
         });
@@ -125,15 +160,72 @@ impl App {
         });
     }
 
+    fn push_line(&mut self, l: String) {
+        self.lines.push(l);
+        if self.lines.len() > MAX_LOG {
+            self.lines.drain(..MAX_LOG / 5);
+        }
+    }
+
+    /// Reads what the services concerned by an operation appended to their log files, as
+    /// decided by the gate. Idle: no read, no wake-up. Offsets are kept between reads.
+    /// Returns when to come back, if ever.
+    fn poll_tails(&mut self) -> Option<Duration> {
+        let mut due = [false; 3];
+        let wake = self.gate.tick(Instant::now(), &mut |k| due[k] = true);
+        let mut new = Vec::new();
+        for t in self.tails.iter_mut().filter(|t| due[t.kind.idx()]) {
+            for line in t.tail.poll() {
+                new.push(format!("{} {line}", t.tag));
+            }
+        }
+        for k in self.gate.take_forced() {
+            new.push(format!(
+                "[{}] operation still open after {} s: log reading stopped (safety bound)",
+                Kind::ALL[k].label(),
+                crate::tail_gate::MAX_OP.as_secs()
+            ));
+        }
+        for l in new {
+            self.push_line(l);
+        }
+        wake
+    }
+
+    /// Handles a close request: with "stop services on exit" the close is cancelled, the
+    /// running services are stopped in parallel on a worker, and the window closes after.
+    fn on_close_requested(&mut self, ctx: &egui::Context) {
+        match exit_plan::on_close_request(self.exit_phase, self.stop_on_exit, self.status) {
+            Decision::Close => {}
+            Decision::Wait => ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose),
+            Decision::BeginStop(kinds) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.exit_phase = Phase::Stopping;
+                self.close_when_done = true;
+                let (cfg, svc, tx) = (self.config(), self.services.clone(), self.tx.clone());
+                thread::spawn(move || {
+                    svc.stop_many(&kinds, &cfg, &tx);
+                    let _ = tx.send(Msg::ExitReady);
+                });
+            }
+        }
+    }
+
     fn drain(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Log(l) => {
-                    self.lines.push(l);
-                    if self.lines.len() > MAX_LOG {
-                        self.lines.drain(..MAX_LOG / 5);
+                Msg::Log(l) => self.push_line(l),
+                Msg::TailTo(i, paths) => {
+                    // Tails of a service are its stdout then its stderr, as `Spec::log_paths`.
+                    let mine = self.tails.iter_mut().filter(|t| t.kind.idx() == i);
+                    for (t, p) in mine.zip(&paths) {
+                        t.tail.retarget(p);
                     }
                 }
+                Msg::OpBegin(i, id) => self.gate.begin(i, id, Instant::now()),
+                Msg::OpEnd(i, id) => self.gate.end(i, id),
+                Msg::SelfExit(i) => self.gate.self_exit(i),
+                Msg::ExitReady => self.exit_phase = Phase::Done,
                 Msg::Step(s) => self.busy = Some(s),
                 Msg::Done => {
                     self.busy = None;
@@ -305,8 +397,14 @@ impl App {
         let d = &mut self.draft;
         for (label, val) in [
             ("repo_root", &mut d.repo_root),
-            ("daemon_script", &mut d.daemon_script),
             ("daemon_pid_file", &mut d.daemon_pid_file),
+            ("gateway_dir", &mut d.gateway_dir),
+            ("skill_root", &mut d.skill_root),
+            ("vault", &mut d.vault),
+            ("source_root", &mut d.source_root),
+            ("allowed_roots", &mut d.allowed_roots),
+            ("ui_dir", &mut d.ui_dir),
+            ("ui_token_file", &mut d.ui_token_file),
             ("bin_dir", &mut d.bin_dir),
             ("daemon_url", &mut d.daemon_url),
             ("web_cmd", &mut d.web_cmd),
@@ -317,6 +415,7 @@ impl App {
                 ui.text_edit_singleline(val);
             });
         }
+        ui.checkbox(&mut d.lan_access, "lan_access (bind 0.0.0.0 + UI token)");
         ui.horizontal(|ui| {
             ui.label("desk_args       ");
             ui.text_edit_singleline(&mut self.draft_args);
@@ -328,16 +427,13 @@ impl App {
             ui.checkbox(&mut d.autostart.desk, "desk");
         });
         if ui.button("Save settings").clicked() {
-            self.draft.desk_args = self
-                .draft_args
-                .split_whitespace()
-                .map(String::from)
-                .collect();
+            self.draft.desk_args = crate::spec::split_args(&self.draft_args);
             match self.draft.save() {
                 Ok(()) => log(&self.tx, "[launcher] settings saved"),
                 Err(e) => log(&self.tx, format!("[launcher] save failed: {e}")),
             }
             *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = self.draft.clone();
+            self.tails = build_tails(&self.draft);
             self.refresh_git();
         }
     }
@@ -390,9 +486,28 @@ fn after_move(c: &Config, s: &Services, tx: &Tx, old: &str) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain();
-        ctx.request_repaint_after(Duration::from_millis(250));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.on_close_requested(ctx);
+        }
+        if self.close_when_done && self.exit_phase == Phase::Done {
+            self.close_when_done = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Tail the service logs only during an operation (and its settle window), and only
+        // while the window is visible; the gate says when to come back, idle = never.
+        if !ctx.input(|i| i.viewport().minimized).unwrap_or(false) {
+            if let Some(d) = self.poll_tails() {
+                ctx.request_repaint_after(d);
+            }
+        }
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.add_space(4.0);
+            if self.exit_phase == Phase::Stopping {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("arrêt en cours…");
+                });
+            }
             self.services_ui(ui);
             ui.separator();
             self.git_ui(ui);
@@ -433,11 +548,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.stop_on_exit {
+        // Normally the close sequence already stopped everything (see `on_close_requested`);
+        // this is the fallback when the window is destroyed without a close request.
+        if self.stop_on_exit && self.exit_phase == Phase::Idle {
             let cfg = self.config();
-            for k in Kind::ALL {
-                self.services.stop(k, &cfg, &self.tx);
-            }
+            self.services.stop_many(&Kind::ALL, &cfg, &self.tx);
         }
     }
 }

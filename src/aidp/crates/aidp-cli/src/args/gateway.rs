@@ -68,6 +68,11 @@ pub enum Op {
         #[arg(long)]
         url: Option<String>,
     },
+    /// Stop the daemon cleanly, as Ctrl-C does (accepted from the loopback address only).
+    Stop {
+        #[arg(long)]
+        url: Option<String>,
+    },
     /// List sessions.
     Sessions {
         #[arg(long)]
@@ -286,11 +291,11 @@ pub enum WorktreesOp {
 #[derive(Subcommand, Debug)]
 pub enum DispatcherOp {
     /// Current dispatcher state (mode, paused, slots, running, last plan) —
-    /// the same shape persisted to `TODO/.state/dispatcher.json`.
+    /// the same shape persisted to `dispatcher.json` of the state directory.
     Status {},
-    /// Pause dispatching (persisted to `TODO/config.yaml`'s `dispatcher.paused`).
+    /// Pause dispatching (persisted to `config.yaml`'s `dispatcher.paused` (state directory)).
     Pause,
-    /// Resume dispatching (persisted to `TODO/config.yaml`'s `dispatcher.paused`).
+    /// Resume dispatching (persisted to `config.yaml`'s `dispatcher.paused` (state directory)).
     Resume,
     /// Run one dispatch cycle now.
     Tick {

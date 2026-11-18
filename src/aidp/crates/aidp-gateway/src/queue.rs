@@ -3,7 +3,7 @@
 
 use crate::bus::Bus;
 use crate::models::enums::queue_reason::QueueReason;
-use crate::store::{read_json, write_json};
+use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::sync::lock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -144,22 +144,32 @@ pub fn queue_reason(read_only: bool) -> QueueReason {
 
 pub struct Queue {
     file: PathBuf,
+    load_error: Option<String>,
     list: Mutex<Vec<QueuedLaunch>>,
     bus: Arc<Bus>,
+}
+
+/// The unreadable-document report of `queue.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<Vec<QueuedLaunch>>(state_dir, QUEUE_FILE)
 }
 
 impl Queue {
     pub fn load(dir: &Path, bus: Arc<Bus>) -> Self {
         let file = dir.join(QUEUE_FILE);
-        let list: Vec<QueuedLaunch> = read_json(&file, Vec::new());
+        let (list, load_error): (Vec<QueuedLaunch>, _) = load_list(&file);
         Queue {
             file,
+            load_error,
             list: Mutex::new(list),
             bus,
         }
     }
 
     fn save(&self, list: &[QueuedLaunch]) {
+        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
+            return;
+        }
         if let Err(e) = write_json(&self.file, &list) {
             tracing::warn!(error = %e, "cannot save queue");
         }

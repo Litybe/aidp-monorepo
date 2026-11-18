@@ -49,7 +49,11 @@ fn boot_server() -> (ServeHandle, u16) {
 /// Serves the gateway with one registered project per `(name, path)` pair.
 fn boot_server_with_projects(projects: &[(&str, &Path)], vault: &Path) -> (ServeHandle, u16) {
     let workspace = Box::leak(Box::new(TempWorkspace::new("gw-pr-state")));
-    let state_dir: PathBuf = workspace.path().to_path_buf();
+    let state_dir: PathBuf = if vault.as_os_str().is_empty() {
+        workspace.path().to_path_buf()
+    } else {
+        aidp_tickets::state_access::state_dir(vault).unwrap()
+    };
     let entries: Vec<Value> = projects
         .iter()
         .map(|(name, path)| json!({ "id": name, "name": name, "path": path.to_str().unwrap() }))

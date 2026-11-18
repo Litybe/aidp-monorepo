@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 thread_local! {
-    static SCRATCH_DIRS: RefCell<Vec<TempDir>> = const { RefCell::new(Vec::new()) };
+    static SCRATCH_DIRS: RefCell<Vec<(TempDir, Option<aidp_state::IsolatedState>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A fresh temporary directory owned by the current test thread and removed when the test ends.
 pub fn scratch_dir() -> PathBuf {
     let dir = TempDir::new().unwrap();
     let path = dir.path().to_path_buf();
-    SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().push(dir));
+    let isolated = aidp_state::IsolatedState::bind(&path).ok();
+    SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().push((dir, isolated)));
     path
 }
 

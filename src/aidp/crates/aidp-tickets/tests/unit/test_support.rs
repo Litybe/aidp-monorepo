@@ -64,3 +64,23 @@ pub fn link(key: &str, state: IssueState) -> BlockerLink {
         state,
     }
 }
+
+/// Saves `ticket` through the store with the default body; the key and fields are kept as given.
+pub fn seed(store: &crate::store::TicketStore, ticket: &Ticket) {
+    let mut seeded = ticket.clone();
+    store
+        .save(&mut seeded, SEED_BODY, &serde_yaml::Mapping::new())
+        .unwrap();
+}
+
+/// Writes `ticket` untouched (`updated` included), live or archived.
+pub fn seed_exact(store: &crate::store::TicketStore, ticket: &Ticket, archived: bool) {
+    let mut exact = ticket.clone();
+    exact.recompute_derived();
+    store
+        .restore(&exact, SEED_BODY, &serde_yaml::Mapping::new(), archived)
+        .unwrap();
+}
+
+/// Body of every seeded ticket.
+pub const SEED_BODY: &str = "# body\n";

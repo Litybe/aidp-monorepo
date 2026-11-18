@@ -1,6 +1,6 @@
 //! Shared user-facing message fragments, kept apart from the data models.
 
-/// Prefix of the error raised when a run's `run-state.json` cannot be read.
+/// Prefix of the error raised when a run's stored state cannot be read.
 pub const FAILED_TO_READ_RUN_STATE: &str = "failed to read run state";
 
 /// Prefix of the error raised when a stage name has no matching stage in the pipeline.

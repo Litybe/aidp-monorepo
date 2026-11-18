@@ -147,3 +147,39 @@ fn chunk_vectors_follow_their_chunk_on_delete() {
     assert_eq!(left, 0);
     assert_eq!(MIGRATIONS.len(), 4);
 }
+
+#[test]
+fn reads_share_one_connection_and_a_nested_read_opens_a_temporary_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open(&dir.path().join("memory.db")).unwrap();
+    for _ in 0..5 {
+        let version: i64 = store
+            .read(|connection| Ok(connection.query_row("SELECT 1", [], |row| row.get(0))?))
+            .unwrap();
+        assert_eq!(version, 1);
+    }
+    assert_eq!(store.reader_opens(), 1);
+    let nested = store
+        .read(|_| {
+            store.read(|connection| {
+                Ok(connection.query_row("SELECT 2", [], |row| row.get::<_, i64>(0))?)
+            })
+        })
+        .unwrap();
+    assert_eq!(nested, 2);
+    assert_eq!(store.reader_opens(), 1);
+}
+
+#[test]
+fn a_failed_read_drops_the_shared_connection_and_the_next_one_reopens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open(&dir.path().join("memory.db")).unwrap();
+    let failed: Result<i64> = store.read(|connection| {
+        Ok(connection.query_row("SELECT * FROM no_such_table", [], |row| row.get(0))?)
+    });
+    assert!(failed.is_err());
+    store
+        .read(|connection| Ok(connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))?))
+        .unwrap();
+    assert_eq!(store.reader_opens(), 2);
+}

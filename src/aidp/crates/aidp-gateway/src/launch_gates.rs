@@ -46,7 +46,9 @@ fn template_is_heavy(inputs: &GateInputs<'_>, template: &str, route: Option<Budg
     let Ok(pipeline) = aidp_core::pipeline::load(&path) else {
         return false;
     };
-    let policy = aidp_core::model_policy::load_policy(inputs.vault);
+    let policy = aidp_core::model_policy::load_policy(
+        &aidp_tickets::config::config_file(inputs.vault).unwrap_or_default(),
+    );
     let overrides: BTreeMap<String, ModelTier> =
         aidp_core::model_policy::overrides_for(&policy, route.map(BudgetRoute::as_str));
     aidp_core::model_policy::is_heavy(&pipeline, &overrides)

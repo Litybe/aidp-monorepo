@@ -2,8 +2,6 @@
 
 /// Placeholder session id of a flow-launched ticket, which has no session.
 pub const FLOW_SESSION_PREFIX: &str = "flow:";
-/// Vault folder holding the ticket notes.
-pub const TICKETS_DIR: &str = "TODO";
 /// Step of the delivery flow whose completion moves the ticket to review.
 pub const STEP_READY: &str = "ready";
 /// Step of the delivery flow whose completion moves the ticket to done.

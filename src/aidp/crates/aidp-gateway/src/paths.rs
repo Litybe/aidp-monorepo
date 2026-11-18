@@ -1,19 +1,29 @@
 use aidp_core::vault::home_dir;
-use anyhow::anyhow;
 use std::path::PathBuf;
 
-/// Where the daemon persists everything: `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`.
-/// Fails when the variable is unset and no home directory resolves.
+/// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
-    if let Ok(d) = std::env::var("AIDP_GATEWAY_DIR") {
-        if !d.is_empty() {
-            return Ok(PathBuf::from(d));
-        }
+    aidp_state::state_dir()
+}
+
+/// The warning for a daemon serving `served` while a CLI process resolves `resolved`; `None` when
+/// they are the same directory or the CLI resolution is unavailable.
+pub fn state_dir_mismatch_warning(
+    served: &std::path::Path,
+    resolved: Option<&std::path::Path>,
+) -> Option<String> {
+    let resolved = resolved?;
+    if aidp_state::vault_binding::normalize(served)
+        == aidp_state::vault_binding::normalize(resolved)
+    {
+        return None;
     }
-    let home = home_dir().ok_or_else(|| {
-        anyhow!("cannot resolve the gateway state directory: set AIDP_GATEWAY_DIR or a home directory (USERPROFILE / HOME)")
-    })?;
-    Ok(home.join(".aidp").join("gateway"))
+    Some(format!(
+        "serving the state directory {} but `aidp` commands run from a shell resolve {} ($AIDP_GATEWAY_DIR, else ~/.aidp/gateway): set AIDP_GATEWAY_DIR={} in that shell or they will read another database",
+        served.display(),
+        resolved.display(),
+        served.display()
+    ))
 }
 
 /// The ai-dev-pipeline skill root: `$AIDP_SKILL_ROOT`, else the newest generation installed.
@@ -67,3 +77,7 @@ pub(crate) fn configured_skill_generation(root: &std::path::Path) -> String {
         .unwrap_or(crate::models::constants::engine::ENGINE_V7_ALIAS)
         .to_string()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/paths_tests.rs"]
+mod tests;

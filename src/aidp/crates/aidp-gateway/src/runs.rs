@@ -1,7 +1,7 @@
-//! Best-effort link between a gateway session and the vault run it drives.
-//! Matches on the run id captured from the session stream; unreadable run states are skipped.
+//! Best-effort link between a gateway session and the run it drives.
+//! Matches on the run id captured from the session stream, by primary key in the state database.
 
-use crate::models::constants::vault_index::EVENT_TICKET_KEY;
+use crate::models::constants::run_event::EVENT_TICKET_KEY;
 use crate::models::enums::SessionStatus;
 use crate::models::{AidpCommand, CurrentGate};
 use aidp_core::models::run_state::{RunState, StageStatus};
@@ -11,11 +11,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-pub(crate) const RUN_STATE_FILE: &str = "run-state.json";
-const PIPELINES_DIR: &str = "Pipelines";
-const GENERATED_PREFIX: char = '_';
 const MATCH_BY_RUN_ID: &str = "run_id";
 pub(crate) const SESSION_RUN_EVENT: &str = "session.run";
 const LAST_WORKFLOW_FAILED: &str = "failed";
@@ -102,18 +99,23 @@ struct Candidate {
     started_at_parsed: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
-/// Largest `run-state.json` prefix read; a longer file fails to parse.
-const RUN_STATE_MAX_BYTES: usize = 8 * 1024 * 1024;
-
-/// `run-state.json` under `run_dir` as a typed `RunState`, or `None` when the
-/// file is missing, oversized, unparseable or lacks a required field.
-pub(crate) fn read_run_state(run_dir: &Path) -> Option<RunState> {
-    let text = read_bounded(&run_dir.join(RUN_STATE_FILE), RUN_STATE_MAX_BYTES)?;
-    serde_json::from_str::<RunState>(&text).ok()
+/// The database holding the run whose directory is `run_dir` (or any path under its vault or
+/// workspace).
+fn database_of(anchor: &Path) -> Option<Arc<aidp_state::StateDb>> {
+    aidp_state::resolve_for_vault(anchor)
+        .ok()
+        .map(|(database, _)| database)
 }
 
-/// Cap on the most recent runs read per feature directory (ids are timestamp-prefixed).
-const MAX_RUNS_PER_FEATURE_DIR: usize = 50;
+/// The stored state of the run whose directory is `run_dir`, or `None` when the database holds
+/// no such run.
+pub(crate) fn read_run_state(run_dir: &Path) -> Option<RunState> {
+    let database = database_of(run_dir)?;
+    aidp_core::run::find_by_dir(&database, run_dir)
+        .ok()
+        .flatten()
+        .map(|record| record.state)
+}
 
 /// Read `path` as UTF-8 text, at most `max_bytes` of it.
 /// Invalid UTF-8 from a mid-character cut is lossily repaired.
@@ -129,98 +131,46 @@ fn read_bounded(path: &Path, max_bytes: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Collect run candidates from the vault, scoped to `repo_hint` when given.
-/// Scoping avoids an unbounded vault walk on every per-request poll.
-fn collect_candidates_in(vault: &Path, repo_hint: Option<&str>) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    let pipelines_dir = vault.join(PIPELINES_DIR);
-    let repo_dirs: Vec<PathBuf> = if let Some(repo) = repo_hint {
-        let dir = pipelines_dir.join(repo);
-        if dir.is_dir() {
-            vec![dir]
-        } else {
-            Vec::new()
-        }
-    } else {
-        let Ok(repos) = std::fs::read_dir(&pipelines_dir) else {
-            return out;
-        };
-        repos
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect()
-    };
-    for repo_dir in repo_dirs {
-        let Ok(features) = std::fs::read_dir(&repo_dir) else {
-            continue;
-        };
-        for feature_entry in features.flatten() {
-            let feature_dir = feature_entry.path();
-            let feature_name = feature_entry.file_name().to_string_lossy().to_string();
-            if !feature_dir.is_dir() || feature_name.starts_with(GENERATED_PREFIX) {
-                continue;
-            }
-            let Ok(runs) = std::fs::read_dir(&feature_dir) else {
-                continue;
-            };
-            let mut run_entries: Vec<_> = runs
-                .flatten()
-                .filter(|e| {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    e.path().is_dir() && !name.starts_with(GENERATED_PREFIX)
-                })
-                .collect();
-            run_entries.sort_by_key(|b| std::cmp::Reverse(b.file_name()));
-            run_entries.truncate(MAX_RUNS_PER_FEATURE_DIR);
-            for run_entry in run_entries {
-                let run_dir = run_entry.path();
-                let Some(state) = read_run_state(&run_dir) else {
-                    continue;
-                };
-                let (Some(repo), Some(feature)) = (state.repo, state.feature) else {
-                    continue;
-                };
-                let started_at_parsed =
-                    chrono::DateTime::parse_from_rfc3339(&state.started_at).ok();
-                out.push(Candidate {
-                    run_ref: RunRef {
-                        run_id: state.run_id,
-                        repo,
-                        feature,
-                        run_dir: run_dir.clone(),
-                        workspace_root: state.workspace_root.to_string_lossy().into_owned(),
-                        started_at: state.started_at,
-                        workflow_run_id: state.workflow_run_id,
-                    },
-                    started_at_parsed,
-                });
-            }
-        }
-    }
-    out
+fn candidate_of(state: RunState) -> Option<Candidate> {
+    let (repo, feature) = (state.repo?, state.feature?);
+    let started_at_parsed = chrono::DateTime::parse_from_rfc3339(&state.started_at).ok();
+    Some(Candidate {
+        run_ref: RunRef {
+            run_id: state.run_id,
+            repo,
+            feature,
+            run_dir: state.run_dir,
+            workspace_root: state.workspace_root.to_string_lossy().into_owned(),
+            started_at: state.started_at,
+            workflow_run_id: state.workflow_run_id,
+        },
+        started_at_parsed,
+    })
 }
 
-/// The `<vault>/Pipelines/<repo>` directory name: the basename of a session's `cwd`.
-fn repo_dir_name_for(cwd: &str) -> Option<String> {
-    let norm = cwd.replace('\\', "/");
-    let trimmed = norm.trim_end_matches('/');
-    Path::new(trimmed)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-}
-
-/// Run of the session's workspace matched by exact run id.
+/// Run of the session's workspace matched by exact run id, a primary-key lookup (the Workflow
+/// run id falls back to its own index).
 fn resolve_candidate(cwd: &str, wanted: Option<&str>) -> Option<Candidate> {
     let wanted = wanted?;
-    let vault = aidp_core::vault::resolve_global()?.root;
-    let repo_hint = repo_dir_name_for(cwd);
-    collect_candidates_in(&vault, repo_hint.as_deref())
-        .into_iter()
-        .filter(|c| same_path(&c.run_ref.workspace_root, cwd))
-        .find(|c| {
-            c.run_ref.run_id == wanted || c.run_ref.workflow_run_id.as_deref() == Some(wanted)
-        })
+    let anchor = aidp_core::vault::resolve_global()
+        .map(|vault| vault.root)
+        .unwrap_or_else(|| PathBuf::from(cwd));
+    let database = database_of(&anchor)?;
+    let record = aidp_core::run::find(&database, wanted)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            aidp_core::run::find_by_workflow_run_id(&database, wanted)
+                .ok()
+                .flatten()
+        })?;
+    candidate_of(record.state).filter(|c| same_path(&c.run_ref.workspace_root, cwd))
+}
+
+/// The key of the ticket a run directory `<vault>/Pipelines/<repo>/<ticket>/<run>` belongs to.
+pub fn ticket_key_of_run_dir(run_dir: &Path) -> Option<String> {
+    let key = run_dir.parent()?.file_name()?;
+    Some(key.to_string_lossy().into_owned())
 }
 
 /// Resolve the vault run a session is driving.
@@ -264,7 +214,7 @@ fn unpersisted_gate_payload(run_dir: &Path, run_state: &RunState, anchor: Resume
     CurrentGate::unpersisted(anchor.pending_gate, anchor.workflow_run_id, resume_command).to_value()
 }
 
-/// Re-read `run-state.json` under `run_dir` as the camelCase payload the HTTP layer serves.
+/// Re-read the stored state of the run in `run_dir` as the camelCase payload the HTTP layer serves.
 pub fn normalize(run_dir: &Path) -> Option<Value> {
     let state = read_run_state(run_dir)?;
 
@@ -381,7 +331,7 @@ pub struct ChainArtefacts {
 /// `plan.json` is excluded: `plan.md` is its readable twin.
 const CHAIN_DOC_BASENAMES: [&str; 4] = ["study.md", "plan.md", "context.md", "exploration.md"];
 
-/// Read a run directory into a `ChainArtefacts` bundle, in `run-state.json` order.
+/// Read a run directory into a `ChainArtefacts` bundle, in stored-state order.
 /// Returns `None` when the run state is unreadable; unreadable files are skipped.
 pub fn read_chain_artefacts(run_dir: &Path) -> Option<ChainArtefacts> {
     let state = read_run_state(run_dir)?;
@@ -490,7 +440,7 @@ pub fn run_is_gate_blocked(run_dir: &Path) -> bool {
 /// Snapshot of one running session's run, used by `start_watcher` to detect changes.
 struct WatchState {
     run_dir: PathBuf,
-    mtime: Option<SystemTime>,
+    revision: Option<i64>,
     stages: Vec<(String, String)>,
     current_gate: Value,
 }
@@ -579,14 +529,16 @@ fn watch_running_sessions(
             continue;
         };
 
-        let mtime = std::fs::metadata(run_dir.join(RUN_STATE_FILE))
-            .ok()
-            .and_then(|m| m.modified().ok());
+        let revision = database_of(&run_dir).and_then(|database| {
+            aidp_core::run::revision_by_dir(&database, &run_dir)
+                .ok()
+                .flatten()
+        });
 
         let prev = cache.get(&rec.id);
-        let unchanged_mtime =
-            matches!((prev.and_then(|p| p.mtime), mtime), (Some(a), Some(b)) if a == b);
-        if prev.is_some() && unchanged_mtime {
+        let unchanged_revision =
+            matches!((prev.and_then(|p| p.revision), revision), (Some(a), Some(b)) if a == b);
+        if prev.is_some() && unchanged_revision {
             continue;
         }
 
@@ -625,7 +577,7 @@ fn watch_running_sessions(
                 json!({
                     "sessionId": rec.id,
                     "runId": normalized["runId"],
-                    EVENT_TICKET_KEY: crate::vault_index::ticket_key_of_run_dir(&run_dir),
+                    EVENT_TICKET_KEY: normalized["feature"],
                     "status": normalized["status"],
                     "stage": stage_name,
                     "stageStatus": stage_status,
@@ -640,7 +592,7 @@ fn watch_running_sessions(
             rec.id.clone(),
             WatchState {
                 run_dir,
-                mtime,
+                revision,
                 stages,
                 current_gate,
             },

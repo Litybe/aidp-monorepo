@@ -50,7 +50,6 @@ const FEATURE_VALUE: &str = "native-plan-tasks";
 const VAULT_ENV: &str = "AIDP_VAULT";
 const HOME_ENV: &str = "HOME";
 const USER_PROFILE_ENV: &str = "USERPROFILE";
-const RUN_STATE_FILE: &str = "run-state.json";
 const SCHEDULES_KEY: &str = "plan_schedules";
 const SERIALIZATIONS_KEY: &str = "serializations";
 const TASKS_KEY: &str = "tasks";
@@ -85,7 +84,6 @@ const GIT: &str = "git";
 const GIT_STATUS: [&str; 3] = ["status", "--porcelain", "-uall"];
 const VAULT_DIR: &str = "vault";
 const HOME_DIR: &str = "home";
-const STATE_DIR: &str = "state";
 const WORKSPACE_DIR: &str = "workspace";
 const TASK_ONE: &str = "T1";
 const TASK_TWO: &str = "T2";
@@ -186,7 +184,7 @@ impl Harness {
         let vault = root.child(VAULT_DIR);
         let home = root.child(HOME_DIR);
         let workspace = root.child(WORKSPACE_DIR);
-        let state_dir = root.child(STATE_DIR);
+        let state_dir = root.state_dir().to_path_buf();
         for directory in [&vault, &home, &state_dir] {
             std::fs::create_dir_all(directory).unwrap();
         }
@@ -254,8 +252,7 @@ impl Harness {
     }
 
     fn state_json(&self, run_id: &str) -> Value {
-        let file = self.view(run_id).run_dir.join(RUN_STATE_FILE);
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        aidp_core::run::testing::stored_state_json(&self.view(run_id).run_dir, run_id)
     }
 
     fn read_workspace(&self, relative_path: &str) -> String {

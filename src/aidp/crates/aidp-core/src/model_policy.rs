@@ -1,4 +1,4 @@
-//! Model policy: `models: { <route>: { <stageId>: haiku|sonnet|opus } }` in `TODO/config.yaml`,
+//! Model policy: `models: { <route>: { <stageId>: haiku|sonnet|opus } }` in `config.yaml` of the state directory,
 //! frozen into the run at init so every re-emit compiles the same models.
 //! Precedence per stage: CLI override, then the policy, then the template's `model:`.
 
@@ -11,20 +11,15 @@ use std::path::Path;
 /// Route, then stage id, then the tier that stage runs on.
 pub type ModelPolicy = BTreeMap<String, BTreeMap<String, ModelTier>>;
 
-/// Config file the policy lives in, relative to the vault root.
-pub const CONFIG_RELATIVE_PATH: [&str; 2] = ["TODO", "config.yaml"];
 /// Top-level key of the policy in the config file.
 pub const MODELS_KEY: &str = "models";
 /// Run input that names the ticket route (`code`, `art`, `map`, `doc`).
 pub const INPUT_ROUTE: &str = "route";
 const CLI_SEPARATOR: char = '=';
 
-/// The policy of `<vault>/TODO/config.yaml`; a missing or invalid file yields an empty policy.
-pub fn load_policy(vault_root: &Path) -> ModelPolicy {
-    let file = CONFIG_RELATIVE_PATH
-        .iter()
-        .fold(vault_root.to_path_buf(), |path, part| path.join(part));
-    let Ok(text) = std::fs::read_to_string(&file) else {
+/// The policy of the config file `config_file`; a missing or invalid file yields an empty policy.
+pub fn load_policy(config_file: &Path) -> ModelPolicy {
+    let Ok(text) = aidp_state::read_text_file(config_file) else {
         return ModelPolicy::new();
     };
     let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
@@ -72,14 +67,14 @@ pub fn overrides_for(policy: &ModelPolicy, route: Option<&str>) -> BTreeMap<Stri
         .unwrap_or_default()
 }
 
-/// Freezes the overrides of `state` (policy of the vault, then `cli`) and returns how many stages they pin.
+/// Freezes the overrides of `state` (policy of `config_file`, then `cli`) and returns how many stages they pin.
 pub fn apply(
     state: &mut RunState,
-    vault_root: Option<&Path>,
+    config_file: Option<&Path>,
     cli: &BTreeMap<String, ModelTier>,
 ) -> usize {
     let route = route_of_inputs(&state.inputs);
-    let mut overrides = vault_root
+    let mut overrides = config_file
         .map(|root| overrides_for(&load_policy(root), route.as_deref()))
         .unwrap_or_default();
     overrides.extend(cli.iter().map(|(stage, tier)| (stage.clone(), *tier)));

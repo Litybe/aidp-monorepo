@@ -22,8 +22,6 @@ const PR_NUMBER: u64 = 42;
 const TICKET_KEY: &str = "LOC-77";
 const HEAD_SHA: &str = "abc123";
 const PR_URL: &str = "https://github.com/acme/widgets/pull/42";
-const TODO_DIR: &str = "TODO";
-const CONFIG_FILE: &str = "config.yaml";
 const WRITE_BACK_CONFIG: &str = "jira:\n  write_back:\n    transitions: true\n  status_map: { pr-ready: \"In Review\", done: \"Done\" }\n";
 const CHECKS_PATH: &str =
     "/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts/nodes";
@@ -61,9 +59,7 @@ impl Fixture {
         shim.set_stdout(gh_stdout);
         let vault_root = vault.path().to_path_buf();
         if write_back {
-            let todo = vault_root.join(TODO_DIR);
-            fs::create_dir_all(&todo).unwrap();
-            fs::write(todo.join(CONFIG_FILE), WRITE_BACK_CONFIG).unwrap();
+            aidp_tickets::testing::write_config(&vault_root, WRITE_BACK_CONFIG);
         }
         Fixture {
             _vault: vault,

@@ -4,12 +4,18 @@
 
 use crate::bus::Bus;
 use crate::model_service::ModelService;
-use crate::models::constants::model_service::{COVERAGE_MAX_AGE_SECS, TRIGGER_EMBED_PENDING};
+use crate::models::constants::model_service::{
+    COVERAGE_MAX_AGE_SECS, RELOAD_WAIT_SECS, TRIGGER_EMBED_PENDING,
+};
+use crate::models::constants::ticket_text::{
+    EVENT_DISPATCHER_TICK, TICKET_TEXT_BATCH, TICKET_TEXT_MAX_ROUNDS, TRIGGER_TICKET_TEXT,
+};
 use crate::models::memory_catch_up_report::MemoryCatchUpReport;
 use crate::models::native_run_view::NativeRunView;
 use crate::native_runs::{NativeRunManager, EVENT_RUN_ENDED};
 use crate::projects::{Project, Projects};
 use crate::sync::lock;
+use crate::ticket_text_feed;
 use aidp_memory::embedding_index::{embed_projects, vector_counts};
 use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::knowledge_proposals::{
@@ -21,6 +27,8 @@ use aidp_memory::models::constants::schema::GLOBAL_PROJECT;
 use aidp_memory::models::ingest_report::IngestReport;
 use aidp_memory::models::knowledge_ingest_report::KnowledgeIngestReport;
 use aidp_memory::models::model_chunks::ModelChunks;
+use aidp_memory::models::ticket_text::TicketText;
+use aidp_memory::ticket_text::index_ticket_texts;
 use aidp_memory::vector_cache::vector_generation;
 use aidp_memory::{
     build_retriever, install_vault_glossary, Embedder, IndexOptions, IndexReport, IndexRoot,
@@ -52,19 +60,15 @@ const SCRATCH_DIR: &str = "ingest-tmp";
 const LISTENER_THREAD: &str = "memory-listener";
 const REINDEX_THREAD: &str = "memory-reindex";
 const CATCH_UP_THREAD: &str = "memory-catch-up";
-const NATIVE_RUN_FILE: &str = "native-run.json";
 const CATCH_UP_DAYS: i64 = 30;
 const CATCH_UP_MAX_RUNS: usize = 200;
-const CATCH_UP_MAX_DEPTH: usize = 4;
 const TRIGGER_RUN: &str = "run";
 const TRIGGER_CATCH_UP: &str = "catch-up";
-/// Sources a finished run can change: its artefacts, its ticket mirror, its knowledge notes.
-pub const RUN_SOURCES: [Source; 3] = [Source::Run, Source::Ticket, Source::Knowledge];
+/// Sources a finished run can change: its artefacts and its knowledge notes.
+pub const RUN_SOURCES: [Source; 2] = [Source::Run, Source::Knowledge];
 const ISSUE_PREFIX: &str = "GH-";
 const PIPELINES_PREFIX: &str = "Pipelines";
-const TICKETS_DIR: &str = "TODO";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
-const TICKET_EXTENSION: &str = "md";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
 
@@ -79,6 +83,18 @@ pub struct ReindexJob {
     pub trigger: String,
     /// Only embed the chunks that lack a vector, in every project; nothing is re-read from disk.
     pub embed_only: bool,
+    /// Only index the ticket texts waiting in the state database; nothing is read from disk.
+    pub ticket_text: bool,
+}
+
+impl ReindexJob {
+    /// Whether `other` would index the same project and sources; the trigger only says why.
+    fn same_work(&self, other: &ReindexJob) -> bool {
+        self.project == other.project
+            && self.sources == other.sources
+            && self.embed_only == other.embed_only
+            && self.ticket_text == other.ticket_text
+    }
 }
 
 /// What `enqueue_reindex` did with a job.
@@ -88,7 +104,7 @@ pub enum Enqueued {
     Started,
     /// A worker is running; the job waits behind it.
     Queued,
-    /// An identical job already waits.
+    /// A job for the same project and sources already waits; a full one upgrades it.
     Duplicate,
 }
 
@@ -120,6 +136,7 @@ pub struct MemoryHub {
     ingest_gate: Mutex<()>,
     model: Arc<ModelService>,
     coverage_memo: Mutex<Option<CoverageMemo>>,
+    projects: Mutex<Option<Arc<Projects>>>,
 }
 
 impl MemoryHub {
@@ -163,6 +180,7 @@ impl MemoryHub {
             ingest_gate: Mutex::new(()),
             model: model.clone(),
             coverage_memo: Mutex::new(None),
+            projects: Mutex::new(None),
         });
         let weak = Arc::downgrade(&hub);
         model.set_coverage(Arc::new(move || {
@@ -181,6 +199,12 @@ impl MemoryHub {
     /// The embedding model when it is running; `None` otherwise, and search is lexical.
     pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         self.model.embedder()
+    }
+
+    /// [`MemoryHub::embedder`] for background work: waits for a model reloading after an idle unload.
+    fn worker_embedder(&self) -> Option<Arc<dyn Embedder>> {
+        self.model
+            .embedder_waiting(std::time::Duration::from_secs(RELOAD_WAIT_SECS))
     }
 
     fn chunk_coverage(&self) -> ModelChunks {
@@ -236,7 +260,7 @@ impl MemoryHub {
 
     /// Gives the memory chunks of the project and of `_global` their vectors; failures are logged.
     pub fn embed_memories(&self, project: &ProjectRef) {
-        let Some(embedder) = self.embedder() else {
+        let Some(embedder) = self.worker_embedder() else {
             return;
         };
         let outcome = self.store().and_then(|store| {
@@ -250,6 +274,12 @@ impl MemoryHub {
         if let Err(error) = outcome {
             tracing::warn!(%error, "memory vectors not refreshed");
         }
+    }
+
+    /// Checkpoints the memory database when it was opened; nothing otherwise.
+    pub fn checkpoint(&self) -> Result<(), MemoryError> {
+        let store = lock(&self.store).clone();
+        store.map_or(Ok(()), |store| store.checkpoint())
     }
 
     /// The store, opened on first use and then shared (one writer connection).
@@ -303,11 +333,6 @@ impl MemoryHub {
                 prefix: format!("{PIPELINES_PREFIX}/{repo}"),
             },
             IndexRoot {
-                source: Source::Ticket,
-                dir: self.vault_root.join(TICKETS_DIR).join(&repo),
-                prefix: format!("{TICKETS_DIR}/{repo}"),
-            },
-            IndexRoot {
                 source: Source::Knowledge,
                 dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(&repo),
                 prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
@@ -359,7 +384,12 @@ impl MemoryHub {
     /// Queues a re-index; one worker thread drains the queue, one job at a time.
     pub fn enqueue_reindex(self: &Arc<Self>, job: ReindexJob) -> Enqueued {
         let mut queue = lock(&self.queue);
-        if queue.jobs.contains(&job) {
+        if let Some(pending) = queue
+            .jobs
+            .iter_mut()
+            .find(|pending| pending.same_work(&job))
+        {
+            pending.full |= job.full;
             return Enqueued::Duplicate;
         }
         queue.jobs.push_back(job);
@@ -409,13 +439,16 @@ impl MemoryHub {
         if job.embed_only {
             return self.run_embed_pending(&store);
         }
+        if job.ticket_text {
+            return self.run_ticket_text(&store);
+        }
         let options = IndexOptions {
             sources: job.sources.clone(),
             full: job.full,
             extra_roots: self.extra_roots(&job.project),
             global_knowledge: self.global_knowledge_root(),
         };
-        let embedder = self.embedder();
+        let embedder = self.worker_embedder();
         let mut indexer = Indexer::new(&store);
         if let Some(model) = embedder.as_deref() {
             indexer = indexer.with_embedder(model);
@@ -425,7 +458,7 @@ impl MemoryHub {
 
     fn run_embed_pending(&self, store: &MemoryStore) -> Result<IndexReport, MemoryError> {
         let started = std::time::Instant::now();
-        let embedder = self.embedder().ok_or_else(|| {
+        let embedder = self.worker_embedder().ok_or_else(|| {
             MemoryError::Embedding("the embedding model is not running".to_string())
         })?;
         let projects: Vec<String> = store.read(|connection| {
@@ -442,6 +475,101 @@ impl MemoryHub {
         })
     }
 
+    /// The state database of the vault, `None` when the daemon serves no vault.
+    fn ticket_database(&self) -> Option<Arc<aidp_state::StateDb>> {
+        if self.vault_root.as_os_str().is_empty() {
+            return None;
+        }
+        aidp_state::resolve_for_vault(&self.vault_root)
+            .ok()
+            .map(|(database, _)| database)
+    }
+
+    /// Indexes the ticket texts waiting in the state database, a batch at a time. Without the
+    /// running model it does nothing and leaves them waiting.
+    fn run_ticket_text(&self, store: &MemoryStore) -> Result<IndexReport, MemoryError> {
+        let started = std::time::Instant::now();
+        let mut report = IndexReport::default();
+        let (Some(database), Some(embedder)) = (self.ticket_database(), self.worker_embedder())
+        else {
+            return Ok(report);
+        };
+        let projects = lock(&self.projects).clone();
+        for _ in 0..TICKET_TEXT_MAX_ROUNDS {
+            let batch = ticket_text_feed::read_batch(&database, TICKET_TEXT_BATCH)
+                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+            if batch.is_empty() {
+                break;
+            }
+            let mut by_project: BTreeMap<String, Vec<TicketText>> = BTreeMap::new();
+            for pending in &batch {
+                let Some(text) = &pending.text else {
+                    continue;
+                };
+                let project = projects
+                    .as_ref()
+                    .and_then(|projects| projects.get(&text.service))
+                    .map_or_else(|| text.service.clone(), |project| project.name);
+                by_project.entry(project).or_default().push(TicketText {
+                    key: pending.key.clone(),
+                    summary: text.summary.clone(),
+                    body: text.body.clone(),
+                });
+            }
+            for (project, texts) in by_project {
+                let done = index_ticket_texts(store, embedder.as_ref(), &project, &texts)?;
+                report.indexed += done.indexed;
+                report.updated += done.updated;
+                report.unchanged += done.unchanged;
+                report.removed += done.legacy_removed;
+                report.embedded += done.embedded;
+            }
+            ticket_text_feed::clear(&database, &batch)
+                .map_err(|error| MemoryError::Embedding(error.to_string()))?;
+        }
+        report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Ok(report)
+    }
+
+    /// Queues the indexing of the pending ticket texts.
+    pub fn enqueue_ticket_text(self: &Arc<Self>) -> Enqueued {
+        self.enqueue_reindex(ReindexJob {
+            project: ProjectRef {
+                key: GLOBAL_PROJECT.to_string(),
+                root: PathBuf::new(),
+            },
+            sources: vec![Source::Ticket],
+            full: false,
+            trigger: TRIGGER_TICKET_TEXT.to_string(),
+            embed_only: false,
+            ticket_text: true,
+        })
+    }
+
+    /// After a dispatcher tick: queues the indexing when ticket texts wait and the model runs.
+    /// Without the running model nothing is read and nothing is queued.
+    fn on_tick(self: &Arc<Self>) {
+        if !self.model.is_running() {
+            return;
+        }
+        if self
+            .ticket_database()
+            .is_some_and(|database| ticket_text_feed::has_pending(&database))
+        {
+            self.enqueue_ticket_text();
+        }
+    }
+
+    /// Queues the text of every existing ticket for the index, once per database.
+    fn seed_ticket_text(&self) {
+        let Some(database) = self.ticket_database() else {
+            return;
+        };
+        if let Err(error) = ticket_text_feed::seed_once(&database) {
+            tracing::warn!(%error, "ticket texts not queued for the memory index");
+        }
+    }
+
     /// Queues the embedding of every chunk lacking a vector of the running model.
     pub fn enqueue_embed_pending(self: &Arc<Self>) -> Enqueued {
         self.enqueue_reindex(ReindexJob {
@@ -453,6 +581,7 @@ impl MemoryHub {
             full: false,
             trigger: TRIGGER_EMBED_PENDING.to_string(),
             embed_only: true,
+            ticket_text: false,
         })
     }
 
@@ -546,7 +675,7 @@ impl MemoryHub {
             return Ok(total);
         }
         let store = self.store()?;
-        let embedder = self.embedder();
+        let embedder = self.worker_embedder();
         let repo = aidp_core::vault::repo_segment(&project.root);
         let mut ingestor = KnowledgeIngestor::new(&store, &self.vault_root, &repo, &project.key);
         if let Some(model) = embedder.as_deref() {
@@ -591,13 +720,9 @@ impl MemoryHub {
             return None;
         }
         let issue = aidp_memory::context::safe_issue(issue)?;
-        let mirror = std::fs::read_to_string(
-            self.vault_root
-                .join(TICKETS_DIR)
-                .join(repo)
-                .join(format!("{issue}.{TICKET_EXTENSION}")),
-        )
-        .ok()?;
+        let mirror = aidp_tickets::store::TicketStore::open(&self.vault_root)
+            .ok()?
+            .note_text(issue, repo)?;
         aidp_memory::context::ticket_route(&mirror)
     }
 
@@ -661,6 +786,7 @@ impl MemoryHub {
                     self.on_run_ended(run_id, runs, projects);
                 }
             }
+            Some(EVENT_DISPATCHER_TICK) => self.on_tick(),
             Some(EVENT_FLOW_MERGED) => {
                 if let Some(repo) = data["repo"].as_str() {
                     self.on_merged(repo, projects);
@@ -698,6 +824,7 @@ impl MemoryHub {
             full: false,
             trigger: TRIGGER_RUN.to_string(),
             embed_only: false,
+            ticket_text: false,
         });
     }
 
@@ -711,12 +838,18 @@ impl MemoryHub {
         for registered in projects.list() {
             let project = Self::project_ref(&registered);
             let repo = aidp_core::vault::repo_segment(&project.root);
-            let dir = self.vault_root.join(PIPELINES_PREFIX).join(&repo);
-            if !dir.is_dir() {
+            let Some(database) = aidp_state::resolve_for_vault(&self.vault_root)
+                .ok()
+                .map(|(database, _)| database)
+            else {
+                continue;
+            };
+            if aidp_core::run::count(&database, Some(&repo)).unwrap_or(0) == 0 {
                 continue;
             }
+            let ended = ended_runs(&database, &repo, since);
             report.projects += 1;
-            for view in ended_runs(&dir, since) {
+            for view in ended {
                 report.runs += 1;
                 let facts = facts_of(&view);
                 match self.ingest_memory(&project, &facts) {
@@ -739,6 +872,7 @@ impl MemoryHub {
                 full: false,
                 trigger: TRIGGER_CATCH_UP.to_string(),
                 embed_only: false,
+                ticket_text: false,
             });
         }
         report
@@ -746,6 +880,8 @@ impl MemoryHub {
 
     /// Runs [`MemoryHub::catch_up`] on its own thread so the daemon starts at once.
     pub fn spawn_catch_up(self: &Arc<Self>, projects: Arc<Projects>) {
+        *lock(&self.projects) = Some(projects.clone());
+        self.seed_ticket_text();
         let hub = self.clone();
         let spawned = std::thread::Builder::new()
             .name(CATCH_UP_THREAD.to_string())
@@ -781,11 +917,13 @@ impl MemoryHub {
             full: false,
             trigger: "merge".to_string(),
             embed_only: false,
+            ticket_text: false,
         });
     }
 
     /// Starts the thread that turns `run.ended` and `flow.merged` into ingestion and re-indexing.
     pub fn spawn_listener(self: &Arc<Self>, runs: Arc<NativeRunManager>, projects: Arc<Projects>) {
+        *lock(&self.projects) = Some(projects.clone());
         let events = self.bus.subscribe();
         let hub = self.clone();
         let spawned = std::thread::Builder::new()
@@ -867,39 +1005,17 @@ fn facts_of(view: &NativeRunView) -> RunFacts {
     }
 }
 
-/// The native runs under `dir` that ended after `since`, newest first, at most 200.
-fn ended_runs(dir: &Path, since: DateTime<Utc>) -> Vec<NativeRunView> {
-    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() && depth < CATCH_UP_MAX_DEPTH {
-                walk(&path, depth + 1, out);
-            } else if kind.is_file() && entry.file_name() == NATIVE_RUN_FILE {
-                out.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(dir, 1, &mut files);
-    let mut ended: Vec<(DateTime<Utc>, NativeRunView)> = files
+/// The native runs of `repo` that ended after `since`, newest first, at most 200: one indexed query.
+fn ended_runs(
+    database: &aidp_state::StateDb,
+    repo: &str,
+    since: DateTime<Utc>,
+) -> Vec<NativeRunView> {
+    aidp_core::run::list_ended_since(database, repo, since.timestamp_millis(), CATCH_UP_MAX_RUNS)
+        .unwrap_or_default()
         .iter()
-        .filter_map(|file| std::fs::read_to_string(file).ok())
-        .filter_map(|text| serde_json::from_str::<NativeRunView>(&text).ok())
-        .filter_map(|view| {
-            let at = DateTime::parse_from_rfc3339(view.ended_at.as_deref()?).ok()?;
-            Some((at.with_timezone(&Utc), view))
-        })
-        .filter(|(at, _)| *at >= since)
-        .collect();
-    ended.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    ended.truncate(CATCH_UP_MAX_RUNS);
-    ended.into_iter().map(|(_, view)| view).collect()
+        .filter_map(|record| serde_json::from_str::<NativeRunView>(record.native.as_deref()?).ok())
+        .collect()
 }
 
 fn signature_of(path: &Path, bytes: &[u8]) -> String {

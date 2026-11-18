@@ -1,5 +1,7 @@
 //! Names and limits of the Pixellab usage aggregation.
 
+/// `meta` row set once the Pixellab usage of the runs imported earlier was read from their files.
+pub const META_PIXELLAB_BACKFILLED: &str = "pixellab_backfilled";
 /// File an art stage writes in its stage directory.
 pub const USAGE_FILE: &str = "pixellab-usage.json";
 /// Directory of the pipeline runs inside the vault.

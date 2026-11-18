@@ -5,8 +5,8 @@
 use crate::models::constants::ticket_cost::{
     ANOMALY_INSUFFICIENT, ANOMALY_MIN_POINTS, ANOMALY_OK, FIVE_HOUR_SECONDS, FOOTER_PREFIX,
     FOOTER_UNIT_MILLION, FOOTER_UNIT_THOUSAND, FOOTER_WINDOW_SUFFIX, GROUP_MODEL, GROUP_ROUTE,
-    GROUP_STAGE, GROUP_TICKET, MAX_RUNS_PER_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS,
-    THOUSAND, TOTAL_KEY, UNKNOWN_KEY,
+    GROUP_STAGE, GROUP_TICKET, MILLION, PIPELINES_DIR, SEVEN_DAY_SECONDS, THOUSAND, TOTAL_KEY,
+    UNKNOWN_KEY,
 };
 use crate::models::ticket_cost_brief::TicketCostBrief;
 use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord, TokenUsage};
@@ -15,8 +15,8 @@ use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
 use aidp_core::cost::{tier, PriceTable};
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 
 /// Token counters of one slice of work.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -326,13 +326,15 @@ pub fn ticket_cost(
 
 /// The dollars and the tokens of every ticket (or of the `wanted` ones) in one pass over `all`.
 /// A ticket's figures are those [`ticket_cost`] reports: same sessions, same order, same pricing.
-pub fn ticket_totals(
-    all: &[SessionRecord],
-    wanted: Option<&HashSet<&str>>,
-) -> BTreeMap<String, TicketCostBrief> {
+pub fn ticket_totals<I>(all: I, wanted: Option<&HashSet<&str>>) -> BTreeMap<String, TicketCostBrief>
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let table = PriceTable::from_env_or_embedded();
     let mut costs: BTreeMap<String, TicketCostBrief> = BTreeMap::new();
     for record in all {
+        let record = record.borrow();
         let Some(key) = ticket_of(record) else {
             continue;
         };
@@ -347,50 +349,6 @@ pub fn ticket_totals(
         }
     }
     costs
-}
-
-/// Stage rows of every run of ticket `key` under `<vault>/Pipelines/<repo>/<key>/<run>/`.
-pub fn load_stage_rows(vault: &Path, key: &str) -> Vec<StageRow> {
-    let Ok(repos) = std::fs::read_dir(vault.join(PIPELINES_DIR)) else {
-        return Vec::new();
-    };
-    let mut rows = Vec::new();
-    for repo in repos.flatten() {
-        let Ok(runs) = std::fs::read_dir(repo.path().join(key)) else {
-            continue;
-        };
-        let mut run_dirs: Vec<_> = runs.flatten().map(|run| run.path()).collect();
-        run_dirs.sort_by(|a, b| b.cmp(a));
-        run_dirs.truncate(MAX_RUNS_PER_TICKET);
-        for run_dir in run_dirs {
-            if let Some(state) = crate::runs::read_run_state(&run_dir) {
-                rows.extend(stage_rows_of(&state));
-            }
-        }
-    }
-    rows
-}
-
-/// The stages of one run state that carry token usage.
-pub fn stage_rows_of(state: &aidp_core::models::run_state::RunState) -> Vec<StageRow> {
-    state
-        .stages
-        .iter()
-        .filter_map(|stage| {
-            let usage = stage.usage.as_ref()?;
-            Some(StageRow {
-                run_id: state.run_id.clone(),
-                stage: stage.name.clone(),
-                model: usage.model.clone(),
-                tokens: TokenTotals {
-                    input: usage.input,
-                    output: usage.output,
-                    cache_read: usage.cache_read,
-                    cache_create: usage.cache_creation,
-                },
-            })
-        })
-        .collect()
 }
 
 /// What `groupBy=stage|route` needs besides the sessions: stage rows and route per ticket.
@@ -436,20 +394,28 @@ fn bucket_for<'a>(buckets: &'a mut HashMap<String, UsageBucket>, key: &str) -> &
 
 /// `GET /api/usage` for `groupBy=ticket|model|stage|route`.
 /// Stage buckets count the stage rows of the tickets that have a session in range.
-pub fn aggregate_contextual(
-    records: &[SessionRecord],
+pub fn aggregate_contextual<I>(
+    records: I,
     from: Option<&str>,
     to: Option<&str>,
     group_by: &str,
     context: &CostContext,
-) -> UsageReport {
+) -> UsageReport
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let mut totals = UsageBucket {
         key: TOTAL_KEY.to_string(),
         ..UsageBucket::default()
     };
     let mut buckets: HashMap<String, UsageBucket> = HashMap::new();
-    let mut seen_tickets: Vec<&str> = Vec::new();
-    for record in records.iter().filter(|r| in_range(&r.started_at, from, to)) {
+    let mut seen_tickets: HashSet<String> = HashSet::new();
+    for record in records {
+        let record = record.borrow();
+        if !in_range(&record.started_at, from, to) {
+            continue;
+        }
         let tokens = session_tokens(record);
         add_session(&mut totals, record, &tokens);
         let ticket = ticket_of(record);
@@ -471,8 +437,8 @@ pub fn aggregate_contextual(
                 })
                 .unwrap_or_else(|| UNKNOWN_KEY.to_string()),
             _ => {
-                if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(ticket)) {
-                    seen_tickets.push(ticket);
+                if let Some(ticket) = ticket.filter(|ticket| !seen_tickets.contains(*ticket)) {
+                    seen_tickets.insert(ticket.to_string());
                 }
                 continue;
             }
@@ -488,7 +454,7 @@ pub fn aggregate_contextual(
     if group_by == GROUP_STAGE {
         for row in seen_tickets
             .iter()
-            .filter_map(|ticket| context.stages.get(*ticket))
+            .filter_map(|ticket| context.stages.get(ticket))
             .flatten()
         {
             let bucket = bucket_for(&mut buckets, &row.stage);
@@ -535,9 +501,17 @@ pub struct AnomalyReport {
 
 /// Flags the tickets whose token total has a modified z-score above the shared threshold.
 /// Fewer than three tickets, or a zero spread, flags nothing.
-pub fn anomalies(records: &[SessionRecord], from: Option<&str>, to: Option<&str>) -> AnomalyReport {
+pub fn anomalies<I>(records: I, from: Option<&str>, to: Option<&str>) -> AnomalyReport
+where
+    I: IntoIterator,
+    I::Item: Borrow<SessionRecord>,
+{
     let mut per_ticket: BTreeMap<String, u64> = BTreeMap::new();
-    for record in records.iter().filter(|r| in_range(&r.started_at, from, to)) {
+    for record in records {
+        let record = record.borrow();
+        if !in_range(&record.started_at, from, to) {
+            continue;
+        }
         if let Some(ticket) = ticket_of(record) {
             *per_ticket.entry(ticket.to_string()).or_default() += session_tokens(record).total();
         }

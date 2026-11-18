@@ -19,6 +19,8 @@ mod models;
 mod output;
 mod pipelines;
 
+/// How long a finished command waits for another process to release the write-ahead log.
+const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const LOG_TARGET: &str = "aidp_cli";
 const COMMAND_STARTED: &str = "command started";
 
@@ -138,7 +140,11 @@ fn run() -> std::process::ExitCode {
     let (globals, cmd) = split_globals(cli);
     let _log_guard = logging::init_logging(globals.verbose, gateway_log_dir(&cmd).as_deref());
     tracing::info!(target: LOG_TARGET, command = command.as_str(), "{}", COMMAND_STARTED);
-    match Ctx::new(globals).and_then(|ctx| execute(&ctx, cmd)) {
+    let outcome = Ctx::new(globals).and_then(|ctx| execute(&ctx, cmd));
+    if let Err(error) = aidp_state::checkpoint_written_databases(CHECKPOINT_WAIT) {
+        tracing::warn!(target: LOG_TARGET, %error, "state database not checkpointed");
+    }
+    match outcome {
         Ok(output) => finish(output),
         Err(e) => {
             eprintln!("Error: {e:?}");
@@ -279,6 +285,7 @@ fn dispatch(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
         }
         Cmd::Workflow { op } => commands::workflow::run(ctx, op),
         Cmd::Vault { op } => commands::vault::run(ctx, op),
+        Cmd::State { op } => commands::state::run(ctx, op),
         Cmd::Knowledge { op } => commands::knowledge::run(ctx, op),
         Cmd::Gateway { op } => commands::gateway::run(ctx, op),
         Cmd::Flow { op } => commands::flow::run(ctx, op),

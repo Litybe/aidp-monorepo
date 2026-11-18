@@ -68,6 +68,7 @@ fn apply_working_dir(command: &mut Command) {
 /// the active [`in_dir`] override. Every `gh` spawn in this module goes
 /// through this, so none of them can fall back to a shell.
 fn gh_command() -> anyhow::Result<Command> {
+    aidp_core::offline::ensure_online()?;
     let program =
         crate::resolve_program(GH_PROGRAM).ok_or_else(|| anyhow::anyhow!(GH_NOT_FOUND))?;
     let mut command = Command::new(program);

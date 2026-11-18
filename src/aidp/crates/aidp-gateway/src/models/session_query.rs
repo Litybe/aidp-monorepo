@@ -1,0 +1,19 @@
+use crate::models::enums::SessionStatus;
+
+/// Filters of a read over the stored sessions, newest first.
+#[derive(Debug, Clone, Default)]
+pub struct SessionQuery {
+    pub status: Option<SessionStatus>,
+    pub project_id: Option<String>,
+    /// Free text over title, template, target and project name.
+    pub text: Option<String>,
+    /// Inclusive lower bound on `started_at`.
+    pub from: Option<String>,
+    /// Exclusive upper bound on `started_at`.
+    pub to: Option<String>,
+    pub ticket: Option<String>,
+    pub tickets: Option<Vec<String>>,
+    /// Only sessions that carry a ticket key.
+    pub with_ticket: bool,
+    pub limit: Option<usize>,
+}

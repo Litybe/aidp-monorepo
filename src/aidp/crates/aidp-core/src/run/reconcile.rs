@@ -1,8 +1,8 @@
 //! Folding a Workflow result into the persisted run state.
 
 use super::cost::attach_cost;
+use super::db::update_state;
 use super::fold::{fold_workflow_result, plan_accounting_anomalies};
-use super::layout::save;
 use super::RunState;
 use crate::clock::SystemClock;
 use crate::cost::PriceTable;
@@ -13,20 +13,27 @@ use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::plan::TaskStatus;
 
-/// Persist the plan schedules resolved by `aidp workflow emit` (pass 2 of a `plan_tasks:`
-/// stage).
-pub fn record_plan_schedules(
-    state: &mut RunState,
-    schedules: Vec<crate::plan::ScheduleState>,
-) -> anyhow::Result<()> {
+/// Adds the plan schedules resolved by `aidp workflow emit` to `state`, keeping the task
+/// outcomes already recorded; nothing is persisted.
+pub fn merge_plan_schedules(state: &mut RunState, schedules: Vec<crate::plan::ScheduleState>) {
     for mut fresh in schedules {
         if let Some(prev) = state.plan_schedules.get(&fresh.stage) {
             carry_over_task_outcomes(prev, &mut fresh);
         }
         state.plan_schedules.insert(fresh.stage.clone(), fresh);
     }
-    save(state)?;
-    Ok(())
+}
+
+/// Persist the plan schedules resolved by `aidp workflow emit` (pass 2 of a `plan_tasks:`
+/// stage).
+pub fn record_plan_schedules(
+    state: &mut RunState,
+    schedules: Vec<crate::plan::ScheduleState>,
+) -> anyhow::Result<()> {
+    update_state(state, |fresh| {
+        merge_plan_schedules(fresh, schedules);
+        Ok(())
+    })
 }
 
 /// Copy the outcomes already recorded in `prev` onto the freshly compiled `fresh` schedule,
@@ -62,15 +69,16 @@ pub fn reconcile(state: &mut RunState, result: &serde_json::Value) -> anyhow::Re
     reconcile_with(state, result, &ports)
 }
 
-/// [`reconcile`] with its clock/git/pricing ports injected — see [`RunPorts`].
+/// [`reconcile`] with its clock/git/pricing ports injected — see [`RunPorts`]. The slow work (disk,
+/// git, transcripts) runs on a copy; the stored state is then folded and given its results in one
+/// transaction, so a concurrent writer's change to the run is kept.
 pub fn reconcile_with(
-    state: &mut RunState,
+    original: &mut RunState,
     result: &serde_json::Value,
     ports: &RunPorts,
 ) -> anyhow::Result<Vec<String>> {
     let finished = WorkflowStatus::from_result(result) == Some(WorkflowStatus::Done);
-
-    let pipe = pipeline::load(&state.pipeline_path).ok();
+    let pipe = pipeline::load(&original.pipeline_path).ok();
 
     let loop_containers: Vec<String> = pipe
         .as_ref()
@@ -83,7 +91,8 @@ pub fn reconcile_with(
         })
         .unwrap_or_default();
 
-    *state = fold_workflow_result(state, result, &loop_containers);
+    let mut scratch = fold_workflow_result(original, result, &loop_containers);
+    let state = &mut scratch;
 
     for stage in state.stages.iter_mut() {
         if stage.outputs.is_empty() {
@@ -125,6 +134,29 @@ pub fn reconcile_with(
 
     attach_cost(state, ports);
 
-    save(state)?;
-    Ok(plan_accounting_anomalies(state))
+    let computed = scratch;
+    let committed_result = result.clone();
+    update_state(original, |fresh| {
+        let mut folded = fold_workflow_result(fresh, &committed_result, &loop_containers);
+        for stage in folded.stages.iter_mut() {
+            if let Some(done) = computed.stages.iter().find(|s| s.name == stage.name) {
+                stage.verification = done.verification.clone();
+                stage.usage = done.usage.clone();
+                stage.duration_ms = done.duration_ms;
+            }
+        }
+        folded.vault_leaks = computed.vault_leaks.clone();
+        if finished {
+            folded.head_sha_end = computed.head_sha_end.clone().or(folded.head_sha_end);
+            folded.commits = computed.commits.clone();
+            folded.scope_violations = computed.scope_violations.clone();
+        }
+        folded.cost = computed.cost.clone();
+        *fresh = folded;
+        Ok(())
+    })?;
+    if finished {
+        crate::obsidian::refresh_knowledge_of_run(original);
+    }
+    Ok(plan_accounting_anomalies(original))
 }

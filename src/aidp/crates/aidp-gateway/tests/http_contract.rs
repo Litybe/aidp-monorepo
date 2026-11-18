@@ -698,22 +698,20 @@ fn scenario_9_cleanup() {
         .collect();
     assert_eq!(purged_strs, vec!["s-a", "s-b", "s-c"]);
 
-    // Verify the three orphaned files are gone from disk, but s-done.json remains.
+    let database = aidp_state::StateDb::open_in(&state_dir).expect("open the state database");
+    for purged_id in ["s-a", "s-b", "s-c"] {
+        assert!(
+            !aidp_gateway::session_db::exists(&database, purged_id),
+            "{purged_id} should be deleted from the database"
+        );
+        assert!(
+            sessions_dir.join(format!("{purged_id}.json")).exists(),
+            "the legacy file of {purged_id} is never touched"
+        );
+    }
     assert!(
-        !sessions_dir.join("s-a.json").exists(),
-        "s-a.json should be deleted"
-    );
-    assert!(
-        !sessions_dir.join("s-b.json").exists(),
-        "s-b.json should be deleted"
-    );
-    assert!(
-        !sessions_dir.join("s-c.json").exists(),
-        "s-c.json should be deleted"
-    );
-    assert!(
-        sessions_dir.join("s-done.json").exists(),
-        "s-done.json should still exist"
+        aidp_gateway::session_db::exists(&database, "s-done"),
+        "s-done should still exist"
     );
 
     handle.stop();

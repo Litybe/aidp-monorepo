@@ -1,5 +1,5 @@
-//! `aidp-tickets`: the ticket domain model and store for the backlog living
-//! under `<vault>/TODO/`: local tickets and mirrors of GitHub issues.
+//! `aidp-tickets`: the ticket domain model and store for the backlog kept in the
+//! state database (SQLite): local tickets and mirrors of GitHub issues.
 //!
 //! This crate never resolves the vault itself: every entry point takes an
 //! already-resolved `vault_root: &Path` from its caller, and it reads no
@@ -15,21 +15,25 @@ pub mod cli;
 pub mod config;
 pub mod dispatcher_state;
 pub mod github_sync;
-pub mod index;
+mod import;
 pub mod ledger;
 pub mod lifecycle;
 pub mod model;
 pub mod models;
 pub mod night_mode;
 pub mod note;
+pub mod note_sync;
 pub mod order;
 pub mod plan;
 pub mod routing;
 pub mod safe_name;
+pub mod state_access;
 pub mod state_labels;
 pub mod store;
+pub mod testing;
 pub mod ticket_error;
 pub mod ticket_route;
+mod ticket_rows;
 
 pub use aidp_core::Format as Fmt;
 pub use cli::{BodySource, ListQuery, NewTicket, PlanOutput, TicketEdit};

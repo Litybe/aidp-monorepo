@@ -294,7 +294,7 @@ fn world_on(
     let vault = root.child("vault");
     let home = root.child("home");
     let workspace = root.child("workspace");
-    let state_dir = root.child("state");
+    let state_dir = root.state_dir().to_path_buf();
     for directory in [&vault, &home, &state_dir, &workspace] {
         std::fs::create_dir_all(directory).unwrap();
     }
@@ -453,6 +453,22 @@ impl DoctorRuns for ExtraRuns {
             .find(|view| view.run_id == run_id)
             .cloned()
             .or_else(|| self.inner.get(run_id))
+    }
+
+    fn revision(&self, run_id: &str) -> Option<i64> {
+        self.inner.revision(run_id)
+    }
+
+    fn list_unsettled(&self) -> aidp_gateway::models::unsettled_runs::UnsettledRuns {
+        let mut found = self.inner.list_unsettled();
+        for view in self.extra.lock().unwrap().iter().cloned() {
+            if view.status.is_terminal() {
+                found.newly_settled.push(view);
+            } else {
+                found.open.push(view);
+            }
+        }
+        found
     }
 
     fn start(&self, request: StartNativeRun) -> anyhow::Result<String> {
@@ -1135,4 +1151,46 @@ impl Drop for World {
             }
         }
     }
+}
+
+#[test]
+fn an_idle_doctor_pass_reads_the_indexes_and_writes_nothing() {
+    let world = world("doctor-idle", Investigation::Broken);
+    let database = world.engine.executor().store().database().unwrap();
+    world.doctor.tick();
+    let before_files = aidp_testkit::tree_stamps(world.root.path());
+    let before = database.io_counts();
+
+    world.doctor.tick();
+
+    let after = database.io_counts();
+    assert_eq!(after.1, before.1, "no write");
+    assert!(after.0 - before.0 <= 2, "{} reads", after.0 - before.0);
+    let mut files_before = before_files;
+    let mut files_after = aidp_testkit::tree_stamps(world.root.path());
+    files_before.retain(|name, _| !name.contains("state.db"));
+    files_after.retain(|name, _| !name.contains("state.db"));
+    assert_eq!(files_after, files_before);
+}
+
+#[test]
+fn an_offline_daemon_does_not_launch_the_investigation() {
+    let world = world(
+        "doctor-offline",
+        Investigation::Diagnosis(diagnosis(DoctorAction::RetryStep.as_str(), 0.9)),
+    );
+    world.start();
+    world.wait_flow(FlowStatus::Failed);
+
+    let _offline =
+        aidp_testkit::EnvGuard::set(aidp_core::models::constants::offline::OFFLINE_ENV, "1");
+    world.doctor.tick();
+
+    let incident = world.incident();
+    assert_eq!(
+        incident.status,
+        DoctorIncidentStatus::Detected,
+        "{incident:?}"
+    );
+    assert!(incident.investigation_run_id.is_none(), "{incident:?}");
 }

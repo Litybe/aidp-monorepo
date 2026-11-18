@@ -1,3 +1,4 @@
+use aidp_state::models::constants::paths::{GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -11,7 +12,7 @@ thread_local! {
 ///
 /// `EnvGuard` allows modifying environment variables for the duration of its lifetime,
 /// automatically restoring the original values when dropped. It uses a single process-wide
-/// lock to serialize threads; the owning thread may nest guards, which must drop in LIFO order.
+/// lock to serialize threads; setting `AIDP_GATEWAY_DIR` also acknowledges it, so the state-directory guard accepts a directory the test chose; the owning thread may nest guards, which must drop in LIFO order.
 pub struct EnvGuard {
     prior_values: HashMap<String, Option<OsString>>,
     lock: Option<MutexGuard<'static, ()>>,
@@ -38,14 +39,21 @@ impl EnvGuard {
     pub fn with(pairs: &[(&str, Option<&str>)]) -> EnvGuard {
         let lock = Self::acquire_if_outermost();
         let mut prior_values = HashMap::new();
+        let acknowledgements: Vec<(&str, Option<&str>)> = pairs
+            .iter()
+            .filter(|(key, _)| *key == GATEWAY_DIR_ENV)
+            .map(|(_, value)| (GATEWAY_DIR_ACK_ENV, *value))
+            .collect();
+        let pairs: Vec<(&str, Option<&str>)> =
+            pairs.iter().copied().chain(acknowledgements).collect();
 
         // Record prior values for all keys
-        for (key, _) in pairs {
+        for (key, _) in &pairs {
             prior_values.insert(key.to_string(), std::env::var_os(key));
         }
 
         // Apply new values
-        for (key, value) in pairs {
+        for (key, value) in &pairs {
             match value {
                 Some(v) => std::env::set_var(key, v),
                 None => std::env::remove_var(key),

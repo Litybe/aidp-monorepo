@@ -9,6 +9,7 @@ Usage: <BIN> gateway [OPTIONS] <COMMAND>
 Commands:
   serve        Run the gateway daemon (sessions, automations, HTTP API + SSE)
   status       Daemon status: sessions, automations, rate-limit windows
+  stop         Stop the daemon cleanly, as Ctrl-C does (accepted from the loopback address only)
   sessions     List sessions
   start        Start a session: a pipeline (`--template`, `--target`) or a free prompt (`--prompt`)
   reply        Send free text to a running session (gate answers go through the viewer)

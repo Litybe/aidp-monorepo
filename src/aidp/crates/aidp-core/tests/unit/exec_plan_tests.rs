@@ -18,14 +18,14 @@ const REVIEW_BLOCKING_SIGNAL: &str = "stages.review__review.outputs.findings.has
 const NON_TEXT_PANIC_MESSAGE: &str = "non-text panic";
 
 struct Compiled {
-    _workspace: tempfile::TempDir,
+    _workspace: aidp_testkit::BoundTempDir,
     state: RunState,
     pipe: pipeline::Pipeline,
 }
 
 fn init_template(id: &str, overrides: &[(&str, &str)]) -> Compiled {
     let path = aidp_testkit::fixtures::template(id);
-    let workspace = tempfile::tempdir().unwrap();
+    let workspace = aidp_testkit::bound_tempdir();
     let mut inputs = fixture_inputs(id);
     if let Some(base) = inputs.as_object_mut() {
         for (key, value) in overrides {

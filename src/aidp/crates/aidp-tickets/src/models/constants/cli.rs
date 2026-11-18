@@ -1,14 +1,8 @@
 /// JSON key naming the ticket in command outputs.
 pub const KEY_FIELD: &str = "key";
 
-/// JSON key carrying the note's path in command outputs.
-pub const PATH_FIELD: &str = "path";
-
-/// JSON key carrying the archived count in `aidp ticket reindex`'s output.
+/// JSON key carrying the archived count in `aidp ticket archive`'s output.
 pub const ARCHIVED_FIELD: &str = "archived";
-
-/// JSON key, always present, listing every index file that could not be written.
-pub const WARNINGS_FIELD: &str = "warnings";
 
 /// JSON key carrying the previous status in a transition output.
 pub const FROM_FIELD: &str = "from";
@@ -131,7 +125,10 @@ pub const ISSUE_BUG: &str = "bug";
 pub const ISSUE_SPIKE: &str = "spike";
 
 /// Help text of `aidp ticket new`.
-pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{key, path, warnings}`";
+pub const HELP_NEW: &str = "Create a new local ticket. Body precedence: `--body-file` > `--body` > `--stdin` > the default template. Prints `{\"key\": ...}`";
+
+/// Help text of `aidp ticket import`.
+pub const HELP_IMPORT: &str = "Compare the legacy `TODO/` notes with the database. With `--retry`, inserts the notes whose key the database lacks; a note whose key exists never updates it and is listed as a conflict unless it is the note recorded at import";
 
 /// Help text of `aidp ticket render`.
 pub const HELP_RENDER: &str = "Print a ticket's body exactly as it will be passed as the `prompt` input (lot 9a) — no frontmatter, no added heading";
@@ -145,8 +142,9 @@ pub const HELP_STATUS: &str = "Manual status transition, actor=human, journalled
 /// Help text of `aidp ticket route`.
 pub const HELP_ROUTE: &str = "Move a ticket to another service (and, optionally, set its template), or — with `--from-unrouted` — re-route the whole `unrouted/` backlog in one non-interactive batch. Exactly one of \"a KEY and --service\" or `--from-unrouted` is required; see [`route_mode`] for the exact validation";
 
-/// Help text of `aidp ticket reindex`.
-pub const HELP_REINDEX: &str = "Regenerate `_TODO.md` and every `_<service>.md`, sweeping old done/cancelled tickets into `archive/` first";
+/// Help text of `aidp ticket archive`.
+pub const HELP_ARCHIVE: &str =
+    "Archive the done/cancelled tickets older than `local.archive_after_days`";
 
 /// Help text of `aidp ticket start`.
 pub const HELP_START: &str = "Start a dispatcher-driven pipeline run for one ticket right now, bypassing the scheduler. Declared here only so `clap` renders its help and parses its arguments — this crate stays HTTP-free by decision (no `ureq`, no `aidp-gateway` dependency), so `aidp-cli`'s `main.rs` (which already depends on both crates) intercepts `aidp ticket start` and calls the gateway client itself before [`crate::run`] is ever invoked. Reaching the `Start` arm in `run_inner` means that interception in `main.rs` was removed";
@@ -165,3 +163,8 @@ pub const HELP_LIST_REASON: &str = "Keep only tickets whose `autopilot.blocked_r
 
 /// Help text of the `--from-unrouted` flag of `aidp ticket route`.
 pub const HELP_ROUTE_FROM_UNROUTED: &str = "Non-interactive batch: re-route every ticket parked under `service: unrouted` against the current routing rules, moving and unblocking every one that now matches. Mutually exclusive with KEY/`--service`";
+
+/// Field of the `aidp ticket import` output telling whether the notes were imported.
+pub const APPLIED_FIELD: &str = "applied";
+/// Field of the `aidp ticket import` output holding the comparison.
+pub const SYNC_FIELD: &str = "notes";

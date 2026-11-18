@@ -56,7 +56,7 @@ pub fn parse(user_text: Option<&str>, repo_text: Option<&str>) -> anyhow::Result
 }
 
 fn read_optional(path: &Path) -> anyhow::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
+    match aidp_core::text::read_text_file(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => anyhow::bail!("{READ_ERROR_PREFIX} {}: {error}", path.display()),

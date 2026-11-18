@@ -87,9 +87,10 @@ fn state_in(dir: &std::path::Path) -> RunState {
 
 #[test]
 fn freezes_the_block_of_every_agent_stage_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
@@ -111,12 +112,13 @@ fn freezes_the_block_of_every_agent_stage_once() {
     assert_eq!(plan.route, Some(KnowledgeRoute::Code));
     assert_eq!(plan.issue.as_deref(), Some(TARGET));
     assert_eq!(requests[2].agent_type, "executor");
-    assert!(dir.path().join("run/run-state.json").is_file());
+    let stored = crate::run::load_in(None, dir.path(), &state.run_id).unwrap();
+    assert_eq!(stored.stage_knowledge.len(), state.stage_knowledge.len());
 }
 
 #[test]
 fn fill_counts_the_new_blocks_keeps_frozen_ones_and_does_not_save() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
     state
@@ -128,15 +130,16 @@ fn fill_counts_the_new_blocks_keeps_frozen_ones_and_does_not_save() {
 
     assert_eq!(filled, 2);
     assert_eq!(state.stage_knowledge["plan"], "frozen");
-    assert!(!dir.path().join("run/run-state.json").exists());
+    assert!(crate::run::load_in(None, dir.path(), &state.run_id).is_err());
     assert_eq!(fill_stage_knowledge(&mut state, &pipe, None), 0);
 }
 
 #[test]
 fn stages_setting_restricts_the_block() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
@@ -147,10 +150,11 @@ fn stages_setting_restricts_the_block() {
 
 #[test]
 fn disabled_or_providerless_changes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let off = pipeline::parse(DISABLED).unwrap();
     let on = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
     ensure_stage_knowledge(&mut state, &off, Some(&provider)).unwrap();
@@ -163,9 +167,10 @@ fn disabled_or_providerless_changes_nothing() {
 
 #[test]
 fn an_empty_answer_is_frozen_and_adds_no_section() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(ENABLED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let before = build_prompt_text(&pipe, &state, "implement").unwrap();
     let provider = FakeProvider::replying(None);
 
@@ -181,9 +186,10 @@ fn an_empty_answer_is_frozen_and_adds_no_section() {
 
 #[test]
 fn the_prompt_carries_the_block_after_the_goal_and_only_where_frozen() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let before_plan = build_prompt_text(&pipe, &state, "plan").unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
 
@@ -201,9 +207,10 @@ fn the_prompt_carries_the_block_after_the_goal_and_only_where_frozen() {
 
 #[test]
 fn the_script_escapes_the_block_for_javascript() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = aidp_testkit::bound_tempdir();
     let pipe = pipeline::parse(RESTRICTED).unwrap();
     let mut state = state_in(dir.path());
+    crate::run::save(&state).unwrap();
     let provider = FakeProvider::replying(Some(NOTE));
     ensure_stage_knowledge(&mut state, &pipe, Some(&provider)).unwrap();
 

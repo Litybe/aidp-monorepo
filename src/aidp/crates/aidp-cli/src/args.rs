@@ -201,6 +201,12 @@ pub enum Cmd {
         #[command(subcommand)]
         op: VaultOp,
     },
+    /// The state database: re-point it at a vault that moved.
+    State {
+        /// The state operation.
+        #[command(subcommand)]
+        op: StateOp,
+    },
     /// v7: the per-project knowledge base — its two layers, and the
     /// create-or-update decision for a feature note.
     Knowledge {
@@ -215,8 +221,8 @@ pub enum Cmd {
         #[command(subcommand)]
         op: gateway::Op,
     },
-    /// The local ticket backlog under `<vault>/TODO/`, only ever written by
-    /// `aidp`: an agent must never hand-edit a ticket's status or frontmatter.
+    /// The ticket backlog, kept in the aidp state database and only ever written by
+    /// `aidp`: an agent must never touch a ticket's state or text any other way.
     Ticket {
         /// The ticket operation.
         #[command(subcommand)]
@@ -333,6 +339,33 @@ pub enum CostOp {
 }
 
 #[derive(Subcommand)]
+pub enum StateOp {
+    /// Point the state database at the vault given by `--vault` after the vault folder moved or was
+    /// renamed: updates the recorded vault, the import markers and the run paths. Stop the daemon first.
+    Rebind {
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
+    },
+    /// List the legacy imports (tickets, runs, flows, sessions) that were given up after failing the
+    /// same way several times; `--retry` forgets them and imports again. Stop the daemon first.
+    Import {
+        /// Forget the given-up imports and run them again now.
+        #[arg(long)]
+        retry: bool,
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum VaultOp {
     /// Show which vault resolves for this workspace, and how it was found.
     Status,
@@ -343,9 +376,23 @@ pub enum VaultOp {
         #[arg(long)]
         no_config: bool,
     },
-    /// Regenerate every generated note (`_*.md`) for every run in the vault.
-    /// Use after upgrading `aidp`, or if notes were edited/deleted by hand.
-    Reindex,
+    /// Move the legacy state files the database replaced out of the vault and the state
+    /// directory into `<state_dir>/legacy-archive/<UTC timestamp>/`. Dry run unless `--apply`.
+    /// Stop the daemon first.
+    ArchiveLegacy {
+        /// Perform the move; without it the command only prints what would move.
+        #[arg(long, conflicts_with = "dry_run")]
+        apply: bool,
+        /// Only print what would move (the default).
+        #[arg(long)]
+        dry_run: bool,
+        /// Archive a category even when it has blockers (see docs/legacy-archive.md).
+        #[arg(long)]
+        force: bool,
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
 
 /// `aidp knowledge ...`: read side of `<vault>/Knowledge/<repo>/`, mainly for
@@ -559,6 +606,15 @@ pub enum RunOp {
         /// Id of the run.
         #[arg(long)]
         run: String,
+    },
+    /// Print the stored state of a run: a short summary, or with `--json` the full state
+    /// document (what `run-state.json` used to hold; the state lives in the state database).
+    Show {
+        /// Id of the run.
+        run_id: String,
+        /// Print the full run state as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Print a human-readable summary of a run.
     Summary {

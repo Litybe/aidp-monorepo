@@ -95,11 +95,11 @@ fn test_run_start_produces_gates_envelope() {
         "awaiting_plan should be false"
     );
 
-    // Check that run-state.json exists
-    // The run_dir path is relative to the workspace, so make it absolute
+    // Check that the run state is stored, and that no run-state.json was written
     let run_dir_str = env["run_dir"].as_str().expect("run_dir");
-    let run_state_path = ws.path().join(run_dir_str).join("run-state.json");
-    assert!(run_state_path.exists(), "run-state.json should exist");
+    let run_dir = ws.path().join(run_dir_str);
+    aidp_core::run::testing::stored_state_json(&run_dir, &run_id);
+    assert!(!run_dir.join("run-state.json").exists());
 
     // Cross the `knowledge` boundary and re-emit: `synthesize`'s gate guard
     // should now appear in the compiled script, proving the gate really is
@@ -311,14 +311,10 @@ fn test_approve_unknown_gate_is_refused() {
     }
 
     // Load workflow.js and verify both names are baked
-    let run_state_path = ws.path().join(format!(
-        ".aidp/pipelines/_no-ticket/{}/run-state.json",
-        run_id
-    ));
-    let run_state_content =
-        fs::read_to_string(&run_state_path).expect("run-state.json should exist");
-    let run_state: serde_json::Value =
-        serde_json::from_str(&run_state_content).expect("run-state.json should be valid JSON");
+    let legacy_run_dir = ws
+        .path()
+        .join(format!(".aidp/pipelines/_no-ticket/{}", run_id));
+    let run_state = aidp_core::run::testing::stored_state_json(&legacy_run_dir, &run_id);
 
     let run_dir = run_state["run_dir"]
         .as_str()
@@ -801,7 +797,7 @@ fn test_run_record_resume_idempotent() {
     }
 }
 
-/// Scenario 11: gate approve on a nonexistent run exits 1 and mentions run-state.json in stderr.
+/// Scenario 11: gate approve on a nonexistent run exits 1 and says the run is not stored.
 #[test]
 fn test_gate_approve_nonexistent_run_fails() {
     let ws = common::workspace();
@@ -827,7 +823,7 @@ fn test_gate_approve_nonexistent_run_fails() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("run-state.json"),
-        "stderr should mention run-state.json"
+        stderr.contains("no such run in the state database"),
+        "stderr should say the run is not in the state database: {stderr}"
     );
 }

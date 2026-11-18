@@ -174,6 +174,7 @@ fn reindex_runs_in_the_background_and_publishes_counters() {
         full: false,
         trigger: "api".to_string(),
         embed_only: false,
+        ticket_text: false,
     };
     assert_eq!(hub.enqueue_reindex(job), Enqueued::Started);
     let data = wait_reindexed(&events);
@@ -392,7 +393,22 @@ fn write_native_run(
         "startedAt": "2026-01-01T00:00:00+00:00", "endedAt": ended,
         "plan": [], "stages": []
     });
-    fs::write(dir.join("native-run.json"), view.to_string()).unwrap();
+    let state = json!({
+        "run_id": name, "pipeline_id": "dev", "pipeline_path": "p.yaml",
+        "workspace_root": dir.to_string_lossy(), "run_dir": dir.to_string_lossy(),
+        "started_at": "2026-01-01T00:00:00+00:00", "repo": repo, "feature": "feature",
+        "stages": []
+    });
+    let state: aidp_core::run::RunState = serde_json::from_value(state).unwrap();
+    let status = if ended.is_some() { "done" } else { "running" };
+    aidp_core::run::testing::seed_native(
+        vault.path(),
+        &state,
+        status,
+        ended.is_some(),
+        &view.to_string(),
+    )
+    .unwrap();
     dir
 }
 
@@ -464,6 +480,7 @@ fn the_hub_retriever_follows_the_embedder_and_the_lexical_flag() {
         full: false,
         trigger: "api".to_string(),
         embed_only: false,
+        ticket_text: false,
     });
     while hub.reindexing() {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -498,14 +515,165 @@ fn concurrent_ingestions_of_one_run_ingest_it_once() {
 }
 
 #[test]
-fn an_issue_key_that_climbs_out_of_the_tickets_folder_has_no_route() {
+fn an_issue_key_that_climbs_out_or_names_another_service_has_no_route() {
     let state = TempWorkspace::new("mem-state");
     let vault = TempWorkspace::new("mem-vault");
     let hub = vault_hub(&state, &vault, false);
-    let tickets = vault.path().join(TICKETS_DIR);
-    fs::create_dir_all(tickets.join("repo")).unwrap();
-    fs::write(tickets.join("repo/ok.md"), "---\nroute: code\n---\n").unwrap();
-    fs::write(tickets.join("secret.md"), "---\nroute: art\n---\n").unwrap();
+    let mut routed = aidp_tickets::testing::sample_ticket("ok", "repo");
+    routed.route = Some("code".to_string());
+    aidp_tickets::testing::seed_ticket(vault.path(), &routed, "body\n");
+    let mut secret = aidp_tickets::testing::sample_ticket("secret", "elsewhere");
+    secret.route = Some("art".to_string());
+    aidp_tickets::testing::seed_ticket(vault.path(), &secret, "body\n");
     assert!(hub.ticket_route("repo", "ok").is_some());
     assert!(hub.ticket_route("repo", "../secret").is_none());
+    assert!(hub.ticket_route("repo", "secret").is_none());
+}
+
+fn queued_job(trigger: &str, full: bool) -> ReindexJob {
+    ReindexJob {
+        project: project(),
+        sources: vec![Source::Doc],
+        full,
+        trigger: trigger.to_string(),
+        embed_only: false,
+        ticket_text: false,
+    }
+}
+
+#[test]
+fn a_job_for_the_same_work_is_not_queued_twice_and_a_full_one_upgrades_it() {
+    let state = TempWorkspace::new("mem-state");
+    let hub = hub(&state);
+    lock(&hub.queue).running = true;
+
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", false)),
+        Enqueued::Queued
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", false)),
+        Enqueued::Duplicate
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("merge", false)),
+        Enqueued::Duplicate
+    );
+    assert_eq!(
+        hub.enqueue_reindex(queued_job("api", true)),
+        Enqueued::Duplicate
+    );
+    let mut other_sources = queued_job("api", false);
+    other_sources.sources = vec![Source::Code];
+    assert_eq!(hub.enqueue_reindex(other_sources), Enqueued::Queued);
+
+    let queue = lock(&hub.queue);
+    assert_eq!(queue.jobs.len(), 2);
+    assert!(queue.jobs[0].full);
+    assert_eq!(queue.jobs[0].trigger, "api");
+}
+
+#[test]
+fn a_flood_of_identical_requests_leaves_one_pending_job() {
+    let state = TempWorkspace::new("mem-state");
+    let hub = hub(&state);
+    lock(&hub.queue).running = true;
+    for index in 0..500 {
+        hub.enqueue_reindex(queued_job(
+            if index % 2 == 0 { "api" } else { "merge" },
+            false,
+        ));
+    }
+    assert_eq!(lock(&hub.queue).jobs.len(), 1);
+}
+
+fn save_ticket(vault: &TempWorkspace, key: &str, body: &str) {
+    let store = aidp_tickets::store::TicketStore::open(vault.path()).unwrap();
+    let mut ticket: aidp_tickets::model::Ticket = serde_json::from_value(json!({
+        "key": key, "source": "local", "type": "Task", "summary": "Dash esquive", "status": "todo",
+        "priority": "Medium", "priority_rank": 3, "service": "demo",
+        "created": "2026-11-10T09:36:33Z", "updated": "2026-11-10T09:36:33Z"
+    }))
+    .unwrap();
+    store
+        .save(&mut ticket, body, &serde_yaml::Mapping::new())
+        .unwrap();
+}
+
+fn ticket_hits(hub: &Arc<MemoryHub>, words: &str) -> Vec<String> {
+    let store = hub.store().unwrap();
+    let mut query = aidp_memory::models::search_query::SearchQuery::new("demo", words);
+    query.sources = vec![Source::Ticket];
+    aidp_memory::Bm25Retriever::new(&store, None)
+        .search(&query)
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect()
+}
+
+#[test]
+fn a_ticket_text_reaches_the_index_after_the_next_tick_and_a_change_replaces_it() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, true);
+    let events = hub.bus.subscribe();
+    save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
+
+    hub.on_tick();
+    let data = wait_reindexed(&events);
+    assert_eq!(data["ok"], true);
+    assert_eq!(data["trigger"], "ticket-text");
+    assert_eq!(ticket_hits(&hub, "traverse"), ["tickets/LOC-1.md"]);
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    assert!(!ticket_text_feed::has_pending(&database));
+
+    hub.on_tick();
+    assert!(!hub.reindexing(), "nothing pending, nothing queued");
+
+    save_ticket(&vault, "LOC-1", "Le dash est supprime.");
+    hub.on_tick();
+    wait_reindexed(&events);
+    assert!(ticket_hits(&hub, "traverse").is_empty());
+    assert_eq!(ticket_hits(&hub, "supprime"), ["tickets/LOC-1.md"]);
+}
+
+#[test]
+fn without_the_model_nothing_is_queued_and_the_texts_keep_waiting() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, false);
+    save_ticket(&vault, "LOC-1", "Le dash traverse les ennemis.");
+
+    hub.on_tick();
+
+    assert!(!hub.reindexing());
+    assert!(!state.path().join("memory").join("memory.db").exists());
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    assert!(ticket_text_feed::has_pending(&database));
+}
+
+#[test]
+fn the_first_start_queues_every_existing_ticket_text_once() {
+    let state = TempWorkspace::new("mem-state");
+    let vault = TempWorkspace::new("mem-vault");
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let hub = vault_hub(&state, &vault, false);
+    save_ticket(&vault, "LOC-1", "Texte un.");
+    save_ticket(&vault, "LOC-2", "Texte deux.");
+    let database = aidp_state::resolve_for_vault(vault.path()).unwrap().0;
+    let pending = ticket_text_feed::read_batch(&database, 10).unwrap();
+    ticket_text_feed::clear(&database, &pending).unwrap();
+
+    hub.seed_ticket_text();
+    assert_eq!(
+        ticket_text_feed::read_batch(&database, 10).unwrap().len(),
+        2
+    );
+    let pending = ticket_text_feed::read_batch(&database, 10).unwrap();
+    ticket_text_feed::clear(&database, &pending).unwrap();
+    hub.seed_ticket_text();
+    assert!(!ticket_text_feed::has_pending(&database));
 }

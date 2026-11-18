@@ -1,6 +1,7 @@
 //! Starting a run: id allocation, effective pipeline, initial state.
 
-use super::layout::{save, ticket_segment};
+use super::db::{create, update_state};
+use super::layout::ticket_segment;
 use super::{RunState, StageState, StageStatus};
 use crate::clock::SystemClock;
 use crate::cost::PriceTable;
@@ -226,8 +227,8 @@ pub fn init_with_mode(
         run_id: run_id.clone(),
         pipeline_path: eff_path,
         pipeline_id: pipe.id.clone(),
-        workspace_root: workspace_root.to_path_buf(),
-        run_dir: run_dir.clone(),
+        workspace_root: aidp_state::plain_path(workspace_root),
+        run_dir: aidp_state::plain_path(&run_dir),
         started_at: ports.clock.now_rfc3339(),
         inputs: inputs_map,
         plan: vec![],
@@ -240,7 +241,7 @@ pub fn init_with_mode(
         crossed_boundaries: Vec::new(),
         last_workflow_status: None,
         plan_schedules: Default::default(),
-        vault_root: vault.map(|v| v.root.clone()),
+        vault_root: vault.map(|v| aidp_state::plain_path(&v.root)),
         knowledge_root: Some(knowledge_root),
         repo,
         feature: Some(ticket.clone()),
@@ -275,12 +276,12 @@ pub fn init_with_mode(
         }
     }
 
-    save(&state)?;
+    create(&state)?;
     Ok(state)
 }
 
 /// Freeze [`RunState::knowledge_snapshot`] from disk, and persist it, unless this run already
-/// has one.
+/// has one. The disk is read before the transaction; a snapshot another writer froze meanwhile wins.
 pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     if state.knowledge_snapshot.is_some() {
         return Ok(());
@@ -301,6 +302,10 @@ pub fn ensure_knowledge_snapshot(state: &mut RunState) -> anyhow::Result<()> {
     if has_feature_writer {
         snap.feature_resolution = Some(crate::prompt::feature_resolution_block(state));
     }
-    state.knowledge_snapshot = Some(snap);
-    save(state)
+    update_state(state, |fresh| {
+        if fresh.knowledge_snapshot.is_none() {
+            fresh.knowledge_snapshot = Some(snap);
+        }
+        Ok(())
+    })
 }

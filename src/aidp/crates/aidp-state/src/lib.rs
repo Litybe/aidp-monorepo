@@ -1,0 +1,25 @@
+//! `aidp-state`: the one SQLite database for ticket, run, flow and daemon state; one [`StateDb`] per file and process ([`StateDb::shared`]).
+//! Instants are integer epoch milliseconds (UTC) in `*_at_ms` columns, RFC 3339 only at the API edge; JSON goes in TEXT columns via [`to_json_text`].
+
+pub mod db;
+pub mod import_state;
+pub mod json_column;
+pub mod migrations;
+pub mod models;
+pub mod paths;
+pub mod plain_migration;
+pub mod plain_path;
+pub mod session_paths_migration;
+#[cfg(feature = "statement-trace")]
+pub mod statement_trace;
+pub mod text_decode;
+pub mod vault_binding;
+
+pub use db::{checkpoint_open_databases, checkpoint_written_databases, StateDb};
+pub use json_column::{from_json_text, to_json_text};
+pub use paths::{
+    db_path, default_state_dir, default_state_forbidden, forbid_default_state, home_dir, state_dir,
+};
+pub use plain_path::{plain_path, plain_path_str, same_path};
+pub use text_decode::{decode_text, read_text_file};
+pub use vault_binding::{bind_vault, resolve_for_vault, unbind_vault, IsolatedState};

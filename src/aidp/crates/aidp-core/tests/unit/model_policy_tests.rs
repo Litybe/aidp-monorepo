@@ -22,8 +22,7 @@ fn pipe() -> Pipeline {
 
 fn vault_with_config(tag: &str) -> TempWorkspace {
     let vault = TempWorkspace::new(tag);
-    std::fs::create_dir_all(vault.path().join("TODO")).unwrap();
-    std::fs::write(vault.path().join("TODO").join("config.yaml"), CONFIG).unwrap();
+    std::fs::write(vault.path().join("config.yaml"), CONFIG).unwrap();
     vault
 }
 
@@ -40,7 +39,7 @@ fn state_for_route(route: Option<&str>) -> RunState {
 #[test]
 fn policy_is_read_from_the_vault_config() {
     let vault = vault_with_config("policy-read");
-    let policy = load_policy(vault.path());
+    let policy = load_policy(&vault.path().join("config.yaml"));
     assert_eq!(policy["code"]["report"], ModelTier::Haiku);
     assert_eq!(policy["art"]["review"], ModelTier::Sonnet);
 }
@@ -48,21 +47,24 @@ fn policy_is_read_from_the_vault_config() {
 #[test]
 fn missing_or_invalid_config_gives_an_empty_policy() {
     let vault = TempWorkspace::new("policy-missing");
-    assert!(load_policy(vault.path()).is_empty());
-    std::fs::create_dir_all(vault.path().join("TODO")).unwrap();
-    std::fs::write(
-        vault.path().join("TODO").join("config.yaml"),
-        "models:\n  code:\n    report: gigantic\n",
-    )
-    .unwrap();
-    assert!(load_policy(vault.path()).is_empty());
+    let file = vault.path().join("config.yaml");
+    assert!(load_policy(&file).is_empty());
+    std::fs::write(&file, "models:\n  code:\n    report: gigantic\n").unwrap();
+    assert!(load_policy(&file).is_empty());
 }
 
 #[test]
 fn apply_pins_the_stages_of_the_input_route() {
     let vault = vault_with_config("policy-apply");
     let mut state = state_for_route(Some("code"));
-    assert_eq!(apply(&mut state, Some(vault.path()), &BTreeMap::new()), 2);
+    assert_eq!(
+        apply(
+            &mut state,
+            Some(&vault.path().join("config.yaml")),
+            &BTreeMap::new()
+        ),
+        2
+    );
     assert_eq!(state.model_overrides["report"], ModelTier::Haiku);
     assert_eq!(state.model_overrides["review"], ModelTier::Opus);
 }
@@ -71,7 +73,14 @@ fn apply_pins_the_stages_of_the_input_route() {
 fn apply_without_a_route_pins_nothing() {
     let vault = vault_with_config("policy-no-route");
     let mut state = state_for_route(None);
-    assert_eq!(apply(&mut state, Some(vault.path()), &BTreeMap::new()), 0);
+    assert_eq!(
+        apply(
+            &mut state,
+            Some(&vault.path().join("config.yaml")),
+            &BTreeMap::new()
+        ),
+        0
+    );
 }
 
 #[test]
@@ -79,7 +88,7 @@ fn cli_override_wins_over_the_policy() {
     let vault = vault_with_config("policy-cli");
     let mut state = state_for_route(Some("code"));
     let cli = parse_cli_overrides(&["report=opus".to_string()]).unwrap();
-    apply(&mut state, Some(vault.path()), &cli);
+    apply(&mut state, Some(&vault.path().join("config.yaml")), &cli);
     assert_eq!(state.model_overrides["report"], ModelTier::Opus);
     assert_eq!(state.model_overrides["review"], ModelTier::Opus);
 }

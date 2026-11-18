@@ -8,19 +8,17 @@ const TEMP_FILE: &str = "config.yaml.settings-tmp";
 
 fn vault_with(config: Option<&str>, routing: Option<&str>) -> TempWorkspace {
     let vault = TempWorkspace::new("settings-vault");
-    let todo = vault.path().join(TODO_DIR);
-    fs::create_dir_all(&todo).unwrap();
     if let Some(text) = config {
-        fs::write(todo.join(CONFIG_FILE), text).unwrap();
+        aidp_tickets::testing::write_config(vault.path(), text);
     }
     if let Some(text) = routing {
-        fs::write(todo.join(ROUTING_FILE), text).unwrap();
+        aidp_tickets::testing::write_routing(vault.path(), text);
     }
     vault
 }
 
 fn text_of(vault: &TempWorkspace, name: &str) -> String {
-    fs::read_to_string(vault.path().join(TODO_DIR).join(name)).unwrap()
+    fs::read_to_string(todo_file(vault.path(), name)).unwrap()
 }
 
 fn paths_of(outcome: Outcome) -> Vec<String> {
@@ -81,7 +79,7 @@ fn a_budget_put_changes_only_the_given_keys_and_keeps_the_comments() {
     assert!(text.contains("# tickets in-progress at once"));
     assert!(text.contains("dispatcher_extra_note: kept"));
     assert!(text.contains("    code: 4M"));
-    assert!(!vault.path().join(TODO_DIR).join(TEMP_FILE).exists());
+    assert!(!todo_file(vault.path(), TEMP_FILE).exists());
 }
 
 #[test]
@@ -328,7 +326,7 @@ fn the_model_policy_is_read_replaced_and_dropped() {
 
     assert!(changed);
     assert_eq!(reply["models"]["code"]["report"], "haiku");
-    assert_eq!(load_policy(vault.path()).len(), 2);
+    assert_eq!(load_policy(&todo_file(vault.path(), CONFIG_FILE)).len(), 2);
     let text = text_of(&vault, CONFIG_FILE);
     assert!(text.contains("# aidp ticket dispatcher configuration"));
     assert!(text.contains("dispatcher_extra_note: kept"));
