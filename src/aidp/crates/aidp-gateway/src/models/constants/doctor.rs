@@ -263,3 +263,7 @@ pub const NO_MODAL_CHANNEL: &str =
     "no channel closes a Unity modal window: the playtest package cannot run while the editor's main thread is blocked";
 /// Commits `rebuild_branch` replays at most.
 pub const REBUILD_MAX_COMMITS: usize = 50;
+
+/// Logged once when the offline switch stops the automatic investigation.
+pub const INVESTIGATION_SKIPPED_OFFLINE: &str =
+    "AIDP_OFFLINE is set: the flow-doctor investigation is not launched automatically";

@@ -29,10 +29,10 @@ use crate::models::constants::doctor::{
     AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
     DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
     EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
-    INVESTIGATION_RETRY_DELAY_MS, MAX_ACTIONS_PER_INCIDENT, MAX_INVESTIGATION_FAILURES,
-    MAX_TRANSIENT_RETRIES_PER_TICKET, OBSOLETE_NOTE, PARAM_PATTERN, PR_LAG_FILE, REPORT_FILE,
-    REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX, TEST_INFRA_FILE,
-    TEST_TEMPLATE_FRAGMENT,
+    INVESTIGATION_RETRY_DELAY_MS, INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT,
+    MAX_INVESTIGATION_FAILURES, MAX_TRANSIENT_RETRIES_PER_TICKET, OBSOLETE_NOTE, PARAM_PATTERN,
+    PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX,
+    TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -629,7 +629,13 @@ impl Doctor {
         Some(result)
     }
 
+    /// Starts the investigation run; offline, it is skipped and logged once.
     fn investigate(&self, incident: &DoctorIncident) {
+        if aidp_core::offline::is_offline() {
+            static SKIPPED: std::sync::Once = std::sync::Once::new();
+            SKIPPED.call_once(|| tracing::info!("{INVESTIGATION_SKIPPED_OFFLINE}"));
+            return;
+        }
         let id = incident.candidate.id.clone();
         let bundle = self.bundle_dir(&incident.candidate);
         let (project_id, flow, pr_status) = self.flow_context(&incident.candidate);
