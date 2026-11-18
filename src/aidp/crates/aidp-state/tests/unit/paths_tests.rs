@@ -20,3 +20,14 @@ fn only_a_cargo_run_binary_in_deps_is_a_test_binary() {
     let elsewhere = Path::new("repo").join("target").join("debug").join("aidp");
     assert!(!is_cargo_test_binary(&elsewhere, true));
 }
+
+#[test]
+fn a_guarded_process_accepts_a_gateway_dir_only_when_acknowledged() {
+    assert!(default_state_forbidden());
+    assert!(!gateway_dir_allowed(r"D:\AIDP\gateway", None));
+    assert!(!gateway_dir_allowed(r"D:\AIDP\gateway", Some(r"D:\other")));
+    assert!(gateway_dir_allowed(
+        r"D:\AIDP\gateway",
+        Some(r"D:\AIDP\gateway")
+    ));
+}

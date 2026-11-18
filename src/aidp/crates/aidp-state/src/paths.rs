@@ -2,8 +2,8 @@
 
 use crate::models::constants::paths::{
     ALLOW_DEFAULT_STATE_ENV, CARGO_MANIFEST_DIR_ENV, DB_FILE, DEFAULT_STATE_FORBIDDEN,
-    FORBID_DEFAULT_STATE_ENV, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, TEST_BINARY_DIR,
-    UNRESOLVED_STATE_DIR,
+    FORBID_DEFAULT_STATE_ENV, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV, GATEWAY_DIR_NAME,
+    HOME_AIDP_DIR, INHERITED_GATEWAY_DIR_FORBIDDEN, TEST_BINARY_DIR, UNRESOLVED_STATE_DIR,
 };
 use anyhow::anyhow;
 use std::path::{Path, PathBuf};
@@ -58,11 +58,23 @@ pub fn default_state_dir() -> anyhow::Result<PathBuf> {
     state_dir()
 }
 
+/// Whether `AIDP_GATEWAY_DIR` holding `dir` may be used: always outside a guarded process; inside
+/// one only when `AIDP_GATEWAY_DIR_ACK` holds the same value, which the test that chose the
+/// directory sets (an inherited variable never has it).
+pub fn gateway_dir_allowed(dir: &str, acknowledged: Option<&str>) -> bool {
+    !default_state_forbidden() || acknowledged == Some(dir)
+}
+
 /// Where the daemon persists everything: `$AIDP_GATEWAY_DIR` or `~/.aidp/gateway`.
-/// Fails when the variable is unset and no home directory resolves.
+/// Fails when the variable is unset and no home directory resolves, and when a guarded process
+/// inherited a variable no test acknowledged.
 pub fn state_dir() -> anyhow::Result<PathBuf> {
     if let Ok(dir) = std::env::var(GATEWAY_DIR_ENV) {
         if !dir.is_empty() {
+            let acknowledged = std::env::var(GATEWAY_DIR_ACK_ENV).ok();
+            if !gateway_dir_allowed(&dir, acknowledged.as_deref()) {
+                anyhow::bail!(INHERITED_GATEWAY_DIR_FORBIDDEN);
+            }
             return Ok(PathBuf::from(dir));
         }
     }

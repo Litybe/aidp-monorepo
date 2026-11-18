@@ -14,6 +14,7 @@ pub mod fake_provider;
 pub mod fake_provider_script;
 pub mod fixtures;
 pub mod git_fixture;
+pub mod hermetic;
 pub mod models;
 pub mod normalize;
 pub mod proc_shim;
