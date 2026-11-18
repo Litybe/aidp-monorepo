@@ -500,13 +500,13 @@ impl TicketStore {
 pub(crate) static CONFIG_PARSES: std::sync::LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     std::sync::LazyLock::new(Mutex::default);
 
-type Stamp = Option<(SystemTime, u64)>;
+pub(crate) type Stamp = Option<(SystemTime, u64)>;
 type ConfigCache = HashMap<PathBuf, ((Stamp, Stamp), Config, Routing)>;
 
 /// Parsed `config.yaml` and `routing.yaml` by directory, with the stamps they were read at.
 static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
 
-fn stamp_of(path: &Path) -> Stamp {
+pub(crate) fn stamp_of(path: &Path) -> Stamp {
     fs::metadata(path)
         .ok()
         .and_then(|meta| Some((meta.modified().ok()?, meta.len())))

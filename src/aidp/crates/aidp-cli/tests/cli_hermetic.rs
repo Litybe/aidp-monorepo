@@ -242,7 +242,7 @@ fn doctor_resolves_cmd_only_aidp_on_path() {
     std::fs::create_dir_all(&bin_dir).unwrap();
     let shim = bin_dir.join("aidp.cmd");
     std::fs::write(&shim, b"@echo off\r\n").unwrap();
-    let expected = std::fs::canonicalize(&shim).unwrap();
+    let expected = aidp_state::plain_path(&std::fs::canonicalize(&shim).unwrap());
 
     let mut cmd = common::aidp(&ws);
     cmd.env("PATH", bin_dir.as_os_str());
