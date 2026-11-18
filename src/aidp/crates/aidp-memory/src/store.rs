@@ -6,7 +6,7 @@ use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
-use rusqlite::{params, Connection, OpenFlags, Transaction};
+use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -52,7 +52,7 @@ impl MemoryStore {
 
     fn prepare(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
+        Self::enable_wal(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let store = Self {
@@ -65,11 +65,34 @@ impl MemoryStore {
         Ok(store)
     }
 
+    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
+    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
+    fn enable_wal(connection: &Connection) -> Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
+        loop {
+            match connection.pragma_update(None, "journal_mode", "WAL") {
+                Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == rusqlite::ErrorCode::DatabaseBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => return Ok(other?),
+            }
+        }
+    }
+
     fn migrate(&self) -> Result<()> {
         let mut connection = self.lock();
         let current: usize = connection.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
         for (index, script) in MIGRATIONS.iter().enumerate().skip(current) {
-            let transaction = connection.transaction()?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let applied: usize =
+                transaction.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
+            if applied > index {
+                continue;
+            }
             transaction.execute_batch(script)?;
             transaction.pragma_update(None, USER_VERSION, index + 1)?;
             transaction.commit()?;
