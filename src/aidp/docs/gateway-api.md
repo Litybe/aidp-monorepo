@@ -2830,7 +2830,7 @@ The three routes read and write `routing.yaml` (state directory) and `config.yam
   "errors": [ { "path": "budget.per_ticket.code", "message": "must be a token count: a number, or text such as 3M or 500k" } ] }
 ```
 
-`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone.
+`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`.
 
 On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is always `false`: the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" }`. `PUT` is refused in read-only mode (`403`).
 
