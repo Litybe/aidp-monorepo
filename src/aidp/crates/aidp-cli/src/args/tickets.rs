@@ -148,6 +148,7 @@ pub enum Op {
     Log {
         #[arg(value_name = "KEY")]
         key: Option<String>,
+        /// Keeps the N most recent events (newest by instant, then by insertion), listed oldest first.
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
