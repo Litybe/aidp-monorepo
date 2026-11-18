@@ -7,6 +7,9 @@ use aidp_testkit::TempWorkspace;
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
 const OVERSIZE_IMAGE_BYTES: usize = 5 * 1024 * 1024 + 1;
 const SCRATCH_NAME: &str = "archive-scratch";
+const VERBATIM_WORKTREE: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
+const PLAIN_WORKTREE: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\.worktree";
+const VERBATIM_MARKER_ESCAPED: &str = r"\\\\?\\";
 const GIT_PROGRAM: &str = "git";
 const GIT_IDENTITY: &[&str] = &[
     "-c",
@@ -1658,6 +1661,36 @@ fn a_large_legacy_session_directory_imports_in_batches_and_only_once() {
         crate::session_db::import_directory(&database, dir.path()).unwrap(),
         None
     );
+}
+
+#[test]
+fn a_legacy_session_with_verbatim_paths_is_imported_with_plain_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = sample_record();
+    record.cwd = VERBATIM_WORKTREE.to_string();
+    record.workspace = Some(Workspace {
+        kind: WorkspaceKind::Ticket,
+        path: PathBuf::from(VERBATIM_WORKTREE),
+        branch: None,
+        name: None,
+    });
+    write_json(&dir.path().join("sess-1.json"), &record).unwrap();
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+
+    crate::session_db::import_directory(&database, dir.path()).unwrap();
+
+    let stored = crate::session_db::get(&database, &record.id).unwrap();
+    assert_eq!(stored.cwd, PLAIN_WORKTREE);
+    assert_eq!(
+        stored.workspace.unwrap().path,
+        PathBuf::from(PLAIN_WORKTREE)
+    );
+    let data: String = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT data FROM sessions", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert!(!data.contains(VERBATIM_MARKER_ESCAPED), "{data}");
 }
 
 #[test]

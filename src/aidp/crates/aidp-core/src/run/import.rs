@@ -311,7 +311,8 @@ type Imported = (RunState, Option<NativeColumns>, i64, Vec<(String, String)>);
 fn read_run(run_dir: &Path) -> anyhow::Result<Imported> {
     let state_path = run_dir.join(LEGACY_RUN_STATE_FILE);
     let text = crate::text::read_text_lenient(&state_path)?;
-    let state: RunState = serde_json::from_str(&text)?;
+    let mut state: RunState = serde_json::from_str(&text)?;
+    use_plain_paths(&mut state);
     let updated_at_ms = std::fs::metadata(&state_path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -325,6 +326,20 @@ fn read_run(run_dir: &Path) -> anyhow::Result<Imported> {
         documents.push((LEGACY_NATIVE_RUN_FILE.to_string(), raw));
     }
     Ok((state, native, updated_at_ms, documents))
+}
+
+/// Rewrites every path of a legacy state in its plain form, never `\\?\...`.
+fn use_plain_paths(state: &mut RunState) {
+    let plain = |path: &mut PathBuf| *path = aidp_state::plain_path(path);
+    plain(&mut state.pipeline_path);
+    plain(&mut state.workspace_root);
+    plain(&mut state.run_dir);
+    state.vault_root.iter_mut().for_each(plain);
+    state.knowledge_root.iter_mut().for_each(plain);
+    for stage in &mut state.stages {
+        plain(&mut stage.stage_dir);
+        stage.outputs.values_mut().for_each(plain);
+    }
 }
 
 fn native_columns(raw: &str) -> Option<NativeColumns> {
