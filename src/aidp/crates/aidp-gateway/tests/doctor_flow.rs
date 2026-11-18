@@ -1172,3 +1172,25 @@ fn an_idle_doctor_pass_reads_the_indexes_and_writes_nothing() {
     files_after.retain(|name, _| !name.contains("state.db"));
     assert_eq!(files_after, files_before);
 }
+
+#[test]
+fn an_offline_daemon_does_not_launch_the_investigation() {
+    let world = world(
+        "doctor-offline",
+        Investigation::Diagnosis(diagnosis(DoctorAction::RetryStep.as_str(), 0.9)),
+    );
+    world.start();
+    world.wait_flow(FlowStatus::Failed);
+
+    let _offline =
+        aidp_testkit::EnvGuard::set(aidp_core::models::constants::offline::OFFLINE_ENV, "1");
+    world.doctor.tick();
+
+    let incident = world.incident();
+    assert_eq!(
+        incident.status,
+        DoctorIncidentStatus::Detected,
+        "{incident:?}"
+    );
+    assert!(incident.investigation_run_id.is_none(), "{incident:?}");
+}
