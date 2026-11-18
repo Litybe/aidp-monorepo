@@ -1,7 +1,9 @@
 //! A keyed cache that answers the last value at once and refreshes it on a background thread
 //! once it is older than its TTL. Only the first read of a key waits for the computation.
 
-use crate::models::constants::swr_cache::REFRESH_THREAD_NAME;
+use crate::models::constants::swr_cache::{
+    EVICT_AFTER_TTLS, EVICT_MIN_AGE, MAX_ENTRIES, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
+};
 use crate::sync::lock;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -22,8 +24,17 @@ enum Lookup<V> {
     Missing,
 }
 
+/// When entries are dropped: after `evict_after`, above `sweep_above` entries, and over `max_entries`.
+#[derive(Debug, Clone, Copy)]
+pub struct EvictionLimits {
+    pub evict_after: Duration,
+    pub sweep_above: usize,
+    pub max_entries: usize,
+}
+
 struct Shared<K, V> {
     ttl: Duration,
+    limits: EvictionLimits,
     entries: Mutex<HashMap<K, Entry<V>>>,
     flights: Mutex<HashMap<K, Arc<Mutex<()>>>>,
     generation: AtomicU64,
@@ -48,9 +59,22 @@ where
     V: Clone + Send + 'static,
 {
     pub fn new(ttl: Duration) -> Self {
+        Self::with_limits(
+            ttl,
+            EvictionLimits {
+                evict_after: (ttl * EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                sweep_above: SWEEP_ABOVE_ENTRIES,
+                max_entries: MAX_ENTRIES,
+            },
+        )
+    }
+
+    /// A cache with its own eviction limits.
+    pub fn with_limits(ttl: Duration, limits: EvictionLimits) -> Self {
         SwrCache {
             shared: Arc::new(Shared {
                 ttl,
+                limits,
                 entries: Mutex::new(HashMap::new()),
                 flights: Mutex::new(HashMap::new()),
                 generation: AtomicU64::new(0),
@@ -74,14 +98,49 @@ where
     }
 
     fn store(&self, key: K, value: V) {
-        lock(&self.shared.entries).insert(
-            key,
+        let mut entries = lock(&self.shared.entries);
+        entries.insert(
+            key.clone(),
             Entry {
                 value,
                 stored_at: Instant::now(),
                 refreshing: false,
             },
         );
+        self.prune(&mut entries, &key);
+    }
+
+    /// Drops the entries nobody refreshed for several TTLs, then the stalest ones over the cap;
+    /// `keep` (the entry just stored) stays. Does nothing while the cache is small.
+    fn prune(&self, entries: &mut HashMap<K, Entry<V>>, keep: &K) {
+        let limits = self.shared.limits;
+        if entries.len() <= limits.sweep_above {
+            return;
+        }
+        entries.retain(|key, entry| {
+            key == keep || entry.refreshing || entry.stored_at.elapsed() < limits.evict_after
+        });
+        while entries.len() > limits.max_entries {
+            let stalest = entries
+                .iter()
+                .filter(|(key, _)| *key != keep)
+                .min_by_key(|(_, entry)| entry.stored_at)
+                .map(|(key, _)| key.clone());
+            match stalest {
+                Some(key) => entries.remove(&key),
+                None => break,
+            };
+        }
+    }
+
+    /// Entries held, for tests.
+    pub fn len(&self) -> usize {
+        lock(&self.shared.entries).len()
+    }
+
+    /// Whether nothing is held.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     fn end_refresh(&self, key: &K, generation: u64, result: Option<V>) {
@@ -151,9 +210,12 @@ where
                 if let Some(value) = self.cached(&key) {
                     return Ok(value);
                 }
-                let value = compute()?;
-                self.store(key, value.clone());
-                Ok(value)
+                let computed = compute();
+                if let Ok(value) = &computed {
+                    self.store(key.clone(), value.clone());
+                }
+                lock(&self.shared.flights).remove(&key);
+                computed
             }
         }
     }

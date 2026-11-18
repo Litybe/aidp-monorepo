@@ -70,6 +70,10 @@ enum DoctorCheckName {
     Vault,
     VaultAmbiguous,
     LegacyRuns,
+    TicketImport,
+    ImportGivenUp,
+    ConfigFile,
+    GatewayDocuments,
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
@@ -354,6 +358,18 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
             None,
         ));
     }
+    if let Some(check) = vs.root.as_deref().and_then(ticket_import_check) {
+        checks.push(check);
+    }
+    if let Some(check) = vs.root.as_deref().and_then(config_file_check) {
+        checks.push(check);
+    }
+    if let Some(check) = gateway_documents_check() {
+        checks.push(check);
+    }
+    if let Some(check) = vs.root.as_deref().and_then(import_given_up_check) {
+        checks.push(check);
+    }
     if let Some(kd) = &vs.knowledge_dir {
         checks.push(knowledge_size_check(Path::new(kd)));
     }
@@ -361,6 +377,72 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
         checks.push(c);
     }
     checks
+}
+
+/// Legacy ticket notes the one-time import could not read; never blocking, the daemon runs without them.
+fn ticket_import_check(vault_root: &str) -> Option<DoctorCheck> {
+    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let unreadable = aidp_tickets::note_sync::unreadable_count(&database);
+    (unreadable > 0).then(|| {
+        DoctorCheck::new(
+            DoctorCheckName::TicketImport,
+            true,
+            format!(
+                "{unreadable} legacy ticket note(s) failed to import and are not in the database"
+            ),
+            Some("fix the notes under <vault>/TODO, then run `aidp ticket import --retry`".into()),
+        )
+    })
+}
+
+/// `config.yaml` or `routing.yaml` that does not parse: blocking, the daemon stays paused and never rewrites it.
+fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
+    let root = Path::new(vault_root);
+    if !root.is_dir() {
+        return None;
+    }
+    aidp_tickets::config::config_error(root).map(|error| {
+        DoctorCheck::new(
+            DoctorCheckName::ConfigFile,
+            false,
+            error,
+            Some("fix the YAML by hand (UTF-8, BOM or UTF-16 are accepted); aidp never rewrites an invalid file".into()),
+        )
+    })
+}
+
+/// A gateway JSON document that exists but cannot be read: blocking, the daemon never rewrites it.
+fn gateway_documents_check() -> Option<DoctorCheck> {
+    let state_dir = aidp_gateway::paths::state_dir().ok()?;
+    let unreadable = aidp_gateway::store::unreadable_documents(&state_dir);
+    (!unreadable.is_empty()).then(|| {
+        let details: Vec<&str> = unreadable.iter().map(|d| d.error.as_str()).collect();
+        DoctorCheck::new(
+            DoctorCheckName::GatewayDocuments,
+            false,
+            details.join("; "),
+            Some("fix the JSON by hand or move the file away; aidp never rewrites an unreadable document".into()),
+        )
+    })
+}
+
+/// Legacy imports given up after failing the same way several times; never blocking, the daemon
+/// runs without them.
+fn import_given_up_check(vault_root: &str) -> Option<DoctorCheck> {
+    let (database, _) = aidp_state::resolve_for_vault(Path::new(vault_root)).ok()?;
+    let given_up = aidp_state::import_state::failures(&database).ok()?;
+    (!given_up.is_empty()).then(|| {
+        let names: Vec<String> = given_up
+            .iter()
+            .map(|failed| format!("{} ({})", failed.kind, failed.error))
+            .collect();
+        DoctorCheck::new(
+            DoctorCheckName::ImportGivenUp,
+            true,
+            format!("legacy import given up: {}", names.join("; ")),
+            Some("fix the cause, then run `aidp state import --retry`".into()),
+        )
+    })
 }
 
 /// Knowledge-base size; never blocking, since an oversized base only risks the prompt budget.
@@ -760,3 +842,7 @@ mod doctor_providers_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/hook_detection_tests.rs"]
 mod hook_detection_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/doctor_ticket_import_tests.rs"]
+mod doctor_ticket_import_tests;

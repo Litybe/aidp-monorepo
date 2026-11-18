@@ -3,6 +3,7 @@
 use crate::models::constants::doctor::NO_MODAL_CHANNEL;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
+use crate::models::unsettled_runs::UnsettledRuns;
 use crate::native_runs::NativeRunManager;
 use aidp_tickets::config::DoctorConfig;
 use serde_json::Value;
@@ -12,6 +13,21 @@ use std::sync::Arc;
 pub trait DoctorRuns: Send + Sync {
     fn list(&self) -> Vec<NativeRunView>;
     fn get(&self, run_id: &str) -> Option<NativeRunView>;
+    /// The write counter of the run's row, which moves whenever the run changes; `None` when unknown.
+    fn revision(&self, _run_id: &str) -> Option<i64> {
+        None
+    }
+    /// The runs that can still change, and those found final since the last call.
+    fn list_unsettled(&self) -> UnsettledRuns {
+        let (newly_settled, open) = self
+            .list()
+            .into_iter()
+            .partition(|view| view.status.is_terminal());
+        UnsettledRuns {
+            open,
+            newly_settled,
+        }
+    }
     fn start(&self, request: StartNativeRun) -> anyhow::Result<String>;
     /// Resumes a paused run: its failed stages run again, the finished ones are kept.
     fn resume(&self, run_id: &str) -> anyhow::Result<()>;
@@ -33,6 +49,14 @@ impl DoctorRuns for NativeDoctorRuns {
 
     fn get(&self, run_id: &str) -> Option<NativeRunView> {
         self.0.get(run_id)
+    }
+
+    fn revision(&self, run_id: &str) -> Option<i64> {
+        self.0.revision(run_id)
+    }
+
+    fn list_unsettled(&self) -> UnsettledRuns {
+        self.0.list_unsettled()
     }
 
     fn start(&self, request: StartNativeRun) -> anyhow::Result<String> {
@@ -74,7 +98,7 @@ impl UnityModals for NoUnityModals {
 /// The body of `GET /api/unity/status` for a project id.
 pub type UnityProbe = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
 
-/// The `doctor:` section of `TODO/config.yaml`, read at every pass.
+/// The `doctor:` section of `config.yaml`, read at every pass.
 pub type DoctorSettings = Arc<dyn Fn() -> DoctorConfig + Send + Sync>;
 
 /// Local clone of a harness repository (`owner/name`), where a patch is cut from `origin/main`.

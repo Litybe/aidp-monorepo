@@ -13,7 +13,6 @@ use aidp_core::run::{init_with, record_resume_with, RunPorts};
 use aidp_core::workflow_emit::{compile_with_source, PlanSource};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use tempfile::TempDir;
 
 const PLAN_FIXTURE_PATH: &str = "tests/fixtures/workflow_emit_golden/plan.json";
 const DEV_FLOW_ID: &str = "dev-flow";
@@ -74,7 +73,7 @@ fn template_path(relative: &str) -> PathBuf {
 
 /// Compiles template `id` of the frozen skill over `inputs` in a scratch workspace and returns the emitted script.
 fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
-    let workspace = TempDir::new().expect("temp workspace");
+    let workspace = aidp_testkit::bound_tempdir();
     let clock = FixedClock::from_rfc3339(FIXED_TIME);
     let ids = FixedIdGen(FIXED_RUN_ID.to_string());
     let git = RecordingGit::new();
@@ -101,6 +100,7 @@ fn compile_script(id: &str, inputs: Value) -> anyhow::Result<String> {
         let Some(awaiting) = emitted.awaiting_composite else {
             return Ok(emitted.script);
         };
+        aidp_core::run::save(&state).unwrap();
         record_resume_with(
             &mut state,
             None,

@@ -60,16 +60,7 @@ fn abort(ctx: &Ctx, run: &str, gate: &str) -> anyhow::Result<CommandOutput> {
     if let Some(refusal) = unknown_gate_refusal(&run_state, gate) {
         return Ok(refusal);
     }
-    run_state.gates.push(aidp_core::run::GateDecision {
-        after_stage: gate.to_string(),
-        asked_at: Some(ctx.clock.now_rfc3339()),
-        decision: GateDecisionKind::Abort,
-        notes: None,
-    });
-    if run_state.pending_gate.as_deref() == Some(gate) {
-        run_state.pending_gate = None;
-    }
-    aidp_core::run::save(&run_state)?;
+    aidp_core::run::record_abort(&mut run_state, gate, &ctx.clock.now_rfc3339())?;
     decision_output(gate, GateDecisionKind::Abort)
 }
 

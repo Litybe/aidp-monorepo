@@ -1,0 +1,569 @@
+use super::*;
+use crate::run::{import_report, import_tree};
+use crate::run::{StageState, StageStatus};
+use std::path::PathBuf;
+
+const RUN_ID: &str = "20260101-000000-aaaa";
+const OTHER_RUN_ID: &str = "20260102-000000-bbbb";
+const FEATURE: &str = "LOC-7";
+const REPO: &str = "cheat";
+const VERBATIM_RUN_DIR: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
+const PLAIN_RUN_DIR: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
+
+fn state(run_id: &str, run_dir: &Path, status: StageStatus) -> RunState {
+    RunState {
+        run_id: run_id.into(),
+        pipeline_id: "dev".into(),
+        pipeline_path: run_dir.join("effective-pipeline.yaml"),
+        workspace_root: run_dir.to_path_buf(),
+        run_dir: run_dir.to_path_buf(),
+        started_at: "2026-01-01T00:00:00+00:00".into(),
+        repo: Some(REPO.into()),
+        feature: Some(FEATURE.into()),
+        stages: vec![StageState {
+            name: "plan".into(),
+            status,
+            stage_dir: run_dir.join("plan"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_saved_run_loads_back_and_leaves_no_file_behind() {
+    let database = StateDb::open_in_memory().unwrap();
+    let missing_dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &state(RUN_ID, &missing_dir, StageStatus::Success),
+        None,
+    )
+    .unwrap();
+
+    let loaded = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(loaded.run_id, RUN_ID);
+    assert!(!missing_dir.exists());
+    let stages: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM run_stages WHERE run_id = ?1",
+                [RUN_ID],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stages, 1);
+}
+
+#[test]
+fn open_runs_are_listed_from_the_index_without_touching_the_filesystem() {
+    let database = StateDb::open_in_memory().unwrap();
+    let missing_dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &state(RUN_ID, &missing_dir, StageStatus::InProgress),
+        None,
+    )
+    .unwrap();
+    save_in(
+        &database,
+        &state(OTHER_RUN_ID, &missing_dir, StageStatus::Success),
+        None,
+    )
+    .unwrap();
+
+    let open = list(
+        &database,
+        &RunFilter {
+            only_open: true,
+            ..RunFilter::default()
+        },
+    )
+    .unwrap();
+    let ids: Vec<&str> = open
+        .iter()
+        .map(|record| record.state.run_id.as_str())
+        .collect();
+    assert_eq!(ids, vec![RUN_ID]);
+    let explained: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT group_concat(detail) FROM (EXPLAIN QUERY PLAN SELECT run_id FROM runs WHERE is_final = 0 ORDER BY started_at_ms DESC)",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap_or_default();
+    assert!(
+        !explained.contains("SCAN runs") || explained.contains("INDEX"),
+        "{explained}"
+    );
+}
+
+#[test]
+fn a_plain_save_keeps_the_native_view_and_status_of_a_daemon_run() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let native = NativeColumns {
+        status: "waiting_gate".into(),
+        is_final: false,
+        ended_at: None,
+        json: "{\"status\":\"waiting_gate\"}".into(),
+    };
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&native),
+    )
+    .unwrap();
+    let first = revision(&database, RUN_ID).unwrap().unwrap();
+
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(record.status, "waiting_gate");
+    assert_eq!(record.native.as_deref(), Some(native.json.as_str()));
+    assert_eq!(record.revision, first + 1);
+}
+
+#[test]
+fn the_import_reads_legacy_files_once_and_never_modifies_them() {
+    let tree = tempfile::tempdir().unwrap();
+    let run_dir = tree.path().join("cheat").join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let good = state(RUN_ID, &run_dir, StageStatus::Success);
+    let state_text = serde_json::to_string_pretty(&good).unwrap();
+    let native_text = "{\"status\":\"done\",\"endedAt\":\"2026-01-01T01:00:00+00:00\"}";
+    std::fs::write(run_dir.join("run-state.json"), &state_text).unwrap();
+    std::fs::write(run_dir.join("native-run.json"), native_text).unwrap();
+    let broken_dir = tree.path().join("cheat").join(FEATURE).join(OTHER_RUN_ID);
+    std::fs::create_dir_all(&broken_dir).unwrap();
+    std::fs::write(broken_dir.join("run-state.json"), "{ truncated").unwrap();
+
+    let database = StateDb::open_in_memory().unwrap();
+    let report = import_tree(&database, tree.path())
+        .unwrap()
+        .expect("first import runs");
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.with_native_view, 1);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(import_tree(&database, tree.path()).unwrap().is_none());
+
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert!(record.is_final);
+    assert_eq!(record.status, "done");
+    assert_eq!(record.native.as_deref(), Some(native_text));
+    assert_eq!(
+        std::fs::read_to_string(run_dir.join("run-state.json")).unwrap(),
+        state_text
+    );
+    assert_eq!(
+        std::fs::read_to_string(run_dir.join("native-run.json")).unwrap(),
+        native_text
+    );
+    assert_eq!(
+        import_report(&database, tree.path()).unwrap().unwrap(),
+        report
+    );
+}
+
+#[test]
+fn a_cli_handle_and_a_daemon_handle_see_each_others_run_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let cli = StateDb::open(&path).unwrap();
+    let daemon = StateDb::open(&path).unwrap();
+    let missing_dir = PathBuf::from("/nonexistent/run-dir");
+    let native = NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: "{\"status\":\"running\"}".into(),
+    };
+
+    save_in(
+        &daemon,
+        &state(RUN_ID, &missing_dir, StageStatus::InProgress),
+        Some(&native),
+    )
+    .unwrap();
+    let seen_by_cli = find(&cli, RUN_ID).unwrap().unwrap();
+    assert_eq!(seen_by_cli.status, "running");
+    let before = revision(&cli, RUN_ID).unwrap().unwrap();
+
+    let mut gated = state(RUN_ID, &missing_dir, StageStatus::InProgress);
+    gated.pending_gate = Some("plan".into());
+    save_in(&cli, &gated, None).unwrap();
+
+    let unsettled = list_unsettled(&daemon).unwrap();
+    assert_eq!(unsettled.len(), 1);
+    assert_eq!(unsettled[0].state.pending_gate.as_deref(), Some("plan"));
+    assert_eq!(revision(&daemon, RUN_ID).unwrap().unwrap(), before + 1);
+}
+
+#[test]
+fn a_run_found_final_is_reported_once_by_the_unsettled_listing() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let done = NativeColumns {
+        status: "done".into(),
+        is_final: true,
+        ended_at: None,
+        json: "{\"status\":\"done\"}".into(),
+    };
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::Success),
+        Some(&done),
+    )
+    .unwrap();
+    assert_eq!(list_unsettled(&database).unwrap().len(), 1);
+    assert!(list_unsettled(&database).unwrap().is_empty());
+}
+
+fn gate(name: &str) -> crate::models::run_state::GateDecision {
+    crate::models::run_state::GateDecision {
+        after_stage: name.into(),
+        asked_at: None,
+        decision: crate::run::GateDecisionKind::Approve,
+        notes: None,
+    }
+}
+
+#[test]
+fn an_update_applies_to_the_fresh_row_and_bumps_the_revision_once() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    let before = revision(&database, RUN_ID).unwrap().unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.pending_gate = Some("review".into());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(revision(&database, RUN_ID).unwrap().unwrap(), before + 1);
+    update(&database, RUN_ID, |_| Ok(())).unwrap();
+    assert_eq!(revision(&database, RUN_ID).unwrap().unwrap(), before + 1);
+    assert!(update(&database, "missing", |_| Ok(())).is_err());
+}
+
+#[test]
+fn two_writers_appending_to_the_same_lists_keep_both_sides() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("one"));
+        fresh.stages.push(StageState {
+            name: "from-cli".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("two"));
+        fresh.stages.push(StageState {
+            name: "from-daemon".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .unwrap();
+    let stored = load_from(&database, RUN_ID).unwrap();
+    let gates: Vec<&str> = stored
+        .gates
+        .iter()
+        .map(|g| g.after_stage.as_str())
+        .collect();
+    assert_eq!(gates, ["one", "two"]);
+    let stages: Vec<&str> = stored.stages.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(stages, ["plan", "from-cli", "from-daemon"]);
+}
+
+#[test]
+fn a_stale_copy_updated_after_another_writer_keeps_that_writers_changes() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &state(RUN_ID, &dir, StageStatus::Pending), None).unwrap();
+    let mut stale = load_from(&database, RUN_ID).unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.pending_gate = Some("review".into());
+        fresh.gates.push(gate("other-writer"));
+        Ok(())
+    })
+    .unwrap();
+    let (committed, ()) = update_with(&database, &stale.run_id.clone(), |fresh| {
+        fresh.stage_knowledge.insert("plan".into(), "frozen".into());
+        fresh.gates.push(gate("stale-writer"));
+        Ok(())
+    })
+    .unwrap();
+    stale = committed;
+    let stored = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(stored.pending_gate.as_deref(), Some("review"));
+    assert_eq!(stored.stage_knowledge["plan"], "frozen");
+    let gates: Vec<&str> = stored
+        .gates
+        .iter()
+        .map(|g| g.after_stage.as_str())
+        .collect();
+    assert_eq!(gates, ["other-writer", "stale-writer"]);
+    assert_eq!(stale.gates.len(), 2);
+}
+
+#[test]
+fn a_native_update_commits_the_state_and_the_view_together_from_the_fresh_row() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let native = |text: &str| NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: text.into(),
+    };
+    save_in(
+        &database,
+        &state(RUN_ID, &dir, StageStatus::InProgress),
+        Some(&native("{\"n\":1}")),
+    )
+    .unwrap();
+    update(&database, RUN_ID, |fresh| {
+        fresh.gates.push(gate("cli"));
+        Ok(())
+    })
+    .unwrap();
+    let (committed, seen) = update_native(&database, RUN_ID, |fresh, view| {
+        assert_eq!(fresh.gates.len(), 1);
+        fresh.stages.push(StageState {
+            name: "daemon".into(),
+            ..Default::default()
+        });
+        Ok((native("{\"n\":2}"), view.map(str::to_string)))
+    })
+    .unwrap();
+    assert_eq!(seen.as_deref(), Some("{\"n\":1}"));
+    assert_eq!(committed.stages.len(), 2);
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(record.native.as_deref(), Some("{\"n\":2}"));
+    assert_eq!(record.state.gates.len(), 1);
+}
+
+#[test]
+fn a_legacy_run_with_verbatim_paths_is_imported_with_plain_paths() {
+    let tree = tempfile::tempdir().unwrap();
+    let run_dir = tree.path().join(REPO).join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
+    legacy.run_dir = PathBuf::from(VERBATIM_RUN_DIR);
+    legacy.workspace_root = PathBuf::from(VERBATIM_RUN_DIR);
+    legacy.vault_root = Some(PathBuf::from(VERBATIM_RUN_DIR));
+    legacy.stages[0].stage_dir = PathBuf::from(VERBATIM_RUN_DIR);
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&legacy).unwrap(),
+    )
+    .unwrap();
+    let database = StateDb::open_in_memory().unwrap();
+
+    import_tree(&database, tree.path()).unwrap().unwrap();
+
+    let imported = find(&database, RUN_ID).unwrap().unwrap().state;
+    let plain = PathBuf::from(PLAIN_RUN_DIR);
+    assert_eq!(imported.run_dir, plain);
+    assert_eq!(imported.workspace_root, plain);
+    assert_eq!(imported.vault_root, Some(plain.clone()));
+    assert_eq!(imported.stages[0].stage_dir, plain);
+}
+
+#[test]
+fn a_missing_tree_writes_no_marker_and_a_later_real_tree_still_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("Pipelines");
+    let database = StateDb::open_in_memory().unwrap();
+    let writes = database.io_counts().1;
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+    assert_eq!(database.io_counts().1, writes);
+    assert!(import_report(&database, &tree).unwrap().is_none());
+
+    let run_dir = tree.join("cheat").join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let legacy = serde_json::to_string(&state(RUN_ID, &run_dir, StageStatus::Success)).unwrap();
+    let with_unknown = legacy.replacen('{', "{\"future_field\":{\"kept\":true},", 1);
+    std::fs::write(run_dir.join("run-state.json"), &with_unknown).unwrap();
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs, 1);
+
+    let stored: String = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT text FROM legacy_documents WHERE kind = 'run' AND key = ?1 AND name = 'run-state.json'",
+                [RUN_ID],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(stored, with_unknown);
+}
+
+#[test]
+fn an_import_interrupted_between_batches_resumes_without_duplicating() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("Pipelines");
+    let database = StateDb::open_in_memory().unwrap();
+    let ids: Vec<String> = (0..7)
+        .map(|index| format!("20260101-00000{index}-aaaa"))
+        .collect();
+    for run_id in &ids {
+        let run_dir = tree.join(REPO).join(FEATURE).join(run_id);
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let legacy = serde_json::to_string(&state(run_id, &run_dir, StageStatus::Success)).unwrap();
+        std::fs::write(run_dir.join("run-state.json"), legacy).unwrap();
+    }
+    let bad_dir = tree.join(REPO).join(FEATURE).join("20260101-000009-bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::write(bad_dir.join("run-state.json"), "{ not json").unwrap();
+
+    let interrupted =
+        crate::run::import::import_tree_in_batches(&database, &tree, 3, Some(2)).unwrap();
+    assert!(interrupted.is_none());
+    assert_eq!(count(&database, None).unwrap(), 6);
+    assert!(import_report(&database, &tree).unwrap().is_none());
+
+    let report = crate::run::import::import_tree_in_batches(&database, &tree, 3, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.already_present, 0);
+    assert_eq!(report.runs, 7);
+    assert_eq!(report.unreadable.len(), 1);
+    assert_eq!(count(&database, None).unwrap(), 7);
+    let documents: i64 = database
+        .read(|connection| {
+            Ok(
+                connection.query_row("SELECT COUNT(*) FROM legacy_documents", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(documents, 7);
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+}
+
+#[test]
+fn creating_a_run_never_replaces_an_existing_one() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    create_in(&database, &state(RUN_ID, &dir, StageStatus::Success), None).unwrap();
+    let mut other = state(RUN_ID, &dir, StageStatus::Pending);
+    other.feature = Some("LOC-99".into());
+    let refusal = create_in(&database, &other, None).err().unwrap();
+    assert!(matches!(
+        refusal.downcast_ref::<crate::Error>(),
+        Some(crate::Error::Conflict(_))
+    ));
+    let kept = load_from(&database, RUN_ID).unwrap();
+    assert_eq!(kept.feature.as_deref(), Some(FEATURE));
+    assert_eq!(revision(&database, RUN_ID).unwrap(), Some(1));
+}
+
+fn legacy_tree(root: &Path, ids: &[&str]) -> PathBuf {
+    let tree = root.join("Pipelines");
+    for run_id in ids {
+        let run_dir = tree.join(REPO).join(FEATURE).join(run_id);
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let legacy = serde_json::to_string(&state(run_id, &run_dir, StageStatus::Success)).unwrap();
+        std::fs::write(run_dir.join("run-state.json"), legacy).unwrap();
+    }
+    tree
+}
+
+fn execute(database: &StateDb, sql: &'static str) {
+    database
+        .write(|transaction| Ok(transaction.execute_batch(sql)?))
+        .unwrap();
+}
+
+#[test]
+fn a_run_whose_row_cannot_be_written_is_counted_and_skipped_and_the_batch_commits() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = legacy_tree(root.path(), &[RUN_ID, OTHER_RUN_ID]);
+    let database = StateDb::open_in_memory().unwrap();
+    execute(
+        &database,
+        "CREATE TRIGGER refuse BEFORE INSERT ON runs WHEN new.run_id = '20260102-000000-bbbb' BEGIN SELECT RAISE(ABORT, 'refused row'); END",
+    );
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.unreadable.len(), 1);
+    assert!(report.unreadable[0].error.contains("refused row"));
+    assert!(load_from(&database, RUN_ID).is_ok());
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+}
+
+#[test]
+fn an_import_failing_the_same_way_three_times_is_given_up_until_an_explicit_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = legacy_tree(root.path(), &[RUN_ID]);
+    let database = StateDb::open_in_memory().unwrap();
+    execute(
+        &database,
+        "CREATE TRIGGER no_marker BEFORE INSERT ON meta WHEN new.key LIKE 'runs_imported:%' BEGIN SELECT RAISE(ABORT, 'no marker'); END",
+    );
+    for _ in 0..aidp_state::models::constants::import_state::FAILURE_LIMIT {
+        assert!(import_tree(&database, &tree).is_err());
+    }
+    let given_up = aidp_state::import_state::failures(&database).unwrap();
+    assert_eq!(given_up.len(), 1);
+    assert!(given_up[0].kind.starts_with("runs:"));
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+
+    execute(&database, "DROP TRIGGER no_marker");
+    assert!(import_tree(&database, &tree).unwrap().is_none());
+    assert_eq!(
+        aidp_state::import_state::clear_failures(&database).unwrap(),
+        1
+    );
+    let report = import_tree(&database, &tree).unwrap().unwrap();
+    assert_eq!(report.runs + report.already_present, 1);
+    assert!(aidp_state::import_state::failures(&database)
+        .unwrap()
+        .is_empty());
+}
+
+const OLD_VAULT_ROOT: &str = r"D:\AIDP\Vault";
+const OLD_VAULT_RUN_DIR: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
+const RUN_SUFFIX: &str = r"\Pipelines\PixelHood\GH-477\run";
+
+#[test]
+fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
+    let vault = tempfile::tempdir().unwrap();
+    let tree = vault.path().join(crate::vault::PIPELINES_DIR);
+    let run_dir = tree.join(REPO).join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
+    legacy.run_dir = PathBuf::from(OLD_VAULT_RUN_DIR);
+    legacy.vault_root = Some(PathBuf::from(OLD_VAULT_ROOT));
+    legacy.stages[0].stage_dir = PathBuf::from(format!(r"{OLD_VAULT_RUN_DIR}\plan"));
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&legacy).unwrap(),
+    )
+    .unwrap();
+    let database = StateDb::open_in_memory().unwrap();
+
+    import_tree(&database, &tree).unwrap().unwrap();
+
+    let imported = find(&database, RUN_ID).unwrap().unwrap().state;
+    let current = vault.path().display().to_string();
+    assert_eq!(
+        imported.run_dir,
+        PathBuf::from(format!("{current}{RUN_SUFFIX}"))
+    );
+    assert_eq!(imported.vault_root, Some(PathBuf::from(&current)));
+    assert_eq!(
+        imported.stages[0].stage_dir,
+        PathBuf::from(format!(r"{current}{RUN_SUFFIX}\plan"))
+    );
+}

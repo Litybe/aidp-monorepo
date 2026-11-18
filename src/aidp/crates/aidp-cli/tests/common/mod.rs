@@ -56,6 +56,15 @@ pub fn workspace() -> TempWorkspace {
     TempWorkspace::new("cli-surface")
 }
 
+/// Binds `root` in this process to the state database the `aidp` child of `ws` writes, the
+/// default one under its HOME, so a test seeds and reads what the child sees.
+pub fn bind_child_state(ws: &TempWorkspace, root: &std::path::Path) {
+    let state = ws.child("home").join(".aidp").join("gateway");
+    if let Ok(database) = aidp_state::StateDb::shared(&aidp_state::db_path(&state)) {
+        aidp_state::bind_vault(root, database);
+    }
+}
+
 /// Builds a command to run the `aidp` binary in a hermetic environment.
 ///
 /// The command is configured to:
@@ -81,6 +90,10 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
     // Build the command
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_aidp"));
     cmd.current_dir(ws.path());
+    for name in aidp_testkit::hermetic::inherited_aidp_variables() {
+        cmd.env_remove(name);
+    }
+    cmd.env("AIDP_GATEWAY_DIR", home_dir.join(".aidp").join("gateway"));
 
     // Set environment variables on the CHILD process only.
     // Using Command::env / Command::env_remove on the child ensures
@@ -104,6 +117,8 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
         "AIDP_MODEL_PRICES",
         prices_file.to_string_lossy().to_string(),
     );
+
+    bind_child_state(ws, ws.path());
 
     // Block the gateway with a non-routable address that fails fast
     cmd.env("AIDP_GATEWAY_URL", "http://127.0.0.1:1");
@@ -557,6 +572,35 @@ pub fn node_available() -> bool {
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success())
+}
+
+/// The state directory the `aidp` child of `ws` resolves (its `HOME`-relative gateway dir).
+pub fn gateway_dir(ws: &TempWorkspace) -> PathBuf {
+    ws.child("home").join(".aidp").join("gateway")
+}
+
+/// The ticket store of `ws`'s vault, on the database the `aidp` child uses.
+pub fn ticket_store(ws: &TempWorkspace) -> aidp_tickets::store::TicketStore {
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&gateway_dir(ws)))
+        .expect("open the state database");
+    aidp_state::bind_vault(&ws.child("vault"), database.clone());
+    aidp_tickets::store::TicketStore::open_with(&ws.child("vault"), database)
+        .expect("open the ticket store")
+}
+
+/// Seeds a local ticket of `service` through the store API.
+pub fn seed_ticket(
+    ws: &TempWorkspace,
+    key: &str,
+    service: &str,
+    status: aidp_tickets::model::Status,
+    body: &str,
+) {
+    let mut ticket = aidp_tickets::testing::sample_ticket(key, service);
+    ticket.status = status;
+    ticket_store(ws)
+        .save(&mut ticket, body, &serde_yaml::Mapping::new())
+        .expect("seed a ticket");
 }
 
 #[cfg(test)]

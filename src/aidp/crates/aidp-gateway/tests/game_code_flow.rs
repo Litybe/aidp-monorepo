@@ -393,7 +393,7 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
     let vault = root.child("vault");
     let home = root.child("home");
     let workspace = root.child("workspace");
-    let state_dir = root.child("state");
+    let state_dir = root.state_dir().to_path_buf();
     for directory in [&vault, &home, &state_dir, &workspace] {
         std::fs::create_dir_all(directory).unwrap();
     }
@@ -674,15 +674,7 @@ fn a_paused_dispatcher_does_not_stop_a_started_flow_from_starting_its_next_steps
         },
         &["GH-1"],
     );
-    let todo = world.vault.join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(
-        todo.join("config.yaml"),
-        "dispatcher:
-  paused: true
-",
-    )
-    .unwrap();
+    aidp_tickets::testing::write_config(&world.vault, "dispatcher:\n  paused: true\n");
     world.start("GH-1");
     let done = world.wait("the end", |state| state.status == FlowStatus::Done, "GH-1");
 

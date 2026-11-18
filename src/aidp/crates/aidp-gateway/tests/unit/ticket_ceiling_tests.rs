@@ -23,9 +23,7 @@ fn session(id: &str, ticket: &str, tokens: u64) -> SessionRecord {
 
 fn vault_with(config: &str) -> TempWorkspace {
     let vault = TempWorkspace::new("p5");
-    let todo = vault.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(todo.join("config.yaml"), config).unwrap();
+    aidp_tickets::testing::write_config(vault.path(), config);
     vault
 }
 
@@ -105,6 +103,14 @@ fn the_generations_of_a_ticket_are_capped() {
         json!({ "generations": 4, "jobs": [], "recordedAt": "2026-11-06T10:00:00Z" }).to_string(),
     )
     .unwrap();
+    let run_dir = stage.parent().unwrap().to_path_buf();
+    let state = json!({
+        "run_id": "run-1", "pipeline_id": "art-produce", "pipeline_path": "p.yaml",
+        "workspace_root": vault.path(), "run_dir": run_dir, "started_at": "2026-11-06T10:00:00Z",
+        "repo": "repo", "feature": KEY, "stages": [],
+    });
+    let state = aidp_core::run::testing::seed_state_in(vault.path(), &state.to_string()).unwrap();
+    crate::pixellab_usage::record_run(&state);
 
     let hit = exceeded(vault.path(), KEY, &[]).expect("a hit");
 

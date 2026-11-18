@@ -42,7 +42,7 @@ fn it_every_template_plan_validates_against_the_schema() {
     let with_plan = FixedPlan::one_task_per_kind();
     let mut failures = Vec::new();
     for (id, path) in templates {
-        let workspace = tempfile::tempdir().unwrap();
+        let workspace = aidp_testkit::bound_tempdir();
         let state = run::init(&path, workspace.path(), fixture_inputs(&id), None).unwrap();
         let pipe = pipeline::load(&state.pipeline_path).unwrap();
         let sources: [(&str, &dyn PlanSource); 2] =

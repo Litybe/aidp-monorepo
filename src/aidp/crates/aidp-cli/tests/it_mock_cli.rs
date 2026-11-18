@@ -56,8 +56,10 @@ fn mock_subcommand_prints_its_banner_and_answers_a_state_read() {
     // Step 2: Resolve the fixtures directory and spawn the aidp binary.
     let data_dir = aidp_testkit::fixtures::mocks_dir();
 
+    let mut mock_command = Command::new(env!("CARGO_BIN_EXE_aidp"));
+    aidp_testkit::hermetic::scrub_aidp_environment(&mut mock_command);
     let mut child_guard = ChildGuard::new(
-        Command::new(env!("CARGO_BIN_EXE_aidp"))
+        mock_command
             .arg("mock")
             .arg("--addr")
             .arg(format!("127.0.0.1:{}", port))

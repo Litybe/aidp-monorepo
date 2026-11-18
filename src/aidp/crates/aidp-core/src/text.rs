@@ -1,3 +1,6 @@
+/// Decodes a hand-edited file: UTF-8 with or without a BOM, UTF-16 with one.
+pub use aidp_state::read_text_file;
+
 /// UTF-8 byte order mark that Windows PowerShell 5.1 prefixes to the files it writes.
 const UTF8_BOM: char = '\u{FEFF}';
 

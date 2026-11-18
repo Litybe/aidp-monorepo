@@ -145,10 +145,12 @@ pub struct OsProcessRunner;
 
 impl ProcessRunner for OsProcessRunner {
     fn output(&self, spec: &ProcessSpec) -> std::io::Result<Output> {
+        refuse_gh_when_offline(spec)?;
         build_command(spec).output()
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        refuse_gh_when_offline(spec)?;
         let mut cmd = build_command(spec);
         cmd.stdin(stdio_for(spec.piped_stdin));
         cmd.stdout(stdio_for(spec.piped_stdout));
@@ -159,6 +161,15 @@ impl ProcessRunner for OsProcessRunner {
             owned_process_group: spec.owned_process_group,
         }))
     }
+}
+
+fn refuse_gh_when_offline(spec: &ProcessSpec) -> std::io::Result<()> {
+    let reaches_network = crate::offline::is_gh_program(&spec.program)
+        || crate::offline::is_network_git(&spec.program, &spec.args);
+    if reaches_network && crate::offline::is_offline() {
+        return Err(crate::offline::refusal());
+    }
+    Ok(())
 }
 
 fn stdio_for(piped: bool) -> Stdio {

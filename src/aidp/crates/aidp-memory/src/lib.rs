@@ -43,6 +43,7 @@ pub mod session_journal;
 pub mod stage_context;
 pub mod store;
 pub mod text;
+pub mod ticket_text;
 pub mod vault_notes;
 pub mod vector_cache;
 pub mod vectors;

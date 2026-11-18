@@ -6,7 +6,7 @@ use crate::models::constants::doctor::{
 };
 use crate::models::enums::{DoctorAction, DoctorIncidentStatus, DoctorTrigger};
 use crate::models::{DoctorActionOutcome, DoctorCandidate, DoctorIncident};
-use crate::store::{read_json, write_json};
+use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
 use crate::sync::lock;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,6 +14,7 @@ use std::sync::Mutex;
 /// Every incident, oldest first; one per id.
 pub struct IncidentStore {
     file: PathBuf,
+    load_error: Option<String>,
     incidents: Mutex<Vec<DoctorIncident>>,
 }
 
@@ -22,13 +23,19 @@ pub fn action_key(id: &str, attempt: usize) -> String {
     format!("{id}{ACTION_KEY_SUFFIX}:{attempt}")
 }
 
+/// The unreadable-document report of the incidents file under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    document_error_of::<Vec<DoctorIncident>>(state_dir, &format!("{DOCTOR_DIR}/{INCIDENTS_FILE}"))
+}
+
 impl IncidentStore {
     /// Loads the incidents of `state_dir`; a missing or unreadable file is an empty store.
     pub fn load(state_dir: &Path) -> Self {
         let file = state_dir.join(DOCTOR_DIR).join(INCIDENTS_FILE);
-        let incidents = read_json(&file, Vec::new());
+        let (incidents, load_error): (Vec<DoctorIncident>, _) = load_list(&file);
         IncidentStore {
             file,
+            load_error,
             incidents: Mutex::new(incidents),
         }
     }
@@ -253,6 +260,9 @@ impl IncidentStore {
     }
 
     fn persist(&self, incidents: &[DoctorIncident]) {
+        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
+            return;
+        }
         if let Err(error) = write_json(&self.file, &incidents) {
             tracing::warn!(%error, "doctor incidents not saved");
         }

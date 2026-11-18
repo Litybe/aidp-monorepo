@@ -292,3 +292,114 @@ fn status_serves_the_cached_coverage_and_refreshes_it_in_the_background() {
     }
     assert_eq!(reads.load(Ordering::SeqCst), 1);
 }
+
+const SHORT_IDLE: Duration = Duration::from_millis(120);
+const FAST_CHECK: Duration = Duration::from_millis(15);
+
+fn idle_policy(idle: Duration) -> Option<IdlePolicy> {
+    Some(IdlePolicy {
+        idle,
+        check: FAST_CHECK,
+    })
+}
+
+#[test]
+fn an_idle_model_is_unloaded_and_the_next_use_reloads_it() {
+    let gateway = TempWorkspace::new("model-idle-unload");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    service.set_idle_policy(idle_policy(SHORT_IDLE));
+    service.start();
+    wait_for(&service, ModelState::Running);
+    let first = loader.last_loaded();
+
+    wait_for(&service, ModelState::Stopped);
+    assert!(first.upgrade().is_none(), "the weights are freed");
+    assert_eq!(service.status().loaded_at, None);
+
+    assert!(
+        service.embedder().is_none(),
+        "the use that triggers the reload gets nothing"
+    );
+    wait_for(&service, ModelState::Running);
+    assert_eq!(loader.loaded.lock().unwrap().len(), 2);
+    assert!(service.embedder().is_some());
+}
+
+#[test]
+fn a_model_in_use_is_not_unloaded() {
+    let gateway = TempWorkspace::new("model-idle-busy");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    service.set_idle_policy(idle_policy(SHORT_IDLE));
+    service.start();
+    wait_for(&service, ModelState::Running);
+    let busy_until = Instant::now() + SHORT_IDLE * 4;
+    while Instant::now() < busy_until {
+        assert!(service.embedder().is_some());
+        std::thread::sleep(FAST_CHECK);
+    }
+    assert_eq!(service.status().state, ModelState::Running);
+}
+
+#[test]
+fn a_model_kept_loaded_on_purpose_is_never_unloaded() {
+    let gateway = TempWorkspace::new("model-idle-keep");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    service.set_idle_policy(None);
+    service.start();
+    wait_for(&service, ModelState::Running);
+    std::thread::sleep(SHORT_IDLE * 3);
+    assert_eq!(service.status().state, ModelState::Running);
+}
+
+#[test]
+fn a_model_stopped_on_purpose_does_not_come_back_on_use() {
+    let gateway = TempWorkspace::new("model-idle-stopped");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    service.start();
+    wait_for(&service, ModelState::Running);
+    service.stop();
+    assert!(service.embedder().is_none());
+    assert!(service.embedder_waiting(SHORT_IDLE).is_none());
+    assert_eq!(service.status().state, ModelState::Stopped);
+    assert_eq!(loader.loaded.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_background_job_waits_for_the_reload_after_an_idle_unload() {
+    let gateway = TempWorkspace::new("model-idle-wait");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    service.set_idle_policy(idle_policy(SHORT_IDLE));
+    service.start();
+    wait_for(&service, ModelState::Running);
+    wait_for(&service, ModelState::Stopped);
+    assert!(service.embedder_waiting(WAIT).is_some());
+}
+
+#[test]
+fn the_idle_choice_in_the_settings_file_survives_an_autostart_change() {
+    let gateway = TempWorkspace::new("model-idle-settings");
+    let loader = FakeLoader::new(true);
+    let (service, _) = service(&gateway, &loader);
+    let dir = gateway.path().join(MEMORY_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(MODEL_SETTINGS_FILE),
+        r#"{"autostart": true, "idle_unload_minutes": 0}"#,
+    )
+    .unwrap();
+    assert_eq!(service.idle_policy(), None);
+    service.set_autostart(false).unwrap();
+    let saved = read_settings(gateway.path()).unwrap();
+    assert!(!saved.autostart);
+    assert_eq!(saved.idle_unload_minutes, Some(0));
+    std::fs::write(dir.join(MODEL_SETTINGS_FILE), r#"{"autostart": true}"#).unwrap();
+    assert_eq!(
+        service.idle_policy().map(|policy| policy.idle),
+        Some(Duration::from_secs(DEFAULT_IDLE_UNLOAD_MINUTES * 60))
+    );
+}

@@ -1,6 +1,7 @@
 //! Tests for the Jira defaults of the dispatcher configuration.
 
 use super::*;
+use std::fs;
 
 /// Dispatcher config selecting the flow launch mode.
 const FLOW_LAUNCH_CONFIG: &str = "dispatcher:\n  launch: flow\n";
@@ -59,4 +60,172 @@ fn pixellab_budget_defaults() {
     let pixellab = Config::default().budget.pixellab;
     assert_eq!(pixellab.min_reserve, 0.0);
     assert_eq!(pixellab.per_ticket, 10);
+}
+
+fn config_dir_of(vault: &std::path::Path) -> std::path::PathBuf {
+    crate::store::TicketStore::open(vault)
+        .unwrap()
+        .config_dir()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn defaults_when_the_config_file_is_absent() {
+    let workspace = aidp_testkit::TempWorkspace::new("config-absent");
+    let dir = config_dir_of(workspace.path());
+    std::fs::remove_file(dir.join(CONFIG_FILE)).unwrap();
+
+    assert_eq!(load(workspace.path()), Config::default());
+}
+
+#[test]
+fn invalid_yaml_falls_back_to_defaults_without_panicking() {
+    let workspace = aidp_testkit::TempWorkspace::new("config-invalid");
+    let dir = config_dir_of(workspace.path());
+    std::fs::write(dir.join(CONFIG_FILE), "not: [valid: yaml").unwrap();
+
+    assert_eq!(load(workspace.path()), Config::default());
+}
+
+#[test]
+fn default_yaml_parses_into_the_default_config() {
+    let parsed: Config = serde_yaml::from_str(default_yaml()).expect("default_yaml() parses");
+
+    assert_eq!(parsed, Config::default());
+}
+
+fn routing_of(yaml: &str) -> Routing {
+    let workspace = aidp_testkit::TempWorkspace::new("routing");
+    let dir = config_dir_of(workspace.path());
+    std::fs::write(dir.join(ROUTING_FILE), yaml).unwrap();
+    load_routing(workspace.path())
+}
+
+#[test]
+fn routing_resolves_template_for_a_known_repo() {
+    let routing = routing_of(
+        "repos:\n  cheat-alerts-service: { template: dev-csharp }\n  aidp-viewer: { template: dev-aidp-viewer }\n",
+    );
+
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+    assert_eq!(routing.template_for("aidp-viewer"), Some("dev-aidp-viewer"));
+    assert_eq!(routing.template_for("unknown-service"), None);
+}
+
+#[test]
+fn routing_keeps_repos_when_a_rule_is_malformed() {
+    let routing = routing_of(
+        "repos:\n  cheat-alerts-service: { template: dev-csharp }\nrules:\n  - match: \"PIXEL-*\"\n    service: cheat-alerts-service\n",
+    );
+
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+    assert!(routing.rules.is_empty());
+}
+
+#[test]
+fn routing_loads_a_well_formed_full_file() {
+    let routing = routing_of(
+        "defaults:\n  track: standard\n\
+         rules:\n  \
+         - match: { component: cheat-alerts-service }\n    service: cheat-alerts-service\n  \
+         - match: { label: aidp-viewer }\n    service: aidp-viewer\n\
+         repos:\n  \
+         cheat-alerts-service: { template: dev-csharp }\n  \
+         aidp-viewer: { template: dev-aidp-viewer }\n",
+    );
+
+    assert_eq!(
+        routing.defaults.track,
+        Some(crate::models::track::Track::Standard)
+    );
+    assert_eq!(routing.rules.len(), 2);
+    assert_eq!(routing.rules[0].service, "cheat-alerts-service");
+    assert_eq!(routing.rules[1].service, "aidp-viewer");
+    assert_eq!(
+        routing.template_for("cheat-alerts-service"),
+        Some("dev-csharp")
+    );
+}
+
+/// A BOM (UTF-8) or a UTF-16 file reads as the YAML it holds, never as defaults.
+#[test]
+fn a_config_file_with_a_bom_or_in_utf16_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    let text = "dispatcher:\n  paused: true\n  slots: 7\n";
+    let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+    utf8.extend_from_slice(text.as_bytes());
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    for bytes in [utf8, utf16] {
+        fs::write(&file, &bytes).unwrap();
+        let config = load_dir(dir.path());
+        assert!(config.dispatcher.paused);
+        assert_eq!(config.dispatcher.slots, 7);
+        assert_eq!(config_error_dir(dir.path()), None);
+    }
+}
+
+/// An unparseable `config.yaml` or `routing.yaml` is reported with its file name; blank or absent is fine.
+#[test]
+fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+    fs::write(dir.path().join(CONFIG_FILE), "  \n").unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+    fs::write(dir.path().join(CONFIG_FILE), "dispatcher: [oops\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+    fs::write(dir.path().join(CONFIG_FILE), "dispatcher:\n  slots: many\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+    fs::write(dir.path().join(CONFIG_FILE), "").unwrap();
+    fs::write(dir.path().join(ROUTING_FILE), "repos: {a\n").unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(ROUTING_FILE));
+}
+
+/// A file whose modified time and length did not change is not read again: its last verdict stands.
+#[test]
+fn an_unchanged_file_is_not_read_again_to_check_its_validity() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    let valid = "dispatcher:
+  paused: true
+";
+    fs::write(&file, valid).unwrap();
+    let stamp = fs::metadata(&file).unwrap().modified().unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+
+    let invalid = format!(
+        "{:<width$}
+",
+        "dispatcher: [oops",
+        width = valid.len() - 1
+    );
+    fs::write(&file, &invalid).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().len(), valid.len() as u64);
+    assert_eq!(config_error_dir(dir.path()), None);
+
+    fs::write(
+        &file,
+        format!(
+            "{invalid}
+"
+        ),
+    )
+    .unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
 }

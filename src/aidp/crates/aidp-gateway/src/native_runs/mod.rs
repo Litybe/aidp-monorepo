@@ -39,6 +39,7 @@ use crate::models::enums::{InboxAction, InboxKind};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::unsettled_runs::UnsettledRuns;
 use crate::pr_workspace_holder;
 use crate::projects::Projects;
 use crate::session_error::SessionError;
@@ -49,6 +50,7 @@ use aidp_core::clock::SystemClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::{Git, GitCli};
 use aidp_core::id::SystemIdGen;
+use aidp_core::models::run_record::{RunFilter, RunRecord};
 use aidp_core::models::run_state::RunPorts;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
@@ -183,8 +185,6 @@ pub struct NativeDeps {
     pub budget: Arc<dyn BudgetGuard>,
     /// Keeps a run on one executor thread.
     pub lock: Arc<dyn WorkspaceLock>,
-    /// Run index file, see [`recovery::index_path`].
-    pub index_file: PathBuf,
     /// Gateway state directory, holding the memory index the knowledge blocks read.
     pub gateway_dir: PathBuf,
     /// Skill root holding `templates/` and `agents/`.
@@ -200,6 +200,11 @@ pub struct NativeDeps {
 }
 
 impl NativeDeps {
+    /// The state database holding the runs of this daemon.
+    pub fn database(&self) -> anyhow::Result<Arc<aidp_state::StateDb>> {
+        aidp_state::StateDb::shared(&aidp_state::db_path(&self.gateway_dir))
+    }
+
     pub fn new(
         sessions: Arc<SessionManager>,
         projects: Arc<Projects>,
@@ -216,7 +221,6 @@ impl NativeDeps {
             bus,
             budget,
             lock,
-            index_file: recovery::index_path(state_dir),
             gateway_dir: state_dir.to_path_buf(),
             skill_root,
             poll_interval: DEFAULT_POLL,
@@ -283,6 +287,18 @@ pub struct NativeRunManager {
     executor_guard: Mutex<()>,
     stopping: AtomicBool,
     executors: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl NativeRunManager {
+    /// The write counter of the run's row; changes with every save of the run, `None` when unknown.
+    pub fn revision(&self, run_id: &str) -> Option<i64> {
+        let database = self.deps.database().ok()?;
+        aidp_core::run::revision(&database, run_id).ok().flatten()
+    }
+}
+
+fn view_of(record: &RunRecord) -> Option<NativeRunView> {
+    serde_json::from_str(record.native.as_deref()?).ok()
 }
 
 fn not_found(message: String) -> anyhow::Error {
@@ -400,14 +416,19 @@ impl NativeRunManager {
         )?;
         aidp_core::model_policy::apply(
             &mut state,
-            vault.as_ref().map(|resolved| resolved.root.as_path()),
+            vault
+                .as_ref()
+                .and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok())
+                .as_deref(),
             &Default::default(),
         );
-        run::save(&state)?;
         let run_id = state.run_id.clone();
-        let run_dir = state.run_dir.clone();
-        let store = Arc::new(RunStore::create(state, &request, workspace)?);
-        recovery::index_add(&self.deps.index_file, &run_id, &run_dir)?;
+        let store = Arc::new(RunStore::create_in(
+            self.deps.database()?,
+            state,
+            &request,
+            workspace,
+        )?);
         self.adopt(store)?;
         Ok(run_id)
     }
@@ -452,10 +473,10 @@ impl NativeRunManager {
         if let Some(found) = lock(&self.live).get(run_id) {
             return Ok(found.clone());
         }
-        let run_dir = recovery::index_read(&self.deps.index_file)
-            .remove(run_id)
-            .ok_or_else(|| not_found(format!("no run `{run_id}`")))?;
-        self.register(Arc::new(RunStore::open(&run_dir)?))
+        let database = self.deps.database()?;
+        let store = RunStore::open(&database, run_id)
+            .map_err(|_| not_found(format!("no run `{run_id}`")))?;
+        self.register(Arc::new(store))
     }
 
     fn spawn(self: &Arc<Self>, live: Arc<LiveRun>) -> anyhow::Result<()> {
@@ -558,23 +579,58 @@ impl NativeRunManager {
         Ok(())
     }
 
-    /// The run as the API shows it.
+    /// The run as the API shows it: the live copy when the daemon runs it, else the stored view.
     pub fn get(&self, run_id: &str) -> Option<NativeRunView> {
         if let Some(found) = lock(&self.live).get(run_id) {
             return Some(found.store.view());
         }
-        let run_dir = recovery::index_read(&self.deps.index_file).remove(run_id)?;
-        RunStore::open(&run_dir).ok().map(|store| store.view())
+        let database = self.deps.database().ok()?;
+        let record = run::find(&database, run_id).ok()??;
+        view_of(&record)
     }
 
     /// Every known run, newest first.
     pub fn list(&self) -> Vec<NativeRunView> {
-        let mut runs: Vec<NativeRunView> = recovery::index_read(&self.deps.index_file)
-            .keys()
-            .filter_map(|run_id| self.get(run_id))
-            .collect();
-        runs.sort_by(|left, right| right.started_at.cmp(&left.started_at));
-        runs
+        let Ok(database) = self.deps.database() else {
+            return Vec::new();
+        };
+        let filter = RunFilter {
+            with_native: true,
+            ..RunFilter::default()
+        };
+        run::list(&database, &filter)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|record| self.live_or_stored(record))
+            .collect()
+    }
+
+    /// The live and non-final runs, newest first, and the runs found final for the first time.
+    /// One indexed query: nothing is opened for a run reported before.
+    pub fn list_unsettled(&self) -> UnsettledRuns {
+        let mut found = UnsettledRuns::default();
+        let Ok(database) = self.deps.database() else {
+            return found;
+        };
+        for record in run::list_unsettled(&database).unwrap_or_default() {
+            let in_memory = lock(&self.live).contains_key(&record.state.run_id);
+            let Some(view) = self.live_or_stored(&record) else {
+                continue;
+            };
+            if record.is_final && !in_memory {
+                found.newly_settled.push(view);
+            } else {
+                found.open.push(view);
+            }
+        }
+        found
+    }
+
+    fn live_or_stored(&self, record: &RunRecord) -> Option<NativeRunView> {
+        if let Some(found) = lock(&self.live).get(&record.state.run_id) {
+            return Some(found.store.view());
+        }
+        view_of(record)
     }
 
     /// Waits until the run is no longer executing: done, failed, cancelled, paused or at a gate.

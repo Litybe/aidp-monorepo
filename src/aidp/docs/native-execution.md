@@ -28,7 +28,7 @@ The plan is an ordered list of steps. Each step has one kind:
 
 Conditions reading only inputs are resolved at compile time. Conditions reading a stage output stay expressions. The plan may end with a pass end (`awaiting_plan` or `awaiting_composite`).
 
-The plan is pass-scoped and recomputed on every emit. It is never stored in run-state. Its schema is `schema/execution-plan.schema.json`.
+The plan is pass-scoped and recomputed on every emit. It is never stored in the run state. Its schema is `schema/execution-plan.schema.json`.
 
 ## Inspecting a plan
 
@@ -134,7 +134,7 @@ In a Unity project (the workspace contains `ProjectSettings/ProjectVersion.txt`)
 
 ### State and restart
 
-`run-state.json` has the same shape as in workflow mode, plus `mode: "native"`. After a daemon restart:
+The run state (the `runs` table of the state database, printed by `aidp run show <id> --json`) has the same shape as in workflow mode, plus `mode: "native"`; the daemon's own view of the run sits in the `runs.native` column of the same row. After a daemon restart:
 
 - a `done` stage is never replayed;
 - an interrupted stage is relaunched once, with a resume instruction;
@@ -154,7 +154,7 @@ In an autonomous run:
 - Ticket and dispatcher launches export the variable by default; a viewer launch keeps the explicit choice of the user.
 - A reply with status `blocked`, or one that carries `ask_user_questions[]`, is auto-answered: the recommended option, else the first option, else a prudent default. Each answer is journaled as an assumption with the question id and text, then the stage is retried once.
 - A second block fails the stage with reason `blocked-twice`.
-- Assumptions are aggregated in `run-state.json` and returned by `GET /api/runs/:id` as `autonomous` and `assumptions`.
+- Assumptions are aggregated in the stored run state and returned by `GET /api/runs/:id` as `autonomous` and `assumptions`.
 - A pipeline can report what it cannot fix in `signals.escalations`, an array of `{id, decision, reason}`, without pausing the run.
 
 The rationale is in [adr/native-autonomy.md](adr/native-autonomy.md).

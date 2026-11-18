@@ -12,7 +12,7 @@ pub trait Clock: SharedPort {
     fn now_utc(&self) -> chrono::DateTime<chrono::Utc>;
 
     /// The current instant, formatted as RFC 3339 (e.g. `started_at`,
-    /// `finished_at` fields in `run-state.json`).
+    /// `finished_at` fields in the stored run state).
     fn now_rfc3339(&self) -> String;
 
     /// The current instant, as milliseconds since the Unix epoch.

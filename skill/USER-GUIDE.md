@@ -315,14 +315,10 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
         └── issue-42/                             la feature
             ├── _issue-42.md                      MOC de la feature : tous ses runs + la recherche
             ├── explore/                          recherche PARTAGÉE entre les runs
-            │   ├── _explore.md                   note générée
             │   └── exploration.md                l'artefact de l'agent
             └── 20260825-091015-29f0/             un run
-                ├── _20260825-091015-29f0.md      note générée : tableau des stages, inputs, gates
-                ├── run-state.json                état du run
                 ├── effective-pipeline.yaml, workflow.js, workflow-result.json
                 └── implement/
-                    ├── _implement.md             note générée : résumé de l'agent, liens, artefacts
                     └── changed-files.json        l'artefact de l'agent
 └── Knowledge/                                    connaissance projet — HORS des runs
     ├── _Knowledge.md                             index : tous les projets documentés
@@ -334,12 +330,6 @@ propriétés — au lieu de fichiers enfouis dans l'arbre de build.
             ├── _Features.md                      note générée : le tableau des features
             ├── saut-mural.md                     règles, flux, carte du code, cas limites
             └── dash.md
-└── TODO/                                         tickets locaux — HORS des runs
-    ├── _TODO.md                                  tableau de bord généré
-    ├── config.yaml, routing.yaml                 édités à la main
-    ├── pixelhood/                                un dossier par service
-    │   └── LOC-1.md                              une note par ticket local
-    └── .state/                                   compteur + journal des transitions
 ```
 
 **Amorcer un projet** (à faire une fois, avant tout le reste) :
@@ -511,11 +501,31 @@ et un éventuel `ambiguity` (plusieurs vaults à portée — épingle-en un). Po
 rtk aidp vault init --vault D:/AIDP/Vault
 ```
 
-Et pour régénérer toutes les notes `_*.md` (après une mise à jour d'`aidp`, ou une note supprimée) :
+Et pour régénérer les notes d'index de la base de connaissance (après une édition à la main) :
 
 ```bash
-rtk aidp vault reindex
+rtk aidp knowledge index
 ```
+
+### Archiver l'ancien état (migration manuelle, une seule fois)
+
+Le vault ne doit garder que la connaissance et les documents produits par les runs. L'état (tickets, runs, flows,
+sessions, dispatcher) vit dans `<état>/state.db` ; les anciens fichiers sont importés une fois, jamais modifiés,
+puis **archivés** (déplacés, jamais supprimés) par une commande à lancer à la main, **daemon arrêté** :
+
+```bash
+rtk aidp vault archive-legacy              # essai à blanc (défaut) : liste ce qui bougerait, ne touche à rien
+rtk aidp vault archive-legacy --apply      # déplace vers <état>/legacy-archive/<horodatage UTC>/ + manifest.json
+```
+
+Elle lance d'abord les importeurs dont le marqueur manque, refuse d'archiver une catégorie dont l'import a signalé
+des échecs (`--force` pour passer outre) et ne déplace que : `<vault>/TODO/`, les `run-state.json` et `native-run.json`,
+les `flow/state.json`, `flow/runtime.json`, `flow/journal.jsonl`, les notes générées d'autrefois (`_<run>.md`, `_<stage>.md`,
+`_<repo>.md`, `_Pipelines.md`, `_flow.md`, reconnues à leur frontmatter `aidp:` et à leur pied de page, jamais un document
+écrit par un humain ou un agent) et, côté état, `sessions/*.json`, `flows/index.json`, `native-runs/index.json`,
+`memory/vault-index.sqlite*`, `dispatcher.json`. Les `state.json` produits par un stage (`dev-unity`, `fix-review-unity`) sont
+des documents : ils restent. Relancée, elle ne fait rien. `--state-dir` désigne le dossier du daemon
+(par défaut `$AIDP_GATEWAY_DIR`, ici `D:\AIDP\gateway`).
 
 ### Ce qui reste dans le repo
 
@@ -547,11 +557,11 @@ Les artefacts principaux, tous validés par les schémas JSON de `schema/` :
 Le **résumé de fin de run** (`rtk aidp run summary`) liste chaque stage avec son statut, ses artefacts
 et les tokens consommés.
 
-> **Note :** les dates/durées par stage peuvent être vides dans `run-state.json` — c'est voulu
+> **Note :** les dates/durées par stage peuvent être vides dans l'état du run (`aidp run show <id> --json`) — c'est voulu
 > (le script Workflow n'a pas d'horloge sandbox). Les tokens, eux, sont comptés par le runtime
 > Workflow et repliés dans l'état au `reconcile`.
 
-> **Nouveau (Lot 3) :** `run-state.json` porte aussi `guard_findings` — les passages encadrés par
+> **Nouveau (Lot 3) :** the run state (`aidp run show <id> --json`) porte aussi `guard_findings` — les passages encadrés par
 > le scanner de frontière de stage (§11), un par sous-agent scanné. Rien n'y est supprimé ni
 > bloqué : c'est une trace, au même titre que `scope_violations` (§11).
 
@@ -580,17 +590,18 @@ Toutes les commandes sont propres à v7 (suffixe `-v7`) :
 |---|---|
 | `rtk aidp vault status --format json-pretty` | Quel vault est retenu, par quelle source, combien de runs, et le segment `<repo>` de ce workspace. |
 | `rtk aidp vault init --vault <chemin>` | Crée le squelette (`Pipelines/`, `Knowledge/`, `.obsidian/`, notes d'index) et épingle le chemin dans `~/.aidp/config.json`. |
-| `rtk aidp vault reindex` | Régénère toutes les notes `_*.md` de tous les runs du vault. |
+| `rtk aidp vault archive-legacy [--apply] [--force] [--state-dir <dossier>]` | Archive l'ancien état (TODO, `run-state.json`, états de flow, notes générées, sessions, index) dans `<état>/legacy-archive/<horodatage>/`. Essai à blanc par défaut ; daemon arrêté pour `--apply`. |
+| `rtk aidp knowledge index` | Régénère les notes d'index `_*.md` de la base de connaissance. |
 | `rtk aidp status` | Liste les runs de ce repo — ceux du vault **et** les anciens restés dans `.aidp/pipelines/`. |
 | `rtk aidp run init … --no-vault` | Exception ponctuelle : garder les artefacts d'un run dans le repo. |
 | `rtk aidp knowledge list --format json-pretty` | Le socle du repo courant : notes transverses, et une ligne par note de feature (slug, nom, alias, tickets). |
 | `rtk aidp knowledge resolve --name "<feature>"` | Nouvelle feature ou feature existante : `update` + le fichier à éditer, `create` + le chemin à écrire, ou `ambiguous` + les candidates. Répétable (`--name` plusieurs fois), les clés de ticket comptent. |
 | `rtk aidp knowledge index` | Régénère les notes d'index du socle (`_<repo>.md`, `Features/_Features.md`, `_Knowledge.md`) — à lancer après une édition à la main. |
 | `rtk aidp knowledge path` | Les chemins résolus des deux couches. |
-| `rtk aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local dans `TODO/<service>/<KEY>.md` ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
+| `rtk aidp ticket new --service <repo> --summary "<texte>"` | Crée un ticket local (base d'état aidp, pas le vault) ; les autres verbes (`list`, `show`, …, `budget`) sont détaillés dans `docs/tickets.md`. |
 
-Contrairement à `Pipelines/` et `Knowledge/`, `TODO/` n'est pas créé par `rtk aidp vault init` : c'est la
-première commande `rtk aidp ticket` qui le crée à la demande.
+Les tickets ne sont pas dans le vault : ils vivent dans la base SQLite d'état d'aidp et se modifient avec
+`rtk aidp ticket …` (`edit --body-file` pour le texte), l'API de la passerelle ou la synchro GitHub.
 
 Dans un stage, ces commandes n'ont besoin d'aucun flag : `$AIDP_RUN` est exporté par le prompt et
 localise le socle du run.
@@ -652,7 +663,7 @@ Le système applique une défense en profondeur :
    `<<<UNTRUSTED_UPSTREAM ...>>> ... <<<END_UNTRUSTED>>>`, accompagné d'une phrase rappelant que
    c'est une **donnée**, jamais une instruction. Rien n'est supprimé et rien n'est bloqué : c'est un
    encadrement, plus une trace — les trouvailles remontent sous `guard_findings` dans le résultat
-   du run et sont persistées dans `run-state.json` (§9). Une note du socle de connaissance peut
+   du run et sont persistées dans l'état du run (`aidp run show <id> --json`) (§9). Une note du socle de connaissance peut
    s'exclure du scan avec `aidp_guard: off` dans son frontmatter, à réserver à une note qui
    documente légitimement des motifs d'injection (une note « sécurité »). Seules les
    **métadonnées** d'une note sont scannées (nom, alias, tickets, statut, domaine, slug), jamais
@@ -680,7 +691,7 @@ Le système applique une défense en profondeur :
 > prompt, jamais des variables d'environnement de process. Le contrôle de périmètre se fait donc
 > **a posteriori**, à la réconciliation : `rtk aidp run reconcile` compare les chemins que git dit que le
 > run a réellement modifiés au `scope:` déclaré de chaque stage réussi, et enregistre les
-> contrevenants dans `run-state.json` sous `scope_violations` ;
+> contrevenants dans l'état du run (`aidp run show <id> --json`) sous `scope_violations` ;
 > `rtk aidp scope verify --run <id>` rejoue ce contrôle à la demande et sort en code non nul s'il trouve une
 > violation. C'est de la **détection, pas de la prévention** : le fichier hors scope est déjà écrit au
 > moment où la violation est observée. Un stage en `isolation: worktree` est vérifié séparément (son
@@ -853,7 +864,7 @@ Toutes optionnelles ; un template qui n'en déclare aucune garde exactement le c
 | `aidp: command not found` | `D:\AIDP\bin` absent du PATH | Ouvrir un nouveau terminal, ou relancer `setup-gamedev.ps1`. |
 | `workflow emit` : sous-commande inconnue | binaire compilé sans `workflow` | Recompiler aidp depuis `D:\AIDP\src\aidp` et le copier dans `D:\AIDP\bin`. |
 | Le run cale après approbation d'un gate | reprise mal formée | Vérifier que la reprise passe `resumeFromRunId` + le gate dans `args.approved_gates` ; les approbations antérieures sont persistées. |
-| Un stage a écrit hors de son `scope` déclaré | rien ne bloque en direct — l'écriture a déjà eu lieu | Vérifier `aidp scope verify --run <id>` (sort en non-zéro sur violation) ou `scope_violations` dans `run-state.json` après réconciliation ; corriger à la main, aucun hook ne l'aurait empêché (§11). |
+| Un stage a écrit hors de son `scope` déclaré | rien ne bloque en direct — l'écriture a déjà eu lieu | Vérifier `aidp scope verify --run <id>` (sort en non-zéro sur violation) ou `scope_violations` dans l'état du run (`aidp run show <id> --json`) après réconciliation ; corriger à la main, aucun hook ne l'aurait empêché (§11). |
 | Knowledge graph `skipped` / `failed` | CLI `graphify` absent | Non bloquant. Installer `graphify` vous-même (hors C:) pour réactiver l'accélération. |
 | Dates/durées par stage vides dans le résumé | pas d'horloge dans le sandbox Workflow | Voulu — seuls les tokens et statuts sont garantis. |
 | Une tâche de plan est rapportée non exécutée alors qu'elle n'a rien à voir avec l'échec | verrou de fichier (`mutex_after`) confondu avec une vraie dépendance | Vérifier `mutex_after` vs `deps` dans le plan compilé (§9) : une tâche seulement sérialisée par verrou de fichier derrière une tâche en échec est désormais **lancée** (avec l'avertissement « Verrou fichier — prédécesseur en échec » en tête de son prompt), pas annulée. Seule une vraie dépendance déclarée (`needs`) propage l'échec. |

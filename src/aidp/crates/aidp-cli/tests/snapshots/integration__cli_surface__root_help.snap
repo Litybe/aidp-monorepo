@@ -22,9 +22,10 @@ Commands:
   mock         Run the local mock HTTP server
   workflow     v7 engine: compile a run into a Claude Code Workflow script
   vault        v7: the Obsidian vault that holds everything pipelines produce
+  state        The state database: re-point it at a vault that moved
   knowledge    v7: the per-project knowledge base — its two layers, and the create-or-update decision for a feature note
   gateway      The resident control plane: headless claude sessions, automations (cron / webhook / event), HTTP API + SSE for the viewer
-  ticket       The local ticket backlog under `<vault>/TODO/`, only ever written by `<BIN>`: an agent must never hand-edit a ticket's status or frontmatter
+  ticket       The ticket backlog, kept in the aidp state database and only ever written by `<BIN>`: an agent must never touch a ticket's state or text any other way
   flow         Ticket flows: validate a definition, start and drive a run through the daemon
   rag          RAG over the project corpus: index and search BIBLE, docs, C# code, runs and tickets
   mcp          MCP servers that give agent sessions native tools, such as `rag_search`

@@ -228,3 +228,8 @@ the release binary and installs it into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`).
 Agent personas, slash commands and skills are read from Claude's own directories
 (`~/.claude/agents`, `~/.claude/commands`, `~/.claude/skills`), never from the skill root.
 The skill root (`AIDP_SKILL_ROOT`) holds only the pipeline templates and flows.
+
+
+## Testing on a copy of a vault
+
+A copied `config.yaml` carries `github.repos`, `github.sync_minutes` and the label write-back of the original. Start the daemon and the CLI of a test copy with `AIDP_OFFLINE=1`: no `gh` process is spawned, `git push`, `git fetch` and `git pull` are refused, no label, comment, sync or PR action reaches GitHub, and the daemon logs `AIDP_OFFLINE is set: ...` once at startup. Also point `AIDP_GATEWAY_DIR` at a scratch state directory so the copy never shares the real database. On Windows, a `config.yaml` saved with a BOM or in UTF-16 is read normally; one that does not parse pauses the dispatcher and is left untouched (see `docs/tickets.md`, "Reading the file").

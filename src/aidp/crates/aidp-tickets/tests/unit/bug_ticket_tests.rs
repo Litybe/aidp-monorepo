@@ -191,10 +191,16 @@ fn issue(number: u64, title: &str, body: &str, labels: &[&str]) -> GithubIssue {
 /// A vault whose mirror `GH-272` is an art ticket already synced from `fake`.
 fn vault_with_parent(name: &str, fake: &FakeGithub) -> TempWorkspace {
     let workspace = TempWorkspace::new(name);
-    let todo = workspace.path().join("TODO");
-    std::fs::create_dir_all(&todo).unwrap();
-    std::fs::write(todo.join("config.yaml"), CONFIG).unwrap();
-    std::fs::write(todo.join("routing.yaml"), ROUTING).unwrap();
+    std::fs::write(
+        crate::config::config_file(workspace.path()).unwrap(),
+        CONFIG,
+    )
+    .unwrap();
+    std::fs::write(
+        crate::config::routing_file(workspace.path()).unwrap(),
+        ROUTING,
+    )
+    .unwrap();
     fake.issues.lock().unwrap().insert(
         0,
         issue(

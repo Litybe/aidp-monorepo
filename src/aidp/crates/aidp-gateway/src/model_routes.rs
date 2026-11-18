@@ -4,7 +4,7 @@
 
 use crate::http::App;
 use crate::models::constants::model_service::{
-    CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, SEGMENT_EMBED,
+    CODE_BATCH_TOO_LARGE, CODE_MODEL_MISSING, CODE_MODEL_STOPPED, RELOAD_WAIT_SECS, SEGMENT_EMBED,
     SEGMENT_EMBED_PENDING, SEGMENT_MODEL, SEGMENT_START, SEGMENT_STOP,
 };
 use crate::models::enums::ApiStatus;
@@ -99,7 +99,11 @@ fn embed(app: &App, body: &Value) -> Reply {
             format!("at most {EMBED_MAX_TEXTS} texts per call"),
         );
     }
-    let Some(embedder) = app.memory.embedder() else {
+    let Some(embedder) = app
+        .memory
+        .model()
+        .embedder_waiting(std::time::Duration::from_secs(RELOAD_WAIT_SECS))
+    else {
         return failure(
             ApiStatus::Conflict,
             CODE_MODEL_STOPPED,

@@ -11,7 +11,7 @@ use std::io::Read;
 const STDIN_MARKER: &str = "-";
 const NO_BODY: &str = "`aidp ticket comment` needs --body-file or --body";
 const NO_REPOS: &str =
-    "no GitHub repository configured: set `github.repos` in <vault>/TODO/config.yaml or pass --repo";
+    "no GitHub repository configured: set `github.repos` in the state directory's config.yaml or pass --repo";
 
 /// Everything `aidp ticket sync` accepts.
 pub struct SyncArgs {
@@ -22,6 +22,7 @@ pub struct SyncArgs {
 
 /// `aidp ticket sync --source github`: prints the report.
 pub fn sync(store: &TicketStore, args: SyncArgs) -> anyhow::Result<CommandOutput> {
+    aidp_core::offline::ensure_online()?;
     if args.repo.is_none() && store.config().github.repos.is_empty() {
         anyhow::bail!(NO_REPOS);
     }
@@ -39,12 +40,14 @@ pub fn sync(store: &TicketStore, args: SyncArgs) -> anyhow::Result<CommandOutput
 
 /// `aidp ticket label <key> <state>`.
 pub fn label(store: &TicketStore, key: &str, state: &str) -> anyhow::Result<CommandOutput> {
+    aidp_core::offline::ensure_online()?;
     let outcome = github_sync::label_ticket(store, &GhIssuePort::new(), key, state)?;
     Ok(CommandOutput::text(serde_json::to_string(&outcome)?))
 }
 
 /// `aidp ticket close <key>`: closes the issue of a mirror, once.
 pub fn close(store: &TicketStore, key: &str) -> anyhow::Result<CommandOutput> {
+    aidp_core::offline::ensure_online()?;
     let outcome = aidp_tickets::bug_ticket::close(store, &GhIssuePort::new(), key)?;
     Ok(CommandOutput::text(serde_json::to_string(&outcome)?))
 }
@@ -57,6 +60,7 @@ pub fn comment(
     body: Option<&str>,
     cost_footer: bool,
 ) -> anyhow::Result<CommandOutput> {
+    aidp_core::offline::ensure_online()?;
     comment_with(
         store,
         &GhIssuePort::new(),

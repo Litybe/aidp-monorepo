@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 tempfile.workspace = true
 aidp-agents = { path = "../aidp-agents" }
+aidp-state = { path = "../aidp-state" }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [[bin]]

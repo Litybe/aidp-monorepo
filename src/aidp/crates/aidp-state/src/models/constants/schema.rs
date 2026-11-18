@@ -1,0 +1,16 @@
+/// Pragma holding how many migrations ran.
+pub const PRAGMA_USER_VERSION: &str = "user_version";
+
+/// Ordered migrations: `user_version` N means the first N ran. Append a file and one line.
+pub const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_meta.sql"),
+    include_str!("../../../migrations/0002_tickets.sql"),
+    include_str!("../../../migrations/0003_runs.sql"),
+    include_str!("../../../migrations/0004_flows.sql"),
+    include_str!("../../../migrations/0005_sessions.sql"),
+    include_str!("../../../migrations/0006_ticket_updates.sql"),
+    include_str!("../../../migrations/0007_ticket_text_dirty.sql"),
+    include_str!("../../../migrations/0008_revisions_and_legacy.sql"),
+    include_str!("../../../migrations/0009_imported_notes_by_path.sql"),
+    include_str!("../../../migrations/0010_ticket_events_by_instant.sql"),
+];

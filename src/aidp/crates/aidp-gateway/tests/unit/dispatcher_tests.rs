@@ -139,11 +139,13 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         projects,
         bus,
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: Some(skill_root),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
@@ -431,29 +433,27 @@ fn dispatcher_with_snapshot(
         projects,
         bus: bus.clone(),
         state: Mutex::new(DispatcherState::default()),
+        last_written_state: Mutex::new(None),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
     (d, bus, vault_ws, state_ws)
 }
 
-/// The persisted dispatcher state file of the vault at `vault_root`.
-fn dispatcher_state_file(vault_root: &Path) -> PathBuf {
-    vault_root
-        .join("TODO")
-        .join(".state")
-        .join("dispatcher.json")
+/// The persisted dispatcher state of the vault at `vault_root`, `None` before the first write.
+fn persisted_dispatcher_state(vault_root: &Path) -> Option<Value> {
+    aidp_tickets::state_access::load_document(vault_root, META_DISPATCHER_STATE)
 }
 
 #[test]
 fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
     let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("busy-held", None);
-    let state_file = dispatcher_state_file(vault_ws.path());
 
     let busy_report = {
         let _held = d.tick_lock.lock().unwrap();
@@ -464,7 +464,7 @@ fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
     assert_eq!(busy_report["lastReason"], json!("test"));
     assert_eq!(busy_report["launched"], json!([]));
     assert!(
-        !state_file.exists(),
+        persisted_dispatcher_state(vault_ws.path()).is_none(),
         "a busy tick must not write the dispatcher state"
     );
     let tick_events = bus
@@ -474,9 +474,6 @@ fn tick_reports_busy_without_side_effects_while_another_tick_holds_the_lock() {
         .count();
     assert_eq!(tick_events, 0, "a busy tick must not emit dispatcher.tick");
 }
-
-const TODO_DIR: &str = "TODO";
-const CONFIG_FILE: &str = "config.yaml";
 
 #[test]
 fn tick_runs_normally_once_the_lock_is_released() {
@@ -655,7 +652,8 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 
     assert!(outcome);
     let config_text =
-        std::fs::read_to_string(vault_ws.path().join(TODO_DIR).join(CONFIG_FILE)).unwrap();
+        std::fs::read_to_string(aidp_tickets::config::config_file(vault_ws.path()).unwrap())
+            .unwrap();
     assert!(
         config_text.contains(PAUSED_CONFIG_LINE),
         "config.yaml must hold the paused flag: {config_text}"
@@ -678,7 +676,7 @@ fn set_paused_change_writes_config_refreshes_cache_and_emits_once() {
 #[test]
 fn set_paused_keeps_the_comments_of_config_yaml() {
     let (d, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-comments", None);
-    let path = vault_ws.path().join(TODO_DIR).join(CONFIG_FILE);
+    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
     let original = "# header comment kept
 dispatcher:
   # why paused
@@ -700,6 +698,25 @@ dispatcher:
         assert!(text.contains(kept), "`{kept}` lost: {text}");
     }
     assert!(text.contains("paused: true"), "{text}");
+}
+
+#[test]
+fn set_paused_refuses_an_invalid_config_and_leaves_the_file_untouched() {
+    let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-invalid", None);
+    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let broken = b"\xEF\xBB\xBFdispatcher:\n  paused: [unclosed\n";
+    std::fs::write(&path, broken).unwrap();
+
+    let error = d.set_paused(true, TEST_PAUSE_ACTOR).unwrap_err();
+
+    assert!(error.to_string().contains("untouched"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+    assert!(paused_changed_events(&bus).is_empty());
+    let report = d.tick_local("invalid-config");
+    assert_eq!(report["mode"], json!("paused"));
+    assert_eq!(report["launched"], json!([]));
+    assert!(report["configError"].is_string());
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
 }
 
 #[test]
@@ -850,11 +867,13 @@ fn dispatcher_waiting_with_template(
         projects,
         bus: bus.clone(),
         state: Mutex::new(state),
+        last_written_state: Mutex::new(None),
         skill_root: Some(skill_root.to_path_buf()),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
@@ -1124,15 +1143,10 @@ fn dispatcher_paused_with_template(
         s.mode = "normal".to_string();
         s.wait_until = None;
     }
-    // `TicketStore::open` creates `TODO/` (and a default `config.yaml`)
-    // on first use — do that once so the directory exists before this
-    // overwrites the file.
-    TicketStore::open(d.vault_root.as_path()).expect("open store to create TODO/");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
+    aidp_tickets::testing::write_config(
+        d.vault_root.as_path(),
         "dispatcher:\n  paused: true\n  slots: 5\n",
-    )
-    .unwrap();
+    );
     (d, bus, vault_ws, state_ws, skill_ws)
 }
 
@@ -1188,11 +1202,7 @@ fn it_forced_start_during_pause_still_respects_the_slot_ceiling() {
     let _claude = stub_claude_bin();
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) =
         dispatcher_paused_with_template("pause-no-slot");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
-        "dispatcher:\n  paused: true\n  slots: 0\n",
-    )
-    .unwrap();
+    aidp_tickets::testing::write_config(&d.vault_root, "dispatcher:\n  paused: true\n  slots: 0\n");
 
     let _project_ws = TempWorkspace::new("dispatcher-force-project-pause-no-slot");
     let project_dir = _project_ws.path();
@@ -1264,15 +1274,10 @@ fn dispatcher_normal_with_bad_permission_mode(
         s.mode = "normal".to_string();
         s.wait_until = None;
     }
-    // `TicketStore::open` creates `TODO/` (and a default `config.yaml`) on
-    // first use — do that once so the directory exists before this
-    // overwrites the file.
-    TicketStore::open(d.vault_root.as_path()).expect("open store to create TODO/");
-    std::fs::write(
-        d.vault_root.join("TODO").join("config.yaml"),
+    aidp_tickets::testing::write_config(
+        &d.vault_root,
         "dispatcher:\n  permission_mode: not-a-real-mode\n  slots: 5\n",
-    )
-    .unwrap();
+    );
     (d, bus, vault_ws, state_ws, skill_ws)
 }
 
@@ -1305,9 +1310,7 @@ fn it_start_failed_is_recorded_with_reason_and_non_empty_detail() {
     );
 
     // The persisted `.state/dispatcher.json` carries the same shape.
-    let state_file = dispatcher_state_file(d.vault_root.as_path());
-    let persisted: Value =
-        serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    let persisted = persisted_dispatcher_state(d.vault_root.as_path()).unwrap();
     let persisted_skipped = persisted["lastPlan"]["skipped"]
         .as_array()
         .expect("lastPlan.skipped must be an array");
@@ -1377,11 +1380,8 @@ mod run_correlation {
             "vault_root": vault.to_string_lossy(),
             "stages": [],
         });
-        std::fs::write(
-            dir.join("run-state.json"),
-            serde_json::to_string(&state).unwrap(),
-        )
-        .unwrap();
+        aidp_core::run::testing::seed_state_json(&dir, &(serde_json::to_string(&state).unwrap()))
+            .unwrap();
     }
 
     /// A captured run id wins over the run that started nearest in time.
@@ -1653,4 +1653,115 @@ fn only_final_native_statuses_end_a_ticket() {
         native_outcome(NativeRunStatus::Done),
         Some(lifecycle::SessionOutcome::Done)
     ));
+}
+
+const IDLE_READ_BUDGET: u64 = 3;
+const STATE_DB_PREFIX: &str = "state.db";
+
+/// The stamps of `dir` without the database files, whose own counters are checked apart.
+fn files_stamps(
+    dir: &Path,
+) -> std::collections::BTreeMap<String, (u64, Option<std::time::SystemTime>)> {
+    let mut stamps = aidp_testkit::tree_stamps(dir);
+    stamps.retain(|name, _| !name.starts_with(STATE_DB_PREFIX));
+    stamps
+}
+
+#[test]
+fn an_idle_tick_reads_a_few_rows_writes_nothing_and_touches_no_file() {
+    let (dispatcher, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("idle-tick", None);
+    dispatcher.tick("warm-up");
+    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    let sessions = aidp_state::StateDb::shared(&aidp_state::db_path(state_ws.path())).unwrap();
+    let files_before = (
+        files_stamps(vault_ws.path()),
+        files_stamps(vault_ws.state_dir()),
+        files_stamps(state_ws.path()),
+    );
+    let (tickets_before, sessions_before) = (tickets.io_counts(), sessions.io_counts());
+
+    dispatcher.tick("idle");
+
+    let (tickets_after, sessions_after) = (tickets.io_counts(), sessions.io_counts());
+    assert_eq!(
+        tickets_after.1, tickets_before.1,
+        "an idle tick writes nothing"
+    );
+    assert_eq!(
+        sessions_after.1, sessions_before.1,
+        "an idle tick writes no session"
+    );
+    let reads = tickets_after.0 - tickets_before.0 + sessions_after.0 - sessions_before.0;
+    assert!(reads <= IDLE_READ_BUDGET, "{reads} reads in one idle tick");
+    let files_after = (
+        files_stamps(vault_ws.path()),
+        files_stamps(vault_ws.state_dir()),
+        files_stamps(state_ws.path()),
+    );
+    assert_eq!(files_after, files_before);
+}
+
+#[test]
+fn a_plan_built_from_a_shared_in_progress_list_does_not_read_it_again() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("shared-list", None);
+    let store = TicketStore::open(vault_ws.path()).unwrap();
+    let tickets = aidp_state::resolve_for_vault(vault_ws.path()).unwrap().0;
+    dispatcher.build_plan(&store, None);
+
+    let before = tickets.io_counts();
+    dispatcher.build_plan(&store, None);
+    let alone = tickets.io_counts().0 - before.0;
+
+    let before = tickets.io_counts();
+    dispatcher.build_plan(&store, Some(Vec::new()));
+    let shared = tickets.io_counts().0 - before.0;
+
+    assert_eq!(alone, shared + 1, "one in-progress query is saved");
+}
+
+const BACKLOG_PER_STATUS: [(Status, usize); 4] = [
+    (Status::Done, 150),
+    (Status::Cancelled, 80),
+    (Status::Blocked, 40),
+    (Status::InReview, 30),
+];
+const IDLE_STATEMENT_BUDGET: usize = 4;
+
+fn seed_backlog(vault_root: &Path) {
+    let mut number = 0;
+    for (status, count) in BACKLOG_PER_STATUS {
+        for _ in 0..count {
+            number += 1;
+            let mut ticket = aidp_tickets::testing::sample_ticket(&format!("LOC-{number}"), "svc");
+            ticket.status = status;
+            aidp_tickets::testing::seed_ticket(vault_root, &ticket, "# body\n");
+        }
+    }
+}
+
+#[test]
+fn an_idle_tick_over_a_realistic_backlog_runs_a_bounded_number_of_statements() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("idle-backlog", None);
+    seed_backlog(vault_ws.path());
+    dispatcher.tick("warm-up");
+
+    aidp_state::statement_trace::start();
+    dispatcher.tick("idle");
+    let statements = aidp_state::statement_trace::finish();
+
+    let writes: Vec<&String> = statements
+        .iter()
+        .filter(|sql| {
+            let head = sql.trim_start().to_ascii_uppercase();
+            ["INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN"]
+                .iter()
+                .any(|verb| head.starts_with(verb))
+        })
+        .collect();
+    assert!(writes.is_empty(), "an idle tick wrote: {writes:?}");
+    assert!(
+        statements.len() <= IDLE_STATEMENT_BUDGET,
+        "{} statements in one idle tick: {statements:#?}",
+        statements.len()
+    );
 }

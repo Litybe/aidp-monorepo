@@ -1,5 +1,5 @@
 //! Routing a GitHub issue (or an existing local `Ticket`) to a route, per
-//! `TODO/routing.yaml`'s `rules:` table (lot 8a, vision §5.3). See
+//! `routing.yaml`'s `rules:` table (lot 8a, vision §5.3). See
 //! [`crate::config::Routing`] for the file format and the load-time
 //! tolerance contract; this module only defines the facts a rule matches
 //! against, the rule shape, and [`route`] itself.

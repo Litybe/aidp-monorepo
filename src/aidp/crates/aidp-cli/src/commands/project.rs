@@ -20,7 +20,7 @@ fn stack(path: PathBuf) -> anyhow::Result<CommandOutput> {
     if !path.is_dir() {
         return Err(Error::NotFound(format!("{MISSING_DIRECTORY}: {}", path.display())).into());
     }
-    let absolute = std::fs::canonicalize(&path)?;
+    let absolute = aidp_state::plain_path(&std::fs::canonicalize(&path)?);
     let report = ProjectStack {
         stack: aidp_core::stack::detect_project(&absolute),
         path: absolute.display().to_string(),

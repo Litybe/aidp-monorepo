@@ -22,7 +22,7 @@ checkout.
 | `doc` | `<project>/Docs/**/*.md`, `README.md` | same |
 | `code` | `<project>/Assets/**/*.cs` | one chunk per method; a type keeps its fields and properties in `Type` / `Type (members)` chunks |
 | `run` | `<vault>/Pipelines/<repo>/**` (`md`, `json`, `txt`, `yaml`) | headings, else by size |
-| `ticket` | `<vault>/TODO/<repo>/*.md` | headings |
+| `ticket` | the summary and body of each ticket of the state database, path `tickets/<KEY>.md` (see [Ticket texts](#ticket-texts)) | headings |
 | `knowledge` | `<vault>/Knowledge/<repo>/**/*.md`, and `<vault>/Knowledge/_global/**/*.md` under the project `_global` | headings, note title first (see [Knowledge notes](#knowledge-notes)) |
 | `memory` | active memories | one chunk per memory, rewritten on every change |
 
@@ -229,7 +229,7 @@ mapping without `enabled` stays off.
   ticket route, else the route of the role.
 - Retrieval: the hybrid retriever when the embedding model runs in the daemon, BM25 otherwise, through
   `MemoryManager::context` (memories first, then excerpts, under the stage budget).
-- Frozen: the block of each stage is stored in `run-state.json` under `stage_knowledge` the first time
+- Frozen: the block of each stage is stored in the stored run state under `stage_knowledge` the first time
   the script is emitted (an empty string when nothing matched), so a re-emit, a resume or a gate gives
   the same prompt. A block never fails a compile: any error logs a warning and leaves the stage
   without it.
@@ -266,6 +266,11 @@ The model takes about 0.5 GB of RAM, so it is loaded once, by the gateway daemon
   model is installed; saved in `<AIDP_GATEWAY_DIR>/memory/model.json`), or on `aidp memory model start`
   (also the studio button). `aidp memory model stop` drops it and frees the memory.
 - The daemon uses it directly for its own search, ingestion and the knowledge blocks of native runs.
+- A model that nobody used for 15 minutes is unloaded (`idle_unload_minutes` in `memory/model.json`, absent
+  means 15, `0` keeps it loaded for good; read when the model loads). The next use starts it again: the
+  daemon's own search is lexical until it has loaded, while the re-index worker, ingestion and
+  `POST /api/embed` wait up to 60 s for it. `autostart` still decides whether it loads at start; a model
+  stopped by `aidp memory model stop` stays stopped.
 - Every other caller (`rag index`, `rag search`, `memory context`, the knowledge blocks frozen by `aidp
   run` and `workflow emit`, `memory sync`, the `SubagentStart` hook) uses `RemoteEmbedder`, which asks
   `POST /api/embed` of the daemon (`AIDP_GATEWAY_URL`, default `http://127.0.0.1:3001`, `AIDP_UI_TOKEN`
@@ -297,6 +302,19 @@ the next `rag index`. A memory rewritten by `memory add/edit/...` has no vector 
 `rag index`; BM25 still finds it meanwhile. The daemon embeds the memories of a project and of `_global`
 right after the ingestion of a finished run.
 
+### Ticket texts
+
+The summary and body of every ticket are indexed as the `ticket` source from the state database, never
+from files. A trigger on the `tickets` table records the key in `ticket_text_dirty` whenever a ticket is
+created or its summary or body changes, whichever process wrote it (a status change records nothing).
+After each dispatcher tick the daemon queues one job on the re-index worker when that table is not empty
+and the model runs; the job chunks each pending text (`# <KEY> - <summary>` then the body), skips a text
+whose hash is unchanged, embeds the new chunks, and clears the entries it indexed. The first time a
+database is served, every existing ticket is queued once (`meta` row `ticket_text_seeded`), and the chunks
+of the old file-based ticket index are dropped. With the model not running, nothing is read and nothing is
+queued; the entries wait. The project key is the registered project of the ticket's service, else the
+service name.
+
 The vector side does not read `chunk_vectors` row by row. Per database file, project and model, the
 process keeps the vectors as one contiguous f32 matrix with the parallel chunk rowids, loaded by one
 ordered scan (the load is logged: project, vectors, bytes, `elapsed_ms`); the cosine runs in RAM with
@@ -306,6 +324,14 @@ is bumped by triggers on every insert, update or delete of `chunk_vectors` and o
 chunk's project or source, whichever process writes; each search reads it (one row) and reloads the
 matrix when it moved, so a stale matrix is never served. The knowledge block freeze opens the store and
 installs the glossary once for all the stages of a run.
+
+The matrices are bounded. A matrix costs `n * (4 * dim + 17)` bytes (`n` vectors, `dim` components of 4
+bytes, plus the rowid, the norm and the source): about 1 KiB a vector with the 256-dimension default model,
+so 50 000 chunks take about 50 MB. A matrix not used for 10 minutes is dropped by a sweeper thread (which
+ends when the cache is empty), at most 4 matrices and 256 MiB are kept, the least recently used going first
+(the matrix being used stays). An idle daemon therefore holds no vectors; the next search reloads them.
+A file database is read through one shared read-only connection (a concurrent or nested read opens a
+temporary one).
 
 `GET /api/memory/model` never counts chunks in the request: it serves the coverage (`chunks`) it
 holds, and a request older than one second behind starts one background refresh. The refresh reuses

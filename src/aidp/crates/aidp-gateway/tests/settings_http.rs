@@ -14,15 +14,26 @@ const ROUTING_PATH: &str = "/api/settings/routing";
 const MODELS_PATH: &str = "/api/settings/models";
 const UNKNOWN_PATH: &str = "/api/settings/unknown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
-const TODO_DIR: &str = "TODO";
 const CONFIG_FILE: &str = "config.yaml";
 const ROUTING_FILE: &str = "routing.yaml";
+const AUTOMATIONS_FILE: &str = "automations.json";
+const CORRUPT_AUTOMATIONS: &str = "[{ \"id\": \"broken";
 const SEEDED_MARKER: &str = ".defaults-seeded";
 const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 const STATUS_OK: u16 = 200;
 const STATUS_BAD_REQUEST: u16 = 400;
 const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_NOT_FOUND: u16 = 404;
+const STATUS_CONFLICT: u16 = 409;
+const PAUSE_PATH: &str = "/api/dispatcher/pause";
+const TICK_PATH: &str = "/api/dispatcher/tick";
+const DISPATCHER_PATH: &str = "/api/dispatcher";
+const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+const MISTYPED_CONFIG: &str = "budget: [1, 2]
+dispatcher: 5
+";
+const BROKEN_CONFIG: &str = "dispatcher:\n  paused: [unclosed\nbudget: {\n";
 
 struct Daemon {
     handle: ServeHandle,
@@ -52,12 +63,25 @@ impl Daemon {
         self.call(ureq::get(&self.url(path)).call())
     }
 
+    fn post(&self, path: &str) -> (u16, Value) {
+        self.call(ureq::post(&self.url(path)).send_json(json!({})))
+    }
+
+    fn post_body(&self, path: &str, body: Value) -> (u16, Value) {
+        self.call(ureq::post(&self.url(path)).send_json(body))
+    }
+
     fn put(&self, path: &str, body: Value) -> (u16, Value) {
         self.call(ureq::put(&self.url(path)).send_json(body))
     }
 
     fn text(&self, name: &str) -> String {
-        fs::read_to_string(self.vault.join(TODO_DIR).join(name)).unwrap()
+        fs::read_to_string(
+            aidp_tickets::state_access::state_dir(&self.vault)
+                .unwrap()
+                .join(name),
+        )
+        .unwrap()
     }
 
     fn change_events(&self) -> Vec<Value> {
@@ -73,17 +97,19 @@ impl Daemon {
 }
 
 fn boot(tag: &str, read_only: bool) -> Daemon {
+    boot_with_automations(tag, read_only, None)
+}
+
+fn boot_with_automations(tag: &str, read_only: bool, automations: Option<&str>) -> Daemon {
     let vault = Box::leak(Box::new(TempWorkspace::new(tag)));
     let vault_root = vault.path().to_path_buf();
-    fs::create_dir_all(vault_root.join(TODO_DIR)).unwrap();
-    fs::write(vault_root.join(TODO_DIR).join(CONFIG_FILE), CONFIG_FIXTURE).unwrap();
-    fs::write(
-        vault_root.join(TODO_DIR).join(ROUTING_FILE),
-        ROUTING_FIXTURE,
-    )
-    .unwrap();
     let state = Box::leak(Box::new(TempWorkspace::new(&format!("{tag}-state"))));
+    fs::write(state.path().join(CONFIG_FILE), CONFIG_FIXTURE).unwrap();
+    fs::write(state.path().join(ROUTING_FILE), ROUTING_FIXTURE).unwrap();
     fs::write(state.path().join(SEEDED_MARKER), "").unwrap();
+    if let Some(text) = automations {
+        fs::write(state.path().join(AUTOMATIONS_FILE), text).unwrap();
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
@@ -222,5 +248,124 @@ fn an_unknown_section_is_a_404() {
     let daemon = boot("settings-unknown", false);
 
     assert_eq!(daemon.get(UNKNOWN_PATH).0, STATUS_NOT_FOUND);
+    daemon.handle.stop();
+}
+
+impl Daemon {
+    fn config_path(&self) -> PathBuf {
+        aidp_tickets::state_access::state_dir(&self.vault)
+            .unwrap()
+            .join(CONFIG_FILE)
+    }
+}
+
+#[test]
+fn an_invalid_config_is_never_rewritten_and_leaves_the_dispatcher_inert() {
+    let daemon = boot("settings-invalid-config", false);
+    let mut broken = UTF8_BOM.to_vec();
+    broken.extend_from_slice(BROKEN_CONFIG.as_bytes());
+    fs::write(daemon.config_path(), &broken).unwrap();
+
+    let (status, reply) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
+    assert_eq!(status, STATUS_CONFLICT, "{reply}");
+    let (status, reply) = daemon.post_body(PAUSE_PATH, json!({ "paused": true }));
+    assert_eq!(status, STATUS_CONFLICT, "{reply}");
+    assert_eq!(reply["code"], "conflict");
+    let (status, tick) = daemon.post(TICK_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(tick["mode"], "paused");
+    assert_eq!(tick["launched"], json!([]));
+    assert!(tick["configError"].as_str().unwrap().contains(CONFIG_FILE));
+    let (_, state) = daemon.get(DISPATCHER_PATH);
+    assert_eq!(state["paused"], true);
+    assert!(state["configError"].as_str().unwrap().contains(CONFIG_FILE));
+    let (_, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(diagnostics["config"]["ok"], false);
+    assert_eq!(diagnostics["ok"], false);
+    assert!(diagnostics["config"]["error"]
+        .as_str()
+        .unwrap()
+        .contains(CONFIG_FILE));
+
+    assert_eq!(fs::read(daemon.config_path()).unwrap(), broken);
+    daemon.handle.stop();
+}
+
+#[test]
+fn a_get_of_an_invalid_file_answers_409_instead_of_defaults() {
+    let daemon = boot("settings-get-invalid", false);
+    fs::write(daemon.config_path(), BROKEN_CONFIG).unwrap();
+    fs::write(
+        daemon.config_path().with_file_name(ROUTING_FILE),
+        BROKEN_CONFIG,
+    )
+    .unwrap();
+
+    for path in [BUDGET_PATH, MODELS_PATH, ROUTING_PATH] {
+        let (status, reply) = daemon.get(path);
+        assert_eq!(status, STATUS_CONFLICT, "{path}: {reply}");
+        assert_eq!(reply["code"], "conflict", "{path}");
+    }
+    let (_, budget) = daemon.get(BUDGET_PATH);
+    assert!(
+        budget["error"].as_str().unwrap().contains(CONFIG_FILE),
+        "{budget}"
+    );
+    let (_, routing) = daemon.get(ROUTING_PATH);
+    assert!(
+        routing["error"].as_str().unwrap().contains(ROUTING_FILE),
+        "{routing}"
+    );
+    daemon.handle.stop();
+}
+
+#[test]
+fn a_get_of_a_config_that_does_not_deserialize_answers_409_instead_of_defaults() {
+    let daemon = boot("settings-get-mistyped", false);
+    fs::write(daemon.config_path(), MISTYPED_CONFIG).unwrap();
+
+    for path in [BUDGET_PATH, MODELS_PATH] {
+        let (status, reply) = daemon.get(path);
+        assert_eq!(status, STATUS_CONFLICT, "{path}: {reply}");
+        assert_eq!(reply["code"], "conflict", "{path}");
+        assert!(
+            reply["error"].as_str().unwrap().contains(CONFIG_FILE),
+            "{reply}"
+        );
+    }
+    daemon.handle.stop();
+}
+
+#[test]
+fn a_config_saved_with_a_bom_is_read_and_edited_in_place() {
+    let daemon = boot("settings-bom-config", false);
+    let mut bytes = UTF8_BOM.to_vec();
+    bytes.extend_from_slice(CONFIG_FIXTURE.as_bytes());
+    fs::write(daemon.config_path(), &bytes).unwrap();
+
+    let (status, before) = daemon.get(BUDGET_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(before["budget"]["per_ticket"]["code"], 3_000_000);
+    let (_, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(diagnostics["config"]["ok"], true);
+    let (status, _) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
+    assert_eq!(status, STATUS_OK);
+    assert!(daemon.text(CONFIG_FILE).contains("slots: 5"));
+    daemon.handle.stop();
+}
+
+#[test]
+fn diagnostics_lists_a_gateway_document_that_cannot_be_read() {
+    let daemon = boot_with_automations("settings-corrupt-doc", false, Some(CORRUPT_AUTOMATIONS));
+    let (status, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(diagnostics["ok"], false);
+    let documents = diagnostics["documents"].as_array().unwrap();
+    assert_eq!(documents.len(), 1, "{diagnostics}");
+    assert_eq!(documents[0]["file"], AUTOMATIONS_FILE);
+    assert!(documents[0]["error"]
+        .as_str()
+        .unwrap()
+        .contains(AUTOMATIONS_FILE));
     daemon.handle.stop();
 }

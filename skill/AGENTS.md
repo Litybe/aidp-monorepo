@@ -58,7 +58,7 @@ Follow `SKILL.md`. The rules that must never bend:
   - `awaiting_plan`: record the runId, re-run `rtk aidp workflow emit`, resume. Not an error.
   - `paused`: record the runId first, then relay `envelope.summary` and its questions; stop.
 - Never create or edit a vault `_*.md` note: `aidp` generates them.
-- Never edit `status:`/`autopilot:` in a `TODO/**` note by hand; use `rtk aidp ticket status`.
+- Never touch ticket state or text other than through `rtk aidp ticket …` (tickets live in the aidp state database, not in the vault).
 
 ## Changing templates, agents or commands
 

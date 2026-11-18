@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-agents"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-cli"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -50,6 +50,7 @@ dependencies = [
  "aidp-gateway",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
  "aidp-workspace-hack",
@@ -74,8 +75,9 @@ dependencies = [
 
 [[package]]
 name = "aidp-core"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
+ "aidp-state",
  "aidp-testkit",
  "aidp-workspace-hack",
  "anyhow",
@@ -86,6 +88,7 @@ dependencies = [
  "once_cell",
  "proptest",
  "regex",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -99,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-flows"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -109,13 +112,14 @@ dependencies = [
 
 [[package]]
 name = "aidp-gateway"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
  "aidp-flows",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
  "aidp-workspace-hack",
@@ -143,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-integrations"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-core",
  "aidp-testkit",
@@ -169,9 +173,10 @@ dependencies = [
 
 [[package]]
 name = "aidp-memory"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-core",
+ "aidp-tickets",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
@@ -193,28 +198,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-state"
+version = "7.13.0"
+dependencies = [
+ "aidp-state",
+ "aidp-workspace-hack",
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "aidp-testkit"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-agents",
+ "aidp-state",
  "aidp-workspace-hack",
  "tempfile",
 ]
 
 [[package]]
 name = "aidp-tickets"
-version = "7.11.0"
+version = "7.13.0"
 dependencies = [
  "aidp-core",
+ "aidp-state",
  "aidp-testkit",
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
  "insta",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2",
  "tempfile",
  "thiserror",
  "tracing",
@@ -238,10 +260,12 @@ dependencies = [
  "quote",
  "rand",
  "rand_chacha",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_core",
  "serde_json",
+ "smallvec",
  "syn",
  "time",
  "time-macros",

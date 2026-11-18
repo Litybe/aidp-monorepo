@@ -17,7 +17,7 @@ pub struct CurrentGate {
 }
 
 impl CurrentGate {
-    /// A gate whose resume anchor is recorded in `run-state.json`.
+    /// A gate whose resume anchor is recorded in the stored run state.
     pub fn persisted(stage: &str) -> Self {
         CurrentGate {
             stage: Some(stage.to_string()),

@@ -1,4 +1,4 @@
-//! Persisted run state types (`run-state.json`).
+//! Persisted run state types (stored in the `runs` table).
 
 use crate::clock::Clock;
 use crate::cost::PriceTable;

@@ -6,13 +6,16 @@ use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
-use rusqlite::{params, Connection, OpenFlags, Transaction};
+use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
+const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
+const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
 /// Path of the database under a gateway state directory.
 pub fn db_path(gateway_dir: &Path) -> PathBuf {
@@ -23,6 +26,8 @@ pub fn db_path(gateway_dir: &Path) -> PathBuf {
 pub struct MemoryStore {
     connection: Mutex<Connection>,
     path: Option<PathBuf>,
+    reader: Mutex<Option<Connection>>,
+    reader_opens: AtomicUsize,
 }
 
 impl MemoryStore {
@@ -47,22 +52,47 @@ impl MemoryStore {
 
     fn prepare(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
+        Self::enable_wal(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let store = Self {
             connection: Mutex::new(connection),
             path,
+            reader: Mutex::new(None),
+            reader_opens: AtomicUsize::new(0),
         };
         store.migrate()?;
         Ok(store)
+    }
+
+    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
+    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
+    fn enable_wal(connection: &Connection) -> Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
+        loop {
+            match connection.pragma_update(None, "journal_mode", "WAL") {
+                Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == rusqlite::ErrorCode::DatabaseBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => return Ok(other?),
+            }
+        }
     }
 
     fn migrate(&self) -> Result<()> {
         let mut connection = self.lock();
         let current: usize = connection.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
         for (index, script) in MIGRATIONS.iter().enumerate().skip(current) {
-            let transaction = connection.transaction()?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let applied: usize =
+                transaction.pragma_query_value(None, USER_VERSION, |row| row.get(0))?;
+            if applied > index {
+                continue;
+            }
             transaction.execute_batch(script)?;
             transaction.pragma_update(None, USER_VERSION, index + 1)?;
             transaction.commit()?;
@@ -88,17 +118,56 @@ impl MemoryStore {
         self.path.as_deref()
     }
 
-    /// Runs a read; a file database gets its own read-only connection (WAL), so reads never wait on writers.
+    /// Runs a read; a file database is read through one read-only connection (WAL, so reads never
+    /// wait on writers) kept for the next read. A read that starts while another holds it opens a
+    /// temporary connection instead.
     pub fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let Some(path) = &self.path else {
             return work(&self.lock());
         };
+        let Ok(mut shared) = self.reader.try_lock() else {
+            return work(&Self::open_reader(path)?);
+        };
+        if shared.is_none() {
+            *shared = Some(Self::open_reader(path)?);
+            self.reader_opens.fetch_add(1, Ordering::Relaxed);
+        }
+        let result = match shared.as_ref() {
+            Some(connection) => work(connection),
+            None => return Err(MemoryError::Conflict(READER_UNAVAILABLE.to_string())),
+        };
+        if result.is_err() {
+            *shared = None;
+        }
+        result
+    }
+
+    /// Folds the `-wal` file into the database and truncates it: the shared read connection is
+    /// closed first so it cannot hold the log. A no-op for an in-memory database.
+    pub fn checkpoint(&self) -> Result<()> {
+        if self.path.is_none() {
+            return Ok(());
+        }
+        if let Ok(mut shared) = self.reader.try_lock() {
+            *shared = None;
+        }
+        self.lock()
+            .query_row(WAL_CHECKPOINT_TRUNCATE, [], |row| row.get::<_, i64>(0))?;
+        Ok(())
+    }
+
+    /// How many times the shared read connection was opened.
+    pub fn reader_opens(&self) -> usize {
+        self.reader_opens.load(Ordering::Relaxed)
+    }
+
+    fn open_reader(path: &Path) -> Result<Connection> {
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        work(&connection)
+        Ok(connection)
     }
 
     /// Runs a write inside one transaction, committed when `work` succeeds.

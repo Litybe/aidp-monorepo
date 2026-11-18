@@ -13,7 +13,7 @@ The workspace launches agents by building a `claude` command line inside the gat
 3. Pin the `claude` argv with a golden test. It does not change.
 4. Add `FakeProvider` to `aidp-testkit` for tests without an LLM.
 5. Read configuration from the `providers` key of `~/.aidp/config.json`. Resolve in this order: stage `provider:`, template `settings.providers.<role>`, launch override, `providers.default`, `claude`. Refuse an unknown provider by name.
-6. Report provider health in `aidp doctor` and in `GET /api/health`.
+6. Report provider health in `aidp doctor` and in `GET /api/diagnostics`.
 
 ## Consequences
 

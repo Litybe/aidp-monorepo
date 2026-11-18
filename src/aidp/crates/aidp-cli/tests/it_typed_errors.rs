@@ -7,7 +7,6 @@
 //! daemon, and an illegal ticket transition leaving the board untouched.
 
 use crate::common;
-use aidp_testkit::snapshot_tree;
 use common::*;
 use std::fs;
 use std::path::Path;
@@ -119,24 +118,26 @@ fn gateway_status_names_the_unreachable_daemon_and_the_remedy() {
 }
 
 /// Non-regression: an illegal ticket status transition is refused and
-/// leaves the `TODO/` tree byte-for-byte unchanged.
+/// leaves the ticket unchanged.
 #[test]
-fn illegal_ticket_transition_is_refused_and_leaves_the_board_unchanged() {
+fn illegal_ticket_transition_is_refused_and_leaves_the_ticket_unchanged() {
     let ws = workspace();
 
     let demo_dir = ws.child("vault").join("Pipelines").join("demo");
     fs::create_dir_all(&demo_dir).expect("creating the demo service dir should succeed");
 
-    let ticket_path = ws.child("vault").join("TODO").join("demo").join("LOC-1.md");
-    fs::create_dir_all(ticket_path.parent().unwrap()).expect("creating TODO/demo should succeed");
-    fs::write(
-        &ticket_path,
-        "---\naidp: ticket\nkey: LOC-1\nsource: local\ntype: Task\nsummary: Test\nstatus: done\npriority: Medium\nservice: demo\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\nBody\n",
-    )
-    .expect("writing LOC-1.md should succeed");
-
-    let demo_ticket_dir = ws.child("vault").join("TODO").join("demo");
-    let snapshot_before = snapshot_tree(&demo_ticket_dir);
+    seed_ticket(
+        &ws,
+        "LOC-1",
+        "demo",
+        aidp_tickets::model::Status::Done,
+        "Body\n",
+    );
+    let state_of = || {
+        let (ticket, body, _) = ticket_store(&ws).get("LOC-1").unwrap();
+        format!("{ticket:?}|{body}")
+    };
+    let snapshot_before = state_of();
 
     let mut cmd = aidp(&ws);
     cmd.arg(TICKET_CMD)
@@ -162,9 +163,9 @@ fn illegal_ticket_transition_is_refused_and_leaves_the_board_unchanged() {
         "output should mention 'not a legal transition', got stdout: {stdout}, stderr: {stderr}"
     );
 
-    let snapshot_after = snapshot_tree(&demo_ticket_dir);
+    let snapshot_after = state_of();
     assert_eq!(
         snapshot_before, snapshot_after,
-        "a refused transition should not modify any file under TODO/demo"
+        "a refused transition should not modify the ticket"
     );
 }

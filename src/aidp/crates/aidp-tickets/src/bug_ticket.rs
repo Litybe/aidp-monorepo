@@ -314,16 +314,17 @@ pub fn create_allowing(
     let _ = port.comment(&meta.repo, meta.number, &note);
 
     // The sync derives the same blocker from the marker; writing it now closes the gap until then.
-    let (mut fresh, body, extra) = store.get(parent_key)?;
-    if let Some(github) = fresh.github.as_mut() {
-        if !github.blocked_by.iter().any(|link| link.key == bug_key) {
-            github.blocked_by.push(BlockerLink {
-                key: bug_key.clone(),
-                state: IssueState::Open,
-            });
+    store.update(parent_key, |fresh, _, _| {
+        if let Some(github) = fresh.github.as_mut() {
+            if !github.blocked_by.iter().any(|link| link.key == bug_key) {
+                github.blocked_by.push(BlockerLink {
+                    key: bug_key.clone(),
+                    state: IssueState::Open,
+                });
+            }
         }
-    }
-    store.save(&mut fresh, &body, &extra)?;
+        Ok(())
+    })?;
 
     Ok(BugOutcome {
         bug: bug_key,
@@ -359,7 +360,7 @@ pub fn rearm(
     now: DateTime<Utc>,
 ) -> anyhow::Result<RearmOutcome> {
     let (_, meta) = github_of(store, parent_key)?;
-    let (mut parent, body, mut frontmatter) = store.get(parent_key)?;
+    let (_, _, frontmatter) = store.get(parent_key)?;
     let previous = rearm_of(&frontmatter);
     if let Some(last) = previous
         .as_ref()
@@ -401,11 +402,14 @@ pub fn rearm(
     }
     let added = forgiven.len() - before;
     let record = BugRearm { at: now, forgiven };
-    frontmatter.insert(
-        serde_yaml::Value::String(BUG_REARM_KEY.to_string()),
-        serde_yaml::to_value(&record)?,
-    );
-    store.save(&mut parent, &body, &frontmatter)?;
+    let record_value = serde_yaml::to_value(&record)?;
+    store.update(parent_key, |_, _, extra| {
+        extra.insert(
+            serde_yaml::Value::String(BUG_REARM_KEY.to_string()),
+            record_value,
+        );
+        Ok(())
+    })?;
     Ok(RearmOutcome {
         parent: parent_key.to_string(),
         rearmed: true,
@@ -425,21 +429,14 @@ fn release_parent(store: &TicketStore, key: &str, meta: &crate::models::github_m
         Some(repo) => repo.key_of(parent_number),
         None => format!("{DEFAULT_KEY_PREFIX}-{parent_number}"),
     };
-    let Ok((mut parent, body, extra)) = store.get(&parent_key) else {
-        return;
-    };
-    let mut changed = false;
-    if let Some(github) = parent.github.as_mut() {
-        for link in github.blocked_by.iter_mut().filter(|link| link.key == key) {
-            if link.state != IssueState::Closed {
+    let _ = store.update(&parent_key, |parent, _, _| {
+        if let Some(github) = parent.github.as_mut() {
+            for link in github.blocked_by.iter_mut().filter(|link| link.key == key) {
                 link.state = IssueState::Closed;
-                changed = true;
             }
         }
-    }
-    if changed {
-        let _ = store.save(&mut parent, &body, &extra);
-    }
+        Ok(())
+    });
 }
 
 /// What `close` did.

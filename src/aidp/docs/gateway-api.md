@@ -1,6 +1,6 @@
 # Gateway HTTP API
 
-`aidp gateway serve` runs a resident daemon (default `http://127.0.0.1:3001`) that owns every
+`aidp gateway serve` runs a resident daemon (one per state directory: it holds `daemon.lock` there while it runs) (default `http://127.0.0.1:3001`) that owns every
 session, project, automation and preset — see `crates/aidp-gateway/src/http.rs`. The viewer
 proxies `/api/*` to it verbatim; the daemon accepts each path with or without the `/api` prefix, so
 every route below works both as `GET /api/sessions` and `GET /sessions`. The one exception is a
@@ -12,7 +12,7 @@ State lives under `$AIDP_GATEWAY_DIR`, or `~/.aidp/gateway` when that variable i
 `automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json` (the
 persisted queue entries, keyed by `projectId`), `rate-limit.jsonl` (the append-only rate-limit
 change log behind `GET /api/usage/rate-limit`). The daemon seeds no default automation.
-`GET /api/health` reports this directory's total size by walking it recursively.
+`GET /api/diagnostics` reports this directory's path only; the daemon never walks it.
 
 `GET /api/gateway/status` reports `vault` as an absolute, normalized path, or `null` when the vault is
 disabled (`AIDP_VAULT` set to `off`, `none`, `0`, `false` or `-`, case-insensitive) or unresolved. The
@@ -206,7 +206,7 @@ The consequence for testing: a test that forgets `ServeHandle::stop()` leaves th
 
 The daemon's start/stop contract is exercised by integration tests in `crates/aidp-gateway/tests/http_contract.rs` and primitives pinned in `tests/util_primitives.rs`. Two standing constraints apply when extending them:
 
-1. `GET /api/health` is off-limits from a test binary. The endpoint re-executes `<current_exe> doctor --format json-compact`, which in a test binary resolves to the test binary itself (which has no `doctor` subcommand). Each probe is bounded at 5s, both probes run concurrently and their results are cached for 30s, so a cold health check costs at most one 5s timeout. Integration tests verify the route exists; in-process harnesses omit it to keep the test budget under 60s.
+1. `GET /api/diagnostics` is off-limits from a test binary. The endpoint re-executes `<current_exe> doctor --format json-compact`, which in a test binary resolves to the test binary itself (which has no `doctor` subcommand). Each probe is bounded at 5s, both probes run concurrently and their results are cached for 30s, so a cold health check costs at most one 5s timeout. `GET /api/health` is a pure in-memory liveness probe and is safe to call. Integration tests verify the diagnostics route exists; in-process harnesses omit it to keep the test budget under 60s.
 
 2. No assertion may depend on a response body's size from SSE endpoints (e.g., `GET /api/sessions/:id/stream`). The event stream pads each batch with `pad_sse_batch` to smooth out timing variations; response sizes are not load-bearing and vary per batch. Assertions must extract and compare individual event payloads instead.
 
@@ -277,6 +277,25 @@ secrets**: neither satisfies the other's check.
 Startup prints a warning when `AIDP_UI_TOKEN` is unset, mirroring the existing `AIDP_HOOK_TOKEN`
 warning, and a second warning when read-only mode is on. The CLI client (`client.rs`) sends
 `Authorization: Bearer $AIDP_UI_TOKEN` on every request when that variable is set.
+
+## Shutdown route
+
+`POST /api/gateway/shutdown` stops the daemon through the same ordered path as Ctrl+C: the request
+sends on the stop channel `serve()` already waits on, then flows, native runs and sessions are
+stopped and their threads joined. The process exits with the Ctrl+C exit code (`0`).
+
+- Access: the gate of every mutating route. Read-only mode answers `403`; an `Origin` outside the
+  allowlist answers `403`; a daemon started with a required token answers `401` without
+  `X-Aidp-Token` or `Authorization: Bearer`.
+- Loopback only: a peer that is not a loopback address (or whose address is unknown) gets
+  `403 {"error": "shutdown is accepted from the loopback address only"}`, token or not, so a phone on
+  the LAN cannot stop a daemon bound to `0.0.0.0`.
+- Answer: `202 {"stopping": true, "alreadyStopping": false}`, sent and flushed before the stop is
+  requested. The listener closes once the ordered stop reaches it.
+- Idempotent: a call while the daemon is already stopping answers `202` with
+  `"alreadyStopping": true`.
+
+`aidp gateway stop [--url <daemon>]` calls it.
 
 ## Request body bound — LOC-25
 
@@ -428,8 +447,8 @@ capped at 300 s. A scan that finds the run clears the entry.
 `automations.bus`, `dispatcher.timer`, `dispatcher.bus` and `runs.watcher` — run each iteration inside
 `catch_unwind` (`threads::guarded`). A panic ends that iteration, is logged as
 `[gateway] resident loop <name> panicked: <message>` and counted, and the loop goes on. The
-shutdown checks stay outside the guard. `GET /api/health` reports the live loops and the panic count
-under `threads` (see [`GET /api/health`](#get-apihealth)).
+shutdown checks stay outside the guard. `GET /api/diagnostics` reports the live loops and the panic count
+under `threads` (see [`GET /api/diagnostics`](#get-apidiagnostics)).
 
 ## The session record
 
@@ -607,7 +626,7 @@ names the allowed values:
   current executable). The launch is refused before anything is queued or spawned; see
   [Spawning claude](#spawning-claude).
 
-Dispatcher-started sessions go through the same validation (`<vault>/TODO/config.yaml`
+Dispatcher-started sessions go through the same validation (`config.yaml` of the state directory
 `dispatcher.model` / `dispatcher.permission_mode`): a typo there fails the launch loudly instead of
 being normalised. This is deliberate.
 The body also accepts an optional `contextFrom` (**Lot 6a**) — see
@@ -702,12 +721,14 @@ The current `SessionRecord`. `404` on an unknown id.
 
 ### `GET /api/sessions/:id/events`
 
-The full event list recorded so far (live in-memory buffer while running, the persisted JSONL
-otherwise). `404` on an unknown id.
+The events recorded so far: the in-memory window while the session is running and nothing was evicted,
+else the tail of the persisted JSONL (at most 8 MiB). A running session keeps only its most recent 1000
+events or 4 MiB in memory; the log file holds all of them. `404` on an unknown id.
 
 ### `GET /api/sessions/:id/stream`
 
-Server-Sent Events: replays every event recorded so far, then follows live, ending with
+Server-Sent Events: replays every event recorded so far (from the JSONL log, 200 at a time, then from the
+in-memory window), then follows live, ending with
 `{"type": "done", "status": ..., "exitCode": ...}` once the session finishes. `404` on an unknown id.
 
 ### `POST /api/sessions/:id/reply`
@@ -831,12 +852,9 @@ when the session resolves to no run at all.
 
 **The link is an inference, not a foreign key.** The daemon never receives the CLI's
 `workflow_run_id` — nothing is persisted on the session record naming its run. Instead, on every
-request, the route walks `<vault>/Pipelines/*/*/*/run-state.json` and matches a session to a run by
-exact `workspace_root` == session `cwd`, then picks the candidate whose `started_at` is nearest the
-session's own `startedAt` (a run started up to 120s before the session, or up to 30 minutes after
-it; further than that, no match). The response's `match.by` and `match.deltaSeconds` say which
+request, the route looks the run up by primary key in the `runs` table of the state database (the captured run id, else the Workflow run id) and checks that its `workspace_root` equals the session `cwd`. The response's `match.by` and `match.deltaSeconds` say which
 criterion fired and how far apart the two timestamps were. Because nothing is stored, a run that is
-replayed or moved to a different `run-state.json` mtime is simply re-matched on the next request
+replayed is simply re-matched on the next request
 instead of going silently stale.
 
 Response body:
@@ -849,10 +867,10 @@ Response body:
 | `feature` | string | |
 | `runDir` | string | Absolute path to the run's directory in the vault. |
 | `workspaceRoot` | string | |
-| `startedAt` | string | ISO timestamp, from the run's own `run-state.json`. |
-| `workflowRunId` | string? | `null` when the run-state file has none. |
-| `status` | string | `pending` \| `running` \| `paused` \| `done` \| `failed` (see the normalisation rule below; `paused` when a gate is pending or when `workflow-result.json` reports an `awaiting_gate` stop whose anchor `run-state.json` never recorded, `failed` when the last workflow status was `failed`). |
-| `currentGate` | object? | `{stage, anchorPersisted: true}` when `run-state.json` has a pending gate. `{stage, anchorPersisted: false, workflowRunId, resumeCommand}` when the run stopped at a gate but `run-state.json` has neither a pending gate nor a Workflow run id: the gate is read from `workflow-result.json`, and `resumeCommand` is `aidp run record-resume --run <runId> --from-result <runDir>/workflow-result.json`. Otherwise `null`. |
+| `startedAt` | string | ISO timestamp, from the stored run state. |
+| `workflowRunId` | string? | `null` when the stored run state has none. |
+| `status` | string | `pending` \| `running` \| `paused` \| `done` \| `failed` (see the normalisation rule below; `paused` when a gate is pending or when `workflow-result.json` reports an `awaiting_gate` stop whose anchor the stored run state never recorded, `failed` when the last workflow status was `failed`). |
+| `currentGate` | object? | `{stage, anchorPersisted: true}` when the stored run state has a pending gate. `{stage, anchorPersisted: false, workflowRunId, resumeCommand}` when the run stopped at a gate but the stored run state has neither a pending gate nor a Workflow run id: the gate is read from `workflow-result.json`, and `resumeCommand` is `aidp run record-resume --run <runId> --from-result <runDir>/workflow-result.json`. Otherwise `null`. |
 | `stageCount` | number | |
 | `doneCount` | number | Stages with wire status `done`. |
 | `stages[]` | array | One entry per stage (below). |
@@ -944,7 +962,7 @@ Two launch decisions worth knowing:
 
 ### `GET /api/usage`
 
-Aggregates token/cost usage across sessions (`usage.rs`, a pure function over the session records —
+Aggregates token/cost usage across sessions (`usage.rs`, a pure fold over the session records, read 256 at a time so memory stays flat —
 `SessionManager::search` is untouched by this Lot). Query parameters:
 
 | Param | Meaning |
@@ -979,7 +997,7 @@ The bucket `key` depends on `groupBy`:
 | `origin` | the session's `origin.kind` | |
 | `ticket` | the session's `origin.ref`, which is the ticket key (`GH-<n>`) for the sessions of a flow | The literal `"unknown"` for a session with no `origin.ref`. |
 | `model` | the session's `model` | The literal `"unknown"` when the session pinned none. |
-| `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from `usage` in each `run-state.json` under `<vault>/Pipelines/*/<ticket>/*/`; a stage bucket counts stage rows, not sessions. |
+| `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from the `run_stages` rows of the runs of the ticket (`runs.feature`); a stage bucket counts stage rows, not sessions. |
 | `route` | the route of the ticket (`code`, `art`, `map`, `doc`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
 
 Ordering: `day` buckets sort ascending by key; every other grouping sorts by `totalTokens`
@@ -1049,24 +1067,12 @@ of answering `404`. Never read-only restricted (a `GET`).
 ### Read latency
 
 The cost, usage and Pixellab routes (`/api/usage`, `/api/tickets/:key/cost`, `/api/pixellab/balance`)
-read `vault_index`, an in-memory index of `<vault>/Pipelines/<repo>/<ticket>/<run>/`: per run its
-route, its stage rows and its Pixellab usage and balance. The daemon builds it at startup on a
-background thread, then refreshes it incrementally on a background thread when a read finds it older
-than 15 s (a run is read again only when its `run-state.json` or its directory changed) and on
-`run.started`, `run.stage_changed` and `run.ended`. The ticket ceilings (`budget.per_ticket`,
-`budget.pixellab.per_ticket`) read the runs of the ticket again before they decide.
-
-The index is persisted in SQLite, `<gateway dir>/memory/vault-index.sqlite` (next to `memory.db`, WAL,
-`PRAGMA user_version` checked: another version drops and rebuilds it). One row per run keyed by its
-directory (repo, ticket, run id, route, the `run-state.json` size and mtime and the directory mtime
-that decide staleness, Pixellab usage, newest balance) and one row per stage row. At startup the
-daemon loads it at once, so the routes answer from it without walking the vault, then runs the
-incremental refresh in the background: it stats each run, reads again only the changed ones, and
-writes the changed runs and deletes the vanished ones in one transaction. Reads stay on the
-in-memory index; SQLite is only its persistence. The run files remain the source of truth (the
-`aidp` CLI writes them from other processes) and the database is a cache: if it cannot be opened it
-is deleted and recreated, and if that fails the daemon logs a warning and keeps the in-memory
-behaviour. Response shapes do not change.
+read the `runs` and `run_stages` tables of the state database with SQL (aggregates by ticket, repo, model,
+stage and route). Nothing is scanned at startup and nothing is kept in memory: there is no vault index, no
+`vault-index.sqlite` and no walk of `Pipelines/`. The Pixellab usage a stage wrote in its
+`pixellab-usage.json` is read once when the stage settles (or on `aidp run reconcile`) and recorded on the
+run row (`runs.pixellab`, `runs.pixellab_balance`); the routes read those columns. The ticket ceilings
+(`budget.per_ticket`, `budget.pixellab.per_ticket`) query the same tables before they decide.
 
 `GET /api/worktrees`, `GET /api/tickets/:key/pr`, `GET /api/catalog/templates|flows[/:id]`,
 `GET /api/memory` and `GET /api/unity/status` are served stale-while-revalidate (`swr_cache.rs`): the
@@ -1128,7 +1134,7 @@ vault is remembered 20 seconds. `balance` is the first numeric value found under
 
 ### Ticket ceiling (`budget.per_ticket`)
 
-`<vault>/TODO/config.yaml`:
+`config.yaml` of the state directory:
 
 ```yaml
 budget:
@@ -1149,7 +1155,7 @@ ceiling the step goes `waiting_human` with reason `ticket-budget` and an inbox e
 pour GH-12 : tokens 3100000 / 3000000. Continuer ?" with the choices `approve` and `reject`; the bus
 publishes `ticket.budget_exceeded` (`key`, `ticket`, `step`, `what`, `used`, `limit`) next to the usual
 `flow.step_changed` and `flow.waiting_you`. `approve` raises the ceiling of that ticket only (what it
-already used plus one more allowance, kept in `<vault>/TODO/.state/ticket-budget.json`) and starts the
+already used plus one more allowance, kept in the `tickets.ticket_ceilings` row of the state database) and starts the
 step. `reject` escalates the run: the ticket becomes `blocked` with `blocked_reason: budget`. Manual
 requests are never held. The ceilings and what the ticket used are in `budget` and `pixellab` of
 `GET /api/tickets/:key/cost`.
@@ -1294,10 +1300,10 @@ other route in this API.
 
 | Route | Role |
 |---|---|
-| `GET /api/dispatcher` | `.state/dispatcher.json` — as of **Lot 10a** its `budget` object carries the persisted verdict from the last tick; the verdict lives in the state file itself now, rather than being injected by the handler. |
+| `GET /api/dispatcher` | the dispatcher state, kept in the `dispatcher_state` row of the state database (written only when its content changes, `lastTickAt` excepted) — as of **Lot 10a** its `budget` object carries the persisted verdict from the last tick; the verdict lives in the state file itself now, rather than being injected by the handler. |
 | `GET /api/dispatcher/budget` | **Lot 10a.** The token-budget verdict explainer: both rolling windows (utilization and reset instant), the thresholds in force, the reserve per run (and whether it is learned or the static config default), the count of dispatcher sessions not yet reflected in the last usage snapshot, the persisted verdict, and the per-template learned-reserve stats. A `GET`, so it is allowed under `AIDP_READ_ONLY` — unlike `pause`/`resume`/`tick`. Served by `Dispatcher::budget_json` (`dispatcher.rs`). |
 | `GET /api/dispatcher/plan` | Dry-run plan; launches nothing. |
-| `POST /api/dispatcher/pause` / `/resume` / `/tick` | Control. `pause` and `resume` write `dispatcher.paused` in `TODO/config.yaml`; see below. |
+| `POST /api/dispatcher/pause` / `/resume` / `/tick` | Control. `pause` and `resume` write `dispatcher.paused` in `config.yaml` (state directory); see below. |
 
 Same auth and read-only rules as above: the three `GET` routes are unaffected by `AIDP_READ_ONLY`;
 `POST /api/dispatcher/pause`, `/resume` and `/tick` are mutating and therefore `403` in read-only
@@ -1316,7 +1322,7 @@ dispatcher pause never calls it.
 |---|---|
 | `200` | Body `{"paused": boolean}`: the effective state after the write. A call that changes nothing answers `200` without writing. |
 | `400` | The body is absent, the JSON is invalid, or `paused` is not a boolean. Nothing changes. |
-| `500` | `TODO/config.yaml` cannot be written. |
+| `500` | `config.yaml` (state directory) cannot be written. |
 
 **`POST /api/dispatcher/resume`** takes no body and answers the same `200` with `{"paused": false}`.
 
@@ -1335,10 +1341,10 @@ returns at once, without waiting:
 { "mode": "busy", "lastReason": "api", "launched": [], "skipped": [] }
 ```
 
-A busy tick touches neither the store nor `.state/dispatcher.json` and emits no `dispatcher.tick`
+A busy tick touches neither the store nor the dispatcher state row and emits no `dispatcher.tick`
 event. A bus-triggered tick dropped this way is picked up by the next timer tick.
 
-`GET /api/dispatcher` returns `.state/dispatcher.json` verbatim — as of Lot 10a that includes a
+`GET /api/dispatcher` returns the dispatcher state document verbatim — as of Lot 10a that includes a
 persisted `budget` object (`aidp_tickets::dispatcher_state::BudgetState`), empty (`"verdict": ""`)
 until the dispatcher's first budget-aware tick:
 
@@ -1393,6 +1399,15 @@ value fed the last tick's decision — that provenance is not itself persisted. 
 
 ### `GET /api/health`
 
+Pure liveness probe, answered from memory: no disk access, no subprocess, no lock a slow task can hold.
+Same auth rules as every other route.
+
+```json
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.13.0" }
+```
+
+### `GET /api/diagnostics`
+
 One-shot rollup of daemon health for a diagnostics/status page. Not exempt from the auth gate — a
 gated health endpoint cannot itself diagnose a token misconfiguration from off-loopback, but the
 operator checking it is expected to be on loopback.
@@ -1412,7 +1427,7 @@ operator checking it is expected to be on loopback.
   },
   "providers": [{ "id": "claude", "program": "claude", "found": true, "version": "<string or null>" }],
   "claudeLogin": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" },
-  "stateDir": { "path": "…", "bytes": 123456, "files": 42 },
+  "stateDir": { "path": "…" },
   "sessions": { "running": 1, "orphaned": 3 },
   "auth": { "uiTokenConfigured": true, "readOnly": false },
   "threads": {
@@ -1434,7 +1449,7 @@ operator checking it is expected to be on loopback.
 | `hooks.webhooksEnabled` | bool | `AIDP_HOOK_TOKEN` is set. |
 | `hooks.hooksInstalled` | bool | Read from doctor's own `hooks_installed` check. |
 | `claudeLogin` | object | Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
-| `stateDir.bytes` / `stateDir.files` | number | A recursive walk of the state directory, not a sum of known filenames. |
+| `stateDir.path` | string | The state directory. Its size is no longer computed. |
 | `sessions.running` / `sessions.orphaned` | number | Live count and count of `running`-at-boot records not yet cleaned up. |
 | `auth.uiTokenConfigured` | bool | Whether `AIDP_UI_TOKEN` is set. |
 | `auth.readOnly` | bool | Whether `AIDP_READ_ONLY` is on. |
@@ -1512,7 +1527,7 @@ the dispatcher skips the ticket with that reason.
 **Copied local files.** After a creation (not a reuse), untracked files matching
 `dispatcher.worktree_copy` are copied from the project checkout, never overwriting. Default:
 `.claude/settings.local.json` and `.aidp/*.json`. A wildcard is honoured in the last path segment
-only. Set the list in `<vault>/TODO/config.yaml` (see [tickets](tickets.md#worktrees-and-the-cap)).
+only. Set the list in `config.yaml` of the state directory (see [tickets](tickets.md#worktrees-and-the-cap)).
 
 **Sessions.**
 
@@ -1554,7 +1569,7 @@ saves any unsaved work, then removes the worktree and its branch (see
 [tickets](tickets.md#worktree-lifecycle)). The daemon also sweeps every `.worktree` under
 `<vault>/Pipelines/*/*/` at startup and on `POST /api/health/cleanup`, removing those whose ticket
 is `done`, `cancelled` or unknown. The cleanup response gains `worktrees: {removed[], failed[]}`.
-A failed removal appears in `GET /api/health` under `worktreesRemoveFailed`, as rows
+A failed removal appears in `GET /api/diagnostics` under `worktreesRemoveFailed`, as rows
 `{key, path, error, attempts}`.
 
 CLI: `aidp gateway worktrees list [--project <id>]` and `aidp gateway worktrees prune [--dry-run]`.
@@ -1568,7 +1583,7 @@ automation's `Action::Launch`. Its value is a **gateway session id** — not a v
 On start, the gateway resolves that session id to its vault run using the same
 `workspace_root` + `started_at` match `GET /api/sessions/:id/run` already uses, then appends a
 `## Contexte du run précédent` block to the new session's prompt: each stage's `summary` from
-`run-state.json`, plus the artefacts `study.md`, `plan.md`, `context.md` and `exploration.md`
+the stored run state, plus the artefacts `study.md`, `plan.md`, `context.md` and `exploration.md`
 wherever the stage directories hold them. The block is budgeted: 8 000 characters per document,
 24 000 characters for the whole block, tail-truncated with `[... tronqué]` when a limit is hit.
 
@@ -2329,8 +2344,8 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.answered` | session summary | The pending question was answered. |
 | `session.turn_end` | summary + `isError`, `costUsd`, `usage` | One turn completed. |
 | `session.changes` | `{sessionId, fileCount}` | **Lot 2a.** Emitted at every `turn_end`; `fileCount` is the number of entries in `git status --porcelain` for the session's `cwd`. Emitted even when `fileCount` is `0`, so a subscriber can distinguish "nothing changed" from "no event". Computed on a detached thread — it never slows the session transport. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` starts firing on it too, and will see its trigger rate rise. |
-| `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the run-state file's mtime per running session, so it never slows the session transport. |
-| `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string `run-state.json` stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
+| `session.run` | `{sessionId, runId, status, stage, stageStatus, doneCount, stageCount, currentGate}` | **Lot 3a.** Fires only for a `running` session that resolves to a vault run (`runs::resolve_run`, same workspace_root/started_at inference as `GET /api/sessions/:id/run`), and only when its stages or `currentGate` actually changed since the last poll — not on every tick. `stage`/`stageStatus` are the name/status of the first stage currently `running`, or both absent when none is. Computed on a detached thread (`runs::start_watcher`): a 5-second poll of the `revision` column of the run row (one primary-key read per running session; nothing is read while no session runs), so it never slows the session transport. |
+| `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
 | `preset.saved` | `{presetId, name}` | **Lot 1a.** Emitted by `POST /api/presets` (create or update). |
@@ -2557,7 +2572,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
   so new model ids need no code change. De-duplicating the three PATH resolvers and a
   `ProcessRunner` seam are LOC-32/LOC-36, not this Lot.
 
-- **`GET /api/health` is deliberately not exercised in in-process tests.** It shells out to `<current_exe> doctor`, which in a test binary is the test binary itself, and costs up to ~5s on a cold cache. Integration tests that verify the health route exist; in-process harnesses omit that route.
+- **`GET /api/diagnostics` is deliberately not exercised in in-process tests.** It shells out to `<current_exe> doctor`, which in a test binary is the test binary itself, and costs up to ~5s on a cold cache. Integration tests that verify the health route exist; in-process harnesses omit that route.
 - **A session fixture missing a non-`serde(default)` field is silently dropped by `SessionManager::load`.** The loader deserializes to `Option<SessionRecord>`, and an incomplete fixture rounds to `None` — the entire session file is skipped without error or warning. Fixtures used in tests must be complete and structurally valid, and the test must assert the fixture's presence before relying on it.
 - **`unread` defaults to `false` and `PATCH` is its only writer in this Lot.** Auto-marking a
   session unread when new output arrives (and clearing it on view) is a viewer-side policy left to
@@ -2648,7 +2663,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **`aidp doctor` is a shell-out, deliberately.** The gateway crate has no `aidp-core` dependency,
   and `fn doctor` is private to the bin crate, so an in-process call is impossible without either
   dependency.
-- **`GET /api/health` is gated even though that limits its own usefulness as a diagnostic.** A
+- **`GET /api/diagnostics` is gated even though that limits its own usefulness as a diagnostic.** A
   misconfigured `AIDP_UI_TOKEN` makes the health check itself 401 from off-loopback — accepted
   because the operator checking it is expected to be on loopback.
 - **No gateway section exists yet in `USER-GUIDE.md` or `README.md`.** Creating one is out of this
@@ -2694,15 +2709,16 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
   — the budget guard is the whole answer to running out of window, not a stopgap until one is
   bought.
 - **The journal file is the source of truth for progress, not the `stream-json` stream and not
-  `run-state.json`.** Three candidates were measured before choosing. The `stream-json` stream does
+  the stored run state.** Three candidates were measured before choosing. The `stream-json` stream does
   carry signal during a background Workflow run — `system` messages with subtype `task_started` and
   `background_tasks_changed`, and `{"type":"tool_progress","heartbeat":true,...}` lines landing in
   the session's generic `raw` event arm — but none of them names a phase, an agent or a run, and the
   gateway's `system` handler keeps only `subtype`/`sessionId`/`model`/`tools`. The stream gives
-  liveness, never progress — present but insufficient, not absent. `run-state.json` moves only at
-  pause and at end, since the emitted Workflow script never re-saves state while it runs, so the
-  existing `session.run` poll cannot see inside a running stage; it stays as-is and is unaffected by
-  this event. `journal.jsonl` is written incrementally: it was observed holding a `started` line for
+  liveness, never progress — present but insufficient, not absent. The run row of the state database
+  changes (its `revision` goes up) only when the run state is saved, at a stage end, a gate, a pause
+  and the end, since the emitted Workflow script never re-saves state while it runs, so the
+  existing `session.run` poll of that revision cannot see inside a running stage; it stays as-is and is
+  unaffected by this event. `journal.jsonl` is written incrementally: it was observed holding a `started` line for
   a stage that was still running, with its `result` line not yet present, and its full line
   vocabulary is `launched`, `started`, `result`, `failed`. The run's transcript directory is named
   outright in the Workflow tool result, so the gateway resolves it by parsing that text — no
@@ -2805,7 +2821,7 @@ Published on every change of the holder or of the waiters:
 
 ## Settings — `/api/settings/{routing,budget,models}`
 
-The three routes read and write `TODO/routing.yaml` and `TODO/config.yaml` of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
+The three routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
 
 `PUT` takes a partial body. Every value is checked first: the keys and types against the daemon's own config types, the ranges, the times, the regular expressions and the route, track and tier names. Refused values are reported together, nothing is written, and the answer is `400`:
 
@@ -2814,7 +2830,7 @@ The three routes read and write `TODO/routing.yaml` and `TODO/config.yaml` of th
   "errors": [ { "path": "budget.per_ticket.code", "message": "must be a token count: a number, or text such as 3M or 500k" } ] }
 ```
 
-`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone.
+`path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`.
 
 On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is always `false`: the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" }`. `PUT` is refused in read-only mode (`403`).
 
@@ -2953,8 +2969,8 @@ worker (`rag.reindexed` carries `"trigger": "run"`).
 
 ### Catch-up at start
 
-At start the daemon scans `<vault>/Pipelines/<repo>/` (4 levels) of every registered project for
-`native-run.json` records with an `endedAt` in the last 30 days (200 runs at most, newest first), ingests
+At start the daemon queries the `runs` table (an index on `ended_at_ms`) of every registered project for
+daemon runs that ended in the last 30 days (200 runs at most, newest first), ingests
 each run exactly as above (the ledger skips what was already ingested) and queues one re-index per
 project (`"trigger": "catch-up"`). It runs on its own thread; nothing waits for it.
 
@@ -2975,8 +2991,10 @@ otherwise. The daemon uses the same instance for its own search, ingestion and n
 
 The state is `stopped`, `loading` (a background thread reads the files), `running` or `error` (the load
 failed, `error` holds the message). Stopping drops the model and frees its memory, also while it loads.
-`autostart` is saved in `<state dir>/memory/model.json` (`{"autostart": bool}`); it defaults to true when
-the model is installed, and the daemon loads the model at start when it is true. Errors use the flat
+`autostart` is saved in `<state dir>/memory/model.json` (`{"autostart": bool, "idle_unload_minutes"?: n}`);
+it defaults to true when the model is installed, and the daemon loads the model at start when it is true.
+`idle_unload_minutes` (default 15, `0` never) unloads a model unused for that long; the next use loads it
+again. Changing `autostart` keeps it. Errors use the flat
 `{error, code}` body.
 
 | Route | Body | Answer |

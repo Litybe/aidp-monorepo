@@ -1,0 +1,182 @@
+use super::*;
+use crate::models::constants::schema::{MIGRATIONS, PRAGMA_USER_VERSION};
+use std::sync::Arc;
+
+const TABLE: &str = "CREATE TABLE IF NOT EXISTS rows (id INTEGER PRIMARY KEY, value TEXT NOT NULL)";
+const INSERT: &str = "INSERT INTO rows (value) VALUES (?1)";
+const COUNT: &str = "SELECT COUNT(*) FROM rows";
+const META_KEY: &str = "k";
+const META_VALUE: &str = "v";
+const THREADS: usize = 8;
+const ROWS_PER_THREAD: usize = 50;
+const FAILURE: &str = "boom";
+
+fn pragma_i64(db: &StateDb, name: &str) -> i64 {
+    db.read(|c| Ok(c.pragma_query_value(None, name, |r| r.get(0))?))
+        .unwrap()
+}
+
+fn count(db: &StateDb) -> i64 {
+    db.read(|c| Ok(c.query_row(COUNT, [], |r| r.get(0))?))
+        .unwrap()
+}
+
+#[test]
+fn migrations_apply_once_and_are_idempotent_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = StateDb::open_in(dir.path()).unwrap();
+    assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
+    db.write(|tx| {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            [META_KEY, META_VALUE],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    drop(db);
+    let again = StateDb::open_in(dir.path()).unwrap();
+    assert_eq!(again.schema_version().unwrap(), MIGRATIONS.len());
+    let value: String = again
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT value FROM meta WHERE key = ?1", [META_KEY], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(value, META_VALUE);
+}
+
+#[test]
+fn newer_database_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(dir.path());
+    drop(StateDb::open(&path).unwrap());
+    let raw = Connection::open(&path).unwrap();
+    raw.pragma_update(None, PRAGMA_USER_VERSION, MIGRATIONS.len() + 1)
+        .unwrap();
+    drop(raw);
+    let error = StateDb::open(&path).err().unwrap().to_string();
+    assert!(error.contains("upgrade aidp"), "{error}");
+}
+
+#[test]
+fn pragmas_are_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = StateDb::open_in(dir.path()).unwrap();
+    let mode: String = db
+        .read(|c| Ok(c.pragma_query_value(None, PRAGMA_JOURNAL_MODE, |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(mode.to_uppercase(), JOURNAL_MODE_WAL);
+    assert_eq!(pragma_i64(&db, PRAGMA_FOREIGN_KEYS), 1);
+    assert_eq!(pragma_i64(&db, PRAGMA_CACHE_SIZE), CACHE_SIZE_KIB_NEGATIVE);
+    assert_eq!(pragma_i64(&db, PRAGMA_MMAP_SIZE), MMAP_SIZE_BYTES);
+    assert_eq!(
+        pragma_i64(&db, PRAGMA_JOURNAL_SIZE_LIMIT),
+        JOURNAL_SIZE_LIMIT_BYTES
+    );
+    assert_eq!(pragma_i64(&db, PRAGMA_SYNCHRONOUS), 1);
+}
+
+#[test]
+fn in_memory_database_is_migrated() {
+    let db = StateDb::open_in_memory().unwrap();
+    assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
+    assert!(db.file_path().is_none());
+}
+
+#[test]
+fn shared_returns_the_same_handle_then_a_new_one_after_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(dir.path());
+    let first = StateDb::shared(&path).unwrap();
+    let second = StateDb::shared(&path).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    let alias = dir.path().join(".").join("state.db");
+    assert!(Arc::ptr_eq(&first, &StateDb::shared(&alias).unwrap()));
+    let weak = Arc::downgrade(&first);
+    drop((first, second));
+    assert!(weak.upgrade().is_none());
+    let third = StateDb::shared(&path).unwrap();
+    assert_eq!(Arc::strong_count(&third), 1);
+}
+
+#[test]
+fn failing_write_rolls_back() {
+    let db = StateDb::open_in_memory().unwrap();
+    db.write(|tx| Ok(tx.execute_batch(TABLE)?)).unwrap();
+    let result: anyhow::Result<()> = db.write(|tx| {
+        tx.execute(INSERT, ["kept?"])?;
+        anyhow::bail!(FAILURE)
+    });
+    assert_eq!(result.unwrap_err().to_string(), FAILURE);
+    assert_eq!(count(&db), 0);
+    db.write(|tx| Ok(tx.execute(INSERT, ["kept"])?)).unwrap();
+    assert_eq!(count(&db), 1);
+}
+
+#[test]
+fn concurrent_threads_write_through_one_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = StateDb::shared(&db_path(dir.path())).unwrap();
+    db.write(|tx| Ok(tx.execute_batch(TABLE)?)).unwrap();
+    let workers: Vec<_> = (0..THREADS)
+        .map(|thread| {
+            let db = Arc::clone(&db);
+            std::thread::spawn(move || {
+                for row in 0..ROWS_PER_THREAD {
+                    db.write(|tx| Ok(tx.execute(INSERT, [format!("{thread}-{row}")])?))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert_eq!(count(&db), (THREADS * ROWS_PER_THREAD) as i64);
+}
+
+#[test]
+fn recorded_statements_are_those_the_current_thread_ran() {
+    let database = StateDb::open_in_memory().unwrap();
+    crate::statement_trace::start();
+    database
+        .read(|connection| {
+            Ok(
+                connection
+                    .query_row("SELECT COUNT(*) FROM meta", [], |row| row.get::<_, i64>(0))?,
+            )
+        })
+        .unwrap();
+    let other = std::thread::spawn(|| {
+        let elsewhere = StateDb::open_in_memory().unwrap();
+        elsewhere
+            .read(|connection| Ok(connection.execute_batch("SELECT 1")?))
+            .unwrap();
+    });
+    other.join().unwrap();
+    let statements = crate::statement_trace::finish();
+    assert_eq!(statements, ["SELECT COUNT(*) FROM meta"]);
+    assert!(crate::statement_trace::finish().is_empty());
+}
+
+#[test]
+fn a_checkpoint_empties_the_write_ahead_log_of_a_file_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = StateDb::open_in(directory.path()).unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute("INSERT INTO meta (key, value) VALUES ('probe', 'x')", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let wal = directory.path().join("state.db-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+    assert!(database.has_written());
+    database.checkpoint().unwrap();
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
+    StateDb::open_in_memory().unwrap().checkpoint().unwrap();
+}

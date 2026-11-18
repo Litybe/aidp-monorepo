@@ -62,15 +62,13 @@ fn run_dir_of(ws: &aidp_testkit::TempWorkspace, run_id: &str) -> std::path::Path
         .to_path_buf()
 }
 
-/// Reads `<run_dir>/run-state.json`, applies `patch` to the parsed JSON, and writes it back.
+/// Reads the stored state of the run in `run_dir`, applies `patch` to its JSON, and stores it back.
 fn patch_run_state(run_dir: &std::path::Path, patch: impl FnOnce(&mut serde_json::Value)) {
-    let path = run_dir.join("run-state.json");
-    let content = fs::read_to_string(&path).expect("run-state.json should exist");
-    let mut value: serde_json::Value =
-        serde_json::from_str(&content).expect("run-state.json should be valid JSON");
+    let run_id = run_dir.file_name().unwrap().to_string_lossy().into_owned();
+    let mut value = aidp_core::run::testing::stored_state_json(run_dir, &run_id);
     patch(&mut value);
-    fs::write(&path, serde_json::to_string_pretty(&value).unwrap())
-        .expect("Failed to write run-state.json");
+    aidp_core::run::testing::seed_state_in(run_dir, &value.to_string())
+        .expect("store the patched state");
 }
 
 /// True when a `git` binary is on PATH and runs successfully.
@@ -560,9 +558,10 @@ fn cost_anomaly_no_vault_exits_0_insufficient_data() {
 fn cost_anomaly_detects_outlier() {
     let ws = workspace();
     let vault_dir = ws.child("vault");
+    common::bind_child_state(&ws, ws.path());
     fs::create_dir_all(&vault_dir).expect("Failed to create vault");
 
-    // Create run-state.json files with costs
+    // Seed runs with costs
     let run1_id = "20260919-100000-0001";
     let run2_id = "20260919-110000-0002";
     let run3_id = "20260919-120000-0003";
@@ -585,6 +584,8 @@ fn cost_anomaly_detects_outlier() {
         let run_state = json!({
             "run_id": run_id,
             "pipeline_id": "demo",
+            "repo": "demo",
+            "feature": "feature",
             "pipeline_path": "test.yaml",
             "workspace_root": ".",
             "run_dir": run_dir.to_string_lossy().to_string(),
@@ -597,8 +598,8 @@ fn cost_anomaly_detects_outlier() {
             }
         });
 
-        let run_state_file = run_dir.join("run-state.json");
-        fs::write(run_state_file, run_state.to_string()).expect("Failed to write run-state.json");
+        aidp_core::run::testing::seed_state_json(&run_dir, &run_state.to_string())
+            .expect("seed the run");
     }
 
     let mut cmd = aidp(&ws);

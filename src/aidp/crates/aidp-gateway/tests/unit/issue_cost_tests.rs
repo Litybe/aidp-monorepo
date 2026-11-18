@@ -234,13 +234,15 @@ fn the_report_reads_the_run_states_of_the_vault() {
     let vault = TempWorkspace::new("issue-cost");
     let run_dir = vault
         .path()
-        .join(PIPELINES_DIR)
+        .join("Pipelines")
         .join("repo")
         .join(KEY)
         .join("run-1");
     std::fs::create_dir_all(&run_dir).unwrap();
     let raw = serde_json::to_string(&json!({
         "run_id": "run-1",
+        "repo": "repo",
+        "feature": KEY,
         "pipeline_path": "/tmp/p.yaml",
         "pipeline_id": "dev-unity",
         "workspace_root": "/tmp",
@@ -249,12 +251,13 @@ fn the_report_reads_the_run_states_of_the_vault() {
         "stages": [stage("code", Some("executor"), "m", [7, 0, 0, 0], Some(0.75))],
     }))
     .unwrap();
-    std::fs::write(run_dir.join("run-state.json"), raw).unwrap();
+    let seeded = aidp_core::run::testing::seed_state_json(&run_dir, &(raw)).unwrap();
     std::fs::write(
         run_dir.join("pixellab-usage.json"),
         r#"{"generations":3,"jobs":["a"],"balanceBefore":10,"balanceAfter":7}"#,
     )
     .unwrap();
+    crate::pixellab_usage::record_run(&seeded);
 
     let cost = issue_cost_report(vault.path(), KEY, &[]);
 

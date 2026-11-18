@@ -1,14 +1,10 @@
-use super::status::{AIDP_DIR, PIPELINES_DIR};
 use super::CommandOutput;
 use crate::args::VaultOp;
 use crate::ctx::Ctx;
-use aidp_core::run::RUN_STATE_FILE;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_VAULT_REMEDY: &str = "no vault resolved. Pass --vault <path>, set AIDP_VAULT, or create an Obsidian vault next to your repos (a directory containing .obsidian/).";
-const REINDEX_NO_VAULT: &str = "no vault resolved; pass --vault <path> or set AIDP_VAULT";
 const OBSIDIAN_DIR: &str = ".obsidian";
-const TODO_DIR: &str = "TODO";
 
 pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
     match op {
@@ -18,16 +14,17 @@ pub fn run(ctx: &Ctx, op: VaultOp) -> anyhow::Result<CommandOutput> {
             ctx.workspace_root_flag().map(Path::to_path_buf),
             ctx.vault_flag().map(Path::to_path_buf),
         ),
+        VaultOp::ArchiveLegacy {
+            apply,
+            dry_run: _,
+            force,
+            state_dir,
+        } => archive_legacy(ctx, apply, force, state_dir),
         VaultOp::Init { no_config } => init(
             ctx,
             ctx.vault_flag().map(Path::to_path_buf),
             ctx.workspace_root_flag().map(Path::to_path_buf),
             no_config,
-        ),
-        VaultOp::Reindex => reindex(
-            ctx,
-            ctx.vault_flag().map(Path::to_path_buf),
-            ctx.workspace_root_flag().map(Path::to_path_buf),
         ),
     }
 }
@@ -59,15 +56,9 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
     let resolved_vault = aidp_core::vault::resolve(explicit, workspace_root);
     let (mut repos, mut runs) = (0usize, 0usize);
     if let Some(vault) = &resolved_vault {
-        let pd = vault.pipelines_dir();
-        for repo in read_child_dirs(&pd) {
-            repos += 1;
-            for feature in read_child_dirs(&repo) {
-                runs += read_child_dirs(&feature)
-                    .iter()
-                    .filter(|r| r.join(RUN_STATE_FILE).is_file())
-                    .count();
-            }
+        if let Ok(database) = aidp_core::run::database_for(Some(&vault.root), workspace_root) {
+            repos = aidp_core::run::repos(&database).map_or(0, |found| found.len());
+            runs = aidp_core::run::count(&database, None).map_or(0, |total| total as usize);
         }
     }
     let repo_seg = aidp_core::vault::repo_segment(workspace_root);
@@ -78,20 +69,24 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
         .as_deref()
         .map(|d| read_child_dirs(d).len())
         .unwrap_or(0);
-    let legacy = workspace_root.join(AIDP_DIR).join(PIPELINES_DIR);
-    let legacy_runs = read_child_dirs(&legacy)
-        .iter()
-        .map(|d| {
-            if d.join(RUN_STATE_FILE).is_file() {
-                1
-            } else {
-                read_child_dirs(d)
-                    .iter()
-                    .filter(|r| r.join(RUN_STATE_FILE).is_file())
-                    .count()
-            }
+    let legacy_runs = aidp_core::run::database_for(None, workspace_root)
+        .ok()
+        .and_then(|database| {
+            aidp_core::run::list(
+                &database,
+                &aidp_core::models::run_record::RunFilter {
+                    workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
+                    ..Default::default()
+                },
+            )
+            .ok()
         })
-        .sum();
+        .map_or(0, |found| {
+            found
+                .iter()
+                .filter(|record| record.state.vault_root.is_none())
+                .count()
+        });
 
     VaultStatus {
         configured: resolved_vault.is_some(),
@@ -191,7 +186,7 @@ fn init(
     let obsidian = resolved.root.join(OBSIDIAN_DIR);
     let created_vault_marker = !obsidian.exists();
     std::fs::create_dir_all(&obsidian)?;
-    aidp_core::obsidian::ensure_dashboard(&resolved.root);
+    aidp_core::obsidian::ensure_knowledge_index(&resolved.root);
 
     let mut lines: Vec<String> = Vec::new();
     if !no_config {
@@ -217,91 +212,152 @@ fn init(
     Ok(CommandOutput::text(lines.join("\n")))
 }
 
-/// Regenerates the notes of every run in the vault and returns how many were refreshed.
-/// A run that fails to refresh is reported in `diagnostics` and skipped.
-fn reindex_runs(
-    resolved: &aidp_core::models::vault::Vault,
-    diagnostics: &mut Vec<String>,
-) -> usize {
-    let mut refreshed = 0usize;
-    for repo in read_child_dirs(&resolved.pipelines_dir()) {
-        for feature in read_child_dirs(&repo) {
-            for run in read_child_dirs(&feature) {
-                let state_file = run.join(RUN_STATE_FILE);
-                if !state_file.is_file() {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&state_file) else {
-                    continue;
-                };
-                let Ok(mut run_state) = serde_json::from_str::<aidp_core::run::RunState>(&text)
-                else {
-                    continue;
-                };
-                if run_state.vault_root.is_none() {
-                    run_state.vault_root = Some(resolved.root.clone());
-                }
-                match aidp_core::obsidian::refresh(&run_state) {
-                    Ok(()) => refreshed += 1,
-                    Err(error) => {
-                        diagnostics
-                            .push(format!("aidp: vault reindex: {}: {error}", run.display()));
-                    }
-                }
-            }
-        }
-    }
-    refreshed
-}
+const BYTES_PER_KIB: f64 = 1024.0;
+const BYTE_UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
 
-/// Refreshes the ticket board and returns the ticket count, or 0 when there is none.
-/// Best-effort: a vault with no `TODO/`, or a broken one, never turns a reindex red.
-fn reindex_tickets(root: &Path, diagnostics: &mut Vec<String>) -> usize {
-    if !root.join(TODO_DIR).is_dir() {
-        return 0;
+fn human_size(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= BYTES_PER_KIB && unit < BYTE_UNITS.len() - 1 {
+        value /= BYTES_PER_KIB;
+        unit += 1;
     }
-    match aidp_tickets::store::TicketStore::open(root) {
-        Ok(store) => {
-            let tickets = store.list(&aidp_tickets::store::ListFilter {
-                archived: true,
-                ..Default::default()
-            });
-            let report = aidp_tickets::index::refresh(root, &tickets);
-            if report.failed.is_empty() {
-                tickets.len()
-            } else {
-                diagnostics.push(format!(
-                    "aidp: vault reindex: ticket board refresh failed: {}",
-                    report.warnings().join("; ")
-                ));
-                0
-            }
-        }
-        Err(e) => {
-            diagnostics.push(format!(
-                "aidp: vault reindex: failed to open ticket store: {e}"
-            ));
-            0
-        }
+    if unit == 0 {
+        format!("{bytes} {}", BYTE_UNITS[0])
+    } else {
+        format!("{value:.1} {}", BYTE_UNITS[unit])
     }
 }
 
-fn reindex(
+fn archive_legacy(
     ctx: &Ctx,
-    vault: Option<PathBuf>,
-    workspace_root: Option<PathBuf>,
+    apply: bool,
+    force: bool,
+    state_dir: Option<PathBuf>,
 ) -> anyhow::Result<CommandOutput> {
-    let workspace = ctx.cwd_or(workspace_root);
-    let resolved = aidp_core::vault::resolve(vault.as_deref(), &workspace)
-        .ok_or_else(|| anyhow::anyhow!(REINDEX_NO_VAULT))?;
-    let mut diagnostics = Vec::new();
-    let runs = reindex_runs(&resolved, &mut diagnostics);
-    aidp_core::obsidian::ensure_dashboard(&resolved.root);
-    let knowledge_bases = aidp_core::obsidian::refresh_knowledge(&resolved.root);
-    let tickets = reindex_tickets(&resolved.root, &mut diagnostics);
-    Ok(CommandOutput::text(format!(
-        "reindexed {runs} run(s), {knowledge_bases} knowledge base(s) and {tickets} ticket(s) in {}",
-        resolved.root.display()
-    ))
-    .with_diagnostics(diagnostics))
+    let vault = ctx
+        .vault_override()
+        .ok_or_else(|| anyhow::anyhow!(DEFAULT_VAULT_REMEDY))?;
+    let state_dir = match state_dir {
+        Some(dir) => dir,
+        None => aidp_state::state_dir()?,
+    };
+    let options = aidp_gateway::models::LegacyArchiveOptions {
+        vault_root: vault.root,
+        state_dir,
+        apply,
+        force,
+    };
+    let report = aidp_gateway::legacy_archive::run(&options)?;
+    let rendered = match ctx.format() {
+        Some(aidp_core::Format::Text) => render_archive_text(&report, apply),
+        format => crate::output::render_value(
+            format.unwrap_or(aidp_core::Format::JsonPretty),
+            &serde_json::to_value(&report)?,
+        )?,
+    };
+    let output = CommandOutput::text(rendered);
+    if !report.errors.is_empty() {
+        return Ok(output
+            .with_exit(aidp_core::ExitStatus::Internal)
+            .with_failure(anyhow::anyhow!(
+                "{} item(s) could not be moved",
+                report.errors.len()
+            )));
+    }
+    if apply && !force && !report.blocked.is_empty() {
+        return Ok(output
+            .with_exit(aidp_core::ExitStatus::PolicyRefusal)
+            .with_diagnostics(vec![format!(
+                "{} blocker(s) kept their category from being archived (see the report; --force archives it as is)",
+                report.blocked.len()
+            )]));
+    }
+    Ok(output)
 }
+
+fn render_issues(
+    lines: &mut Vec<String>,
+    title: &str,
+    issues: &[aidp_gateway::models::LegacyArchiveIssue],
+) {
+    if issues.is_empty() {
+        return;
+    }
+    lines.push(format!("{title} ({}):", issues.len()));
+    let limit = aidp_gateway::models::constants::legacy_archive::TEXT_ISSUE_LIMIT;
+    for issue in issues.iter().take(limit) {
+        lines.push(format!(
+            "  [{}] {}: {}",
+            issue.category.as_str(),
+            issue.path,
+            issue.reason
+        ));
+    }
+    if issues.len() > limit {
+        lines.push(format!(
+            "  ... {} more (use --format json for the full list)",
+            issues.len() - limit
+        ));
+    }
+}
+
+fn render_archive_text(
+    report: &aidp_gateway::models::LegacyArchiveReport,
+    requested_apply: bool,
+) -> String {
+    let mut lines = vec![format!(
+        "legacy archive of {} (state dir {}): {}",
+        report.vault_root.display(),
+        report.state_dir.display(),
+        match (report.applied, requested_apply) {
+            (true, _) => "applied",
+            (false, true) => "applied, nothing moved",
+            (false, false) => "dry run, nothing moved",
+        }
+    )];
+    for total in &report.totals {
+        lines.push(format!(
+            "  {:<16} {} item(s), {} file(s), {}",
+            total.category.as_str(),
+            total.entries,
+            total.files,
+            human_size(total.size)
+        ));
+    }
+    lines.push(format!(
+        "  total: {} item(s), {}",
+        report.entries.len(),
+        human_size(report.total_size)
+    ));
+    render_issues(
+        &mut lines,
+        "blockers, category not archived unless --force",
+        &report.blocked,
+    );
+    render_issues(
+        &mut lines,
+        "left in place, not provably legacy",
+        &report.kept,
+    );
+    render_issues(
+        &mut lines,
+        "moved with their folder, in no importer's scope",
+        &report.listed,
+    );
+    render_issues(&mut lines, "errors while moving", &report.errors);
+    match (&report.archive_dir, report.applied) {
+        (Some(dir), _) => lines.push(format!("archived into {}", dir.display())),
+        (None, true) => {}
+        (None, false) if report.entries.is_empty() => lines.push("nothing to archive".to_string()),
+        (None, false) => lines.push(
+            "re-run with --apply (daemon stopped) to move these into <state_dir>/legacy-archive/"
+                .to_string(),
+        ),
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/vault_archive_render_tests.rs"]
+mod archive_render_tests;

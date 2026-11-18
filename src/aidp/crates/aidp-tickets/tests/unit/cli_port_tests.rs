@@ -129,15 +129,13 @@ fn render_returns_the_stored_body_untouched() {
     assert_eq!(render(&store, FIRST_KEY).unwrap(), "line one\nline two\n");
 }
 
-/// Drives `reindex` over one fresh and one old `done` ticket.
-/// The archived ticket must still appear in `_TODO.md`, proving one refresh saw it.
+/// Drives `archive` over one fresh and one old `done` ticket.
 #[test]
-fn reindex_archives_old_done_tickets_in_a_single_pass() {
-    let workspace = TempWorkspace::new("reindex-single-pass");
+fn archive_archives_old_done_tickets_only() {
+    let workspace = TempWorkspace::new("archive-sweep");
     let vault = viewer_vault(&workspace);
-    fs::create_dir_all(vault.join("TODO")).unwrap();
     fs::write(
-        vault.join("TODO").join("config.yaml"),
+        crate::config::config_file(vault).unwrap(),
         "local:\n  archive_after_days: 1\n",
     )
     .unwrap();
@@ -169,29 +167,18 @@ fn reindex_archives_old_done_tickets_in_a_single_pass() {
         tags: Vec::new(),
     };
     old_done.recompute_derived();
-    let service_dir = vault.join("TODO").join(VIEWER_SERVICE);
-    fs::create_dir_all(&service_dir).unwrap();
-    fs::write(
-        service_dir.join("LOC-2.md"),
-        note::render(&old_done, "# body\n", &serde_yaml::Mapping::new()),
-    )
-    .unwrap();
-
     let store = TicketStore::open(vault).unwrap();
-    let outcome = reindex(&store).unwrap();
+    store
+        .restore(&old_done, "# body\n", &serde_yaml::Mapping::new(), false)
+        .unwrap();
 
-    assert_eq!(
-        outcome["archived"], 1,
-        "exactly the old done ticket must be archived"
-    );
-    assert!(service_dir.join("archive").join("LOC-2.md").is_file());
-    assert!(!service_dir.join("LOC-2.md").exists());
+    let outcome = archive(&store).unwrap();
 
-    let board = fs::read_to_string(vault.join("TODO").join("_TODO.md")).unwrap();
-    assert!(
-        board.contains("LOC-2"),
-        "the generated _TODO.md must still mention the archived key:\n{board}"
-    );
+    assert_eq!(outcome["archived"], 1);
+    let live = store.list(&ListFilter::default());
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].key, FIRST_KEY);
+    assert_eq!(store.get("LOC-2").unwrap().0.status, Status::Done);
 }
 
 #[test]
@@ -333,4 +320,54 @@ fn route_mode_missing_key_or_service_without_from_unrouted_is_refused() {
 
     let err = route_mode(None, Some("svc".to_string()), false).unwrap_err();
     assert!(err.to_string().contains("KEY"), "{err}");
+}
+
+#[test]
+fn three_concurrent_editors_lose_no_edit() {
+    const TICKETS: usize = 30;
+    let workspace = TempWorkspace::new("concurrent-edit");
+    let vault = workspace.path().to_path_buf();
+    let state = workspace.path().join("state");
+    let seed = TicketStore::open_with(
+        &vault,
+        std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap()),
+    )
+    .unwrap();
+    for number in 0..TICKETS {
+        let mut ticket = crate::testing::sample_ticket(&format!("LOC-{number}"), "svc");
+        seed.save(&mut ticket, "# body\n", &serde_yaml::Mapping::new())
+            .unwrap();
+    }
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let workers: Vec<_> = (0..3)
+        .map(|worker| {
+            let (vault, state, barrier) = (vault.clone(), state.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                let database = std::sync::Arc::new(aidp_state::StateDb::open_in(&state).unwrap());
+                let store = TicketStore::open_with(&vault, database).unwrap();
+                barrier.wait();
+                for number in 0..TICKETS {
+                    let mut changes = TicketEdit::default();
+                    match worker {
+                        0 => changes.summary = Some("edited summary".to_string()),
+                        1 => changes.labels = Some("edited".to_string()),
+                        _ => changes.priority = Some(Priority::High),
+                    }
+                    edit(&store, &format!("LOC-{number}"), changes).unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let lost = (0..TICKETS)
+        .filter(|number| {
+            let (ticket, _, _) = seed.get(&format!("LOC-{number}")).unwrap();
+            ticket.summary != "edited summary"
+                || ticket.labels != ["edited"]
+                || ticket.priority != Priority::High
+        })
+        .count();
+    assert_eq!(lost, 0, "{lost} ticket(s) lost an edit");
 }

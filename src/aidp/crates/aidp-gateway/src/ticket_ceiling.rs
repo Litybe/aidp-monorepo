@@ -3,9 +3,9 @@
 //! pipeline step; an approved "continue?" calls `raise`, which lifts the ceilings of that ticket only.
 
 use crate::cost_routes::route_of_key_in;
+use crate::run_costs::RunCosts;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of};
-use crate::vault_index::{self, VaultSnapshot};
 use aidp_tickets::budget_ticket::{check, exceeded_prompt, TicketBudgetCheck, TicketCeilings};
 use aidp_tickets::models::enums::BudgetRoute;
 use serde_json::{json, Value};
@@ -29,21 +29,18 @@ struct TicketUse {
     generations: u32,
 }
 
-fn usage_of(
-    index: &VaultSnapshot,
-    vault: &Path,
-    key: &str,
-    records: &[SessionRecord],
-) -> TicketUse {
+fn usage_of(index: &RunCosts, vault: &Path, key: &str, records: &[SessionRecord]) -> TicketUse {
     let tokens = records
         .iter()
         .filter(|record| ticket_of(record) == Some(key))
         .map(|record| session_tokens(record).total())
         .sum();
     TicketUse {
-        route: route_of_key_in(index, vault, key, records)
-            .as_deref()
-            .and_then(BudgetRoute::parse),
+        route: route_of_key_in(index, vault, key, || {
+            crate::cost_routes::template_route_of(records, key)
+        })
+        .as_deref()
+        .and_then(BudgetRoute::parse),
         tokens,
         generations: index.pixellab_of(key).generations,
     }
@@ -56,12 +53,7 @@ pub fn exceeded(vault: &Path, key: &str, records: &[SessionRecord]) -> Option<Ce
     }
     let config = aidp_tickets::config::load(vault).budget;
     let ceilings = TicketCeilings::load(vault);
-    let used = usage_of(
-        &vault_index::refresh_ticket(vault, key),
-        vault,
-        key,
-        records,
-    );
+    let used = usage_of(&RunCosts::open(vault), vault, key, records);
     let token_limit = ceilings.token_limit(&config.per_ticket, used.route, key);
     if check(used.tokens, token_limit).is_exceeded() {
         return Some(hit(key, WHAT_TOKENS, used.tokens, token_limit));
@@ -88,12 +80,7 @@ pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) {
         return;
     }
     let config = aidp_tickets::config::load(vault).budget;
-    let used = usage_of(
-        &vault_index::refresh_ticket(vault, key),
-        vault,
-        key,
-        records,
-    );
+    let used = usage_of(&RunCosts::open(vault), vault, key, records);
     let mut ceilings = TicketCeilings::load(vault);
     ceilings.raise(
         key,
@@ -111,7 +98,7 @@ pub fn raise(vault: &Path, key: &str, records: &[SessionRecord]) {
 pub fn report(vault: &Path, key: &str, records: &[SessionRecord]) -> (Value, Value) {
     let config = aidp_tickets::config::load(vault).budget;
     let ceilings = TicketCeilings::load(vault);
-    let index = vault_index::snapshot(vault);
+    let index = RunCosts::open(vault);
     let used = usage_of(&index, vault, key, records);
     let configured = config.per_ticket.limit_for(used.route);
     let limit = ceilings.token_limit(&config.per_ticket, used.route, key);

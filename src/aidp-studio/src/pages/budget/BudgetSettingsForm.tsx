@@ -25,7 +25,7 @@ function readNumber(text: string): number | undefined {
 
 /**
  * Edits the ceilings per route (millions of tokens), the Pixellab guard, the dispatcher slots, night mode
- * and the 7 d stop. It sends only those keys: the daemon merges them into `TODO/config.yaml`.
+ * and the 7 d stop. It sends only those keys: the daemon merges them into `config.yaml` of the state directory.
  */
 export function BudgetSettingsForm({ settings }: { settings: BudgetSettings }) {
   const save = useSaveBudget()

@@ -13,7 +13,7 @@ use aidp_integrations::models::update_outcome::UpdateOutcome;
 use aidp_integrations::{pr_actions, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{guard, Actor, Status, Ticket};
-use aidp_tickets::store::{ListFilter, TicketStore};
+use aidp_tickets::store::TicketStore;
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
@@ -51,17 +51,12 @@ fn find_ticket(
     number: u64,
 ) -> Option<Ticket> {
     let service = repo_name(repo);
-    let tickets = store.list(&ListFilter::default());
-    let by_number = tickets.iter().find(|ticket| {
-        ticket.service.eq_ignore_ascii_case(service)
-            && ticket.autopilot.pr.as_ref().and_then(|pr| pr.number) == Some(number)
-    });
-    if let Some(ticket) = by_number {
-        return Some(ticket.clone());
+    if let Some(ticket) = store.find_by_pr(service, number) {
+        return Some(ticket);
     }
     let branch = head_ref(ctx, repo, number)?;
     let key = ticket_key_of_branch(&branch)?;
-    tickets.into_iter().find(|ticket| ticket.key == key)
+    store.get(key).ok().map(|(ticket, _, _)| ticket)
 }
 
 fn open_store(ctx: &PrActionContext<'_>) -> Option<TicketStore> {
@@ -73,16 +68,22 @@ fn open_store(ctx: &PrActionContext<'_>) -> Option<TicketStore> {
 
 /// Moves an `in-review` ticket to `done` as the human who merged it, journaled like any transition.
 fn move_to_done(ctx: &PrActionContext<'_>, store: &TicketStore, key: &str) -> Option<Ticket> {
-    let (mut ticket, body, extra) = store.get(key).ok()?;
-    let from = ticket.status;
-    if from != Status::InReview || guard(from, Status::Done, Actor::Human, false).is_err() {
-        return None;
-    }
-    ticket.status = Status::Done;
-    if let Err(error) = store.save(&mut ticket, &body, &extra) {
-        error!("cannot save {key} after merge: {error}");
-        return None;
-    }
+    let moved = store.update_with(key, |ticket, _, _| {
+        let from = ticket.status;
+        if from != Status::InReview || guard(from, Status::Done, Actor::Human, false).is_err() {
+            return Ok(None);
+        }
+        ticket.status = Status::Done;
+        Ok(Some(from))
+    });
+    let (ticket, from) = match moved {
+        Ok((ticket, Some(from))) => (ticket, from),
+        Ok((_, None)) => return None,
+        Err(error) => {
+            error!("cannot save {key} after merge: {error}");
+            return None;
+        }
+    };
     let event = Event {
         ts: Utc::now(),
         key: key.to_string(),

@@ -4,7 +4,6 @@
 use aidp_core::models::run_state::RunState;
 use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
 use aidp_gateway::models::native_run_start::StartNativeRun;
-use aidp_gateway::native_runs::recovery;
 use aidp_gateway::native_runs::state::RunStore;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
@@ -66,8 +65,7 @@ fn boot() -> Fixture {
         .save(&mut ticket(), "", &serde_yaml::Mapping::new())
         .unwrap();
 
-    let state_dir = workspace.child("state");
-    fs::create_dir_all(&state_dir).unwrap();
+    let state_dir = aidp_tickets::state_access::state_dir(vault.path()).unwrap();
     fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
     let run_dir = workspace.child("run");
     fs::create_dir_all(run_dir.join("plan")).unwrap();
@@ -75,10 +73,10 @@ fn boot() -> Fixture {
     let state = RunState {
         run_id: RUN_ID.to_string(),
         run_dir: run_dir.clone(),
+        workspace_root: vault.path().to_path_buf(),
         ..RunState::default()
     };
     RunStore::create(state, &StartNativeRun::default(), workspace.child("repo")).unwrap();
-    recovery::index_add(&recovery::index_path(&state_dir), RUN_ID, &run_dir).unwrap();
     fs::write(run_dir.join("plan/plan.md"), "# plan").unwrap();
     fs::write(run_dir.join("implement/shots/a.png"), PNG_MAGIC).unwrap();
     fs::write(workspace.child("secret.txt"), "outside").unwrap();

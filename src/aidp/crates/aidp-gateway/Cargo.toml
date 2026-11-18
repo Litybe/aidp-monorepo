@@ -18,6 +18,7 @@ aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
+aidp-state = { path = "../aidp-state" }
 aidp-flows = { path = "../aidp-flows" }
 serde.workspace = true
 rusqlite.workspace = true
@@ -36,6 +37,7 @@ ctrlc.workspace = true
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]
+aidp-state = { path = "../aidp-state", features = ["statement-trace"] }
 aidp-testkit.workspace = true
 tempfile.workspace = true
 insta.workspace = true

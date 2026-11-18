@@ -98,14 +98,16 @@ and `docs/adr/loc-39-cli-flag-contract.md`.
 | `aidp workflow plan-status --run <run_id>` | Report the plan-driven stages: compiled or awaiting, and the scheduled task graph (waves, concurrency, orderings inserted for write conflicts). | task schedule |
 | `aidp run exec <template> --target <id> --inputs-file <path> [--foreground]` | Run a pipeline natively in the gateway daemon: one session per stage, no Workflow session (`POST /api/runs`). Writes the same run-state plus `mode: "native"`. See `docs/native-execution.md`. | run id |
 | `aidp run plan-exec --run <run_id>` | Write the pass's typed execution plan to `<run_dir>/execution-plan.json` and print its path. Read-only: the plan is recomputed from the pipeline and run state, never stored in run-state. Workflow mode does not need it; see `docs/native-execution.md`. | plan path |
+| `aidp run show <run_id> [--json]` | Print the stored run state: a short summary, or with `--json` the full state document (what `run-state.json` used to hold). The state lives in the SQLite state database, never in a file of the vault: agents read it with this command. |
 | `aidp run reconcile --run <run_id> --from <result.json>` | Fold the Workflow result back into run-state (status/tokens/outputs) so summaries are truthful. Run before `summary` on a v7 `done`. | reconciled summary |
 | `aidp run record-resume --run <run_id> [--workflow-run-id <runId>] [--pending-gate <stage>] [--approved-gate <stage>] [--from-result <file>]` | Persist the resume anchor: the Workflow `runId`, the gate awaiting approval, or an approval. `--from-result <file>` rebuilds `workflow_run_id` and `pending_gate` from a saved `workflow-result.json` when the driver could not call `aidp` at the end of the pass (§6); explicit flags win. | resume anchor |
 | `aidp run summary [--run <run_id>] [--format text\|json-compact\|json-pretty\|ndjson]` | Human-readable run summary (Markdown by default) (print at end / on abort). Without `--run`, summarises the run in flight and prints nothing when there is none. | — |
 | `aidp doctor` | Health-check the install (binary, templates, hooks, schemas, **vault**). Its `aidp_on_path` check verifies that the first `aidp` on PATH is the running, up-to-date release binary. Exits 6 on a failed check. Its `providers` check verifies each configured agent provider's binary is present and answers `--version` (`docs/providers.md`). | status |
 
 Vault maintenance (not part of a run): `aidp vault init --vault <path>` creates the skeleton, creates
-`.obsidian/` if missing, and pins the path in `~/.aidp/config.json`; `aidp vault reindex` regenerates
-every `_*.md` for every run in the vault (use after upgrading `aidp`, or if notes were hand-edited).
+`.obsidian/` if missing, and pins the path in `~/.aidp/config.json`. Run, ticket and flow state lives in
+the state database, not in notes of the vault, so there is nothing to regenerate per run;
+`aidp vault archive-legacy` moves the old state files and generated notes out of the vault (dry run unless `--apply`).
 
 **Findings merge** (called by the reviewer synthesis stage itself, not by you): `aidp findings merge
 --input <p> --input <p> ... --out <p> [--label <axe>=<p>] [--format json]` recomputes
@@ -176,7 +178,7 @@ and a stalled SSE client is disconnected with one `overflow` bus event; every ou
 a shared ureq agent with explicit connect/read/write timeouts, and a test forbids ureq free functions
 in `crates/*/src/`; `POST /api/dispatcher/tick` runs the local tick, and any tick can answer
 `{"mode":"busy"}`; the automations scheduler never overlaps two runs of one automation
-(`automation.skipped`, `skipped: "already running"`); `GET /api/health` gains a `threads` object and
+(`automation.skipped`, `skipped: "already running"`); `GET /api/diagnostics` gains a `threads` object and
 caches its probes; `tokio` is gone from the dependency tree — see
 [Concurrency and resource bounds — LOC-29](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#concurrency-and-resource-bounds--loc-29).
 Gateway HTTP errors go through `ApiError`, a typed enum mapped to a status and a body of
@@ -189,8 +191,7 @@ The daemon resolves the vault with `aidp_core::vault::resolve_global` (`AIDP_VAU
 (`off|none|0|false|-`, case-insensitive): `/api/status` reports `vault: null`, `/api/dispatcher/plan`
 answers mode `no-vault`, `/api/tickets` answers `503`, and no directory is created. LOC-34: the home
 directory resolves everywhere through `aidp_core::vault::home_dir` (`USERPROFILE`, then `HOME`) and program lookup through `aidp_core::program::resolve_program` (doctor's
-`aidp_on_path` and `external_binaries` agree on a `.cmd` install). The gateway deserializes
-`run-state.json` into `aidp_core::RunState`; an incomplete file is skipped.
+`aidp_on_path` and `external_binaries` agree on a `.cmd` install). The gateway reads runs from the state database (`runs` / `run_stages`); there is no the run state (`aidp run show <id> --json`).
 The daemon spawns `claude` without any shell
 (Windows included — LOC-24 removed the `cmd /C` hop) and honours `AIDP_CLAUDE_BIN` as the
 executable override. It exports `AIDP_BIN` (the `aidp` binary's absolute path; a user-set value is
@@ -251,17 +252,15 @@ session outside a pipeline run (also `workspace`, `external` resume and reply `a
 read-only lane (ceiling 3) beside a writer; a writer on a busy workspace queues as `workspace-busy`. See
 `docs/gateway-api.md`.
 
-**Local tickets** (`aidp ticket`) — no pipeline stage calls it, but it is not free of sessions: the
-gateway's dispatcher starts sessions from the tickets in `TODO/`, under a slot ceiling, a
+**Tickets** (`aidp ticket`) — no pipeline stage calls it, but it is not free of sessions: the
+gateway's dispatcher starts sessions from the tickets, under a slot ceiling, a
 one-session-per-project rule, and a token-budget verdict. The verbs, on one command:
-`new|list|show|render|edit|status|route|cancel|log|reindex|sync|start|plan|dispatch|budget|adopt`.
+`new|list|show|render|edit|status|route|cancel|log|archive|sync|start|plan|dispatch|budget|adopt`.
 Two guardrails shape what the dispatcher launches: a `waiting-on:<KEY>` skip while blockers are
 unfinished, and adoption of an existing PR at launch time or by hand with
-`aidp ticket adopt <KEY> --pr <url|number>` (`POST /api/tickets/:key/adopt`). Tickets
-live as Markdown notes at
-`<vault>/TODO/<service>/<KEY>.md`, with generated `_TODO.md` (board) and `_<service>.md`
-(per-service)
-indexes regenerated on every call. See `docs/tickets.md` for the full command surface and note format.
+`aidp ticket adopt <KEY> --pr <url|number>` (`POST /api/tickets/:key/adopt`). Tickets live in the
+aidp state database (SQLite), not in the vault: agents never touch ticket state or text any other
+way than `aidp ticket …`. See `docs/tickets.md` for the full command surface and stored format.
 
 **Ticket flows** (`aidp flow`) — the per-ticket workflow engine, run by the daemon, not by a pipeline stage:
 `validate|show|list|start|status|approve|verdict|retry|skip|pause|resume|abort`. `validate` and `show`
@@ -307,11 +306,11 @@ Templates never write to GitHub: the workflow calls these two verbs. Contract in
    only source of truth.
 5. **MUST** pick the template via `AskUserQuestion` — never infer it.
 6. **MUST** accumulate the full list of approved gates across resumes (see §6).
-7. **MUST NOT** edit `status:` or `autopilot:` in a `TODO/**` note; use `aidp ticket status`. Other
-   frontmatter keys stay hand-editable, but `key:`/`service:` must be a single safe path component
-   (no `/`, `\`, `:`, no `..`, not empty, never starting with `_`/`.`, no control character, none of
-   `[`, `]`, `|`, `#` or a backtick, and not a Windows reserved device name like `CON`/`NUL`/`COM1`)
-   or `aidp ticket` refuses the note and drops it from `list` — see `docs/tickets.md`.
+7. **MUST NOT** touch ticket state or text any other way than `aidp ticket …` (`status`, `edit`,
+   `route`, …): tickets are rows of the aidp state database, not vault notes. `key:`/`service:` must
+   be a single safe path component (no `/`, `\`, `:`, no `..`, not empty, never starting with `_`/`.`,
+   no control character, none of `[`, `]`, `|`, `#` or a backtick, and not a Windows reserved device
+   name like `CON`/`NUL`/`COM1`) or `aidp ticket` refuses it — see `docs/tickets.md`.
 
 ---
 
@@ -349,7 +348,7 @@ The `Workflow` result is one of four shapes. Branch on `status`:
 > A suspect block is wrapped in `<<<UNTRUSTED_UPSTREAM source="..." flagged="...">>> ... <<<END_UNTRUSTED>>>`
 > and labeled as data, **never stripped** — the stage's own result stands exactly as documented below.
 > A non-empty `guard_findings` is therefore **neither a pause nor an error**; `aidp run reconcile` folds
-> it into `run-state.json` under the same key.
+> it into the run state under the same key.
 > Since LOC-27 the same framing also covers rendered stage input values.
 
 > **Write first, on every shape.** Before any other step, write the result object verbatim to
@@ -362,13 +361,13 @@ The `Workflow` result is one of four shapes. Branch on `status`:
 ### `{ status: "done", ... }`
 Run completed. With `workflow-result.json` already written, run
 `aidp run reconcile --run <run_id> --from <that file>` (folds per-stage status, tokens, and outputs
-back into `run-state.json` — the emitted script runs in the Workflow runtime and never re-saves state
+back into the run state — the emitted script runs in the Workflow runtime and never re-saves state
 itself, so without this `summary`/`status` report 0/N), then print the reconciled summary and stop.
 
 `reconcile` is not `done`-only: every early return (`awaiting_gate`, `awaiting_plan`, `paused`) now
 carries the full `results` map for stages already finished, so the same `workflow-result.json` +
 `aidp run reconcile` step applies there too — fold what has completed before branching further, so
-`run-state.json` (and `last_workflow_status`) stay accurate even on a stop short of `done`.
+the run state (`aidp run show <id> --json`) (and `last_workflow_status`) stay accurate even on a stop short of `done`.
 
 ### `{ status: "awaiting_gate", gate: "<stage>", ... }`
 A gate needs human approval. This return also carries `results`, the envelopes of every stage that
@@ -809,7 +808,7 @@ tags: [aidp/knowledge-feature]
 A note with no frontmatter at all still resolves, on its filename and H1 — the base must stay editable
 with a plain text editor. Other commands: `rtk aidp knowledge list` (both layers, as JSON),
 `rtk aidp knowledge path`, `rtk aidp knowledge index` (regenerate `_<repo>.md` / `Features/_Features.md` /
-`_Knowledge.md` after a hand edit; `rtk aidp vault reindex` does it too). Inside a stage none of them need
+`_Knowledge.md` after a hand edit). Inside a stage none of them need
 a flag: `$AIDP_RUN` is exported by the prompt and locates the run's own base.
 
 `<repo>` is the git `origin` remote's repository name (falling back to the workspace directory name),
@@ -827,7 +826,7 @@ wrote to, so refs stay correct.
 holding `.obsidian/`, testing each ancestor *and its immediate children*, so a vault sitting beside the
 repos is found; ties prefer one named `AIDP` and are reported in `ambiguity`). No hit ⇒ the legacy
 `<workspace>/.aidp/pipelines/<feature>/<run_id>/` layout, byte-for-byte unchanged. The resolved root is
-persisted in `run-state.json#/vault_root` and never re-resolved for that run.
+persisted in the run state's `vault_root` and never re-resolved for that run.
 
 **Generated notes.** `run::save` — the single funnel for every state mutation — calls
 `obsidian::refresh`, which rewrites (only when the bytes changed) a dashboard, a repo MOC, a feature
@@ -909,7 +908,7 @@ Every sub-agent returns this object:
 > `blocked` reply is untouched. That downgrade alone never pauses the run: `isPause` is soft for it in
 > plan tasks, reviewers, loop-repaired stages and plain sequential stages alike. The merge of a
 > `plan_tasks` stage and the downstream reviewers see the signal through `taskin()` / `up()`, so a
-> review may file a finding. `rtk aidp run reconcile` stores the list per stage in `run-state.json`
+> review may file a finding. `rtk aidp run reconcile` stores the list per stage in the run state
 > (`skills_not_loaded`) and `rtk aidp run summary` prints it as a warning. `dispatch()`'s
 > `max_stage_retries` never retries a skills failure either. A plan task is held only to the skills its `skills_by_kind` left in its prompt. Upstream,
 > `rtk aidp validate` exits 1 on any declared skill `skills::resolve` cannot find (`skills`, every
@@ -918,12 +917,12 @@ Every sub-agent returns this object:
 
 > **Native autonomy:** in an autonomous native run, a reply may carry `assumptions[]` (choice, reason,
 > rejected alternative, optional `question_id` and `question` for auto-answered questions) and, when a
-> template asks for it, `signals.escalations` (`{id, decision, reason}`). `run-state.json` stores `autonomous` and the aggregated `assumptions`. A stage blocked
+> template asks for it, `signals.escalations` (`{id, decision, reason}`). the run state (`aidp run show <id> --json`) stores `autonomous` and the aggregated `assumptions`. A stage blocked
 > twice fails with reason `blocked-twice`. Workflow mode is unchanged. See `docs/native-execution.md`.
 
 > **Note on `scope_violations`:** this envelope field is self-reported by the sub-agent, unverified —
 > no hook has ever checked it. A second, independently-computed `scope_violations` also lives in
-> `run-state.json` (§10), written by `rtk aidp run reconcile` from an actual git diff. The two are unrelated
+> the run state (`aidp run show <id> --json`) (§10), written by `rtk aidp run reconcile` from an actual git diff. The two are unrelated
 > — different producer, different granularity — don't conflate them.
 
 ### 9.2 Artifact schemas (quick reference)
@@ -936,7 +935,7 @@ Every sub-agent returns this object:
 | `requirements.functional-only.json` | `requirements.functional-only.schema.json` | analyzer | `summary`, `user_story?`, `acceptance_criteria[]{id `^AC-…`, statement}` — **no tech keywords** (those belong to the architectural brief). |
 | run state | `run-state.schema.json` | `aidp` | Canonical run snapshot — matches the `RunState` struct exactly (pinned by a round-trip test): `run_id`, `pipeline_id`, `run_dir`, `plan[]` (topo layers), `stages[]{name, status, started_at, finished_at, duration_ms, tokens_used, stage_dir, outputs, usage{input, output, cache_creation, cache_read, model, agent_type, pinned_model, complexity_bucket, cost_usd, pricing_version, tool_calls, source: "jsonl"\|"budget"\|"unavailable"}}`, `loops{}`, `plan_schedules{<stage>: {waves[][], max_parallel, serializations[]{before,after,files[]}, warnings[], tasks[]{id,kind,wave,deps[],files[],status,tokens_used}}}` (how `aidp` parallelised each plan-driven stage), optional `knowledge_graph{status fresh\|reused\|skipped\|failed}`, optional `skills_not_loaded` per stage (LOC-65: declared skills an executor did not load), optional `init_warnings` (LOC-33: the
 `warnings` list from `run start`/`run init`, persisted so a later `run state`/`summary` can still show
-what was flagged at init time), top-level `last_workflow_status` (the raw status string of the last Workflow result folded in — `"done"`, `"paused"`, `"awaiting_gate"`, …), top-level aggregated `cost{total_usd, pricing_version, ...}` (see `RunCost`). Summaries derive from it. `usage.source` names where the counters came from — a number without a source is untrustworthy, and a silent zero is never emitted. `usage`, `cost` and `last_workflow_status` are all Lot-1 additions, `#[serde(default, skip_serializing_if = "Option::is_none")]` on every one — a `run-state.json` written before Lot 1 simply lacks them, and `pipeline-resume-v7` reads such a file exactly as before. |
+what was flagged at init time), top-level `last_workflow_status` (the raw status string of the last Workflow result folded in — `"done"`, `"paused"`, `"awaiting_gate"`, …), top-level aggregated `cost{total_usd, pricing_version, ...}` (see `RunCost`). Summaries derive from it. `usage.source` names where the counters came from — a number without a source is untrustworthy, and a silent zero is never emitted. `usage`, `cost` and `last_workflow_status` are all Lot-1 additions, `#[serde(default, skip_serializing_if = "Option::is_none")]` on every one — a the run state (`aidp run show <id> --json`) written before Lot 1 simply lacks them, and `pipeline-resume-v7` reads such a file exactly as before. |
 
 A finding may carry an optional `location` (free text, such as `src/a.rs:12` or a symbol) for findings
 that sit outside the PR diff. `review-post` prints it in the review body, since GitHub accepts inline
@@ -981,7 +980,7 @@ satisfied and neither hook ever fired (full history: `SKILL.md`'s `hooks/` entry
 
 Scope is checked **after the fact**, at reconciliation: `rtk aidp run reconcile` diffs the paths git says
 the run actually changed against the declared `scope` of every stage that succeeded, and records the
-offenders in `run-state.json` under `scope_violations`. `rtk aidp scope verify --run <id>` replays that same
+offenders in the run state under `scope_violations`. `rtk aidp scope verify --run <id>` replays that same
 check on demand and is the command that exits non-zero on a violation — this is **detection, not
 prevention**: the out-of-scope file is already written by the time the violation is observed. A stage
 run under `isolation: worktree` is inspected separately (its own tree, its own diff); any stage the
@@ -1135,7 +1134,7 @@ The engine is v6's, unchanged. What v7 adds:
 | Reading a past run | open files in the repo tree | linked notes: frontmatter properties, backlinks, graph, full-text search |
 | Cross-repo view | none — one `.aidp/` per repo | one vault; `_Pipelines.md` lists every repo and the recent runs |
 | Repo dimension | implicit (the repo you were in) | explicit path segment, from the git `origin` remote |
-| Agent summaries / follow-ups | only in the Workflow result file | folded into `run-state.json` and rendered in the notes |
+| Agent summaries / follow-ups | only in the Workflow result file | folded into the run state (state database) |
 | Repo cleanliness | run artefacts in the working tree | only config + hook markers remain in the repo |
 | Sub-agent guidance | "write your outputs here" | plus vault conventions: frontmatter, vault-absolute wikilinks, `_*` reserved |
 
@@ -1191,8 +1190,8 @@ session. A cargo build alone does not change the `aidp` on PATH. On Windows, an 
 | Run paused at a gate but run-state has no `workflow_run_id`/`pending_gate` (`aidp` was unavailable when the pass ended) | the driver could not call `record-resume` at the end of the pass, so the anchor was never persisted | `rtk aidp run record-resume --run <id> --from-result <run_dir>/workflow-result.json`, then `/pipeline-resume-v7` (§6). The run note flags such a run with `anchor_persisted: false`. Across sessions the cached prefix may re-execute; approved gates are not re-asked. |
 | Resume re-runs the **whole** pipeline after a plain `paused` result (a stage's sub-agent came back `blocked`/`failed`/asked questions — a review-stage `harness_gap` pause is the most common case) — not a gate at all | WI-P1-7 only covered the *gate* branch; the driver's `paused` branch (SKILL.md §6, `commands/run-pipeline-v7.md`, `commands/pipeline-resume-v7.md`) never called `rtk aidp run record-resume`, so `state.workflow_run_id` stayed null for this branch even though `record_resume()` has always supported being called with just `--workflow-run-id` and no gate | Fixed: the `paused` branch in all three driver docs now calls `rtk aidp run record-resume --run <run_id> --workflow-run-id <runId>` (no `--pending-gate`/`--approved-gate`) as its first action, before diagnosing or relaying the failure. `/pipeline-resume-v7` then finds a non-null `workflow_run_id` and can `resumeFromRunId` instead of falling back to a full re-run. For runs paused before this fix, `workflow_run_id` may still be null → the one-time full re-run is unavoidable, same caveat as WI-P1-7, except that an existing `workflow-result.json` lets `record-resume --from-result` restore the anchor. |
 | Run pauses at a reviewer stage (`review`, one parallel review axis) with `needs_review`, never reaching `correction_loop` / `verify` / `report` | Two independent causes: (a) the emitter halted on `needs_review` for reviewers it could not prove a loop consumed — which was *every* reviewer in the loop-free `audit`/`review` templates; (b) the reviewer agent returned `needs_review` *because* it found blocking findings | Fixed on both sides (§6). (a) `soft_pause_stages` now emits the soft check for **every** `agent: reviewer` stage, loop-fed or not; `blocked`/`failed`/`ask_user_questions` stay hard. (b) `agents/reviewer.md` mandates `status: "completed"` + `signals.has_blocking_findings: true`, reserving `needs_review`/`blocked` for a review that could not be produced. Verify on any template with `rtk grep 'isPause(results\[' workflow.js` — every reviewer must show `, true)`. |
-| `rtk aidp run summary --run <id>` prints a doubled path (`…/<run_dir>/.aidp/pipelines/<id>/run-state.json`) | `--workspace-root` defaults to cwd, and the command was run from inside the run dir (or any subdir) | Fixed: run lookup walks up the ancestors to find the owning `.aidp/pipelines`. Works from anywhere in the workspace now. |
-| A stage wrote outside its declared `scope` | nothing blocks it live — the write already landed | Check `rtk aidp scope verify --run <id>` (non-zero on a violation) or the reconciled `scope_violations` in `run-state.json`; fix by hand, no hook will catch it for you (§10). |
+| `rtk aidp run summary --run <id>` prints a doubled path (`…/<run_dir>/.aidp/pipelines/<id>`) | `--workspace-root` defaults to cwd, and the command was run from inside the run dir (or any subdir) | Fixed: run lookup walks up the ancestors to find the owning `.aidp/pipelines`. Works from anywhere in the workspace now. |
+| A stage wrote outside its declared `scope` | nothing blocks it live — the write already landed | Check `rtk aidp scope verify --run <id>` (non-zero on a violation) or the reconciled `scope_violations` in the run state; fix by hand, no hook will catch it for you (§10). |
 | `rtk aidp doctor` red on `aidp_on_path` (`absent` / `target_build` / `mismatch` / `older_than_running` / `older_than_sources`) | The `aidp` first on PATH is missing, a `target/debug` or worktree build, a different binary from the running one, or older than the running binary or the Rust sources. Running `rtk aidp doctor` from `rtk cargo run` or a worktree build is red by design. | Copy a fresh build into `D:\AIDP\bin`, keep that folder first on the user PATH (`setup-gamedev.ps1` adds it), then open a new terminal. |
 | `rtk aidp doctor` red on `skill_compat` | The installed `aidp` is older than the `min_aidp_version` declared in `SKILL.md`. | Rebuild a newer `aidp` and copy it into `D:\AIDP\bin`. |
 | Error naming `AIDP_SKILL_ROOT` when listing or resolving a template | the binary was moved or installed away from the skill, and it no longer falls back to the source tree it was built from | Set `AIDP_SKILL_ROOT` to this skill's directory (§0) before every `aidp` call. |
@@ -1200,7 +1199,6 @@ session. A cargo build alone does not change the `aidp` on PATH. On Windows, an 
 | Knowledge-graph `skipped`/`failed` | `graphify` CLI missing | Non-blocking; install `graphify` yourself (off C:) to re-enable acceleration. |
 | Run artefacts landed in the repo's `.aidp/pipelines/`, not the vault | no vault resolved — `AIDP_VAULT=off`, `--no-vault`, or nothing found by auto-detection | `rtk aidp vault status` shows `configured: false`. Pin it: `rtk aidp vault init --vault <path>`. Not an error: the legacy layout is supported. |
 | Artefacts went to the *wrong* vault | several vaults in reach and auto-detection picked one | `rtk aidp vault status` reports `ambiguity`. Pin the right one with `rtk aidp vault init --vault <path>` (writes `~/.aidp/config.json`, which beats auto-detection). |
-| Notes are stale / a `_*.md` was deleted or hand-edited | generated notes are rewritten only when `run::save` runs | `rtk aidp vault reindex` regenerates them all from `run-state.json`. |
 | A sub-agent's artifact vanished | it wrote a `_`-prefixed file, which the next `refresh` overwrote | Prompts forbid this. If a template asks for such an output, rename it — `_*` is reserved. |
 | Obsidian shows no links between notes | the artifact used a bare `[[note]]` wikilink | Links must be vault-absolute (`[[Pipelines/repo/F/run/stage/note\|alias]]`); stage folder names repeat across runs, so bare names are ambiguous. |
 
@@ -1243,16 +1241,11 @@ Output does **not** live here. It lives in the vault:
     └── <repo>/                       from the git origin remote
         ├── _<repo>.md                repo MOC — every feature
         └── <feature>/
-            ├── _<feature>.md         feature MOC — every run + shared research
             ├── <research-stage>/     shared across runs (analyzer / discover / study / explore)
-            │   ├── _<stage>.md       generated stage note
             │   └── …                 the agent's artefacts
             └── <run_id>/
-                ├── _<run_id>.md      generated run note (stage table, inputs, gates, follow-ups)
-                ├── run-state.json    the canonical run snapshot
                 ├── effective-pipeline.yaml, workflow.js, plan-schedule.json, workflow-result.json
                 └── <stage>/
-                    ├── _<stage>.md   generated stage note
                     └── …             the agent's artefacts
 ```
 The two source files behind it: `crates/aidp-core/src/vault.rs` (resolution + layout) and

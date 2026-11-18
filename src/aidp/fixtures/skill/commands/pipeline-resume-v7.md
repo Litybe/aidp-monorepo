@@ -15,7 +15,7 @@ discovered.
   `.aidp/pipelines/`, so never construct that path by hand.
 
 Procedure:
-1. Read `<run_dir>/run-state.json` (or `aidp run summary --run $1`) to see where the run is paused and to
+1. Run `aidp run show $1 --json` (the full run state; `aidp run summary --run $1` for the short form) to see where the run is paused and to
    recover the persisted resume context:
    - `workflow_run_id` → the Workflow-tool `runId` to pass as `resumeFromRunId`.
    - `gates[]` with `decision: "approve"` → the gates already approved (baked into the emitted

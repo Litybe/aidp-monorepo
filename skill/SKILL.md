@@ -67,7 +67,7 @@ copy, and `rtk cargo clean` never breaks a running session. In this skill, a `do
 `target/debug` or worktree build, a different binary from the running one, or older than the sources
 (slugs `absent`, `target_build`, `mismatch`, `older_than_running`, `older_than_sources`); the fix is a
 fresh build copied into `D:\AIDP\bin`. The gateway reports the same verdict as the `aidpBinary` block of
-`GET /api/health`. Its `skill_compat` check fails when the installed `aidp` is older than the
+`GET /api/diagnostics`. Its `skill_compat` check fails when the installed `aidp` is older than the
 `min_aidp_version` declared in this file's frontmatter; the fix is the same. Its `ci_autopilot_hooks`
 check is red by design in the gamedev profile.
 
@@ -75,7 +75,7 @@ Agent providers: `~/.aidp/config.json` may hold a `providers` key (default provi
 `program`/`args`, tier-to-model map). A stage picks its provider by: stage `provider:`, then template
 `settings.providers.<role>`, then launch override, then `providers.default`, then `claude`; an unknown
 provider is refused by name. `rtk aidp doctor` has a `providers` check (binary present, `--version`) and
-`GET /api/health` lists `providers[]`. See `docs/providers.md`.
+`GET /api/diagnostics` lists `providers[]`. See `docs/providers.md`.
 
 **LOC-32:** `aidp-core` exposes four small ports so the rest of the workspace stops calling the system
 directly: `clock.rs` (`Clock`/`SystemClock`/`FixedClock`), `id.rs` (`IdGen`/`SystemIdGen`/`FixedIdGen`),
@@ -115,18 +115,14 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
 ```
 <vault>/Pipelines/_Pipelines.md                     dashboard: every repo, recent runs
 <vault>/Pipelines/<repo>/_<repo>.md                 repo MOC: every feature
-<vault>/Pipelines/<repo>/<feature>/_<feature>.md    feature MOC: every run + shared research
 <vault>/Pipelines/<repo>/<feature>/<stage>/         shared research (ticket root, reused across runs)
-<vault>/Pipelines/<repo>/<feature>/<run_id>/        one run: run-state.json, workflow.js, stages
+<vault>/Pipelines/<repo>/<feature>/<run_id>/        one run: workflow.js, stages (run state lives in the state database: `aidp run show <run_id> --json`)
 
 <vault>/Knowledge/_Knowledge.md                     index: every documented project
 <vault>/Knowledge/<repo>/_<repo>.md                 project knowledge base (one folder per project)
 <vault>/Knowledge/<repo>/architecture.md            transverse layer — what the service IS
 <vault>/Knowledge/<repo>/Features/_Features.md      index of the feature layer
 <vault>/Knowledge/<repo>/Features/<slug>.md         feature layer — one note per business feature
-
-<vault>/TODO/_TODO.md                               board: every open ticket across services
-<vault>/TODO/<service>/<KEY>.md                     one note per local ticket
 ```
 
 - **A stage's outputs go to the ABSOLUTE stage dir given in its prompt; a relative `Pipelines/...`
@@ -141,13 +137,12 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
   standing context on a service instead of making each run rediscover it. A stage declaring
   `knowledge:` writes into `Knowledge/<repo>/`, so every such stage curates **one** set of notes and
   updates it in place, and the documentation outlives the run that produced it.
-- **`TODO/` is a third sibling root, written only by `aidp ticket`.** Unlike `Pipelines/` and
-  `Knowledge/`, it is not created by `aidp vault init` — the first `aidp ticket` command creates it on
-  demand. No pipeline stage calls `aidp ticket` directly, but the gateway's dispatcher does start
-  sessions from the tickets in it, under a slot ceiling, a one-session-per-project rule, and a
-  token-budget verdict. It skips a ticket while its `waiting-on:<KEY>` blockers are unfinished and can
-  adopt an already-existing PR (`aidp ticket adopt <KEY> --pr <url|number>`,
-  `POST /api/tickets/:key/adopt`). See `docs/tickets.md` for the format and the command surface.
+- **Tickets are not in the vault.** They live in the aidp state database (SQLite) and are changed
+  only by `aidp ticket`, the gateway API and the GitHub sync. No pipeline stage calls `aidp ticket`
+  directly, but the gateway's dispatcher does start sessions from the tickets, under a slot ceiling, a
+  one-session-per-project rule, and a token-budget verdict. It skips a ticket while its
+  `waiting-on:<KEY>` blockers are unfinished and can adopt an already-existing PR
+  (`aidp ticket adopt <KEY> --pr <url|number>`, `POST /api/tickets/:key/adopt`). See `docs/tickets.md` for the format and the command surface.
   The driver never edits `autopilot.*` by hand.
 - **Two layers.** The transverse layer (base root: `overview/architecture/events/data/domain/
   operations.md`) answers *what is this service* — read cold, kept small. The feature layer
@@ -204,7 +199,7 @@ The gateway daemon resolves the vault with `aidp_core::vault::resolve_global` (`
 
 Useful commands: `aidp vault status --format json-pretty` (where it resolves and why),
 `aidp vault init --vault <path>` (create the skeleton + pin it in `~/.aidp/config.json`),
-`aidp vault reindex` (regenerate every `_*.md`). Per-run escape hatch: `aidp run init --no-vault`.
+`aidp vault archive-legacy` (move the legacy state files out of the vault; dry run unless `--apply`). Per-run escape hatch: `aidp run init --no-vault`.
 Knowledge base: `aidp knowledge list` (both layers), `aidp knowledge resolve --name "<feature>"`
 (create-or-update decision), `aidp knowledge index` (refresh the index notes after a hand edit),
 `aidp knowledge path`, `aidp knowledge stats` (note counts, oversized notes, handle collisions),
@@ -483,7 +478,7 @@ Never abandon a run without saying where it stands.
    `aidp run reconcile` also derives a scope verdict from git, and this **never affects its exit
    code** — reconcile always exits 0 (gated by `settings.verify_scope`, default `true`). If the
    reconciled summary carries a non-empty `scope_violations` (paths a successful stage wrote outside
-   its declared `scope`, folded into `run-state.json`), relay that to the user as information — it is
+   its declared `scope`, folded into the run state), relay that to the user as information — it is
    not a pause and not a failure. `aidp scope verify --run <run_id>` is the command that exits non-zero
    on a violation; `aidp run verify --run <run_id>` replays the separate output-content checks
    (`StageState.verification`); `aidp git outcomes` reports whether a stage's commits were later
@@ -495,7 +490,7 @@ Never abandon a run without saying where it stands.
    stage-to-stage recollement (`fanin`, `taskin`, `taskUp`, `up`). A non-empty `guard_findings` is
    **neither a pause nor an error** — the suspect block was wrapped and labeled untrusted, never
    stripped, and the branch you are already on still applies exactly as documented above.
-   `aidp run reconcile` folds it into `run-state.json` under the same key; relay it to the user as
+   `aidp run reconcile` folds it into the run state under the same key; relay it to the user as
    information, the same way as `scope_violations`.
 
    A review stage's `has_blocking_findings` is no longer a model's word alone: the synthesis stage of
@@ -593,14 +588,14 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
    the only source of truth.
 5. **You MUST NOT** create or edit a `_*.md` note in the vault. Those are generated by `aidp`; anything
    you write there is overwritten on the next call. Fix the generator, not the note.
-6. **You MUST NOT** edit the `status:` or `autopilot:` keys of a note under `TODO/**`. Only `aidp
-   ticket` transitions a ticket, every transition is journalled, and a hand-edited status is silently
-   inconsistent with the journal. Reading such a note is fine. Editing the note's other frontmatter
-   keys by hand stays allowed, but `key:` and `service:` must remain a single safe path component (no
-   `/`, `\`, `:`, no `..`, not empty, never starting with `_` or `.`, no control character, none of
-   `[`, `]`, `|`, `#` or a backtick, and not a Windows reserved device name like `CON`/`NUL`/`COM1`) —
-   `aidp ticket` now refuses a note that breaks this, which drops it from `aidp ticket list` until the
-   frontmatter is fixed; see `docs/tickets.md` for the full rule.
+6. **You MUST NOT** touch ticket state or ticket text any other way than `aidp ticket …`. Tickets are
+   rows of the aidp state database, not vault notes: only `aidp ticket` (or the gateway API)
+   transitions or edits one, and every transition is journalled. Read with `aidp ticket show` or
+   `aidp ticket list`; change with `aidp ticket status`, `aidp ticket edit`, `aidp ticket route`.
+   `key:` and `service:` must remain a single safe path component (no `/`, `\`, `:`, no `..`, not
+   empty, never starting with `_` or `.`, no control character, none of `[`, `]`, `|`, `#` or a
+   backtick, and not a Windows reserved device name like `CON`/`NUL`/`COM1`) — `aidp ticket` refuses
+   anything else; see `docs/tickets.md`.
 
 ## What v7 changes vs v6
 
@@ -609,7 +604,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
 | Where artefacts live | `<repo>/.aidp/pipelines/<feature>/<run_id>/` | `<vault>/Pipelines/<repo>/<feature>/<run_id>/`, plus `<vault>/Knowledge/<repo>/` for durable service doc (transverse notes + `Features/<slug>.md`) |
 | Reading a past run | open JSON/markdown in the repo tree | Obsidian: linked notes, properties, graph, search |
 | Cross-repo view | none — one `.aidp/` per repo | one vault, `Pipelines/_Pipelines.md` dashboard |
-| Agent summaries | only in the Workflow result file | folded into run-state and rendered in the stage note |
+| Agent summaries | only in the Workflow result file | folded into the run state (stored in the state database) |
 | Repo cleanliness | run artefacts sit in the working tree | the repo only keeps config + hook markers |
 
 ## How it differs from v4 (why it is more robust)
@@ -669,7 +664,7 @@ A native run carries an immutable `autonomous` flag. In an autonomous run every 
   auth gate (`AIDP_UI_TOKEN`, `AIDP_READ_ONLY`), the LOC-26 access policy (`AIDP_ALLOWED_ORIGINS`
   for mutating cross-origin calls and CORS, header-only tokens with no `?token=`, single-use SSE
   tokens via `POST /api/events/token`, the `X-Hub-Signature-256` webhook signature), the request-body bound (`AIDP_MAX_BODY_BYTES`,
-  `413`), `GET /api/health` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
+  `413`), `GET /api/diagnostics` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
   state-dir size, orphaned sessions), the shell-free `claude` spawn and its `AIDP_CLAUDE_BIN` override, and the `POST /api/sessions` input
   validation (`permissionMode`/`effort` enums, `model` allow-list). It also covers the LOC-29
   bounds: `AIDP_MAX_INFLIGHT_REQUESTS` (`503` beyond it, distinct from the `413` body bound),
@@ -687,10 +682,10 @@ session outside a pipeline run (also `workspace`, `external` resume and reply `a
 read-only lane (ceiling 3) beside a writer; a writer on a busy workspace queues as `workspace-busy`. See
 `docs/gateway-api.md`.
 
-- `docs/tickets.md` — the local ticket store (`aidp ticket`): the Markdown-note format, the verbs
-  (`new`, `list`, `show`, `render`, `edit`, `status`, `route`, `cancel`, `log`, `reindex`, `sync`,
-  `start`, `plan`, `dispatch`, `budget`), and the `TODO/` layout. Read it before touching a ticket
-  note or scripting against `aidp ticket`.
+- `docs/tickets.md` — the local ticket store (`aidp ticket`): the stored note format, the verbs
+  (`new`, `list`, `show`, `render`, `edit`, `status`, `route`, `cancel`, `log`, `archive`, `sync`,
+  `start`, `plan`, `dispatch`, `budget`), and where tickets live (the state database). Read it before touching a
+  ticket or scripting against `aidp ticket`.
 - `docs/flows.md` — the ticket workflow engine (`aidp flow validate|show|list|start|status|approve|verdict|retry|skip|pause|resume|abort`, plus action verbs such as `git-branch`; they print JSON and exit 6 on a business refusal):
   the definition format, storage under `<vault>/Pipelines/<repo>/<KEY>/flow/`, restart recovery and the
   `flow.*` bus events. Definitions live in `templates/flows/`, which is not a pipeline directory.

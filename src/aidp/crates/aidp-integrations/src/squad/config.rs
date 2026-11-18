@@ -13,7 +13,7 @@ pub fn load_config() -> SquadConfig {
 
 /// The squad config stored in `path`; defaults when the file or key is missing or malformed.
 pub fn load_config_from(path: &Path) -> SquadConfig {
-    std::fs::read_to_string(path)
+    aidp_core::text::read_text_file(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|root| root.get(SQUAD_CONFIG_KEY).cloned())

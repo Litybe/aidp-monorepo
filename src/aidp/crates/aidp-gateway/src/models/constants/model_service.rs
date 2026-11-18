@@ -32,3 +32,13 @@ pub const COVERAGE_THREAD: &str = "memory-coverage";
 pub const COVERAGE_POLL_SECS: u64 = 1;
 /// Seconds after which the coverage is recomputed even when the vectors did not change.
 pub const COVERAGE_MAX_AGE_SECS: u64 = 300;
+/// Minutes without a use after which the running model is unloaded, unless the settings say otherwise.
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 15;
+/// Seconds between two idle checks of a running model.
+pub const IDLE_CHECK_SECS: u64 = 30;
+/// Seconds a background job waits for a model reloading after an idle unload.
+pub const RELOAD_WAIT_SECS: u64 = 60;
+/// Milliseconds between two polls of a model being reloaded.
+pub const RELOAD_POLL_MILLIS: u64 = 50;
+/// Thread that unloads the model once it has been idle.
+pub const IDLE_THREAD: &str = "memory-model-idle";

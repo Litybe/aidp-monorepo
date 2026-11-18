@@ -25,19 +25,12 @@ const ALL_FLAG: &str = "--all";
 const RUN_CMD: &str = "run";
 const START_OP: &str = "start";
 const RECONCILE_OP: &str = "reconcile";
-const TICKET_CMD: &str = "ticket";
-const VAULT_CMD: &str = "vault";
-const NEW_OP: &str = "new";
-const REINDEX_OP: &str = "reindex";
 const PIPELINE_FLAG: &str = "--pipeline";
 const WORKSPACE_ROOT_FLAG: &str = "--workspace-root";
 const NO_VAULT_FLAG: &str = "--no-vault";
 const RUN_FLAG: &str = "--run";
 const FROM_FLAG: &str = "--from";
 const VAULT_FLAG: &str = "--vault";
-const SERVICE_FLAG: &str = "--service";
-const SUMMARY_FLAG: &str = "--summary";
-const ALLOW_UNKNOWN_SERVICE_FLAG: &str = "--allow-unknown-service";
 const CURRENT_DIR: &str = ".";
 
 const MODEL_PRICES_ENV: &str = "AIDP_MODEL_PRICES";
@@ -53,24 +46,12 @@ const UNAVAILABLE_SOURCE: &str = "unavailable";
 
 const WORKFLOW_SCRIPT_FILE: &str = "workflow.js";
 const RUN_IN_FLIGHT_FILE: &str = "run-in-flight";
-const RUN_STATE_FILE: &str = "run-state.json";
-
-const DEMO_SERVICE: &str = "demo";
-const FIRST_SUMMARY: &str = "first";
-const SECOND_SUMMARY: &str = "second";
-const TODO_DIR: &str = "TODO";
-const BOARD_FILE: &str = "_TODO.md";
-const BOARD_RELATIVE_PATH: &str = "TODO/_TODO.md";
 
 const RUN_NOTE_PREFIX: &str = "_";
 const RUN_NOTE_SUFFIX: &str = ".md";
 
 const RUN_ID_FIELD: &str = "run_id";
 const RUN_DIR_FIELD: &str = "run_dir";
-const KEY_FIELD: &str = "key";
-const PATH_FIELD: &str = "path";
-const WARNINGS_FIELD: &str = "warnings";
-const ARCHIVED_FIELD: &str = "archived";
 const OK_FIELD: &str = "ok";
 const FAILED_FIELD: &str = "failed";
 const STAGES_FIELD: &str = "stages";
@@ -79,16 +60,6 @@ const STATUS_FIELD: &str = "status";
 const USAGE_FIELD: &str = "usage";
 const SOURCE_FIELD: &str = "source";
 const COST_FIELD: &str = "cost";
-
-/// Replaces the file at `path` with a directory of the same name, so a later
-/// write through that path fails whatever the process's privileges — a
-/// read-only bit does not stop a root or `CAP_DAC_OVERRIDE` process from
-/// writing, but a directory sitting where a file is expected blocks every
-/// writer identically.
-fn block_with_directory(path: &Path) {
-    fs::remove_file(path).expect("removing the file to block should succeed");
-    fs::create_dir_all(path).expect("blocking the path with a directory should succeed");
-}
 
 /// Writes `content` to `name` at the workspace root and returns its absolute path.
 fn write_fixture(ws: &TempWorkspace, name: &str, content: &str) -> PathBuf {
@@ -131,21 +102,6 @@ fn stdout_json(output: &Output) -> Value {
     })
 }
 
-/// The non-empty `warnings` array of a ticket command's JSON envelope.
-fn non_empty_warnings(envelope: &Value) -> Vec<String> {
-    let warnings: Vec<String> = envelope[WARNINGS_FIELD]
-        .as_array()
-        .unwrap_or_else(|| panic!("`warnings` should be an array, got: {envelope}"))
-        .iter()
-        .map(|warning| warning.as_str().unwrap_or_default().to_string())
-        .collect();
-    assert!(
-        !warnings.is_empty(),
-        "warnings should not be empty: {envelope}"
-    );
-    warnings
-}
-
 /// Runs `aidp run start --no-vault` on the pipeline at `pipeline_path`.
 fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
     aidp(ws)
@@ -154,29 +110,6 @@ fn run_start(ws: &TempWorkspace, pipeline_path: &Path) -> Output {
         .args([WORKSPACE_ROOT_FLAG, CURRENT_DIR, NO_VAULT_FLAG])
         .output()
         .expect("run start should execute")
-}
-
-/// Runs `aidp ticket new --vault . --service demo` with the given summary.
-fn ticket_new(ws: &TempWorkspace, summary: &str) -> Output {
-    aidp(ws)
-        .args([TICKET_CMD, NEW_OP, VAULT_FLAG, CURRENT_DIR])
-        .args([SERVICE_FLAG, DEMO_SERVICE, SUMMARY_FLAG, summary])
-        .arg(ALLOW_UNKNOWN_SERVICE_FLAG)
-        .output()
-        .expect("ticket new should execute")
-}
-
-/// A vault holding one ticket, whose generated board is then returned by path.
-fn vault_with_one_ticket(ws: &TempWorkspace) -> PathBuf {
-    let output = ticket_new(ws, FIRST_SUMMARY);
-    assert!(
-        output.status.success(),
-        "seeding ticket new should succeed, stderr: {}",
-        stderr_text(&output)
-    );
-    let board = ws.child(TODO_DIR).join(BOARD_FILE);
-    assert!(board.is_file(), "ticket new should generate {BOARD_FILE}");
-    board
 }
 
 #[test]
@@ -283,10 +216,10 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
         );
     }
 
-    let state: Value = serde_json::from_str(
-        &fs::read_to_string(run_dir.join(RUN_STATE_FILE)).expect("run-state.json should exist"),
-    )
-    .expect("run-state.json should be JSON");
+    let state: Value = aidp_core::run::testing::stored_state_json(
+        &run_dir,
+        run_dir.file_name().unwrap().to_str().unwrap(),
+    );
     let stages = state[STAGES_FIELD]
         .as_array()
         .expect("run-state should list its stages");
@@ -314,65 +247,7 @@ fn reconcile_degrades_on_an_invalid_price_grid() {
 }
 
 #[test]
-fn ticket_new_warns_when_the_board_path_is_blocked() {
-    let ws = workspace();
-    let board = vault_with_one_ticket(&ws);
-    block_with_directory(&board);
-
-    let output = ticket_new(&ws, SECOND_SUMMARY);
-
-    let stderr = stderr_text(&output);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "a board write failure is a warning, stderr: {stderr}"
-    );
-    let envelope = stdout_json(&output);
-    assert!(envelope.get(KEY_FIELD).is_some(), "missing key: {envelope}");
-    assert!(
-        envelope.get(PATH_FIELD).is_some(),
-        "missing path: {envelope}"
-    );
-    let warnings = non_empty_warnings(&envelope);
-    assert!(
-        warnings
-            .iter()
-            .any(|warning| warning.contains(BOARD_RELATIVE_PATH)),
-        "a warning should name {BOARD_RELATIVE_PATH}: {warnings:?}"
-    );
-    assert!(
-        stderr.contains(BOARD_FILE),
-        "stderr should name {BOARD_FILE}, got: {stderr}"
-    );
-}
-
-#[test]
-fn ticket_reindex_warns_when_the_board_path_is_blocked() {
-    let ws = workspace();
-    let board = vault_with_one_ticket(&ws);
-    block_with_directory(&board);
-
-    let output = aidp(&ws)
-        .args([TICKET_CMD, REINDEX_OP, VAULT_FLAG, CURRENT_DIR])
-        .output()
-        .expect("ticket reindex should execute");
-
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "a board write failure is a warning, stderr: {}",
-        stderr_text(&output)
-    );
-    let envelope = stdout_json(&output);
-    assert!(
-        envelope.get(ARCHIVED_FIELD).is_some(),
-        "missing archived: {envelope}"
-    );
-    non_empty_warnings(&envelope);
-}
-
-#[test]
-fn vault_reindex_reports_a_run_note_that_could_not_be_written() {
+fn a_run_started_in_a_vault_writes_no_note_and_no_state_file() {
     let ws = workspace();
     let pipeline_path = write_fixture(&ws, SINGLE_STAGE_PIPELINE_FILE, SINGLE_STAGE_PIPELINE_YAML);
 
@@ -398,33 +273,23 @@ fn vault_reindex_reports_a_run_note_that_could_not_be_written() {
             .expect("run start envelope should carry run_dir"),
     );
     let note = run_dir.join(format!("{RUN_NOTE_PREFIX}{run_id}{RUN_NOTE_SUFFIX}"));
-    assert!(note.is_file(), "run start should generate the run note");
-    block_with_directory(&note);
-
-    let output = aidp(&ws)
-        .args([VAULT_CMD, REINDEX_OP, VAULT_FLAG, CURRENT_DIR])
+    assert!(!note.exists(), "run start no longer generates a run note");
+    assert!(!run_dir.join("run-state.json").exists());
+    let shown = aidp(&ws)
+        .args([
+            RUN_CMD,
+            "show",
+            &run_id,
+            "--json",
+            WORKSPACE_ROOT_FLAG,
+            CURRENT_DIR,
+            VAULT_FLAG,
+            CURRENT_DIR,
+        ])
         .output()
-        .expect("vault reindex should execute");
-
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "reindex is best-effort, stderr: {}",
-        stderr_text(&output)
-    );
-    let stderr = stderr_text(&output);
-    assert!(
-        stderr.contains(&run_dir.display().to_string()),
-        "stderr should name the run dir whose notes could not be written, got: {stderr}"
-    );
-    let note_name = note
-        .file_name()
-        .and_then(|name| name.to_str())
-        .expect("the note path should have a file name");
-    assert!(
-        stderr.contains(note_name),
-        "stderr should name the blocked note {note_name}, got: {stderr}"
-    );
+        .expect("run show should execute");
+    assert!(shown.status.success(), "run show: {}", stderr_text(&shown));
+    assert_eq!(stdout_json(&shown)["run_id"], run_id.as_str());
 }
 
 #[test]

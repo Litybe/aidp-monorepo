@@ -4,7 +4,7 @@ Ces plans décrivent comment doter `aidp` d'un **système de tickets local** ran
 Obsidian et d'un **dépileur automatique** qui transforme les tickets à faire en sessions `claude`
 pilotées par le démon `aidp gateway serve`, cinq projets en parallèle au plus, en respectant le
 budget de l'abonnement. Le lot 8a (ingestion Jira) a été retiré.
-L'état actuel est décrit dans [`docs/tickets.md`](../../tickets.md).
+L'état actuel est décrit dans [`docs/tickets.md`](../../tickets.md). Ces plans sont historiques : les tickets, les runs et les flows vivent désormais dans la base d'état (`<état>/state.db`), plus dans `<vault>/TODO/` ; `aidp ticket reindex`, `_TODO.md`, `TODO/config.yaml` et `TODO/routing.yaml` n'existent plus (`config.yaml` et `routing.yaml` sont dans le dossier d'état).
 
 Lire d'abord [00-vision-et-architecture.md](00-vision-et-architecture.md) : il fixe le modèle de
 données, les machines à états, les décisions par défaut et le vocabulaire que chaque lot réutilise.

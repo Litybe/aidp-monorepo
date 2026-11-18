@@ -341,6 +341,8 @@ fn queue_promote_and_cancel_route_shapes_are_stable_and_distinct() {
 
 #[test]
 fn health_route_shapes_are_stable_and_distinct() {
+    let diagnostics = segs_of("/api/diagnostics");
+    assert_eq!(diagnostics.as_slice(), ["diagnostics"]);
     let health = segs_of("/api/health");
     assert_eq!(health.as_slice(), ["health"]);
 
@@ -1325,4 +1327,35 @@ fn a_non_loopback_bind_needs_a_long_ui_token() {
             assert!(e.contains("AIDP_UI_TOKEN"), "{e}");
         }
     }
+}
+
+#[test]
+fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
+    const RUN_ID: &str = "20260101-000000-aaaa";
+    let workspace = TempWorkspace::new("startup-import");
+    let vault = workspace.child("vault");
+    let state_dir = workspace.child("state");
+    let run_dir = vault.join("Pipelines/game/LOC-1").join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let state = aidp_core::run::RunState {
+        run_id: RUN_ID.to_string(),
+        pipeline_id: "dev".to_string(),
+        workspace_root: vault.clone(),
+        run_dir: run_dir.clone(),
+        started_at: "2026-01-01T00:00:00+00:00".to_string(),
+        ..Default::default()
+    };
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&state).unwrap(),
+    )
+    .unwrap();
+    let database = aidp_state::StateDb::shared(&aidp_state::db_path(&state_dir)).unwrap();
+    aidp_state::bind_vault(&vault, database.clone());
+
+    import_legacy_state(&database, &vault, &state_dir);
+
+    let found = aidp_core::run::find(&database, RUN_ID).unwrap();
+    aidp_state::unbind_vault(&vault);
+    assert!(found.is_some());
 }

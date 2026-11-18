@@ -15,7 +15,7 @@ pub const AUTOMATIONS_BUS: &str = "automations.bus";
 pub const DISPATCHER_TIMER: &str = "dispatcher.timer";
 /// The ticket dispatcher's bus-event loop.
 pub const DISPATCHER_BUS: &str = "dispatcher.bus";
-/// The run-state watcher loop.
+/// The run watcher loop.
 pub const RUNS_WATCHER: &str = "runs.watcher";
 
 /// Snapshot key: live count per loop name.

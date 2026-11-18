@@ -62,7 +62,10 @@ fn path_inside_roots_is_canonicalized() {
     std::fs::create_dir_all(&inner).unwrap();
     let resolved =
         check_path_allowed(inner.to_str().unwrap(), &[root.path().to_path_buf()]).unwrap();
-    assert_eq!(resolved, std::fs::canonicalize(&inner).unwrap());
+    assert_eq!(
+        resolved,
+        aidp_state::plain_path(&std::fs::canonicalize(&inner).unwrap())
+    );
 }
 
 #[test]
@@ -165,4 +168,22 @@ fn scratch_with_invalid_name_is_a_bad_request() {
     )
     .unwrap_err();
     assert_eq!(error.status, ApiStatus::BadRequest);
+}
+
+#[test]
+fn verbatim_and_plain_windows_spellings_are_compared_as_one_path() {
+    let verbatim_root = r"\\?\C:\Users\x\Temp\.tmpA";
+    let verbatim_inner = r"\\?\C:\Users\x\Temp\.tmpA\inner";
+    assert!(is_inside_root(verbatim_inner, verbatim_root));
+    assert!(is_inside_root(
+        r"C:\Users\x\Temp\.tmpA\inner",
+        verbatim_root
+    ));
+    assert!(is_inside_root(verbatim_inner, r"c:\users\x\temp\.tmpa"));
+    assert!(is_inside_root(r"\\?\UNC\srv\share\a", r"\\srv\share"));
+    assert!(!is_inside_root(
+        r"\\?\C:\Users\x\Temp\.tmpAB",
+        verbatim_root
+    ));
+    assert!(!is_inside_root(r"\\?\D:\Users\x\Temp\.tmpA", verbatim_root));
 }

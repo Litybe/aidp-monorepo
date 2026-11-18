@@ -5,7 +5,6 @@ use std::path::PathBuf;
 const GIT_DIR: &str = ".git";
 const CODE_DIR: &str = "code";
 const RUN_STATE_TEMPLATE: &str = include_str!("../fixtures/projects/run_state.json");
-const RUN_STATE_FILE: &str = "run-state.json";
 const WORKSPACE_PLACEHOLDER: &str = "WORKSPACE_ROOT";
 const RUN_DIR_PLACEHOLDER: &str = "RUN_DIR";
 const VAULT_DIR: &str = "vault";
@@ -64,7 +63,7 @@ fn vault_run(workspace: &TempWorkspace, recorded: &std::path::Path) -> PathBuf {
     let state = RUN_STATE_TEMPLATE
         .replace(WORKSPACE_PLACEHOLDER, &escape(recorded))
         .replace(RUN_DIR_PLACEHOLDER, &escape(&run_dir));
-    std::fs::write(run_dir.join(RUN_STATE_FILE), state).unwrap();
+    aidp_core::run::testing::seed_state_json(&run_dir, &(state)).unwrap();
     vault
 }
 
@@ -136,4 +135,25 @@ fn test_checkout_refuses_a_relative_path_and_ignores_an_unknown_project() {
         .set_test_checkout("missing", workspace.child("abs").to_str())
         .unwrap()
         .is_none());
+}
+
+const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
+const PROJECTS_FILE_NAME: &str = "projects.json";
+
+#[test]
+fn a_corrupt_projects_file_is_never_overwritten_and_is_reported() {
+    let workspace = TempWorkspace::new("projects_corrupt");
+    let dir = workspace.path();
+    let file = dir.join(PROJECTS_FILE_NAME);
+    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
+    let projects = Projects::load(dir);
+    let checkout = repo(&workspace, ALPHA);
+    projects.add(&checkout.to_string_lossy());
+    assert!(!projects.remove("anything"));
+    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
+    let files: Vec<String> = crate::store::unreadable_documents(dir)
+        .into_iter()
+        .map(|document| document.file)
+        .collect();
+    assert_eq!(files, vec![PROJECTS_FILE_NAME.to_string()]);
 }

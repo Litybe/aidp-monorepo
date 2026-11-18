@@ -201,9 +201,9 @@ fn is_target_build(normalized: &str) -> bool {
     debug_build || worktree_build
 }
 
-/// `std::fs::canonicalize`, or the input itself when that fails.
+/// `std::fs::canonicalize` without the Windows verbatim prefix, or the input itself when that fails.
 pub fn canonical_or_self(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    aidp_state::plain_path(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// The modification time of `path`, when readable.

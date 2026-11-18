@@ -78,6 +78,7 @@ pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
             },
         ),
         RunOp::State { run } => render_run_progress(ctx, &run),
+        RunOp::Show { run_id, json } => show(ctx, &run_id, json),
         RunOp::Summary { run } => summary(ctx, run),
         RunOp::Reconcile { run, from } => reconcile(ctx, &run, &from),
         RunOp::PlanExec { run } => plan_exec(ctx, &run),
@@ -175,9 +176,15 @@ fn freeze_model_policy(
 ) -> anyhow::Result<()> {
     let cli = aidp_core::model_policy::parse_cli_overrides(stage_model)
         .map_err(|message| anyhow::anyhow!(message))?;
-    let vault_root = vault.map(|resolved| resolved.root.as_path());
-    aidp_core::model_policy::apply(run_state, vault_root, &cli);
-    aidp_core::run::save(run_state)
+    let config_file =
+        vault.and_then(|resolved| aidp_tickets::config::config_file(&resolved.root).ok());
+    let mut scratch = run_state.clone();
+    aidp_core::model_policy::apply(&mut scratch, config_file.as_deref(), &cli);
+    let overrides = scratch.model_overrides;
+    aidp_core::run::update_state(run_state, |fresh| {
+        fresh.model_overrides = overrides;
+        Ok(())
+    })
 }
 
 /// Builds the native launch request of `run exec`, registering the workspace as a project.
@@ -234,8 +241,11 @@ fn exec_foreground(launch: StartNativeRun) -> anyhow::Result<CommandOutput> {
     let state_dir = aidp_gateway::paths::state_dir()?;
     let bus = std::sync::Arc::new(aidp_gateway::bus::Bus::new());
     let projects = std::sync::Arc::new(aidp_gateway::projects::Projects::load(&state_dir));
-    let sessions =
-        aidp_gateway::sessions::SessionManager::load(&state_dir, bus.clone(), projects.clone());
+    let sessions = aidp_gateway::sessions::SessionManager::try_load(
+        &state_dir,
+        bus.clone(),
+        projects.clone(),
+    )?;
     let deps = NativeDeps::new(
         sessions,
         projects,
@@ -401,6 +411,23 @@ fn start(ctx: &Ctx, request: StartRequest) -> anyhow::Result<CommandOutput> {
     Ok(CommandOutput::text(serde_json::to_string(&envelope)?).with_diagnostics(diagnostics))
 }
 
+/// `aidp run show <run_id> [--json]`: the stored run state, read from the state database.
+fn show(ctx: &Ctx, run_id: &str, json: bool) -> anyhow::Result<CommandOutput> {
+    let workspace = ctx.workspace();
+    let run_state = load_run(ctx, &workspace, run_id)?;
+    if json {
+        return Ok(CommandOutput::text(serde_json::to_string_pretty(
+            &run_state,
+        )?));
+    }
+    let mut text = aidp_core::run::render_summary(&run_state);
+    if let Some(line) = plan_task_status_line(&run_state) {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    Ok(CommandOutput::text(text))
+}
+
 fn summary(ctx: &Ctx, run: Option<String>) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.workspace();
     let Some(run) = run.or_else(|| in_flight_run_id(&workspace)) else {
@@ -481,7 +508,7 @@ fn plan_exec(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let path = run_state.run_dir.join(EXECUTION_PLAN_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(&plan)?)
         .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-    let absolute = std::fs::canonicalize(&path)?;
+    let absolute = aidp_state::plain_path(&std::fs::canonicalize(&path)?);
     Ok(CommandOutput::text(absolute.display().to_string()))
 }
 
@@ -490,6 +517,7 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
     let anomalies = aidp_core::run::reconcile(&mut run_state, &result)?;
+    aidp_gateway::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();
     let output = render_run_view(

@@ -66,8 +66,7 @@ fn seed_vault(vault: &Path, status: Status) {
 
 /// Serves the gateway on a free port with its own state dir.
 fn boot_server(vault: &Path) -> (ServeHandle, u16) {
-    let workspace = Box::leak(Box::new(TempWorkspace::new("gw-start-state")));
-    let state_dir: PathBuf = workspace.path().to_path_buf();
+    let state_dir: PathBuf = aidp_tickets::state_access::state_dir(vault).unwrap();
     fs::write(state_dir.join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
