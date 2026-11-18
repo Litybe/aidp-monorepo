@@ -30,6 +30,9 @@ const TICK_PATH: &str = "/api/dispatcher/tick";
 const DISPATCHER_PATH: &str = "/api/dispatcher";
 const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+const MISTYPED_CONFIG: &str = "budget: [1, 2]
+dispatcher: 5
+";
 const BROKEN_CONFIG: &str = "dispatcher:\n  paused: [unclosed\nbudget: {\n";
 
 struct Daemon {
@@ -313,6 +316,23 @@ fn a_get_of_an_invalid_file_answers_409_instead_of_defaults() {
         routing["error"].as_str().unwrap().contains(ROUTING_FILE),
         "{routing}"
     );
+    daemon.handle.stop();
+}
+
+#[test]
+fn a_get_of_a_config_that_does_not_deserialize_answers_409_instead_of_defaults() {
+    let daemon = boot("settings-get-mistyped", false);
+    fs::write(daemon.config_path(), MISTYPED_CONFIG).unwrap();
+
+    for path in [BUDGET_PATH, MODELS_PATH] {
+        let (status, reply) = daemon.get(path);
+        assert_eq!(status, STATUS_CONFLICT, "{path}: {reply}");
+        assert_eq!(reply["code"], "conflict", "{path}");
+        assert!(
+            reply["error"].as_str().unwrap().contains(CONFIG_FILE),
+            "{reply}"
+        );
+    }
     daemon.handle.stop();
 }
 

@@ -84,11 +84,11 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
             Ok(routing_value(&config::load_routing(vault)))
         }
         SettingsSection::Budget => {
-            ensure_readable(&todo_file(vault, CONFIG_FILE), config::default_yaml())?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
             to_json(&BudgetSettings::from(&config::load(vault)))
         }
         SettingsSection::Models => {
-            ensure_readable(&todo_file(vault, CONFIG_FILE), config::default_yaml())?;
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
             to_json(&ModelsSettings::new(load_policy(&todo_file(
                 vault,
                 CONFIG_FILE,
@@ -100,6 +100,20 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
 fn ensure_readable(file: &Path, fallback: &str) -> Result<(), SettingsFailure> {
     let text = read_text(file, fallback)?;
     parse_document(file, &text).map(|_| ())
+}
+
+/// [`ensure_readable`], and the document must deserialize into a [`Config`].
+fn ensure_config_readable(file: &Path) -> Result<(), SettingsFailure> {
+    let text = read_text(file, config::default_yaml())?;
+    let document = parse_document(file, &text)?;
+    serde_yaml::from_value::<Config>(document)
+        .map(|_| ())
+        .map_err(|error| {
+            failure(
+                ApiStatus::Conflict,
+                format!("{CONFIG_FILE} cannot be edited: {error}"),
+            )
+        })
 }
 
 fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
