@@ -25,9 +25,25 @@ refuse unless `--force` is given: stop every daemon on that state directory your
 
 A one-time importer (tickets, runs, flows, sessions) skips a file it cannot read or write, counts it in its report
 and commits the rest. An importer that itself fails the same way three starts in a row is given up: it is no
-longer attempted at start, `aidp doctor` names it and `archive-legacy` lists it as blocking its category.
+longer attempted at start, `aidp doctor` names it and `archive-legacy` lists it as a blocker.
 `aidp state import` lists the given-up imports; `aidp state import --retry` (daemon stopped) forgets them and
 imports again. The reports of an import that was interrupted and resumed add up every pass.
+
+## Blockers
+
+A **blocker** is a legacy file the archive cannot prove is safe to move because the database does not hold
+everything it holds, or because the import of its category failed. Blockers are listed under `blocked` in the
+report (category, path, reason, identical in a dry run and with `--apply`). A category with at least one
+blocker is not archived unless `--force`; with `--force` it is archived as is and the database is left
+untouched. The blockers are:
+
+- a failure recorded by an importer: an unreadable ticket note, run file, flow state or session record, an
+  importer given up after repeated failures, and an unparsed journal line (`bad_events`);
+- a run, flow or session id that is in a file but not in the database after the import;
+- a ticket note that differs from the database: edited since the import, recorded by no import while the
+  database already has its key, or sharing its key with another note;
+- a ticket note not in the database yet (a dry run only: `--apply` imports it first);
+- a ticket note with no parseable frontmatter, which no importer can read.
 
 ## Steps
 
@@ -37,18 +53,18 @@ imports again. The reports of an import that was interrupted and resumed add up 
    legacy file. A dry run runs them too, since the plan depends on their reports.
 2. The failures of those imports (stored in `meta`: unreadable ticket notes, run files, flow states, session
    records) and the files that are not in the database after the import (a run, flow or session id the
-   database does not know) are listed. A category with any such failure is not archived unless `--force`.
+   database does not know) are blockers.
    For the tickets, every `<service>/*.md` and `<service>/archive/*.md` note is also compared with the
    database. A note never updates a database ticket: the only automatic action is `--apply` inserting a
    note whose key is absent. For a key the database holds, the note is fine only when it is byte-identical
    to the note recorded at import (`ticket_imported_notes`, recorded by path only for the note whose row
-   the import inserted). Anything else (edited note, no recorded import, the same key in another note) is a
-   conflict with its reason, identical in a dry run and with `--apply`, and blocks the `todo` category unless
-   `--force`; with `--force` the note is archived as is and the database ticket is left untouched. Unparsed journal lines (`bad_events`) block it too. Files no importer reads
+   the import inserted). Anything else (edited note, no recorded import, the same key in another note, a
+   note with no parseable frontmatter) is a blocker of the `todo` category, as are unparsed journal lines
+   (`bad_events`); with `--force` the note is archived as is and the database ticket is left untouched. Files no importer reads
    (attachments, boards, unknown state files) move with the folder and are listed in `listed`.
 3. `--apply` moves what remains into `<state_dir>/legacy-archive/<UTC yyyymmddThhmmssZ>/`, keeping the path
    relative to the vault root or the state directory, then writes `manifest.json` there (source,
-   destination, size, file count per entry; kept files; blocked categories; errors). A folder is renamed whole
+   destination, size, file count per entry; kept files; blockers; errors). A folder is renamed whole
    when the volume allows it; otherwise it moves file by file: rename, else copy, compare byte for byte, then
    remove that one source file. A verified copy is never deleted and no source tree is removed recursively;
    source folders go only once empty. On the first error the move stops, everything already copied stays,
@@ -66,7 +82,7 @@ A dry run exits 0 whatever it finds. `--apply` prints the full report, then exit
 | Code | When |
 |---|---|
 | 0 | every category was archived (or nothing was left to archive) |
-| 4 | at least one category is blocked (`blocked` in the report) and was not archived; with `--force` the blocked categories are archived as is, the report still lists them and the exit code is 0 |
+| 4 | at least one blocker (`blocked` in the report) kept its category from being archived; with `--force` those categories are archived as is, the report still lists the blockers and the exit code is 0 |
 | 1 | an error occurred while moving (`errors` in the report); it takes precedence over 4 |
 
 A script can therefore tell a finished migration (0) from one that moved nothing or only part of the state.

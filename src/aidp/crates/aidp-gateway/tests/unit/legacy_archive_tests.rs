@@ -413,6 +413,25 @@ fn unparsed_journal_lines_block_the_tickets_unless_forced() {
 }
 
 #[test]
+fn a_note_with_no_parseable_frontmatter_blocks_the_tickets_unless_forced() {
+    let tree = legacy_tree("archive-no-frontmatter");
+    write(
+        &tree.vault().join("TODO/PixelHood/GH-400.md"),
+        "just text, no frontmatter\n",
+    );
+    let refused = run(&tree.options(true)).unwrap();
+    assert!(refused
+        .blocked
+        .iter()
+        .any(|issue| issue.category == ArchiveCategory::Todo && issue.path.ends_with("GH-400.md")));
+    assert!(tree.vault().join("TODO").exists());
+    let mut forced = tree.options(true);
+    forced.force = true;
+    run(&forced).unwrap();
+    assert!(!tree.vault().join("TODO").exists());
+}
+
+#[test]
 fn attachments_under_the_ticket_folder_are_listed_and_moved_with_it() {
     let tree = legacy_tree("archive-attachments");
     write(&tree.vault().join("TODO/PixelHood/GH-378/shot.png"), "png");

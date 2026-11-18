@@ -269,7 +269,7 @@ fn archive_legacy(
         return Ok(output
             .with_exit(aidp_core::ExitStatus::PolicyRefusal)
             .with_diagnostics(vec![format!(
-                "{} failure(s) blocked their category: it was not archived (see the report; --force archives it as is)",
+                "{} blocker(s) kept their category from being archived (see the report; --force archives it as is)",
                 report.blocked.len()
             )]));
     }
@@ -329,7 +329,7 @@ fn render_archive_text(report: &aidp_gateway::models::LegacyArchiveReport) -> St
     ));
     render_issues(
         &mut lines,
-        "failures, category not archived unless --force",
+        "blockers, category not archived unless --force",
         &report.blocked,
     );
     render_issues(

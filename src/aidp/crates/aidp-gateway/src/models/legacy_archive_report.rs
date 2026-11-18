@@ -21,6 +21,7 @@ pub struct LegacyArchiveReport {
     pub total_size: u64,
     pub entries: Vec<LegacyArchiveEntry>,
     pub kept: Vec<LegacyArchiveIssue>,
+    /// The blockers: each keeps its category from being archived unless `--force`.
     pub blocked: Vec<LegacyArchiveIssue>,
     pub errors: Vec<LegacyArchiveIssue>,
     /// Files moved with their folder that no importer reads (attachments, boards, unknown files).
