@@ -2,8 +2,8 @@
 //! action runs, so a daemon started on a copy of a vault cannot touch the real repository.
 
 use crate::models::constants::offline::{
-    ANNOUNCEMENT, ENABLED_VALUES, GH_PROGRAM_STEM, GIT_PROGRAM_STEM, NETWORK_GIT_VERBS,
-    OFFLINE_ENV, REFUSAL,
+    ANNOUNCEMENT, ENABLED_VALUES, GH_PROGRAM_STEM, GIT_OPTIONS_WITH_VALUE, GIT_PROGRAM_STEM,
+    NETWORK_GIT_VERBS, OFFLINE_ENV, REFUSAL,
 };
 use std::ffi::OsStr;
 use std::sync::Once;
@@ -35,14 +35,24 @@ pub fn is_gh_program(program: &str) -> bool {
     stem.eq_ignore_ascii_case(GH_PROGRAM_STEM)
 }
 
-/// True when `program` is `git` and its first argument is a verb that talks to a remote.
+/// True when `program` is `git` and its subcommand, found after the global options, talks to a remote.
 pub fn is_network_git(program: &str, args: &[String]) -> bool {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     let stem = name.split('.').next().unwrap_or(name);
     stem.eq_ignore_ascii_case(GIT_PROGRAM_STEM)
-        && args
-            .first()
-            .is_some_and(|verb| NETWORK_GIT_VERBS.contains(&verb.as_str()))
+        && git_verb(args).is_some_and(|verb| NETWORK_GIT_VERBS.contains(&verb))
+}
+
+fn git_verb(args: &[String]) -> Option<&str> {
+    let mut remaining = args.iter().map(String::as_str);
+    while let Some(arg) = remaining.next() {
+        if GIT_OPTIONS_WITH_VALUE.contains(&arg) {
+            remaining.next();
+        } else if !arg.starts_with('-') {
+            return Some(arg);
+        }
+    }
+    None
 }
 
 /// The refusal of a `gh` spawn while the switch is on.
