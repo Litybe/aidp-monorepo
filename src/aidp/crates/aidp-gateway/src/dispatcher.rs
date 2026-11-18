@@ -119,6 +119,8 @@ const FIELD_SLOTS_USED: &str = "slotsUsed";
 const FIELD_SLOTS_MAX: &str = "slotsMax";
 const FIELD_LAST_REASON: &str = "lastReason";
 const FIELD_MODE: &str = "mode";
+const FIELD_PAUSED: &str = "paused";
+const FIELD_CONFIG_ERROR: &str = "configError";
 const FIELD_TICKETS_SYNCED: &str = "ticketsSynced";
 const FIELD_ERROR: &str = "error";
 const FIELD_UNTIL: &str = "until";
@@ -559,6 +561,8 @@ pub struct Dispatcher {
     tick_lock: Mutex<()>,
     /// Fires the "no vault configured" warning exactly once.
     warned_no_vault: AtomicBool,
+    /// The last reason `config.yaml` or `routing.yaml` could not be read; logged once per change.
+    config_error: Mutex<Option<String>>,
     /// Consumed by the first non-paused tick: gates the restart/orphan sweep
     /// so it runs exactly once per process lifetime.
     first_tick: AtomicBool,
@@ -647,10 +651,21 @@ fn write_inputs_file(path: &Path, value: &Value) -> anyhow::Result<()> {
 const PAUSE_SECTION_KEY: &str = "dispatcher";
 const PAUSE_LEAF_KEY: &str = "paused";
 
+/// The report of a tick that did nothing because the configuration files do not parse.
+fn invalid_config_report(reason: &str, error: &str) -> Value {
+    json!({
+        FIELD_MODE: DispatcherMode::Paused.as_str(),
+        FIELD_LAST_REASON: reason,
+        FIELD_CONFIG_ERROR: error,
+        FIELD_LAUNCHED: [],
+        FIELD_SKIPPED: [],
+    })
+}
+
 /// The existing `config.yaml` text with only `dispatcher.paused` changed, comments kept.
 /// `None` when the file is missing, out of the patch's reach, or does not read back as asked.
 fn patched_paused_text(path: &Path, paused: bool) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = aidp_state::read_text_file(path).ok()?;
     let edit = crate::settings_yaml::LeafEdit {
         path: vec![PAUSE_SECTION_KEY.to_string(), PAUSE_LEAF_KEY.to_string()],
         value: Some(serde_yaml::Value::Bool(paused)),
@@ -1037,6 +1052,7 @@ impl Dispatcher {
             catalog_cache: Mutex::new(None),
             tick_lock: Mutex::new(()),
             warned_no_vault: AtomicBool::new(false),
+            config_error: Mutex::new(None),
             first_tick: AtomicBool::new(true),
             worktree_ops: WorktreeOps::system(),
         })
@@ -1328,6 +1344,26 @@ impl Dispatcher {
         holders
     }
 
+    /// Re-reads the configuration files and logs once whenever their validity changes. A file that
+    /// does not parse leaves the dispatcher inert: nothing is claimed, synced or launched.
+    pub fn refresh_config_error(&self) -> Option<String> {
+        let current = aidp_tickets::config::config_error(&self.vault_root);
+        let mut known = lock(&self.config_error);
+        if *known != current {
+            match &current {
+                Some(error) => error!("configuration invalid, the dispatcher is paused: {error}"),
+                None => info!("configuration readable again, the dispatcher resumes"),
+            }
+            known.clone_from(&current);
+        }
+        current
+    }
+
+    /// The reason the configuration files were unusable at the last tick, if they were.
+    pub fn config_error(&self) -> Option<String> {
+        lock(&self.config_error).clone()
+    }
+
     /// Dry run: builds the same plan a real tick would, launches nothing,
     /// writes nothing.
     pub fn plan_only(&self) -> Value {
@@ -1398,6 +1434,10 @@ impl Dispatcher {
                 return json!({ FIELD_ERROR: e.to_string() });
             }
         };
+
+        if let Some(error) = self.refresh_config_error() {
+            return invalid_config_report(reason, &error);
+        }
 
         crate::ticket_sync::after_tick(&store);
 
@@ -1897,7 +1937,16 @@ impl Dispatcher {
     }
 
     pub fn state_json(&self) -> Value {
-        serde_json::to_value(&*lock(&self.state)).unwrap_or_else(|_| json!({}))
+        let mut value = serde_json::to_value(&*lock(&self.state)).unwrap_or_else(|_| json!({}));
+        if let (Some(error), Some(object)) = (self.config_error(), value.as_object_mut()) {
+            object.insert(
+                FIELD_MODE.to_string(),
+                json!(DispatcherMode::Paused.as_str()),
+            );
+            object.insert(FIELD_PAUSED.to_string(), json!(true));
+            object.insert(FIELD_CONFIG_ERROR.to_string(), json!(error));
+        }
+        value
     }
 
     /// Budget explainer for `GET /api/dispatcher/budget`: persisted verdict, live windows, reserves, stats.
@@ -1948,6 +1997,9 @@ impl Dispatcher {
     pub fn set_paused(&self, paused: bool, actor: &str) -> anyhow::Result<bool> {
         if self.vault_root.as_os_str().is_empty() {
             anyhow::bail!("cannot change the pause state: no vault configured");
+        }
+        if let Some(error) = aidp_tickets::config::config_error(&self.vault_root) {
+            anyhow::bail!("cannot change the pause state, the file is left untouched: {error}");
         }
         let mut state = lock(&self.state);
         let mut cfg = aidp_tickets::config::load(&self.vault_root);

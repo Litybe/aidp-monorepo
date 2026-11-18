@@ -10,6 +10,7 @@ mod it_bootstrap;
 mod it_cli_contract;
 mod it_cold_resume;
 mod it_compile;
+mod it_config_and_vault_guards;
 mod it_cost;
 mod it_exit_codes;
 mod it_external_input;

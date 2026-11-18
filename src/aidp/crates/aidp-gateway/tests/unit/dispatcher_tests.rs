@@ -145,6 +145,7 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
@@ -438,6 +439,7 @@ fn dispatcher_with_snapshot(
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };
@@ -699,6 +701,25 @@ dispatcher:
 }
 
 #[test]
+fn set_paused_refuses_an_invalid_config_and_leaves_the_file_untouched() {
+    let (d, bus, vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-invalid", None);
+    let path = aidp_tickets::config::config_file(vault_ws.path()).unwrap();
+    let broken = b"\xEF\xBB\xBFdispatcher:\n  paused: [unclosed\n";
+    std::fs::write(&path, broken).unwrap();
+
+    let error = d.set_paused(true, TEST_PAUSE_ACTOR).unwrap_err();
+
+    assert!(error.to_string().contains("untouched"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+    assert!(paused_changed_events(&bus).is_empty());
+    let report = d.tick_local("invalid-config");
+    assert_eq!(report["mode"], json!("paused"));
+    assert_eq!(report["launched"], json!([]));
+    assert!(report["configError"].is_string());
+    assert_eq!(std::fs::read(&path).unwrap(), broken);
+}
+
+#[test]
 fn set_paused_same_value_is_a_noop_without_event() {
     let (d, bus, _vault_ws, _state_ws) = dispatcher_with_snapshot("set-paused-noop", None);
     d.set_paused(true, TEST_PAUSE_ACTOR).unwrap();
@@ -852,6 +873,7 @@ fn dispatcher_waiting_with_template(
         catalog_cache: Mutex::new(None),
         tick_lock: Mutex::new(()),
         warned_no_vault: AtomicBool::new(false),
+        config_error: Mutex::new(None),
         first_tick: AtomicBool::new(true),
         worktree_ops: WorktreeOps::system(),
     };

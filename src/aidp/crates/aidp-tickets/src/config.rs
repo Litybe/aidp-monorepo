@@ -23,7 +23,6 @@ use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 /// Default cap on live worktrees per project.
@@ -630,20 +629,65 @@ pub fn load_dir(config_dir: &Path) -> Config {
 }
 
 fn load_file(file: &Path) -> Config {
-    let text = match fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(_) => return Config::default(),
-    };
-    if text.trim().is_empty() {
-        return Config::default();
-    }
-    match serde_yaml::from_str(&text) {
-        Ok(cfg) => cfg,
-        Err(e) => {
-            tracing::warn!("invalid {}: {e}; falling back to defaults", file.display());
+    match parse_config_file(file) {
+        Ok(config) => config,
+        Err(message) => {
+            tracing::warn!("{message}; falling back to defaults");
             Config::default()
         }
     }
+}
+
+/// The decoded text of a hand-edited file; `None` when it is missing or blank.
+fn read_decoded(file: &Path) -> Result<Option<String>, String> {
+    match aidp_state::read_text_file(file) {
+        Ok(text) if text.trim().is_empty() => Ok(None),
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+    }
+}
+
+fn parse_config_file(file: &Path) -> Result<Config, String> {
+    match read_decoded(file)? {
+        None => Ok(Config::default()),
+        Some(text) => serde_yaml::from_str(&text)
+            .map_err(|error| format!("invalid {}: {error}", file.display())),
+    }
+}
+
+fn check_routing_file(file: &Path) -> Result<(), String> {
+    match read_decoded(file)? {
+        None => Ok(()),
+        Some(text) => serde_yaml::from_str::<serde_yaml::Value>(&text)
+            .map(|_| ())
+            .map_err(|error| format!("invalid {}: {error}", file.display())),
+    }
+}
+
+/// Why `config.yaml` or `routing.yaml` of the state directory `config_dir` cannot be used, if it
+/// cannot: an unreadable file, or text that is not valid YAML (or not a valid `Config`).
+pub fn config_error_dir(config_dir: &Path) -> Option<String> {
+    parse_config_file(&config_dir.join(CONFIG_FILE))
+        .err()
+        .or_else(|| check_routing_file(&config_dir.join(ROUTING_FILE)).err())
+}
+
+/// [`config_error_dir`] for the state directory of `vault_root`.
+pub fn config_error(vault_root: &Path) -> Option<String> {
+    match crate::state_access::state_dir(vault_root) {
+        Ok(dir) => config_error_dir(&dir),
+        Err(_) => None,
+    }
+}
+
+/// The configuration of `vault_root`, or the reason it cannot be read: unlike [`load`], an invalid
+/// file is an error and never replaced by defaults.
+pub fn require_valid(vault_root: &Path) -> anyhow::Result<Config> {
+    if let Some(error) = config_error(vault_root) {
+        anyhow::bail!("{error}");
+    }
+    Ok(load(vault_root))
 }
 
 /// The commented `config.yaml` the store writes when the file is absent —
@@ -852,13 +896,14 @@ pub fn load_routing_dir(config_dir: &Path) -> Routing {
 }
 
 fn load_routing_file(file: &Path) -> Routing {
-    let text = match fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(_) => return Routing::default(),
+    let text = match read_decoded(file) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Routing::default(),
+        Err(message) => {
+            tracing::warn!("{message}; falling back to an empty routing table");
+            return Routing::default();
+        }
     };
-    if text.trim().is_empty() {
-        return Routing::default();
-    }
 
     let value: serde_yaml::Value = match serde_yaml::from_str(&text) {
         Ok(v) => v,

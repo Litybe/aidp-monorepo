@@ -22,6 +22,13 @@ const STATUS_OK: u16 = 200;
 const STATUS_BAD_REQUEST: u16 = 400;
 const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_NOT_FOUND: u16 = 404;
+const STATUS_CONFLICT: u16 = 409;
+const PAUSE_PATH: &str = "/api/dispatcher/pause";
+const TICK_PATH: &str = "/api/dispatcher/tick";
+const DISPATCHER_PATH: &str = "/api/dispatcher";
+const DIAGNOSTICS_PATH: &str = "/api/diagnostics";
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+const BROKEN_CONFIG: &str = "dispatcher:\n  paused: [unclosed\nbudget: {\n";
 
 struct Daemon {
     handle: ServeHandle,
@@ -49,6 +56,10 @@ impl Daemon {
 
     fn get(&self, path: &str) -> (u16, Value) {
         self.call(ureq::get(&self.url(path)).call())
+    }
+
+    fn post(&self, path: &str) -> (u16, Value) {
+        self.call(ureq::post(&self.url(path)).send_json(json!({})))
     }
 
     fn put(&self, path: &str, body: Value) -> (u16, Value) {
@@ -221,5 +232,62 @@ fn an_unknown_section_is_a_404() {
     let daemon = boot("settings-unknown", false);
 
     assert_eq!(daemon.get(UNKNOWN_PATH).0, STATUS_NOT_FOUND);
+    daemon.handle.stop();
+}
+
+impl Daemon {
+    fn config_path(&self) -> PathBuf {
+        aidp_tickets::state_access::state_dir(&self.vault)
+            .unwrap()
+            .join(CONFIG_FILE)
+    }
+}
+
+#[test]
+fn an_invalid_config_is_never_rewritten_and_leaves_the_dispatcher_inert() {
+    let daemon = boot("settings-invalid-config", false);
+    let mut broken = UTF8_BOM.to_vec();
+    broken.extend_from_slice(BROKEN_CONFIG.as_bytes());
+    fs::write(daemon.config_path(), &broken).unwrap();
+
+    let (status, reply) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
+    assert_eq!(status, STATUS_CONFLICT, "{reply}");
+    let (status, _) = daemon.put(PAUSE_PATH, json!({ "paused": true }));
+    assert_ne!(status, STATUS_OK);
+    let (status, tick) = daemon.post(TICK_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(tick["mode"], "paused");
+    assert_eq!(tick["launched"], json!([]));
+    assert!(tick["configError"].as_str().unwrap().contains(CONFIG_FILE));
+    let (_, state) = daemon.get(DISPATCHER_PATH);
+    assert_eq!(state["paused"], true);
+    assert!(state["configError"].as_str().unwrap().contains(CONFIG_FILE));
+    let (_, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(diagnostics["config"]["ok"], false);
+    assert_eq!(diagnostics["ok"], false);
+    assert!(diagnostics["config"]["error"]
+        .as_str()
+        .unwrap()
+        .contains(CONFIG_FILE));
+
+    assert_eq!(fs::read(daemon.config_path()).unwrap(), broken);
+    daemon.handle.stop();
+}
+
+#[test]
+fn a_config_saved_with_a_bom_is_read_and_edited_in_place() {
+    let daemon = boot("settings-bom-config", false);
+    let mut bytes = UTF8_BOM.to_vec();
+    bytes.extend_from_slice(CONFIG_FIXTURE.as_bytes());
+    fs::write(daemon.config_path(), &bytes).unwrap();
+
+    let (status, before) = daemon.get(BUDGET_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(before["budget"]["per_ticket"]["code"], 3_000_000);
+    let (_, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(diagnostics["config"]["ok"], true);
+    let (status, _) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
+    assert_eq!(status, STATUS_OK);
+    assert!(daemon.text(CONFIG_FILE).contains("slots: 5"));
     daemon.handle.stop();
 }

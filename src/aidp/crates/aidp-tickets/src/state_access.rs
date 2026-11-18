@@ -154,7 +154,8 @@ fn ensure_default_config(dir: &Path) -> anyhow::Result<()> {
         return Ok(());
     }
     let file = dir.join(CONFIG_FILE);
-    if std::fs::metadata(&file).is_err() {
+    let missing = matches!(std::fs::metadata(&file), Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    if missing {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         std::fs::write(&file, config::default_yaml())
             .with_context(|| format!("writing {}", file.display()))?;

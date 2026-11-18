@@ -196,7 +196,7 @@ pub fn config_file() -> Option<PathBuf> {
 
 fn from_config() -> Option<PathBuf> {
     let path = config_file()?;
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = aidp_state::read_text_file(&path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let raw = match v.get(CONFIG_VAULT_KEY)? {
         serde_json::Value::String(s) => s.clone(),

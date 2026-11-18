@@ -1902,6 +1902,11 @@ fn diagnostics_payload(app: &App) -> Value {
         "uiTokenConfigured": !app.ui_token.is_empty(),
         "readOnly": app.read_only,
     });
+    let config_error = app.dispatcher.refresh_config_error();
+    v["config"] = json!({ "ok": config_error.is_none(), "error": config_error });
+    if config_error.is_some() {
+        v["ok"] = json!(false);
+    }
     v["threads"]["requestsInFlight"] = json!(app.inflight_requests.load(Ordering::SeqCst));
     v["threads"]["requestsCeiling"] = json!(app.max_inflight_requests);
     v
