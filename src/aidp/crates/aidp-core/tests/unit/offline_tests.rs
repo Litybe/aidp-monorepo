@@ -48,3 +48,24 @@ fn the_real_runner_refuses_gh_and_only_gh_while_the_switch_is_on() {
     let _online = aidp_testkit::EnvGuard::unset(OFFLINE_ENV);
     assert!(ensure_online().is_ok());
 }
+
+#[test]
+fn the_real_runner_refuses_git_push_fetch_and_pull_while_the_switch_is_on() {
+    use crate::models::process::ProcessSpec;
+    use crate::process_runner::{OsProcessRunner, ProcessRunner};
+    let _offline = aidp_testkit::EnvGuard::set(OFFLINE_ENV, "1");
+    let scratch = aidp_testkit::TempWorkspace::new("offline-git");
+    for verb in ["push", "fetch", "pull"] {
+        let mut spec = ProcessSpec::new("git").args(vec![verb.to_string()]);
+        spec.cwd = Some(scratch.path().to_path_buf());
+        let refused = OsProcessRunner.output(&spec).unwrap_err();
+        assert!(
+            refused.to_string().contains(OFFLINE_ENV),
+            "{verb}: {refused}"
+        );
+    }
+    let local = OsProcessRunner
+        .output(&ProcessSpec::new("git").args(vec!["--version".to_string()]))
+        .unwrap();
+    assert!(local.status.success());
+}

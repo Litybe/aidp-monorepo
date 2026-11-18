@@ -461,7 +461,7 @@ github:
 
 Reads and writes go through the `gh` CLI (`gh issue list --json number,title,body,labels,milestone,state,url,createdAt,updatedAt`, `gh api` for the rest); a missing `gh` login is reported per repository in the sync report.
 
-**Offline switch.** `AIDP_OFFLINE=1` (also `true`, `yes`, `on`) turns off every outbound GitHub call of the daemon and the CLI: the periodic pull, the label write-back, `aidp ticket sync|label|close|comment`, comments and PR actions. No `gh` process is spawned; the daemon logs one line at startup and the CLI verbs fail with `AIDP_OFFLINE is set`. Set it before starting a daemon on a copy of a vault: a copied `config.yaml` may still enable `github.sync` and the write-back to the real repository.
+**Offline switch.** `AIDP_OFFLINE=1` (also `true`, `yes`, `on`) turns off every outbound GitHub call of the daemon and the CLI: the periodic pull, the label write-back, `aidp ticket sync|label|close|comment`, comments and PR actions. No `gh` process is spawned and `git push|fetch|pull` is refused by the process runner (the doctor harness-PR actions included); the daemon logs one line at startup and the CLI verbs fail with `AIDP_OFFLINE is set`. Set it before starting a daemon on a copy of a vault: a copied `config.yaml` may still enable `github.sync` and the write-back to the real repository.
 
 **Sync outcome.** One report is printed (and kept in the `tickets.github_sync` row of `meta`):
 
