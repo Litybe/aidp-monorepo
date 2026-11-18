@@ -259,3 +259,23 @@ fn canonical_or_self_falls_back_to_the_input() {
     assert_eq!(canonical_or_self(missing), missing);
     assert_eq!(modified(missing), None);
 }
+
+const BACKSLASH: char = '\u{5c}';
+const FILE_NAME: &str = "aidp.exe";
+
+#[test]
+fn a_canonical_path_never_carries_the_verbatim_prefix() {
+    let workspace = TempWorkspace::new(WORKSPACE_TAG);
+    let file = workspace.path().join(FILE_NAME);
+    std::fs::write(&file, b"").unwrap();
+    let resolved = canonical_or_self(&file);
+    assert!(
+        !resolved.to_string_lossy().starts_with(&verbatim_prefix()),
+        "{}",
+        resolved.display()
+    );
+}
+
+fn verbatim_prefix() -> String {
+    format!("{BACKSLASH}{BACKSLASH}?{BACKSLASH}")
+}
