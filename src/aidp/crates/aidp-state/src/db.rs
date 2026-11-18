@@ -5,6 +5,7 @@ use crate::models::constants::pragmas::*;
 use crate::paths::db_path;
 use crate::plain_migration::migrate_plain_paths;
 use crate::plain_path::plain_path;
+use crate::session_paths_migration::migrate_session_paths;
 use anyhow::Context;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
@@ -76,6 +77,7 @@ impl StateDb {
         connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
         migrate(&mut connection)?;
         migrate_plain_paths(&mut connection)?;
+        migrate_session_paths(&mut connection)?;
         #[cfg(feature = "statement-trace")]
         crate::statement_trace::install(&connection);
         Ok(StateDb {

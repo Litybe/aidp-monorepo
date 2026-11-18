@@ -9,6 +9,7 @@ pub mod models;
 pub mod paths;
 pub mod plain_migration;
 pub mod plain_path;
+pub mod session_paths_migration;
 #[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod text_decode;

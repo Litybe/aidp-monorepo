@@ -40,3 +40,5 @@ pub const PATH_KEYED_PREFIXES: [&str; 10] = [
     "import_failed:runs:",
     "import_failed:flows:",
 ];
+/// Meta key recording that the stored session paths were rewritten to the plain spelling.
+pub const META_SESSION_PATHS_DONE: &str = "session_paths_migrated";
