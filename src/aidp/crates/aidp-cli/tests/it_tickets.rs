@@ -613,3 +613,25 @@ fn edit_replaces_the_ticket_text_from_a_file() {
         "new text\n\n## Notes locales\nkept\n"
     );
 }
+
+/// A command that wrote leaves no write-ahead log behind.
+#[test]
+fn a_command_that_wrote_checkpoints_the_state_database() {
+    let ws = workspace();
+    fs::create_dir_all(ws.child("vault").join("Pipelines").join("demo")).expect("service");
+    let output = aidp(&ws)
+        .arg("ticket")
+        .arg("--vault")
+        .arg(ws.child("vault"))
+        .arg("new")
+        .arg("--service")
+        .arg("demo")
+        .arg("--summary")
+        .arg("Checkpoint test")
+        .output()
+        .expect("run ticket new");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let wal = gateway_dir(&ws).join("state.db-wal");
+    let length = fs::metadata(&wal).map_or(0, |metadata| metadata.len());
+    assert_eq!(length, 0, "{} is not empty", wal.display());
+}

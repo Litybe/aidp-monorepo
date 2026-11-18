@@ -463,7 +463,19 @@ impl ServeHandle {
         }
         self.app.native_runs.try_shutdown()?;
         self.sessions.try_shutdown()?;
+        self.checkpoint_databases();
         Ok(())
+    }
+
+    /// Folds the write-ahead logs of the state and memory databases into their files, so a clean
+    /// stop leaves no `-wal` behind. A failure is logged: the next open folds the log anyway.
+    fn checkpoint_databases(&self) {
+        if let Err(error) = aidp_state::checkpoint_open_databases() {
+            tracing::warn!(%error, "state database not checkpointed at shutdown");
+        }
+        if let Err(error) = self.app.memory.checkpoint() {
+            tracing::warn!(%error, "memory database not checkpointed at shutdown");
+        }
     }
 
     /// True once the accept thread has exited (or was already joined).

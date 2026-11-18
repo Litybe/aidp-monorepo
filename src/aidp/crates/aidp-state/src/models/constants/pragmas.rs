@@ -22,3 +22,7 @@ pub const PRAGMA_JOURNAL_SIZE_LIMIT: &str = "journal_size_limit";
 pub const JOURNAL_SIZE_LIMIT_BYTES: i64 = 16 * 1024 * 1024;
 /// How long a statement waits on a lock held by another connection or process.
 pub const BUSY_TIMEOUT_MS: u64 = 5000;
+/// How long a handle being dropped waits for another connection before leaving the log in place.
+pub const DROP_CHECKPOINT_WAIT_MS: u64 = 250;
+/// Statement that folds the `-wal` file into the database and truncates it to zero bytes.
+pub const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";

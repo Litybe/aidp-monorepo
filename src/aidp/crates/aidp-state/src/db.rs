@@ -128,6 +128,31 @@ impl StateDb {
         )
     }
 
+    /// Folds the `-wal` file into the database and truncates it, so a clean stop leaves no
+    /// write-ahead log behind. A no-op for an in-memory database; when a reader in another
+    /// process keeps part of the log busy the log stays and the next open folds it.
+    pub fn checkpoint(&self) -> anyhow::Result<()> {
+        self.checkpoint_within(Duration::from_millis(BUSY_TIMEOUT_MS))
+    }
+
+    /// [`checkpoint`](Self::checkpoint) waiting at most `wait` for another connection to let go.
+    pub fn checkpoint_within(&self, wait: Duration) -> anyhow::Result<()> {
+        if self.path.is_none() {
+            return Ok(());
+        }
+        let connection = self.lock();
+        connection.busy_timeout(wait)?;
+        let outcome = connection.query_row(WAL_CHECKPOINT_TRUNCATE, [], |row| row.get::<_, i64>(0));
+        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        outcome?;
+        Ok(())
+    }
+
+    /// True once this handle ran a write transaction.
+    pub fn has_written(&self) -> bool {
+        self.writes.load(Ordering::Relaxed) > 0
+    }
+
     /// Runs a read on the shared connection.
     pub fn read<T>(
         &self,
@@ -148,6 +173,66 @@ impl StateDb {
         let value = work(&transaction)?;
         transaction.commit()?;
         Ok(value)
+    }
+}
+
+/// Checkpoints every database this process still holds open (the shared handles and the ones
+/// bound to a vault); the first failure is returned after all were tried.
+pub fn checkpoint_open_databases() -> anyhow::Result<()> {
+    checkpoint_handles(None)
+}
+
+/// [`checkpoint_open_databases`] for a command line tool: only the handles that wrote, and each
+/// waits at most `wait` for another process to let go of the log.
+pub fn checkpoint_written_databases(wait: Duration) -> anyhow::Result<()> {
+    checkpoint_handles(Some(wait))
+}
+
+fn checkpoint_handles(only_written_within: Option<Duration>) -> anyhow::Result<()> {
+    let mut handles: Vec<Arc<StateDb>> = REGISTRY
+        .get()
+        .map(|registry| {
+            registry
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .values()
+                .filter_map(Weak::upgrade)
+                .collect()
+        })
+        .unwrap_or_default();
+    handles.extend(crate::vault_binding::bound_databases());
+    let mut first_error = None;
+    for handle in handles {
+        let outcome = match only_written_within {
+            Some(wait) if handle.has_written() => handle.checkpoint_within(wait),
+            Some(_) => Ok(()),
+            None => handle.checkpoint(),
+        };
+        if let Err(error) = outcome {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// A handle that wrote folds the log into the file when it is dropped, even while another
+/// connection (another process, or a test that kept one) keeps the database open: SQLite only
+/// removes the log when the last connection closes.
+impl Drop for StateDb {
+    fn drop(&mut self) {
+        if self.path.is_none() || !self.has_written() {
+            return;
+        }
+        let connection = self
+            .connection
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if connection
+            .busy_timeout(Duration::from_millis(DROP_CHECKPOINT_WAIT_MS))
+            .is_ok()
+        {
+            let _ = connection.query_row(WAL_CHECKPOINT_TRUNCATE, [], |row| row.get::<_, i64>(0));
+        }
     }
 }
 

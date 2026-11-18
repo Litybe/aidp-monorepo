@@ -276,6 +276,12 @@ impl MemoryHub {
         }
     }
 
+    /// Checkpoints the memory database when it was opened; nothing otherwise.
+    pub fn checkpoint(&self) -> Result<(), MemoryError> {
+        let store = lock(&self.store).clone();
+        store.map_or(Ok(()), |store| store.checkpoint())
+    }
+
     /// The store, opened on first use and then shared (one writer connection).
     pub fn store(&self) -> Result<Arc<MemoryStore>, MemoryError> {
         let mut slot = lock(&self.store);

@@ -162,3 +162,21 @@ fn recorded_statements_are_those_the_current_thread_ran() {
     assert_eq!(statements, ["SELECT COUNT(*) FROM meta"]);
     assert!(crate::statement_trace::finish().is_empty());
 }
+
+#[test]
+fn a_checkpoint_empties_the_write_ahead_log_of_a_file_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = StateDb::open_in(directory.path()).unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute("INSERT INTO meta (key, value) VALUES ('probe', 'x')", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let wal = directory.path().join("state.db-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+    assert!(database.has_written());
+    database.checkpoint().unwrap();
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
+    StateDb::open_in_memory().unwrap().checkpoint().unwrap();
+}
