@@ -61,6 +61,10 @@ pub const TICKET_DEPTH: usize = 2;
 pub const RUN_DEPTH: usize = 3;
 /// Issues printed per list in the text rendering.
 pub const TEXT_ISSUE_LIMIT: usize = 20;
+/// Reason listed for a `native-run.json` with no `run-state.json` beside it.
+pub const NATIVE_WITHOUT_STATE_REASON: &str = "native-run.json without a run-state.json beside it";
+/// Reason listed for run files deeper than the run importer reads.
+pub const BEYOND_IMPORT_DEPTH_REASON: &str = "not a run folder: deeper than the run importer reads (repo/feature/run id), so it is not imported and stays in place";
 /// Reason listed for a file of the ticket folder that no importer reads.
 pub const UNREAD_FILE_REASON: &str =
     "not read by any importer (nothing of it is in the database); it is moved with its folder";

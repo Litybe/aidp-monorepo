@@ -212,11 +212,21 @@ impl Scanner<'_> {
             if name.starts_with(NOTE_PREFIX) && name.ends_with(NOTE_SUFFIX) {
                 self.note(name, path, &parent_name, depth);
             } else if name == LEGACY_NATIVE_RUN_FILE && !is_run_dir && !inside_run {
-                self.keep(
-                    ArchiveCategory::Runs,
-                    path,
-                    "native-run.json without a run-state.json beside it",
-                );
+                match listing
+                    .files
+                    .iter()
+                    .find(|(sibling, _)| sibling == LEGACY_RUN_STATE_FILE)
+                {
+                    Some((_, state_path)) => {
+                        self.keep(
+                            ArchiveCategory::Runs,
+                            state_path,
+                            BEYOND_IMPORT_DEPTH_REASON,
+                        );
+                        self.keep(ArchiveCategory::Runs, path, BEYOND_IMPORT_DEPTH_REASON);
+                    }
+                    None => self.keep(ArchiveCategory::Runs, path, NATIVE_WITHOUT_STATE_REASON),
+                }
             }
         }
         if depth >= SCAN_MAX_DEPTH {

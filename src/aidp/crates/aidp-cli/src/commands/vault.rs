@@ -250,7 +250,7 @@ fn archive_legacy(
     };
     let report = aidp_gateway::legacy_archive::run(&options)?;
     let rendered = match ctx.format() {
-        Some(aidp_core::Format::Text) => render_archive_text(&report),
+        Some(aidp_core::Format::Text) => render_archive_text(&report, apply),
         format => crate::output::render_value(
             format.unwrap_or(aidp_core::Format::JsonPretty),
             &serde_json::to_value(&report)?,
@@ -302,15 +302,18 @@ fn render_issues(
     }
 }
 
-fn render_archive_text(report: &aidp_gateway::models::LegacyArchiveReport) -> String {
+fn render_archive_text(
+    report: &aidp_gateway::models::LegacyArchiveReport,
+    requested_apply: bool,
+) -> String {
     let mut lines = vec![format!(
         "legacy archive of {} (state dir {}): {}",
         report.vault_root.display(),
         report.state_dir.display(),
-        if report.applied {
-            "applied"
-        } else {
-            "dry run, nothing moved"
+        match (report.applied, requested_apply) {
+            (true, _) => "applied",
+            (false, true) => "applied, nothing moved",
+            (false, false) => "dry run, nothing moved",
         }
     )];
     for total in &report.totals {
@@ -354,3 +357,7 @@ fn render_archive_text(report: &aidp_gateway::models::LegacyArchiveReport) -> St
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/vault_archive_render_tests.rs"]
+mod archive_render_tests;
