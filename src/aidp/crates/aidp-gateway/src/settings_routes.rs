@@ -79,13 +79,27 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
 fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure> {
     ensure_vault(vault)?;
     match section {
-        SettingsSection::Routing => Ok(routing_value(&config::load_routing(vault))),
-        SettingsSection::Budget => to_json(&BudgetSettings::from(&config::load(vault))),
-        SettingsSection::Models => to_json(&ModelsSettings::new(load_policy(&todo_file(
-            vault,
-            CONFIG_FILE,
-        )))),
+        SettingsSection::Routing => {
+            ensure_readable(&todo_file(vault, ROUTING_FILE), "")?;
+            Ok(routing_value(&config::load_routing(vault)))
+        }
+        SettingsSection::Budget => {
+            ensure_readable(&todo_file(vault, CONFIG_FILE), config::default_yaml())?;
+            to_json(&BudgetSettings::from(&config::load(vault)))
+        }
+        SettingsSection::Models => {
+            ensure_readable(&todo_file(vault, CONFIG_FILE), config::default_yaml())?;
+            to_json(&ModelsSettings::new(load_policy(&todo_file(
+                vault,
+                CONFIG_FILE,
+            ))))
+        }
     }
+}
+
+fn ensure_readable(file: &Path, fallback: &str) -> Result<(), SettingsFailure> {
+    let text = read_text(file, fallback)?;
+    parse_document(file, &text).map(|_| ())
 }
 
 fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {

@@ -289,6 +289,34 @@ fn an_invalid_config_is_never_rewritten_and_leaves_the_dispatcher_inert() {
 }
 
 #[test]
+fn a_get_of_an_invalid_file_answers_409_instead_of_defaults() {
+    let daemon = boot("settings-get-invalid", false);
+    fs::write(daemon.config_path(), BROKEN_CONFIG).unwrap();
+    fs::write(
+        daemon.config_path().with_file_name(ROUTING_FILE),
+        BROKEN_CONFIG,
+    )
+    .unwrap();
+
+    for path in [BUDGET_PATH, MODELS_PATH, ROUTING_PATH] {
+        let (status, reply) = daemon.get(path);
+        assert_eq!(status, STATUS_CONFLICT, "{path}: {reply}");
+        assert_eq!(reply["code"], "conflict", "{path}");
+    }
+    let (_, budget) = daemon.get(BUDGET_PATH);
+    assert!(
+        budget["error"].as_str().unwrap().contains(CONFIG_FILE),
+        "{budget}"
+    );
+    let (_, routing) = daemon.get(ROUTING_PATH);
+    assert!(
+        routing["error"].as_str().unwrap().contains(ROUTING_FILE),
+        "{routing}"
+    );
+    daemon.handle.stop();
+}
+
+#[test]
 fn a_config_saved_with_a_bom_is_read_and_edited_in_place() {
     let daemon = boot("settings-bom-config", false);
     let mut bytes = UTF8_BOM.to_vec();
