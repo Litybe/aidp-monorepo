@@ -263,7 +263,8 @@ session_id?}`. Four actors are written today: `flow` (see below), `human` (`aidp
 `dispatcher` (every transition in the table above, plus `todo → queued → in-progress` on launch).
 The actor `sync` is the GitHub sync.
 
-`log`'s `--limit` is served by a bounded read from the end of the journal, so it stays cheap as the
+`log --limit N` keeps the N most recent events (ordered by instant, then by insertion) and lists them oldest first, so the
+last line is always the newest; it is served by a bounded read from the end of the journal, so it stays cheap as the
 file grows. The file itself is never rotated nor truncated: it keeps its exact path,
 `.state/ticket-events.jsonl`, and its one-JSON-object-per-line format.
 

@@ -635,3 +635,62 @@ fn a_command_that_wrote_checkpoints_the_state_database() {
     let length = fs::metadata(&wal).map_or(0, |metadata| metadata.len());
     assert_eq!(length, 0, "{} is not empty", wal.display());
 }
+
+/// `--limit N` keeps the N most recent events and lists them oldest first.
+#[test]
+fn log_limit_keeps_the_newest_events_and_lists_them_oldest_first() {
+    let ws = workspace();
+    fs::create_dir_all(ws.child("vault").join("Pipelines").join("demo")).expect("service");
+    for summary in ["first", "second", "third", "fourth"] {
+        let output = aidp(&ws)
+            .arg("ticket")
+            .arg("--vault")
+            .arg(ws.child("vault"))
+            .arg("new")
+            .arg("--service")
+            .arg("demo")
+            .arg("--summary")
+            .arg(summary)
+            .output()
+            .expect("run ticket new");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+    let output = aidp(&ws)
+        .arg("ticket")
+        .arg("--vault")
+        .arg(ws.child("vault"))
+        .arg("log")
+        .arg("--limit")
+        .arg("2")
+        .arg("--format")
+        .arg("json-compact")
+        .output()
+        .expect("run ticket log");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let events: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON log");
+    let keys: Vec<&str> = events
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|event| event["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    let all = aidp(&ws)
+        .arg("ticket")
+        .arg("--vault")
+        .arg(ws.child("vault"))
+        .arg("log")
+        .arg("--format")
+        .arg("json-compact")
+        .output()
+        .expect("run ticket log");
+    let all: serde_json::Value = serde_json::from_slice(&all.stdout).expect("JSON log");
+    let all_keys: Vec<&str> = all
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|event| event["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(all_keys.len(), 4, "{all_keys:?}");
+    assert_eq!(keys, all_keys[2..], "the two newest, oldest first");
+}
