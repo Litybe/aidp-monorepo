@@ -144,3 +144,24 @@ fn upsert_persists_engine_and_autonomous() {
     assert_eq!(preset.engine, Some(Engine::Workflow));
     assert!(preset.autonomous);
 }
+
+const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
+const PRESETS_FILE_NAME: &str = "presets.json";
+
+#[test]
+fn a_corrupt_presets_file_is_never_overwritten_and_is_reported() {
+    let workspace = temp_dir("corrupt");
+    let dir = workspace.path();
+    let file = dir.join(PRESETS_FILE_NAME);
+    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
+    let presets = Presets::load(dir, Arc::new(Bus::new()));
+    assert!(presets
+        .upsert(json!({ "name": "n", "projectId": "p", "templateId": "t" }))
+        .is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
+    let files: Vec<String> = crate::store::unreadable_documents(dir)
+        .into_iter()
+        .map(|document| document.file)
+        .collect();
+    assert_eq!(files, vec![PRESETS_FILE_NAME.to_string()]);
+}

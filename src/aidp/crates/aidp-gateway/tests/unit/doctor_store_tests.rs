@@ -217,3 +217,22 @@ fn the_cap_of_a_ticket_is_re_armed_once_over_24_hours_for_every_ticket_it_touche
     assert!(!store.rearmed_recently("GH-99", NOW_MS));
     assert!(!store.rearmed_recently(KEY, NOW_MS + 24 * HOUR_MS));
 }
+
+const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
+const INCIDENTS_DOCUMENT: &str = "doctor/incidents.json";
+
+#[test]
+fn a_corrupt_incidents_file_is_never_overwritten_and_is_reported() {
+    let root = TempWorkspace::new("doctor-store-corrupt");
+    let file = root.path().join(INCIDENTS_DOCUMENT);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
+    let store = IncidentStore::load(root.path());
+    store.open(candidate(KEY, "plan"), AT);
+    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
+    let files: Vec<String> = crate::store::unreadable_documents(root.path())
+        .into_iter()
+        .map(|document| document.file)
+        .collect();
+    assert_eq!(files, vec![INCIDENTS_DOCUMENT.to_string()]);
+}
