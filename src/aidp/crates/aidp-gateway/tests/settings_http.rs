@@ -16,6 +16,8 @@ const UNKNOWN_PATH: &str = "/api/settings/unknown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
 const CONFIG_FILE: &str = "config.yaml";
 const ROUTING_FILE: &str = "routing.yaml";
+const AUTOMATIONS_FILE: &str = "automations.json";
+const CORRUPT_AUTOMATIONS: &str = "[{ \"id\": \"broken";
 const SEEDED_MARKER: &str = ".defaults-seeded";
 const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 const STATUS_OK: u16 = 200;
@@ -92,12 +94,19 @@ impl Daemon {
 }
 
 fn boot(tag: &str, read_only: bool) -> Daemon {
+    boot_with_automations(tag, read_only, None)
+}
+
+fn boot_with_automations(tag: &str, read_only: bool, automations: Option<&str>) -> Daemon {
     let vault = Box::leak(Box::new(TempWorkspace::new(tag)));
     let vault_root = vault.path().to_path_buf();
     let state = Box::leak(Box::new(TempWorkspace::new(&format!("{tag}-state"))));
     fs::write(state.path().join(CONFIG_FILE), CONFIG_FIXTURE).unwrap();
     fs::write(state.path().join(ROUTING_FILE), ROUTING_FIXTURE).unwrap();
     fs::write(state.path().join(SEEDED_MARKER), "").unwrap();
+    if let Some(text) = automations {
+        fs::write(state.path().join(AUTOMATIONS_FILE), text).unwrap();
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let handle = serve_on(
@@ -294,5 +303,21 @@ fn a_config_saved_with_a_bom_is_read_and_edited_in_place() {
     let (status, _) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
     assert_eq!(status, STATUS_OK);
     assert!(daemon.text(CONFIG_FILE).contains("slots: 5"));
+    daemon.handle.stop();
+}
+
+#[test]
+fn diagnostics_lists_a_gateway_document_that_cannot_be_read() {
+    let daemon = boot_with_automations("settings-corrupt-doc", false, Some(CORRUPT_AUTOMATIONS));
+    let (status, diagnostics) = daemon.get(DIAGNOSTICS_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(diagnostics["ok"], false);
+    let documents = diagnostics["documents"].as_array().unwrap();
+    assert_eq!(documents.len(), 1, "{diagnostics}");
+    assert_eq!(documents[0]["file"], AUTOMATIONS_FILE);
+    assert!(documents[0]["error"]
+        .as_str()
+        .unwrap()
+        .contains(AUTOMATIONS_FILE));
     daemon.handle.stop();
 }

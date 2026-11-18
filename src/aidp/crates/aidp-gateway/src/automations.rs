@@ -10,7 +10,7 @@ use crate::projects::Projects;
 use crate::sessions::{
     Launch, Origin, SessionManager, SessionRecord, StartRequest, EVENT_SESSION_ENDED,
 };
-use crate::store::{append_jsonl, read_json, read_jsonl, write_json};
+use crate::store::{append_jsonl, read_json_checked, read_jsonl, write_json, UnreadableDocument};
 use crate::sync::lock;
 use crate::template::{render, render_map};
 use crate::time::now_iso;
@@ -480,6 +480,7 @@ struct PendingRun {
 pub struct AutomationEngine {
     file: PathBuf,
     runs_file: PathBuf,
+    load_error: Option<String>,
     list: Mutex<Vec<Automation>>,
     runs: Mutex<HashMap<String, AutomationRun>>,
     next: Mutex<HashMap<String, DateTime<Utc>>>,
@@ -558,6 +559,16 @@ fn next_for(t: &Trigger, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
     }
 }
 
+/// The unreadable-document report of `automations.json` under `state_dir`, when it is one.
+pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
+    read_json_checked::<Vec<Automation>>(&state_dir.join(AUTOMATIONS_FILE))
+        .err()
+        .map(|error| UnreadableDocument {
+            file: AUTOMATIONS_FILE.to_string(),
+            error: format!("{AUTOMATIONS_FILE}: {error}"),
+        })
+}
+
 impl AutomationEngine {
     /// Routes launches through the native-by-default launcher; without it they stay sessions.
     pub fn set_launcher(&self, launcher: Arc<RunLauncher>) {
@@ -589,10 +600,20 @@ impl AutomationEngine {
     ) -> Arc<Self> {
         let file = state_dir.join(AUTOMATIONS_FILE);
         let runs_file = state_dir.join(RUNS_FILE);
-        let list: Vec<Automation> = read_json(&file, Vec::new());
+        let (list, load_error) = match read_json_checked::<Vec<Automation>>(&file) {
+            Ok(list) => (list.unwrap_or_default(), None),
+            Err(error) => {
+                error!(
+                    "{} cannot be read, it is left untouched: {error}",
+                    file.display()
+                );
+                (Vec::new(), Some(error))
+            }
+        };
         let engine = Arc::new(AutomationEngine {
             file,
             runs_file,
+            load_error,
             list: Mutex::new(list),
             runs: Mutex::new(HashMap::new()),
             next: Mutex::new(HashMap::new()),
@@ -748,7 +769,19 @@ impl AutomationEngine {
         );
     }
 
+    fn ensure_writable(&self) -> anyhow::Result<()> {
+        match &self.load_error {
+            Some(error) => {
+                anyhow::bail!("{AUTOMATIONS_FILE} cannot be read and is left untouched: {error}")
+            }
+            None => Ok(()),
+        }
+    }
+
     fn save_list(&self, list: &[Automation]) {
+        if self.ensure_writable().is_err() {
+            return;
+        }
         if let Err(e) = write_json(&self.file, &list) {
             error!("cannot save automations: {e}");
         }
@@ -793,6 +826,7 @@ impl AutomationEngine {
 
     /// Create or update from a JSON document (`id` present ⇒ update).
     pub fn upsert(&self, input: Value) -> anyhow::Result<Automation> {
+        self.ensure_writable()?;
         let id = input["id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -867,6 +901,9 @@ impl AutomationEngine {
     }
 
     pub fn delete(&self, id: &str) -> bool {
+        if self.ensure_writable().is_err() {
+            return false;
+        }
         let mut l = lock(&self.list);
         let before = l.len();
         l.retain(|a| a.id != id);

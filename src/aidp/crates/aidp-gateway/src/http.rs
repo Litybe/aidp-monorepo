@@ -1911,6 +1911,11 @@ fn diagnostics_payload(app: &App) -> Value {
     if config_error.is_some() {
         v["ok"] = json!(false);
     }
+    let documents = crate::store::unreadable_documents(&app.state_dir);
+    if !documents.is_empty() {
+        v["ok"] = json!(false);
+    }
+    v["documents"] = json!(documents);
     v["threads"]["requestsInFlight"] = json!(app.inflight_requests.load(Ordering::SeqCst));
     v["threads"]["requestsCeiling"] = json!(app.max_inflight_requests);
     v

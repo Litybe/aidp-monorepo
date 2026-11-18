@@ -6,6 +6,9 @@ use std::fs;
 
 const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 const BROKEN_YAML: &str = "dispatcher:\n  paused: [unclosed\n";
+const AUTOMATIONS_FILE: &str = "automations.json";
+const CORRUPT_AUTOMATIONS: &str = "[{ \"id\": \"broken";
+const GATEWAY_DOCUMENTS_CHECK: &str = "gateway_documents";
 const PAUSED_YAML: &str = "dispatcher:\n  paused: true\n";
 
 fn config_path(ws: &aidp_testkit::TempWorkspace) -> std::path::PathBuf {
@@ -87,4 +90,27 @@ fn an_invalid_config_file_fails_the_command_and_stays_byte_identical() {
         "{stderr}"
     );
     assert_eq!(fs::read(&file).unwrap(), BROKEN_YAML.as_bytes());
+}
+
+#[test]
+fn doctor_reports_a_gateway_document_that_cannot_be_read() {
+    let ws = workspace();
+    let dir = gateway_dir(&ws);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(AUTOMATIONS_FILE);
+    fs::write(&file, CORRUPT_AUTOMATIONS).unwrap();
+    let output = aidp(&ws)
+        .args(["doctor", "--format", "json-compact"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == GATEWAY_DOCUMENTS_CHECK)
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(check["ok"], false);
+    assert!(check["detail"].as_str().unwrap().contains(AUTOMATIONS_FILE));
+    assert_eq!(fs::read(&file).unwrap(), CORRUPT_AUTOMATIONS.as_bytes());
 }
