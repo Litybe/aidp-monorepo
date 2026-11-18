@@ -118,7 +118,7 @@ fn run_git(directory: &Path, arguments: &[&str]) {
 
 /// The canonical form of an existing directory, so two spellings of one path compare equal.
 fn same_dir(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).expect("the directory exists")
+    aidp_state::plain_path(&std::fs::canonicalize(path).expect("the directory exists"))
 }
 
 /// A committed git workspace holding one file, with a bare `origin` it was fetched from:

@@ -109,14 +109,14 @@ fn a_new_root_that_extends_the_old_one_is_applied_once_and_siblings_are_left_alo
         "run-a",
         &old.join("Pipelines").display().to_string(),
         &old.display().to_string(),
-        &format!("{{\"run_dir\":\"{}\"}}", old.join("Pipelines").display()),
+        &serde_json::json!({ "run_dir": old.join("Pipelines").display().to_string() }).to_string(),
     );
     insert_run(
         &database,
         "run-b",
         &sibling.join("x").display().to_string(),
         &sibling.display().to_string(),
-        &format!("{{\"run_dir\":\"{}\"}}", sibling.join("x").display()),
+        &serde_json::json!({ "run_dir": sibling.join("x").display().to_string() }).to_string(),
     );
 
     let stored_new = aidp_state::vault_binding::normalize(&new);
@@ -124,7 +124,11 @@ fn a_new_root_that_extends_the_old_one_is_applied_once_and_siblings_are_left_alo
     assert_eq!(first.runs_rewritten, 1);
     let (dir, data, revision) = run_row(&database, "run-a");
     assert_eq!(dir, stored_new.join("Pipelines").display().to_string());
-    assert!(data.contains(&stored_new.join("Pipelines").display().to_string()));
+    let parsed: serde_json::Value = serde_json::from_str(&data).unwrap();
+    assert!(aidp_state::same_path(
+        parsed["run_dir"].as_str().unwrap(),
+        &stored_new.join("Pipelines").display().to_string()
+    ));
     assert!(!data.contains("Vault-2-2"));
     assert_eq!(revision, 2);
     let (dir, data, revision) = run_row(&database, "run-b");
@@ -416,4 +420,22 @@ fn a_database_holding_the_malformed_or_verbatim_spelling_is_still_rebound() {
         note_paths(&database),
         [r"D:\t\vault\TODO\a.md", r"D:\t\vault\TODO\b.md"]
     );
+}
+
+#[test]
+fn verbatim_spellings_inside_escaped_json_are_rewritten_and_read_back_as_values() {
+    let mapping = Mapping::new("D:\\AIDP\\Vault", "E:\\Moved");
+    let text =
+        r#"{"run_dir":"\\\\?\\D:\\AIDP\\Vault\\Pipelines\\x","other":"D:\\AIDP\\Vault2\\y"}"#;
+    let moved = mapping.json_text(text).expect("the verbatim value moves");
+    assert!(
+        !moved.contains("E:\\Moved\\Pipelines"),
+        "raw text holds escaped backslashes: {moved}"
+    );
+    let value: serde_json::Value = serde_json::from_str(&moved).unwrap();
+    assert!(aidp_state::same_path(
+        value["run_dir"].as_str().unwrap(),
+        "E:\\Moved\\Pipelines\\x"
+    ));
+    assert_eq!(value["other"], "D:\\AIDP\\Vault2\\y");
 }

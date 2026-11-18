@@ -1346,7 +1346,7 @@ fn an_explicit_workspace_on_a_project_test_checkout_is_accepted() {
         .expect("test checkout is an allowed root");
     assert_eq!(
         resolved.workspace.path,
-        checkout.canonicalize().expect("canonical checkout")
+        aidp_state::plain_path(&checkout.canonicalize().expect("canonical checkout"))
     );
 }
 
