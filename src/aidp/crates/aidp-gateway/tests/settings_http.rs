@@ -62,6 +62,10 @@ impl Daemon {
         self.call(ureq::post(&self.url(path)).send_json(json!({})))
     }
 
+    fn post_body(&self, path: &str, body: Value) -> (u16, Value) {
+        self.call(ureq::post(&self.url(path)).send_json(body))
+    }
+
     fn put(&self, path: &str, body: Value) -> (u16, Value) {
         self.call(ureq::put(&self.url(path)).send_json(body))
     }
@@ -252,8 +256,9 @@ fn an_invalid_config_is_never_rewritten_and_leaves_the_dispatcher_inert() {
 
     let (status, reply) = daemon.put(BUDGET_PATH, json!({ "dispatcher": { "slots": 5 } }));
     assert_eq!(status, STATUS_CONFLICT, "{reply}");
-    let (status, _) = daemon.put(PAUSE_PATH, json!({ "paused": true }));
-    assert_ne!(status, STATUS_OK);
+    let (status, reply) = daemon.post_body(PAUSE_PATH, json!({ "paused": true }));
+    assert_eq!(status, STATUS_CONFLICT, "{reply}");
+    assert_eq!(reply["code"], "conflict");
     let (status, tick) = daemon.post(TICK_PATH);
     assert_eq!(status, STATUS_OK);
     assert_eq!(tick["mode"], "paused");

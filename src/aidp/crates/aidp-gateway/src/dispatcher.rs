@@ -1999,7 +1999,13 @@ impl Dispatcher {
             anyhow::bail!("cannot change the pause state: no vault configured");
         }
         if let Some(error) = aidp_tickets::config::config_error(&self.vault_root) {
-            anyhow::bail!("cannot change the pause state, the file is left untouched: {error}");
+            return Err(crate::models::ApiRefusal {
+                status: crate::models::enums::ApiStatus::Conflict,
+                message: format!(
+                    "cannot change the pause state, the file is left untouched: {error}"
+                ),
+            }
+            .into());
         }
         let mut state = lock(&self.state);
         let mut cfg = aidp_tickets::config::load(&self.vault_root);
