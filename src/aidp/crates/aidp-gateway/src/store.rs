@@ -18,6 +18,32 @@ pub fn read_json<T: DeserializeOwned>(file: &Path, fallback: T) -> T {
     }
 }
 
+/// A gateway JSON document that exists but cannot be read or parsed.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UnreadableDocument {
+    pub file: String,
+    pub error: String,
+}
+
+/// The document at `file`: `Ok(None)` when it does not exist, `Err` when it exists but cannot be
+/// read or parsed.
+pub fn read_json_checked<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, String> {
+    if !file.exists() {
+        return Ok(None);
+    }
+    let text = aidp_state::read_text_file(file).map_err(|error| error.to_string())?;
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// Every gateway JSON document under `state_dir` that exists but cannot be read.
+pub fn unreadable_documents(state_dir: &Path) -> Vec<UnreadableDocument> {
+    crate::automations::document_error(state_dir)
+        .into_iter()
+        .collect()
+}
+
 /// Extension appended to every temporary document written by [`write_json`].
 const TMP_EXTENSION: &str = "tmp";
 

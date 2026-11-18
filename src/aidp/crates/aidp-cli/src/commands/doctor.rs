@@ -73,6 +73,7 @@ enum DoctorCheckName {
     TicketImport,
     ImportGivenUp,
     ConfigFile,
+    GatewayDocuments,
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
@@ -363,6 +364,9 @@ fn vault_checks(workspace: &Path) -> Vec<DoctorCheck> {
     if let Some(check) = vs.root.as_deref().and_then(config_file_check) {
         checks.push(check);
     }
+    if let Some(check) = gateway_documents_check() {
+        checks.push(check);
+    }
     if let Some(check) = vs.root.as_deref().and_then(import_given_up_check) {
         checks.push(check);
     }
@@ -403,6 +407,21 @@ fn config_file_check(vault_root: &str) -> Option<DoctorCheck> {
             false,
             error,
             Some("fix the YAML by hand (UTF-8, BOM or UTF-16 are accepted); aidp never rewrites an invalid file".into()),
+        )
+    })
+}
+
+/// A gateway JSON document that exists but cannot be read: blocking, the daemon never rewrites it.
+fn gateway_documents_check() -> Option<DoctorCheck> {
+    let state_dir = aidp_gateway::paths::state_dir().ok()?;
+    let unreadable = aidp_gateway::store::unreadable_documents(&state_dir);
+    (!unreadable.is_empty()).then(|| {
+        let details: Vec<&str> = unreadable.iter().map(|d| d.error.as_str()).collect();
+        DoctorCheck::new(
+            DoctorCheckName::GatewayDocuments,
+            false,
+            details.join("; "),
+            Some("fix the JSON by hand or move the file away; aidp never rewrites an unreadable document".into()),
         )
     })
 }
