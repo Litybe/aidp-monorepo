@@ -361,7 +361,7 @@ mod memory {
     use aidp_testkit::TempWorkspace;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -423,7 +423,9 @@ mod memory {
     impl ChildDaemon {
         fn spawn(read_only: bool) -> Self {
             let ws = TempWorkspace::new("gw-hardening-child");
-            let mut child = Command::new(std::env::current_exe().expect("current_exe"))
+            let mut child_command = Command::new(std::env::current_exe().expect("current_exe"));
+            aidp_testkit::hermetic::pin_state(&mut child_command, ws.path(), Path::new("off"));
+            let mut child = child_command
                 .args([
                     daemon_child_test_name().as_str(),
                     "--exact",

@@ -34,7 +34,13 @@ fn parent_and_child_write_the_same_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.db");
     drop(StateDb::open(&path).unwrap());
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut child_command = Command::new(std::env::current_exe().unwrap());
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("AIDP_") {
+            child_command.env_remove(name);
+        }
+    }
+    let mut child = child_command
         .args([TEST_NAME, EXACT_FLAG, NOCAPTURE_FLAG])
         .env(CHILD_DB_ENV, &path)
         .spawn()

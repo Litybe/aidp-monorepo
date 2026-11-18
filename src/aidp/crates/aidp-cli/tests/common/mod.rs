@@ -90,6 +90,10 @@ pub fn aidp(ws: &TempWorkspace) -> Command {
     // Build the command
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_aidp"));
     cmd.current_dir(ws.path());
+    for name in aidp_testkit::hermetic::inherited_aidp_variables() {
+        cmd.env_remove(name);
+    }
+    cmd.env("AIDP_GATEWAY_DIR", home_dir.join(".aidp").join("gateway"));
 
     // Set environment variables on the CHILD process only.
     // Using Command::env / Command::env_remove on the child ensures

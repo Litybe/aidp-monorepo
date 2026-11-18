@@ -22,13 +22,17 @@ fn moved_binary_without_skill_root_names_the_variable() {
     );
     fs::copy(env!("CARGO_BIN_EXE_aidp"), &moved).expect("copy binary");
 
-    let output = std::process::Command::new(&moved)
+    let mut command = std::process::Command::new(&moved);
+    aidp_testkit::hermetic::pin_state(
+        &mut command,
+        &home_dir.join(".aidp").join("gateway"),
+        std::path::Path::new("off"),
+    );
+    let output = command
         .args(["pipeline", "show", "dev"])
         .current_dir(&cwd_dir)
         .env("HOME", &home_dir)
         .env("USERPROFILE", &home_dir)
-        .env_remove("AIDP_SKILL_ROOT")
-        .env("AIDP_VAULT", "off")
         .output()
         .expect("run moved aidp");
 
