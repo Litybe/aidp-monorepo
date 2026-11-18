@@ -3,12 +3,9 @@
 use crate::common::*;
 use serde_json::Value;
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::process::Output;
 use std::thread::JoinHandle;
 
-const LOOPBACK: &str = "127.0.0.1:0";
 const GH_ARG: &str = "gh";
 const PR_FIX_ARG: &str = "pr-fix";
 const URL_FLAG: &str = "--url";
@@ -27,8 +24,6 @@ const STDIN_MARKER: &str = "-";
 const NOTE_FILE: &str = "note.md";
 const NOTE_TEXT: &str = "keep the public API";
 const STDIN_NOTE_TEXT: &str = "note from stdin";
-const HEADER_END: &str = "\r\n\r\n";
-const CONTENT_LENGTH: &str = "content-length:";
 const OK_STATUS: &str = "200 OK";
 const FORBIDDEN_STATUS: &str = "403 Forbidden";
 const OK_REPLY: &str = r#"{"sessionId":"S-1"}"#;
@@ -36,44 +31,11 @@ const REFUSAL_REPLY: &str = r#"{"error":"not-mine"}"#;
 const REFUSAL_MESSAGE: &str = "not-mine";
 const POLICY_REFUSAL_EXIT: i32 = 4;
 
-fn read_request(stream: &mut std::net::TcpStream) -> String {
-    let mut received = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        let count = stream.read(&mut chunk).expect("read request");
-        received.extend_from_slice(&chunk[..count]);
-        let text = String::from_utf8_lossy(&received).to_string();
-        if let Some(split) = text.find(HEADER_END) {
-            let head = text[..split].to_lowercase();
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix(CONTENT_LENGTH))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if received.len() >= split + HEADER_END.len() + length {
-                return text[split + HEADER_END.len()..].to_string();
-            }
-        }
-        if count == 0 {
-            return String::new();
-        }
-    }
-}
-
-fn fake_daemon(status: &'static str, reply: &'static str) -> (String, JoinHandle<String>) {
-    let listener = TcpListener::bind(LOOPBACK).expect("bind fake daemon");
-    let address = format!("http://{}", listener.local_addr().expect("local addr"));
-    let handle = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let body = read_request(&mut stream);
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-            reply.len()
-        );
-        stream.write_all(response.as_bytes()).expect("write reply");
-        body
-    });
-    (address, handle)
+fn fake_daemon(
+    status: &'static str,
+    reply: &'static str,
+) -> (String, JoinHandle<aidp_testkit::fake_http::RecordedRequest>) {
+    aidp_testkit::fake_http::serve_once(aidp_testkit::fake_http::json_response(status, reply))
 }
 
 fn run_pr_fix(
@@ -120,7 +82,8 @@ fn gh_pr_fix_posts_the_selected_threads() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let reply: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
     assert_eq!(reply["sessionId"], "S-1");
-    let body: Value = serde_json::from_str(&daemon.join().expect("daemon")).expect("request body");
+    let body: Value =
+        serde_json::from_str(&daemon.join().expect("daemon").body).expect("request body");
     assert_eq!(body["repo"], REPO_SLUG);
     assert_eq!(body["number"], 7);
     assert_eq!(body["threads"], serde_json::json!(["T-1", "T-2"]));
@@ -142,7 +105,8 @@ fn gh_pr_fix_reads_the_note_from_stdin() {
         Some(STDIN_NOTE_TEXT),
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let body: Value = serde_json::from_str(&daemon.join().expect("daemon")).expect("request body");
+    let body: Value =
+        serde_json::from_str(&daemon.join().expect("daemon").body).expect("request body");
     assert_eq!(body["note"], STDIN_NOTE_TEXT);
 }
 
