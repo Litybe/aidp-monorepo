@@ -5,11 +5,13 @@ tags: [pixellab, character, animation, skeleton, templates]
 agents: [pixel-artist, pixel-animator, pixel-art-director]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-18
 source: skill:pixellab
 ---
 
 # Pixellab : créer et animer un personnage
+
+**Règle de l'utilisateur (2026-11-18, prime sur tout le reste) :** recette validée = `create_character(mode="pro", view="side", description=<pose>, concept_image_url et style_image_url = ref du perso, palette Rosy 42)` (ou `create_character_state`), puis `animate_character(mode="v3")` **v3 standard** (une direction, start frame = sa rotation, `frame_count`, `keep_first_frame=true`, palette, description cinématique). **Jamais skeleton-v3**, ni template, ni pixminimax. Détail et prompt modèle : skill `pixellab`, `references/validated-workflow.md`.
 
 ## Directions
 
@@ -34,7 +36,7 @@ Soumettre toutes les animations dès la création. `animation_name` est le nom a
 
 | Cas | Appel | Coût / direction |
 |---|---|---|
-| Action nommée dont le template a le bon nombre de frames (défaut) | `mode="skeleton-v3"` + `template_animation_id` | 3 (identité stable) |
+| Toute animation de personnage (défaut, règle de l'utilisateur) | `mode="v3"` + `action_description` + `frame_count` + `palette` | 1 par direction à 32 px |
 | Budget serré | `mode="template"` (+ `ai_freedom`) | 1 |
 | Idle, respiration, mouvement subtil, frames imposées | `mode="v3"`, `action_description`, `frame_count` pair 4-16, `keep_first_frame=false` | 1 à 32 px |
 | Combo, chorégraphie | skeleton-v3 `move=[...]` ou `poses` | 2-4 |

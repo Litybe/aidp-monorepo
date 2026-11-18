@@ -28,7 +28,7 @@ Anglais, 1 à 3 phrases, une seule entité, formulations positives.
 
 ## Écrire l'action (animation)
 
-Décrire le mouvement seul : d'abord ce qui reste immobile, puis la seule zone qui bouge, puis le mouvement secondaire. Exemple : "stands perfectly still with feet planted, chest and head rise and fall slightly while breathing, cape sways gently with a delay". "idle" seul est trop vague. En skeleton-v3 custom, le texte est limité à 1-6 mots.
+Animation (`action_description`) : description cinématique (geste et rythme, orientation caméra, mouvement centré, « Static camera, completely locked-off shot. », « Maintain the crisp 2D pixel art aesthetic, thick outlines, flat colors, and the strict original perspective throughout the entire fluid animation. »). Modèle complet validé : skill `pixellab`, `references/validated-workflow.md`.
 
 ## Table des contraintes
 
