@@ -1,4 +1,5 @@
 use super::*;
+use aidp_core::models::constants::run_sql::META_RUNS_REPORT_PREFIX;
 use aidp_core::run::{RunState, StageState, StageStatus};
 use aidp_testkit::TempWorkspace;
 use aidp_tickets::store::TicketStore;
@@ -118,11 +119,12 @@ fn a_new_root_that_extends_the_old_one_is_applied_once_and_siblings_are_left_alo
         &format!("{{\"run_dir\":\"{}\"}}", sibling.join("x").display()),
     );
 
+    let stored_new = aidp_state::vault_binding::normalize(&new);
     let first = rebind(&database, &new).unwrap();
     assert_eq!(first.runs_rewritten, 1);
     let (dir, data, revision) = run_row(&database, "run-a");
-    assert_eq!(dir, new.join("Pipelines").display().to_string());
-    assert!(data.contains(&new.join("Pipelines").display().to_string()));
+    assert_eq!(dir, stored_new.join("Pipelines").display().to_string());
+    assert!(data.contains(&stored_new.join("Pipelines").display().to_string()));
     assert!(!data.contains("Vault-2-2"));
     assert_eq!(revision, 2);
     let (dir, data, revision) = run_row(&database, "run-b");
@@ -153,7 +155,10 @@ fn a_new_root_nested_under_the_old_one_is_not_rewritten_twice() {
     rebind(&database, &new).unwrap();
     assert_eq!(
         run_row(&database, "run-a").0,
-        new.join("Pipelines").display().to_string()
+        aidp_state::vault_binding::normalize(&new)
+            .join("Pipelines")
+            .display()
+            .to_string()
     );
 }
 
@@ -315,4 +320,100 @@ fn posix_roots_stay_exact_and_case_sensitive() {
     assert_eq!(value["case"], "/data/vault/x");
     assert_eq!(value["/mnt/Moved/key"], 1);
     assert_eq!(value["backslash"], "/data/Vault\\x");
+}
+
+fn note_paths(database: &StateDb) -> Vec<String> {
+    database
+        .read(|connection| {
+            let mut statement =
+                connection.prepare("SELECT path FROM ticket_imported_notes ORDER BY path")?;
+            let rows = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap()
+}
+
+fn rebind_text(database: &StateDb, new_root: &str) -> StateRebindReport {
+    database
+        .write(|transaction| rebind_to(transaction, new_root))
+        .unwrap()
+}
+
+#[test]
+fn a_unc_round_trip_leaves_no_stale_row_and_no_malformed_value() {
+    let workspace = TempWorkspace::new("rebind-unc-round-trip");
+    let drive_root = r"D:\a\Vault";
+    let unc_root = r"\\localhost\D$\a\Vault";
+    let database = bound_database(&workspace, drive_root);
+    database
+        .write(|transaction| {
+            for name in ["a", "b"] {
+                transaction.execute(
+                    "INSERT INTO ticket_imported_notes (path, key, content_hash, archived, imported_at_ms) VALUES (?1, ?2, 'h', 0, 0)",
+                    [format!(r"D:\a\Vault\TODO\svc\{name}.md"), name.to_string()],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    insert_run(
+        &database,
+        "run-r",
+        r"D:\a\Vault\Pipelines\x",
+        drive_root,
+        r#"{"run_dir":"D:\\a\\Vault\\Pipelines\\x"}"#,
+    );
+
+    let out = rebind_text(&database, r"\\?\UNC\localhost\D$\a\Vault");
+    assert_eq!((out.notes_rewritten, out.runs_rewritten), (2, 1));
+    assert_eq!(out.new_root, unc_root);
+    assert_eq!(
+        note_paths(&database),
+        [
+            r"\\localhost\D$\a\Vault\TODO\svc\a.md",
+            r"\\localhost\D$\a\Vault\TODO\svc\b.md"
+        ]
+    );
+    assert_eq!(
+        run_row(&database, "run-r").0,
+        r"\\localhost\D$\a\Vault\Pipelines\x"
+    );
+
+    let back = rebind_text(&database, r"\\?\D:\a\Vault");
+    assert_eq!((back.notes_rewritten, back.runs_rewritten), (2, 1));
+    assert_eq!(back.new_root, drive_root);
+    assert_eq!(
+        note_paths(&database),
+        [r"D:\a\Vault\TODO\svc\a.md", r"D:\a\Vault\TODO\svc\b.md"]
+    );
+    let (dir, data, _) = run_row(&database, "run-r");
+    assert_eq!(dir, r"D:\a\Vault\Pipelines\x");
+    assert!(!data.contains("UNC") && !data.contains('?'));
+}
+
+#[test]
+fn a_database_holding_the_malformed_or_verbatim_spelling_is_still_rebound() {
+    let workspace = TempWorkspace::new("rebind-legacy-spellings");
+    let database = bound_database(&workspace, r"UNC\localhost\D$\t\vault");
+    database
+        .write(|transaction| {
+            for path in [
+                r"UNC\localhost\D$\t\vault\TODO\a.md",
+                r"\\?\UNC\localhost\D$\t\vault\TODO\b.md",
+            ] {
+                transaction.execute(
+                    "INSERT INTO ticket_imported_notes (path, key, content_hash, archived, imported_at_ms) VALUES (?1, ?1, 'h', 0, 0)",
+                    [path],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rebind_text(&database, r"D:\t\vault").notes_rewritten, 2);
+    assert_eq!(
+        note_paths(&database),
+        [r"D:\t\vault\TODO\a.md", r"D:\t\vault\TODO\b.md"]
+    );
 }

@@ -1,13 +1,16 @@
 //! SQL and `meta` keys of the run tables.
 
 /// `meta` row prefix marking a run tree as imported; the key ends with the tree path.
-pub const META_RUNS_IMPORTED_PREFIX: &str = "runs_imported:";
+pub const META_RUNS_IMPORTED_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_RUNS_IMPORTED_PREFIX;
 /// `meta` row prefix holding the JSON report of one run import.
-pub const META_RUNS_REPORT_PREFIX: &str = "runs_import_report:";
+pub const META_RUNS_REPORT_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_RUNS_REPORT_PREFIX;
 /// `meta` key prefix of the progress of a run import that did not finish.
-pub const META_RUNS_PROGRESS_PREFIX: &str = "runs_import_progress:";
+pub const META_RUNS_PROGRESS_PREFIX: &str =
+    aidp_state::models::constants::plain_path::META_RUNS_PROGRESS_PREFIX;
 /// Importer kind recorded when the run import is given up.
-pub const IMPORT_KIND_RUNS: &str = "runs:";
+pub const IMPORT_KIND_RUNS: &str = aidp_state::models::constants::plain_path::IMPORT_KIND_RUNS;
 /// Legacy run state file, read only by the import.
 pub const LEGACY_RUN_STATE_FILE: &str = "run-state.json";
 /// Legacy native view file, read only by the import.

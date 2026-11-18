@@ -7,6 +7,8 @@ pub mod json_column;
 pub mod migrations;
 pub mod models;
 pub mod paths;
+pub mod plain_migration;
+pub mod plain_path;
 #[cfg(feature = "statement-trace")]
 pub mod statement_trace;
 pub mod vault_binding;
@@ -16,4 +18,5 @@ pub use json_column::{from_json_text, to_json_text};
 pub use paths::{
     db_path, default_state_dir, default_state_forbidden, forbid_default_state, home_dir, state_dir,
 };
+pub use plain_path::{plain_path, plain_path_str, same_path};
 pub use vault_binding::{bind_vault, resolve_for_vault, unbind_vault, IsolatedState};

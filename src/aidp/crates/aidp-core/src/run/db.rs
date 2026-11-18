@@ -39,7 +39,7 @@ fn millis_of(rfc3339: &str) -> Option<i64> {
 }
 
 fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    aidp_state::plain_path_str(&path.to_string_lossy())
 }
 
 fn plain_columns(state: &RunState) -> (String, bool) {

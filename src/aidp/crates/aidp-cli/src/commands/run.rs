@@ -508,7 +508,7 @@ fn plan_exec(ctx: &Ctx, run: &str) -> anyhow::Result<CommandOutput> {
     let path = run_state.run_dir.join(EXECUTION_PLAN_FILE);
     std::fs::write(&path, serde_json::to_vec_pretty(&plan)?)
         .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-    let absolute = std::fs::canonicalize(&path)?;
+    let absolute = aidp_state::plain_path(&std::fs::canonicalize(&path)?);
     Ok(CommandOutput::text(absolute.display().to_string()))
 }
 

@@ -51,7 +51,6 @@ const IGNORED_STATUS_PREFIX: &str = "!!";
 const WIP_COMMIT_PREFIX: &str = "wip(";
 const WIP_COMMIT_SUFFIX: &str = "): sauvegarde avant suppression";
 const WIP_SHA_LEN: usize = 12;
-const VERBATIM_PREFIX: &str = "//?/";
 const WILDCARD: char = '*';
 const BRANCH_ELSEWHERE_SLUG: &str = "branch-checked-out-elsewhere";
 const GIT_SLUG: &str = "git";
@@ -222,12 +221,9 @@ pub fn branch_for(key: &str) -> String {
 /// Canonical form when the path exists, separators unified, lowercased on Windows.
 pub(crate) fn normalize_path(path: &Path) -> String {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let unified = resolved.to_string_lossy().replace(BACKSLASH, SLASH_STR);
-    let trimmed = unified
-        .strip_prefix(VERBATIM_PREFIX)
-        .unwrap_or(&unified)
-        .trim_end_matches(SLASH)
-        .to_string();
+    let unified =
+        aidp_state::plain_path_str(&resolved.to_string_lossy()).replace(BACKSLASH, SLASH_STR);
+    let trimmed = unified.trim_end_matches(SLASH).to_string();
     if cfg!(windows) {
         trimmed.to_lowercase()
     } else {

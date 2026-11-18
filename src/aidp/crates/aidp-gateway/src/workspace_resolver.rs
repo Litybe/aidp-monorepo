@@ -82,7 +82,7 @@ pub fn check_path_allowed(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, ApiEr
         .filter_map(|root| std::fs::canonicalize(root).ok())
         .any(|root| canonical.starts_with(root));
     if allowed {
-        Ok(canonical)
+        Ok(aidp_state::plain_path(&canonical))
     } else {
         Err(failure(ApiStatus::Forbidden, OUTSIDE_ROOTS_MESSAGE))
     }

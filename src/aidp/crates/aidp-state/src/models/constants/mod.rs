@@ -2,5 +2,6 @@
 
 pub mod import_state;
 pub mod paths;
+pub mod plain_path;
 pub mod pragmas;
 pub mod schema;

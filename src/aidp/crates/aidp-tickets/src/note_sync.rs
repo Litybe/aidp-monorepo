@@ -48,7 +48,7 @@ fn compare(
 ) -> anyhow::Result<()> {
     let mut claimed: BTreeMap<String, String> = BTreeMap::new();
     for (path, archived) in legacy_notes(todo) {
-        let shown = path.display().to_string();
+        let shown = aidp_state::plain_path_str(&path.display().to_string());
         let (ticket, body, extra, text) = match read_note(&path) {
             Ok(note) => note,
             Err(error) => {
