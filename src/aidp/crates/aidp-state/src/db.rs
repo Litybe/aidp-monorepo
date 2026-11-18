@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<StateDb>>>> = OnceLock::new();
 
@@ -68,7 +68,7 @@ impl StateDb {
 
     fn prepare(mut connection: Connection, path: Option<PathBuf>) -> anyhow::Result<StateDb> {
         connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        connection.pragma_update(None, PRAGMA_JOURNAL_MODE, JOURNAL_MODE_WAL)?;
+        Self::enable_wal(&connection)?;
         connection.pragma_update(None, PRAGMA_SYNCHRONOUS, SYNCHRONOUS_NORMAL)?;
         connection.pragma_update(None, PRAGMA_FOREIGN_KEYS, true)?;
         connection.pragma_update(None, PRAGMA_CACHE_SIZE, CACHE_SIZE_KIB_NEGATIVE)?;
@@ -85,6 +85,23 @@ impl StateDb {
             reads: AtomicU64::new(0),
             writes: AtomicU64::new(0),
         })
+    }
+
+    /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
+    /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
+    fn enable_wal(connection: &Connection) -> anyhow::Result<()> {
+        let deadline = Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
+        loop {
+            match connection.pragma_update(None, PRAGMA_JOURNAL_MODE, JOURNAL_MODE_WAL) {
+                Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == rusqlite::ErrorCode::DatabaseBusy
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(WAL_RETRY_SLEEP_MS));
+                }
+                other => return Ok(other?),
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
