@@ -190,3 +190,42 @@ fn an_unparseable_file_is_reported_and_a_missing_one_is_not() {
     fs::write(dir.path().join(ROUTING_FILE), "repos: {a\n").unwrap();
     assert!(config_error_dir(dir.path()).unwrap().contains(ROUTING_FILE));
 }
+
+/// A file whose modified time and length did not change is not read again: its last verdict stands.
+#[test]
+fn an_unchanged_file_is_not_read_again_to_check_its_validity() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    let valid = "dispatcher:
+  paused: true
+";
+    fs::write(&file, valid).unwrap();
+    let stamp = fs::metadata(&file).unwrap().modified().unwrap();
+    assert_eq!(config_error_dir(dir.path()), None);
+
+    let invalid = format!(
+        "{:<width$}
+",
+        "dispatcher: [oops",
+        width = valid.len() - 1
+    );
+    fs::write(&file, &invalid).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().len(), valid.len() as u64);
+    assert_eq!(config_error_dir(dir.path()), None);
+
+    fs::write(
+        &file,
+        format!(
+            "{invalid}
+"
+        ),
+    )
+    .unwrap();
+    assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
+}

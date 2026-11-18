@@ -21,9 +21,11 @@ use crate::models::enums::BudgetRoute;
 use crate::models::token_amount::TokenAmount;
 use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
+use crate::store::Stamp;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 /// Default cap on live worktrees per project.
 pub const DEFAULT_MAX_WORKTREES_PER_PROJECT: usize = 3;
@@ -668,6 +670,29 @@ fn check_routing_file(file: &Path) -> Result<(), String> {
 /// Why `config.yaml` or `routing.yaml` of the state directory `config_dir` cannot be used, if it
 /// cannot: an unreadable file, or text that is not valid YAML (or not a valid `Config`).
 pub fn config_error_dir(config_dir: &Path) -> Option<String> {
+    let stamps = (
+        crate::store::stamp_of(&config_dir.join(CONFIG_FILE)),
+        crate::store::stamp_of(&config_dir.join(ROUTING_FILE)),
+    );
+    let mut cache = ERROR_CACHE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((known, verdict)) = cache.get(config_dir) {
+        if *known == stamps {
+            return verdict.clone();
+        }
+    }
+    let verdict = check_config_dir(config_dir);
+    cache.insert(config_dir.to_path_buf(), (stamps, verdict.clone()));
+    verdict
+}
+
+/// Verdicts of [`config_error_dir`] by directory, with the stamps of the files they were read at.
+static ERROR_CACHE: OnceLock<Mutex<HashMap<PathBuf, ((Stamp, Stamp), Option<String>)>>> =
+    OnceLock::new();
+
+fn check_config_dir(config_dir: &Path) -> Option<String> {
     parse_config_file(&config_dir.join(CONFIG_FILE))
         .err()
         .or_else(|| check_routing_file(&config_dir.join(ROUTING_FILE)).err())
