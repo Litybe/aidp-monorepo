@@ -517,7 +517,10 @@ fn dispatcher_pause_reply(result: anyhow::Result<bool>) -> Reply {
             Ok(value) => Reply::Json(HTTP_OK, value),
             Err(error) => err(HTTP_INTERNAL_ERROR, error),
         },
-        Err(error) => err(HTTP_INTERNAL_ERROR, error),
+        Err(error) => match error.downcast_ref::<crate::models::ApiRefusal>() {
+            Some(refusal) => err(refusal.status.status(), &refusal.message),
+            None => err(HTTP_INTERNAL_ERROR, error),
+        },
     }
 }
 
