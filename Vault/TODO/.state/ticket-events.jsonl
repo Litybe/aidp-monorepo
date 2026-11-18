@@ -703,3 +703,127 @@
 {"ts":"2026-11-15T18:00:13.589390500Z","key":"GH-448","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
 {"ts":"2026-11-15T18:38:30.176218100Z","key":"GH-448","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
 {"ts":"2026-11-15T19:02:19.593422600Z","key":"GH-448","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T19:11:41.808683Z","key":"GH-449","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-467","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-466","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-465","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-464","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-463","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-462","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-461","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-460","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-459","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T19:55:03.497837200Z","key":"GH-458","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-15T20:47:38.461461500Z","key":"GH-449","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T20:48:28.795060200Z","key":"GH-458","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:02:08.107201200Z","key":"GH-449","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:02:19.246655300Z","key":"GH-449","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:02:48.912925800Z","key":"GH-449","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:42:22.236763Z","key":"GH-459","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:46:49.075256500Z","key":"GH-458","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T21:49:53.751853900Z","key":"GH-458","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-15T23:08:40.795114800Z","key":"GH-471","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T06:58:44.643208100Z","key":"GH-471","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T06:58:45.195051100Z","key":"GH-461","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T07:44:41.567289900Z","key":"GH-471","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T07:45:21.277979700Z","key":"GH-471","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T08:00:33.003350900Z","key":"GH-461","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T08:28:51.103415100Z","key":"GH-474","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T08:29:52.629622500Z","key":"GH-474","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T08:54:02.590787400Z","key":"GH-461","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T08:54:19.516144300Z","key":"GH-474","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T08:54:34.557582600Z","key":"GH-474","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T09:00:15.713729600Z","key":"GH-462","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T09:41:15.958614100Z","key":"GH-459","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T09:54:24.799168600Z","key":"GH-459","from":"blocked","to":"in-progress","actor":"human","reason":"remis en test depuis le studio"}
+{"ts":"2026-11-16T10:07:35.678058300Z","key":"GH-462","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T10:21:28.733959300Z","key":"GH-477","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T10:22:29.278762Z","key":"GH-477","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T10:31:38.749926500Z","key":"GH-478","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T11:27:07.012958200Z","key":"GH-477","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T11:27:24.689694500Z","key":"GH-477","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T11:39:06.354933400Z","key":"GH-478","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T11:46:10.163205600Z","key":"GH-462","from":"blocked","to":"in-progress","actor":"human","reason":"remis en test depuis le studio"}
+{"ts":"2026-11-16T12:16:53.243724200Z","key":"GH-478","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T12:17:16.602235400Z","key":"GH-478","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T15:00:02.477866Z","key":"GH-481","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T15:00:16.248356800Z","key":"GH-481","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T16:31:07.864427400Z","key":"GH-481","from":"in-progress","to":"todo","actor":"human","reason":"remis en dev depuis le studio"}
+{"ts":"2026-11-16T16:31:30.446228500Z","key":"GH-481","from":"todo","to":"todo","actor":"human","reason":"forced:ready forcée depuis le front"}
+{"ts":"2026-11-16T16:58:40.123851800Z","key":"GH-485","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-16T16:58:40.123851800Z","key":"GH-484","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-16T16:58:40.123851800Z","key":"GH-483","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T17:29:12.683508500Z","key":"GH-489","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-16T17:49:20.095832100Z","key":"GH-483","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-16T17:57:28.662450900Z","key":"GH-481","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T18:01:00.414700400Z","key":"GH-483","from":"blocked","to":"in-review","actor":"human"}
+{"ts":"2026-11-16T18:01:00.487594100Z","key":"GH-483","from":"in-review","to":"done","actor":"human"}
+{"ts":"2026-11-16T18:01:00.535833800Z","key":"GH-484","from":"blocked","to":"in-review","actor":"human"}
+{"ts":"2026-11-16T18:01:00.585719800Z","key":"GH-484","from":"in-review","to":"done","actor":"human"}
+{"ts":"2026-11-16T18:01:00.641849100Z","key":"GH-485","from":"blocked","to":"in-review","actor":"human"}
+{"ts":"2026-11-16T18:01:00.696201800Z","key":"GH-485","from":"in-review","to":"done","actor":"human"}
+{"ts":"2026-11-16T19:15:00.649265100Z","key":"GH-481","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T19:15:22.181243800Z","key":"GH-481","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T19:17:06.438934200Z","key":"GH-489","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T19:39:54.257195300Z","key":"GH-489","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T19:40:13.427792400Z","key":"GH-489","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T19:59:01.079572Z","key":"GH-462","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T20:04:29.671772Z","key":"GH-462","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T20:07:58.470312200Z","key":"GH-463","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T20:17:18.108988200Z","key":"GH-491","to":"blocked","actor":"sync","reason":"github: not-ready"}
+{"ts":"2026-11-16T20:25:23.774719600Z","key":"GH-459","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T20:38:43.879839800Z","key":"GH-459","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-16T20:58:19.075221700Z","key":"GH-491","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-16T22:56:48.473627200Z","key":"GH-463","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T00:07:09.654160800Z","key":"GH-463","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T07:44:03.740502100Z","key":"GH-460","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T08:25:22.656568600Z","key":"GH-464","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T08:32:16.054211600Z","key":"GH-460","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T09:25:46.820706800Z","key":"GH-491","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T09:56:57.274686900Z","key":"GH-460","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T10:45:46.112066500Z","key":"GH-464","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T10:45:46.154580Z","key":"GH-464","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T10:58:00.980581100Z","key":"GH-464","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T10:59:10.973839500Z","key":"GH-464","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T13:12:13.890064900Z","key":"GH-491","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T13:12:35.353929Z","key":"GH-491","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T14:15:46.794889800Z","key":"GH-491","from":"in-progress","to":"blocked","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T14:15:58.677885500Z","key":"GH-491","from":"blocked","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T15:20:19.492883500Z","key":"GH-465","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T16:31:50.263602Z","key":"GH-491","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T16:40:58.477977Z","key":"GH-491","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T17:59:44.078283500Z","key":"GH-465","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T18:06:20.474883500Z","key":"GH-465","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-502","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-501","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-500","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-499","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-498","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:09:37.326153600Z","key":"GH-497","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T18:10:28.561560Z","key":"GH-466","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T18:25:36.368588200Z","key":"GH-497","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T18:40:47.595471200Z","key":"GH-466","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T19:14:14.202510200Z","key":"GH-466","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-507","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-506","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-505","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-504","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-502","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-501","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-500","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-499","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-17T19:16:15.041979500Z","key":"GH-498","from":"todo","to":"blocked","actor":"sync","reason":"github: label -"}
+{"ts":"2026-11-17T19:21:35.606168500Z","key":"GH-497","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T19:22:18.200537Z","key":"GH-467","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T19:53:28.252675900Z","key":"GH-504","from":"todo","to":"in-progress","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T19:54:55.658273Z","key":"GH-497","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T20:01:10.813757900Z","key":"GH-467","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-510","to":"todo","actor":"sync","reason":"github: ready"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-502","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-501","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-500","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-499","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-17T20:03:37.557196600Z","key":"GH-498","from":"blocked","to":"todo","actor":"sync","reason":"github: label aidp:ready"}
+{"ts":"2026-11-17T20:07:58.638551600Z","key":"GH-467","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T22:31:22.939011400Z","key":"GH-504","from":"in-progress","to":"in-review","actor":"flow","reason":"flow-progress"}
+{"ts":"2026-11-17T23:24:37.359150200Z","key":"GH-504","from":"in-review","to":"done","actor":"flow","reason":"flow-progress"}

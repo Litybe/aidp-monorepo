@@ -1,11 +1,11 @@
 {
-  "mode": "normal",
-  "paused": false,
+  "mode": "paused",
+  "paused": true,
   "waitUntil": null,
-  "lastTickAt": "2026-11-15T19:02:15.987Z",
+  "lastTickAt": "2026-11-17T23:24:52.088Z",
   "lastReason": "timer",
   "slots": {
-    "used": 1,
+    "used": 0,
     "max": 1,
     "testUsed": 0,
     "testMax": 1,
@@ -17,24 +17,56 @@
     "launched": [],
     "skipped": [
       {
-        "key": "GH-449",
-        "reason": "waiting-on:GH-448"
+        "key": "GH-498",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-499",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-500",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-501",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-502",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-505",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-506",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-507",
+        "reason": "paused"
+      },
+      {
+        "key": "GH-510",
+        "reason": "paused"
       }
     ]
   },
   "budget": {
     "verdict": "allow",
-    "maxLaunches": 10,
+    "maxLaunches": 63,
     "why": "",
-    "utilization5h": 0.15,
-    "utilization7d": 0.84,
+    "utilization5h": 0.06,
+    "utilization7d": 0.31,
     "limit5h": 0.95,
     "limit7d": 0.95,
     "reserve5h": 0.01,
     "reserve7d": 0.01,
     "unreflected": 0,
-    "resetsAt5h": "2026-11-15T21:50:00.000Z",
+    "resetsAt5h": "2026-11-18T01:00:00.000Z",
     "waitWindow": null,
-    "observedAt": "2026-11-15T18:37:31.762Z"
+    "observedAt": "2026-11-17T22:31:00.760Z"
   }
 }
