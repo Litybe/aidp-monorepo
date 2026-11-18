@@ -142,6 +142,7 @@ fn import_pass(
     let mut report = progress.report;
     report.tree = tree.display().to_string();
     let through = progress.through;
+    let current_vault = vault_of_tree(tree);
     let mut found = Vec::new();
     collect_run_dirs(tree, 0, &mut found);
     let now_ms = SystemClock.now_ms();
@@ -152,7 +153,7 @@ fn import_pass(
         let mut parsed = Vec::new();
         for run_dir in batch {
             let counted = !through.is_empty() && run_dir.display().to_string() <= through;
-            match read_run(run_dir) {
+            match read_run(run_dir, current_vault) {
                 Ok(entry) => parsed.push((counted, run_dir.clone(), entry)),
                 Err(error) => note_unreadable(
                     &mut report,
@@ -308,11 +309,12 @@ fn collect_run_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
 
 type Imported = (RunState, Option<NativeColumns>, i64, Vec<(String, String)>);
 
-fn read_run(run_dir: &Path) -> anyhow::Result<Imported> {
+fn read_run(run_dir: &Path, current_vault: Option<&Path>) -> anyhow::Result<Imported> {
     let state_path = run_dir.join(LEGACY_RUN_STATE_FILE);
     let text = crate::text::read_text_lenient(&state_path)?;
     let mut state: RunState = serde_json::from_str(&text)?;
     use_plain_paths(&mut state);
+    rebase_onto_vault(&mut state, current_vault);
     let updated_at_ms = std::fs::metadata(&state_path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -339,6 +341,42 @@ fn use_plain_paths(state: &mut RunState) {
     for stage in &mut state.stages {
         plain(&mut stage.stage_dir);
         stage.outputs.values_mut().for_each(plain);
+    }
+}
+
+/// The vault a `Pipelines` tree belongs to; `None` for any other tree.
+fn vault_of_tree(tree: &Path) -> Option<&Path> {
+    (tree.file_name() == Some(std::ffi::OsStr::new(crate::vault::PIPELINES_DIR)))
+        .then(|| tree.parent())
+        .flatten()
+}
+
+/// Moves every path stored under the vault root the notes were written in onto the current vault
+/// root, when the two differ.
+fn rebase_onto_vault(state: &mut RunState, current_vault: Option<&Path>) {
+    let (Some(current), Some(old)) = (current_vault, state.vault_root.clone()) else {
+        return;
+    };
+    let current = aidp_state::plain_path(current).display().to_string();
+    let old = old.display().to_string();
+    if aidp_state::same_path(&old, &current) {
+        return;
+    }
+    let current_trimmed = aidp_state::plain_path::trim_separators(&current);
+    let rebase = |path: &mut PathBuf| {
+        let text = path.display().to_string();
+        if let Some(rest) = aidp_state::plain_path::path_under(&text, &old) {
+            *path = PathBuf::from(format!("{current_trimmed}{rest}"));
+        }
+    };
+    rebase(&mut state.pipeline_path);
+    rebase(&mut state.workspace_root);
+    rebase(&mut state.run_dir);
+    state.vault_root.iter_mut().for_each(rebase);
+    state.knowledge_root.iter_mut().for_each(rebase);
+    for stage in &mut state.stages {
+        rebase(&mut stage.stage_dir);
+        stage.outputs.values_mut().for_each(rebase);
     }
 }
 

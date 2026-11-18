@@ -531,3 +531,39 @@ fn an_import_failing_the_same_way_three_times_is_given_up_until_an_explicit_retr
         .unwrap()
         .is_empty());
 }
+
+const OLD_VAULT_ROOT: &str = r"D:\AIDP\Vault";
+const OLD_VAULT_RUN_DIR: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
+const RUN_SUFFIX: &str = r"\Pipelines\PixelHood\GH-477\run";
+
+#[test]
+fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
+    let vault = tempfile::tempdir().unwrap();
+    let tree = vault.path().join(crate::vault::PIPELINES_DIR);
+    let run_dir = tree.join(REPO).join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
+    legacy.run_dir = PathBuf::from(OLD_VAULT_RUN_DIR);
+    legacy.vault_root = Some(PathBuf::from(OLD_VAULT_ROOT));
+    legacy.stages[0].stage_dir = PathBuf::from(format!(r"{OLD_VAULT_RUN_DIR}\plan"));
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&legacy).unwrap(),
+    )
+    .unwrap();
+    let database = StateDb::open_in_memory().unwrap();
+
+    import_tree(&database, &tree).unwrap().unwrap();
+
+    let imported = find(&database, RUN_ID).unwrap().unwrap().state;
+    let current = vault.path().display().to_string();
+    assert_eq!(
+        imported.run_dir,
+        PathBuf::from(format!("{current}{RUN_SUFFIX}"))
+    );
+    assert_eq!(imported.vault_root, Some(PathBuf::from(&current)));
+    assert_eq!(
+        imported.stages[0].stage_dir,
+        PathBuf::from(format!(r"{current}{RUN_SUFFIX}\plan"))
+    );
+}
