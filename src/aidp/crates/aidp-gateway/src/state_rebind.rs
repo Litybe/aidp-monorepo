@@ -4,9 +4,9 @@
 //! is the old root or lies under it at a path-component boundary; JSON documents are parsed and their
 //! string values rewritten. Everything runs in one transaction.
 
-use crate::models::constants::flow_sql::{META_FLOWS_IMPORTED_PREFIX, META_FLOWS_REPORT_PREFIX};
 use crate::models::state_rebind_report::StateRebindReport;
-use aidp_core::models::constants::run_sql::{META_RUNS_IMPORTED_PREFIX, META_RUNS_REPORT_PREFIX};
+use aidp_state::models::constants::plain_path::PATH_KEYED_PREFIXES;
+use aidp_state::plain_path::{path_under, plain_path_str, repair_stored_path, trim_separators};
 use aidp_state::StateDb;
 use aidp_tickets::models::constants::state_keys::META_VAULT_ROOT;
 use aidp_tickets::state_access::{meta_get, meta_set};
@@ -14,13 +14,7 @@ use anyhow::{bail, Context};
 use rusqlite::Connection;
 use std::path::Path;
 
-const KEYED_PREFIXES: [&str; 4] = [
-    META_RUNS_IMPORTED_PREFIX,
-    META_RUNS_REPORT_PREFIX,
-    META_FLOWS_IMPORTED_PREFIX,
-    META_FLOWS_REPORT_PREFIX,
-];
-const VERBATIM_PREFIX: &str = "\\\\?\\";
+const KEYED_PREFIXES: [&str; 10] = PATH_KEYED_PREFIXES;
 const SELECT_RUN_PATHS: &str =
     "SELECT run_id, run_dir, workspace_root, vault_root, data, native FROM runs";
 const UPDATE_RUN_PATHS: &str = "UPDATE runs SET run_dir = ?2, workspace_root = ?3, vault_root = ?4, data = ?5, native = ?6, revision = revision + 1 WHERE run_id = ?1";
@@ -43,9 +37,11 @@ pub fn rebind(database: &StateDb, new_vault: &Path) -> anyhow::Result<StateRebin
     if !new_vault.is_dir() {
         bail!("{} is not an existing directory", new_vault.display());
     }
-    let new_root = aidp_state::vault_binding::normalize(new_vault)
-        .display()
-        .to_string();
+    let new_root = plain_path_str(
+        &aidp_state::vault_binding::normalize(new_vault)
+            .display()
+            .to_string(),
+    );
     database.write(|transaction| rebind_to(transaction, &new_root))
 }
 
@@ -54,7 +50,7 @@ pub(crate) fn rebind_to(
     transaction: &Connection,
     new_root: &str,
 ) -> anyhow::Result<StateRebindReport> {
-    let new_root = trim_separators(new_root);
+    let new_root = trim_separators(&repair_stored_path(new_root));
     let old_root = meta_get(transaction, META_VAULT_ROOT)?;
     let mut report = StateRebindReport {
         old_root: old_root.clone(),
@@ -63,7 +59,7 @@ pub(crate) fn rebind_to(
     };
     meta_set(transaction, META_VAULT_ROOT, &new_root)?;
     let Some(old) = old_root
-        .map(|old| trim_separators(&old))
+        .map(|old| trim_separators(&repair_stored_path(&old)))
         .filter(|old| *old != new_root && !old.is_empty())
     else {
         return Ok(report);
@@ -75,85 +71,24 @@ pub(crate) fn rebind_to(
     Ok(report)
 }
 
-fn trim_separators(path: &str) -> String {
-    let trimmed = path.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        path.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn plain(path: &str) -> &str {
-    path.strip_prefix(VERBATIM_PREFIX).unwrap_or(path)
-}
-
-fn has_drive(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
-fn is_unc(path: &str) -> bool {
-    path.starts_with("\\\\") || path.starts_with("//")
-}
-
-fn is_windows_style(path: &str) -> bool {
-    has_drive(path) || is_unc(path)
-}
-
-fn is_separator(character: char) -> bool {
-    character == '/' || character == '\\'
-}
-
-/// The text after `root` when `path` is `root` itself or lies under it at a component boundary.
-/// When either side is a drive or UNC path, case and the separator kind are ignored.
-fn under<'a>(path: &'a str, root: &str) -> Option<&'a str> {
-    let windows = is_windows_style(root) || is_windows_style(path);
-    let mut candidate = path.char_indices();
-    for expected in root.chars() {
-        let (_, found) = candidate.next()?;
-        let same = if windows {
-            (is_separator(expected) && is_separator(found))
-                || expected.to_lowercase().eq(found.to_lowercase())
-        } else {
-            expected == found
-        };
-        if !same {
-            return None;
-        }
-    }
-    let rest = candidate.next().map_or("", |(index, _)| &path[index..]);
-    let boundary = rest.chars().next().is_none_or(|first| {
-        if windows {
-            is_separator(first)
-        } else {
-            first == '/'
-        }
-    });
-    boundary.then_some(rest)
-}
-
-/// The old root and its new location, in the verbatim and the plain spelling.
+/// The old root and its new location, both in the plain spelling.
 struct Mapping {
-    pairs: Vec<(String, String)>,
+    from: String,
+    to: String,
 }
 
 impl Mapping {
     fn new(old: &str, new: &str) -> Self {
-        let mut pairs = vec![(old.to_string(), new.to_string())];
-        let plain_pair = (plain(old).to_string(), plain(new).to_string());
-        if plain_pair != pairs[0] {
-            pairs.push(plain_pair);
+        Self {
+            from: repair_stored_path(old),
+            to: repair_stored_path(new),
         }
-        pairs.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
-        Self { pairs }
     }
 
     /// The value moved to the new root, computed once; `None` when it is not under the old one.
     fn value(&self, text: &str) -> Option<String> {
-        self.pairs
-            .iter()
-            .find_map(|(from, to)| under(text, from).map(|rest| format!("{to}{rest}")))
+        let plain = repair_stored_path(text);
+        path_under(&plain, &self.from).map(|rest| format!("{}{rest}", self.to))
     }
 
     fn json(&self, value: &mut serde_json::Value) -> bool {

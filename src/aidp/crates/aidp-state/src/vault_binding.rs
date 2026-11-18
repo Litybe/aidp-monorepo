@@ -2,6 +2,7 @@
 
 use crate::db::StateDb;
 use crate::paths::{db_path, default_state_dir};
+use crate::plain_path::plain_path;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,7 +31,7 @@ fn canonical_of(path: &Path) -> Option<PathBuf> {
     {
         return Some(found.clone());
     }
-    let canonical = path.canonicalize().ok()?;
+    let canonical = plain_path(&path.canonicalize().ok()?);
     known
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -38,7 +39,8 @@ fn canonical_of(path: &Path) -> Option<PathBuf> {
     Some(canonical)
 }
 
-/// Resolves symlinks of the longest existing ancestor so equal vaults compare equal.
+/// Resolves symlinks of the longest existing ancestor so equal vaults compare equal, in the plain
+/// spelling (never `\\?\`).
 pub fn normalize(path: &Path) -> PathBuf {
     let mut tail = Vec::new();
     let mut head = path.to_path_buf();
@@ -57,7 +59,7 @@ pub fn normalize(path: &Path) -> PathBuf {
                 tail.push(name);
                 head = parent.to_path_buf();
             }
-            _ => return path.to_path_buf(),
+            _ => return plain_path(path),
         }
     }
 }

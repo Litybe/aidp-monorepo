@@ -265,10 +265,13 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
             )
             .unwrap();
     }
+    let recorded_root = aidp_state::vault_binding::normalize(vault)
+        .display()
+        .to_string();
     for (key, value) in [
         (META_TICKETS_IMPORTED, "2026-11-10T00:00:00Z"),
         (META_JOURNAL_REPAIRED, "2026-11-10T00:00:00Z"),
-        ("vault_root", vault.to_str().unwrap()),
+        ("vault_root", recorded_root.as_str()),
     ] {
         transaction.execute(UPSERT_META, [key, value]).unwrap();
     }

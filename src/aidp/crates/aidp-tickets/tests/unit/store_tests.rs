@@ -451,3 +451,40 @@ fn reopening_the_store_parses_the_config_files_only_once_until_they_change() {
     assert_eq!(changed.config().local.key_prefix, "NEW");
     assert!(parses() > warmed);
 }
+
+#[test]
+fn a_recorded_vault_is_accepted_in_every_spelling_of_the_same_path() {
+    let vault = TempWorkspace::new("vault-spelling");
+    let table = [
+        (r"\\?\C:\Users\me\Vault", r"C:\Users\me\Vault"),
+        (r"C:\Users\me\Vault", r"\\?\C:\Users\me\Vault"),
+        (r"\\?\UNC\srv\share\Vault", r"\\srv\share\Vault"),
+        (r"\\srv\share\Vault", r"\\?\UNC\srv\share\Vault"),
+        (r"C:\Users\me\Vault\", r"c:/users/ME/vault"),
+    ];
+    for (recorded, asked) in table {
+        let state = tempfile::tempdir().unwrap();
+        let database = Arc::new(StateDb::open_in(state.path()).unwrap());
+        database
+            .write(|transaction| {
+                crate::state_access::meta_set(transaction, "vault_root", recorded)?;
+                Ok(())
+            })
+            .unwrap();
+        crate::state_access::prepare(vault.path(), Path::new(asked), database)
+            .unwrap_or_else(|error| panic!("{recorded} asked as {asked}: {error:#}"));
+    }
+    let state = tempfile::tempdir().unwrap();
+    let database = Arc::new(StateDb::open_in(state.path()).unwrap());
+    database
+        .write(|transaction| {
+            crate::state_access::meta_set(transaction, "vault_root", r"C:\Users\me\Vault")?;
+            Ok(())
+        })
+        .unwrap();
+    let error =
+        crate::state_access::prepare(vault.path(), Path::new(r"\\?\C:\Users\me\Vault2"), database)
+            .err()
+            .unwrap();
+    assert!(error.to_string().contains("serves the vault"), "{error}");
+}

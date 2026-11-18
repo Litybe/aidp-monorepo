@@ -1,5 +1,5 @@
 /// `meta` row recording the vault the database serves.
-pub const META_VAULT_ROOT: &str = "vault_root";
+pub const META_VAULT_ROOT: &str = aidp_state::models::constants::plain_path::META_VAULT_ROOT;
 /// `meta` row set once the `TODO/` tree was imported.
 pub const META_TICKETS_IMPORTED: &str = "tickets_imported";
 /// `meta` row holding the JSON report of the import.

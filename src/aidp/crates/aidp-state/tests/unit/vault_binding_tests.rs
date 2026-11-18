@@ -8,7 +8,7 @@ fn a_bound_vault_and_its_children_resolve_to_the_bound_database() {
     let (second, _) = resolve_for_vault(&vault.path().join("nested")).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(root, normalize(vault.path()));
-    assert!(first.file_path().unwrap().starts_with(isolated.state_dir()));
+    assert!(normalize(first.file_path().unwrap()).starts_with(normalize(isolated.state_dir())));
 }
 
 #[test]
@@ -45,4 +45,16 @@ fn an_unbound_vault_never_falls_back_to_the_default_database_in_a_test_binary() 
     assert!(error
         .to_string()
         .contains(crate::models::constants::paths::DEFAULT_STATE_FORBIDDEN));
+}
+
+#[test]
+fn a_normalised_path_never_carries_a_verbatim_prefix() {
+    let vault = tempfile::tempdir().unwrap();
+    for path in [
+        vault.path().to_path_buf(),
+        vault.path().join("not").join("there"),
+    ] {
+        let text = normalize(&path).display().to_string();
+        assert_eq!(crate::plain_path::plain_path_str(&text), text);
+    }
 }

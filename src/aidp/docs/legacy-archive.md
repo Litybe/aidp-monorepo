@@ -114,5 +114,10 @@ Tickets, flows and sessions hold no absolute path. A database refuses a vault ot
 names this command. A vault path that is not an existing directory records nothing, so a wrong
 `AIDP_VAULT` never locks the database.
 
+Every stored path is in its plain spelling: on Windows a canonical `\\?\C:\x` is stored as `C:\x` and
+`\\?\UNC\srv\share\x` as `\\srv\share\x`. Paths are compared ignoring that prefix, a trailing separator and,
+for drive and network paths, case and separator kind, so the vault named in any spelling is the recorded one.
+A database written by an earlier build is rewritten once when it opens (`meta.plain_paths_migrated`).
+
 `aidp ticket import [--retry]` lists, and with `--retry` imports, the legacy notes that failed to import
 before or appeared since; `aidp doctor` counts the failed ones.

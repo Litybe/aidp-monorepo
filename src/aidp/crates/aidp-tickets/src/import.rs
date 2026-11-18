@@ -293,7 +293,7 @@ pub(crate) fn record_hash(
     transaction.execute(
         RECORD_IMPORTED_NOTE,
         rusqlite::params![
-            path.display().to_string(),
+            aidp_state::plain_path_str(&path.display().to_string()),
             key,
             hash_text(text),
             archived,

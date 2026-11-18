@@ -3,6 +3,8 @@
 use crate::migrations::{migrate, schema_version};
 use crate::models::constants::pragmas::*;
 use crate::paths::db_path;
+use crate::plain_migration::migrate_plain_paths;
+use crate::plain_path::plain_path;
 use anyhow::Context;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
@@ -31,7 +33,7 @@ impl StateDb {
         }
         let connection = Connection::open(path)
             .with_context(|| format!("opening the state database {}", path.display()))?;
-        Self::prepare(connection, Some(path.to_path_buf()))
+        Self::prepare(connection, Some(plain_path(path)))
     }
 
     /// Opens `<state_dir>/state.db`.
@@ -73,6 +75,7 @@ impl StateDb {
         connection.pragma_update(None, PRAGMA_MMAP_SIZE, MMAP_SIZE_BYTES)?;
         connection.pragma_update(None, PRAGMA_JOURNAL_SIZE_LIMIT, JOURNAL_SIZE_LIMIT_BYTES)?;
         migrate(&mut connection)?;
+        migrate_plain_paths(&mut connection)?;
         #[cfg(feature = "statement-trace")]
         crate::statement_trace::install(&connection);
         Ok(StateDb {
@@ -150,13 +153,13 @@ impl StateDb {
 
 fn canonical_key(path: &Path) -> anyhow::Result<PathBuf> {
     if let Ok(canonical) = path.canonicalize() {
-        return Ok(canonical);
+        return Ok(plain_path(&canonical));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
         .with_context(|| format!("{} has no file name", path.display()))?;
-    Ok(parent.canonicalize()?.join(name))
+    Ok(plain_path(&parent.canonicalize()?).join(name))
 }
 
 #[cfg(test)]
