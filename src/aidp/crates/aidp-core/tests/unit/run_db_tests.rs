@@ -7,6 +7,8 @@ const RUN_ID: &str = "20260101-000000-aaaa";
 const OTHER_RUN_ID: &str = "20260102-000000-bbbb";
 const FEATURE: &str = "LOC-7";
 const REPO: &str = "cheat";
+const VERBATIM_RUN_DIR: &str = r"\\?\D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
+const PLAIN_RUN_DIR: &str = r"D:\AIDP\Vault\Pipelines\PixelHood\GH-477\run";
 
 fn state(run_id: &str, run_dir: &Path, status: StageStatus) -> RunState {
     RunState {
@@ -346,6 +348,33 @@ fn a_native_update_commits_the_state_and_the_view_together_from_the_fresh_row() 
     let record = find(&database, RUN_ID).unwrap().unwrap();
     assert_eq!(record.native.as_deref(), Some("{\"n\":2}"));
     assert_eq!(record.state.gates.len(), 1);
+}
+
+#[test]
+fn a_legacy_run_with_verbatim_paths_is_imported_with_plain_paths() {
+    let tree = tempfile::tempdir().unwrap();
+    let run_dir = tree.path().join(REPO).join(FEATURE).join(RUN_ID);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut legacy = state(RUN_ID, &run_dir, StageStatus::Success);
+    legacy.run_dir = PathBuf::from(VERBATIM_RUN_DIR);
+    legacy.workspace_root = PathBuf::from(VERBATIM_RUN_DIR);
+    legacy.vault_root = Some(PathBuf::from(VERBATIM_RUN_DIR));
+    legacy.stages[0].stage_dir = PathBuf::from(VERBATIM_RUN_DIR);
+    std::fs::write(
+        run_dir.join("run-state.json"),
+        serde_json::to_string(&legacy).unwrap(),
+    )
+    .unwrap();
+    let database = StateDb::open_in_memory().unwrap();
+
+    import_tree(&database, tree.path()).unwrap().unwrap();
+
+    let imported = find(&database, RUN_ID).unwrap().unwrap().state;
+    let plain = PathBuf::from(PLAIN_RUN_DIR);
+    assert_eq!(imported.run_dir, plain);
+    assert_eq!(imported.workspace_root, plain);
+    assert_eq!(imported.vault_root, Some(plain.clone()));
+    assert_eq!(imported.stages[0].stage_dir, plain);
 }
 
 #[test]

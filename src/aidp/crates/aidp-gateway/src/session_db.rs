@@ -395,7 +395,10 @@ fn import_pass(
         let mut records = Vec::new();
         for path in batch {
             match read_json::<Option<SessionRecord>>(path, None) {
-                Some(record) => records.push((path, record)),
+                Some(mut record) => {
+                    record.use_plain_paths();
+                    records.push((path, record));
+                }
                 None => {
                     tracing::warn!("session record {} unreadable at import", path.display());
                     unreadable.push(path.display().to_string());

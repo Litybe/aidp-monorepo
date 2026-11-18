@@ -306,6 +306,14 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
+    pub fn use_plain_paths(&mut self) {
+        self.cwd = aidp_state::plain_path_str(&self.cwd);
+        if let Some(workspace) = self.workspace.as_mut() {
+            workspace.path = aidp_state::plain_path(&workspace.path);
+        }
+    }
+
     /// `Free` for a prompt session started from the viewer, `None` otherwise.
     pub fn kind(&self) -> Option<SessionKind> {
         (self.engine == ENGINE_PROMPT && self.origin.is(OriginKind::Ui))
@@ -2674,7 +2682,7 @@ impl SessionManager {
         };
         let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
 
-        let rec = SessionRecord {
+        let mut rec = SessionRecord {
             mcp_config_id: req.mcp_config_id.clone(),
             id: id.clone(),
             provider: Some(provider.id().to_string()),
@@ -2722,6 +2730,7 @@ impl SessionManager {
             context: None,
             tasks: Vec::new(),
         };
+        rec.use_plain_paths();
         let live = Arc::new(Live {
             stdin: Mutex::new(None),
             handle: Mutex::new(Some(handle)),
