@@ -10,6 +10,7 @@ pub mod kg;
 pub mod knowledge_context;
 pub mod messages;
 pub mod obsidian;
+pub mod offline;
 pub mod pass;
 pub mod process;
 pub mod process_tree;

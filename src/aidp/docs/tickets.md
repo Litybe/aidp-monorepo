@@ -344,6 +344,10 @@ resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is
 the token-budget verdict (see [Budget](#budget)). A leftover `jira:` section is ignored. The `github:` section is described in [GitHub issues as tickets](#github-issues-as-tickets). No secret
 lives in the vault.
 
+### Reading the file
+
+`config.yaml` and `routing.yaml` are read as UTF-8 with or without a byte-order mark, or as UTF-16 with a mark (what PowerShell 5 `Out-File` writes). A file that does not parse is never replaced by defaults and never rewritten: the dispatcher stays paused ("configuration invalid"), claims nothing and runs no GitHub sync, `GET /api/dispatcher` and `GET /api/diagnostics` carry the error (`configError`, `config.error`), `aidp doctor` reports a failing `config_file` check, and the daemon logs one line each time the file changes state. `aidp ticket` verbs fail with the parse error, `PUT /api/settings/*` and the pause route answer with an error and leave the file byte-identical. A missing or blank file still means the defaults.
+
 ## `routing.yaml`
 
 `routing.yaml` in the state directory has three sections:
@@ -457,6 +461,8 @@ github:
 
 Reads and writes go through the `gh` CLI (`gh issue list --json number,title,body,labels,milestone,state,url,createdAt,updatedAt`, `gh api` for the rest); a missing `gh` login is reported per repository in the sync report.
 
+**Offline switch.** `AIDP_OFFLINE=1` (also `true`, `yes`, `on`) turns off every outbound GitHub call of the daemon and the CLI: the periodic pull, the label write-back, `aidp ticket sync|label|close|comment`, comments and PR actions. No `gh` process is spawned; the daemon logs one line at startup and the CLI verbs fail with `AIDP_OFFLINE is set`. Set it before starting a daemon on a copy of a vault: a copied `config.yaml` may still enable `github.sync` and the write-back to the real repository.
+
 **Sync outcome.** One report is printed (and kept in the `tickets.github_sync` row of `meta`):
 
 | Field | Meaning |
@@ -518,6 +524,8 @@ labels (the eleven `aidp:*`, `code`, `art`, `map`, `doc`, `prio:high`, `prio:low
 `aidp:awaiting-merge`.
 
 ## Vault resolution
+
+When the resolved vault directory does not exist, `aidp ticket` verbs served from the database (`list`, `show`, `log`, `new`, ...) print one warning on stderr and keep exit code 0; `import`, `archive` and `plan`, which work on the vault's files, fail with an error.
 
 `aidp ticket` follows the same `--vault` / `AIDP_VAULT` precedence as every other `aidp` command, but
 it **fails explicitly when no vault resolves** — it does not fall back to `.aidp/` the way the

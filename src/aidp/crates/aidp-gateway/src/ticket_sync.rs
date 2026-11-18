@@ -167,6 +167,9 @@ pub fn run(
     {
         return Err(SyncRefused(REFUSED_SOURCE.to_string()).into());
     }
+    if aidp_core::offline::is_offline() {
+        return Err(SyncRefused(aidp_core::models::constants::offline::REFUSAL.to_string()).into());
+    }
     if request.repo.is_none() && store.config().github.repos.is_empty() {
         return Err(SyncRefused(NO_REPOS.to_string()).into());
     }
@@ -217,6 +220,9 @@ pub fn ticket_view(ticket: &aidp_tickets::model::Ticket) -> Value {
 /// due and the label write-back when a mirror changed since the last push. No repository
 /// configured, or nothing to pull or push: no thread, no write, one indexed aggregate at most.
 pub fn after_tick(store: &TicketStore) {
+    if aidp_core::offline::is_offline() {
+        return;
+    }
     let cfg = &store.config().github;
     if cfg.repos.is_empty() {
         return;
@@ -242,6 +248,9 @@ pub fn after_tick(store: &TicketStore) {
 
 /// The body of the background thread: the pull when due, then the write-back.
 pub fn background_pass(vault_root: &Path, port: &dyn GithubPort, pull: bool) -> Value {
+    if aidp_core::offline::is_offline() {
+        return json!({ "offline": true });
+    }
     let Ok(store) = TicketStore::open(vault_root) else {
         return json!({ "error": "cannot open the ticket store" });
     };
