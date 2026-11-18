@@ -386,7 +386,7 @@ pub enum VaultOp {
         /// Only print what would move (the default).
         #[arg(long)]
         dry_run: bool,
-        /// Archive a category even when its import reported failures.
+        /// Archive a category even when it has blockers (see docs/legacy-archive.md).
         #[arg(long)]
         force: bool,
         /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
