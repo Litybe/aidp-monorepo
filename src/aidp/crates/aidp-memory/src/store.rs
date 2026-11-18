@@ -14,6 +14,7 @@ use std::time::Duration;
 
 const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
+const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
 /// Path of the database under a gateway state directory.
@@ -116,6 +117,20 @@ impl MemoryStore {
             *shared = None;
         }
         result
+    }
+
+    /// Folds the `-wal` file into the database and truncates it: the shared read connection is
+    /// closed first so it cannot hold the log. A no-op for an in-memory database.
+    pub fn checkpoint(&self) -> Result<()> {
+        if self.path.is_none() {
+            return Ok(());
+        }
+        if let Ok(mut shared) = self.reader.try_lock() {
+            *shared = None;
+        }
+        self.lock()
+            .query_row(WAL_CHECKPOINT_TRUNCATE, [], |row| row.get::<_, i64>(0))?;
+        Ok(())
     }
 
     /// How many times the shared read connection was opened.

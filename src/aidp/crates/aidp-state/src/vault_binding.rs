@@ -72,6 +72,14 @@ pub fn bind_vault(vault_root: &Path, database: Arc<StateDb>) {
     bound.push((root, database));
 }
 
+/// The databases currently bound to a vault.
+pub fn bound_databases() -> Vec<Arc<StateDb>> {
+    bindings()
+        .iter()
+        .map(|(_, database)| database.clone())
+        .collect()
+}
+
 /// Removes the binding of `vault_root`, if any.
 pub fn unbind_vault(vault_root: &Path) {
     let root = normalize(vault_root);

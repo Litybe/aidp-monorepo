@@ -41,5 +41,6 @@ mod ticket_start_route;
 mod token_costs;
 mod unity_http_routes;
 mod vault_disabled;
+mod wal_checkpoint;
 mod worktrees_ensure_remove;
 mod worktrees_lane_isolation;

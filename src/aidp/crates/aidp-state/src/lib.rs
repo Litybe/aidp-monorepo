@@ -13,7 +13,7 @@ pub mod plain_path;
 pub mod statement_trace;
 pub mod vault_binding;
 
-pub use db::StateDb;
+pub use db::{checkpoint_open_databases, checkpoint_written_databases, StateDb};
 pub use json_column::{from_json_text, to_json_text};
 pub use paths::{
     db_path, default_state_dir, default_state_forbidden, forbid_default_state, home_dir, state_dir,
