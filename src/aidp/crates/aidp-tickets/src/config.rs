@@ -689,8 +689,9 @@ pub fn config_error_dir(config_dir: &Path) -> Option<String> {
 }
 
 /// Verdicts of [`config_error_dir`] by directory, with the stamps of the files they were read at.
-static ERROR_CACHE: OnceLock<Mutex<HashMap<PathBuf, ((Stamp, Stamp), Option<String>)>>> =
-    OnceLock::new();
+static ERROR_CACHE: OnceLock<Mutex<ErrorCache>> = OnceLock::new();
+
+type ErrorCache = HashMap<PathBuf, ((Stamp, Stamp), Option<String>)>;
 
 fn check_config_dir(config_dir: &Path) -> Option<String> {
     parse_config_file(&config_dir.join(CONFIG_FILE))
