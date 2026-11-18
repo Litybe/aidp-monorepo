@@ -1,4 +1,4 @@
-//! A `config.yaml` that does not parse is never
+//! A missing vault directory is announced, and a `config.yaml` that does not parse is never
 //! replaced by defaults nor rewritten.
 
 use crate::common::*;
@@ -13,6 +13,43 @@ fn config_path(ws: &aidp_testkit::TempWorkspace) -> std::path::PathBuf {
     let store = ticket_store(ws);
     drop(store);
     aidp_tickets::config::config_file(&ws.child("vault")).unwrap()
+}
+
+#[test]
+fn a_missing_vault_directory_is_a_warning_for_reads_and_an_error_for_file_commands() {
+    let ws = workspace();
+    let missing = ws.child("no-such-vault");
+    let list = aidp(&ws)
+        .args(["ticket", "--vault"])
+        .arg(&missing)
+        .arg("list")
+        .output()
+        .unwrap();
+    assert_eq!(list.status.code(), Some(0), "{:?}", list);
+    let stderr = String::from_utf8_lossy(&list.stderr);
+    assert!(
+        stderr.contains("vault directory does not exist"),
+        "{stderr}"
+    );
+    assert!(!missing.exists());
+
+    let import = aidp(&ws)
+        .args(["ticket", "--vault"])
+        .arg(&missing)
+        .arg("import")
+        .output()
+        .unwrap();
+    assert_eq!(import.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&import.stderr).contains("does not exist"));
+
+    fs::create_dir_all(&missing).unwrap();
+    let again = aidp(&ws)
+        .args(["ticket", "--vault"])
+        .arg(&missing)
+        .arg("list")
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&again.stderr).contains("does not exist"));
 }
 
 #[test]
