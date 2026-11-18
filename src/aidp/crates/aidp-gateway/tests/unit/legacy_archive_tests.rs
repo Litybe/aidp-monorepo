@@ -196,6 +196,49 @@ fn a_dry_run_lists_everything_and_moves_nothing() {
 }
 
 #[test]
+fn a_run_state_deeper_than_the_importer_depth_is_kept_with_the_true_reason() {
+    let tree = legacy_tree("archive-deep-run-state");
+    let evidence = tree
+        .vault()
+        .join("Pipelines/game/GH-1/doctor/probe/evidence");
+    write(&evidence.join("native-run.json"), "{\"status\":\"done\"}");
+    write(&evidence.join("run-state.json"), RUN_STATE);
+
+    let report = run(&tree.options(false)).unwrap();
+
+    let deep: Vec<&LegacyArchiveIssue> = report
+        .kept
+        .iter()
+        .filter(|issue| issue.path.contains("evidence"))
+        .collect();
+    assert_eq!(deep.len(), 2, "{deep:?}");
+    for issue in deep {
+        assert_eq!(issue.reason, BEYOND_IMPORT_DEPTH_REASON);
+        assert_eq!(issue.category, ArchiveCategory::Runs);
+    }
+    assert!(report
+        .kept
+        .iter()
+        .all(|issue| !issue.reason.contains("without a run-state.json")));
+}
+
+#[test]
+fn a_native_run_without_any_run_state_keeps_its_own_reason() {
+    let tree = legacy_tree("archive-lonely-native");
+    let lonely = tree.vault().join("Pipelines/game/GH-1/lonely");
+    write(&lonely.join("native-run.json"), "{\"status\":\"done\"}");
+
+    let report = run(&tree.options(false)).unwrap();
+
+    let kept = report
+        .kept
+        .iter()
+        .find(|issue| issue.path.contains("lonely"))
+        .unwrap();
+    assert_eq!(kept.reason, NATIVE_WITHOUT_STATE_REASON);
+}
+
+#[test]
 fn apply_moves_exactly_the_legacy_files_and_writes_a_manifest() {
     let tree = legacy_tree("archive-apply");
     let before = tree.files();
