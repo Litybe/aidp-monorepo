@@ -759,6 +759,7 @@ fn serve_on_with_auth(
     require_loopback_token: bool,
     environment: crate::models::runtime_environment::RuntimeEnvironment,
 ) -> anyhow::Result<ServeHandle> {
+    aidp_core::offline::announce();
     crate::store::ensure_dir(&config.state_dir);
     let daemon_lock = crate::daemon_lock::DaemonLock::acquire(&config.state_dir)?;
     serve_locked(

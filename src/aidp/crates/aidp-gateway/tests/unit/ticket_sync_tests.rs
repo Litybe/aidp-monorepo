@@ -1,5 +1,6 @@
 use super::*;
-use aidp_testkit::TempWorkspace;
+use aidp_core::models::constants::offline::OFFLINE_ENV;
+use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::models::enums::issue_state::IssueState;
 use aidp_tickets::models::github_issue::{GithubIssue, IssueDependency};
 use std::sync::Mutex;
@@ -12,10 +13,12 @@ type LabelEdit = (u64, Vec<String>, Vec<String>);
 struct FakeGithub {
     issues: Vec<GithubIssue>,
     edits: Mutex<Vec<LabelEdit>>,
+    listed: Mutex<usize>,
 }
 
 impl GithubPort for FakeGithub {
     fn list_open(&self, _repo: &str, _limit: u32) -> anyhow::Result<Vec<GithubIssue>> {
+        *self.listed.lock().unwrap() += 1;
         Ok(self.issues.clone())
     }
 
@@ -74,6 +77,7 @@ fn vault(with_repo: bool) -> TempWorkspace {
 
 #[test]
 fn an_unknown_source_is_refused() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     let store = TicketStore::open(workspace.path()).unwrap();
     let request = SyncRequest {
@@ -86,6 +90,7 @@ fn an_unknown_source_is_refused() {
 
 #[test]
 fn no_configured_repository_is_refused() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(false);
     let store = TicketStore::open(workspace.path()).unwrap();
     let error = run(&store, &FakeGithub::default(), &SyncRequest::default()).unwrap_err();
@@ -94,6 +99,7 @@ fn no_configured_repository_is_refused() {
 
 #[test]
 fn a_sync_returns_the_report_and_a_view_carries_the_github_fields() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     let store = TicketStore::open(workspace.path()).unwrap();
     let port = FakeGithub {
@@ -124,6 +130,7 @@ fn a_sync_returns_the_report_and_a_view_carries_the_github_fields() {
 
 #[test]
 fn the_background_pass_writes_back_the_label_of_a_changed_status() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     let store = TicketStore::open(workspace.path()).unwrap();
     let port = FakeGithub {
@@ -150,6 +157,7 @@ fn the_background_pass_writes_back_the_label_of_a_changed_status() {
 
 #[test]
 fn after_tick_does_nothing_without_a_configured_repository() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(false);
     after_tick(&TicketStore::open(workspace.path()).unwrap());
     assert!(!RUNNING.load(Ordering::SeqCst));
@@ -157,6 +165,7 @@ fn after_tick_does_nothing_without_a_configured_repository() {
 
 #[test]
 fn after_tick_spawns_nothing_once_every_mirror_was_pushed() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     let store = TicketStore::open(workspace.path()).unwrap();
     let port = FakeGithub {
@@ -177,6 +186,7 @@ fn after_tick_spawns_nothing_once_every_mirror_was_pushed() {
 
 #[test]
 fn failed_push_passes_back_off_exponentially_and_a_success_resets_them() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     assert_eq!(backoff_after(1), Duration::from_secs(30));
     assert_eq!(backoff_after(2), Duration::from_secs(60));
     assert_eq!(backoff_after(3), Duration::from_secs(120));
@@ -197,6 +207,7 @@ fn failed_push_passes_back_off_exponentially_and_a_success_resets_them() {
 
 #[test]
 fn the_push_watermark_survives_a_restart() {
+    let _online = EnvGuard::unset(OFFLINE_ENV);
     let workspace = vault(true);
     let store = TicketStore::open(workspace.path()).unwrap();
     assert_eq!(watermark_of(&store), None);
@@ -208,4 +219,34 @@ fn the_push_watermark_survives_a_restart() {
         .unwrap()
         .remove(workspace.path());
     assert_eq!(watermark_of(&store), Some(1_700_000_000_123));
+}
+
+#[test]
+fn with_the_offline_switch_on_no_github_call_is_made() {
+    let online = EnvGuard::unset(OFFLINE_ENV);
+    let workspace = vault(true);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let port = FakeGithub {
+        issues: vec![issue(12, "CA-1 le dash", &["dev", "aidp:ready"])],
+        ..FakeGithub::default()
+    };
+    run(&store, &port, &SyncRequest::default()).unwrap();
+    let (mut ticket, body, extra) = store.get("GH-12").unwrap();
+    ticket.status = aidp_tickets::model::Status::Queued;
+    store.save(&mut ticket, &body, &extra).unwrap();
+    let calls_before = *port.listed.lock().unwrap();
+    drop(online);
+
+    let _offline = EnvGuard::set(OFFLINE_ENV, "1");
+    *LAST_PULL.lock().unwrap() = None;
+    after_tick(&store);
+    assert!(!RUNNING.load(Ordering::SeqCst), "no thread is started");
+    let pulled = background_pass(workspace.path(), &port, true);
+    let pushed = background_pass(workspace.path(), &port, false);
+    assert_eq!(pulled["offline"], true);
+    assert_eq!(pushed["offline"], true);
+    assert_eq!(*port.listed.lock().unwrap(), calls_before);
+    assert!(port.edits.lock().unwrap().is_empty());
+    let refused = handle(&store, &SyncRequest::default()).unwrap_err();
+    assert!(refused.downcast_ref::<SyncRefused>().is_some(), "{refused}");
 }
