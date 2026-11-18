@@ -10,6 +10,7 @@
 
 pub mod env_guard;
 pub mod fake_claude;
+pub mod fake_http;
 pub mod fake_provider;
 pub mod fake_provider_script;
 pub mod fixtures;
