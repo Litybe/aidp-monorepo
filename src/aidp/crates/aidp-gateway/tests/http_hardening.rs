@@ -351,10 +351,11 @@ fn scenario_11_non_ascii_request_line_is_closed_by_tiny_http() {
 // Scenarios 6, 7, 10: memory stays bounded (Windows only)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The ticket's reference measure is `PeakWorkingSet64`, a Windows counter.
-/// On other OSes these scenarios are compiled out; porting them means reading
-/// `VmHWM` from `/proc/<pid>/status` instead.
-#[cfg(windows)]
+/// The ticket's reference measure is the peak working set of the daemon's process:
+/// `PeakWorkingSet64` on Windows, `VmHWM` of `/proc/<pid>/status` on Linux. The daemon runs in a
+/// child process of its own, so the peak is the daemon's alone; what is bounded is its growth
+/// over its own baseline while a huge body is refused.
+#[cfg(any(windows, target_os = "linux"))]
 mod memory {
     use super::{send_filled, Framing};
     use aidp_gateway::http::{serve_on, HttpConfig};
@@ -369,6 +370,13 @@ mod memory {
     const MIB: u64 = 1024 * 1024;
     /// The ticket's measured input.
     const BIG_BODY: usize = 400 * 1024 * 1024;
+    /// Ceiling for the peak of a daemon that only started: the state database, the memory store
+    /// and the web server measure 32 to 34 MiB on Windows, so this catches the harness growing,
+    /// not the daemon.
+    const BASELINE_CEILING: u64 = 48 * MIB;
+    /// Largest growth over the baseline while a body of `BIG_BODY` bytes is refused: a buffered
+    /// body grows the peak by at least its own size (400 MiB), twelve times this.
+    const GROWTH_CEILING: u64 = 32 * MIB;
     const STATE_DIR_ENV: &str = "AIDP_HARDENING_CHILD_STATE_DIR";
     const READ_ONLY_ENV: &str = "AIDP_HARDENING_CHILD_READ_ONLY";
 
@@ -493,7 +501,8 @@ mod memory {
         }
     }
 
-    fn peak_working_set_bytes(pid: u32) -> u64 {
+    #[cfg(windows)]
+    fn peak_memory_bytes(pid: u32) -> u64 {
         let out = Command::new("powershell")
             .args([
                 "-NoProfile",
@@ -513,29 +522,53 @@ mod memory {
         })
     }
 
-    fn assert_fresh_baseline(pid: u32) {
-        let baseline = peak_working_set_bytes(pid);
-        assert!(
-            baseline < 32 * MIB,
-            "baseline peak {baseline} bytes >= 32 MiB: the child is a fresh test binary hosting \
-             one daemon, so the harness itself grew"
-        );
+    #[cfg(target_os = "linux")]
+    fn peak_memory_bytes(pid: u32) -> u64 {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .unwrap_or_else(|e| panic!("cannot read /proc/{pid}/status: {e}"));
+        let kib = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|rest| {
+                rest.trim()
+                    .trim_end_matches("kB")
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+            .unwrap_or_else(|| panic!("no VmHWM in /proc/{pid}/status: {status}"));
+        kib * 1024
     }
 
-    fn assert_bounded_peak(pid: u32, before_fix: &str) {
-        let after = peak_working_set_bytes(pid);
+    /// The baseline peak of a fresh daemon child, checked against `BASELINE_CEILING`.
+    fn fresh_baseline(pid: u32) -> u64 {
+        let baseline = peak_memory_bytes(pid);
         assert!(
-            after < 64 * MIB,
-            "daemon peak working set {after} bytes ({:.1} MiB) >= 64 MiB after a {BIG_BODY}-byte \
-             body; before LOC-25 the same request peaked at {before_fix}",
-            after as f64 / MIB as f64
+            baseline < BASELINE_CEILING,
+            "baseline peak {baseline} bytes >= {} MiB: the child is a fresh test binary hosting \
+             one daemon, so the harness itself grew",
+            BASELINE_CEILING / MIB
+        );
+        baseline
+    }
+
+    fn assert_bounded_growth(pid: u32, baseline: u64, before_fix: &str) {
+        let after = peak_memory_bytes(pid);
+        let growth = after.saturating_sub(baseline);
+        eprintln!("daemon peak: baseline {baseline} bytes, after {after} bytes, growth {growth}");
+        assert!(
+            growth < GROWTH_CEILING,
+            "daemon peak grew by {growth} bytes ({:.1} MiB, from {baseline} to {after}) >= {} MiB \
+             after a {BIG_BODY}-byte body; before LOC-25 the same request peaked at {before_fix}",
+            growth as f64 / MIB as f64,
+            GROWTH_CEILING / MIB
         );
     }
 
     #[test]
     fn scenario_6_413_bounds_daemon_memory() {
         let daemon = ChildDaemon::spawn(false);
-        assert_fresh_baseline(daemon.pid());
+        let baseline = fresh_baseline(daemon.pid());
         let (status, body) = send_filled(
             daemon.port,
             "POST",
@@ -545,13 +578,13 @@ mod memory {
             BIG_BODY as u64,
         );
         super::assert_json_error(status, &body, 413);
-        assert_bounded_peak(daemon.pid(), "811.6 MB");
+        assert_bounded_growth(daemon.pid(), baseline, "811.6 MB");
     }
 
     #[test]
     fn scenario_7_get_with_huge_content_length_is_413_and_bounded() {
         let daemon = ChildDaemon::spawn(false);
-        assert_fresh_baseline(daemon.pid());
+        let baseline = fresh_baseline(daemon.pid());
         let (status, body) = send_filled(
             daemon.port,
             "GET",
@@ -562,13 +595,13 @@ mod memory {
         );
         // Before LOC-25: 200 OK, and tiny_http's EqualReader::drop allocated it all.
         super::assert_json_error(status, &body, 413);
-        assert_bounded_peak(daemon.pid(), "409.8 MB (and a 200 OK)");
+        assert_bounded_growth(daemon.pid(), baseline, "409.8 MB (and a 200 OK)");
     }
 
     #[test]
     fn scenario_10_read_only_403_does_not_buffer() {
         let daemon = ChildDaemon::spawn(true);
-        assert_fresh_baseline(daemon.pid());
+        let baseline = fresh_baseline(daemon.pid());
         let (status, body) = send_filled(
             daemon.port,
             "POST",
@@ -582,6 +615,6 @@ mod memory {
             body,
             r#"{"code":"forbidden","error":"read-only mode: set AIDP_READ_ONLY=0 to allow writes"}"#
         );
-        assert_bounded_peak(daemon.pid(), "811.6 MB");
+        assert_bounded_growth(daemon.pid(), baseline, "811.6 MB");
     }
 }
