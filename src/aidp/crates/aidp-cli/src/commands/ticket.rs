@@ -67,6 +67,7 @@ pub fn run(ctx: &Ctx, loc: TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
 /// Serves the verbs that work on the local store, with no daemon.
 fn run_local(ctx: &Ctx, loc: &TicketLoc, op: Op) -> anyhow::Result<CommandOutput> {
     let vault = ticket_vault_root_for(ctx, loc)?;
+    check_vault_directory(&vault, &op)?;
     if vault.is_dir() {
         aidp_tickets::config::require_valid(&vault)?;
     }
@@ -244,6 +245,23 @@ fn raw_body_output(body: String) -> CommandOutput {
         Some(rest) => CommandOutput::text(rest),
         None => text_or_empty(body),
     }
+}
+
+const VAULT_MISSING_WARNING: &str = "warning: the vault directory does not exist; the tickets shown come from the state database only:";
+const VAULT_MISSING_ERROR: &str =
+    "the vault directory does not exist and this command works on its files:";
+
+/// A vault directory that is gone: a warning for the verbs served from the database, an error for
+/// the ones that read or move the vault's files.
+fn check_vault_directory(vault: &std::path::Path, op: &Op) -> anyhow::Result<()> {
+    if vault.is_dir() {
+        return Ok(());
+    }
+    if matches!(op, Op::Import { .. } | Op::Archive | Op::Plan) {
+        anyhow::bail!("{VAULT_MISSING_ERROR} {}", vault.display());
+    }
+    eprintln!("{VAULT_MISSING_WARNING} {}", vault.display());
+    Ok(())
 }
 
 /// Resolve the vault root for `aidp ticket …`.
