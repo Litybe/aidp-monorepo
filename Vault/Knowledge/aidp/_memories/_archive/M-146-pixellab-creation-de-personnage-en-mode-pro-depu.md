@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-18T19:03:07Z
-updated: 2026-11-19T12:52:59Z
+updated: 2026-11-19T17:21:47Z
 ---
 
 # Pixellab : création de personnage en mode Pro depuis une référence

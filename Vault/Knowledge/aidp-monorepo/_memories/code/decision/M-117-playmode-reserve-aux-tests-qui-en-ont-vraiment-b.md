@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T16:45:00Z
-updated: 2026-11-18T19:58:27Z
+updated: 2026-11-19T16:29:40Z
 ---
 
 # PlayMode réservé aux tests qui en ont vraiment besoin

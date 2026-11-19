@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T16:14:11Z
-updated: 2026-11-19T12:52:59Z
+updated: 2026-11-19T17:21:47Z
 ---
 
 # Batchmode Unity refusé si le projet est ouvert dans l'Editor

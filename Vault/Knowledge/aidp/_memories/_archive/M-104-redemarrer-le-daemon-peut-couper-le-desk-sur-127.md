@@ -12,7 +12,7 @@ refs:
 confidence: 0.45
 evidence: 1
 created: 2026-11-16T11:41:59Z
-updated: 2026-11-19T12:52:59Z
+updated: 2026-11-19T17:21:47Z
 ---
 
 # Redémarrer le daemon peut couper le desk sur 127.0.0.1:3001

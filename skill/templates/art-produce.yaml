@@ -156,10 +156,10 @@ stages:
         Description: verbatim from the issue, else a cinematic one written on
         the recipe's model prompt. (1) With character_id (or `source`
         character:<id>) reuse it, no creation; else
-        `create_character(mode="pro", body_type, template, view,
-        size, description=<the pose>, concept_image_url and style_image_url =
-        the character ref, palette)` or `create_character_state` for a new
-        pose; (2) per animation `animate_character(mode="v3",
+        `create_character(mode="v3", body_type, template, view,
+        n_directions=4, description, reference_image_url = the character ref
+        facing the viewer (south), size omitted)`, never mode pro (user rule),
+        or `create_character_state` for a new pose; (2) per animation `animate_character(mode="v3",
         directions=[its direction])`, custom_start_frame_url = the https
         rotation URL of that direction (get_character), the plan's
         frame_count (even, 4-16), keep_first_frame, palette, action_description.

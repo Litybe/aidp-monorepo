@@ -11,7 +11,7 @@ source: skill:pixellab
 
 # Pixellab : créer et animer un personnage
 
-**Règle de l'utilisateur (2026-11-18, prime sur tout le reste) :** recette validée = `create_character(mode="pro", view="side", description=<pose>, concept_image_url et style_image_url = ref du perso, palette Rosy 42)` (ou `create_character_state`), puis `animate_character(mode="v3")` **v3 standard** (une direction, start frame = sa rotation, `frame_count`, `keep_first_frame=true`, palette, description cinématique). **Jamais skeleton-v3**, ni template, ni pixminimax. Détail et prompt modèle : skill `pixellab`, `references/validated-workflow.md`.
+**Règle de l'utilisateur (2026-11-18, création en v3 depuis le 2026-11-19, prime sur tout le reste) :** recette validée = `create_character(mode="v3", view="side", n_directions=4, reference_image_url=ref du perso de face)` (1-2 gén.) (ou `create_character_state`), puis `animate_character(mode="v3")` **v3 standard** (une direction, start frame = sa rotation, `frame_count`, `keep_first_frame=true`, palette, description cinématique). **Jamais skeleton-v3**, ni template, ni pixminimax. Détail et prompt modèle : skill `pixellab`, `references/validated-workflow.md`.
 
 ## Directions
 

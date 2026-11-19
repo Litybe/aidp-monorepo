@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-18T19:45:46Z
-updated: 2026-11-18T19:58:27Z
+updated: 2026-11-19T16:29:40Z
 ---
 
 # Animation v3 : au moins 4 frames générées
