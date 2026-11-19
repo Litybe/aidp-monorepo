@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-13T23:14:24Z
-updated: 2026-11-19T12:52:59Z
+updated: 2026-11-19T17:21:47Z
 ---
 
 # Design du desk : style moderne type Orca, pas années 90

@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T11:07:42Z
-updated: 2026-11-18T19:58:27Z
+updated: 2026-11-19T16:29:40Z
 ---
 
 # Les agents de dev vivent hors du repo

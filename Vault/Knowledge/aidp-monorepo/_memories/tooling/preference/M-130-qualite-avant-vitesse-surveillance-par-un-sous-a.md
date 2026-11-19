@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T21:59:20Z
-updated: 2026-11-18T19:58:27Z
+updated: 2026-11-19T16:29:40Z
 ---
 
 # Qualité avant vitesse, surveillance par un sous-agent Haiku

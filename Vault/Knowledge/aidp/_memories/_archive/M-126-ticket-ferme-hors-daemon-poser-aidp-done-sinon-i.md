@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T18:01:36Z
-updated: 2026-11-19T12:52:59Z
+updated: 2026-11-19T17:21:47Z
 ---
 
 # Ticket fermé hors daemon : poser aidp:done sinon il passe en blocked

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-18T19:58:20Z
-updated: 2026-11-18T19:58:20Z
+updated: 2026-11-19T16:29:40Z
 ---
 
 # Pixellab : toujours les modes V3 pour création et animation

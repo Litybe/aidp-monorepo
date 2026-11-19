@@ -1,7 +1,7 @@
 ---
 id: M-158
 kind: preference
-status: active
+status: archived
 route: art
 paths: []
 tags:
@@ -13,7 +13,7 @@ confidence: 0.95
 evidence: 2
 supersedes: M-157
 created: 2026-11-19T12:52:48Z
-updated: 2026-11-19T12:53:21Z
+updated: 2026-11-19T15:46:12Z
 ---
 
 # Pixellab : recette personnage validée (Pro depuis la ref, animation v3 standard, prompt cinématique)
