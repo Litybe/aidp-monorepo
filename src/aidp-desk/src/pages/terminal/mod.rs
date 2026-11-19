@@ -3,6 +3,7 @@
 mod pty;
 mod sessions;
 
+use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
@@ -122,9 +123,24 @@ struct Tab {
     saved: SavedTab,
     pty: Option<Pty>,
     err: Option<String>,
+    /// Waiting for the gateway to prepare the worktree: (daemon action id, click time).
+    wait: Option<(String, std::time::Instant)>,
+    /// Spawn time, until the first output is logged.
+    spawned: Option<std::time::Instant>,
 }
 
 impl Tab {
+    /// Placeholder while a tab is moved out of the list.
+    fn blank() -> Self {
+        Tab {
+            id: 0,
+            saved: SavedTab::default(),
+            pty: None,
+            err: None,
+            wait: None,
+            spawned: None,
+        }
+    }
     fn alive(&self) -> bool {
         self.pty
             .as_ref()
@@ -136,11 +152,12 @@ impl Tab {
             .and_then(|p| p.meta.lock().ok().and_then(|m| m.exit))
     }
     fn dead(&self) -> bool {
-        self.pty.is_none()
-            || self
-                .pty
-                .as_ref()
-                .is_some_and(|p| p.meta.lock().is_ok_and(|m| m.dead || m.exit.is_some()))
+        self.wait.is_none()
+            && (self.pty.is_none()
+                || self
+                    .pty
+                    .as_ref()
+                    .is_some_and(|p| p.meta.lock().is_ok_and(|m| m.dead || m.exit.is_some())))
     }
 }
 
@@ -149,6 +166,38 @@ enum Src {
     Daemon,
     Local,
     Trees,
+}
+
+/// Where a tab waiting for its worktree stands.
+#[derive(Debug, PartialEq)]
+enum Prep {
+    Waiting,
+    Ready(String),
+    Failed(String),
+}
+
+/// `state` of the daemon action, `path` of its answer (read once it is done).
+fn prep(state: &ActionState, path: Option<&str>) -> Prep {
+    match state {
+        ActionState::Done => match path {
+            Some(p) => Prep::Ready(p.strip_prefix(r"\\?\").unwrap_or(p).into()),
+            None => Prep::Failed("réponse sans chemin de worktree".into()),
+        },
+        ActionState::Failed(e) => Prep::Failed(e.to_string()),
+        // The action was forgotten (`Actions::gc`, tab hidden for over a minute): never wait forever.
+        ActionState::Idle => {
+            Prep::Failed("réponse du gateway perdue, relancer depuis le ticket".into())
+        }
+        ActionState::Pending => Prep::Waiting,
+    }
+}
+
+fn claude_args(cfg: &Saved, resume: Option<&str>) -> Vec<String> {
+    vec![
+        "-NoLogo".into(),
+        "-Command".into(),
+        claude_line(cfg, resume),
+    ]
 }
 
 /// `powershell -Command` line for a Claude session (the id is validated: it ends up in a command line).
@@ -264,9 +313,34 @@ impl TerminalPage {
             saved,
             pty: None,
             err: None,
+            wait: None,
+            spawned: None,
         };
         self.next += 1;
         self.spawn(ctx, &mut t);
+        self.push_active(t);
+    }
+
+    /// A Claude tab shown at once, started by `poll` when the gateway has prepared the worktree.
+    fn open_pending(&mut self, action: String, title: &str) {
+        let t = Tab {
+            id: self.next,
+            saved: SavedTab {
+                cwd: String::new(),
+                kind: Kind::Claude,
+                title: title.into(),
+                claude_session_id: None,
+            },
+            pty: None,
+            err: None,
+            wait: Some((action, std::time::Instant::now())),
+            spawned: None,
+        };
+        self.next += 1;
+        self.push_active(t);
+    }
+
+    fn push_active(&mut self, t: Tab) {
         self.active = t.id;
         self.grab = true;
         self.dirty = true;
@@ -274,13 +348,13 @@ impl TerminalPage {
     }
 
     fn spawn(&self, ctx: &egui::Context, t: &mut Tab) {
+        if t.saved.kind == Kind::Claude && t.saved.cwd.is_empty() {
+            (t.pty, t.err) = (None, Some("pas de dossier de travail".into()));
+            return;
+        }
         let args = match t.saved.kind {
             Kind::Shell => vec!["-NoLogo".to_string()],
-            Kind::Claude => vec![
-                "-NoLogo".into(),
-                "-Command".into(),
-                claude_line(&self.cfg, t.saved.claude_session_id.as_deref()),
-            ],
+            Kind::Claude => claude_args(&self.cfg, t.saved.claude_session_id.as_deref()),
         };
         match Pty::spawn(
             ctx,
@@ -289,7 +363,10 @@ impl TerminalPage {
             args,
             self.cfg.scrollback,
         ) {
-            Ok(p) => (t.pty, t.err) = (Some(p), None),
+            Ok(p) => {
+                (t.pty, t.err) = (Some(p), None);
+                t.spawned = Some(std::time::Instant::now());
+            }
             Err(e) => (t.pty, t.err) = (None, Some(e.to_string())),
         }
     }
@@ -370,12 +447,66 @@ impl TerminalPage {
                     self.open_resume(cx.ctx, &cwd, &id, &title)
                 }
                 TermRequest::Claude { cwd, title } => self.open_new(cx.ctx, &cwd, &title),
+                TermRequest::ClaudePending { action, title } => self.open_pending(action, &title),
+            }
+        }
+    }
+
+    /// Starts the tabs whose worktree is ready, fails the others; logs the two timings.
+    fn poll(&mut self, cx: &mut Cx) {
+        for i in 0..self.tabs.len() {
+            if let Some(at) = self.tabs[i].spawned {
+                let first = self.tabs[i]
+                    .pty
+                    .as_ref()
+                    .and_then(|p| p.meta.lock().ok()?.first_out);
+                if let Some(f) = first {
+                    eprintln!(
+                        "[terminal] « {} » premier affichage {} ms après le lancement",
+                        self.tabs[i].saved.title,
+                        f.saturating_duration_since(at).as_millis()
+                    );
+                    self.tabs[i].spawned = None;
+                }
+            }
+            let Some((id, since)) = self.tabs[i].wait.clone() else {
+                continue;
+            };
+            let state = cx.actions.state(&id);
+            let path = (state == ActionState::Done)
+                .then(|| cx.actions.take_result(&id))
+                .flatten()
+                .and_then(|r| r["path"].as_str().map(String::from));
+            match prep(&state, path.as_deref()) {
+                Prep::Waiting => cx
+                    .ctx
+                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                p => {
+                    eprintln!(
+                        "[terminal] « {} » réponse du gateway {} ms après le clic",
+                        self.tabs[i].saved.title,
+                        since.elapsed().as_millis()
+                    );
+                    let mut t = std::mem::replace(&mut self.tabs[i], Tab::blank());
+                    t.wait = None;
+                    match p {
+                        Prep::Ready(cwd) => {
+                            t.saved.cwd = cwd;
+                            self.spawn(cx.ctx, &mut t);
+                            self.dirty = true;
+                        }
+                        Prep::Failed(e) => t.err = Some(e),
+                        Prep::Waiting => {}
+                    }
+                    self.tabs[i] = t;
+                }
             }
         }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
+        self.poll(cx);
         self.sync_prefs(cx);
         self.toolbar(ui);
         if self.offer {
@@ -410,7 +541,13 @@ impl TerminalPage {
         self.panes(ui, cx);
         self.confirm(cx);
         if self.dirty {
-            self.cfg.open = self.tabs.iter().map(|t| t.saved.clone()).collect();
+            // A tab still waiting for (or failed on) its worktree has no folder to reopen.
+            self.cfg.open = self
+                .tabs
+                .iter()
+                .filter(|t| !t.saved.cwd.is_empty())
+                .map(|t| t.saved.clone())
+                .collect();
             self.cfg.save(self.slot);
             self.dirty = false;
         }
@@ -467,6 +604,7 @@ impl TerminalPage {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for t in &self.tabs {
                         let tone = match (t.alive(), t.exit()) {
+                            _ if t.wait.is_some() => Tone::Warn,
                             (true, _) => Tone::Ok,
                             (_, Some(0)) => Tone::Muted,
                             _ => Tone::Danger,
@@ -679,6 +817,15 @@ impl TerminalPage {
                 }
             }
             ui.painter().rect_filled(body, 0.0, theme::get().canvas);
+            if t.wait.is_some() {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(body.height() / 3.0);
+                        ui.spinner();
+                        ui.label("Préparation du worktree…");
+                    });
+                });
+            }
             if let Some(p) = t.pty.as_mut() {
                 if p.show(ui, body.shrink(8.0), focused, focused && self.grab) {
                     act = Some(t.id);
@@ -929,5 +1076,25 @@ mod tests {
             "& claude --x --resume ab-12"
         );
         assert_eq!(claude_line(&c, Some("a; rm")), "& claude --x");
+        assert_eq!(
+            claude_args(&c, Some("ab-12")),
+            ["-NoLogo", "-Command", "& claude --x --resume ab-12"]
+        );
+    }
+
+    #[test]
+    fn prep_transitions() {
+        use crate::api::client::ApiError;
+        assert_eq!(prep(&ActionState::Pending, None), Prep::Waiting);
+        assert!(matches!(prep(&ActionState::Idle, None), Prep::Failed(_)));
+        assert_eq!(
+            prep(&ActionState::Done, Some(r"\\?\D:\wt\k")),
+            Prep::Ready(r"D:\wt\k".into())
+        );
+        assert!(matches!(prep(&ActionState::Done, None), Prep::Failed(_)));
+        assert_eq!(
+            prep(&ActionState::Failed(ApiError::Unreachable), None),
+            Prep::Failed("daemon injoignable".into())
+        );
     }
 }

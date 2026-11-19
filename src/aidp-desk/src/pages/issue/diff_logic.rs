@@ -278,8 +278,44 @@ pub fn shadowed(a: &Annotation, threads: &[PrThread]) -> bool {
         })
 }
 
+pub const DIFF_SIZE_MIN: f32 = 10.0;
+pub const DIFF_SIZE_MAX: f32 = 22.0;
+pub const DIFF_SIZE_DEFAULT: f32 = 13.0;
+
+/// Diff text size kept in [10, 22]; NaN or infinity give the default.
+pub fn clamp_diff_size(s: f32) -> f32 {
+    if s.is_finite() {
+        s.clamp(DIFF_SIZE_MIN, DIFF_SIZE_MAX)
+    } else {
+        DIFF_SIZE_DEFAULT
+    }
+}
+
+/// One step of A-/A+ or of the wheel (whole pixels, clamped).
+pub fn step_diff_size(s: f32, delta: f32) -> f32 {
+    clamp_diff_size((s + delta).round())
+}
+
+/// (« + » column, line-number column) widths that follow the font so digits never clip.
+pub fn gutter_geom(size: f32) -> (f32, f32) {
+    ((size * 1.6).round(), (size * 3.8).round())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn diff_size_clamped_and_geometry_follows() {
+        assert_eq!(clamp_diff_size(3.0), 10.0);
+        assert_eq!(clamp_diff_size(99.0), 22.0);
+        assert_eq!(clamp_diff_size(f32::NAN), 13.0);
+        assert_eq!(step_diff_size(22.0, 1.0), 22.0);
+        assert_eq!(step_diff_size(13.0, -1.0), 12.0);
+        let (p, n) = gutter_geom(13.0);
+        // five digits of a monospace font (~0.6 em) fit the number column
+        assert!(n >= 5.0 * 0.6 * 13.0 + 6.0 && p >= 13.0);
+        assert!(gutter_geom(22.0).1 > n);
+    }
+
     use super::*;
     use crate::api::types::pr::ThreadComment;
 

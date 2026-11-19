@@ -74,7 +74,7 @@ fn page_items() -> impl Iterator<Item = Item> {
     })
 }
 
-fn action_items(paused: bool) -> [Item; 6] {
+fn action_items(paused: bool) -> [Item; 10] {
     let a = |label: &str, action| Item {
         kind: Kind::Action,
         label: label.into(),
@@ -101,6 +101,19 @@ fn action_items(paused: bool) -> [Item; 6] {
             Action::Pane(PaneCmd::Split(Dir::Down)),
         ),
         a("Fermer le volet (Ctrl+Maj+W)", Action::Pane(PaneCmd::Close)),
+        a(
+            "Agrandir / restaurer le volet (Ctrl+Maj+M)",
+            Action::Pane(PaneCmd::Maximize),
+        ),
+        a("Nouvel onglet (Ctrl+Maj+T)", Action::Pane(PaneCmd::NewTab)),
+        a(
+            "Onglet suivant (Ctrl+PageSuiv)",
+            Action::Pane(PaneCmd::NextTab),
+        ),
+        a(
+            "Onglet précédent (Ctrl+PagePréc)",
+            Action::Pane(PaneCmd::PrevTab),
+        ),
     ]
 }
 
@@ -321,7 +334,11 @@ mod tests {
                 "Mettre le dispatcher en pause",
                 "Scinder à droite (Ctrl+\\)",
                 "Scinder vers le bas (Ctrl+Maj+\\)",
-                "Fermer le volet (Ctrl+Maj+W)"
+                "Fermer le volet (Ctrl+Maj+W)",
+                "Agrandir / restaurer le volet (Ctrl+Maj+M)",
+                "Nouvel onglet (Ctrl+Maj+T)",
+                "Onglet suivant (Ctrl+PageSuiv)",
+                "Onglet précédent (Ctrl+PagePréc)"
             ]
         );
         assert!(of(&items, Kind::Ticket).is_empty());

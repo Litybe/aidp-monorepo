@@ -39,14 +39,6 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
     let flow_active = h.flow.is_some_and(|f| is_active(&f.status));
     let facts = pr_facts(h.pr, h.flow);
     let term_id = format!("term:{}", ticket.key);
-    if let Some(r) = cx.actions.take_result(&term_id) {
-        if let Some(path) = r["path"].as_str() {
-            cx.open_terminal_beside(crate::nav::TermRequest::Claude {
-                cwd: path.strip_prefix("\\\\?\\").unwrap_or(path).into(),
-                title: format!("{} claude", ticket.key),
-            });
-        }
-    }
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
@@ -71,14 +63,19 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
                     cx.open_ticket_run_dialog(&ticket.key);
                 }
-                cx.action_button(
+                if cx.action_button(
                     ui,
                     &term_id,
                     "Terminal Claude",
                     &format!("/tickets/{}/terminal", super::util::enc(&ticket.key)),
                     Some(serde_json::json!({"open": false})),
                     None,
-                );
+                ) {
+                    cx.open_terminal_beside(crate::nav::TermRequest::ClaudePending {
+                        action: term_id.clone(),
+                        title: format!("{} claude", ticket.key),
+                    });
+                }
                 if let Some(url) = ticket.url.as_deref() {
                     if ui
                         .button("GitHub ↗")
