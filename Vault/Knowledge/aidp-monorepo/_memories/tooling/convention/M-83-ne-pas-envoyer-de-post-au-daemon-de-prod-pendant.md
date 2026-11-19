@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-13T23:52:15Z
-updated: 2026-11-13T23:52:15Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Ne pas envoyer de POST au daemon de prod pendant les tests

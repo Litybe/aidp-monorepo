@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T17:36:52Z
-updated: 2026-11-16T17:36:52Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Un merge AIDP ne met pas à jour le daemon en cours

@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T11:07:42Z
-updated: 2026-11-16T11:07:42Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Le flow dev doit livrer une review avec les critères remplis

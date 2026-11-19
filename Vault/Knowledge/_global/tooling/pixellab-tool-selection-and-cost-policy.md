@@ -31,7 +31,7 @@ Pixellab (MCP `mcp__pixellab__*` et API REST v2) génère du pixel art par IA. L
 | Item 8 directions | `create_object_pro_flash(n_directions=8)` | 6-17 |
 | Animation d'item | `animate_object(mode="v3")` | ceil(w*h*frames/65536) |
 | Sprite de personnage | `create_character_pro_flash` | 6-17 |
-| Animation de personnage | `animate_character` skeleton-v3 (action nommée) ou v3 (idle, frames imposées) | 1-3 par direction |
+| Animation de personnage | `animate_character(mode="v3")` v3 standard uniquement (règle de l'utilisateur 2026-11-18, jamais skeleton-v3) | 1 par direction à 32 px |
 | Élément UI 192 px ou plus | `create_ui_asset` | 10-25 |
 | Élément UI 16-190 px | REST `generate-ui-v2` | |
 | Tileset platformer | `create_sidescroller_tileset(mode="pro")` | 15 / 25 |

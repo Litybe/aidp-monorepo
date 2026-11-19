@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T17:36:50Z
-updated: 2026-11-16T17:36:50Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Créer et merger la PR une fois les vérifications passées (AIDP)

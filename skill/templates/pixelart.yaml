@@ -82,6 +82,7 @@ stages:
       - "Use the brief's Pixellab plan and the pixellab skill's best tools; never standard, pixflux, bitforge or legacy endpoints."
       - "Price every call before submitting it; never exceed max_cost in total. Wait with wait_for_jobs; retry a failed or unusable job at most once."
       - "Pass images as references (upload:, URLs, character:/object:/job:), never long base64; read palette data URLs from the assets file."
+      - "When `source` or `style_ref` is set, or the project already has sprites of the subject, upload them (get_upload_url) and pass them as reference images (reference_image_url, reference_images, style_image): identity and style reference, palette gaps fixed by recolor. Without them: failure."
       - "No hand pixel edits in this stage except format fixes (canvas, tags, import)."
     inputs:
       brief: "{{ stages.brief.outputs.brief }}"

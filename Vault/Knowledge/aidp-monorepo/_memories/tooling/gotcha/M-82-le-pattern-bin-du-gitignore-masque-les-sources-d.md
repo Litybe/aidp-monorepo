@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-13T23:52:14Z
-updated: 2026-11-13T23:52:14Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Le pattern bin/ du .gitignore masque les sources d'aidp-testkit
