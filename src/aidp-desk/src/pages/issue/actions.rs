@@ -32,6 +32,9 @@ pub struct ActionsState {
     pub force_target: Option<&'static str>,
 }
 
+const VERDICT_OK: &str = "ok";
+const VERDICT_KO: &str = "ko";
+
 fn default_msg(e: &ApiError) -> String {
     e.to_string()
 }
@@ -183,31 +186,51 @@ fn manual_form(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, key: &str) {
     });
 }
 
-/// The gate decision (approve / reject) for the human step the flow waits on.
+/// True when the waiting step answers `ok` / `ko`: its decision then goes through `verdict`.
+fn takes_verdict(flow: &IssueFlow, step: &str) -> bool {
+    flow.inbox
+        .iter()
+        .rfind(|i| i.step == step)
+        .is_some_and(|i| {
+            i.choices.iter().any(|c| c == VERDICT_OK) && i.choices.iter().any(|c| c == VERDICT_KO)
+        })
+}
+
+/// The gate decision (approve / reject, or ok / ko) for the human step the flow waits on.
 pub fn gate_actions(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
     let Some(current) = flow.current.as_deref() else {
         return;
     };
     let key = flow.key.as_str();
+    let verdict = takes_verdict(flow, current);
+    let (yes_path, yes_body, no_path, no_body) = if verdict {
+        let path = path_step(key, current, "verdict");
+        (
+            path.clone(),
+            Some(json!({ "ok": true })),
+            path,
+            Some(json!({ "ok": false })),
+        )
+    } else {
+        (
+            path_step(key, current, "approve"),
+            None,
+            path_step(key, current, "reject"),
+            None,
+        )
+    };
     ui.horizontal_wrapped(|ui| {
         let ok = format!("approve:{key}:{current}");
         cx.action_button(
             ui,
             &ok,
             "Approuver",
-            &path_step(key, current, "approve"),
-            None,
+            &yes_path,
+            yes_body,
             Some("Étape approuvée"),
         );
         let no = format!("reject:{key}:{current}");
-        confirmed(
-            ui,
-            cx,
-            &no,
-            "Rejeter",
-            &path_step(key, current, "reject"),
-            None,
-        );
+        confirmed(ui, cx, &no, "Rejeter", &no_path, no_body);
         feedback(ui, cx, &ok, "Approuvé", default_msg);
         feedback(ui, cx, &no, "Rejeté", default_msg);
     });
