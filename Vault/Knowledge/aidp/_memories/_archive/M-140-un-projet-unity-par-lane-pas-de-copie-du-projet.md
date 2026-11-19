@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-17T00:31:49Z
-updated: 2026-11-18T19:48:12Z
+updated: 2026-11-19T12:52:59Z
 ---
 
 # Un projet Unity par lane, pas de copie du projet de 4 Go

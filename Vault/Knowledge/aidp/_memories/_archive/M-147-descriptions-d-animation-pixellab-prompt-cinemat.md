@@ -1,7 +1,7 @@
 ---
 id: M-147
 kind: preference
-status: superseded
+status: archived
 route: art
 paths: []
 tags:
@@ -14,7 +14,7 @@ confidence: 0.9
 evidence: 2
 supersedes: M-149
 created: 2026-11-18T19:03:07Z
-updated: 2026-11-18T19:48:29Z
+updated: 2026-11-19T12:53:10Z
 ---
 
 # Descriptions d'animation Pixellab : prompt cinématique détaillé

@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T07:07:07Z
-updated: 2026-11-18T19:48:12Z
+updated: 2026-11-19T12:52:59Z
 ---
 
 # Un merge sur main ne met pas à jour le daemon en cours d'exécution

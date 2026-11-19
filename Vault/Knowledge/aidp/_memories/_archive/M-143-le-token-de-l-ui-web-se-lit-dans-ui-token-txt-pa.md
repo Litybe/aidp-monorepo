@@ -16,7 +16,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-18T17:00:16Z
-updated: 2026-11-18T19:48:12Z
+updated: 2026-11-19T12:52:59Z
 ---
 
 # Le token de l'UI web se lit dans ui-token.txt, pas dans AIDP_UI_TOKEN

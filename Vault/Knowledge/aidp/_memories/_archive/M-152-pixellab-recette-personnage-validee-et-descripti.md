@@ -1,7 +1,7 @@
 ---
 id: M-152
 kind: preference
-status: active
+status: superseded
 route: art
 paths: []
 tags:
@@ -11,7 +11,7 @@ confidence: 0.95
 evidence: 1
 supersedes: M-147
 created: 2026-11-18T19:48:29Z
-updated: 2026-11-18T19:48:29Z
+updated: 2026-11-19T12:53:21Z
 ---
 
 # Pixellab : recette personnage validée et description d'animation cinématique
