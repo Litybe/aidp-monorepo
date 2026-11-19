@@ -2,7 +2,7 @@
 # devil's advocate art-review, then a human fix_approval gate (ok = art-fix, ko = straight to test), then STOP: the issue gets the `aidp:to-test` label and the ticket the
 # `to-test` phase (`ticket.to_test`), the worktree is removed, the flow ends `done`. The branch and the draft PR stay pushed.
 # The dispatcher then starts `game-test-art` (the `test_flow` of the route in routing.yaml) when the test lane of the project
-# is free: the Unity test runs there, one issue at a time, in the main checkout.
+# is free: the headless art test (art-headless) runs there, no Unity Editor, then the human merge.
 # Workspace: the default one, a worktree per ticket (several dev flows run in parallel, up to `dispatcher.slots`). No Unity
 # editor is open on a worktree: the stages do not run the compile gate nor the tests (`verification.compile = "deferred"`).
 # Labels `aidp:*` are set by gh.issue_label, every review is commented on the issue (gh.issue_comment). A loop that runs out
