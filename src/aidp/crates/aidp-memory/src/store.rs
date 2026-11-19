@@ -17,6 +17,8 @@ use std::time::Duration;
 
 const USER_VERSION: &str = "user_version";
 const VACUUM: &str = "VACUUM";
+/// Merges the FTS segments, dropping the tombstones the deletions left (most of the index after a prune).
+const OPTIMIZE_CHUNKS_FTS: &str = "INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')";
 const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 const READER_UNAVAILABLE: &str = "the shared read connection vanished";
 
@@ -225,6 +227,7 @@ impl MemoryStore {
         );
         let chunks = self.delete_stale("chunks", "rowid", &stale)?;
         let files = self.delete_stale("files", "rowid", &stale)?;
+        self.write(|transaction| Ok(transaction.execute_batch(OPTIMIZE_CHUNKS_FTS)?))?;
         self.checkpoint()?;
         if vacuum {
             self.lock().execute_batch(VACUUM)?;
