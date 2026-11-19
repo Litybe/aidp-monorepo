@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T16:45:19Z
-updated: 2026-11-16T16:45:19Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Ne pas copier le projet Unity de 4 Go sur HDD

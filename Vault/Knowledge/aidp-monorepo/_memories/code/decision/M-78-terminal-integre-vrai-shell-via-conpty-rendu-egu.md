@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-13T23:14:24Z
-updated: 2026-11-13T23:14:24Z
+updated: 2026-11-18T19:58:27Z
 ---
 
 # Terminal intégré : vrai shell via ConPTY, rendu egui maison
