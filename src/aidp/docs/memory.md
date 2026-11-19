@@ -84,7 +84,7 @@ logs on stderr) with one tool, `rag_search`, so an agent can query the index at 
 |---|---|
 | `query` (required) | The question or keywords. |
 | `project` | Project id, name or path; defaults to the `--project` the launcher passed (the run's project). |
-| `sources` | Subset of `bible`, `doc`, `code`, `knowledge`, `run`, `ticket`, `memory` (the curated memories are the `memory` source, so there is no separate `memory_search`). |
+| `sources` | Subset of `bible`, `doc`, `code`, `knowledge`, `ticket`, `memory` (the curated memories are the `memory` source, so there is no separate `memory_search`). |
 | `path` | Glob on the indexed path. |
 | `k`, `budget` | Hits before packing (10) and token budget of the excerpts (1500). |
 
@@ -557,7 +557,7 @@ streams one file at a time. Ingestion and re-indexing failures are logged and ne
 a flow.
 
 On `run.ended` the daemon also reconciles the `knowledge-proposals.json` files of the run, refreshes the
-vectors of the memories, and queues a re-index of the `run`, `ticket` and `knowledge` sources of the
+vectors of the memories, and queues a re-index of the `ticket` and `knowledge` sources of the
 project (`_global` knowledge included); at start it ingests the runs that ended in the last 30 days while
 it was down (see [gateway-api.md](gateway-api.md#after-a-run)). Search over HTTP is hybrid with the same
 construction as the CLI, glossary included.
