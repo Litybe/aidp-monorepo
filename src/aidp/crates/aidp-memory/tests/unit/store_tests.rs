@@ -183,3 +183,68 @@ fn a_failed_read_drops_the_shared_connection_and_the_next_one_reopens_it() {
         .unwrap();
     assert_eq!(store.reader_opens(), 2);
 }
+
+fn add_pruned_chunk(store: &MemoryStore, id: &str, source: &str, path: &str, text: &str) {
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO chunks (id, project, source, path, line_start, line_end, title, text, hash, mtime) \
+                 VALUES (?1, 'p', ?2, ?3, 1, 1, 't', ?4, 'h', 0)",
+                params![id, source, path, text],
+            )?;
+            let rowid = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO chunk_vectors (chunk_id, model, dim, vector) VALUES (?1, 'm', 1, x'00')",
+                params![rowid],
+            )?;
+            tx.execute(
+                "INSERT INTO files (project, source, path, size, mtime, hash) VALUES ('p', ?1, ?2, 1, 0, 'h')",
+                params![source, path],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn count(store: &MemoryStore, sql: &str) -> i64 {
+    store
+        .read(|c| Ok(c.query_row(sql, [], |row| row.get(0))?))
+        .unwrap()
+}
+
+#[test]
+fn prune_keeps_only_knowledge_outside_journals() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::open_in(dir.path()).unwrap();
+    add_pruned_chunk(&store, "r", "run", "Pipelines/x/a.json", "zorglub");
+    add_pruned_chunk(
+        &store,
+        "j",
+        "knowledge",
+        "Knowledge/x/_journal/a.md",
+        "zorglub",
+    );
+    add_pruned_chunk(&store, "k", "knowledge", "Knowledge/x/note.md", "gardee");
+    let generation = count(&store, "SELECT value FROM vector_generation");
+    let report = store.prune(true).unwrap();
+    assert_eq!((report.chunks, report.files), (2, 2));
+    assert!(report.vacuumed);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM chunks"), 1);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM files"), 1);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM chunk_vectors"), 1);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM chunk_vectors WHERE chunk_id NOT IN (SELECT rowid FROM chunks)"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH 'zorglub'"
+        ),
+        0
+    );
+    assert!(count(&store, "SELECT value FROM vector_generation") > generation);
+}

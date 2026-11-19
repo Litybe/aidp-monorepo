@@ -21,13 +21,12 @@ checkout.
 | `bible` | `<project>/.claude/BIBLE/**/*.md` | by heading, title is the heading path (`A > B`) |
 | `doc` | `<project>/Docs/**/*.md`, `README.md` | same |
 | `code` | `<project>/Assets/**/*.cs` | one chunk per method; a type keeps its fields and properties in `Type` / `Type (members)` chunks |
-| `run` | `<vault>/Pipelines/<repo>/**` (`md`, `json`, `txt`, `yaml`) | headings, else by size |
 | `ticket` | the summary and body of each ticket of the state database, path `tickets/<KEY>.md` (see [Ticket texts](#ticket-texts)) | headings |
 | `knowledge` | `<vault>/Knowledge/<repo>/**/*.md`, and `<vault>/Knowledge/_global/**/*.md` under the project `_global` | headings, note title first (see [Knowledge notes](#knowledge-notes)) |
 | `memory` | active memories | one chunk per memory, rewritten on every change |
 
 `Library/`, `Temp/`, `Logs/`, `obj/`, `bin/`, `.git/`, `node_modules/`, `graphify-out/`,
-`UserSettings/`, `.state/`, `_memories/`, `_inbox/` and `_eval/` are never entered; only the extensions above are read; files over 1 MB
+`UserSettings/`, `.state/`, `_memories/`, `_inbox/`, `_eval/` and `_journal/` are never entered (run files and session journals are not indexed; the links to the runs are `runs.run_dir` in the state database; the distillation reads a journal by its path); only the extensions above are read; files over 1 MB
 are skipped. Markdown chunks hold at most 1 200 characters with a 150-character overlap; C# chunks at
 most 1 800. The C# cutter is a brace and signature scanner (no syntax tree): it skips comments and
 strings, keeps doc comments and attributes with their member, and names nested members `Outer.Inner.Method`.
@@ -37,6 +36,13 @@ parts plus the joined form, so `apply damage` finds `ApplyDamage`.
 Indexing is incremental. A file is skipped when its size and mtime match the stored row; when only
 the mtime changed, its SHA-256 decides. Changed files are re-chunked, vanished files lose their
 chunks, all in one transaction per source. Files are read one at a time.
+
+## Prune
+
+`aidp memory prune [--vacuum]` deletes, in batches of 5 000 rows, the chunks and files of the retired
+`run` source and of the session journals (`_journal/`) left in an existing database; it prints
+`{chunks, files, bytesBefore, bytesAfter, vacuumed}`. It never runs on open or in a migration. `--vacuum`
+compacts the file afterwards: stop the daemon first and keep about twice the file size free on disk.
 
 ## Search
 
@@ -59,7 +65,7 @@ Hybrid retrieval, used automatically when the daemon model is running (`--lexica
 
 1. BM25 candidates (at least 60, `5 x k`; 400 with a `--path` filter), each score multiplied by its
    source weight: `memory` 1.5, `bible` 1.2, `doc` and `code` 1, `knowledge` 0.9, `ticket` 0.7,
-   `run` 0.4, and 0.5 more for a session journal (`/_journal/`).
+   (the `run` source is retired: `--source ...,run,...` is accepted, `run` ignored with a warning).
 2. Graph expansion when `<project>/graphify-out/graph.json` exists: symbols found in the top code
    chunks, and symbols named like a query term, pull in their `calls`, `inherits`, `implements` and
    `references` neighbours (both directions). A neighbour scores half of its seed (`via: graph`);
@@ -344,7 +350,7 @@ All verbs take `--project <key-or-path>` (default: the current directory) and ho
 `--format`: `md` (alias of `text`, the default) or `json`.
 
 ```
-aidp rag index  [--project P] [--source bible,doc,code,run,ticket,knowledge] [--full] [--embed]
+aidp rag index  [--project P] [--source bible,doc,code,ticket,knowledge] [--full] [--embed]
 aidp rag search "<query>" [--project P] [--source ...] [--path <glob>] [--k 20] [--budget 1500] [--lexical]
                 [--domain unity,csharp]... [--agent-type <t>]
 aidp rag purge --key K

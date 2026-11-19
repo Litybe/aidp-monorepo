@@ -1,9 +1,12 @@
 //! The SQLite database: one writer connection, WAL, versioned migrations.
 
 use crate::error::{MemoryError, Result};
-use crate::models::constants::limits::BUSY_TIMEOUT_MS;
+use crate::models::constants::limits::{BUSY_TIMEOUT_MS, PRUNE_BATCH, RETIRED_RUN_SOURCE};
 use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
+use crate::models::constants::sessions::JOURNAL_DIR;
+use crate::models::enums::Source;
+use crate::models::prune_report::PruneReport;
 use crate::models::purge_report::PurgeReport;
 use crate::models::store_stats::StoreStats;
 use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
@@ -211,6 +214,52 @@ impl MemoryStore {
         })
     }
 
+    /// Deletes the chunks and files of the retired `run` source and of the session journals, a
+    /// batch per transaction so the writer lock is never held long, then folds the log; `vacuum`
+    /// also compacts the file (the daemon stopped, about twice the file size free on disk).
+    pub fn prune(&self, vacuum: bool) -> Result<PruneReport> {
+        let bytes_before = self.db_bytes();
+        let stale = format!(
+            "source = '{RETIRED_RUN_SOURCE}' OR (source = '{knowledge}' AND '/' || path LIKE '%/!{JOURNAL_DIR}/%' ESCAPE '!')",
+            knowledge = Source::Knowledge.as_str()
+        );
+        let chunks = self.delete_stale("chunks", "rowid", &stale)?;
+        let files = self.delete_stale("files", "rowid", &stale)?;
+        self.checkpoint()?;
+        if vacuum {
+            self.lock().execute_batch(VACUUM)?;
+        }
+        Ok(PruneReport {
+            chunks,
+            files,
+            bytes_before,
+            bytes_after: self.db_bytes(),
+            vacuumed: vacuum,
+        })
+    }
+
+    fn delete_stale(&self, table: &str, key: &str, stale: &str) -> Result<usize> {
+        let sql = format!(
+            "DELETE FROM {table} WHERE {key} IN (SELECT {key} FROM {table} WHERE {stale} LIMIT {PRUNE_BATCH})"
+        );
+        let mut total = 0;
+        loop {
+            let deleted = self.write(|transaction| Ok(transaction.execute(&sql, [])?))?;
+            if deleted == 0 {
+                return Ok(total);
+            }
+            total += deleted;
+            tracing::info!(table, deleted = total, "pruned");
+        }
+    }
+
+    fn db_bytes(&self) -> u64 {
+        self.path
+            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map_or(0, |metadata| metadata.len())
+    }
+
     /// Counts and file size for one project.
     pub fn stats(&self, project: &str) -> Result<StoreStats> {
         let (chunks, files, memories) = self.read(|connection| {
@@ -223,16 +272,11 @@ impl MemoryStore {
             };
             Ok((count("chunks")?, count("files")?, count("memories")?))
         })?;
-        let db_bytes = self
-            .path
-            .as_ref()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .map_or(0, |metadata| metadata.len());
         Ok(StoreStats {
             chunks,
             files,
             memories,
-            db_bytes,
+            db_bytes: self.db_bytes(),
         })
     }
 }
