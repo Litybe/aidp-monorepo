@@ -23,7 +23,6 @@ use aidp_memory::{
 use std::path::PathBuf;
 use std::time::Duration;
 
-const PIPELINES_PREFIX: &str = "Pipelines";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
 const REF_SEPARATOR: char = ':';
 const NO_RESULT: &str = "Aucun resultat.";
@@ -184,6 +183,7 @@ fn synced_project(op: &MemoryOp) -> Option<ProjectArg> {
         | MemoryOp::Show { .. }
         | MemoryOp::Sync { .. }
         | MemoryOp::Model { .. }
+        | MemoryOp::Prune { .. }
         | MemoryOp::Hook { .. } => None,
     }
 }
@@ -432,6 +432,14 @@ fn dispatch_memory(ctx: &Ctx, op: MemoryOp) -> anyhow::Result<CommandOutput> {
                 MemoryManager::new(&opened.store).merge(&opened.project.key, &id, &into)?;
             single_output(ctx, &memory)
         }
+        MemoryOp::Prune { vacuum } => {
+            let gateway = aidp_gateway::paths::state_dir()?;
+            let report = MemoryStore::open_in(&gateway)?.prune(vacuum)?;
+            Ok(CommandOutput::json(
+                Some(Format::JsonCompact),
+                serde_json::to_value(report)?,
+            ))
+        }
         MemoryOp::Gc { project } => {
             let opened = open(ctx, &project, false)?;
             let stale = MemoryManager::new(&opened.store).gc(&opened.project.key)?;
@@ -544,18 +552,11 @@ pub(super) fn extra_roots(ctx: &Ctx, project: &ProjectRef) -> Vec<IndexRoot> {
         return Vec::new();
     };
     let repo = aidp_core::vault::repo_segment(&project.root);
-    vec![
-        IndexRoot {
-            source: Source::Run,
-            dir: vault.repo_dir(&repo),
-            prefix: format!("{PIPELINES_PREFIX}/{repo}"),
-        },
-        IndexRoot {
-            source: Source::Knowledge,
-            dir: vault.knowledge_dir(&repo),
-            prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
-        },
-    ]
+    vec![IndexRoot {
+        source: Source::Knowledge,
+        dir: vault.knowledge_dir(&repo),
+        prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
+    }]
 }
 
 /// `<vault>/Knowledge/_global`, indexed under the `_global` project.

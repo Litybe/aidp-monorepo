@@ -25,13 +25,7 @@ const FRONTMATTER_OPEN: &str = "---\n";
 const FRONTMATTER_CLOSE: &str = "\n---\n";
 const SUMMARY_KEY: &str = "summary:";
 const ROUTE_KEY: &str = "route:";
-const DEFAULT_SOURCES: [Source; 5] = [
-    Source::Bible,
-    Source::Doc,
-    Source::Code,
-    Source::Knowledge,
-    Source::Run,
-];
+const DEFAULT_SOURCES: [Source; 4] = [Source::Bible, Source::Doc, Source::Code, Source::Knowledge];
 
 static PATH_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:Assets|Docs|\.claude)/[\w./-]+").expect("path pattern"));

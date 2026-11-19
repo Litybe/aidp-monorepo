@@ -6,8 +6,7 @@ use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
 use crate::models::constants::limits::{
     CANDIDATE_FACTOR, FILTERED_CANDIDATES, GRAPH_DAMPING, GRAPH_MAX_ADDED,
-    GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, JOURNAL_SEGMENT, JOURNAL_WEIGHT, MIN_CANDIDATES,
-    MMR_LAMBDA, SOURCE_WEIGHTS,
+    GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES, MMR_LAMBDA, SOURCE_WEIGHTS,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::Source;
@@ -59,17 +58,17 @@ impl<'a> Bm25Retriever<'a> {
     /// The scope is a rowid set read from the covering `chunks_file` index; `+ 0` keeps FTS5 on one
     /// match scan, so the cost follows the matches, not a per-rowid lookup.
     fn candidates(&self, query: &SearchQuery, expression: &str, limit: usize) -> Result<Vec<Hit>> {
-        let filter = if query.sources.is_empty() {
-            String::new()
+        let wanted = if query.sources.is_empty() {
+            Source::ALL
         } else {
-            let list = query
-                .sources
-                .iter()
-                .map(|source| format!("'{}'", source.as_str()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("AND c.source IN ({list}) ")
+            &query.sources
         };
+        let list = wanted
+            .iter()
+            .map(|source| format!("'{}'", source.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let filter = format!("AND c.source IN ({list}) ");
         let sql = format!(
             "SELECT {CHUNK_COLUMNS}, bm25(chunks_fts, {weights}) AS rank \
              FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid \
@@ -228,15 +227,10 @@ pub(crate) fn path_pattern(query: &SearchQuery) -> Result<Option<glob::Pattern>>
 
 /// How much a hit of this source and path counts against the others.
 pub(crate) fn source_weight(hit: &Hit) -> f64 {
-    let weight = SOURCE_WEIGHTS
+    SOURCE_WEIGHTS
         .iter()
         .find(|(source, _)| *source == hit.source)
-        .map_or(1.0, |(_, weight)| *weight);
-    if hit.path.contains(JOURNAL_SEGMENT) {
-        weight * JOURNAL_WEIGHT
-    } else {
-        weight
-    }
+        .map_or(1.0, |(_, weight)| *weight)
 }
 
 fn keep_best(map: &mut HashMap<String, Hit>, hit: Hit) {
