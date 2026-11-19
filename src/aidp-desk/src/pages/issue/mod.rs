@@ -94,6 +94,8 @@ pub fn selected_tab(picked: Option<Tab>, has_flow: bool, session_running: bool) 
 #[derive(Default)]
 pub struct IssuePage {
     key: String,
+    /// Route was the `KEY#pr` form: a switch between `KEY` and `KEY#pr` resets the tab.
+    pr_only: bool,
     md: CommonMarkCache,
     tab: Option<Tab>,
     actions: actions::ActionsState,
@@ -109,9 +111,12 @@ impl IssuePage {
         let Some(key) = cx.nav.issue_key().map(str::to_string) else {
             return;
         };
-        if self.key != key {
+        let pr_only = cx.nav.issue_pr_only();
+        if self.key != key || self.pr_only != pr_only {
             *self = IssuePage {
                 key: key.clone(),
+                pr_only,
+                tab: pr_only.then_some(Tab::Pr),
                 ..Default::default()
             };
         }
@@ -266,16 +271,26 @@ impl IssuePage {
                         &recovery,
                     ),
                     Tab::Couts => cost::cost_tab(ui, cx, &key),
-                    Tab::Pr => pr_tab::pr_tab(
-                        ui,
-                        cx,
-                        &mut self.pr_tab,
-                        &mut self.md,
-                        &mut self.merge,
-                        &key,
-                        flow.as_deref(),
-                        &pr_facts,
-                    ),
+                    Tab::Pr => {
+                        if !cx.nav.issue_pr_only()
+                            && ui
+                                .button("Ouvrir dans un volet")
+                                .on_hover_text("La PR seule, sur tout un volet")
+                                .clicked()
+                        {
+                            cx.open_issue_beside(&format!("{key}#pr"));
+                        }
+                        pr_tab::pr_tab(
+                            ui,
+                            cx,
+                            &mut self.pr_tab,
+                            &mut self.md,
+                            &mut self.merge,
+                            &key,
+                            flow.as_deref(),
+                            &pr_facts,
+                        )
+                    }
                     tab => {
                         let Some(f) = flow.as_deref() else { return };
                         match tab {

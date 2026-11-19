@@ -83,3 +83,115 @@ fn find_rejects_traversal_id() {
         );
     }
 }
+
+const ENTRY_CLI: &str = "cli";
+const ENTRY_DESKTOP: &str = "claude-desktop";
+const ENTRY_HEADLESS: &str = "sdk-cli";
+
+fn head_line(entrypoint: &str, sidechain: bool, text: &str) -> String {
+    format!(
+        "{{\"type\":\"user\",\"isSidechain\":{sidechain},\"cwd\":\"C:\\\\CODE\\\\alpha\",\"gitBranch\":\"main\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"entrypoint\":\"{entrypoint}\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n"
+    )
+}
+
+const COST_LINE: &str = "{\"type\":\"cost-state\",\"totalCostUSD\":1.5,\"modelUsage\":{\"small\":{\"costUSD\":0.1},\"big\":{\"costUSD\":1.4}}}\n";
+
+fn set_mtime(home: &Path, project: &str, id: &str, secs: u64) {
+    let file = slug_dir(home, project).join(format!("{id}.jsonl"));
+    let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+#[test]
+fn list_all_keeps_interactive_sessions_with_fields_newest_first() {
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "old",
+        &head_line(ENTRY_CLI, false, "first"),
+    );
+    let desktop = format!("{}{COST_LINE}", head_line(ENTRY_DESKTOP, false, "second"));
+    write_transcript(home.path(), PROJECT_B, "new", &desktop);
+    set_mtime(home.path(), PROJECT_A, "old", 1_000_000);
+    set_mtime(home.path(), PROJECT_B, "new", 2_000_000);
+    let sessions = SessionScan::default().list_all(home.path());
+    let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["new", "old"]);
+    let new = &sessions[0];
+    assert_eq!(new.entrypoint, ENTRY_DESKTOP);
+    assert_eq!(new.cwd, PROJECT_A);
+    assert_eq!(new.git_branch.as_deref(), Some("main"));
+    assert_eq!(new.first_prompt, "second");
+    assert_eq!(new.started.as_deref(), Some("2026-01-02T03:04:05Z"));
+    assert_eq!(new.cost_usd, Some(1.5));
+    assert_eq!(new.model.as_deref(), Some("big"));
+    assert_eq!(sessions[1].entrypoint, ENTRY_CLI);
+    assert_eq!(sessions[1].cost_usd, None);
+}
+
+#[test]
+fn list_all_skips_headless_sidechain_userless_and_subdirectories() {
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "head",
+        &head_line(ENTRY_HEADLESS, false, "x"),
+    );
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "side",
+        &head_line(ENTRY_CLI, true, "x"),
+    );
+    write_transcript(home.path(), PROJECT_A, "none", "{\"type\":\"summary\"}\n");
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "ok",
+        &head_line(ENTRY_CLI, false, "x"),
+    );
+    let nested = slug_dir(home.path(), PROJECT_A)
+        .join("ok")
+        .join("subagents");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        nested.join("agent-1.jsonl"),
+        head_line(ENTRY_CLI, false, "x"),
+    )
+    .unwrap();
+    let sessions = SessionScan::default().list_all(home.path());
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, "ok");
+}
+
+#[test]
+fn list_all_reuses_cache_until_the_file_changes() {
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "a",
+        &head_line(ENTRY_CLI, false, "one"),
+    );
+    let mut scan = SessionScan::default();
+    scan.list_all(home.path());
+    assert_eq!(scan.parsed, 1);
+    scan.list_all(home.path());
+    assert_eq!((scan.scanned, scan.parsed), (1, 0));
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "a",
+        &head_line(ENTRY_CLI, false, "changed"),
+    );
+    let sessions = scan.list_all(home.path());
+    assert_eq!(scan.parsed, 1);
+    assert_eq!(sessions[0].first_prompt, "changed");
+}

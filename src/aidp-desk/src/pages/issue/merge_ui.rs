@@ -14,6 +14,10 @@ use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
 use std::collections::HashMap;
 
+use super::diff_logic::{clamp_diff_size, step_diff_size, DIFF_SIZE_DEFAULT};
+
+const PREF_SIZE: &str = "pr/diff_size";
+
 /// The current step when it is a merge gate (id contains "merge") waiting on a human.
 pub fn pending_merge_step(flow: &IssueFlow) -> Option<&str> {
     let cur = flow.current.as_deref()?;
@@ -37,6 +41,10 @@ pub struct MergeState {
     pub all_images: bool,
     pub viewed: HashMap<String, bool>,
     pub review: super::diff_view::ReviewState,
+    /// File whose card the page must scroll to (navigator click).
+    scroll_to: Option<String>,
+    /// Directory grouping of the file list, keyed by a hash of the names.
+    nav: Option<(u64, Vec<(String, Vec<usize>)>)>,
 }
 
 fn criterion_icon(s: CriterionStatus) -> IconStatus {
@@ -382,6 +390,27 @@ fn code_changes(
     } else {
         files.len().min(FILE_CAP)
     };
+    if st.review.size == 0.0 {
+        st.review.size = clamp_diff_size(cx.prefs().parse(PREF_SIZE).unwrap_or(DIFF_SIZE_DEFAULT));
+    }
+    ui.horizontal(|ui| {
+        ui::muted(ui, "Taille du texte");
+        if ui.small_button("A-").clicked() {
+            st.review.size = step_diff_size(st.review.size, -1.0);
+        }
+        ui.label(format!("{}", st.review.size));
+        if ui.small_button("A+").clicked() {
+            st.review.size = step_diff_size(st.review.size, 1.0);
+        }
+    });
+    if st
+        .scroll_to
+        .as_ref()
+        .is_some_and(|t| !files.iter().any(|f| &f.filename == t))
+    {
+        st.scroll_to = None;
+    }
+    navigator(ui, st, files, shown);
     for (i, f) in files.iter().take(shown).enumerate() {
         file_card(
             ui,
@@ -394,6 +423,8 @@ fn code_changes(
             sha,
         );
     }
+    let sz = clamp_diff_size(st.review.size);
+    cx.prefs().set(PREF_SIZE, &sz.to_string());
     if files.len() > shown
         && ui
             .button(format!(
@@ -405,6 +436,68 @@ fn code_changes(
         st.all_files = true;
     }
     st.review.flush(cx);
+}
+
+/// Changed files by directory (status, +/-); a click opens the file and scrolls to its card.
+fn navigator(ui: &mut Ui, st: &mut MergeState, files: &[PrFileEntry], shown: usize) {
+    let t = theme::get();
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        files.iter().for_each(|f| f.filename.hash(&mut h));
+        h.finish()
+    };
+    if st.nav.as_ref().is_none_or(|(k, _)| *k != key) {
+        let names: Vec<&str> = files.iter().map(|f| f.filename.as_str()).collect();
+        st.nav = Some((key, group_by_dir(&names)));
+    }
+    let (_, groups) = st.nav.take().unwrap_or_default();
+    egui::CollapsingHeader::new(format!("Fichiers modifiés ({})", files.len()))
+        .id_salt("pr-nav")
+        .default_open(files.len() <= 15)
+        .show(ui, |ui| {
+            for (dir, idx) in &groups {
+                let dir = if dir.is_empty() { "(racine)" } else { dir };
+                ui.label(
+                    RichText::new(dir)
+                        .monospace()
+                        .size(theme::SIZE_BODY)
+                        .color(t.ink_muted),
+                );
+                for &i in idx {
+                    let f = &files[i];
+                    let base = f.filename.rsplit('/').next().unwrap_or(&f.filename);
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        let b = egui::Button::new(
+                            RichText::new(base).monospace().size(theme::SIZE_BODY),
+                        )
+                        .frame(false);
+                        if ui.add(b).clicked() {
+                            st.open.insert(format!("file:{}", f.filename), true);
+                            st.scroll_to = Some(f.filename.clone());
+                            if i >= shown {
+                                st.all_files = true;
+                            }
+                        }
+                        ui::muted(ui, status_word(&f.status));
+                        ui.label(
+                            RichText::new(format!("+{}", f.additions))
+                                .monospace()
+                                .size(theme::SIZE_BODY)
+                                .color(t.success),
+                        );
+                        ui.label(
+                            RichText::new(format!("−{}", f.deletions))
+                                .monospace()
+                                .size(theme::SIZE_BODY)
+                                .color(t.failure),
+                        );
+                    });
+                }
+            }
+        });
+    st.nav = Some((key, groups));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -426,6 +519,10 @@ fn file_card(
     let missing = f.patch.is_none() && !binary && changed > 0;
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
+        if st.scroll_to.as_deref() == Some(f.filename.as_str()) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+            st.scroll_to = None;
+        }
         ui.horizontal(|ui| {
             if let Some(blob) = f.sha.as_deref() {
                 let mut on = st.viewed.get(&f.filename).copied().unwrap_or(f.viewed);
@@ -444,7 +541,7 @@ fn file_card(
             }
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
-                .small();
+                .size(theme::SIZE_BODY);
             if ui.add(egui::Button::new(title).frame(false)).clicked() {
                 st.open.insert(key.clone(), !open);
             }
@@ -452,13 +549,13 @@ fn file_card(
                 ui.label(
                     RichText::new(format!("−{}", f.deletions))
                         .monospace()
-                        .small()
+                        .size(theme::SIZE_BODY)
                         .color(t.failure),
                 );
                 ui.label(
                     RichText::new(format!("+{}", f.additions))
                         .monospace()
-                        .small()
+                        .size(theme::SIZE_BODY)
                         .color(t.success),
                 );
                 ui::muted(ui, status_word(&f.status));
@@ -468,7 +565,7 @@ fn file_card(
             ui.label(
                 RichText::new(format!("depuis {p}"))
                     .monospace()
-                    .small()
+                    .size(theme::SIZE_BODY)
                     .color(t.ink_faint),
             );
         }

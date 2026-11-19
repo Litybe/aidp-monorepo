@@ -7,6 +7,7 @@ pub mod home;
 pub mod inbox;
 pub mod issue;
 pub mod memory;
+pub mod sessions;
 pub mod settings;
 pub mod terminal;
 pub mod unity;
@@ -18,6 +19,7 @@ pub struct Pages {
     home: home::HomePage,
     board: board::BoardPage,
     agents: agents::AgentsPage,
+    sessions: sessions::SessionsPage,
     issue: issue::IssuePage,
     inbox: inbox::InboxPage,
     unity: unity::UnityPage,
@@ -35,6 +37,7 @@ impl Pages {
             home: Default::default(),
             board: Default::default(),
             agents: Default::default(),
+            sessions: Default::default(),
             issue: Default::default(),
             inbox: Default::default(),
             unity: Default::default(),
@@ -53,6 +56,7 @@ impl Pages {
             Route::Agents => {
                 crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.agents.ui(ui, cx))
             }
+            Route::Sessions => crate::ui::centered(ui, 1120.0, |ui| self.sessions.ui(ui, cx)),
             Route::Issue(_) => {
                 crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.issue.ui(ui, cx))
             }

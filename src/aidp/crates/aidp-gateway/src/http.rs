@@ -601,6 +601,17 @@ fn pr_action<R: serde::de::DeserializeOwned>(
     pr_reply(handler(&ctx, request))
 }
 
+/// Every interactive Claude Code session on this machine, newest first.
+fn list_all_claude_sessions() -> Reply {
+    match aidp_core::vault::home_dir() {
+        Some(home) => Reply::Json(HTTP_OK, json!(crate::claude_sessions::list_all(&home))),
+        None => api_err(ApiError {
+            status: ApiStatus::Config,
+            message: HOME_NOT_FOUND.to_string(),
+        }),
+    }
+}
+
 /// The Claude Code transcripts recorded for a project path, newest first.
 fn list_claude_sessions(project_path: &str) -> Reply {
     match aidp_core::vault::home_dir() {
@@ -2483,8 +2494,24 @@ fn ticket_terminal(
     store: &TicketStore,
     ticket: &Ticket,
 ) -> Result<TicketTerminalResponse, ApiError> {
-    let existed = ticket_worktree(app, store, ticket).exists;
+    let started = Instant::now();
+    let (_, repo) = ticket_project(app, store, &ticket.key)?;
+    info!(key = %ticket.key, elapsed_ms = started.elapsed().as_millis() as u64, "terminal: project resolved");
+    let step = Instant::now();
+    let reused =
+        crate::worktrees::reuse_existing(&OsProcessRunner, store.vault_root(), &repo, &ticket.key);
+    info!(key = %ticket.key, found = reused.is_some(), elapsed_ms = step.elapsed().as_millis() as u64, "terminal: reuse check");
+    if let Some(ensured) = reused {
+        return Ok(TicketTerminalResponse {
+            path: ensured.workspace.path.display().to_string(),
+            branch: crate::worktrees::branch_for(&ticket.key),
+            created: false,
+            opened: false,
+        });
+    }
+    let step = Instant::now();
     let ensured = ensure_worktree(app, store, &ticket.key)?;
+    info!(key = %ticket.key, elapsed_ms = step.elapsed().as_millis() as u64, "terminal: ensure worktree (fetch + add)");
     let Some(path) = ensured.path else {
         return Err(ApiError {
             status: ApiStatus::Conflict,
@@ -2494,7 +2521,7 @@ fn ticket_terminal(
     Ok(TicketTerminalResponse {
         path,
         branch: crate::worktrees::branch_for(&ticket.key),
-        created: !existed,
+        created: !ensured.reused,
         opened: false,
     })
 }
@@ -3202,6 +3229,7 @@ fn route(
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
             Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
         }
+        (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => list_all_claude_sessions(),
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
