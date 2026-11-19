@@ -23,6 +23,7 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
         Route::Home => "\u{2302}",
         Route::Board => "\u{25a4}",
         Route::Agents => "\u{25b6}",
+        Route::Sessions => "\u{21ba}",
         Route::Inbox => "\u{2709}",
         Route::Unity => "\u{25c8}",
         Route::Budget => "\u{25d4}",
@@ -176,7 +177,8 @@ fn palette_field(ui: &mut Ui) -> Response {
     r.on_hover_text("Palette de commandes (Ctrl+K)")
 }
 
-/// Ctrl+\ split right, Ctrl+Shift+\ split down, Ctrl+Shift+W close, Ctrl+Alt+arrows move the focus.
+/// Ctrl+\ split right, Ctrl+Shift+\ split down, Ctrl+Shift+W close, Ctrl+Shift+M maximize/restore, Ctrl+Shift+T new tab,
+/// Ctrl+PageDown / Ctrl+PageUp next / previous tab, Ctrl+Alt+arrows move the focus.
 fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
     use crate::panes::{Dir, PaneCmd, Side};
     use egui::Key;
@@ -184,6 +186,10 @@ fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::Pa
         Key::Backslash if m.shift => PaneCmd::Split(Dir::Down),
         Key::Backslash => PaneCmd::Split(Dir::Right),
         Key::W if m.shift => PaneCmd::Close,
+        Key::M if m.shift => PaneCmd::Maximize,
+        Key::T if m.shift && !m.alt => PaneCmd::NewTab,
+        Key::PageDown if !m.shift && !m.alt => PaneCmd::NextTab,
+        Key::PageUp if !m.shift && !m.alt => PaneCmd::PrevTab,
         Key::ArrowLeft if m.alt => PaneCmd::Focus(Side::Left),
         Key::ArrowRight if m.alt => PaneCmd::Focus(Side::Right),
         Key::ArrowUp if m.alt => PaneCmd::Focus(Side::Up),
@@ -265,6 +271,13 @@ impl Shell {
                 _ => {}
             }
         }
+        // Runs before the pages: a chord handled here must not also reach the focused PTY.
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                !matches!(e, egui::Event::Key { key, modifiers, .. }
+                    if modifiers.command && pane_shortcut(*key, modifiers).is_some())
+            })
+        });
     }
 
     /// Command palette and run dialogs, drawn over the page.
@@ -419,7 +432,13 @@ impl Shell {
                             }
                         }
                         ui.label(RichText::new("\u{203a}").color(t.ink_faint));
-                        ui.label(RichText::new(&k).font(theme::bold(14.0)));
+                        let (base, pr_only) = crate::nav::split_pr(&k);
+                        let label = if pr_only {
+                            format!("{base} · PR")
+                        } else {
+                            base.to_string()
+                        };
+                        ui.label(RichText::new(label).font(theme::bold(14.0)));
                     } else {
                         ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
                     }

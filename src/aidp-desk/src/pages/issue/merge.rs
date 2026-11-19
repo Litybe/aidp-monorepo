@@ -457,6 +457,23 @@ pub const FILE_CAP: usize = 60;
 /// Result images shown before the « afficher les autres » button.
 pub const IMAGE_CAP: usize = 8;
 
+/// Changed files grouped by directory, in order of first appearance: (directory, indexes).
+pub fn group_by_dir(paths: &[&str]) -> Vec<(String, Vec<usize>)> {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut pos: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, p) in paths.iter().enumerate() {
+        let dir = p.rsplit_once('/').map_or("", |(d, _)| d);
+        match pos.get(dir) {
+            Some(&k) => out[k].1.push(i),
+            None => {
+                pos.insert(dir, out.len());
+                out.push((dir.to_string(), vec![i]));
+            }
+        }
+    }
+    out
+}
+
 /// Which files start open: small ones, until the open budget is spent.
 pub fn initial_open(sizes: &[(u64, u64)]) -> Vec<bool> {
     let mut spent = 0;
@@ -524,6 +541,19 @@ pub fn zoom_for(width: f32, height: f32, box_w: f32, box_h: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_by_dir_keeps_order() {
+        let g = group_by_dir(&["a/x.rs", "README.md", "a/y.rs", "b/c/z.rs"]);
+        assert_eq!(
+            g,
+            vec![
+                ("a".to_string(), vec![0, 2]),
+                (String::new(), vec![1]),
+                ("b/c".to_string(), vec![3])
+            ]
+        );
+    }
+
     use super::*;
     use serde_json::json;
 

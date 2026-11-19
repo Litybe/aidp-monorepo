@@ -715,6 +715,16 @@ Answers `200 {roots, scanned, added: Project[], already, unresolved: string[]}`.
 Claude Code transcripts on disk for the project, as
 `[{"id", "firstPrompt", "modified"}]`. `404` for an unknown project. Feeds the `external` resume above.
 
+### `GET /api/claude-sessions`
+
+Every interactive Claude Code session stored on this machine (`~/.claude/projects/*/*.jsonl`), across all
+folders, newest `modified` first, as
+`[{"id", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
+`gitBranch`, `started`, `costUsd` and `model` may be `null`; `modified` is the file mtime. Headless sessions
+(`entrypoint: "sdk-cli"`), sub-agent transcripts (`isSidechain`, sub-directories) and files without a user
+record are left out. Only the head and the last line of each file are read, and results are cached by path,
+mtime and size. Read-only.
+
 ### `GET /api/sessions/:id`
 
 The current `SessionRecord`. `404` on an unknown id.

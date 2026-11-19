@@ -24,6 +24,8 @@ pub struct Meta {
     pub exit: Option<i32>,
     pub title: Option<String>,
     pub dead: bool,
+    /// First output of the child (timing log).
+    pub first_out: Option<std::time::Instant>,
 }
 
 struct Proxy {
@@ -39,6 +41,7 @@ impl EventListener for Proxy {
         let mut meta = self.meta.lock().unwrap();
         match e {
             Event::Wakeup => {
+                meta.first_out.get_or_insert_with(std::time::Instant::now);
                 if self.ctx.cumulative_pass_nr() <= self.seen.load(Ordering::Relaxed) + 1 {
                     self.ctx.request_repaint();
                 }
