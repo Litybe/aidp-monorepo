@@ -4,6 +4,7 @@ pub enum Route {
     Home,
     Board,
     Agents,
+    Sessions,
     Issue(String),
     Inbox,
     Unity,
@@ -22,7 +23,7 @@ pub struct NavItem {
 }
 
 /// The sidebar, in order; the chord table is read from the same list.
-pub const NAV_ITEMS: [NavItem; 10] = [
+pub const NAV_ITEMS: [NavItem; 11] = [
     NavItem {
         route: Route::Home,
         label: "Accueil",
@@ -37,6 +38,11 @@ pub const NAV_ITEMS: [NavItem; 10] = [
         route: Route::Agents,
         label: "Agents",
         key: Some('g'),
+    },
+    NavItem {
+        route: Route::Sessions,
+        label: "Sessions",
+        key: Some('e'),
     },
     NavItem {
         route: Route::Inbox,
@@ -102,7 +108,10 @@ impl Route {
     }
     pub fn title(&self) -> String {
         match self {
-            Route::Issue(k) => k.clone(),
+            Route::Issue(k) => match split_pr(k) {
+                (b, true) => format!("{b} · PR"),
+                (b, false) => b.to_string(),
+            },
             r => NAV_ITEMS
                 .iter()
                 .find(|i| i.route == *r)
@@ -110,6 +119,11 @@ impl Route {
                 .to_string(),
         }
     }
+}
+
+/// `KEY#pr` -> (`KEY`, true). The suffix keeps saved routes (`issue:KEY`) loadable.
+pub fn split_pr(k: &str) -> (&str, bool) {
+    k.strip_suffix("#pr").map_or((k, false), |b| (b, true))
 }
 
 /// A terminal to open, left by another page for the Terminal page to pick up.
@@ -124,6 +138,8 @@ pub enum TermRequest {
     },
     /// A new Claude session in `cwd`.
     Claude { cwd: String, title: String },
+    /// A Claude tab opened at once, started when daemon action `action` answers with the worktree `path`.
+    ClaudePending { action: String, title: String },
 }
 
 pub struct Nav {
@@ -178,9 +194,13 @@ impl Nav {
     }
     pub fn issue_key(&self) -> Option<&str> {
         match &self.route {
-            Route::Issue(k) => Some(k),
+            Route::Issue(k) => Some(split_pr(k).0),
             _ => None,
         }
+    }
+    /// True for an issue route opened on its PR tab alone (`KEY#pr`).
+    pub fn issue_pr_only(&self) -> bool {
+        matches!(&self.route, Route::Issue(k) if split_pr(k).1)
     }
 }
 

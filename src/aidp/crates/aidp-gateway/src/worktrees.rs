@@ -525,6 +525,25 @@ pub fn ensure_based(
     )
 }
 
+/// The worktree of `key` when its directory already holds the ticket branch: one git spawn, no
+/// fetch, no lock. `None` means the caller must go through [`ensure_based`].
+pub fn reuse_existing(
+    runner: &dyn ProcessRunner,
+    vault: &Path,
+    repo: &str,
+    key: &str,
+) -> Option<Ensured> {
+    safe_name::check(KEY_FIELD, key).ok()?;
+    let path = worktree_path(vault, repo, key);
+    let branch = branch_for(key);
+    (path.join(GIT_DIR_ENTRY).exists()
+        && current_branch(runner, &path).as_deref() == Some(branch.as_str()))
+    .then(|| Ensured {
+        workspace: worktree_workspace(path, branch),
+        reused: true,
+    })
+}
+
 /// [`ensure`] with the pause between lock retries supplied by the caller.
 pub fn ensure_with_sleeper(
     runner: &dyn ProcessRunner,
@@ -552,7 +571,13 @@ pub fn ensure_with_sleeper_based(
 ) -> Result<Ensured, EnsureError> {
     safe_name::check(KEY_FIELD, key).map_err(|error| EnsureError::InvalidKey(error.to_string()))?;
     // The fetch is outside the lock: it can be slow and does not touch the worktree being added.
+    let fetch_started = std::time::Instant::now();
     let _ = git(runner, project, &[GIT_FETCH, ORIGIN_REMOTE]);
+    tracing::info!(
+        key,
+        elapsed_ms = fetch_started.elapsed().as_millis() as u64,
+        "worktree: git fetch"
+    );
     let lock = project_lock(project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     ensure_locked(runner, sleeper, project, vault, repo, key, copy, base)

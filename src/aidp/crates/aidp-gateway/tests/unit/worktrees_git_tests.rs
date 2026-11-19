@@ -423,6 +423,81 @@ fn it_other_git_failures_are_not_retried() {
     assert_eq!(runner.adds.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// Runs `git` for real and records the subcommand of every call.
+struct RecordingRunner {
+    subcommands: std::sync::Mutex<Vec<String>>,
+}
+
+impl aidp_core::process_runner::ProcessRunner for RecordingRunner {
+    fn output(
+        &self,
+        spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<std::process::Output> {
+        let subcommand = spec
+            .args
+            .iter()
+            .find(|arg| !arg.starts_with('-') && !Path::new(arg.as_str()).is_absolute())
+            .cloned()
+            .unwrap_or_default();
+        self.subcommands.lock().unwrap().push(subcommand);
+        OsProcessRunner.output(spec)
+    }
+
+    fn spawn(
+        &self,
+        spec: &aidp_core::process_runner::ProcessSpec,
+    ) -> std::io::Result<Box<dyn aidp_core::process_runner::SpawnedChild>> {
+        OsProcessRunner.spawn(spec)
+    }
+}
+
+fn recording_runner() -> RecordingRunner {
+    RecordingRunner {
+        subcommands: Default::default(),
+    }
+}
+
+const FETCH: &str = "fetch";
+
+#[test]
+fn it_reuse_existing_spawns_no_fetch() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    ensure(&OsProcessRunner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    let runner = recording_runner();
+    let reused = crate::worktrees::reuse_existing(&runner, &fx.vault, REPO, KEY).unwrap();
+    assert!(reused.reused);
+    assert_eq!(runner.subcommands.lock().unwrap().as_slice(), ["rev-parse"]);
+}
+
+#[test]
+fn it_reuse_existing_is_none_without_worktree() {
+    let fx = fixture();
+    let runner = recording_runner();
+    assert!(crate::worktrees::reuse_existing(&runner, &fx.vault, REPO, KEY).is_none());
+    assert!(runner.subcommands.lock().unwrap().is_empty());
+}
+
+#[test]
+fn it_missing_worktree_fetches_then_adds() {
+    if !git_available() {
+        println!("SKIP: git not found on PATH");
+        return;
+    }
+    let fx = fixture();
+    let runner = recording_runner();
+    let ensured = ensure(&runner, &fx.project, &fx.vault, REPO, KEY, &[]).unwrap();
+    assert!(!ensured.reused);
+    let calls = runner.subcommands.lock().unwrap();
+    let fetch = calls.iter().position(|call| call == FETCH).unwrap();
+    let add = calls.iter().position(|call| call == "worktree").unwrap();
+    assert_eq!(fetch, 0);
+    assert!(fetch < add);
+}
+
 const WIP_MESSAGE: &str = "wip(LOC-1): sauvegarde avant suppression";
 
 fn stale_dir_in_outer_repo(fx: &Fixture) -> PathBuf {

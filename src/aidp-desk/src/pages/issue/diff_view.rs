@@ -4,18 +4,15 @@ use crate::api::types::pr::{PrDetail, PrThread};
 use crate::cx::Cx;
 use crate::theme;
 use crate::ui::{self, Tone};
-use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui, Vec2};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const PLUS_W: f32 = 18.0;
-const NUM_W: f32 = 40.0;
 const PAD_X: f32 = 8.0;
 const EDITOR_H: f32 = 132.0;
-const MAX_H: f32 = 560.0;
 const HEADER_H: f32 = 24.0;
 const POLL: Duration = Duration::from_secs(2);
 const BAR_H: f32 = 96.0;
@@ -68,6 +65,8 @@ pub struct ReviewState {
     note: String,
     batch: Option<Batch>,
     pub can_fix: bool,
+    /// Diff text size (0 = not loaded from the prefs yet); Ctrl+wheel over a diff changes it.
+    pub size: f32,
     pub detail: Option<Arc<PrDetail>>,
     stale: HashSet<u64>,
     eff: HashMap<u64, (u32, u32)>,
@@ -265,9 +264,11 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
         .collect();
 
     let width = ui.available_width();
-    let gutter = PLUS_W + 2.0 * NUM_W;
+    rs.size = clamp_diff_size(rs.size);
+    let (plus_w, num_w) = gutter_geom(rs.size);
+    let gutter = plus_w + 2.0 * num_w;
     let text_w = (width - gutter - 3.0 * PAD_X).max(120.0);
-    let mono = FontId::monospace(theme::SIZE_SMALL);
+    let mono = FontId::monospace(rs.size);
     let small = FontId::proportional(theme::SIZE_SMALL);
     let row_h = ui.fonts(|f| f.row_height(&mono)) + 3.0;
     let lay = |ui: &Ui, text: String, color: Color32| {
@@ -328,13 +329,26 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let mut hover_now: Option<(Side, u32)> = None;
     let mut press_at: Option<(Side, u32)> = None;
 
-    egui::ScrollArea::vertical()
-        .id_salt(("diff", name))
-        .max_height(MAX_H)
-        .auto_shrink([false, true])
-        .drag_to_scroll(false)
-        .show_viewport(ui, |ui, vp| {
-            let (area, _) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
+    {
+        // Natural height inside the page scroll: paint only the rows in the visible rect.
+        // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
+        let (area, _) = ui.allocate_exact_size(vec2(width, total), Sense::drag());
+        let vp = ui.clip_rect().translate(-area.min.to_vec2());
+        if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
+            // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
+            // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then
+            // consume it so one notch is one step.
+            let wheel = ui.input_mut(|i| {
+                let y = i.raw_scroll_delta.y;
+                i.raw_scroll_delta = Vec2::ZERO;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                y
+            });
+            if wheel != 0.0 {
+                rs.size = step_diff_size(rs.size, wheel.signum());
+            }
+        }
+        {
             let first = ys.partition_point(|y| *y <= vp.min.y).saturating_sub(1);
             let painter = ui.painter().clone();
             for (k, (slot, h, galley)) in slots.iter().enumerate().skip(first) {
@@ -373,10 +387,10 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                             );
                             continue;
                         }
-                        for (n, x) in [(row.old, PLUS_W), (row.new, PLUS_W + NUM_W)] {
+                        for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
                             if let Some(n) = n {
                                 painter.text(
-                                    pos2(r.left() + x + NUM_W - 6.0, r.center().y),
+                                    pos2(r.left() + x + num_w - 6.0, r.center().y),
                                     Align2::RIGHT_CENTER,
                                     n.to_string(),
                                     mono.clone(),
@@ -403,7 +417,7 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                             hover_now = Some(a);
                             let plus = Rect::from_min_size(
                                 pos2(r.left() + 2.0, r.top() + 1.0),
-                                vec2(PLUS_W - 4.0, r.height() - 2.0),
+                                vec2(plus_w - 4.0, r.height() - 2.0),
                             );
                             let in_gutter = pointer.is_some_and(|p| p.x < r.left() + gutter);
                             if in_gutter {
@@ -571,7 +585,8 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                     }
                 }
             }
-        });
+        }
+    }
 
     rs.editor = editor;
     rs.hover = hover_now.map(|a| (name.to_string(), a));
