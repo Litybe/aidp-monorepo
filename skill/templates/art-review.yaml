@@ -103,11 +103,13 @@ stages:
         the palette (`palette`), canon of the BIBLE notes the issue cites
         (.claude/BIBLE/ direction artistique), what the PR claims without
         proving. (D) AI defects and the scored grid of pixel-review (silhouette,
-        clusters, outline, shading, boil, loop). Write review.md (the report in
-        Markdown, headed « ## Revue avocat du diable — verdict : done |
+        clusters, outline, shading, boil, loop). Every finding carries its evidence:
+        a human approves the fix from it, so a finding without a measure and a
+        preview is not made. Write review.md (the report in
+        Markdown, embedding each finding's preview and evidence, headed « ## Revue avocat du diable — verdict : done |
         need-fix ») and findings.json: {"findings": [{id, severity
         (bloquant|majeur|mineur), criterion, file, where, measure, expected,
-        fix}], "fix_needed": <bool>, "criteria": [{id, status, proof}], "deferred": [{id, criterion,
+        fix, evidence {measure: the tool and its raw output, preview: path of a PNG in your stage dir showing the defect (preview at x8, crop or strip, the area circled or listed by coordinates), why: what a player sees, risk: what the fix could make worse (a fix often degrades the Pixellab render)}}], "fix_needed": <bool>, "criteria": [{id, status, proof}], "deferred": [{id, criterion,
         kind: "unity-import", expected}]}. `expected` is the value art-import
         must apply (for example ppu 16, filter Point, mipmaps off,
         textureCompression 0 on every platform, spriteBorder, Unity pivot as
