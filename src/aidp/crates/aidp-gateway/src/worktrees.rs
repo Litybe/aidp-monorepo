@@ -9,6 +9,9 @@ use aidp_core::safe_name;
 
 use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
 pub use crate::models::enums::WorkspaceKind;
+use crate::models::git_branches_response::GitBranchesResponse;
+use crate::models::worktree_create_request::WorktreeCreateRequest;
+use crate::models::worktree_create_response::WorktreeCreateResponse;
 pub use crate::models::Workspace;
 use crate::models::WorkspaceRequest;
 
@@ -92,6 +95,12 @@ const REV_HEAD: &str = "HEAD";
 const FLAG_ABBREV_REF: &str = "--abbrev-ref";
 const GIT_DIR_ENTRY: &str = ".git";
 const FLAG_SHOW_TOPLEVEL: &str = "--show-toplevel";
+const GIT_FOR_EACH_REF: &str = "for-each-ref";
+const GIT_CHECK_REF_FORMAT: &str = "check-ref-format";
+const FLAG_BRANCH: &str = "--branch";
+const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
+const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
+const CLAUDE_WORKTREES_DIR: [&str; 2] = [".claude", "worktrees"];
 const OWNED_LEFTOVERS: [&str; 2] = [".claude", ".aidp"];
 
 /// One entry of `git worktree list --porcelain`.
@@ -1105,6 +1114,125 @@ pub fn remove(
     let salvaged_ref = salvage(runner, project, path, key)?;
     delete_worktree(runner, sleeper, project, path, Some(&branch_for(key)))?;
     Ok(Removed { salvaged_ref })
+}
+
+/// The local branches of the repository at `dir`, the checked out one first, the rest sorted.
+/// A folder that is not a repository yields `is_repo: false`.
+pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesResponse {
+    let inside = git(runner, dir, &[GIT_REV_PARSE, FLAG_IS_INSIDE_WORK_TREE])
+        .map(|output| output.success)
+        .unwrap_or(false);
+    if !inside {
+        return GitBranchesResponse {
+            is_repo: false,
+            current: None,
+            branches: Vec::new(),
+        };
+    }
+    let current = current_branch(runner, dir);
+    let mut branches: Vec<String> = git(
+        runner,
+        dir,
+        &[GIT_FOR_EACH_REF, FLAG_REFNAME_SHORT, HEADS_REF_PREFIX],
+    )
+    .ok()
+    .filter(|output| output.success)
+    .map(|output| {
+        output
+            .stdout
+            .lines()
+            .map(|line| line.trim().to_string())
+            .collect()
+    })
+    .unwrap_or_default();
+    branches.retain(|name| !name.is_empty());
+    branches.sort();
+    if let Some(head) = &current {
+        branches.retain(|name| name != head);
+        branches.insert(0, head.clone());
+    }
+    GitBranchesResponse {
+        is_repo: true,
+        current,
+        branches,
+    }
+}
+
+/// Creates, or returns when it already exists, the worktree of `request.branch` at
+/// `<repo toplevel>/.claude/worktrees/<branch with / replaced by ->`.
+pub fn create_branch_worktree(
+    runner: &dyn ProcessRunner,
+    request: &WorktreeCreateRequest,
+) -> Result<WorktreeCreateResponse, String> {
+    let branch = request.branch.trim();
+    let valid = !branch.is_empty()
+        && git(
+            runner,
+            Path::new(&request.path),
+            &[GIT_CHECK_REF_FORMAT, FLAG_BRANCH, branch],
+        )
+        .map(|output| output.success)
+        .unwrap_or(false);
+    if !valid {
+        return Err(format!("invalid branch name: {branch}"));
+    }
+    let base = request
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty());
+    if base.is_some_and(|base| base.starts_with('-')) {
+        return Err("invalid base".to_string());
+    }
+    let toplevel = git_checked(
+        runner,
+        Path::new(&request.path),
+        &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL],
+    )?;
+    let project = PathBuf::from(toplevel.stdout.trim());
+    let mut path = CLAUDE_WORKTREES_DIR
+        .iter()
+        .fold(project.clone(), |acc, part| acc.join(part));
+    path.push(branch.replace(SLASH, "-"));
+    let response = WorktreeCreateResponse {
+        path: path.to_string_lossy().to_string(),
+        branch: branch.to_string(),
+    };
+    let lock = project_lock(&project);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let wanted = normalize_path(&path);
+    if all_entries(runner, &project)
+        .iter()
+        .any(|entry| normalize_path(&entry.path) == wanted)
+    {
+        return Ok(response);
+    }
+    std::fs::create_dir_all(path.parent().unwrap_or(&project)).map_err(|e| e.to_string())?;
+    let path_arg = path.to_string_lossy().to_string();
+    let sleeper = std::thread::sleep;
+    if ref_exists(runner, &project, &format!("{HEADS_REF_PREFIX}{branch}")) {
+        git_checked_retrying(
+            runner,
+            &sleeper,
+            &project,
+            &[GIT_WORKTREE, GIT_ADD, &path_arg, branch],
+        )
+    } else {
+        git_checked_retrying(
+            runner,
+            &sleeper,
+            &project,
+            &[
+                GIT_WORKTREE,
+                GIT_ADD,
+                FLAG_NEW_BRANCH,
+                branch,
+                &path_arg,
+                base.unwrap_or(REV_HEAD),
+            ],
+        )
+    }?;
+    Ok(response)
 }
 
 #[cfg(test)]

@@ -394,14 +394,17 @@ fn budget_card(ui: &mut Ui, cx: &mut Cx) {
 }
 
 fn unity_card(ui: &mut Ui, cx: &mut Cx) {
-    let q = cx.get::<UnityStatus>(keys::UNITY_STATUS, "/unity/status");
+    let Some(p) = cx.scope() else { return };
+    let key = format!("{}/{p}", keys::UNITY_STATUS);
+    let qs = crate::pages::memory::query_string(&[("project", &p)]);
+    let q = cx.get::<UnityStatus>(&key, &format!("/unity/status{qs}"));
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         if card_head(ui, "Unity", "Détail") {
             cx.go(Route::Unity);
         }
         if ui::query_ui(ui, &q, |_, _| {}) {
-            cx.store.retry(keys::UNITY_STATUS);
+            cx.store.retry(&key);
         }
         let Some(s) = q.data.as_deref() else { return };
         egui::Grid::new("home-unity").num_columns(2).show(ui, |ui| {

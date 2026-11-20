@@ -39,9 +39,15 @@ pub fn compile_headline(c: &CompileResult) -> String {
 impl UnityPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         ui::page_title(ui, "Unity");
-        let q = cx.get::<UnityStatus>(keys::UNITY_STATUS, "/unity/status");
+        let Some(p) = cx.scope() else {
+            cx.pick_project(ui);
+            return;
+        };
+        let key = format!("{}/{p}", keys::UNITY_STATUS);
+        let qs = crate::pages::memory::query_string(&[("project", &p)]);
+        let q = cx.get::<UnityStatus>(&key, &format!("/unity/status{qs}"));
         if ui::query_ui(ui, &q, |_, _| {}) {
-            cx.store.retry(keys::UNITY_STATUS);
+            cx.store.retry(&key);
         }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -129,7 +135,11 @@ impl UnityPage {
                         )
                         .clicked()
                     {
-                        cx.post(RELEASE, "/unity/lock/release", None, Some("Verrou libéré"));
+                        let body = cx
+                            .project
+                            .as_ref()
+                            .map(|p| serde_json::json!({ "project": p }));
+                        cx.post(RELEASE, "/unity/lock/release", body, Some("Verrou libéré"));
                         self.confirming = false;
                     }
                     if ui.button("Annuler").clicked() {

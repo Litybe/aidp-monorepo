@@ -139,6 +139,7 @@ const QUERY_INCLUDE_DONE: &str = "include_done";
 const QUERY_INCLUDE_DONE_ON: &str = "true";
 const QUERY_PROJECT_ID: &str = "projectId";
 const QUERY_PROJECT: &str = "project";
+const QUERY_PATH: &str = "path";
 const QUERY_TEXT: &str = "q";
 const QUERY_FILE: &str = "file";
 const QUERY_PR: &str = "pr";
@@ -602,9 +603,16 @@ fn pr_action<R: serde::de::DeserializeOwned>(
 }
 
 /// Every interactive Claude Code session on this machine, newest first.
-fn list_all_claude_sessions() -> Reply {
+fn list_all_claude_sessions(vault: &Path) -> Reply {
     match aidp_core::vault::home_dir() {
-        Some(home) => Reply::Json(HTTP_OK, json!(crate::claude_sessions::list_all(&home))),
+        Some(home) => {
+            let mut sessions = crate::claude_sessions::list_all(&home);
+            sessions.retain(|session| {
+                session.cwd.is_empty()
+                    || !crate::claude_sessions::hidden_session_cwd(&session.cwd, vault)
+            });
+            Reply::Json(HTTP_OK, json!(sessions))
+        }
         None => api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
@@ -613,7 +621,10 @@ fn list_all_claude_sessions() -> Reply {
 }
 
 /// The Claude Code transcripts recorded for a project path, newest first.
-fn list_claude_sessions(project_path: &str) -> Reply {
+fn list_claude_sessions(project_path: &str, vault: &Path) -> Reply {
+    if crate::claude_sessions::hidden_session_cwd(project_path, vault) {
+        return Reply::Json(HTTP_OK, json!([]));
+    }
     match aidp_core::vault::home_dir() {
         Some(home) => Reply::Json(
             HTTP_OK,
@@ -3004,15 +3015,30 @@ fn route(
             Reply::Json(HTTP_OK, json!(entries))
         }
 
-        (Method::Get, ["sessions"]) => Reply::Json(
-            HTTP_OK,
-            json!(app.sessions.search(
-                qs(QUERY_STATUS).as_deref().and_then(SessionStatus::parse),
-                qs(QUERY_PROJECT_ID).as_deref(),
-                qs(QUERY_TEXT).as_deref(),
-                qn(QUERY_LIMIT, 200)
-            )),
-        ),
+        (Method::Get, ["sessions"]) => {
+            let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
+            let mut fetch = want;
+            // Hide before truncating: widen the fetch until `want` visible rows or the end.
+            let found = loop {
+                let mut found = app.sessions.search(
+                    qs(QUERY_STATUS).as_deref().and_then(SessionStatus::parse),
+                    qs(QUERY_PROJECT_ID).as_deref(),
+                    qs(QUERY_TEXT).as_deref(),
+                    fetch,
+                );
+                let fetched = found.len();
+                found.retain(|record| {
+                    record.cwd.is_empty()
+                        || !crate::claude_sessions::hidden_session_cwd(&record.cwd, &app.vault_root)
+                });
+                if found.len() >= want || fetched < fetch {
+                    found.truncate(want);
+                    break found;
+                }
+                fetch = fetch.saturating_mul(2);
+            };
+            Reply::Json(HTTP_OK, json!(found))
+        }
         (Method::Post, ["sessions"]) => {
             let mut r: StartRequest =
                 serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
@@ -3229,14 +3255,16 @@ fn route(
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
             Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
         }
-        (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => list_all_claude_sessions(),
+        (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
+            list_all_claude_sessions(&app.vault_root)
+        }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Get, ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
             match app.projects.get(id) {
-                Some(project) => list_claude_sessions(&project.path),
+                Some(project) => list_claude_sessions(&project.path, &app.vault_root),
                 None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
@@ -3443,6 +3471,22 @@ fn route(
         (Method::Get, ["worktrees"]) => {
             let _store = ticket_store_or_503!(app);
             Reply::Json(HTTP_OK, cached_worktrees(app, qs(QUERY_PROJECT))?)
+        }
+        (Method::Get, ["git", "branches"]) => {
+            let Some(path) = qs(QUERY_PATH) else {
+                return Ok(err(HTTP_BAD_REQUEST, PATH_REQUIRED_MESSAGE));
+            };
+            let listing = crate::worktrees::list_branches(&OsProcessRunner, Path::new(&path));
+            Reply::Json(HTTP_OK, serde_json::to_value(&listing)?)
+        }
+        (Method::Post, ["worktrees", "create"]) => {
+            app.route_caches.worktrees.clear();
+            let request: crate::models::worktree_create_request::WorktreeCreateRequest =
+                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            match crate::worktrees::create_branch_worktree(&OsProcessRunner, &request) {
+                Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                Err(message) => err(HTTP_BAD_REQUEST, message),
+            }
         }
         (Method::Post, ["worktrees", "ensure"]) => {
             app.route_caches.worktrees.clear();
