@@ -92,7 +92,7 @@ pub fn flow_label(status: &str) -> &str {
 /// Header pill of a live or dead flow (`FLOW_PILL`): label + tone. `None` for done / unknown.
 pub fn flow_pill(status: &str) -> Option<(&'static str, Tone)> {
     Some(match status {
-        "running" => ("en cours", Tone::Accent),
+        "running" => ("en cours", Tone::Warn),
         "pausing" => ("mise en pause", Tone::Muted),
         "paused" => ("en pause", Tone::Muted),
         "waiting_human" => ("décision attendue", Tone::Warn),

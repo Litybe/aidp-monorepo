@@ -16,7 +16,7 @@ use std::path::Path;
 
 const KEY: &str = "claude-sessions";
 const FILE: &str = "aidp-desk-sessions.json";
-const ROW_H: f32 = 40.0;
+const ROW_H: f32 = 54.0;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -451,7 +451,30 @@ impl SessionsPage {
 
     fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ClaudeSession>>) {
         ui::page_title(ui, "Sessions");
-        if ui.button("Nouvelle session").clicked() {
+        let t = crate::theme::get();
+        let mut new_dlg = false;
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(RichText::new("Sessions").font(crate::theme::bold(15.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(16.0);
+                new_dlg = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(format!(
+                                "{} Nouvelle session",
+                                egui_phosphor::regular::PLUS
+                            ))
+                            .color(t.on_accent)
+                            .font(crate::theme::bold(13.0)),
+                        )
+                        .fill(t.accent)
+                        .stroke(egui::Stroke::NONE),
+                    )
+                    .clicked();
+            });
+        });
+        if new_dlg {
             self.dlg = Some(Dlg {
                 folder: String::new(),
                 fetch_for: String::new(),
@@ -462,41 +485,48 @@ impl SessionsPage {
                 pick: None,
             });
         }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", 200.0).changed()
-            {
-                self.stale = true;
-            }
-            for (label, by) in [
-                ("Par projet", GroupBy::Project),
-                ("Par statut", GroupBy::Status),
-            ] {
-                if ui.selectable_label(self.by == by, label).clicked() {
-                    self.by = by;
-                    self.stale = true;
-                }
-            }
-            if ui
-                .add_enabled(!q.fetching, egui::Button::new("Rafraîchir"))
-                .clicked()
-            {
-                cx.invalidate(KEY);
-                self.exists.clear();
-            }
-        });
-        let counts = self.cache.as_ref().map(|c| c.counts).unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            for (i, (f, label)) in FILTERS.iter().enumerate() {
-                if ui
-                    .selectable_label(self.filter == *f, format!("{label} {}", counts[i]))
-                    .clicked()
-                {
-                    self.filter = *f;
-                    self.stale = true;
-                }
-            }
-        });
+        ui.add_space(8.0);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let w = ui.available_width().max(80.0);
+                    if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", w)
+                        .changed()
+                    {
+                        self.stale = true;
+                    }
+                });
+                ui.add_space(6.0);
+                let counts = self.cache.as_ref().map(|c| c.counts).unwrap_or_default();
+                ui.horizontal_wrapped(|ui| {
+                    for (i, (f, label)) in FILTERS.iter().enumerate() {
+                        if chip(ui, self.filter == *f, &format!("{label} {}", counts[i])) {
+                            self.filter = *f;
+                            self.stale = true;
+                        }
+                    }
+                });
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (label, by) in [
+                        ("Par projet", GroupBy::Project),
+                        ("Par statut", GroupBy::Status),
+                    ] {
+                        if ui.selectable_label(self.by == by, label).clicked() {
+                            self.by = by;
+                            self.stale = true;
+                        }
+                    }
+                    if ui
+                        .add_enabled(!q.fetching, egui::Button::new("Rafraîchir"))
+                        .clicked()
+                    {
+                        cx.invalidate(KEY);
+                        self.exists.clear();
+                    }
+                });
+            });
         ui.add_space(4.0);
         // New tabs the gateway does not list yet.
         let listed = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
@@ -617,11 +647,22 @@ impl SessionsPage {
             if !d.err.is_empty() {
                 ui.colored_label(Tone::Danger.color(), &d.err);
             }
-            ui.horizontal(|ui| {
+            ui::modal_footer(ui, |ui| {
                 let wt = d.worktree && is_repo;
                 let ok = !d.folder.trim().is_empty() && (!wt || branch_ok(&d.branch));
-                go = ui.add_enabled(ok, egui::Button::new("Créer")).clicked();
-                cancel = ui.button("Annuler").clicked();
+                let t = crate::theme::get();
+                go = ui
+                    .add_enabled(
+                        ok,
+                        egui::Button::new(
+                            RichText::new("Créer")
+                                .color(t.on_accent)
+                                .font(crate::theme::bold(13.0)),
+                        )
+                        .fill(t.accent),
+                    )
+                    .clicked();
+                cancel = ui::ghost_button(ui, "Annuler").clicked();
             });
         });
         if browse && d.pick.is_none() {
@@ -711,9 +752,12 @@ impl SessionsPage {
     }
 
     fn header(&mut self, ui: &mut Ui, g: &Group, acts: &mut Vec<Act>) {
+        ui.add_space(12.0);
         if self.by == GroupBy::Project
             && !g.key.is_empty()
-            && ui.button("Nouvelle session").clicked()
+            && ui::ghost_button(ui, egui_phosphor::regular::PLUS)
+                .on_hover_text("Nouvelle session")
+                .clicked()
         {
             acts.push(Act::New {
                 cwd: g.key.clone(),
@@ -726,18 +770,31 @@ impl SessionsPage {
             } else {
                 "\u{25be}"
             };
+            ui.add_space(16.0);
             let r = ui.add(
-                egui::Label::new(RichText::new(format!("{arrow} {}", g.title)).strong())
-                    .sense(egui::Sense::click()),
+                egui::Label::new(
+                    RichText::new(format!("{arrow} {}", g.title.to_uppercase()))
+                        .font(crate::theme::bold(crate::theme::SIZE_LABEL))
+                        .extra_letter_spacing(0.7)
+                        .color(crate::theme::get().ink_faint),
+                )
+                .sense(egui::Sense::click())
+                .truncate(),
             );
             if r.clicked() {
                 acts.push(Act::Toggle(g.key.clone()));
             }
-            ui::count_pill(ui, g.items.len());
+            let muted = crate::theme::get().ink_muted;
+            ui.add(
+                egui::Label::new(
+                    RichText::new(g.items.len().to_string())
+                        .small()
+                        .color(muted),
+                )
+                .wrap_mode(egui::TextWrapMode::Extend),
+            );
             if !g.sub.is_empty() {
-                let t = RichText::new(&g.sub)
-                    .small()
-                    .color(crate::theme::get().ink_muted);
+                let t = RichText::new(&g.sub).small().color(muted);
                 ui.add(egui::Label::new(t).truncate());
             }
         });
@@ -754,6 +811,18 @@ impl SessionsPage {
         let meta = metas.get(&s.id).cloned().unwrap_or_default();
         let cwd = clean_cwd(&s.cwd).to_string();
         let title = title_of(s, metas);
+        let th = crate::theme::get();
+        let running = self.running.contains(&s.id);
+        if running {
+            let r = ui.max_rect();
+            ui.painter().rect_filled(r, 0, th.card);
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())),
+                0,
+                th.accent,
+            );
+        }
+        ui.add_space(12.0);
         ui.menu_button("\u{22ef}", |ui| {
             for st in STATUSES {
                 if ui.button(st.label()).clicked() {
@@ -786,7 +855,6 @@ impl SessionsPage {
             .exists
             .entry(cwd.clone())
             .or_insert_with(|| !cwd.is_empty() && Path::new(&cwd).is_dir());
-        let running = self.running.contains(&s.id);
         if ui
             .add_enabled(
                 exists,
@@ -812,6 +880,7 @@ impl SessionsPage {
         };
         ui::pill(ui, ep, Tone::Muted);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.add_space(16.0);
             ui.vertical(|ui| {
                 let renaming = self.rename.as_mut().filter(|(id, _)| *id == s.id);
                 if let Some((_, buf)) = renaming {
@@ -824,26 +893,35 @@ impl SessionsPage {
                         self.rename = None;
                     }
                 } else {
-                    let t = if running {
-                        RichText::new(format!("\u{25cf} {title}"))
-                            .strong()
-                            .color(Tone::Ok.color())
-                    } else {
-                        RichText::new(&title).strong()
-                    };
-                    ui.add(egui::Label::new(t).truncate());
+                    ui.horizontal(|ui| {
+                        let tone = if running {
+                            Tone::Ok
+                        } else {
+                            meta.status.map_or(Tone::Muted, |st| st.tone())
+                        };
+                        ui::dot(ui, tone);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&title).font(crate::theme::medium(13.0)),
+                            )
+                            .truncate(),
+                        );
+                    });
                 }
-                let mut parts = vec![
-                    s.git_branch.clone().unwrap_or_default(),
-                    ago(&s.modified, now),
-                ];
-                parts.extend(s.cost_usd.map(usd));
-                parts.extend(s.model.clone());
-                parts.retain(|p| !p.is_empty());
-                let t = RichText::new(parts.join(" · "))
-                    .small()
-                    .color(crate::theme::get().ink_muted);
-                ui.add(egui::Label::new(t).truncate());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let m = |t: String| RichText::new(t).size(12.0).color(th.ink_muted);
+                    if let Some(b) = s.git_branch.clone().filter(|b| !b.is_empty()) {
+                        ui.add(egui::Label::new(m(b).monospace()).truncate());
+                    }
+                    ui.label(m(ago(&s.modified, now)));
+                    if let Some(md) = s.model.clone() {
+                        ui.label(m(md));
+                    }
+                    if let Some(c) = s.cost_usd {
+                        ui.label(m(usd(c)).color(th.success));
+                    }
+                });
             });
         });
     }
@@ -877,6 +955,32 @@ impl SessionsPage {
         self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, f));
         self.stale = true;
     }
+}
+
+/// Pill-shaped filter chip; active = accent soft fill.
+fn chip(ui: &mut Ui, on: bool, label: &str) -> bool {
+    let t = crate::theme::get();
+    let (fg, fill, stroke) = if on {
+        (
+            t.accent,
+            crate::theme::alpha(t.accent, 36),
+            egui::Color32::TRANSPARENT,
+        )
+    } else {
+        (t.ink_soft, egui::Color32::TRANSPARENT, t.line_strong)
+    };
+    ui.add(
+        egui::Button::new(
+            RichText::new(label)
+                .font(crate::theme::medium(12.0))
+                .color(fg),
+        )
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(99)
+        .min_size(egui::vec2(0.0, 24.0)),
+    )
+    .clicked()
 }
 
 #[cfg(test)]

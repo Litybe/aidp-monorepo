@@ -34,36 +34,44 @@ fn tile(ui: &mut Ui, label: &str, value: usize, tone: Tone, hint: &str) -> bool 
         .fill(t.card)
         .stroke(egui::Stroke::new(1.0, t.line))
         .corner_radius(theme::RADIUS)
-        .inner_margin(theme::PAD as i8)
+        .inner_margin(egui::Margin::symmetric(16, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(label).small().color(t.ink_faint));
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(RichText::new(label).color(t.ink_muted));
             ui.label(
                 RichText::new(value.to_string())
-                    .size(24.0)
-                    .family(crate::theme::bold_family())
-                    .color(if value == 0 {
-                        t.ink_faint
+                    .font(theme::bold(26.0))
+                    .color(if value == 0 || tone == Tone::Muted {
+                        t.ink
                     } else {
                         tone.color()
                     }),
             );
-            ui.label(RichText::new(hint).small().color(t.ink_faint));
         })
         .response
         .interact(Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint);
     r.clicked()
 }
 
-fn card_head(ui: &mut Ui, title: &str, aside: &str) -> bool {
+/// Card header: 14 semibold title, optional pill, link at right, 1px line below.
+fn card_head(ui: &mut Ui, title: &str, badge: Option<(&str, Tone)>, aside: &str) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).family(crate::theme::bold_family()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = ui.link(RichText::new(aside).small()).clicked();
-        });
+        ui.label(RichText::new(title).font(theme::bold(theme::SIZE_SECTION)));
+        if let Some((text, tone)) = badge {
+            ui::pill(ui, text, tone);
+        }
+        if !aside.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clicked = ui.link(RichText::new(aside).small()).clicked();
+            });
+        }
     });
+    ui.add_space(2.0);
+    ui.separator();
     clicked
 }
 
@@ -73,7 +81,7 @@ fn plural_s(n: usize, one: &str, many: &str) -> String {
 
 fn flow_status(s: &str) -> (&str, Tone) {
     match s {
-        "running" => ("en cours", Tone::Accent),
+        "running" => ("en cours", Tone::Warn),
         "pausing" => ("mise en pause", Tone::Muted),
         "waiting_human" => ("décision attendue", Tone::Warn),
         "waiting_external" => ("attend un hôte", Tone::Muted),
@@ -112,19 +120,16 @@ impl HomePage {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui::page_title(ui, "Accueil");
-                ui::muted(ui, &subtitle);
-                ui.add_space(theme::GAP);
+                self.header(ui, cx, &subtitle);
+                ui.add_space(theme::CARD_GAP);
                 if ui::query_ui(ui, &tickets, |_, _| {}) {
                     cx.store.retry(keys::TICKET_LIST);
                 }
                 self.tiles(ui, cx, &sum, inbox_count);
-                ui.add_space(theme::GAP);
-                pipeline(ui, cx, &sum);
-                ui.add_space(theme::GAP);
+                ui.add_space(theme::CARD_GAP);
                 let total = ui.available_width();
                 let right = (total * 0.32).clamp(280.0, 352.0);
-                let left = total - right - theme::GAP * 2.0;
+                let left = total - right - theme::CARD_GAP * 2.0;
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(left);
@@ -135,7 +140,9 @@ impl HomePage {
                             } else {
                                 "Inbox".into()
                             };
-                            if card_head(ui, "À décider", &aside) {
+                            let count = inbox_count.to_string();
+                            let badge = (inbox_count > 0).then_some((count.as_str(), Tone::Human));
+                            if card_head(ui, "À décider", badge, &aside) {
                                 cx.go(Route::Inbox);
                             }
                             if inbox.data.is_none() {
@@ -143,21 +150,56 @@ impl HomePage {
                             } else if inbox_count == 0 {
                                 ui::muted(ui, "Rien n'attend de décision.");
                             }
-                            for row in rows.iter().take(HOME_INBOX_MAX) {
+                            let n = rows.len().min(HOME_INBOX_MAX);
+                            for (i, row) in rows.iter().take(HOME_INBOX_MAX).enumerate() {
                                 draw_row(ui, cx, &mut self.drafts, row);
+                                if i + 1 < n {
+                                    ui.separator();
+                                }
                             }
                         });
-                        ui.add_space(theme::GAP);
+                        ui.add_space(theme::CARD_GAP);
                         active_card(ui, cx, &list.0, &sum, tickets.data.is_none());
                     });
                     ui.vertical(|ui| {
                         ui.set_width(right);
                         budget_card(ui, cx);
-                        ui.add_space(theme::GAP);
+                        ui.add_space(theme::CARD_GAP);
                         unity_card(ui, cx);
                     });
                 });
             });
+    }
+
+    fn header(&self, ui: &mut Ui, cx: &mut Cx, subtitle: &str) {
+        let budget = cx.get::<DispatcherBudget>(keys::DISPATCHER_BUDGET, "/dispatcher/budget");
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new("Accueil").font(theme::bold(theme::SIZE_PAGE)));
+                ui::muted(ui, subtitle);
+            });
+            let Some(b) = budget.data.as_deref() else {
+                return;
+            };
+            let v = &b.verdict;
+            let paused = v.verdict == "paused";
+            let (label, tone) = verdict_meaning(&v.verdict);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (verb, text) = if paused {
+                    ("resume", "Reprendre le dispatcher")
+                } else {
+                    ("pause", "Pause du dispatcher")
+                };
+                let id = format!("dispatcher:{verb}");
+                cx.action_button(ui, &id, text, &format!("/dispatcher/{verb}"), None, None);
+                ui::settle::on_done(cx, &id, &[keys::DISPATCHER_BUDGET, keys::DISPATCHER]);
+                let r = ui::pill(ui, label, tone);
+                if !v.why.is_empty() {
+                    r.on_hover_text(&v.why);
+                }
+            });
+        });
     }
 
     fn tiles(&self, ui: &mut Ui, cx: &mut Cx, s: &Summary, inbox: usize) {
@@ -185,7 +227,7 @@ impl HomePage {
                 (
                     "En cours",
                     s.active.len(),
-                    Tone::Accent,
+                    Tone::Warn,
                     waiting_hint,
                     Route::Board,
                 ),
@@ -224,13 +266,9 @@ impl HomePage {
 }
 
 /// The columns as one bar: how the work is spread. Static painter shapes.
-fn pipeline(ui: &mut Ui, cx: &mut Cx, s: &Summary) {
+fn pipeline_bar(ui: &mut Ui, s: &Summary) {
     let t = theme::get();
-    ui::card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        if card_head(ui, "Pipeline", "Ouvrir le board") {
-            cx.go(Route::Board);
-        }
+    {
         let seg = pipeline_segments(s);
         if seg.is_empty() {
             ui.label(
@@ -268,7 +306,7 @@ fn pipeline(ui: &mut Ui, cx: &mut Cx, s: &Summary) {
                 ui.add_space(6.0);
             }
         });
-    });
+    }
 }
 
 fn active_card(ui: &mut Ui, cx: &mut Cx, list: &[Ticket], s: &Summary, loading: bool) {
@@ -276,12 +314,22 @@ fn active_card(ui: &mut Ui, cx: &mut Cx, list: &[Ticket], s: &Summary, loading: 
     let now = format::now_ms();
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("En cours").family(crate::theme::bold_family()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui::muted(ui, &s.active.len().to_string());
-            });
-        });
+        let n = s.active.len();
+        let count = format!(
+            "{n} flow{} actif{}",
+            plural_s(n, "", "s"),
+            plural_s(n, "", "s")
+        );
+        if card_head(
+            ui,
+            "Pipeline",
+            Some((&count, Tone::Muted)),
+            "Ouvrir le board",
+        ) {
+            cx.go(Route::Board);
+        }
+        pipeline_bar(ui, s);
+        ui.add_space(theme::GAP);
         if loading {
             ui::muted(ui, "Chargement…");
         } else if s.active.is_empty() {
@@ -290,48 +338,59 @@ fn active_card(ui: &mut Ui, cx: &mut Cx, list: &[Ticket], s: &Summary, loading: 
                 cx.go(Route::Board);
             }
         }
-        for &i in &s.active {
+        for (n, &i) in s.active.iter().enumerate() {
             let tk = &list[i];
             let Some(f) = &tk.flow_summary else { continue };
             let (label, tone) = flow_status(&f.status);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(route_of(tk).glyph())
-                        .monospace()
-                        .color(t.ink_faint),
-                )
-                .on_hover_text(route_of(tk).label());
-                ui.label(
-                    RichText::new(ticket_number(tk))
-                        .monospace()
-                        .small()
-                        .color(t.ink_faint),
-                );
-                if ui.link(&tk.summary).clicked() {
-                    cx.open_issue(&tk.key);
-                }
-                if let Some(step) = &f.step_id {
-                    ui.label(RichText::new(step).monospace().small().color(t.ink_muted));
-                }
-                let el = format::elapsed(f.started_at.as_deref(), None, now);
-                if !el.is_empty() {
-                    ui.label(RichText::new(format!("⏱ {el}")).small().color(t.ink_faint));
-                }
-                ui::pill(ui, label, tone);
-                if f.status == "running" {
-                    let id = format!("flow-pause:{}", f.flow_key);
-                    cx.action_button(
-                        ui,
-                        &id,
-                        "Pause du flow",
-                        &format!("/flows/{}/pause", seg(&f.flow_key)),
-                        None,
-                        None,
-                    );
-                    ui::settle::on_done(cx, &id, &[keys::TICKET_LIST]);
-                }
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui::pill(ui, label, tone);
+                    if f.status == "running" {
+                        let id = format!("flow-pause:{}", f.flow_key);
+                        cx.action_button(
+                            ui,
+                            &id,
+                            "Pause du flow",
+                            &format!("/flows/{}/pause", seg(&f.flow_key)),
+                            None,
+                            None,
+                        );
+                        ui::settle::on_done(cx, &id, &[keys::TICKET_LIST]);
+                    }
+                    let el = format::elapsed(f.started_at.as_deref(), None, now);
+                    if !el.is_empty() {
+                        ui.label(RichText::new(format!("⏱ {el}")).small().color(t.ink_faint));
+                    }
+                    if let Some(step) = &f.step_id {
+                        ui.label(RichText::new(step).monospace().small().color(t.ink_muted));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(route_of(tk).glyph())
+                                .monospace()
+                                .color(t.ink_faint),
+                        )
+                        .on_hover_text(route_of(tk).label());
+                        ui.label(
+                            RichText::new(ticket_number(tk))
+                                .monospace()
+                                .small()
+                                .color(t.ink_faint),
+                        );
+                        let title = egui::Label::new(
+                            RichText::new(&tk.summary).color(ui.visuals().hyperlink_color),
+                        )
+                        .truncate()
+                        .sense(egui::Sense::click());
+                        if ui.add(title).on_hover_text(&tk.summary).clicked() {
+                            cx.open_issue(&tk.key);
+                        }
+                    });
+                });
             });
-            ui.separator();
+            if n + 1 < s.active.len() {
+                ui.separator();
+            }
         }
     });
 }
@@ -353,7 +412,7 @@ fn budget_card(ui: &mut Ui, cx: &mut Cx) {
     let now = format::now_ms();
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        if card_head(ui, "Budget", "Détail") {
+        if card_head(ui, "Budget", None, "Détail") {
             cx.go(Route::Budget);
         }
         if ui::query_ui(ui, &budget, |_, _| {}) {
@@ -361,35 +420,6 @@ fn budget_card(ui: &mut Ui, cx: &mut Cx) {
         }
         gauge::gauge_large(ui, "5h", inputs.source, &inputs.five_hour, now);
         gauge::gauge_large(ui, "7j", inputs.source, &inputs.seven_day, now);
-        let Some(b) = b else { return };
-        let v = &b.verdict;
-        let paused = v.verdict == "paused";
-        let (label, tone) = verdict_meaning(&v.verdict);
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            let r = ui::pill(ui, label, tone);
-            if !v.why.is_empty() {
-                r.on_hover_text(&v.why);
-            }
-            if v.max_launches > 0 && !paused {
-                ui::muted(
-                    ui,
-                    &format!(
-                        "{} lancement{} max",
-                        v.max_launches,
-                        if v.max_launches > 1 { "s" } else { "" }
-                    ),
-                );
-            }
-            let (verb, text) = if paused {
-                ("resume", "Reprendre le dispatcher")
-            } else {
-                ("pause", "Pause du dispatcher")
-            };
-            let id = format!("dispatcher:{verb}");
-            cx.action_button(ui, &id, text, &format!("/dispatcher/{verb}"), None, None);
-            ui::settle::on_done(cx, &id, &[keys::DISPATCHER_BUDGET, keys::DISPATCHER]);
-        });
     });
 }
 
@@ -400,39 +430,37 @@ fn unity_card(ui: &mut Ui, cx: &mut Cx) {
     let q = cx.get::<UnityStatus>(&key, &format!("/unity/status{qs}"));
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        if card_head(ui, "Unity", "Détail") {
+        if card_head(ui, "Unity", None, "Détail") {
             cx.go(Route::Unity);
         }
         if ui::query_ui(ui, &q, |_, _| {}) {
             cx.store.retry(&key);
         }
         let Some(s) = q.data.as_deref() else { return };
-        egui::Grid::new("home-unity").num_columns(2).show(ui, |ui| {
-            ui::muted(ui, "Éditeur");
+        let kv = |ui: &mut Ui, k: &str, v: &mut dyn FnMut(&mut Ui)| {
             ui.horizontal(|ui| {
-                crate::pages::unity::dot(
-                    ui,
-                    Some(true).filter(|_| s.editor.running),
-                    if s.editor.running { "ouvert" } else { "fermé" },
-                )
+                ui::muted(ui, k);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| v(ui));
             });
-            ui.end_row();
-            ui::muted(ui, "Verrou");
+        };
+        kv(ui, "Éditeur", &mut |ui| {
+            crate::pages::unity::dot(
+                ui,
+                Some(true).filter(|_| s.editor.running),
+                if s.editor.running { "ouvert" } else { "fermé" },
+            )
+        });
+        ui.separator();
+        kv(ui, "Verrou", &mut |ui| {
             ui.label(unity_lock_text(s));
-            ui.end_row();
-            ui::muted(ui, "Compile");
-            ui.horizontal_wrapped(|ui| match &s.last_compile {
-                Some(c) => {
-                    crate::pages::unity::dot(
-                        ui,
-                        Some(c.ok),
-                        &crate::pages::unity::compile_headline(c),
-                    );
-                    ui::muted(ui, &format::datetime_iso(Some(&c.finished_at)));
-                }
-                None => ui::muted(ui, "aucune"),
-            });
-            ui.end_row();
+        });
+        ui.separator();
+        kv(ui, "Compile", &mut |ui| match &s.last_compile {
+            Some(c) => {
+                ui::muted(ui, &format::datetime_iso(Some(&c.finished_at)));
+                crate::pages::unity::dot(ui, Some(c.ok), &crate::pages::unity::compile_headline(c));
+            }
+            None => ui::muted(ui, "aucune"),
         });
     });
 }
