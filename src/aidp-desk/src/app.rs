@@ -24,11 +24,18 @@ fn tint_title_bar(cc: &eframe::CreationContext<'_>) {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, v: *const u32, size: u32) -> i32;
     }
     let Ok(h) = cc.window_handle() else { return };
-    let RawWindowHandle::Win32(w) = h.as_raw() else { return };
+    let RawWindowHandle::Win32(w) = h.as_raw() else {
+        return;
+    };
     let hwnd = w.hwnd.get();
     let bgr = |c: Color32| u32::from(c.r()) | u32::from(c.g()) << 8 | u32::from(c.b()) << 16;
     let t = theme::get();
-    for (attr, v) in [(20, 1), (35, bgr(t.canvas)), (36, bgr(t.ink_soft)), (34, bgr(t.line))] {
+    for (attr, v) in [
+        (20, 1),
+        (35, bgr(t.canvas)),
+        (36, bgr(t.ink_soft)),
+        (34, bgr(t.line)),
+    ] {
         // SAFETY: valid HWND of our window, pointer to a live u32 of the stated size.
         unsafe { DwmSetWindowAttribute(hwnd, attr, &v, 4) };
     }
