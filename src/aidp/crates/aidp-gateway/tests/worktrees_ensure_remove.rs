@@ -283,3 +283,46 @@ fn terminal_route_ensures_the_worktree() {
     assert_eq!(response.branch, format!("feat/{FIRST_KEY}"));
     assert!(PathBuf::from(response.path).join(README_FILE).exists());
 }
+
+/// Branch listing and branch worktree creation over a real repository.
+#[test]
+fn branches_and_branch_worktree_create() {
+    let fixture = Fixture::start(None);
+    git(&fixture.project, &["branch", "zeta"]);
+    let origin = format!("http://127.0.0.1:{}{API_BASE}", fixture.port);
+    let project = fixture.project.to_str().unwrap();
+
+    let listing: serde_json::Value = ureq::get(&format!("{origin}/git/branches"))
+        .query("path", project)
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(listing["isRepo"], true);
+    assert_eq!(listing["current"], "master");
+    assert_eq!(listing["branches"], serde_json::json!(["master", "zeta"]));
+
+    let outside = fixture._repos.path().to_str().unwrap();
+    let none: serde_json::Value = ureq::get(&format!("{origin}/git/branches"))
+        .query("path", outside)
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(none["isRepo"], false);
+
+    let create = |branch: &str| {
+        ureq::post(&format!("{origin}/worktrees/create"))
+            .send_json(serde_json::json!({"path": project, "branch": branch, "base": null}))
+            .unwrap_or_else(|error| error.into_response().unwrap())
+    };
+    let created: serde_json::Value = create("feat/x").into_json().unwrap();
+    let path = PathBuf::from(created["path"].as_str().unwrap());
+    assert!(path.ends_with(".claude/worktrees/feat-x"));
+    assert!(path.join(README_FILE).exists());
+    let again: serde_json::Value = create("feat/x").into_json().unwrap();
+    assert_eq!(again, created);
+    let existing: serde_json::Value = create("zeta").into_json().unwrap();
+    assert!(PathBuf::from(existing["path"].as_str().unwrap()).exists());
+    assert_eq!(create("bad..name").status(), 400);
+}

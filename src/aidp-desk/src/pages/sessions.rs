@@ -1,10 +1,12 @@
 //! « Sessions »: past interactive Claude Code sessions (`GET /api/claude-sessions`), grouped by project, with
 //! local metadata (status, pin, custom title) kept in `aidp-desk-sessions.json` next to the desk config.
 //! Filtering / grouping / sorting are pure functions rebuilt only when an input changes, never per row per frame.
-use crate::api::types::List;
+use super::issue::util::enc;
+use super::terminal::{sessions::Worktree, TerminalPage};
+use crate::api::keys;
+use crate::api::types::{List, Project};
 use crate::cx::Cx;
 use crate::format::{now_ms, parse_rfc3339, relative, usd};
-use crate::nav::TermRequest;
 use crate::palette::matches;
 use crate::ui::{self, Tone};
 use egui::{Align, Layout, RichText, Ui};
@@ -323,6 +325,8 @@ struct Cache {
     counts: [usize; 6],
 }
 
+type MetaEdit = Box<dyn FnOnce(&mut Meta)>;
+
 enum Act {
     Resume {
         cwd: String,
@@ -339,7 +343,56 @@ enum Act {
     Toggle(String),
 }
 
+/// « Nouvelle session » dialog state.
+struct Dlg {
+    folder: String,
+    /// Folder whose branches are fetched (follows `folder` once the text field loses focus).
+    fetch_for: String,
+    worktree: bool,
+    base: String,
+    branch: String,
+    err: String,
+}
+
+/// `GET /api/git/branches?path=`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Branches {
+    is_repo: bool,
+    current: Option<String>,
+    branches: Vec<String>,
+}
+
+fn branch_ok(b: &str) -> bool {
+    let b = b.trim();
+    !b.is_empty() && !b.starts_with('-') && !b.contains("..") && !b.contains(char::is_whitespace)
+}
+
+/// Distinct known working folders: projects, worktrees, folders of listed sessions.
+fn folders(cx: &mut Cx, sessions: &[ClaudeSession]) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    if let Some(p) = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data {
+        v.extend(p.0.iter().map(|p| p.path.clone()));
+    }
+    if let Some(w) = cx.get::<List<Worktree>>(keys::WORKTREES, "/worktrees").data {
+        v.extend(w.0.iter().map(|w| w.path.clone()));
+    }
+    v.extend(sessions.iter().map(|s| s.cwd.clone()));
+    let mut v: Vec<String> = v
+        .iter()
+        .map(|p| clean_cwd(p).to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 pub struct SessionsPage {
+    term: TerminalPage,
+    running: HashSet<String>,
+    dlg: Option<Dlg>,
+    wt_seq: u32,
     q: String,
     filter: Filter,
     by: GroupBy,
@@ -354,6 +407,10 @@ pub struct SessionsPage {
 impl Default for SessionsPage {
     fn default() -> Self {
         SessionsPage {
+            term: TerminalPage::embedded(),
+            running: HashSet::new(),
+            dlg: None,
+            wt_seq: 0,
             q: String::new(),
             filter: Filter::All,
             by: GroupBy::Project,
@@ -369,13 +426,42 @@ impl Default for SessionsPage {
 
 impl SessionsPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        ui::page_title(ui, "Sessions");
         if self.metas.is_none() {
             self.metas = Some(Metas::load(&crate::config::sibling(FILE)));
         }
+        self.running = self.term.running_ids();
         let q = cx.get::<List<ClaudeSession>>(KEY, "/claude-sessions");
+        egui::SidePanel::left(ui.id().with("sessions_side"))
+            .resizable(true)
+            .default_width(460.0)
+            .frame(egui::Frame::new())
+            .show_inside(ui, |ui| self.left(ui, cx, &q));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show_inside(ui, |ui| {
+                if self.term.has_tabs() && ui.button("Fermer le terminal").clicked() {
+                    self.term.close_active();
+                }
+                self.term.show_embedded(ui, cx);
+            });
+        self.dialog(cx, q.data.as_deref().map_or(&[][..], |l| &l.0[..]));
+    }
+
+    fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ClaudeSession>>) {
+        ui::page_title(ui, "Sessions");
+        if ui.button("Nouvelle session").clicked() {
+            self.dlg = Some(Dlg {
+                folder: String::new(),
+                fetch_for: String::new(),
+                worktree: false,
+                base: String::new(),
+                branch: format!("claude/{:x}", now_ms() as u64 & 0xff_ffff),
+                err: String::new(),
+            });
+        }
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", 240.0).changed()
+            if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", 200.0).changed()
             {
                 self.stale = true;
             }
@@ -409,12 +495,132 @@ impl SessionsPage {
             }
         });
         ui.add_space(4.0);
+        // New tabs the gateway does not list yet.
+        let listed = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
+        for (id, title, alive) in self.term.claude_tabs() {
+            if !listed.iter().any(|s| s.id == id) {
+                let mark = if alive { "\u{25cf}" } else { "\u{25cb}" };
+                if ui.button(format!("{mark} {title} (nouvelle)")).clicked() {
+                    self.term.activate_resume(cx.ctx, &id);
+                }
+            }
+        }
         let mut acts = Vec::new();
-        if ui::query_ui(ui, &q, |ui, list| self.list(ui, &list.0, &mut acts)) {
+        if ui::query_ui(ui, q, |ui, list| self.list(ui, &list.0, &mut acts)) {
             cx.invalidate(KEY);
         }
         for a in acts {
             self.apply(cx, a);
+        }
+    }
+
+    fn dialog(&mut self, cx: &mut Cx, sessions: &[ClaudeSession]) {
+        let Some(mut d) = self.dlg.take() else { return };
+        let known = folders(cx, sessions);
+        let br = (!d.fetch_for.is_empty()).then(|| {
+            cx.get::<Branches>(
+                &format!("git/branches/{}", d.fetch_for),
+                &format!("/git/branches?path={}", enc(&d.fetch_for)),
+            )
+        });
+        let info = br.as_ref().and_then(|q| q.data.clone());
+        let is_repo = info.as_ref().is_some_and(|b| b.is_repo);
+        if let Some(b) = info.as_ref().filter(|b| b.is_repo) {
+            if !b.branches.contains(&d.base) {
+                d.base = b
+                    .current
+                    .clone()
+                    .or(b.branches.first().cloned())
+                    .unwrap_or_default();
+            }
+        }
+        let (mut go, mut cancel) = (false, false);
+        let esc = ui::modal(cx.ctx, "sessions_new", "Nouvelle session", |ui| {
+            ui.label("Dossier de travail");
+            egui::ComboBox::from_id_salt("sess_folder")
+                .selected_text("Dossiers connus…")
+                .width(380.0)
+                .show_ui(ui, |ui| {
+                    for f in &known {
+                        if ui.selectable_label(d.folder == *f, f).clicked() {
+                            d.folder = f.clone();
+                            d.fetch_for = f.clone();
+                        }
+                    }
+                });
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut d.folder)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("ou un chemin"),
+            );
+            if !r.has_focus() {
+                d.fetch_for = d.folder.trim().to_string();
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled(
+                    is_repo,
+                    egui::Checkbox::new(&mut d.worktree, "Créer un worktree"),
+                );
+                if br.as_ref().is_some_and(|q| q.fetching) {
+                    ui.spinner();
+                } else if br.is_some() && !is_repo {
+                    ui::muted(ui, "pas un dépôt git");
+                }
+            });
+            if d.worktree && is_repo {
+                let branches = info
+                    .as_ref()
+                    .map(|b| b.branches.clone())
+                    .unwrap_or_default();
+                ui.label("Branche de base");
+                egui::ComboBox::from_id_salt("sess_base")
+                    .selected_text(&d.base)
+                    .width(380.0)
+                    .show_ui(ui, |ui| {
+                        for b in &branches {
+                            ui.selectable_value(&mut d.base, b.clone(), b);
+                        }
+                    });
+                ui.label("Nouvelle branche");
+                ui.add(egui::TextEdit::singleline(&mut d.branch).desired_width(f32::INFINITY));
+                if branches.contains(&d.branch) {
+                    ui::muted(ui, "branche existante : elle sera extraite");
+                }
+            }
+            if !d.err.is_empty() {
+                ui.colored_label(Tone::Danger.color(), &d.err);
+            }
+            ui.horizontal(|ui| {
+                let wt = d.worktree && is_repo;
+                let ok = !d.folder.trim().is_empty() && (!wt || branch_ok(&d.branch));
+                go = ui.add_enabled(ok, egui::Button::new("Créer")).clicked();
+                cancel = ui.button("Annuler").clicked();
+            });
+        });
+        let folder = d.folder.trim().to_string();
+        if go && !Path::new(&folder).is_dir() {
+            d.err = "Dossier introuvable.".into();
+            go = false;
+        }
+        if go {
+            if d.worktree && is_repo {
+                self.wt_seq += 1;
+                let id = format!("sess-wt-{}", self.wt_seq);
+                let branch = d.branch.trim().to_string();
+                cx.post(
+                    &id,
+                    "/worktrees/create",
+                    Some(serde_json::json!({"path": folder, "branch": branch, "base": d.base})),
+                    None,
+                );
+                self.term.open_pending(id, &branch);
+            } else {
+                self.term.open_new(cx.ctx, &folder, &project_name(&folder));
+            }
+        }
+        if !(go || cancel || esc) {
+            self.dlg = Some(d);
         }
     }
 
@@ -536,8 +742,12 @@ impl SessionsPage {
             .exists
             .entry(cwd.clone())
             .or_insert_with(|| !cwd.is_empty() && Path::new(&cwd).is_dir());
+        let running = self.running.contains(&s.id);
         if ui
-            .add_enabled(exists, egui::Button::new("Reprendre"))
+            .add_enabled(
+                exists,
+                egui::Button::new(if running { "Ouvrir" } else { "Reprendre" }),
+            )
             .on_disabled_hover_text("Le dossier de cette session n'existe plus")
             .on_hover_text(format!("claude --resume {}", s.id))
             .clicked()
@@ -570,7 +780,14 @@ impl SessionsPage {
                         self.rename = None;
                     }
                 } else {
-                    ui.add(egui::Label::new(RichText::new(&title).strong()).truncate());
+                    let t = if running {
+                        RichText::new(format!("\u{25cf} {title}"))
+                            .strong()
+                            .color(Tone::Ok.color())
+                    } else {
+                        RichText::new(&title).strong()
+                    };
+                    ui.add(egui::Label::new(t).truncate());
                 }
                 let mut parts = vec![
                     s.git_branch.clone().unwrap_or_default(),
@@ -588,13 +805,15 @@ impl SessionsPage {
     }
 
     fn apply(&mut self, cx: &mut Cx, a: Act) {
-        let (id, f): (String, Box<dyn FnOnce(&mut Meta)>) = match a {
+        let (id, f): (String, MetaEdit) = match a {
             Act::Resume { cwd, id, title } => {
-                cx.open_terminal_beside(TermRequest::Resume { cwd, id, title });
+                if !self.term.activate_resume(cx.ctx, &id) {
+                    self.term.open_resume(cx.ctx, &cwd, &id, &title);
+                }
                 return;
             }
             Act::New { cwd, title } => {
-                cx.open_terminal_beside(TermRequest::Claude { cwd, title });
+                self.term.open_new(cx.ctx, &cwd, &title);
                 return;
             }
             Act::Toggle(k) => {
@@ -642,6 +861,12 @@ mod tests {
     }
     fn total(g: &[Group]) -> usize {
         g.iter().map(|g| g.items.len()).sum()
+    }
+
+    #[test]
+    fn branch_names() {
+        assert!(branch_ok("claude/ab12"));
+        assert!(!branch_ok(" ") && !branch_ok("a b") && !branch_ok("-x") && !branch_ok("a..b"));
     }
 
     #[test]

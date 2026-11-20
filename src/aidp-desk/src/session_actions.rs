@@ -50,16 +50,14 @@ pub fn buttons(ui: &mut Ui, cx: &mut Cx, id: &str, status: &str) {
             Some("Tour interrompu"),
         );
     }
-    if a.cancel {
-        if ui::confirm_button(ui, &format!("cancel:{id}"), "Annuler", Tone::Danger) {
-            cx.post(
-                &format!("cancel:{id}"),
-                &format!("{base}/cancel"),
-                None,
-                Some("Session annulée"),
-            );
-            cx.invalidate(keys::SESSIONS);
-        }
+    if a.cancel && ui::confirm_button(ui, &format!("cancel:{id}"), "Annuler", Tone::Danger) {
+        cx.post(
+            &format!("cancel:{id}"),
+            &format!("{base}/cancel"),
+            None,
+            Some("Session annulée"),
+        );
+        cx.invalidate(keys::SESSIONS);
     }
     export_button(ui, cx, id);
 }

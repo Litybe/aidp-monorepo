@@ -281,13 +281,18 @@ impl MemoryPage {
     }
 
     fn manager(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let Some(p) = cx.scope() else {
+            cx.pick_project(ui);
+            return;
+        };
         let qs = query_string(&[
+            ("project", &p),
             ("status", &self.status),
             ("kind", &self.kind),
             ("q", &self.q),
         ]);
         let key = format!(
-            "{}/list/{}/{}/{}",
+            "{}/list/{p}/{}/{}/{}",
             keys::MEMORY,
             self.status,
             self.kind,
@@ -437,6 +442,7 @@ impl MemoryPage {
                     row("Remplace", m.supersedes.clone().unwrap_or_default());
                 });
                 ui.add_space(theme::GAP);
+                let body = cx.project.as_ref().map(|p| json!({ "project": p }));
                 let can_approve = m.status == "proposed" || m.status == "stale";
                 let can_archive = m.status != "archived" && m.status != "superseded";
                 ui.horizontal(|ui| {
@@ -446,7 +452,7 @@ impl MemoryPage {
                             &aid("approve"),
                             "Approuver",
                             &format!("/memory/{enc_id}/approve"),
-                            None,
+                            body.clone(),
                             None,
                         );
                     }
@@ -456,7 +462,7 @@ impl MemoryPage {
                             &aid("archive"),
                             "Archiver",
                             &format!("/memory/{enc_id}/archive"),
-                            None,
+                            body,
                             None,
                         );
                     }

@@ -1,7 +1,7 @@
 //! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
 mod pty;
-mod sessions;
+pub(crate) mod sessions;
 
 use crate::actions::ActionState;
 use crate::api::keys;
@@ -192,21 +192,22 @@ fn prep(state: &ActionState, path: Option<&str>) -> Prep {
     }
 }
 
-fn claude_args(cfg: &Saved, resume: Option<&str>) -> Vec<String> {
+fn claude_args(cfg: &Saved, resume: Option<&str>, fresh: bool) -> Vec<String> {
     vec![
         "-NoLogo".into(),
         "-Command".into(),
-        claude_line(cfg, resume),
+        claude_line(cfg, resume, fresh),
     ]
 }
 
 /// `powershell -Command` line for a Claude session (the id is validated: it ends up in a command line).
-fn claude_line(cfg: &Saved, resume: Option<&str>) -> String {
+fn claude_line(cfg: &Saved, resume: Option<&str>, fresh: bool) -> String {
     let mut l = format!("& {} {}", cfg.claude_cmd, cfg.claude_args);
     if let Some(id) =
         resume.filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
     {
-        l.push_str(&format!(" --resume {id}"));
+        let flag = if fresh { "--session-id" } else { "--resume" };
+        l.push_str(&format!(" {flag} {id}"));
     }
     l
 }
@@ -231,6 +232,10 @@ pub struct TerminalPage {
     rename: Option<(u64, String)>,
     confirm_close: Option<u64>,
     settings: bool,
+    /// Hosted by the Sessions page: no side panel, no tab strip, nothing persisted, no pending request taken.
+    embedded: bool,
+    /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
+    fresh: std::collections::HashSet<String>,
 }
 
 impl TerminalPage {
@@ -254,7 +259,80 @@ impl TerminalPage {
             rename: None,
             confirm_close: None,
             settings: false,
+            embedded: false,
+            fresh: Default::default(),
         }
+    }
+
+    /// Terminal host of the Sessions page (one visible terminal; the others keep running).
+    pub fn embedded() -> Self {
+        let mut t = Self::new(u32::MAX);
+        t.embedded = true;
+        t
+    }
+
+    /// Claude session ids with a live process.
+    pub fn running_ids(&self) -> std::collections::HashSet<String> {
+        self.tabs
+            .iter()
+            .filter(|t| t.alive())
+            .filter_map(|t| t.saved.claude_session_id.clone())
+            .collect()
+    }
+
+    /// Claude tabs as (session id, title, process alive).
+    pub fn claude_tabs(&self) -> Vec<(String, String, bool)> {
+        self.tabs
+            .iter()
+            .filter_map(|t| {
+                Some((
+                    t.saved.claude_session_id.clone()?,
+                    t.saved.title.clone(),
+                    t.alive(),
+                ))
+            })
+            .collect()
+    }
+
+    /// Shows the tab already holding session `id` (restarting it if its process ended); false when none.
+    pub fn activate_resume(&mut self, ctx: &egui::Context, id: &str) -> bool {
+        let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.saved.claude_session_id.as_deref() == Some(id))
+        else {
+            return false;
+        };
+        if self.tabs[i].dead() {
+            let mut t = self.tabs.remove(i);
+            self.spawn(ctx, &mut t);
+            self.tabs.insert(i, t);
+        }
+        self.active = self.tabs[i].id;
+        self.grab = true;
+        true
+    }
+
+    pub fn has_tabs(&self) -> bool {
+        !self.tabs.is_empty()
+    }
+
+    /// Closes the shown tab (after a confirmation when its process is alive).
+    pub fn close_active(&mut self) {
+        let id = self.active;
+        if self.tabs.iter().any(|t| t.id == id && t.alive()) {
+            self.confirm_close = Some(id);
+        } else {
+            self.close(id);
+        }
+    }
+
+    /// What the embedded host draws: the shown terminal only.
+    pub fn show_embedded(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        self.init(cx);
+        self.poll(cx);
+        self.panes(ui, cx);
+        self.confirm(cx);
     }
 }
 
@@ -266,15 +344,43 @@ impl Default for TerminalPage {
 
 impl TerminalPage {
     pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
+        let claude_session_id = self.new_id();
         self.open(
             ctx,
             SavedTab {
                 cwd: cwd.into(),
                 kind: Kind::Claude,
                 title: title.into(),
-                claude_session_id: None,
+                claude_session_id,
             },
         );
+    }
+
+    /// Embedded host only: a random v4 uuid for `claude --session-id`, so the tab is known before the gateway lists it.
+    fn new_id(&mut self) -> Option<String> {
+        use std::hash::{BuildHasher, Hasher};
+        if !self.embedded {
+            return None;
+        }
+        let mut b = [0u8; 16];
+        for c in b.chunks_mut(8) {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u128(self.next as u128);
+            c.copy_from_slice(&h.finish().to_le_bytes());
+        }
+        b[6] = b[6] & 0x0f | 0x40;
+        b[8] = b[8] & 0x3f | 0x80;
+        let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        let id = format!(
+            "{}-{}-{}-{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[12..16],
+            &h[16..20],
+            &h[20..]
+        );
+        self.fresh.insert(id.clone());
+        Some(id)
     }
 
     pub fn open_resume(
@@ -322,14 +428,15 @@ impl TerminalPage {
     }
 
     /// A Claude tab shown at once, started by `poll` when the gateway has prepared the worktree.
-    fn open_pending(&mut self, action: String, title: &str) {
+    pub fn open_pending(&mut self, action: String, title: &str) {
+        let claude_session_id = self.new_id();
         let t = Tab {
             id: self.next,
             saved: SavedTab {
                 cwd: String::new(),
                 kind: Kind::Claude,
                 title: title.into(),
-                claude_session_id: None,
+                claude_session_id,
             },
             pty: None,
             err: None,
@@ -347,14 +454,18 @@ impl TerminalPage {
         self.tabs.push(t);
     }
 
-    fn spawn(&self, ctx: &egui::Context, t: &mut Tab) {
+    fn spawn(&mut self, ctx: &egui::Context, t: &mut Tab) {
         if t.saved.kind == Kind::Claude && t.saved.cwd.is_empty() {
             (t.pty, t.err) = (None, Some("pas de dossier de travail".into()));
             return;
         }
         let args = match t.saved.kind {
             Kind::Shell => vec!["-NoLogo".to_string()],
-            Kind::Claude => claude_args(&self.cfg, t.saved.claude_session_id.as_deref()),
+            Kind::Claude => {
+                let id = t.saved.claude_session_id.as_deref();
+                let fresh = id.is_some_and(|i| self.fresh.remove(i));
+                claude_args(&self.cfg, id, fresh)
+            }
         };
         match Pty::spawn(
             ctx,
@@ -429,8 +540,13 @@ impl TerminalPage {
             self.offer = !self.cfg.open.is_empty();
             let cwd = self.default_cwd(cx);
             for _ in 0..crate::shots::Shots::terms() {
-                self.open_shell(cx.ctx, &cwd);
+                if !self.embedded {
+                    self.open_shell(cx.ctx, &cwd);
+                }
             }
+        }
+        if self.embedded {
+            return;
         }
         if let Some(r) = cx.nav.pending_terminal.take() {
             match r {
@@ -446,7 +562,6 @@ impl TerminalPage {
                 TermRequest::Resume { cwd, id, title } => {
                     self.open_resume(cx.ctx, &cwd, &id, &title)
                 }
-                TermRequest::Claude { cwd, title } => self.open_new(cx.ctx, &cwd, &title),
                 TermRequest::ClaudePending { action, title } => self.open_pending(action, &title),
             }
         }
@@ -1070,14 +1185,14 @@ mod tests {
             claude_args: "--x".into(),
             ..Default::default()
         };
-        assert_eq!(claude_line(&c, None), "& claude --x");
+        assert_eq!(claude_line(&c, None, false), "& claude --x");
         assert_eq!(
-            claude_line(&c, Some("ab-12")),
+            claude_line(&c, Some("ab-12"), false),
             "& claude --x --resume ab-12"
         );
-        assert_eq!(claude_line(&c, Some("a; rm")), "& claude --x");
+        assert_eq!(claude_line(&c, Some("a; rm"), false), "& claude --x");
         assert_eq!(
-            claude_args(&c, Some("ab-12")),
+            claude_args(&c, Some("ab-12"), false),
             ["-NoLogo", "-Command", "& claude --x --resume ab-12"]
         );
     }

@@ -60,6 +60,41 @@ impl Cx<'_> {
         self.store.get(key, path)
     }
 
+    /// Project to scope gateway calls with: the selected one, `""` when the gateway can
+    /// pick alone (at most one project registered), `None` when the user must choose.
+    pub fn scope(&mut self) -> Option<String> {
+        if let Some(p) = self.project.clone() {
+            return Some(p);
+        }
+        let n = self
+            .get::<crate::api::types::List<crate::api::types::Project>>(
+                crate::api::keys::PROJECTS,
+                "/projects",
+            )
+            .data?
+            .0
+            .len();
+        (n <= 1).then(String::new)
+    }
+
+    /// Empty state of a project-scoped page: asks for a project and sets `cx.project`.
+    pub fn pick_project(&mut self, ui: &mut egui::Ui) {
+        ui::muted(ui, "Choisis un projet dans la barre du haut.");
+        let list = self
+            .get::<crate::api::types::List<crate::api::types::Project>>(
+                crate::api::keys::PROJECTS,
+                "/projects",
+            )
+            .data;
+        egui::ComboBox::from_id_salt("pick-project")
+            .selected_text("Projet…")
+            .show_ui(ui, |ui| {
+                for p in list.as_deref().map_or(&[][..], |l| &l.0[..]) {
+                    ui.selectable_value(&mut *self.project, Some(p.id.clone()), &p.name);
+                }
+            });
+    }
+
     pub fn invalidate(&mut self, prefix: &str) {
         self.store.invalidate(prefix);
     }
