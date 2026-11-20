@@ -6,7 +6,7 @@ use super::liveness::Liveness;
 use super::pr::{behind_label, merge_badge, pr_facts};
 use super::ticket::{column_of, route_of, ticket_icon, ticket_number, Route};
 use super::unblock::Recovery;
-use super::util::{open_in_browser, status_dot};
+use super::util::{open_in_browser, status_dot, wrapped_label};
 use crate::api::types::issue::{IssueFlow, TicketPr};
 use crate::api::types::Ticket;
 use crate::cx::Cx;
@@ -54,11 +54,6 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                     .monospace()
                     .color(t.ink_faint),
             );
-            ui.label(
-                RichText::new(&ticket.summary)
-                    .size(20.0)
-                    .family(crate::theme::bold_family()),
-            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
                     cx.open_ticket_run_dialog(&ticket.key);
@@ -87,6 +82,12 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 }
             });
         });
+        wrapped_label(
+            ui,
+            &ticket.summary,
+            egui::FontId::new(20.0, crate::theme::bold_family()),
+            ui.visuals().text_color(),
+        );
         ui.horizontal_wrapped(|ui| {
             if let Some(c) = column_of(ticket) {
                 ui::pill(ui, c.label(), c.tone());

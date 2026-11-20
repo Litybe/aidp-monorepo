@@ -62,17 +62,28 @@ pub fn md_mode(src: &str) -> MdMode<'_> {
     }
 }
 
+/// Label that wraps at the available width, also inside unbroken tokens (URLs, paths).
+pub fn wrapped_label(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, color),
+    );
+    job.wrap.break_anywhere = true;
+    ui.label(job);
+}
+
 pub fn markdown(ui: &mut Ui, cache: &mut CommonMarkCache, src: &str) {
     match md_mode(src) {
         MdMode::Rich(s) => {
             CommonMarkViewer::new().show(ui, cache, s);
         }
         MdMode::Plain(s) => {
-            ui.label(
-                egui::RichText::new(s)
-                    .monospace()
-                    .small()
-                    .color(theme::get().ink_soft),
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            wrapped_label(
+                ui,
+                s,
+                egui::FontId::new(font.size * 0.85, font.family),
+                theme::get().ink_soft,
             );
         }
     }
@@ -165,5 +176,39 @@ mod tests {
         assert!(is_http("https://github.com/o/r/issues/1"));
         assert!(!is_http("file:///C:/x"));
         assert!(!is_http("calc.exe"));
+    }
+
+    /// egui already breaks unbroken tokens (epaint `RowBreakCandidates` falls back to `any`):
+    /// a 300-char URL, link text or path must not widen a 300 px wide card.
+    #[test]
+    fn markdown_wraps_unbroken_tokens() {
+        let u = "a".repeat(300);
+        for src in [
+            format!("hello {u}"),
+            format!("<https://x.io/{u}>"),
+            format!("[https://x.io/{u}](https://x.io)"),
+            format!("see `{u}` ok"),
+            "C:/dir/sub/".repeat(30),
+        ] {
+            let ctx = egui::Context::default();
+            let mut cache = CommonMarkCache::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut used = 0.0;
+            for _ in 0..2 {
+                let _ = ctx.run(raw.clone(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        markdown(ui, &mut cache, &src);
+                        used = ui.min_rect().width();
+                    });
+                });
+            }
+            assert!(used <= 300.0, "{used} px for {src:.40}");
+        }
     }
 }

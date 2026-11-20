@@ -239,7 +239,8 @@ impl MemoryPage {
                 }
             }
         }
-        if cx.action_button(ui, ID, "Réindexer", "/rag/reindex", None, None) {
+        let body = cx.project.as_ref().map(|p| json!({ "project": p }));
+        if cx.action_button(ui, ID, "Réindexer", "/rag/reindex", body, None) {
             self.reindex = None;
         }
     }
@@ -489,7 +490,7 @@ impl MemoryPage {
                         cx.post(
                             &aid("merge"),
                             &format!("/memory/{enc_id}/merge"),
-                            Some(json!({ "into": into })),
+                            Some(json!({ "into": into, "project": cx.project })),
                             None,
                         );
                     }
@@ -530,7 +531,7 @@ impl MemoryPage {
                 .add_enabled(!busy, egui::Button::new("Enregistrer"))
                 .clicked()
             {
-                let body = json!({ "title": e.title, "text": e.text, "kind": e.kind });
+                let body = json!({ "title": e.title, "text": e.text, "kind": e.kind, "project": cx.project });
                 cx.patch(eid, &format!("/memory/{enc_id}"), Some(body), None);
             }
             if ui.button("Annuler").clicked() {
@@ -581,8 +582,16 @@ impl MemoryPage {
             if self.submitted.is_empty() {
                 return;
             }
-            let qs = query_string(&[("q", &self.submitted), ("source", &self.source)]);
-            let key = format!("rag/{}/{}", self.submitted, self.source);
+            let Some(p) = cx.scope() else {
+                cx.pick_project(ui);
+                return;
+            };
+            let qs = query_string(&[
+                ("project", &p),
+                ("q", &self.submitted),
+                ("source", &self.source),
+            ]);
+            let key = format!("rag/{p}/{}/{}", self.submitted, self.source);
             let q = cx.get::<RagSearch>(&key, &format!("/rag/search{qs}"));
             let retry = ui::query_ui(ui, &q, |ui, hits| {
                 if hits.hits.is_empty() {
