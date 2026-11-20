@@ -6,7 +6,7 @@ use super::liveness::Liveness;
 use super::pr::{behind_label, merge_badge, pr_facts};
 use super::ticket::{column_of, route_of, ticket_icon, ticket_number, Route};
 use super::unblock::Recovery;
-use super::util::{open_in_browser, status_dot};
+use super::util::{open_in_browser, status_dot, wrapped_label};
 use crate::api::types::issue::{IssueFlow, TicketPr};
 use crate::api::types::Ticket;
 use crate::cx::Cx;
@@ -120,10 +120,11 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 }
             });
         });
-        ui.label(
-            RichText::new(&ticket.summary)
-                .size(20.0)
-                .family(crate::theme::bold_family()),
+        wrapped_label(
+            ui,
+            &ticket.summary,
+            egui::FontId::new(20.0, crate::theme::bold_family()),
+            ui.visuals().text_color(),
         );
         if let Some(f) = h.flow {
             actions::issue_actions(ui, cx, st, f, h.recovery, &facts);
