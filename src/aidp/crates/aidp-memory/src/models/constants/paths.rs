@@ -1,4 +1,5 @@
 use super::knowledge_proposals::HISTORY_DIR;
+use super::sessions::JOURNAL_DIR;
 
 /// Folder of the BIBLE under a project.
 pub const BIBLE_DIR: &str = ".claude/BIBLE";
@@ -34,6 +35,7 @@ pub const EXCLUDED_DIRS: &[&str] = &[
     INBOX_DIR,
     EVAL_DIR,
     HISTORY_DIR,
+    JOURNAL_DIR,
 ];
 /// Folder of the memory notes under `<vault>/Knowledge/<repo>`.
 pub const NOTES_DIR: &str = "_memories";
@@ -45,8 +47,6 @@ pub const EVAL_DIR: &str = "_eval";
 pub const CSHARP_EXT: &str = "cs";
 /// Extension of Markdown files.
 pub const MARKDOWN_EXT: &str = "md";
-/// Extensions read as plain text besides Markdown, for run artefacts.
-pub const TEXT_EXTS: &[&str] = &["json", "txt", "yaml"];
 /// Path separator stored in the index.
 pub const SEPARATOR: char = '/';
 /// Windows path separator folded into `SEPARATOR`.

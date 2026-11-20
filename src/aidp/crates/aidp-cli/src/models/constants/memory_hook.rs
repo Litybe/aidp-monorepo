@@ -28,3 +28,5 @@ pub const EVENT_PROMPT_SUBMIT: &str = "UserPromptSubmit";
 pub const EVENT_SUBAGENT_START: &str = "SubagentStart";
 /// Program that launches the extraction on Windows.
 pub const POWERSHELL_PROGRAM: &str = "powershell";
+/// Longest a hook may run before it exits silently, in seconds.
+pub const HOOK_DEADLINE_SECS: u64 = 8;

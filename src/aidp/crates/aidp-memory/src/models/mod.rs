@@ -42,6 +42,7 @@ pub mod note_frontmatter;
 pub mod packed;
 pub mod project_ref;
 pub mod proposal_result;
+pub mod prune_report;
 pub mod purge_report;
 pub mod raw_chunk;
 pub mod search_query;

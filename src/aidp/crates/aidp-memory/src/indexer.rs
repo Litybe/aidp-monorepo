@@ -9,7 +9,7 @@ use crate::models::chunk_meta::ChunkMeta;
 use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::paths::{
     BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIR, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
-    SEPARATOR, TEXT_EXTS,
+    SEPARATOR,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::Source;
@@ -186,25 +186,19 @@ fn targets_for(source: Source, project: &ProjectRef, extra: &[IndexRoot]) -> Vec
             extensions: &[CSHARP_EXT],
             only_file: None,
         }],
-        Source::Run | Source::Ticket | Source::Knowledge => extra
+        Source::Ticket | Source::Knowledge => extra
             .iter()
             .filter(|entry| entry.source == source)
             .map(|entry| Target {
                 dir: entry.dir.clone(),
                 prefix: entry.prefix.clone(),
-                extensions: if source == Source::Run {
-                    RUN_EXTENSIONS
-                } else {
-                    &[MARKDOWN_EXT]
-                },
+                extensions: &[MARKDOWN_EXT],
                 only_file: None,
             })
             .collect(),
         Source::Memory => Vec::new(),
     }
 }
-
-const RUN_EXTENSIONS: &[&str] = &[MARKDOWN_EXT, TEXT_EXTS[0], TEXT_EXTS[1], TEXT_EXTS[2]];
 
 fn index_source(
     transaction: &Transaction,
