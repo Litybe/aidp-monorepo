@@ -31,6 +31,46 @@ const MAX_ID_LEN: usize = 64;
 const INVALID_ID_MESSAGE: &str = "invalid session id";
 const UNKNOWN_SESSION_MESSAGE: &str = "external session not found";
 
+const APPDATA_ENV: &str = "APPDATA";
+const LOCALAPPDATA_ENV: &str = "LOCALAPPDATA";
+
+fn path_components(path: &str) -> Vec<String> {
+    let plain = aidp_state::plain_path_str(path);
+    plain
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            if cfg!(windows) {
+                part.to_lowercase()
+            } else {
+                part.to_string()
+            }
+        })
+        .collect()
+}
+
+/// True when `cwd` is one of `roots` or inside it, compared by path components.
+pub fn is_under_any(cwd: &str, roots: &[&Path]) -> bool {
+    let cwd = path_components(cwd);
+    roots.iter().any(|root| {
+        let root = path_components(&root.to_string_lossy());
+        !root.is_empty() && cwd.starts_with(&root)
+    })
+}
+
+/// True for a session whose `cwd` lives in the vault or in `%APPDATA%` / `%LOCALAPPDATA%`.
+/// An empty `cwd` is kept.
+pub fn hidden_session_cwd(cwd: &str, vault: &Path) -> bool {
+    let app_dirs: Vec<PathBuf> = [APPDATA_ENV, LOCALAPPDATA_ENV]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    let mut roots: Vec<&Path> = app_dirs.iter().map(PathBuf::as_path).collect();
+    roots.push(vault);
+    is_under_any(cwd, &roots)
+}
+
 /// Claude Code's directory name for a project path: non-alphanumerics become `-`.
 pub fn slug_for(project_path: &str) -> String {
     project_path

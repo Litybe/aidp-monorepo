@@ -416,7 +416,7 @@ impl Panes {
 
     /// Activates tab `idx` of pane `id` and focuses the pane.
     pub fn activate(&mut self, id: u32, idx: usize, nav: &mut Nav) {
-        if !self.panes.get(&id).is_some_and(|p| idx < p.tabs.len()) {
+        if self.panes.get(&id).is_none_or(|p| idx >= p.tabs.len()) {
             return;
         }
         self.swap_focus(nav);

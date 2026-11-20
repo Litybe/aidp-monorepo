@@ -44,8 +44,11 @@ pub struct MergeState {
     /// File whose card the page must scroll to (navigator click).
     scroll_to: Option<String>,
     /// Directory grouping of the file list, keyed by a hash of the names.
-    nav: Option<(u64, Vec<(String, Vec<usize>)>)>,
+    nav: Option<NavGroups>,
 }
+
+/// Hash of the file names plus the directory grouping built from them.
+type NavGroups = (u64, Vec<(String, Vec<usize>)>);
 
 fn criterion_icon(s: CriterionStatus) -> IconStatus {
     match s {

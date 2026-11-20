@@ -56,7 +56,7 @@ impl Pages {
             Route::Agents => {
                 crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.agents.ui(ui, cx))
             }
-            Route::Sessions => crate::ui::centered(ui, 1120.0, |ui| self.sessions.ui(ui, cx)),
+            Route::Sessions => self.sessions.ui(ui, cx),
             Route::Issue(_) => {
                 crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| self.issue.ui(ui, cx))
             }
