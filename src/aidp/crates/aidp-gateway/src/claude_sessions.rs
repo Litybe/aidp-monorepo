@@ -1,6 +1,7 @@
 //! Lists the Claude Code transcripts stored under `~/.claude/projects/<slug>/`.
 
 use crate::models::claude_session_summary::ClaudeSessionSummary;
+use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
 use crate::models::enums::content_part_type::ContentPartType;
 use crate::models::enums::stream_message_type::StreamMessageType;
 use crate::models::external_session::ExternalSession;
@@ -108,12 +109,54 @@ fn text_part(part: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn text_of(content: &serde_json::Value) -> Option<String> {
-    match content {
-        serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Array(parts) => parts.iter().find_map(text_part),
-        _ => None,
+/// Removes harness tag blocks and unwraps command tags, then collapses whitespace.
+/// Any other `<...>` text is kept.
+pub fn clean_prompt(text: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(position) = rest.find('<') {
+        kept.push_str(&rest[..position]);
+        rest = &rest[position..];
+        let after = &rest[1..];
+        let closing = after.starts_with('/');
+        let named = after.strip_prefix('/').unwrap_or(after);
+        let name_len = named
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(named.len());
+        let name = &named[..name_len];
+        let open_end = rest.find('>');
+        match open_end {
+            Some(end) if !closing && BLOCK_TAGS.contains(&name) => {
+                let close = format!("</{name}>");
+                let body = &rest[end + 1..];
+                rest = body.find(&close).map_or("", |i| &body[i + close.len()..]);
+                kept.push(' ');
+            }
+            Some(end) if UNWRAP_TAGS.contains(&name) => {
+                rest = &rest[end + 1..];
+                kept.push(' ');
+            }
+            _ => {
+                kept.push('<');
+                rest = after;
+            }
+        }
     }
+    kept.push_str(rest);
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn text_of(content: &serde_json::Value) -> Option<String> {
+    let cleaned = match content {
+        serde_json::Value::String(text) => Some(clean_prompt(text)),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(text_part)
+            .map(|text| clean_prompt(&text))
+            .find(|text| !text.is_empty()),
+        _ => None,
+    };
+    cleaned.filter(|text| !text.is_empty())
 }
 
 fn prompt_of(line: &str) -> Option<String> {
@@ -122,11 +165,7 @@ fn prompt_of(line: &str) -> Option<String> {
         return None;
     }
     let text = text_of(&parsed.message?.content?)?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(trimmed.chars().take(MAX_PROMPT_CHARS).collect())
+    Some(text.chars().take(MAX_PROMPT_CHARS).collect())
 }
 
 fn first_prompt(file: &Path) -> String {
@@ -243,8 +282,7 @@ fn summarize(file: &Path, modified: String) -> Option<ClaudeSessionSummary> {
         prompt = message
             .and_then(|m| text_of(&m.content?))
             .map(|text| {
-                text.trim()
-                    .chars()
+                text.chars()
                     .take(MAX_LISTED_PROMPT_CHARS)
                     .collect::<String>()
             })

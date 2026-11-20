@@ -209,3 +209,61 @@ fn hidden_roots_match_by_component() {
     assert!(is_under_any("C:/Users/u/AppData/Roaming/Claude/x", &roots));
     assert!(!hidden_session_cwd("", vault));
 }
+
+#[test]
+fn clean_prompt_removes_harness_blocks() {
+    assert_eq!(
+        clean_prompt("<system-reminder a=\"1\">noise</system-reminder>  real\n text"),
+        "real text"
+    );
+}
+
+#[test]
+fn clean_prompt_removes_unclosed_block_to_end() {
+    assert_eq!(clean_prompt("keep <system-reminder>never closed"), "keep");
+}
+
+#[test]
+fn clean_prompt_unwraps_slash_command() {
+    let raw = "<command-message>foo</command-message><command-name>/foo</command-name><command-args>bar baz</command-args>";
+    assert_eq!(clean_prompt(raw), "/foo bar baz");
+}
+
+#[test]
+fn clean_prompt_unwraps_pasted_content() {
+    assert_eq!(
+        clean_prompt("see <pasted_content id=\"1\">the log</pasted_content> now"),
+        "see the log now"
+    );
+}
+
+#[test]
+fn clean_prompt_leaves_other_tags() {
+    assert_eq!(
+        clean_prompt("fix <div class=\"a\">x</div>"),
+        "fix <div class=\"a\">x</div>"
+    );
+}
+
+#[test]
+fn array_content_skips_reminder_only_part() {
+    let body = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"<system-reminder>x</system-reminder>\"},{\"type\":\"text\",\"text\":\"real ask\"}]}}\n";
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(home.path(), PROJECT_A, "s2", body);
+    assert_eq!(list(home.path(), PROJECT_A)[0].first_prompt, "real ask");
+    assert_eq!(prompt_of(body).unwrap(), "real ask");
+}
+
+#[test]
+fn tags_only_record_is_skipped_for_next_prompt() {
+    let body = format!(
+        "{}{}",
+        user_line("<system-reminder>x</system-reminder>"),
+        user_line("second")
+    );
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(home.path(), PROJECT_A, "s3", &body);
+    assert_eq!(list(home.path(), PROJECT_A)[0].first_prompt, "second");
+    let file = slug_dir(home.path(), PROJECT_A).join("s3.jsonl");
+    assert_eq!(first_prompt(&file), "second");
+}
