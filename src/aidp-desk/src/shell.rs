@@ -376,7 +376,8 @@ impl Shell {
                 if hr.hovered() && !was_hov {
                     hop_t0 = now;
                 }
-                ui.ctx().data_mut(|d| d.insert_temp(hop_id, (hop_t0, hr.hovered())));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(hop_id, (hop_t0, hr.hovered())));
                 let hop_u = ((now - hop_t0) / 0.25) as f32;
                 let lift = if (0.0..1.0).contains(&hop_u) {
                     ui.ctx().request_repaint();
@@ -395,7 +396,9 @@ impl Shell {
                         [64, 64],
                         include_bytes!("../../assets/logo/aidp-64.rgba"),
                     );
-                    let h = ui.ctx().load_texture("aidp_logo", img, egui::TextureOptions::NEAREST);
+                    let h = ui
+                        .ctx()
+                        .load_texture("aidp_logo", img, egui::TextureOptions::NEAREST);
                     ui.ctx().data_mut(|d| d.insert_temp(id, h.clone()));
                     h
                 });
@@ -408,7 +411,9 @@ impl Shell {
                 const BLINK: f64 = 0.6;
                 let phase = now % (2.0 * BLINK);
                 ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs_f64(BLINK - phase % BLINK + 0.01));
+                    .request_repaint_after(std::time::Duration::from_secs_f64(
+                        BLINK - phase % BLINK + 0.01,
+                    ));
                 if phase >= BLINK {
                     // Cursor "_" = texture px x32..44, y28..32; paint screen color over it.
                     let px = |v: f32| v * 26.0 / 64.0;
@@ -419,11 +424,7 @@ impl Shell {
                     .expand(1.0); // covers the scaled-texture edge blend
                     let c = include_bytes!("../../assets/logo/aidp-64.rgba");
                     let o = (18 * 64 + 40) * 4;
-                    p.rect_filled(
-                        cur,
-                        0.0,
-                        egui::Color32::from_rgb(c[o], c[o + 1], c[o + 2]),
-                    );
+                    p.rect_filled(cur, 0.0, egui::Color32::from_rgb(c[o], c[o + 1], c[o + 2]));
                 }
                 p.text(
                     egui::pos2(rect.left() + 42.0, cy - 8.0),

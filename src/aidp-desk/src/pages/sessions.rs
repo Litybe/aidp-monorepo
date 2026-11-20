@@ -9,14 +9,18 @@ use crate::cx::Cx;
 use crate::format::{now_ms, parse_rfc3339, relative, usd};
 use crate::palette::matches;
 use crate::ui::{self, Tone};
-use egui::{Align, Layout, RichText, Ui};
+use egui::{Align, Align2, Layout, RichText, Sense, Ui};
+use egui_phosphor::regular::{CARET_DOWN, CARET_RIGHT, FOLDER, GIT_BRANCH, PLUS, PUSH_PIN};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 const KEY: &str = "claude-sessions";
 const FILE: &str = "aidp-desk-sessions.json";
-const ROW_H: f32 = 54.0;
+const ROW_H: f32 = 30.0;
+const HEAD_GAP: f32 = 6.0;
+const SIZE_SMALL: f32 = crate::theme::SIZE_SMALL;
+const SIZE_BODY: f32 = crate::theme::SIZE_BODY;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -54,14 +58,6 @@ impl Status {
             Status::AReprendre => "à reprendre",
             Status::Termine => "terminé",
             Status::Archive => "archivé",
-        }
-    }
-    fn tone(self) -> Tone {
-        match self {
-            Status::EnCours => Tone::Warn,
-            Status::AReprendre => Tone::Accent,
-            Status::Termine => Tone::Ok,
-            Status::Archive => Tone::Muted,
         }
     }
 }
@@ -215,6 +211,61 @@ pub fn project_name(cwd: &str) -> String {
         .to_string()
 }
 
+const SEPS: [char; 2] = ['/', '\\'];
+
+/// Repo root of a session folder: the path above the first `.claude` component (worktrees live there),
+/// else the folder itself.
+pub fn project_root(cwd: &str) -> &str {
+    let mut start = 0;
+    for part in cwd.split(SEPS) {
+        if start > 0 && part.eq_ignore_ascii_case(".claude") {
+            return cwd[..start].trim_end_matches(SEPS);
+        }
+        start += part.len() + 1;
+    }
+    cwd
+}
+
+fn in_worktree(cwd: &str) -> bool {
+    project_root(cwd).len() < cwd.trim_end_matches(SEPS).len()
+}
+
+/// Group key of a project root: case-insensitive, separator- and trailing-separator-insensitive.
+fn root_key(root: &str) -> String {
+    root.trim_end_matches(SEPS)
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
+fn dot_color(st: Option<Status>) -> egui::Color32 {
+    let t = crate::theme::get();
+    match st {
+        Some(Status::EnCours) => t.running,
+        Some(Status::AReprendre) => t.accent,
+        Some(Status::Termine) => t.success,
+        _ => t.ink_muted,
+    }
+}
+
+/// One-line galley, ellipsised at `max_w`; `size` 0 = semibold 13.
+fn galley(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = if size == 0.0 {
+        crate::theme::bold(SIZE_BODY)
+    } else {
+        egui::FontId::proportional(size)
+    };
+    let mut job = egui::text::LayoutJob::simple(text.into(), font, color, max_w);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.fonts(|f| f.layout_job(job))
+}
+
 /// `il y a 3 min`; `—` when the date does not parse.
 pub fn ago(iso: &str, now: f64) -> String {
     parse_rfc3339(iso).map_or("—".into(), |t| relative(t, now))
@@ -262,8 +313,8 @@ pub fn build(
         let s = &sessions[i];
         let (key, title, sub) = match by {
             GroupBy::Project => {
-                let c = clean_cwd(&s.cwd);
-                (c.to_string(), project_name(c), c.to_string())
+                let c = project_root(clean_cwd(&s.cwd));
+                (root_key(c), project_name(c), c.to_string())
             }
             GroupBy::Status => {
                 let l = status_of(metas, &s.id).map_or("Sans statut", |st| st.label());
@@ -732,72 +783,129 @@ impl SessionsPage {
             ui::muted(ui, "Aucune session ne correspond.");
         }
         let now = now_ms();
+        let heights: Vec<f32> = cache
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(n, l)| match l {
+                Line::Header(_) if n > 0 => ROW_H + HEAD_GAP,
+                _ => ROW_H,
+            })
+            .collect();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_H, cache.lines.len(), |ui, range| {
-                for l in &cache.lines[range] {
-                    let w = ui.available_width();
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(w, ROW_H),
-                        Layout::right_to_left(Align::Center),
-                        |ui| match *l {
-                            Line::Header(g) => self.header(ui, &cache.groups[g], acts),
+            .show_viewport(ui, |ui, vp| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (mut y, mut skipped) = (0.0, 0.0);
+                for (n, l) in cache.lines.iter().enumerate() {
+                    let h = heights[n];
+                    if y + h < vp.min.y || y > vp.max.y {
+                        skipped += h;
+                    } else {
+                        if skipped > 0.0 {
+                            ui.add_space(skipped);
+                            skipped = 0.0;
+                        }
+                        match *l {
+                            Line::Header(g) => self.header(ui, &cache.groups[g], h, acts),
                             Line::Row(i) => self.row(ui, &sessions[i], &metas, now, acts),
-                        },
-                    );
+                        }
+                    }
+                    y += h;
+                }
+                if skipped > 0.0 {
+                    ui.add_space(skipped);
                 }
             });
         self.cache = Some(cache);
         self.metas = Some(metas);
     }
 
-    fn header(&mut self, ui: &mut Ui, g: &Group, acts: &mut Vec<Act>) {
-        ui.add_space(12.0);
-        if self.by == GroupBy::Project
-            && !g.key.is_empty()
-            && ui::ghost_button(ui, egui_phosphor::regular::PLUS)
-                .on_hover_text("Nouvelle session")
-                .clicked()
-        {
-            acts.push(Act::New {
-                cwd: g.key.clone(),
-                title: g.title.clone(),
-            });
+    fn header(&mut self, ui: &mut Ui, g: &Group, h: f32, acts: &mut Vec<Act>) {
+        let t = crate::theme::get();
+        let (full, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(full.left() + 8.0, full.bottom() - ROW_H),
+            egui::pos2(full.right() - 8.0, full.bottom()),
+        );
+        let id = ui.id().with(("hdr", &g.key));
+        let r = ui.interact(rect, id, Sense::click());
+        let by_project = self.by == GroupBy::Project;
+        let hov = ui.rect_contains_pointer(rect);
+        let p = ui.painter().clone();
+        let cy = rect.center().y;
+        let collapsed = self.collapsed.contains(&g.key);
+        let mut x = rect.left() + 6.0;
+        let caret = if collapsed { CARET_RIGHT } else { CARET_DOWN };
+        p.text(
+            egui::pos2(x, cy),
+            Align2::LEFT_CENTER,
+            caret,
+            crate::theme::icon(12.0),
+            t.ink_muted,
+        );
+        x += 18.0;
+        if by_project {
+            p.text(
+                egui::pos2(x, cy),
+                Align2::LEFT_CENTER,
+                FOLDER,
+                crate::theme::icon(14.0),
+                t.ink_muted,
+            );
+        } else {
+            let st = STATUSES.iter().find(|s| s.label() == g.key).copied();
+            p.circle_filled(egui::pos2(x + 6.0, cy), 3.5, dot_color(st));
         }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let arrow = if self.collapsed.contains(&g.key) {
-                "\u{25b8}"
-            } else {
-                "\u{25be}"
-            };
-            ui.add_space(16.0);
-            let r = ui.add(
-                egui::Label::new(
-                    RichText::new(format!("{arrow} {}", g.title.to_uppercase()))
-                        .font(crate::theme::bold(crate::theme::SIZE_LABEL))
-                        .extra_letter_spacing(0.7)
-                        .color(crate::theme::get().ink_faint),
-                )
-                .sense(egui::Sense::click())
-                .truncate(),
+        x += 22.0;
+        let count = galley(
+            ui,
+            &g.items.len().to_string(),
+            SIZE_SMALL,
+            t.ink_muted,
+            f32::INFINITY,
+        );
+        let max_name = (rect.right() - 36.0 - x - count.size().x - 6.0).max(20.0);
+        let name = galley(ui, &g.title, 0.0, t.ink, max_name);
+        let nw = name.size().x;
+        p.galley(egui::pos2(x, cy - name.size().y / 2.0), name, t.ink);
+        p.galley(
+            egui::pos2(x + nw + 6.0, cy - count.size().y / 2.0),
+            count,
+            t.ink_muted,
+        );
+        let mut plus_clicked = false;
+        if hov && by_project && !g.sub.is_empty() {
+            let b = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 16.0, cy),
+                egui::vec2(24.0, 24.0),
             );
-            if r.clicked() {
-                acts.push(Act::Toggle(g.key.clone()));
+            let br = ui.interact(b, id.with("new"), Sense::click());
+            if br.hovered() {
+                p.rect_filled(b, crate::theme::RADIUS_BTN, crate::theme::HOVER);
             }
-            let muted = crate::theme::get().ink_muted;
-            ui.add(
-                egui::Label::new(
-                    RichText::new(g.items.len().to_string())
-                        .small()
-                        .color(muted),
-                )
-                .wrap_mode(egui::TextWrapMode::Extend),
+            p.text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                PLUS,
+                crate::theme::icon(14.0),
+                t.ink_soft,
             );
-            if !g.sub.is_empty() {
-                let t = RichText::new(&g.sub).small().color(muted);
-                ui.add(egui::Label::new(t).truncate());
+            plus_clicked = br.clicked();
+            if plus_clicked {
+                acts.push(Act::New {
+                    cwd: g.sub.clone(),
+                    title: g.title.clone(),
+                });
             }
-        });
+            br.on_hover_text("Nouvelle session");
+        }
+        if by_project {
+            r.clone().on_hover_text(&g.sub);
+        }
+        if r.clicked() && !plus_clicked {
+            acts.push(Act::Toggle(g.key.clone()));
+        }
     }
 
     fn row(
@@ -812,18 +920,89 @@ impl SessionsPage {
         let cwd = clean_cwd(&s.cwd).to_string();
         let title = title_of(s, metas);
         let th = crate::theme::get();
-        let running = self.running.contains(&s.id);
-        if running {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(r, 0, th.card);
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())),
-                0,
-                th.accent,
+        let open = self.running.contains(&s.id);
+        let (full, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), Sense::hover());
+        let r = full.shrink2(egui::vec2(8.0, 0.0));
+        let fill = egui::Rect::from_min_max(egui::pos2(r.left() + 14.0, r.top()), r.right_bottom());
+        if self.rename.as_ref().is_some_and(|(id, _)| *id == s.id) {
+            if let Some((_, buf)) = self.rename.as_mut() {
+                let te = ui.put(
+                    fill.shrink2(egui::vec2(4.0, 2.0)),
+                    egui::TextEdit::singleline(buf),
+                );
+                te.request_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.rename = None;
+                } else if te.lost_focus() {
+                    acts.push(Act::Rename(s.id.clone(), buf.clone()));
+                    self.rename = None;
+                }
+            }
+            return;
+        }
+        let exists = *self
+            .exists
+            .entry(cwd.clone())
+            .or_insert_with(|| !cwd.is_empty() && Path::new(&cwd).is_dir());
+        let resp = ui.interact(fill, ui.id().with(("row", &s.id)), Sense::click());
+        let hov = resp.hovered();
+        let p = ui.painter().clone();
+        if hov || open {
+            p.rect_filled(fill, 7, th.raised);
+        }
+        let cy = fill.center().y;
+        p.circle_filled(
+            egui::pos2(fill.left() + 11.0, cy),
+            3.5,
+            dot_color(meta.status),
+        );
+        let ago_s = ago(&s.modified, now);
+        let time = galley(
+            ui,
+            ago_s.trim_start_matches("il y a "),
+            SIZE_SMALL,
+            th.ink_muted,
+            f32::INFINITY,
+        );
+        let mut right = fill.right() - 8.0 - time.size().x;
+        p.galley(
+            egui::pos2(right, cy - time.size().y / 2.0),
+            time,
+            th.ink_muted,
+        );
+        if in_worktree(&cwd) {
+            right -= 18.0;
+            p.text(
+                egui::pos2(right + 14.0, cy),
+                Align2::RIGHT_CENTER,
+                GIT_BRANCH,
+                crate::theme::icon(13.0),
+                th.ink_muted,
             );
         }
-        ui.add_space(12.0);
-        ui.menu_button("\u{22ef}", |ui| {
+        let pin_w = if meta.pinned { 18.0 } else { 0.0 };
+        let tx = fill.left() + 24.0;
+        let col = if hov || open { th.ink } else { th.ink_soft };
+        let tg = galley(
+            ui,
+            &title,
+            SIZE_BODY,
+            col,
+            (right - 10.0 - pin_w - tx).max(20.0),
+        );
+        let tw = tg.size().x;
+        p.galley(egui::pos2(tx, cy - tg.size().y / 2.0), tg, col);
+        if meta.pinned {
+            p.text(
+                egui::pos2(tx + tw + 5.0, cy),
+                Align2::LEFT_CENTER,
+                PUSH_PIN,
+                crate::theme::icon(12.0),
+                th.ink_muted,
+            );
+        }
+        resp.context_menu(|ui| {
             for st in STATUSES {
                 if ui.button(st.label()).clicked() {
                     acts.push(Act::Status(s.id.clone(), Some(st)));
@@ -843,86 +1022,44 @@ impl SessionsPage {
                 acts.push(Act::Rename(s.id.clone(), String::new()));
                 ui.close_menu();
             }
+            let pin = if meta.pinned {
+                "Désépingler"
+            } else {
+                "Épingler"
+            };
+            if ui.button(pin).clicked() {
+                acts.push(Act::Pin(s.id.clone()));
+                ui.close_menu();
+            }
         });
-        if ui
-            .selectable_label(meta.pinned, "\u{2605}")
-            .on_hover_text("Épingler en tête du groupe")
-            .clicked()
-        {
-            acts.push(Act::Pin(s.id.clone()));
-        }
-        let exists = *self
-            .exists
-            .entry(cwd.clone())
-            .or_insert_with(|| !cwd.is_empty() && Path::new(&cwd).is_dir());
-        if ui
-            .add_enabled(
-                exists,
-                egui::Button::new(if running { "Ouvrir" } else { "Reprendre" }),
-            )
-            .on_disabled_hover_text("Le dossier de cette session n'existe plus")
-            .on_hover_text(format!("claude --resume {}", s.id))
-            .clicked()
-        {
+        if resp.clicked() && exists {
             acts.push(Act::Resume {
-                cwd,
+                cwd: cwd.clone(),
                 id: s.id.clone(),
                 title: title.clone(),
             });
         }
-        if let Some(st) = meta.status {
-            ui::pill(ui, st.label(), st.tone());
-        }
-        let ep = if s.entrypoint == "claude-desktop" {
-            "desktop"
-        } else {
-            "cli"
-        };
-        ui::pill(ui, ep, Tone::Muted);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
-                let renaming = self.rename.as_mut().filter(|(id, _)| *id == s.id);
-                if let Some((_, buf)) = renaming {
-                    let r = ui.add(egui::TextEdit::singleline(buf).desired_width(f32::INFINITY));
-                    r.request_focus();
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        self.rename = None;
-                    } else if r.lost_focus() {
-                        acts.push(Act::Rename(s.id.clone(), buf.clone()));
-                        self.rename = None;
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        let tone = if running {
-                            Tone::Ok
-                        } else {
-                            meta.status.map_or(Tone::Muted, |st| st.tone())
-                        };
-                        ui::dot(ui, tone);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&title).font(crate::theme::medium(13.0)),
-                            )
-                            .truncate(),
-                        );
-                    });
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let m = |t: String| RichText::new(t).size(12.0).color(th.ink_muted);
-                    if let Some(b) = s.git_branch.clone().filter(|b| !b.is_empty()) {
-                        ui.add(egui::Label::new(m(b).monospace()).truncate());
-                    }
-                    ui.label(m(ago(&s.modified, now)));
-                    if let Some(md) = s.model.clone() {
-                        ui.label(m(md));
-                    }
-                    if let Some(c) = s.cost_usd {
-                        ui.label(m(usd(c)).color(th.success));
-                    }
-                });
-            });
+        resp.on_hover_ui(|ui| {
+            ui.set_max_width(420.0);
+            ui.label(meta.status.map_or("sans statut", |st| st.label()));
+            if let Some(b) = s.git_branch.as_deref().filter(|b| !b.is_empty()) {
+                ui::muted(ui, &format!("branche {b}"));
+            }
+            ui::muted(ui, &cwd);
+            if !exists {
+                ui.colored_label(
+                    Tone::Danger.color(),
+                    "Le dossier de cette session n'existe plus",
+                );
+            }
+            let mut m = vec![ago_s.clone()];
+            m.extend(s.model.clone());
+            m.extend(s.cost_usd.map(usd));
+            ui::muted(ui, &m.join(" · "));
+            let fp: String = s.first_prompt.chars().take(300).collect();
+            if !fp.trim().is_empty() {
+                ui.label(fp);
+            }
         });
     }
 
@@ -1009,6 +1146,29 @@ mod tests {
     }
     fn total(g: &[Group]) -> usize {
         g.iter().map(|g| g.items.len()).sum()
+    }
+
+    #[test]
+    fn worktree_sessions_group_under_repo_root() {
+        let r = project_root;
+        assert_eq!(
+            r("D:\\AIDP\\.claude\\worktrees\\aidp-desk-redesign-cff5bd"),
+            "D:\\AIDP"
+        );
+        assert_eq!(r("D:\\AIDP\\.CLAUDE\\worktrees\\x\\sub"), "D:\\AIDP");
+        assert_eq!(r("D:/AIDP/.claude/worktrees/x"), "D:/AIDP");
+        assert_eq!(r("D:\\p\\alpha"), "D:\\p\\alpha");
+        assert!(in_worktree("D:\\AIDP\\.claude\\worktrees\\x") && !in_worktree("D:\\AIDP\\"));
+        let d = vec![
+            s("a", "D:\\AIDP", "x", "2026-01-01"),
+            s("b", "d:/aidp/.claude/worktrees/w1", "y", "2026-01-02"),
+            s("c", "D:\\AIDP\\", "z", "2026-01-03"),
+        ];
+        let g = build(&d, &Metas::default(), "", Filter::All, GroupBy::Project);
+        assert_eq!(
+            (g.len(), g[0].items.len(), g[0].title.as_str()),
+            (1, 3, "AIDP")
+        );
     }
 
     #[test]
