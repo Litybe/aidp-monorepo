@@ -136,8 +136,6 @@ pub enum TermRequest {
         id: String,
         title: String,
     },
-    /// A new Claude session in `cwd`.
-    Claude { cwd: String, title: String },
     /// A Claude tab opened at once, started when daemon action `action` answers with the worktree `path`.
     ClaudePending { action: String, title: String },
 }
