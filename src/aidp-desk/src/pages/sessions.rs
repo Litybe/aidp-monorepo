@@ -352,6 +352,8 @@ struct Dlg {
     base: String,
     branch: String,
     err: String,
+    /// Native folder picker running on its own thread.
+    pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
 }
 
 /// `GET /api/git/branches?path=`.
@@ -457,6 +459,7 @@ impl SessionsPage {
                 base: String::new(),
                 branch: format!("claude/{:x}", now_ms() as u64 & 0xff_ffff),
                 err: String::new(),
+                pick: None,
             });
         }
         ui.add_space(4.0);
@@ -534,6 +537,20 @@ impl SessionsPage {
                     .unwrap_or_default();
             }
         }
+        if let Some(rx) = &d.pick {
+            match rx.try_recv() {
+                Ok(p) => {
+                    d.pick = None;
+                    if let Some(p) = p {
+                        d.folder = p.to_string_lossy().into_owned();
+                        d.fetch_for = d.folder.clone();
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => d.pick = None,
+            }
+        }
+        let mut browse = false;
         let (mut go, mut cancel) = (false, false);
         let esc = ui::modal(cx.ctx, "sessions_new", "Nouvelle session", |ui| {
             ui.label("Dossier de travail");
@@ -547,12 +564,21 @@ impl SessionsPage {
                             d.fetch_for = f.clone();
                         }
                     }
+                    ui.separator();
+                    browse |= ui.selectable_label(false, "Nouveau dossier…").clicked();
                 });
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut d.folder)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("ou un chemin"),
-            );
+            let r = ui
+                .horizontal(|ui| {
+                    browse |= ui
+                        .add_enabled(d.pick.is_none(), egui::Button::new("Parcourir…"))
+                        .clicked();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut d.folder)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("ou un chemin"),
+                    )
+                })
+                .inner;
             if !r.has_focus() {
                 d.fetch_for = d.folder.trim().to_string();
             }
@@ -598,6 +624,24 @@ impl SessionsPage {
                 cancel = ui.button("Annuler").clicked();
             });
         });
+        if browse && d.pick.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let start = d.folder.trim().to_string();
+            let ctx = cx.ctx.clone();
+            std::thread::spawn(move || {
+                let mut dlg = rfd::FileDialog::new();
+                if Path::new(&start).is_dir() {
+                    dlg = dlg.set_directory(&start);
+                }
+                let _ = tx.send(dlg.pick_folder());
+                ctx.request_repaint();
+            });
+            d.pick = Some(rx);
+        }
+        if d.pick.is_some() {
+            cx.ctx
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let folder = d.folder.trim().to_string();
         if go && !Path::new(&folder).is_dir() {
             d.err = "Dossier introuvable.".into();
