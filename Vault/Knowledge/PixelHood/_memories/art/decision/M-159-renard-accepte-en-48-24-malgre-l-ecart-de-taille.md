@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-19T14:25:35Z
-updated: 2026-11-19T14:25:35Z
+updated: 2026-11-20T08:48:02Z
 ---
 
 # Renard accepté en 48×24 malgré l'écart de taille et les coutures

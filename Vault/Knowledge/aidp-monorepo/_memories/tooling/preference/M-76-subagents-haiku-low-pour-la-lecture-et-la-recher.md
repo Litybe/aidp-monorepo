@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-13T22:14:16Z
-updated: 2026-11-19T16:29:40Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Subagents Haiku low pour la lecture et la recherche

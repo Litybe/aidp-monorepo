@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T21:59:10Z
-updated: 2026-11-19T16:29:40Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Un fix après un test Unity reçoit les échecs du test

@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-19T16:29:38Z
-updated: 2026-11-19T16:29:38Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Rejet d'un fix d'art : le step fix_approval n'accepte pas 'reject'

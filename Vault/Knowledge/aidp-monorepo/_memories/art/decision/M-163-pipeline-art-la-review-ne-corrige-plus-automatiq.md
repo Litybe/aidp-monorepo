@@ -12,9 +12,9 @@ tags:
 refs:
 - session:c9c29484-eb07-4303-9108-c6bde77282b3
 confidence: 0.9
-evidence: 1
+evidence: 2
 created: 2026-11-19T16:29:35Z
-updated: 2026-11-19T16:29:35Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Pipeline art : la review ne corrige plus automatiquement, elle demande l'approbation humaine

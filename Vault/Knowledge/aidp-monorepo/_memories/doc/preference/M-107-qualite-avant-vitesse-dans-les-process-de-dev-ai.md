@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T15:20:35Z
-updated: 2026-11-19T16:29:40Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Qualité avant vitesse dans les process de dev AIDP

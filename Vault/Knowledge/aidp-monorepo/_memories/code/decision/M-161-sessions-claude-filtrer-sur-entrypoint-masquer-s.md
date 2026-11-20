@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T15:46:10Z
-updated: 2026-11-19T15:46:10Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Sessions Claude : filtrer sur entrypoint, masquer sdk-cli

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T15:46:08Z
-updated: 2026-11-19T15:46:08Z
+updated: 2026-11-19T18:21:58Z
 ---
 
 # Terminal docké : pas de PTY, lancer powershell/cmd réels
