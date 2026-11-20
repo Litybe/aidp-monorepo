@@ -36,6 +36,7 @@ pub mod pr_status_keys;
 pub mod pr_workspace_holder;
 pub mod process;
 pub mod project_checkout;
+pub mod prompt_tags;
 pub mod question_reply;
 pub mod rag_mcp;
 pub mod runtime_api;
