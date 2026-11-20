@@ -38,7 +38,7 @@ impl Tone {
     /// Translucent fill for badges.
     pub fn soft(self) -> Color32 {
         let c = self.color();
-        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 38)
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 36)
     }
     /// Tone of a ticket / flow / run / session status string.
     pub fn of_status(status: &str) -> Tone {
@@ -66,8 +66,8 @@ pub fn section_title(ui: &mut Ui, title: &str) {
 pub fn section_label(ui: &mut Ui, text: &str) {
     ui.label(
         RichText::new(text.to_uppercase())
-            .size(10.5)
-            .extra_letter_spacing(0.8)
+            .font(theme::bold(theme::SIZE_LABEL))
+            .extra_letter_spacing(0.7)
             .color(theme::get().ink_faint),
     );
 }
@@ -77,28 +77,31 @@ pub fn dot(ui: &mut Ui, tone: Tone) {
     ui.painter().circle_filled(rect.center(), 3.5, tone.color());
 }
 
+/// Fixed-height (20 px), never-wrapping badge; the one place pills are drawn.
+pub fn pill_with(ui: &mut Ui, text: &str, fill: Color32, fg: Color32) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(
+        text.to_string(),
+        egui::FontId::proportional(theme::SIZE_SMALL),
+        fg,
+    );
+    let (rect, r) = ui.allocate_exact_size(
+        egui::vec2((g.size().x + 16.0).max(20.0), 20.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(rect, 10.0, fill);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
+    r
+}
+
 /// Rounded badge with a tone.
 pub fn pill(ui: &mut Ui, text: &str, tone: Tone) -> egui::Response {
-    egui::Frame::new()
-        .fill(tone.soft())
-        .corner_radius(99)
-        .inner_margin(egui::Margin::symmetric(8, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().color(tone.color()))
-        })
-        .response
+    pill_with(ui, text, tone.soft(), tone.color())
 }
 
 /// Neutral count badge.
 pub fn count_pill(ui: &mut Ui, n: usize) {
     let t = theme::get();
-    egui::Frame::new()
-        .fill(t.raised)
-        .corner_radius(99)
-        .inner_margin(egui::Margin::symmetric(7, 0))
-        .show(ui, |ui| {
-            ui.label(RichText::new(n.to_string()).small().color(t.ink_muted))
-        });
+    pill_with(ui, &n.to_string(), t.raised, t.ink_muted);
 }
 
 /// Padded surface.
@@ -110,7 +113,11 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .corner_radius(theme::RADIUS)
         .inner_margin(theme::CARD_PAD)
         // vertical: a card inside a row would otherwise lay its content out left to right.
-        .show(ui, |ui| ui.vertical(add).inner)
+        .show(ui, |ui| {
+            // Frame margins sit outside the width asked from the parent: shrink to fit exactly.
+            ui.set_width(ui.available_width());
+            ui.vertical(add).inner
+        })
         .inner
 }
 
@@ -192,17 +199,20 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
     let id = ui.make_persistent_id(("search", hint));
     let focused = ui.memory(|m| m.has_focus(id));
     egui::Frame::new()
-        .fill(t.panel)
+        .fill(t.canvas)
         .stroke(egui::Stroke::new(
             1.0,
-            if focused { t.accent } else { t.line },
+            if focused { t.accent } else { t.line_strong },
         ))
-        .corner_radius(theme::RADIUS)
-        .inner_margin(egui::Margin::symmetric(8, 2))
+        .corner_radius(theme::RADIUS_INPUT)
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
+            ui.set_min_height(theme::INPUT_H - 14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("\u{2315}").color(t.ink_faint));
+                ui.label(
+                    RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS).color(t.ink_faint),
+                );
                 ui.add(
                     egui::TextEdit::singleline(text)
                         .id(id)
@@ -226,7 +236,18 @@ pub fn confirm_button(ui: &mut Ui, id: &str, label: &str, tone: Tone) -> bool {
     let key = ui.make_persistent_id(("confirm", id));
     let armed = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     if !armed {
-        if ui.button(label).clicked() {
+        let first = if tone == Tone::Ok {
+            let t = theme::get();
+            egui::Button::new(
+                RichText::new(label)
+                    .color(t.on_accent)
+                    .font(theme::bold(13.0)),
+            )
+            .fill(t.success)
+        } else {
+            egui::Button::new(label)
+        };
+        if ui.add(first).clicked() {
             ui.data_mut(|d| d.insert_temp(key, true));
         }
         return false;
@@ -357,11 +378,33 @@ pub fn query_ui<T>(ui: &mut Ui, q: &Query<T>, add: impl FnOnce(&mut Ui, &T)) -> 
 /// Modal dialog; true when the user asked to close it (Escape / click outside). Draw only while open.
 pub fn modal(ctx: &egui::Context, id: &str, title: &str, add: impl FnOnce(&mut Ui)) -> bool {
     egui::Modal::new(egui::Id::new(id))
+        .frame(modal_frame(ctx))
         .show(ctx, |ui| {
             ui.set_width(420.0);
-            section_title(ui, title);
-            ui.add_space(theme::GAP);
+            modal_title(ui, title);
             add(ui);
         })
         .should_close()
+}
+
+/// Card surface of every dialog (modal, palette, run dialog).
+pub fn modal_frame(ctx: &egui::Context) -> egui::Frame {
+    let t = theme::get();
+    egui::Frame::new()
+        .fill(t.card)
+        .stroke(egui::Stroke::new(1.0, t.line_strong))
+        .corner_radius(theme::RADIUS_DIALOG)
+        .inner_margin(theme::CARD_PAD)
+        .shadow(ctx.style().visuals.window_shadow)
+}
+
+pub fn modal_title(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(theme::bold(15.0)));
+    ui.add_space(theme::GAP);
+}
+
+/// Dialog footer: right-to-left, so `add` draws the primary button first, then the ghost "Annuler".
+pub fn modal_footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(theme::GAP);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
 }

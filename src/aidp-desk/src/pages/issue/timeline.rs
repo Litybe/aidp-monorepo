@@ -580,7 +580,7 @@ pub fn timeline(
 fn doctor_status(s: &str) -> (&str, Tone) {
     match s {
         "detected" => ("détecté", Tone::Warn),
-        "investigating" => ("en investigation", Tone::Accent),
+        "investigating" => ("en investigation", Tone::Warn),
         "fixed" => ("corrigé", Tone::Ok),
         "action_failed" => ("action en échec", Tone::Danger),
         "needs_human" => ("intervention humaine", Tone::Warn),

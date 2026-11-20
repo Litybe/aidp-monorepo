@@ -161,11 +161,34 @@ pub fn pr_tab(
         q.state == State::Loading,
     );
     ui.add_space(theme::GAP);
-    checks(ui, cx, status, repo, number, acts.fix);
-    ui.add_space(theme::GAP);
-    conversation(ui, cx, st, md, &detail, repo, number, &acts);
-    ui.add_space(theme::GAP);
-    fix_panel(ui, cx, st, repo, number, &acts);
+    let w = ui.available_width();
+    if w >= 900.0 {
+        let right = 300.0;
+        let left = w - right - theme::CARD_GAP;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::CARD_GAP;
+            ui.allocate_ui_with_layout(
+                egui::vec2(left, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    conversation(ui, cx, st, md, &detail, repo, number, &acts);
+                    ui.add_space(theme::GAP);
+                    fix_panel(ui, cx, st, repo, number, &acts);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(right, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| checks(ui, cx, status, repo, number, acts.fix),
+            );
+        });
+    } else {
+        checks(ui, cx, status, repo, number, acts.fix);
+        ui.add_space(theme::GAP);
+        conversation(ui, cx, st, md, &detail, repo, number, &acts);
+        ui.add_space(theme::GAP);
+        fix_panel(ui, cx, st, repo, number, &acts);
+    }
     ui.add_space(theme::GAP);
     ui::section_title(ui, "Fichiers");
     match status.head.sha.as_deref().filter(|s| !s.is_empty()) {
@@ -277,12 +300,8 @@ fn merge_block(
     match merge_route(flow, s) {
         MergeRoute::Flow(step) => {
             let id = format!("pr-merge-step:{key}");
-            if ui::confirm_button(
-                ui,
-                &id,
-                &format!("Approuver le merge : {target}"),
-                Tone::Danger,
-            ) {
+            merge_title(ui, &target);
+            if ui::confirm_button(ui, &id, "Merger", Tone::Ok) {
                 cx.post(
                     &id,
                     &format!("/flows/{}/steps/{}/approve", enc(key), enc(&step)),
@@ -298,7 +317,8 @@ fn merge_block(
         MergeRoute::Direct => match s.head.sha.as_deref().filter(|h| !h.is_empty()) {
             Some(sha) => {
                 let id = format!("pr-merge:{key}");
-                if ui::confirm_button(ui, &id, &format!("Merger {target}"), Tone::Danger) {
+                merge_title(ui, &target);
+                if ui::confirm_button(ui, &id, "Merger", Tone::Ok) {
                     cx.post(
                         &id,
                         &pr_path("merge"),
@@ -325,6 +345,11 @@ fn merge_block(
     }
 }
 
+fn merge_title(ui: &mut Ui, target: &str) {
+    ui.label(RichText::new("Approuver le merge").family(theme::bold_family()));
+    ui::muted(ui, target);
+}
+
 fn check_tone(k: CheckKind) -> Tone {
     match k {
         CheckKind::Pass => Tone::Ok,
@@ -335,54 +360,58 @@ fn check_tone(k: CheckKind) -> Tone {
 }
 
 fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_fix: bool) {
-    let (sum, tone) = check_summary(&s.checks.runs, &s.checks.verdict);
-    ui.horizontal_wrapped(|ui| {
-        ui::section_title(ui, "Checks");
-        ui::pill(ui, &sum, tone);
-    });
-    for r in &s.checks.runs {
-        let k = check_kind(r);
-        ui.horizontal(|ui| {
-            ui::dot(ui, check_tone(k));
-            ui.label(&r.name);
-            ui.label(
-                RichText::new(
-                    r.conclusion
-                        .as_deref()
-                        .filter(|c| !c.is_empty())
-                        .unwrap_or(&r.status)
-                        .to_lowercase(),
-                )
-                .small()
-                .color(theme::get().ink_muted),
-            );
-            if let Some(u) = r.url.as_deref().filter(|u| !u.is_empty()) {
-                ui.hyperlink_to("détails", u);
-            }
-            if k == CheckKind::Fail && can_fix {
-                cx.action_button(
-                    ui,
-                    &format!("pr-fix-check:{repo}#{number}:{}", r.name),
-                    "Renvoyer à l'agent",
-                    &pr_path("fix"),
-                    Some(fix_body(repo, number, &[], &[], &check_note(r, ""))),
-                    Some("Session de correction lancée"),
+    ui::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (sum, tone) = check_summary(&s.checks.runs, &s.checks.verdict);
+        ui.horizontal_wrapped(|ui| {
+            ui::section_title(ui, "Checks");
+            ui::pill(ui, &sum, tone);
+        });
+        for r in &s.checks.runs {
+            let k = check_kind(r);
+            ui.horizontal(|ui| {
+                ui::dot(ui, check_tone(k));
+                ui.label(&r.name);
+                ui.label(
+                    RichText::new(
+                        r.conclusion
+                            .as_deref()
+                            .filter(|c| !c.is_empty())
+                            .unwrap_or(&r.status)
+                            .to_lowercase(),
+                    )
+                    .monospace()
+                    .size(11.0)
+                    .color(theme::get().ink_muted),
+                );
+                if let Some(u) = r.url.as_deref().filter(|u| !u.is_empty()) {
+                    ui.hyperlink_to("détails", u);
+                }
+                if k == CheckKind::Fail && can_fix {
+                    cx.action_button(
+                        ui,
+                        &format!("pr-fix-check:{repo}#{number}:{}", r.name),
+                        "Renvoyer à l'agent",
+                        &pr_path("fix"),
+                        Some(fix_body(repo, number, &[], &[], &check_note(r, ""))),
+                        Some("Session de correction lancée"),
+                    );
+                }
+            });
+        }
+        let blocking: Vec<_> = s.gate.items.iter().filter(|i| !i.ok).collect();
+        if !blocking.is_empty() && s.state == "open" {
+            ui.add_space(4.0);
+            ui::muted(ui, "Porte de merge :");
+            for i in blocking {
+                ui.label(
+                    RichText::new(format!("• {}", gate_label(&i.id)))
+                        .small()
+                        .color(Tone::Warn.color()),
                 );
             }
-        });
-    }
-    let blocking: Vec<_> = s.gate.items.iter().filter(|i| !i.ok).collect();
-    if !blocking.is_empty() && s.state == "open" {
-        ui.add_space(4.0);
-        ui::muted(ui, "Porte de merge :");
-        for i in blocking {
-            ui.label(
-                RichText::new(format!("• {}", gate_label(&i.id)))
-                    .small()
-                    .color(Tone::Warn.color()),
-            );
         }
-    }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-const COL_W: f32 = 256.0;
+const COL_W: f32 = 264.0;
 const STRIP_W: f32 = 36.0;
 const ACTIVE_FLOW: [&str; 4] = ["running", "pausing", "waiting_human", "waiting_external"];
 
@@ -230,17 +230,12 @@ impl BoardPage {
         let counts = c.counts;
         let (milestones, labels) = (c.milestones.clone(), c.labels.clone());
         ui.horizontal_wrapped(|ui| {
-            for (i, (kind, label)) in [(Kind::All, "Tous"), (Kind::Dev, "Dev"), (Kind::Bug, "Bugs")]
-                .into_iter()
-                .enumerate()
-            {
-                if ui
-                    .selectable_label(self.filters.kind == kind, format!("{label} {}", counts[i]))
-                    .clicked()
-                {
-                    self.filters.kind = kind;
-                }
-            }
+            segmented(
+                ui,
+                &mut self.filters.kind,
+                &[(Kind::All, "Tous"), (Kind::Dev, "Dev"), (Kind::Bug, "Bugs")],
+                counts,
+            );
             ui::search_field(ui, &mut self.filters.query, "Titre ou #numéro", 140.0);
             let route_name = ROUTES
                 .iter()
@@ -390,6 +385,38 @@ impl BoardPage {
     }
 }
 
+/// Segmented control: raised pill on the active segment, count after each label.
+fn segmented(ui: &mut Ui, cur: &mut Kind, items: &[(Kind, &str)], counts: [usize; 3]) {
+    let t = theme::get();
+    egui::Frame::new()
+        .fill(t.card)
+        .stroke(egui::Stroke::new(1.0, t.line))
+        .corner_radius(8)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for (i, (kind, label)) in items.iter().enumerate() {
+                    let on = cur == kind;
+                    let text =
+                        RichText::new(format!("{label} {}", counts[i])).font(theme::medium(12.5));
+                    let b = egui::Button::new(text.color(if on { t.ink } else { t.ink_soft }))
+                        .fill(if on {
+                            t.raised
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        })
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(6)
+                        .min_size(egui::vec2(0.0, 24.0));
+                    if ui.add(b).clicked() {
+                        *cur = *kind;
+                    }
+                }
+            });
+        });
+}
+
 /// Combo with an « all » entry; `current` empty = all.
 fn pick<'a>(
     ui: &mut Ui,
@@ -428,12 +455,15 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
                         ui.allocate_ui_with_layout(egui::vec2(COL_W, h), top_down, |ui| {
                             ui.set_width(COL_W);
                             ui.horizontal(|ui| {
-                                ui.add_space(2.0);
-                                ui::dot(ui, col.tone());
-                                ui.label(
-                                    RichText::new(label).small().color(theme::get().ink_muted),
+                                ui.add_space(4.0);
+                                let (r, _) = ui.allocate_exact_size(
+                                    egui::vec2(8.0, 14.0),
+                                    egui::Sense::hover(),
                                 );
-                                ui::count_pill(ui, idx.len());
+                                ui.painter()
+                                    .circle_filled(r.center(), 4.0, col.tone().color());
+                                ui.label(RichText::new(label).font(theme::bold(12.5)));
+                                ui::muted(ui, &idx.len().to_string());
                             });
                             ui.add_space(2.0);
                             ui.spacing_mut().item_spacing.y = 10.0;

@@ -857,7 +857,7 @@ fn leaf(id: u32, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
     if !focused {
         std::mem::swap(cx.nav, &mut sl.nav);
     }
-    if focused {
+    if focused && !v.sole {
         ui.painter().rect_stroke(
             rect.shrink(1.0),
             0.0,

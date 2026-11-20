@@ -108,95 +108,108 @@ impl RunDialog {
             }
         }
         let st = cx.action_state(&self.id);
-        let resp = egui::Modal::new(egui::Id::new("run-dialog")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            crate::ui::section_title(ui, "Nouveau run");
-            ui.add_space(theme::GAP);
-            let list = templates.data.as_deref().map(|l| &l.0[..]);
-            let Some(list) = list else {
-                if templates.error.is_some() {
-                    ui::muted(ui, "Lancement manuel : bientôt disponible");
-                } else {
-                    ui::muted(ui, "Chargement…");
-                }
-                close = ui.button("Annuler").clicked();
-                return;
-            };
-            let Some(sel) = list.iter().find(|t| t.id == self.template).or(list.first()) else {
-                ui::muted(ui, "Aucun pipeline.");
-                close = ui.button("Annuler").clicked();
-                return;
-            };
-            let sel_id = sel.id.clone();
-            let inputs = forms::inputs_of(&sel.inputs);
-            ui.label("Pipeline *");
-            egui::ComboBox::from_id_salt("rd-template")
-                .width(380.0)
-                .selected_text(sel.name.clone().unwrap_or(sel_id.clone()))
-                .show_ui(ui, |ui| {
-                    for t in list {
+        let resp = egui::Modal::new(egui::Id::new("run-dialog"))
+            .frame(crate::ui::modal_frame(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                crate::ui::modal_title(ui, "Nouveau run");
+                ui.add_space(theme::GAP);
+                let list = templates.data.as_deref().map(|l| &l.0[..]);
+                let Some(list) = list else {
+                    if templates.error.is_some() {
+                        ui::muted(ui, "Lancement manuel : bientôt disponible");
+                    } else {
+                        ui::muted(ui, "Chargement…");
+                    }
+                    close = ui.button("Annuler").clicked();
+                    return;
+                };
+                let Some(sel) = list.iter().find(|t| t.id == self.template).or(list.first()) else {
+                    ui::muted(ui, "Aucun pipeline.");
+                    close = ui.button("Annuler").clicked();
+                    return;
+                };
+                let sel_id = sel.id.clone();
+                let inputs = forms::inputs_of(&sel.inputs);
+                ui.label("Pipeline *");
+                egui::ComboBox::from_id_salt("rd-template")
+                    .width(380.0)
+                    .selected_text(sel.name.clone().unwrap_or(sel_id.clone()))
+                    .show_ui(ui, |ui| {
+                        for t in list {
+                            if ui
+                                .selectable_label(
+                                    t.id == sel_id,
+                                    t.name.as_deref().unwrap_or(&t.id),
+                                )
+                                .clicked()
+                            {
+                                self.template = t.id.clone();
+                                self.values.clear();
+                            }
+                        }
+                    });
+                let plist = projects.as_deref().map_or(&[][..], |l| &l.0[..]);
+                let project = self
+                    .project
+                    .clone()
+                    .or_else(|| {
+                        cx.project
+                            .clone()
+                            .filter(|p| plist.iter().any(|x| &x.id == p))
+                    })
+                    .or_else(|| plist.first().map(|p| p.id.clone()))
+                    .unwrap_or_default();
+                ui.label("Projet");
+                egui::ComboBox::from_id_salt("rd-project")
+                    .width(380.0)
+                    .selected_text(
+                        plist
+                            .iter()
+                            .find(|p| p.id == project)
+                            .map_or("— par défaut —", |p| p.name.as_str()),
+                    )
+                    .show_ui(ui, |ui| {
                         if ui
-                            .selectable_label(t.id == sel_id, t.name.as_deref().unwrap_or(&t.id))
+                            .selectable_label(project.is_empty(), "— par défaut —")
                             .clicked()
                         {
-                            self.template = t.id.clone();
-                            self.values.clear();
+                            self.project = Some(String::new());
                         }
-                    }
-                });
-            let plist = projects.as_deref().map_or(&[][..], |l| &l.0[..]);
-            let project = self
-                .project
-                .clone()
-                .or_else(|| {
-                    cx.project
-                        .clone()
-                        .filter(|p| plist.iter().any(|x| &x.id == p))
-                })
-                .or_else(|| plist.first().map(|p| p.id.clone()))
-                .unwrap_or_default();
-            ui.label("Projet");
-            egui::ComboBox::from_id_salt("rd-project")
-                .width(380.0)
-                .selected_text(
-                    plist
-                        .iter()
-                        .find(|p| p.id == project)
-                        .map_or("— par défaut —", |p| p.name.as_str()),
-                )
-                .show_ui(ui, |ui| {
+                        for p in plist {
+                            if ui.selectable_label(p.id == project, &p.name).clicked() {
+                                self.project = Some(p.id.clone());
+                            }
+                        }
+                    });
+                track_ui(ui, &mut self.track, "rd-track");
+                for i in &inputs {
+                    input_ui(ui, i, &mut self.values);
+                }
+                let body = forms::build_inputs(&inputs, &self.values);
+                let missing = forms::missing_required(&inputs, &body);
+                Self::error_ui(ui, &st);
+                ui.add_space(theme::GAP);
+                ui::modal_footer(ui, |ui| {
+                    let pending = st == ActionState::Pending;
+                    let label = if pending { "Envoi…" } else { "Lancer" };
                     if ui
-                        .selectable_label(project.is_empty(), "— par défaut —")
+                        .add_enabled(
+                            !pending && !missing,
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .color(theme::get().on_accent)
+                                    .font(theme::bold(13.0)),
+                            )
+                            .fill(theme::get().accent),
+                        )
                         .clicked()
                     {
-                        self.project = Some(String::new());
+                        send = Some(forms::global_run_body(&sel_id, &project, &self.track, body));
                     }
-                    for p in plist {
-                        if ui.selectable_label(p.id == project, &p.name).clicked() {
-                            self.project = Some(p.id.clone());
-                        }
-                    }
+                    close = ui::ghost_button(ui, "Annuler").clicked();
                 });
-            track_ui(ui, &mut self.track, "rd-track");
-            for i in &inputs {
-                input_ui(ui, i, &mut self.values);
-            }
-            let body = forms::build_inputs(&inputs, &self.values);
-            let missing = forms::missing_required(&inputs, &body);
-            Self::error_ui(ui, &st);
-            ui.add_space(theme::GAP);
-            ui.horizontal(|ui| {
-                close = ui.button("Annuler").clicked();
-                let pending = st == ActionState::Pending;
-                let label = if pending { "Envoi…" } else { "Lancer" };
-                if ui
-                    .add_enabled(!pending && !missing, egui::Button::new(label))
-                    .clicked()
-                {
-                    send = Some(forms::global_run_body(&sel_id, &project, &self.track, body));
-                }
             });
-        });
         if let Some(body) = send {
             self.sent = true;
             cx.post(&self.id, "/runs/start", Some(body), None);
@@ -291,100 +304,108 @@ impl RunDialog {
         };
         let mut close = false;
         let mut send = None;
-        let resp = egui::Modal::new(egui::Id::new("run-dialog")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            crate::ui::section_title(ui, &format!("Lancer un run — {number}"));
-            if let Some(t) = ticket {
-                ui::muted(ui, &t.summary);
-            }
-            ui.add_space(theme::GAP);
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.flow_mode, true, "Flow");
-                ui.radio_value(&mut self.flow_mode, false, "Pipeline seul");
-            });
-            if self.flow_mode {
-                ui.label("Flow *");
-                egui::ComboBox::from_id_salt("rd-flow")
-                    .width(380.0)
-                    .selected_text(if flow.is_empty() {
-                        "— choisir —".into()
-                    } else {
-                        name_of(&flow)
-                    })
-                    .show_ui(ui, |ui| {
-                        for id in &dev {
-                            if ui.selectable_label(*id == flow, name_of(id)).clicked() {
-                                self.flow = Some(id.clone());
-                            }
-                        }
-                        if !test.is_empty() {
-                            ui.separator();
-                            ui::muted(ui, forms::TEST_FLOWS_LABEL);
-                            for id in &test {
+        let resp = egui::Modal::new(egui::Id::new("run-dialog"))
+            .frame(crate::ui::modal_frame(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                crate::ui::modal_title(ui, &format!("Lancer un run — {number}"));
+                if let Some(t) = ticket {
+                    ui::muted(ui, &t.summary);
+                }
+                ui.add_space(theme::GAP);
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.flow_mode, true, "Flow");
+                    ui.radio_value(&mut self.flow_mode, false, "Pipeline seul");
+                });
+                if self.flow_mode {
+                    ui.label("Flow *");
+                    egui::ComboBox::from_id_salt("rd-flow")
+                        .width(380.0)
+                        .selected_text(if flow.is_empty() {
+                            "— choisir —".into()
+                        } else {
+                            name_of(&flow)
+                        })
+                        .show_ui(ui, |ui| {
+                            for id in &dev {
                                 if ui.selectable_label(*id == flow, name_of(id)).clicked() {
                                     self.flow = Some(id.clone());
                                 }
                             }
-                        }
-                    });
-            } else {
-                ui.label("Pipeline *");
-                egui::ComboBox::from_id_salt("rd-template")
-                    .width(380.0)
-                    .selected_text(template.clone())
-                    .show_ui(ui, |ui| {
-                        for t in tlist {
-                            if ui
-                                .selectable_label(
-                                    t.id == template,
-                                    t.name.as_deref().unwrap_or(&t.id),
-                                )
-                                .clicked()
-                            {
-                                self.template = t.id.clone();
+                            if !test.is_empty() {
+                                ui.separator();
+                                ui::muted(ui, forms::TEST_FLOWS_LABEL);
+                                for id in &test {
+                                    if ui.selectable_label(*id == flow, name_of(id)).clicked() {
+                                        self.flow = Some(id.clone());
+                                    }
+                                }
                             }
-                        }
-                    });
-            }
-            track_ui(ui, &mut self.track, "rd-track");
-            let mut f = force;
-            if ui.checkbox(&mut f, "Forcer").changed() {
-                self.force = Some(f);
-            }
-            if !why.is_empty() {
-                ui.colored_label(Tone::Warn.color(), why);
-            }
-            if cap > 0.0 {
-                ui::muted(
-                    ui,
-                    &format!(
-                        "Plafond de la route {route} : {} tokens par ticket.",
-                        crate::format::tokens(cap)
-                    ),
-                );
-            }
-            Self::error_ui(ui, &st);
-            ui.add_space(theme::GAP);
-            ui.horizontal(|ui| {
-                close = ui.button("Annuler").clicked();
-                let target = if self.flow_mode { &flow } else { &template };
-                let pending = st == ActionState::Pending;
-                if ui
-                    .add_enabled(
-                        !pending && !target.is_empty(),
-                        egui::Button::new(if pending { "Envoi…" } else { "Lancer" }),
-                    )
-                    .clicked()
-                {
-                    send = Some(forms::ticket_run_body(
-                        self.flow_mode.then_some(flow.as_str()),
-                        &template,
-                        &self.track,
-                        force,
-                    ));
+                        });
+                } else {
+                    ui.label("Pipeline *");
+                    egui::ComboBox::from_id_salt("rd-template")
+                        .width(380.0)
+                        .selected_text(template.clone())
+                        .show_ui(ui, |ui| {
+                            for t in tlist {
+                                if ui
+                                    .selectable_label(
+                                        t.id == template,
+                                        t.name.as_deref().unwrap_or(&t.id),
+                                    )
+                                    .clicked()
+                                {
+                                    self.template = t.id.clone();
+                                }
+                            }
+                        });
                 }
+                track_ui(ui, &mut self.track, "rd-track");
+                let mut f = force;
+                if ui.checkbox(&mut f, "Forcer").changed() {
+                    self.force = Some(f);
+                }
+                if !why.is_empty() {
+                    ui.colored_label(Tone::Warn.color(), why);
+                }
+                if cap > 0.0 {
+                    ui::muted(
+                        ui,
+                        &format!(
+                            "Plafond de la route {route} : {} tokens par ticket.",
+                            crate::format::tokens(cap)
+                        ),
+                    );
+                }
+                Self::error_ui(ui, &st);
+                ui.add_space(theme::GAP);
+                ui::modal_footer(ui, |ui| {
+                    let target = if self.flow_mode { &flow } else { &template };
+                    let pending = st == ActionState::Pending;
+                    let label = if pending { "Envoi…" } else { "Lancer" };
+                    if ui
+                        .add_enabled(
+                            !pending && !target.is_empty(),
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .color(theme::get().on_accent)
+                                    .font(theme::bold(13.0)),
+                            )
+                            .fill(theme::get().accent),
+                        )
+                        .clicked()
+                    {
+                        send = Some(forms::ticket_run_body(
+                            self.flow_mode.then_some(flow.as_str()),
+                            &template,
+                            &self.track,
+                            force,
+                        ));
+                    }
+                    close = ui::ghost_button(ui, "Annuler").clicked();
+                });
             });
-        });
         if let Some(body) = send {
             self.sent = true;
             cx.post(&self.id, &format!("/tickets/{key}/start"), Some(body), None);
