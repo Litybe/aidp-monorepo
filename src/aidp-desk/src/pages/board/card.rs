@@ -16,7 +16,8 @@ use std::collections::HashMap;
 
 /// Fixed card height: `virtual_list` lays out only the visible rows.
 pub const ROW_H: f32 = 112.0;
-const PAD: f32 = 10.0;
+const PAD_X: f32 = 12.0;
+const PAD_Y: f32 = 11.0;
 
 const ACTIVE_FLOW: [&str; 4] = ["running", "pausing", "waiting_human", "waiting_external"];
 
@@ -127,7 +128,7 @@ fn confirm(text: String, key: &str, verb: &str, path: String, ok: &'static str) 
 /// Label and tone of a flow status worth showing on a card.
 fn flow_pill(status: &str) -> Option<(&'static str, Tone)> {
     Some(match status {
-        "running" => ("en cours", Tone::Accent),
+        "running" => ("en cours", Tone::Warn),
         "pausing" => ("mise en pause", Tone::Muted),
         "paused" => ("en pause", Tone::Muted),
         "waiting_human" => ("décision attendue", Tone::Warn),
@@ -137,24 +138,6 @@ fn flow_pill(status: &str) -> Option<(&'static str, Tone)> {
         "aborted" => ("interrompu", Tone::Danger),
         _ => return None,
     })
-}
-
-/// Status icon of a card, as a tone: column first, then the flow, then the working columns.
-fn icon_tone(t: &Ticket) -> Tone {
-    let col = column_of(t);
-    match col {
-        Some(Col::Blocked) => return Tone::Danger,
-        Some(Col::Merge | Col::Triage) => return Tone::Human,
-        _ => {}
-    }
-    match t.flow_summary.as_ref().map(|f| f.status.as_str()) {
-        Some("done" | "completed") => Tone::Ok,
-        Some("failed" | "escalated" | "aborted") => Tone::Danger,
-        Some("running" | "pausing" | "waiting_external") => Tone::Warn,
-        Some("waiting_human") => Tone::Human,
-        _ if matches!(col, Some(Col::Realisation | Col::Review | Col::Test)) => Tone::Warn,
-        _ => Tone::Muted,
-    }
 }
 
 pub fn cost_label(c: Option<&Cost>) -> String {
@@ -214,66 +197,48 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
         ui.cursor().min,
         egui::vec2(w, ROW_H),
     ));
-    let resp = ui
-        .allocate_ui(egui::vec2(w, ROW_H), |ui| {
-            egui::Frame::new()
-                .fill(if hovered { th.raised } else { th.card })
-                .stroke(egui::Stroke::new(1.0, th.line))
-                .corner_radius(theme::RADIUS)
-                .inner_margin(PAD)
-                .show(ui, |ui| {
-                    ui.set_width((w - 2.0 * PAD - 2.0).max(0.0));
-                    ui.set_height(ROW_H - 2.0 * PAD - 2.0);
-                    ui.shrink_clip_rect(ui.max_rect());
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.spacing_mut().interact_size.y = 20.0;
-                    ui.horizontal(|ui| {
-                        ui::dot(ui, icon_tone(t));
-                        if env.attention.contains(&t.key) {
-                            ui::pill(ui, "PR", Tone::Warn)
-                                .on_hover_text("La PR demande votre attention");
-                        }
-                        ui.label(
-                            RichText::new(&number)
-                                .monospace()
-                                .small()
-                                .color(th.ink_faint),
-                        );
-                        let (label, tone) = route_tone(route_of(t).id());
-                        ui::pill(ui, label, tone).on_hover_text(format!("Route {label}"));
+    ui.allocate_ui(egui::vec2(w, ROW_H), |ui| {
+        egui::Frame::new()
+            .fill(th.card)
+            .stroke(egui::Stroke::new(
+                1.0,
+                if hovered { th.accent } else { th.line },
+            ))
+            .corner_radius(theme::RADIUS)
+            .inner_margin(egui::Margin::symmetric(PAD_X as i8, PAD_Y as i8))
+            .show(ui, |ui| {
+                ui.set_width((w - 2.0 * PAD_X - 2.0).max(0.0));
+                ui.set_height(ROW_H - 2.0 * PAD_Y - 2.0);
+                ui.shrink_clip_rect(ui.max_rect());
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&number).monospace().color(th.ink_muted));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().interact_size.y = 20.0;
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                        ui.menu_button("…", |ui| {
+                            ui.spacing_mut().interact_size.y = theme::BTN_H;
+                            menu(ui, t, env, out)
+                        })
+                        .response
+                        .on_hover_text(format!("Actions {number}"));
                         if bug {
                             ui::pill(ui, "BUG", Tone::Danger)
                                 .on_hover_text("Bug : lane dédiée, testé en priorité");
                         }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().interact_size.y = 20.0;
-                            ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
-                            ui.menu_button("…", |ui| {
-                                ui.spacing_mut().interact_size.y = theme::BTN_H;
-                                menu(ui, t, env, out)
-                            })
-                            .response
-                            .on_hover_text(format!("Actions {number}"));
-                        });
+                        let (label, tone) = route_tone(route_of(t).id());
+                        ui::pill(ui, label, tone).on_hover_text(format!("Route {label}"));
+                        if env.attention.contains(&t.key) {
+                            ui::pill(ui, "PR", Tone::Warn)
+                                .on_hover_text("La PR demande votre attention");
+                        }
                     });
-                    title(ui, t, out);
-                    status_line(ui, t, env);
                 });
-        })
-        .response;
-    if bug {
-        let r = resp.rect;
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + 3.0, r.max.y)),
-            egui::CornerRadius {
-                nw: theme::RADIUS,
-                sw: theme::RADIUS,
-                ne: 0,
-                se: 0,
-            },
-            Tone::Danger.color(),
-        );
-    }
+                title(ui, t, out);
+                status_line(ui, t, env);
+            });
+    });
 }
 
 /// Title on at most 2 lines; a click opens the issue.
@@ -281,7 +246,7 @@ fn title(ui: &mut Ui, t: &Ticket, out: &mut Vec<Cmd>) {
     let mut job = LayoutJob::single_section(
         display_title(&t.summary).to_string(),
         TextFormat {
-            font_id: egui::TextStyle::Body.resolve(ui.style()),
+            font_id: theme::medium(theme::SIZE_BODY),
             color: theme::get().ink,
             ..Default::default()
         },

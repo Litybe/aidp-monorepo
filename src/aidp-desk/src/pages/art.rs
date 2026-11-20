@@ -70,7 +70,7 @@ fn status_tone(s: &str) -> Tone {
     match s {
         "done" => Tone::Ok,
         "failed" => Tone::Danger,
-        "running" => Tone::Accent,
+        "running" => Tone::Warn,
         "paused" | "waiting_gate" => Tone::Warn,
         _ => Tone::Muted,
     }

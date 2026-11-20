@@ -87,7 +87,7 @@ pub fn task_checklist(ui: &mut Ui, tasks: &[AgentTask]) {
     for task in tasks {
         let (mark, color) = match task.status.as_str() {
             COMPLETED => ("☑", t.ink_faint),
-            IN_PROGRESS => ("▶", t.accent),
+            IN_PROGRESS => ("▶", t.running),
             _ => ("☐", t.ink_muted),
         };
         let mut text = RichText::new(format!("{mark} {}", task.subject))

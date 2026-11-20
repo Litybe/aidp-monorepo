@@ -25,27 +25,38 @@ pub struct Theme {
     pub info: Color32,
 }
 
+/// Row / button hover fill (selected rows use `raised`).
+pub const HOVER: Color32 = Color32::from_rgb(0x27, 0x2a, 0x30);
 pub const GAP: f32 = 8.0;
 pub const PAD: f32 = 12.0;
-pub const CARD_PAD: i8 = 14;
+pub const CARD_PAD: i8 = 16;
 pub const CARD_GAP: f32 = 12.0;
-pub const PAGE_MARGIN: i8 = 24;
-pub const RADIUS: u8 = 8;
-pub const RADIUS_BTN: u8 = 6;
-pub const RADIUS_DIALOG: u8 = 10;
-pub const SIDEBAR_W: f32 = 232.0;
-pub const TOPBAR_H: f32 = 40.0;
-pub const STATUSBAR_H: f32 = 26.0;
-pub const NAV_ROW_H: f32 = 30.0;
-pub const BTN_H: f32 = 28.0;
+pub const PAGE_MARGIN: i8 = 28;
+pub const RADIUS: u8 = 10;
+pub const RADIUS_BTN: u8 = 7;
+pub const RADIUS_INPUT: u8 = 8;
+pub const RADIUS_DIALOG: u8 = 12;
+pub const SIDEBAR_W: f32 = 240.0;
+pub const TOPBAR_H: f32 = 48.0;
+pub const STATUSBAR_H: f32 = 28.0;
+pub const NAV_ROW_H: f32 = 32.0;
+pub const BTN_H: f32 = 30.0;
+pub const INPUT_H: f32 = 32.0;
 pub const COLUMN_MAX_W: f32 = 980.0;
 
 pub const SIZE_BODY: f32 = 13.0;
 pub const SIZE_SMALL: f32 = 11.5;
-pub const SIZE_SECTION: f32 = 15.0;
+pub const SIZE_SECTION: f32 = 14.0;
+pub const SIZE_LABEL: f32 = 11.0;
+pub const SIZE_MONO: f32 = 12.0;
 pub const SIZE_PAGE: f32 = 20.0;
 
 pub const BOLD: &str = "bold";
+pub const MEDIUM: &str = "medium";
+
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(MEDIUM.into()))
+}
 
 pub fn bold_family() -> FontFamily {
     FontFamily::Name(BOLD.into())
@@ -66,63 +77,97 @@ pub fn alpha(c: Color32, a: u8) -> Color32 {
 pub fn get() -> &'static Theme {
     static T: OnceLock<Theme> = OnceLock::new();
     T.get_or_init(|| {
-        let accent = hex(0xe5, 0xa1, 0x3a);
+        let accent = hex(0x6b, 0x9b, 0xff);
         Theme {
-            canvas: hex(0x0e, 0x0e, 0x0f),
-            panel: hex(0x14, 0x14, 0x15),
-            card: hex(0x1a, 0x1a, 0x1c),
-            raised: hex(0x22, 0x22, 0x25),
-            selected: hex(0x2a, 0x2a, 0x2e),
-            line: hex(0x26, 0x26, 0x29),
-            line_strong: hex(0x34, 0x34, 0x38),
-            ink: hex(0xed, 0xed, 0xed),
-            ink_soft: hex(0xc4, 0xc4, 0xc8),
-            ink_muted: hex(0xa1, 0xa1, 0xa6),
-            ink_faint: hex(0x6e, 0x6e, 0x73),
+            canvas: hex(0x0f, 0x10, 0x12),
+            panel: hex(0x13, 0x14, 0x17),
+            card: hex(0x17, 0x18, 0x1c),
+            raised: hex(0x1f, 0x21, 0x26),
+            selected: hex(0x1f, 0x21, 0x26),
+            line: hex(0x24, 0x26, 0x2c),
+            line_strong: hex(0x30, 0x33, 0x3a),
+            ink: hex(0xec, 0xec, 0xef),
+            ink_soft: hex(0xb6, 0xb8, 0xbf),
+            ink_muted: hex(0x8d, 0x90, 0x99),
+            ink_faint: hex(0x8d, 0x90, 0x99),
             accent,
-            on_accent: hex(0x1a, 0x12, 0x04),
-            success: hex(0x3f, 0xb9, 0x50),
-            failure: hex(0xf0, 0x55, 0x4d),
-            running: accent,
-            pending: hex(0x8b, 0x8b, 0x92),
-            human: hex(0xa7, 0x8b, 0xf0),
-            info: hex(0x5b, 0x9d, 0xff),
+            on_accent: hex(0x0b, 0x10, 0x20),
+            success: hex(0x3f, 0xb9, 0x7a),
+            failure: hex(0xf0, 0x62, 0x5a),
+            running: hex(0xe5, 0xa1, 0x3a),
+            pending: hex(0x8d, 0x90, 0x99),
+            human: hex(0xb0, 0x8c, 0xf5),
+            info: accent,
         }
     })
 }
 
 fn install_fonts(ctx: &Context) {
-    let dir = std::path::Path::new(r"C:\Windows\Fonts");
     let mut defs = FontDefinitions::default();
+    let mut embed = |name: &str, bytes: &'static [u8]| {
+        defs.font_data
+            .insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
+        name.to_string()
+    };
+    let regular = embed(
+        "Inter-Regular",
+        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    );
+    let medium = embed(
+        "Inter-Medium",
+        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    );
+    let semibold = embed(
+        "Inter-SemiBold",
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    );
+    let mono = embed(
+        "JetBrainsMono-Regular",
+        include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    );
+    // Windows symbol fonts stay as fallback so glyphs outside Inter still render.
+    let dir = std::path::Path::new(r"C:\Windows\Fonts");
     let mut load = |file: &str| -> Option<String> {
         let bytes = std::fs::read(dir.join(file)).ok()?;
         defs.font_data
             .insert(file.to_string(), Arc::new(FontData::from_owned(bytes)));
         Some(file.to_string())
     };
-    let regular = load("segoeui.ttf");
-    let bold_face = load("segoeuib.ttf");
     let symbols: Vec<String> = ["seguisym.ttf", "seguiemj.ttf"]
         .iter()
         .filter_map(|f| load(f))
         .collect();
-    let mono: Vec<String> = ["CascadiaMono.ttf", "consola.ttf"]
-        .iter()
-        .filter_map(|f| load(f))
-        .collect();
     let prop = defs.families.entry(FontFamily::Proportional).or_default();
-    let mut head: Vec<String> = regular.into_iter().collect();
-    head.extend(symbols.iter().cloned());
-    prop.splice(0..0, head);
-    let mut bold_chain: Vec<String> = bold_face.into_iter().collect();
-    bold_chain.extend(prop.iter().cloned());
+    prop.insert(0, regular);
+    prop.splice(1..1, symbols.iter().cloned());
+    let rest = prop.clone();
+    for (name, face) in [(BOLD, semibold), (MEDIUM, medium)] {
+        let mut chain = vec![face];
+        chain.extend(rest.iter().skip(1).cloned());
+        defs.families.insert(FontFamily::Name(name.into()), chain);
+    }
     let m = defs.families.entry(FontFamily::Monospace).or_default();
-    let mut head = mono;
-    head.extend(symbols);
-    m.splice(0..0, head);
+    m.insert(0, mono);
+    m.splice(1..1, symbols);
+    egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Regular);
+    // Phosphor sits in the private-use area where Inter has other glyphs, and it maps Latin letters itself:
+    // it goes second in every text family (so bold labels still find icons) and alone in ICONS, which
+    // painted icons use to dodge Inter's colliding glyphs.
+    let icons = "phosphor".to_string();
+    for list in defs.families.values_mut() {
+        list.retain(|n| *n != icons);
+        list.insert(1.min(list.len()), icons.clone());
+    }
     defs.families
-        .insert(FontFamily::Name(BOLD.into()), bold_chain);
+        .insert(FontFamily::Name(ICONS.into()), vec![icons]);
     ctx.set_fonts(defs);
+}
+
+/// Font family holding only Phosphor.
+pub const ICONS: &str = "icons";
+
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(ICONS.into()))
 }
 
 pub fn apply(ctx: &Context) {
@@ -138,17 +183,17 @@ pub fn apply(ctx: &Context) {
     v.window_corner_radius = RADIUS_DIALOG.into();
     v.menu_corner_radius = RADIUS_DIALOG.into();
     v.window_shadow = Shadow {
-        offset: [0, 8],
-        blur: 24,
+        offset: [0, 12],
+        blur: 32,
         spread: 0,
-        color: Color32::from_black_alpha(110),
+        color: Color32::from_black_alpha(128),
     };
     v.popup_shadow = v.window_shadow;
     v.override_text_color = None;
     v.hyperlink_color = t.info;
     v.warn_fg_color = t.running;
     v.error_fg_color = t.failure;
-    v.selection.bg_fill = alpha(t.accent, 34);
+    v.selection.bg_fill = alpha(t.accent, 36);
     v.selection.stroke = Stroke::new(1.0, t.accent);
     v.slider_trailing_fill = true;
     v.striped = false;
@@ -161,7 +206,7 @@ pub fn apply(ctx: &Context) {
     w.noninteractive.corner_radius = RADIUS.into();
     let states = [
         (&mut w.inactive, t.card, t.line, t.ink_soft),
-        (&mut w.hovered, t.raised, t.line_strong, t.ink),
+        (&mut w.hovered, HOVER, t.line_strong, t.ink),
         (&mut w.active, t.selected, t.line_strong, t.ink),
         (&mut w.open, t.raised, t.line_strong, t.ink),
     ];
@@ -201,7 +246,7 @@ pub fn apply(ctx: &Context) {
             ),
             (
                 TextStyle::Monospace,
-                FontId::new(12.5, FontFamily::Monospace),
+                FontId::new(SIZE_MONO, FontFamily::Monospace),
             ),
         ]
         .into();
@@ -217,7 +262,7 @@ mod tests {
     fn palette_sanity() {
         let c = get().canvas;
         assert!(
-            c.b().abs_diff(c.r()) <= 2 && c.r() < 20,
+            c.b().abs_diff(c.r()) <= 4 && c.r() < 20,
             "neutral near-black: {c:?}"
         );
         assert!(get().ink.r() > 220);

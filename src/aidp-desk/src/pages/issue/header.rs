@@ -42,6 +42,11 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(ticket_number(ticket))
+                    .monospace()
+                    .color(t.ink_muted),
+            );
             let route = route_of(ticket);
             ui::pill(ui, route.glyph(), route_tone(route)).on_hover_text(route.label());
             status_dot(
@@ -49,45 +54,6 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 h.flow
                     .map_or_else(|| ticket_icon(ticket), |f| flow_icon(&f.status)),
             );
-            ui.label(
-                RichText::new(ticket_number(ticket))
-                    .monospace()
-                    .color(t.ink_faint),
-            );
-            ui.label(
-                RichText::new(&ticket.summary)
-                    .size(20.0)
-                    .family(crate::theme::bold_family()),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !flow_active && ui.button("▶ Lancer un run…").clicked() {
-                    cx.open_ticket_run_dialog(&ticket.key);
-                }
-                if cx.action_button(
-                    ui,
-                    &term_id,
-                    "Terminal Claude",
-                    &format!("/tickets/{}/terminal", super::util::enc(&ticket.key)),
-                    Some(serde_json::json!({"open": false})),
-                    None,
-                ) {
-                    cx.open_terminal_beside(crate::nav::TermRequest::ClaudePending {
-                        action: term_id.clone(),
-                        title: format!("{} claude", ticket.key),
-                    });
-                }
-                if let Some(url) = ticket.url.as_deref() {
-                    if ui
-                        .button("GitHub ↗")
-                        .on_hover_text("Ouvrir sur GitHub")
-                        .clicked()
-                    {
-                        open_in_browser(url);
-                    }
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
             if let Some(c) = column_of(ticket) {
                 ui::pill(ui, c.label(), c.tone());
             }
@@ -97,22 +63,6 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
             if let Some(l) = h.liveness {
                 liveness_chip(ui, l);
             }
-            if let Some(n) = facts.number {
-                egui::Frame::new()
-                    .fill(Tone::Accent.soft())
-                    .corner_radius(99)
-                    .inner_margin(egui::Margin::symmetric(8, 1))
-                    .show(ui, |ui| match &facts.url {
-                        Some(url) => {
-                            if ui.link(RichText::new(format!("PR #{n}")).small()).clicked() {
-                                open_in_browser(url);
-                            }
-                        }
-                        None => {
-                            ui.label(RichText::new(format!("PR #{n}")).small().color(t.accent));
-                        }
-                    });
-            }
             if let Some(b) = merge_badge(h.pr) {
                 ui::pill(ui, b.label, b.tone).on_hover_text(b.title);
                 if let Some(behind) = behind_label(h.pr) {
@@ -120,15 +70,61 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                         .on_hover_text("La branche de base a avancé depuis la création de la PR");
                 }
             }
-            if !h.cost.is_empty() {
-                ui.label(
-                    RichText::new(format!("$ {}", h.cost))
-                        .small()
-                        .color(t.ink_muted),
-                )
-                .on_hover_text("Coût total");
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !h.cost.is_empty() {
+                    ui.label(
+                        RichText::new(format!("$ {}", h.cost))
+                            .monospace()
+                            .color(t.ink_muted),
+                    )
+                    .on_hover_text("Coût total");
+                }
+                if let Some(url) = ticket.url.as_deref() {
+                    if ui
+                        .button(format!("{} GitHub", egui_phosphor::regular::GITHUB_LOGO))
+                        .on_hover_text("Ouvrir sur GitHub")
+                        .clicked()
+                    {
+                        open_in_browser(url);
+                    }
+                }
+                if let (Some(n), Some(url)) = (facts.number, &facts.url) {
+                    if ui
+                        .button(format!(
+                            "{} PR #{n}",
+                            egui_phosphor::regular::GIT_PULL_REQUEST
+                        ))
+                        .clicked()
+                    {
+                        open_in_browser(url);
+                    }
+                }
+                if cx.action_button(
+                    ui,
+                    &term_id,
+                    &format!(
+                        "{} Terminal Claude",
+                        egui_phosphor::regular::TERMINAL_WINDOW
+                    ),
+                    &format!("/tickets/{}/terminal", super::util::enc(&ticket.key)),
+                    Some(serde_json::json!({"open": false})),
+                    None,
+                ) {
+                    cx.open_terminal_beside(crate::nav::TermRequest::ClaudePending {
+                        action: term_id.clone(),
+                        title: format!("{} claude", ticket.key),
+                    });
+                }
+                if !flow_active && ui.button("▶ Lancer un run…").clicked() {
+                    cx.open_ticket_run_dialog(&ticket.key);
+                }
+            });
         });
+        ui.label(
+            RichText::new(&ticket.summary)
+                .size(20.0)
+                .family(crate::theme::bold_family()),
+        );
         if let Some(f) = h.flow {
             actions::issue_actions(ui, cx, st, f, h.recovery, &facts);
         }

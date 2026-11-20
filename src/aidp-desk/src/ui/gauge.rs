@@ -288,7 +288,12 @@ pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, 
                     color,
                 );
             }
-            ui.label(RichText::new(&pct).small().color(t.ink_muted));
+            ui.label(
+                RichText::new(&pct)
+                    .monospace()
+                    .size(theme::SIZE_SMALL)
+                    .color(t.ink_muted),
+            );
             if input.resets_at_ms.is_some() && !expired {
                 ui.label(
                     RichText::new(reset_label(input.resets_at_ms, now_ms))

@@ -56,10 +56,16 @@ impl Toasts {
                 for t in &self.items {
                     let r = egui::Frame::new()
                         .fill(th.raised)
-                        .stroke(egui::Stroke::new(1.0, t.tone.color()))
-                        .corner_radius(theme::RADIUS)
+                        .stroke(egui::Stroke::new(1.0, th.line_strong))
+                        .corner_radius(10)
                         .inner_margin(egui::Margin::symmetric(12, 8))
-                        .show(ui, |ui| ui.label(&t.text))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                super::dot(ui, t.tone);
+                                ui.label(&t.text)
+                            })
+                            .inner
+                        })
                         .response;
                     if r.interact(egui::Sense::click()).clicked() {
                         dismissed = Some(t.id);
