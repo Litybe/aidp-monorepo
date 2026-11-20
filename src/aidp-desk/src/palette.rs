@@ -199,65 +199,127 @@ impl Palette {
         self.index = self.index.min(n.saturating_sub(1));
         let mut picked = enter.then(|| items.get(self.index).cloned()).flatten();
         let t = theme::get();
-        let resp = egui::Modal::new(egui::Id::new("palette")).show(ctx, |ui| {
-            ui.set_width(480.0);
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Page, #issue, action…")
-                    .desired_width(f32::INFINITY),
-            );
-            edit.request_focus();
-            if edit.changed() {
-                self.index = 0;
-            }
-            ui.add_space(theme::GAP);
-            if items.is_empty() {
-                crate::ui::muted(ui, "Aucun résultat.");
-            }
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    let mut last = None;
-                    for (i, it) in items.iter().enumerate() {
-                        if last != Some(it.kind) {
-                            last = Some(it.kind);
-                            let head = match it.kind {
-                                Kind::Page => "PAGES",
-                                Kind::Action => "ACTIONS",
-                                Kind::Ticket => "ISSUES",
-                            };
-                            ui.label(RichText::new(head).small().color(t.ink_faint));
-                        }
-                        let selected = i == self.index;
-                        let r = ui
-                            .horizontal(|ui| {
-                                let r = ui.selectable_label(selected, &it.label);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(RichText::new(&it.hint).small().color(t.ink_faint))
-                                    },
+        let resp = egui::Modal::new(egui::Id::new("palette"))
+            .frame(crate::ui::modal_frame(ctx).inner_margin(0))
+            .show(ctx, |ui| {
+                ui.set_width(560.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .show(ui, |ui| {
+                        ui.set_height(46.0);
+                        ui.horizontal_centered(|ui| {
+                            ui.label(
+                                RichText::new(egui_phosphor::regular::MAGNIFYING_GLASS)
+                                    .color(t.ink_muted),
+                            );
+                            let edit = ui.add(
+                                egui::TextEdit::singleline(&mut self.query)
+                                    .frame(false)
+                                    .font(egui::FontId::proportional(14.0))
+                                    .hint_text("Page, #issue, action…")
+                                    .desired_width(ui.available_width() - 56.0),
+                            );
+                            edit.request_focus();
+                            if edit.changed() {
+                                self.index = 0;
+                            }
+                            kbd(ui, "Échap");
+                        });
+                    });
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    ui.cursor().top(),
+                    egui::Stroke::new(1.0, t.line),
+                );
+                if items.is_empty() {
+                    ui.add_space(theme::GAP);
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        crate::ui::muted(ui, "Aucun résultat.");
+                    });
+                    ui.add_space(theme::GAP);
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        let mut last = None;
+                        for (i, it) in items.iter().enumerate() {
+                            if last != Some(it.kind) {
+                                last = Some(it.kind);
+                                let head = match it.kind {
+                                    Kind::Page => "PAGES",
+                                    Kind::Action => "ACTIONS",
+                                    Kind::Ticket => "ISSUES",
+                                };
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(16.0);
+                                    crate::ui::section_label(ui, head);
+                                });
+                                ui.add_space(4.0);
+                            }
+                            let selected = i == self.index;
+                            let (rect, r) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width() - 12.0, 34.0),
+                                egui::Sense::click(),
+                            );
+                            let rect = rect.translate(egui::vec2(6.0, 0.0));
+                            if selected {
+                                ui.painter().rect_filled(rect, 7, t.raised);
+                            }
+                            let fg = if selected { t.ink } else { t.ink_soft };
+                            ui.painter().text(
+                                rect.left_center() + egui::vec2(10.0, 0.0),
+                                egui::Align2::LEFT_CENTER,
+                                &it.label,
+                                egui::FontId::proportional(theme::SIZE_BODY),
+                                fg,
+                            );
+                            if !it.hint.is_empty() {
+                                let g = ui.painter().layout_no_wrap(
+                                    it.hint.clone(),
+                                    egui::FontId::monospace(10.5),
+                                    t.ink_soft,
                                 );
-                                r
-                            })
-                            .inner;
-                        if selected && (down || up) {
-                            r.scroll_to_me(None);
+                                let chip = egui::Rect::from_center_size(
+                                    rect.right_center()
+                                        - egui::vec2(10.0 + g.size().x / 2.0 + 5.0, 0.0),
+                                    g.size() + egui::vec2(10.0, 2.0),
+                                );
+                                ui.painter().rect_filled(chip, 4, t.raised);
+                                ui.painter()
+                                    .galley(chip.center() - g.size() / 2.0, g, t.ink_soft);
+                            }
+                            if selected && (down || up) {
+                                r.scroll_to_me(None);
+                            }
+                            if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                                self.index = i;
+                            }
+                            if r.clicked() {
+                                picked = Some(it.clone());
+                            }
                         }
-                        if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                            self.index = i;
-                        }
-                        if r.clicked() {
-                            picked = Some(it.clone());
-                        }
-                    }
+                        ui.add_space(6.0);
+                    });
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    ui.cursor().top(),
+                    egui::Stroke::new(1.0, t.line),
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                    RichText::new(
+                        "Haut/Bas naviguer · Entrée ouvrir · Échap fermer · g puis b/i/h… pages",
+                    )
+                    .size(theme::SIZE_SMALL)
+                    .color(t.ink_muted),
+                );
                 });
-            ui.add_space(4.0);
-            crate::ui::muted(
-                ui,
-                "Haut/Bas naviguer · Entrée ouvrir · Échap fermer · g puis b/i/h… pages",
-            );
-        });
+                ui.add_space(9.0);
+            });
         if let Some(it) = picked {
             self.run(cx, it.target, paused);
             return true;
@@ -291,6 +353,17 @@ impl Palette {
             ),
         }
     }
+}
+
+fn kbd(ui: &mut egui::Ui, text: &str) {
+    let t = theme::get();
+    egui::Frame::new()
+        .fill(t.raised)
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).monospace().size(10.5).color(t.ink_soft))
+        });
 }
 
 #[cfg(test)]
