@@ -234,7 +234,7 @@ pub enum Cmd {
         #[command(subcommand)]
         op: flow::Op,
     },
-    /// RAG over the project corpus: index and search BIBLE, docs, C# code, runs and tickets.
+    /// RAG over the project corpus: index and search BIBLE, docs, C# code and tickets.
     Rag {
         /// The rag operation.
         #[command(subcommand)]

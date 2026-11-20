@@ -50,12 +50,12 @@ Ne lis jamais toute la BIBLE ni un gros fichier de code pour une seule informati
 (`.claude/BIBLE/00_INDEX/`) pour savoir où regarder, puis l'outil `rag_search` (`query`, `sources`, `path`, `k`, `budget`), ou, à défaut, la CLI :
 
 ```
-rtk aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,doc,code,run,ticket,knowledge] [--path "<glob>"] [--k 20] --budget 1500
+rtk aidp rag search "<requête courte>" --project "<projectRoot>" [--source bible,doc,code,ticket,knowledge] [--path "<glob>"] [--k 20] --budget 1500
 ```
 
 - Requête : les mots du domaine (nom de capacité, id `R<n>_<nn>_<rôle>`, nom de classe), pas une phrase.
-- `--source bible` pour le canon, `code` pour une classe ou une méthode, `run` pour les plans, revues
-  et rapports d'anciens runs, `ticket` pour les tickets miroirs.
+- `--source bible` pour le canon, `code` pour une classe ou une méthode, `ticket` pour les tickets miroirs.
+  Les fichiers de run ne sont pas indexés.
 - Chaque extrait porte sa citation `path:Ldébut-Lfin`. Ouvre ensuite **seulement** ces lignes
   (`Read` avec `offset`/`limit`) si l'extrait ne suffit pas.
 - Plusieurs requêtes courtes valent mieux qu'une grosse ; garde `--budget` à 1500 ou moins.

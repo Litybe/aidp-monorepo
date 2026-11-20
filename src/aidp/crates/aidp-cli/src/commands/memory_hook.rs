@@ -6,11 +6,12 @@ use super::memory::{hook_retriever, knowledge_dir, open, Opened};
 use super::CommandOutput;
 use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
+use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
     DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_MODEL, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
     DISTILL_SCRATCH_DIR, DISTILL_TIMEOUT_SECS, ENV_DISTILLING, ENV_DISTILLING_VALUE,
     ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR,
-    POWERSHELL_PROGRAM,
+    HOOK_DEADLINE_SECS, POWERSHELL_PROGRAM,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -42,6 +43,12 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     {
         return CommandOutput::empty();
     }
+    // A locked or slow memory database must never hold a session: leave silent after the deadline.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(HOOK_DEADLINE_SECS));
+        tracing::warn!("memory hook deadline reached");
+        std::process::exit(0);
+    });
     match handle(ctx, event) {
         Ok(Some((name, context))) => match serde_json::to_value(HookReply::new(name, context)) {
             Ok(reply) => CommandOutput::json(Some(Format::JsonCompact), reply),
@@ -140,8 +147,15 @@ fn record_session(
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&target, journal.render(&opened.project.key))?;
+    write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
     launch_distill_if_due(payload, &journal, &target, trigger)
+}
+
+/// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
+fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let temporary = path.with_extension(TEMP_EXTENSION);
+    std::fs::write(&temporary, content)?;
+    std::fs::rename(&temporary, path)
 }
 
 fn memory_dir() -> anyhow::Result<PathBuf> {
@@ -164,7 +178,7 @@ fn launch_distill_if_due(
         return Ok(());
     }
     ledger.insert(journal.session_id.clone(), journal.prompt_count);
-    std::fs::write(&ledger_path, serde_json::to_vec(&ledger)?)?;
+    write_whole(&ledger_path, &serde_json::to_vec(&ledger)?)?;
     let mut command = detached_distill_command(&journal.session_id, note, &payload.cwd)?;
     command
         .env(ENV_DISTILLING, ENV_DISTILLING_VALUE)

@@ -114,25 +114,30 @@ fn code_chunks_carry_split_identifier_tokens() {
 }
 
 #[test]
-fn extra_roots_feed_runs_and_missing_ones_are_reported() {
+fn extra_roots_feed_knowledge_skipping_journals_and_missing_ones_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let vault = tempfile::tempdir().unwrap();
     let project = fixture_project(dir.path());
     write(
         vault.path(),
-        "Pipelines/fixture/feat/run1/plan.md",
+        "Knowledge/fixture/plan.md",
         "# Plan\nRefaire le saut.\n",
+    );
+    write(
+        vault.path(),
+        "Knowledge/fixture/_journal/2026-11/day.md",
+        "# Journal\nRefaire le saut.\n",
     );
     let store = MemoryStore::open_in_memory().unwrap();
     let report = Indexer::new(&store)
         .index(
             &project,
             &IndexOptions {
-                sources: vec![Source::Run, Source::Ticket],
+                sources: vec![Source::Ticket, Source::Knowledge],
                 extra_roots: vec![IndexRoot {
-                    source: Source::Run,
-                    dir: vault.path().join("Pipelines/fixture"),
-                    prefix: "Pipelines/fixture".into(),
+                    source: Source::Knowledge,
+                    dir: vault.path().join("Knowledge/fixture"),
+                    prefix: "Knowledge/fixture".into(),
                 }],
                 ..Default::default()
             },
@@ -142,14 +147,14 @@ fn extra_roots_feed_runs_and_missing_ones_are_reported() {
     assert_eq!(report.skipped_sources, ["ticket"]);
     let path: String = store
         .read(|c| {
-            Ok(
-                c.query_row("SELECT path FROM chunks WHERE source = 'run'", [], |r| {
-                    r.get(0)
-                })?,
-            )
+            Ok(c.query_row(
+                "SELECT path FROM chunks WHERE source = 'knowledge'",
+                [],
+                |r| r.get(0),
+            )?)
         })
         .unwrap();
-    assert_eq!(path, "Pipelines/fixture/feat/run1/plan.md");
+    assert_eq!(path, "Knowledge/fixture/plan.md");
     assert_eq!(store.stats(PROJECT).unwrap().files, 1);
 }
 

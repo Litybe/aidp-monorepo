@@ -70,17 +70,16 @@ pub const PLURAL_MIN_CHARS: usize = 5;
 pub const INGEST_MAX_DEPTH: usize = 6;
 /// Busy timeout of the database, in milliseconds.
 pub const BUSY_TIMEOUT_MS: u64 = 5000;
-/// Score multiplier per source: memories and the canon first, run artefacts last.
-pub const SOURCE_WEIGHTS: [(Source, f64); 7] = [
+/// Rows deleted per transaction by `memory prune`.
+pub const PRUNE_BATCH: usize = 5000;
+/// Spelling of the source of run files, no longer indexed and ignored when asked for.
+pub const RETIRED_RUN_SOURCE: &str = "run";
+/// Score multiplier per source: memories and the canon first, tickets last.
+pub const SOURCE_WEIGHTS: [(Source, f64); 6] = [
     (Source::Memory, 1.5),
     (Source::Bible, 1.2),
     (Source::Doc, 1.0),
     (Source::Code, 1.0),
     (Source::Knowledge, 0.9),
     (Source::Ticket, 0.7),
-    (Source::Run, 0.4),
 ];
-/// Path segment of the session journals.
-pub const JOURNAL_SEGMENT: &str = "/_journal/";
-/// Extra multiplier of a session journal.
-pub const JOURNAL_WEIGHT: f64 = 0.5;

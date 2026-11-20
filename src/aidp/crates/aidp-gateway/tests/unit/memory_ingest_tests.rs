@@ -677,3 +677,22 @@ fn the_first_start_queues_every_existing_ticket_text_once() {
     hub.seed_ticket_text();
     assert!(!ticket_text_feed::has_pending(&database));
 }
+
+const GONE_WORKTREE: &str = "GH-282_bug_capped_stop_0_1";
+const STANDALONE_REPO: &str = "standalone";
+
+#[test]
+fn a_workspace_that_is_no_repository_gives_no_project_and_a_repository_keys_by_its_folder() {
+    let state = TempWorkspace::new("mem-workspace");
+    let projects = Projects::load(state.path());
+    let gone = state.path().join(GONE_WORKTREE);
+    fs::create_dir_all(&gone).unwrap();
+    let repository = state.path().join(STANDALONE_REPO);
+    fs::create_dir_all(repository.join(GIT_DIR)).unwrap();
+
+    assert!(project_for_workspace(&projects, &gone).is_none());
+    assert_eq!(
+        project_for_workspace(&projects, &repository).map(|project| project.key),
+        Some(STANDALONE_REPO.to_string())
+    );
+}

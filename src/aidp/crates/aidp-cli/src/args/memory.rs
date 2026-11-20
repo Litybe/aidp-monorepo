@@ -15,12 +15,12 @@ pub struct ProjectArg {
 
 #[derive(Subcommand)]
 pub enum RagOp {
-    /// Index the project corpus (BIBLE, docs, C# code, runs, tickets, knowledge); incremental.
+    /// Index the project corpus (BIBLE, docs, C# code, tickets, knowledge); incremental.
     Index {
         /// Project to index.
         #[command(flatten)]
         project: ProjectArg,
-        /// Sources to refresh, comma separated: bible,doc,code,run,ticket,knowledge.
+        /// Sources to refresh, comma separated: bible,doc,code,ticket,knowledge.
         #[arg(long, value_name = "LIST")]
         source: Option<String>,
         /// Re-chunk every file even when unchanged.
@@ -279,6 +279,12 @@ pub enum MemoryOp {
         /// Project of the memories.
         #[command(flatten)]
         project: ProjectArg,
+    },
+    /// Delete the indexed run files and session journals from the database; run it by hand.
+    Prune {
+        /// Compact the file afterwards: stop the daemon first and keep about twice its size free on disk.
+        #[arg(long)]
+        vacuum: bool,
     },
     /// Inspect the embedding model used by the hybrid search.
     Model {

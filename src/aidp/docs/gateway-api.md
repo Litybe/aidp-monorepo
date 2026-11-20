@@ -2973,7 +2973,7 @@ proposals are logged. `knowledge.changed` is published when a note changed.
 ### After a run
 
 On `run.ended`, after the ingestion, the daemon refreshes the vectors of the memories of the project and
-of `_global`, runs `memory gc`, then queues a re-index of the `run`, `ticket` and `knowledge` sources of the
+of `_global`, runs `memory gc`, then queues a re-index of the `ticket` and `knowledge` sources of the
 project (the `_global` knowledge notes and the embedding of new chunks included) on the same single
 worker (`rag.reindexed` carries `"trigger": "run"`).
 

@@ -64,10 +64,10 @@ const CATCH_UP_DAYS: i64 = 30;
 const CATCH_UP_MAX_RUNS: usize = 200;
 const TRIGGER_RUN: &str = "run";
 const TRIGGER_CATCH_UP: &str = "catch-up";
-/// Sources a finished run can change: its artefacts and its knowledge notes.
-pub const RUN_SOURCES: [Source; 2] = [Source::Run, Source::Knowledge];
+/// Sources a finished run can change: its knowledge notes.
+pub const RUN_SOURCES: [Source; 1] = [Source::Knowledge];
 const ISSUE_PREFIX: &str = "GH-";
-const PIPELINES_PREFIX: &str = "Pipelines";
+const GIT_DIR: &str = ".git";
 const KNOWLEDGE_PREFIX: &str = "Knowledge";
 /// Sources a merge refreshes: the ones a merged change can alter.
 pub const MERGE_SOURCES: [Source; 3] = [Source::Code, Source::Doc, Source::Bible];
@@ -320,24 +320,17 @@ impl MemoryHub {
         );
     }
 
-    /// Directories outside the project that feed `run`, `ticket` and `knowledge`.
+    /// Directories outside the project that feed `ticket` and `knowledge`.
     pub fn extra_roots(&self, project: &ProjectRef) -> Vec<IndexRoot> {
         if self.vault_root.as_os_str().is_empty() {
             return Vec::new();
         }
         let repo = aidp_core::vault::repo_segment(&project.root);
-        vec![
-            IndexRoot {
-                source: Source::Run,
-                dir: self.vault_root.join(PIPELINES_PREFIX).join(&repo),
-                prefix: format!("{PIPELINES_PREFIX}/{repo}"),
-            },
-            IndexRoot {
-                source: Source::Knowledge,
-                dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(&repo),
-                prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
-            },
-        ]
+        vec![IndexRoot {
+            source: Source::Knowledge,
+            dir: self.vault_root.join(KNOWLEDGE_PREFIX).join(&repo),
+            prefix: format!("{KNOWLEDGE_PREFIX}/{repo}"),
+        }]
     }
 
     /// `<vault>/Knowledge/_global`, indexed as `knowledge` under the `_global` project.
@@ -800,11 +793,14 @@ impl MemoryHub {
         let Some(view) = runs.get(run_id) else {
             return;
         };
-        let project = project_for_workspace(projects, &view.workspace);
+        let Some(project) = project_for_workspace(projects, &view.workspace) else {
+            tracing::debug!(run = run_id, workspace = %view.workspace.display(), "run outside any project, memory skipped");
+            return;
+        };
         self.finish_run(project, &facts_of(&view));
     }
 
-    /// Ingests what a finished run proposed, refreshes the memory vectors, then re-indexes its sources.
+    /// Ingests what a finished run proposed, refreshes the memory vectors, then re-indexes its knowledge notes.
     pub fn finish_run(self: &Arc<Self>, project: ProjectRef, facts: &RunFacts) {
         if let Err(error) = self.ingest_run(&project, facts) {
             tracing::warn!(run = %facts.run_id, %error, "memory ingestion failed");
@@ -1081,8 +1077,9 @@ fn comparable(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
-/// The registered project of a workspace, else a key made from its folder name.
-fn project_for_workspace(projects: &Projects, workspace: &Path) -> ProjectRef {
+/// The registered project of a workspace, else a key made from the folder name of its repository;
+/// none when the workspace is no repository (a run worktree whose `.git` is gone).
+fn project_for_workspace(projects: &Projects, workspace: &Path) -> Option<ProjectRef> {
     let wanted = comparable(&workspace.to_string_lossy());
     let list = projects.list();
     let found = list
@@ -1094,15 +1091,15 @@ fn project_for_workspace(projects: &Projects, workspace: &Path) -> ProjectRef {
                 .find(|project| aidp_core::vault::repo_segment(Path::new(&project.path)) == segment)
         });
     match found {
-        Some(project) => MemoryHub::project_ref(project),
+        Some(project) => Some(MemoryHub::project_ref(project)),
         None => {
             let anchor = aidp_core::vault::main_worktree_root(workspace);
-            ProjectRef {
+            anchor.join(GIT_DIR).exists().then(|| ProjectRef {
                 key: anchor
                     .file_name()
                     .map_or_else(|| wanted.clone(), |name| name.to_string_lossy().to_string()),
                 root: anchor,
-            }
+            })
         }
     }
 }
