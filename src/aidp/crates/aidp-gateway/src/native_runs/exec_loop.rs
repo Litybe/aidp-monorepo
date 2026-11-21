@@ -60,13 +60,14 @@ const SHARD_HEADING: &str = "\n\n## Fan-out shard\n\n";
 const TASK_HEADING: &str = "\n\n## Plan task\n\n";
 const MERGE_HEADING: &str = "\n\n## Merge\n\n";
 
-/// True when a reply with `status` stops the run: a hard failure always, `needs_review` unless soft.
-pub fn pauses_run(status: EnvelopeStatus, soft: bool) -> bool {
-    match status {
-        EnvelopeStatus::Completed => false,
-        EnvelopeStatus::NeedsReview => !soft,
-        _ => true,
-    }
+/// True when a reply with `status` stops the run: only a hard failure (`failed`, `blocked`, unknown).
+/// `needs_review` never stops it, on any stage: the stage did its work, its summary, assumptions and
+/// escalations stay in the reply and the signals, and the review that follows judges the gaps.
+pub fn pauses_run(status: EnvelopeStatus) -> bool {
+    !matches!(
+        status,
+        EnvelopeStatus::Completed | EnvelopeStatus::NeedsReview
+    )
 }
 
 /// True while a correction loop must run its body again.
@@ -486,7 +487,7 @@ fn session_succeeded(run: &SessionRun) -> bool {
     matches!(
         &run.outcome,
         SessionOutcome::Completed(envelope)
-            if !pauses_run(EnvelopeStatus::parse(&envelope.status), true)
+            if !pauses_run(EnvelopeStatus::parse(&envelope.status))
     )
 }
 
@@ -857,7 +858,7 @@ impl RunExec {
         self.store
             .settle(name, &envelope, run.usage.as_ref(), run.duration_ms)?;
         let status = EnvelopeStatus::parse(&envelope.status);
-        if pauses_run(status, spec.soft_pause) {
+        if pauses_run(status) {
             let reason = format!("reply status {}: {}", status.as_str(), envelope.summary);
             return self.fail_stage(name, &reason);
         }
@@ -1218,7 +1219,7 @@ impl RunExec {
         };
         self.store.settle(label, &envelope, None, run.duration_ms)?;
         let status = EnvelopeStatus::parse(&envelope.status);
-        let failed = pauses_run(status, true);
+        let failed = pauses_run(status);
         if failed {
             self.store.fail(label, &envelope.summary)?;
         }
