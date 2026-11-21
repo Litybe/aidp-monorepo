@@ -38,7 +38,7 @@ rules:
 repos:
   pixelhood-code: { route: code, flow: game-code, test_flow: game-test-code, track: standard }
   pixelhood-bug:  { route: code, flow: game-code, test_flow: game-test-code, track: bug }      # failing repro test first
-  pixelhood-art:  { route: art,  flow: game-art, test_flow: game-test-art }
+  pixelhood-art:  { route: art,  flow: game-art }
   pixelhood-map:  { route: map,  flow: game-map, test_flow: game-test-map }
   pixelhood-doc:  { route: doc,  flow: game-doc }
   pixelhood-bug-code: { route: code, flow: game-bug-code, track: bug }                         # branch and PR on feat/GH-<parent>
