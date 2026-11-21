@@ -30,6 +30,7 @@ inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
   fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last unity-review; test = the KO scenarios and tests of the last unity-test comment." }
+  fix_spec: { required: false, kind: bool, default: false, description: "Also fix the review findings of kind spec (a human approved it): the PR is brought back to the issue spec. False: spec findings are skipped." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
   feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
 settings:
@@ -51,6 +52,7 @@ stages:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
       fix_from: "{{ inputs.fix_from }}"
+      fix_spec: "{{ inputs.fix_spec }}"
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
@@ -71,10 +73,10 @@ stages:
         `unity-fix-summary` comment answered yet, and the general PR
         comments of a human posted after that review. When none of those yields an item, read only the newest `../../*/review/findings.json` (the review run of this flow iteration, relative to your stage dir; never an older one, and ignore it when it is older than the last `unity-fix-summary` comment; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `unity-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. Each review finding carries `kind` (code|editor|spec), its related CA-n / T-n and its closing condition « fixed when ... »: copy them into the item (`finding_kind`, `criterion`, `closes_when`). test: the test stage of THIS flow run, never the PR comment alone:
         read the newest `../../*/test/playtest.json` (relative to your stage dir; the test run of this flow iteration, never an older one), its `test-report.md` and `result.json` next to it. One item per entry of `failures` (kind test-ko, ref `<run>/test/playtest.json#<id>`, text = criterion, expected, actual, cause, suggested_fix; file from `files`; finding_kind = `env` or `spec` when cause_kind is env or spec, else `code`; copy `cause_kind` into the item as `cause_kind`; criterion, closes_when = « the scenario <id> passes »); when `failures` is absent, one item per id of result.json `failed` and the `fail` rows of test-report.md. The last PR comment containing `<!-- unity-test` is only a fallback when those files are missing. Test mode never reads findings.json of a review. `has_open_items` false in test mode only when playtest.json lists no failure: say in `assumptions` the file you read; a test that failed with no readable failure is `blocked: test-report-missing`. Count the items
-        (`open_items`, `has_open_items`: true only when at least one item is fixable, i.e. not of finding_kind editor or spec). (8) Fix round: 1 + the number of PR
+        (`open_items`, `has_open_items`: true only when at least one item is fixable, i.e. not of finding_kind editor, nor of finding_kind spec unless `fix_spec` is true). (8) Fix round: 1 + the number of PR
         comments containing `unity-fix-summary`. Write context.json with
         repo, projectRoot, baseBranch, branch (the PR head), branch_exists:
-        true, issue, pr, fix_from, fix_round, items [{id, kind
+        true, issue, pr, fix_from, fix_spec, fix_round, items [{id, kind
         thread|review-point|test-ko, ref, text, severity, file, line, finding_kind, criterion, closes_when}],
         open_items, has_open_items, open_blocking (items of severity
         bloquant) and config.
@@ -95,7 +97,8 @@ stages:
       - "Round 2 and later (`context.fix_round` > 1): read `context.previous_fix`, say why the last fix left items open, and change the approach. Never repeat a step that failed the same way."
       - "Each step names the exact verification command and the tests or scenarios (full names) whose green result closes the item; the fix stage never chooses them. Never plan a scenario or timing edit without the run that proves it."
       - "A tool or right missing for an item (Unity Editor, Pixellab, permission): name it, take another route or list the item in out_of_scope with that tool; never plan it again unchanged."
-      - "Plan the criterion, not the wording: each step names the related CA-n / T-n, its closing condition « fixed when ... » and a search for other occurrences of the defect. Items of finding_kind editor or spec: out_of_scope with the reason."
+      - "Plan the criterion, not the wording: each step names the related CA-n / T-n, its closing condition « fixed when ... » and a search for other occurrences of the defect. Items of finding_kind editor: out_of_scope with the reason."
+      - "Items of finding_kind spec: out_of_scope with the reason, unless `context.fix_spec` is true (a human approved the fix): plan it like a code item, the PR brought back to what the issue asks, closes_when as target; when that breaks an acceptance criterion, say so."
       - "Never plan to weaken a criterion, test or scenario, and never plan work outside the issue and the PR."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
@@ -138,7 +141,7 @@ stages:
         pushed false, commits [], items [], touched [], write result.json
         with the pr, branch and a summary « rien à corriger », post nothing
         on GitHub, and reply completed with signals pushed false,
-        items_fixed 0, items_open 0, open_blocking 0. Otherwise, per item: restate its CA-n / T-n and its closing condition « fixed when ... », fix until that condition is provable, and fix the other occurrences of the same defect found in the diff. Items of finding_kind editor or spec are not attempted: answer the thread once with the reason, mark them skipped. Before the push, mandatory self-check: re-read the whole fix diff against every item; every blocking or major item of kind code must be status done with evidence (file:line or test name), else keep working; check the side effects (docs, ROADMAP, PR body, tests touching the changed code). Follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from
+        items_fixed 0, items_open 0, open_blocking 0. Otherwise, per item: restate its CA-n / T-n and its closing condition « fixed when ... », fix until that condition is provable, and fix the other occurrences of the same defect found in the diff. Items of finding_kind editor, and of finding_kind spec when `context.fix_spec` is not true, are not attempted: answer the thread once with the reason, mark them skipped. When `context.fix_spec` is true, spec items are fixed like code items (a human approved it): bring the PR back to what the issue asks; when that would break an acceptance criterion, status left with the reason. Before the push, mandatory self-check: re-read the whole fix diff against every item; every blocking or major item of kind code must be status done with evidence (file:line or test name), else keep working; check the side effects (docs, ROADMAP, PR body, tests touching the changed code). Follow `plan` (fix-plan.json, readable in plan.md) step by step, in order, and fix, from
         the most serious to the least, every item of `context.items`
         (`context.fix_from` says whether they come from the review or from
         a failed Unity test), within the scope of the issue and the rules of

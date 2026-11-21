@@ -10,7 +10,8 @@
 # a u32); keep it equal to settings.max_review_rounds + 1: max_review_rounds fixes at most, and the last fix is reviewed once more
 # (the last iteration only reviews). The fix is skipped when the review has no fixable_open item. `until` stops the loop
 # before `max` so that the blocked label and the business `fail` run (a loop ended by `max` alone escalates the run at once).
-# A review `done` with spec_issues (spec to correct, not code) ends blocked with a message naming them.
+# A review `done` with spec_issues (spec differs, not code) comments them on the issue and waits on a human: ok runs unity-fix
+# on them (fix_spec), ko keeps them; never blocked, both go on to test.
 # Start with POST /api/tickets/:key/flow {"flow": "game-code"}; the ticket track (`bug` writes the repro test first) reaches the pipelines by itself.
 id: game-code
 version: 1
@@ -50,8 +51,37 @@ steps:
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix' && steps.review.outputs.fixable_open > 0 && steps.review_loop.iteration <= settings.max_review_rounds"
         with: { fix_from: review }
-  - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done' || steps.review.outputs.spec_issues" }
+  - { id: review_exhausted, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review.outputs.verdict != 'done'" }
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue épuisée : issue bloquée" }, when: "steps.review.outputs.verdict != 'done'" }
-  - { id: spec_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Spec de l'issue à corriger : {{ steps.review.outputs.spec_issues }}" }, when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues" }
+  # A review `done` with spec_issues (the PR differs from the issue spec) never stops the run: the gaps go on the issue and a
+  # human decides. ok = unity-fix also fixes the spec findings (fix_spec), ko = the gaps are kept. Both go on to test.
+  - id: spec_comment
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Écarts de spec relevés par la revue (code conforme, la spec diffère) : {{ steps.review.outputs.spec_issues }}" }
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
+    on_error: warn
+  - id: spec_approval
+    kind: human
+    phase: Revue
+    choices: [ok, ko]
+    prompt: "Revue done mais écarts de spec (commentés sur l'issue). ok = corriger la PR pour coller à la spec, ko = garder les écarts. Dans les deux cas le ticket passe en test."
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
+  - id: spec_fix
+    kind: pipeline
+    use: unity-fix
+    phase: Revue
+    pushes: true
+    when: "steps.spec_approval.outputs.ok == true"
+    with: { fix_from: review, fix_spec: true }
+    on_error: warn
+  - id: spec_kept
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Écarts de spec gardés (décision humaine) : la PR passe en test telle quelle." }
+    when: "steps.spec_approval.outputs.ok == false"
+    on_error: warn
   - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
