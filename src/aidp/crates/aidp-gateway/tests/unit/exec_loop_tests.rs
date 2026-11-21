@@ -78,20 +78,15 @@ fn loop_stops_at_max_iterations_even_when_the_condition_holds() {
 }
 
 #[test]
-fn reviewer_needs_review_does_not_pause() {
-    assert!(!pauses_run(EnvelopeStatus::NeedsReview, true));
+fn needs_review_never_pauses_the_run() {
+    assert!(!pauses_run(EnvelopeStatus::NeedsReview));
 }
 
 #[test]
-fn needs_review_pauses_a_stage_that_is_not_soft() {
-    assert!(pauses_run(EnvelopeStatus::NeedsReview, false));
-}
-
-#[test]
-fn blocked_and_failed_replies_pause_even_a_soft_stage() {
-    assert!(pauses_run(EnvelopeStatus::Blocked, true));
-    assert!(pauses_run(EnvelopeStatus::Failed, true));
-    assert!(!pauses_run(EnvelopeStatus::Completed, false));
+fn blocked_and_failed_replies_pause_the_run() {
+    assert!(pauses_run(EnvelopeStatus::Blocked));
+    assert!(pauses_run(EnvelopeStatus::Failed));
+    assert!(!pauses_run(EnvelopeStatus::Completed));
 }
 
 #[test]
