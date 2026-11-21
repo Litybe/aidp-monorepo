@@ -224,3 +224,26 @@ fn prunable_entries_keeps_only_flagged_rows() {
 fn prunable_entries_of_a_non_array_is_empty() {
     assert_eq!(prunable_entries(&json!({})), json!([]));
 }
+
+#[test]
+fn start_flow_body_sends_the_ticket_object_not_its_key() {
+    let read = json!({ "ticket": { "key": "GH-537", "github": { "number": 537 } }, "body": "# GH-537" });
+    let body = start_flow_body(&read, "GH-537", Some("game-map"), Some(json!({ "max_review_rounds": 1 }))).unwrap();
+    assert_eq!(body["ticket"]["key"], "GH-537");
+    assert_eq!(body["ticket"]["github"]["number"], 537);
+    assert_eq!(body["flow"], "game-map");
+    assert_eq!(body["settings"]["max_review_rounds"], 1);
+}
+
+#[test]
+fn start_flow_body_omits_unset_flow_and_settings() {
+    let body = start_flow_body(&json!({ "ticket": { "key": "GH-1" } }), "GH-1", None, None).unwrap();
+    assert!(body.get("flow").is_none());
+    assert!(body.get("settings").is_none());
+}
+
+#[test]
+fn start_flow_body_fails_without_a_ticket_object() {
+    let err = start_flow_body(&json!({ "error": "not found" }), "GH-9", None, None).unwrap_err();
+    assert!(err.to_string().contains("GH-9"));
+}
