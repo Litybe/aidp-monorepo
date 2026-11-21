@@ -1,10 +1,8 @@
-# Game art development lane: pixel art asset issue to the `to-test` phase. Claim, worktree and branch, art-produce,
-# devil's advocate art-review, then a human fix_approval gate (ok = art-fix, ko = straight to test), then STOP: the issue gets the `aidp:to-test` label and the ticket the
-# `to-test` phase (`ticket.to_test`), the worktree is removed, the flow ends `done`. The branch and the draft PR stay pushed.
-# The dispatcher then starts `game-test-art` (the `test_flow` of the route in routing.yaml) when the test lane of the project
-# is free: the headless art test (art-headless) runs there, no Unity Editor, then the human merge.
-# Workspace: the default one, a worktree per ticket (several dev flows run in parallel, up to `dispatcher.slots`). No Unity
-# editor is open on a worktree: the stages do not run the compile gate nor the tests (`verification.compile = "deferred"`).
+# Game art development lane: pixel art asset issue to the `awaiting-merge` status ("A merge"). Claim, worktree and branch,
+# art-produce, devil's advocate art-review, then a human fix_approval gate (ok = art-fix, ko = keep the sprite). Then the PR
+# is marked ready and the issue gets the `aidp:awaiting-merge` label; the worktree is removed, the flow ends `done`. The
+# branch and the PR stay pushed; the merge is the human's. No Unity test lane: no `game-test-art`, no art-headless.
+# Workspace: the default one, a worktree per ticket (several dev flows run in parallel, up to `dispatcher.slots`).
 # Labels `aidp:*` are set by gh.issue_label, every review is commented on the issue (gh.issue_comment). A loop that runs out
 # of rounds never blocks nor fails the run: the remaining findings stay open, commented on the issue (art dead-end rule). Loop `max` is a literal (the schema wants
 # a u32); keep it equal to settings.max_review_rounds. `until` also stops the loop on settings.max_review_rounds so that the
@@ -50,11 +48,11 @@ steps:
         when: "steps.review.outputs.verdict == 'need-fix'"
         on_error: warn
       # No automatic art fix: the sprite out of art-produce is usually better than after a fix. A human reads the review
-      # (review.md on the PR, previews in the review run dir) and decides: ok = run art-fix, ko = skip the fix and go to test.
+      # (review.md on the PR, previews in the review run dir) and decides: ok = run art-fix, ko = skip the fix.
       - id: fix_approval
         kind: human
         choices: [ok, ko]
-        prompt: "Revue art : need-fix. Lire les preuves (review.md commenté sur la PR, aperçus dans le dossier du run de revue). ok = lancer le fix, ko = garder le sprite et passer au test."
+        prompt: "Revue art : need-fix. Lire les preuves (review.md commenté sur la PR, aperçus dans le dossier du run de revue). ok = lancer le fix, ko = garder le sprite."
         when: "steps.review.outputs.verdict == 'need-fix'"
       - id: fix
         kind: pipeline
@@ -62,20 +60,21 @@ steps:
         pushes: true
         when: "steps.review.outputs.verdict == 'need-fix' && steps.fix_approval.outputs.ok == true"
         with: { fix_from: review }
-  # A review that is not done after the last round is not a stop: the open findings go on the issue and the PR goes to test and to the human merge.
+  # A review that is not done after the last round is not a stop: the open findings go on the issue and the PR goes to the human merge.
   - id: review_left_open
     kind: action
     use: gh.issue_comment
     phase: Revue
-    with: { body: "Revue non convergée après {{ settings.max_review_rounds }} tours : les constats restants restent ouverts (voir la dernière revue et le corps de la PR). La PR continue vers le test, le merge humain tranche." }
+    with: { body: "Revue non convergée après {{ settings.max_review_rounds }} tours : les constats restants restent ouverts (voir la dernière revue et le corps de la PR). La PR passe à merge, le merge humain tranche." }
     when: "steps.review.outputs.verdict != 'done' && steps.fix_approval.outputs.ok != false"
     on_error: warn
   - id: fix_declined
     kind: action
     use: gh.issue_comment
     phase: Revue
-    with: { body: "Fix de la revue refusé par l'humain : le sprite de la production est gardé, les constats restent ouverts. La PR passe au test." }
+    with: { body: "Fix de la revue refusé par l'humain : le sprite de la production est gardé, les constats restent ouverts. La PR passe à merge." }
     when: "steps.fix_approval.outputs.ok == false"
     on_error: warn
-  - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }
