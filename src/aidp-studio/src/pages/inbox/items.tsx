@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession } from '../../api/f1queries'
+import { apiPost, gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
+import { useFlow, useSession } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, InboxGroups, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import type { Tone } from '../../components/ui/classes'
@@ -44,7 +44,12 @@ export function Item({ tone, children }: { tone: Tone; children: ReactNode }) {
 }
 
 export function DecisionItem({ decision, approve, reject, tone }: { decision: FlowDecision; approve: string; reject?: string; tone: Tone }) {
-  const post = useApiAction((verb: 'approve' | 'reject') => apiPost(routes.step(decision.key, decision.stepId, verb)))
+  // The inbox entry does not carry the step's choices: an ok / ko step (fix_approval) is read from the flow.
+  const choices = stepChoices(useFlow(decision.key).data?.inbox, decision.stepId)
+  const post = useApiAction((verb: 'approve' | 'reject') => {
+    const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
+    return apiPost(request.path, request.body)
+  })
   return (
     <Item tone={tone}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

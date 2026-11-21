@@ -114,3 +114,30 @@ export const routes = {
   queuePromote: (id: string) => `/queue/${seg(id)}/promote`,
   sessionReply: (id: string) => `/sessions/${seg(id)}/reply`,
 }
+
+/** True when a human step answers `ok` / `ko` (game-art fix_approval): it then decides through `verdict`. */
+export function takesVerdict(choices: readonly string[] | null | undefined): boolean {
+  return !!choices && choices.includes('ok') && choices.includes('ko')
+}
+
+/**
+ * The POST that answers a human step: `verdict {ok}` for an ok / ko step, `approve` / `reject` otherwise.
+ * The daemon refuses `approve` on an ok / ko step (`approve` is not a choice of step ...).
+ */
+export function gateDecision(
+  key: string,
+  stepId: string,
+  yes: boolean,
+  choices: readonly string[] | null | undefined,
+): { path: string; body?: { ok: boolean } } {
+  if (takesVerdict(choices)) return { path: `/flows/${seg(key)}/steps/${seg(stepId)}/verdict`, body: { ok: yes } }
+  return { path: routes.step(key, stepId, yes ? 'approve' : 'reject') }
+}
+
+/** The choices of the latest inbox item of `stepId` in a flow. */
+export function stepChoices(
+  inbox: readonly { step: string; choices?: string[] }[] | null | undefined,
+  stepId: string,
+): string[] | undefined {
+  return [...(inbox ?? [])].reverse().find((item) => item.step === stepId)?.choices
+}
