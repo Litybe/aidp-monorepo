@@ -552,14 +552,32 @@ pub fn get_flow(url: &Option<String>, key: &str) -> anyhow::Result<Value> {
     get(url, &format!("{FLOWS_PATH}/{key}"))
 }
 
-/// Starts a flow for a ticket (`POST /api/flows`). An unset `flow` or
-/// `settings` is omitted so the daemon applies its defaults.
+/// Starts a flow for a ticket (`POST /api/flows`). The daemon wants the whole
+/// ticket object, not its key: the ticket is read from the backlog first
+/// (`GET /api/tickets/:key`). An unset `flow` or `settings` is omitted so the
+/// daemon applies its defaults.
 pub fn start_flow(
     url: &Option<String>,
     ticket: &str,
     flow: Option<&str>,
     settings: Option<Value>,
 ) -> anyhow::Result<Value> {
+    let read = get(url, &format!("{TICKETS}/{ticket}"))?;
+    post(url, FLOWS_PATH, start_flow_body(&read, ticket, flow, settings)?)
+}
+
+/// Body of `POST /api/flows` from the reply of `GET /api/tickets/:key`
+/// (`{ "ticket": {...}, "body": "..." }`).
+fn start_flow_body(
+    read: &Value,
+    key: &str,
+    flow: Option<&str>,
+    settings: Option<Value>,
+) -> anyhow::Result<Value> {
+    let ticket = read
+        .get(BODY_TICKET)
+        .filter(|value| value.is_object())
+        .ok_or_else(|| anyhow::anyhow!("ticket {key} not found in the backlog"))?;
     let mut body = json!({ BODY_TICKET: ticket });
     if let Some(name) = flow {
         body[BODY_FLOW] = json!(name);
@@ -567,7 +585,7 @@ pub fn start_flow(
     if let Some(values) = settings {
         body[BODY_SETTINGS] = values;
     }
-    post(url, FLOWS_PATH, body)
+    Ok(body)
 }
 
 /// Applies a run-level verb: `pause`, `resume` or `abort`.
