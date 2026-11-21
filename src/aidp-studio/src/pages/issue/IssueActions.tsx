@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { apiPost, routes, useApiAction } from '../../api/actions'
+import { apiPost, gateDecision, routes, stepChoices, takesVerdict, useApiAction } from '../../api/actions'
 import type { FlowRun, Ticket } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { BUTTON, INPUT, SELECT } from '../../components/ui/classes'
@@ -49,20 +49,22 @@ function ManualForm({ flowKey }: { flowKey: string }) {
   )
 }
 
-/** The gate decision (approve / reject), shown on the highlighted human step of the flow page. */
+/** The gate decision (approve / reject, or ok / ko through verdict), shown on the highlighted human step of the flow page. */
 export function GateActions({ flow }: { flow: FlowRun }) {
-  const post = useApiAction((path: string) => apiPost(path))
+  const post = useApiAction((request: { path: string; body?: unknown }) => apiPost(request.path, request.body))
   const current = flow.current ?? null
   if (!current || flow.steps[current]?.status !== 'waiting_human') return null
-  const run = (path: string) => () => post.run(path)
+  const choices = stepChoices(flow.inbox, current)
+  const verdict = takesVerdict(choices)
+  const run = (yes: boolean) => () => post.run(gateDecision(flow.key, current, yes, choices))
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <ActionButton label="Approuver" tone="primary" icon="check" onRun={run(routes.step(flow.key, current, 'approve'))} />
+      <ActionButton label="Approuver" tone="primary" icon="check" onRun={run(true)} />
       <ActionButton
         label="Rejeter"
         tone="danger"
-        confirm={`Rejeter ${current} ? Le flow s'arrête.`}
-        onRun={run(routes.step(flow.key, current, 'reject'))}
+        confirm={verdict ? `Rejeter ${current} ?` : `Rejeter ${current} ? Le flow s'arrête.`}
+        onRun={run(false)}
       />
       <FeedbackLine feedback={post.feedback} />
     </div>
