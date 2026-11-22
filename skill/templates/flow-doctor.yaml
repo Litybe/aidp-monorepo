@@ -33,9 +33,9 @@ stages:
   - name: prepare
     agent: executor
     model: haiku
+    effort: low
     scope: { mode: stage_dir_only }
     policy:
-      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Read only: the bundle, the repositories and `rtk gh` reads. No commit, no push, no branch switch, no GitHub write, no call that changes the daemon."
       - "Never open, start, focus or stop Unity. Never edit the game's code, scenes, prefabs or assets. Never install, edit or run a setup of the harness (aidp, the skill, hooks)."
     inputs:
@@ -153,6 +153,7 @@ stages:
   - name: report
     agent: executor
     model: haiku
+    effort: low
     needs: [diagnose]
     scope: { mode: stage_dir_only }
     policy:
