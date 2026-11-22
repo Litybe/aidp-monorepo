@@ -1377,3 +1377,17 @@ fn hostname_of_strips_scheme_port_and_brackets() {
     assert_eq!(hostname_of("[::1]:3001"), "::1");
     assert_eq!(hostname_of("localhost"), "localhost");
 }
+
+#[test]
+fn stream_slots_are_bounded_and_released_on_drop() {
+    let counter = Arc::new(AtomicUsize::new(0));
+    let held: Vec<StreamSlot> = (0..3)
+        .map(|_| StreamSlot::try_acquire(&counter, 3).expect("within the limit"))
+        .collect();
+    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    assert!(StreamSlot::try_acquire(&counter, 3).is_none());
+    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    drop(held);
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert!(StreamSlot::try_acquire(&counter, 3).is_some());
+}

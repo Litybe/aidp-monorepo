@@ -423,7 +423,16 @@ impl MemoryHub {
             if payload["ok"] == Value::Bool(false) {
                 tracing::warn!(project = %job.project.key, "memory re-index failed: {}", payload["error"]);
             }
+            let drained = {
+                let mut queue = lock(&self.queue);
+                let drained = queue.jobs.is_empty();
+                queue.running = !drained;
+                drained
+            };
             self.bus.emit(EVENT_RAG_REINDEXED, payload);
+            if drained {
+                return;
+            }
         }
     }
 

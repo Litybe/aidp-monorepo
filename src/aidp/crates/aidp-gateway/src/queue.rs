@@ -15,6 +15,7 @@ const SESSION_QUEUED_EVENT: &str = "session.queued";
 const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
 const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
 pub const READ_ONLY_CEILING: usize = 3;
+pub const MAX_LIVE_SESSIONS: usize = 32;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +131,15 @@ pub fn admit_lane(
         Admission::Start
     } else {
         Admission::Queue
+    }
+}
+
+/// Global gate: no new session starts while `live` sessions already run `ceiling` of them.
+pub fn admit_global(live: usize, ceiling: usize) -> Admission {
+    if live >= ceiling {
+        Admission::Queue
+    } else {
+        Admission::Start
     }
 }
 

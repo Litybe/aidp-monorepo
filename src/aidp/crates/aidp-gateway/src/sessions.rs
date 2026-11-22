@@ -98,7 +98,7 @@ const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
-const AGENT_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
 const MSG_SYSTEM: &str = "system";
@@ -1324,11 +1324,15 @@ impl SessionManager {
 
     /// Feeds agent events into the session until it exits; returns the exit code.
     fn pump_agent_events(self: &Arc<Self>, id: &str, live: &Arc<Live>) -> Option<i32> {
+        let events = match lock(&live.handle).as_mut() {
+            Some(handle) => handle.take_events(),
+            None => return None,
+        };
         loop {
-            let received = match lock(&live.handle).as_ref() {
-                Some(handle) => handle.events().try_recv(),
-                None => return None,
-            };
+            if lock(&live.handle).is_none() {
+                return None;
+            }
+            let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
             match received {
                 Ok(AgentEvent::Raw(Value::String(text))) => {
                     let event = LogSessionEvent {
@@ -1348,10 +1352,8 @@ impl SessionManager {
                     input,
                 }) => self.queue_permission_request(id, live, request_id, tool, input),
                 Ok(_) => {}
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    thread::sleep(AGENT_EVENT_POLL_INTERVAL)
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     lock(&live.handle).take();
                     return None;
                 }
@@ -2287,20 +2289,39 @@ impl SessionManager {
         }
         let entry = {
             let gate = lock(&self.admission);
-            let Some(candidate) = self.next_queued(workspace_key, project_id) else {
+            let (writer_keys, read_only_keys) = self.running_lane_keys();
+            let under_ceiling =
+                crate::queue::admit_global(lock(&self.live).len(), crate::queue::MAX_LIVE_SESSIONS)
+                    == Admission::Start;
+            let own = self.next_queued(workspace_key, project_id).filter(|c| {
+                under_ceiling
+                    && crate::queue::admit_lane(
+                        workspace_key,
+                        queued_read_only(c),
+                        queued_writer_group(c).as_deref(),
+                        &writer_keys,
+                        &read_only_keys,
+                    ) == Admission::Start
+            });
+            let candidate = own.or_else(|| {
+                if !under_ceiling {
+                    return None;
+                }
+                self.queue.list(None).into_iter().find(|c| {
+                    c.workspace_key.as_deref().is_some_and(|key| {
+                        crate::queue::admit_lane(
+                            key,
+                            queued_read_only(c),
+                            queued_writer_group(c).as_deref(),
+                            &writer_keys,
+                            &read_only_keys,
+                        ) == Admission::Start
+                    })
+                })
+            });
+            let Some(candidate) = candidate else {
                 return;
             };
-            let (writer_keys, read_only_keys) = self.running_lane_keys();
-            if crate::queue::admit_lane(
-                workspace_key,
-                queued_read_only(&candidate),
-                queued_writer_group(&candidate).as_deref(),
-                &writer_keys,
-                &read_only_keys,
-            ) == Admission::Queue
-            {
-                return;
-            }
             let entry = self.queue.take_next(candidate.admission_key());
             drop(gate);
             entry
@@ -2635,6 +2656,7 @@ impl SessionManager {
         let read_only = mode == PERMISSION_MODE_PLAN;
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
+        let live_sessions = lock(&self.live).len();
         if crate::queue::admit_lane(
             &workspace_key,
             read_only,
@@ -2642,6 +2664,8 @@ impl SessionManager {
             &writer_keys,
             &read_only_keys,
         ) == Admission::Queue
+            || crate::queue::admit_global(live_sessions, crate::queue::MAX_LIVE_SESSIONS)
+                == Admission::Queue
         {
             drop(one_session_per_project_gate);
             let entry = QueuedLaunch {

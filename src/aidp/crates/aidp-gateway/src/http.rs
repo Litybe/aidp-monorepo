@@ -238,6 +238,8 @@ pub struct App {
     pub inflight_requests: Arc<AtomicUsize>,
     /// Ceiling on [`App::inflight_requests`]; beyond it a request gets `503`.
     pub max_inflight_requests: usize,
+    /// SSE streams currently open, capped at [`MAX_OPEN_STREAMS`]; they hold no request slot.
+    pub open_streams: Arc<AtomicUsize>,
     /// The ticket flow engine; `None` when no vault is configured.
     pub flows: Option<Arc<crate::flows::FlowEngine>>,
     /// Executor of native runs served under `/api/runs`.
@@ -295,6 +297,9 @@ fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
 /// Default ceiling on concurrently running request threads (override:
 /// `AIDP_MAX_INFLIGHT_REQUESTS`, see [`parse_max_inflight_requests`]).
 pub const MAX_INFLIGHT_REQUESTS: usize = 256;
+
+/// Ceiling on concurrently open SSE streams, counted apart from request slots.
+pub const MAX_OPEN_STREAMS: usize = 64;
 
 /// Error message of the `503` answered when every request slot is taken.
 pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
@@ -354,6 +359,27 @@ impl InflightSlot {
 }
 
 impl Drop for InflightSlot {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// One open stream slot; dropping it, panic included, releases the slot.
+struct StreamSlot {
+    counter: Arc<AtomicUsize>,
+}
+
+impl StreamSlot {
+    fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        let previous = counter.fetch_add(1, Ordering::SeqCst);
+        let slot = StreamSlot {
+            counter: Arc::clone(counter),
+        };
+        (previous < max).then_some(slot)
+    }
+}
+
+impl Drop for StreamSlot {
     fn drop(&mut self) {
         self.counter.fetch_sub(1, Ordering::SeqCst);
     }
@@ -968,6 +994,7 @@ fn serve_locked(
         sse_tokens: Mutex::new(HashMap::new()),
         inflight_requests: Arc::new(AtomicUsize::new(0)),
         max_inflight_requests: max_inflight_requests_from_env(),
+        open_streams: Arc::new(AtomicUsize::new(0)),
         flows,
         native_runs,
         launcher,
@@ -994,8 +1021,7 @@ fn serve_locked(
             let slot = InflightSlot::acquire(&app.inflight_requests);
             let app = app.clone();
             thread::spawn(move || {
-                let _slot = slot;
-                handle(app, request);
+                handle(app, request, slot);
             });
         }
     });
@@ -1642,7 +1668,7 @@ impl ReqAuth<'_> {
     }
 }
 
-fn handle(app: Arc<App>, mut req: Request) {
+fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     let started = Instant::now();
     let method = req.method().clone();
     let url = req.url().to_string();
@@ -1849,6 +1875,14 @@ fn handle(app: Arc<App>, mut req: Request) {
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
+            let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, MAX_OPEN_STREAMS)
+            else {
+                drop(reader);
+                drop(slot);
+                refuse_saturated(req);
+                return;
+            };
+            drop(slot);
             let mut headers = vec![
                 hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_EVENT_STREAM),
                 hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),

@@ -342,3 +342,16 @@ fn a_corrupt_queue_file_is_never_overwritten_and_is_reported() {
         .collect();
     assert_eq!(files, vec![QUEUE_FILE_NAME.to_string()]);
 }
+
+#[test]
+fn global_ceiling_queues_at_the_limit_and_admits_once_one_ends() {
+    assert_eq!(
+        admit_global(MAX_LIVE_SESSIONS - 1, MAX_LIVE_SESSIONS),
+        Admission::Start
+    );
+    assert_eq!(
+        admit_global(MAX_LIVE_SESSIONS, MAX_LIVE_SESSIONS),
+        Admission::Queue
+    );
+    assert_eq!(MAX_LIVE_SESSIONS, 32);
+}
