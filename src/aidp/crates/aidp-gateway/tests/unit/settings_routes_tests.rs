@@ -378,10 +378,22 @@ fn a_missing_vault_is_a_configuration_error() {
 }
 
 #[test]
-fn only_the_three_sections_are_routed() {
+fn only_the_four_sections_are_routed() {
     assert_eq!(
         SettingsSection::parse("routing"),
         Some(SettingsSection::Routing)
+    );
+    assert_eq!(
+        SettingsSection::parse("budget"),
+        Some(SettingsSection::Budget)
+    );
+    assert_eq!(
+        SettingsSection::parse("models"),
+        Some(SettingsSection::Models)
+    );
+    assert_eq!(
+        SettingsSection::parse("system"),
+        Some(SettingsSection::System)
     );
     assert_eq!(SettingsSection::parse("unknown"), None);
 }
@@ -454,5 +466,98 @@ fn a_system_put_with_a_wrong_type_is_refused() {
     assert_eq!(
         paths_of(write(vault.path(), SettingsSection::System, &body)),
         ["system"]
+    );
+}
+
+fn refused_system_put(system: Value, expected: &[(&str, &str)]) {
+    let vault = vault_with(Some(CONFIG), None);
+    let before = text_of(&vault, CONFIG_FILE);
+    let outcome = write(
+        vault.path(),
+        SettingsSection::System,
+        &json!({ "system": system }),
+    );
+    match outcome {
+        Err(SettingsFailure::Issues(issues)) => {
+            let found: Vec<(String, String)> =
+                issues.into_iter().map(|i| (i.path, i.message)).collect();
+            for (path, message) in expected {
+                assert!(
+                    found.iter().any(|(p, m)| p == path && m == message),
+                    "missing {path} in {found:?}"
+                );
+            }
+        }
+        other => panic!("expected issues, got {other:?}"),
+    }
+    assert_eq!(text_of(&vault, CONFIG_FILE), before);
+}
+
+/// Without the programs guard the put would be accepted and write `powershell` as git.
+#[test]
+fn a_changed_programs_value_is_read_only() {
+    refused_system_put(
+        json!({ "programs": { "git": "powershell", "gh": "gh" } }),
+        &[("programs.git", "read-only over HTTP: edit config.yaml")],
+    );
+}
+
+/// Echoing the current programs object is accepted.
+#[test]
+fn an_unchanged_programs_object_is_accepted() {
+    let vault = vault_with(Some(CONFIG), None);
+    let current = read(vault.path(), SettingsSection::System).unwrap();
+    let body = json!({ "system": {
+        "programs": current["system"]["programs"],
+        "network": { "connect_timeout_seconds": 5 },
+    }});
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["system"]["programs"], current["system"]["programs"]);
+}
+
+/// Model names must not be usable as options; without the check `-x` reaches argv.
+#[test]
+fn agent_model_names_are_checked() {
+    for bad in ["", "  ", "-x", "a b", "a\u{7}b"] {
+        refused_system_put(
+            json!({ "agents": { "pr_fix_model": bad, "distill_model": bad } }),
+            &[
+                ("agents.pr_fix_model", MESSAGE_MODEL_NAME),
+                ("agents.distill_model", MESSAGE_MODEL_NAME),
+            ],
+        );
+    }
+}
+
+/// The embedding model is a folder name.
+#[test]
+fn the_embedding_model_must_be_a_folder_name() {
+    for bad in ["../x", "a/b", "a\\b", "c:x", ".", "..", "-m"] {
+        refused_system_put(
+            json!({ "agents": { "embedding_model": bad } }),
+            &[("agents.embedding_model", MESSAGE_FOLDER_NAME)],
+        );
+    }
+}
+
+/// Negative numbers and out-of-range ratios are refused.
+#[test]
+fn negative_numbers_and_bad_ratios_are_refused() {
+    refused_system_put(
+        json!({
+            "network": { "connect_timeout_seconds": -1 },
+            "memory": { "source_weights": { "code": -0.5 }, "mmr_lambda": 1.5, "dedup_similarity": -0.1 },
+            "doctor_tuning": { "min_confidence": 2 },
+        }),
+        &[
+            ("network.connect_timeout_seconds", MESSAGE_NEGATIVE),
+            ("memory.source_weights.code", MESSAGE_NEGATIVE),
+            ("memory.mmr_lambda", MESSAGE_RATIO),
+            ("memory.dedup_similarity", MESSAGE_NEGATIVE),
+            ("doctor_tuning.min_confidence", MESSAGE_RATIO),
+        ],
     );
 }

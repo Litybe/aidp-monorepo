@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::pr_fix::{PR_FIX_DEFAULT_MODEL, PR_FIX_SUMMARY_PREFIX};
+use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
 use crate::models::constants::pr_fix_keys::{
     KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
     KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
@@ -519,7 +519,10 @@ fn pr_fix_starts_an_autonomous_prompt_session_limited_to_the_head_branch() {
     run(&harness, &FakeGithub::new(pull(TICKET_BRANCH)), &host, body);
     let start = host.only_start();
     assert_eq!(start.engine.as_deref(), Some(Engine::Prompt.as_str()));
-    assert_eq!(start.model.as_deref(), Some(PR_FIX_DEFAULT_MODEL));
+    assert_eq!(
+        start.model.as_deref(),
+        Some(aidp_core::models::constants::settings_agents::DEFAULT_PR_FIX_MODEL)
+    );
     assert_eq!(start.effort.as_deref(), Some(EFFORT));
     assert_eq!(start.auto_close, Some(true));
     assert_eq!(

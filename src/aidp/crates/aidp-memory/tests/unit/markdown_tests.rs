@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::limits::MARKDOWN_MAX_CHARS;
+use aidp_core::models::constants::settings_memory::DEFAULT_MARKDOWN_MAX_CHARS as MARKDOWN_MAX_CHARS;
 
 #[test]
 fn splits_by_heading_with_path_titles_and_lines() {

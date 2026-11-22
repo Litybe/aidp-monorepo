@@ -347,13 +347,17 @@ const OUTPUT_CAP_BYTES: u64 = 8 * 1024 * 1024;
 /// Reads a child's output to its end on a helper thread.
 fn drain(mut source: Box<dyn Read + Send>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = (&mut source)
-            .take(OUTPUT_CAP_BYTES)
-            .read_to_string(&mut text);
+        let text = read_capped(&mut source, OUTPUT_CAP_BYTES);
         let _ = std::io::copy(&mut source, &mut std::io::sink());
         text
     })
+}
+
+/// Up to `cap` bytes of `source` as lossy UTF-8, so a cut or invalid byte keeps the rest.
+pub(crate) fn read_capped(source: &mut impl Read, cap: u64) -> String {
+    let mut bytes = Vec::new();
+    let _ = source.take(cap).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Maps an exit code to an outcome: 0 is success, a declared business code is escalated, other is failed.

@@ -109,6 +109,13 @@ impl Ctx {
         self.globals.vault.as_deref()
     }
 
+    /// Installs the resolved vault's system settings (stamp-cached) and returns that vault.
+    pub fn apply_vault_settings(&self) -> Option<aidp_core::vault::Vault> {
+        let vault = self.vault_override()?;
+        aidp_tickets::config::apply_system_settings(&vault.root);
+        Some(vault)
+    }
+
     /// The vault to read or write: `None` under `--no-vault`, else the resolved one.
     /// Pass `vault.as_ref()` to `run::load_in` and `run::run_dir_for_in`.
     pub fn vault_override(&self) -> Option<aidp_core::vault::Vault> {

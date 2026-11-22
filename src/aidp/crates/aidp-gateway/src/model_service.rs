@@ -10,7 +10,6 @@ use crate::models::constants::model_service::{
 };
 use crate::models::model_settings_file::ModelSettingsFile;
 use crate::sync::lock;
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, MODEL_SETTINGS_FILE};
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_chunks::ModelChunks;
@@ -394,7 +393,10 @@ impl ModelService {
             .then(|| self.loader.weights_bytes(&self.gateway_dir))
             .flatten();
         ModelStatusBody {
-            model: DEFAULT_MODEL_NAME.to_string(),
+            model: aidp_core::settings::current()
+                .agents
+                .embedding_model()
+                .to_string(),
             installed: self.loader.installed(&self.gateway_dir),
             state,
             autostart: self.autostart(),

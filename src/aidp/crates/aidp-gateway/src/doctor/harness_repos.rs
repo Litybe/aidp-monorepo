@@ -43,11 +43,13 @@ fn verified(repo: &str, clone: &Path) -> Result<PathBuf, String> {
     if !clone.join(".git").exists() {
         return Err(format!("{} is not a git repository", clone.display()));
     }
-    let output = Command::new(aidp_core::program::configured_now("git"))
-        .args(["remote", "get-url", CLONE_REMOTE])
-        .current_dir(clone)
-        .output()
-        .map_err(|error| format!("git cannot run in {}: {error}", clone.display()))?;
+    let output = Command::new(aidp_core::program::configured_now(
+        aidp_core::models::constants::settings_programs::PROGRAM_GIT,
+    ))
+    .args(["remote", "get-url", CLONE_REMOTE])
+    .current_dir(clone)
+    .output()
+    .map_err(|error| format!("git cannot run in {}: {error}", clone.display()))?;
     if !output.status.success() {
         return Err(format!(
             "{} has no `{CLONE_REMOTE}` remote",

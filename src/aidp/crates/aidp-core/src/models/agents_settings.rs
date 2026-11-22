@@ -6,7 +6,7 @@ use crate::settings::{seconds, trimmed_or};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// `agents:` section: models and deadlines of the helper agents; `embedding_model` is read at daemon start.
+/// `agents:` section: models and deadlines of the helper agents; `embedding_model` is read at each model resolution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentsSettings {
@@ -18,16 +18,34 @@ pub struct AgentsSettings {
 }
 
 impl AgentsSettings {
+    /// The configured model, or the default when it could be read as a command-line option.
     pub fn pr_fix_model(&self) -> &str {
-        trimmed_or(&self.pr_fix_model, DEFAULT_PR_FIX_MODEL)
+        let name = trimmed_or(&self.pr_fix_model, DEFAULT_PR_FIX_MODEL);
+        if is_model_name(name) {
+            name
+        } else {
+            DEFAULT_PR_FIX_MODEL
+        }
     }
 
+    /// The configured model, or the default when it could be read as a command-line option.
     pub fn distill_model(&self) -> &str {
-        trimmed_or(&self.distill_model, DEFAULT_DISTILL_MODEL)
+        let name = trimmed_or(&self.distill_model, DEFAULT_DISTILL_MODEL);
+        if is_model_name(name) {
+            name
+        } else {
+            DEFAULT_DISTILL_MODEL
+        }
     }
 
+    /// The configured folder name, or the default when it is a path or an option.
     pub fn embedding_model(&self) -> &str {
-        trimmed_or(&self.embedding_model, DEFAULT_EMBEDDING_MODEL)
+        let name = trimmed_or(&self.embedding_model, DEFAULT_EMBEDDING_MODEL);
+        if is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".." {
+            name
+        } else {
+            DEFAULT_EMBEDDING_MODEL
+        }
     }
 
     pub fn distill_timeout(&self) -> Duration {
@@ -37,6 +55,10 @@ impl AgentsSettings {
     pub fn hook_deadline(&self) -> Duration {
         seconds(self.hook_deadline_seconds)
     }
+}
+
+fn is_model_name(name: &str) -> bool {
+    !name.starts_with('-') && !name.chars().any(char::is_whitespace)
 }
 
 impl Default for AgentsSettings {

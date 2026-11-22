@@ -9,6 +9,8 @@ pub const MODEL_FILES: [&str; 3] = ["model.safetensors", "tokenizer.json", "conf
 pub const RRF_K: f64 = 60.0;
 /// Chunks embedded per call to the model.
 pub const EMBED_BATCH: usize = 64;
+/// Full re-sweeps `embed_pending` may add for chunks that became pending behind its cursor.
+pub const EMBED_MAX_EXTRA_SWEEPS: usize = 3;
 /// Longest text sent to the model per chunk, in characters.
 pub const EMBED_MAX_CHARS: usize = 2000;
 /// Candidates the vector side contributes, as a multiple of `k`.

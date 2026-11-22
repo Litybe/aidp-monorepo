@@ -658,16 +658,8 @@ impl Config {
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
     match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => {
-            let config = crate::store::cached_config(&dir);
-            aidp_core::settings::install(config.system());
-            config
-        }
-        Err(_) => {
-            let config = Config::default();
-            aidp_core::settings::install(config.system());
-            config
-        }
+        Ok(dir) => crate::store::cached_config(&dir),
+        Err(_) => Config::default(),
     }
 }
 
@@ -677,15 +669,32 @@ pub fn load_dir(config_dir: &Path) -> Config {
 }
 
 fn load_file(file: &Path) -> Config {
-    let config = match parse_config_file(file) {
+    match parse_config_file(file) {
         Ok(config) => config,
         Err(message) => {
             tracing::warn!("{message}; falling back to defaults");
             Config::default()
         }
+    }
+}
+
+/// Installs the system settings of `vault_root`'s `config.yaml`; a missing file installs the
+/// defaults, an unresolvable state directory or an invalid file keeps the installed ones.
+/// Returns whether settings were installed.
+pub fn apply_system_settings(vault_root: &Path) -> bool {
+    let dir = match crate::state_access::state_dir(vault_root) {
+        Ok(dir) => dir,
+        Err(error) => {
+            tracing::warn!("settings kept: cannot resolve the state directory: {error}");
+            return false;
+        }
     };
-    aidp_core::settings::install(config.system());
-    config
+    if let Some(message) = config_error_dir(&dir) {
+        tracing::warn!("settings kept: {message}");
+        return false;
+    }
+    aidp_core::settings::install(crate::store::cached_config(&dir).system());
+    true
 }
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.

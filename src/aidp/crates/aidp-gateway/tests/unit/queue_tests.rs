@@ -2,7 +2,6 @@ use super::*;
 use aidp_testkit::TempWorkspace;
 
 const READ_ONLY_CEILING: usize = 3;
-const MAX_LIVE_SESSIONS: usize = 32;
 
 fn temp_dir(tag: &str) -> TempWorkspace {
     TempWorkspace::new(&format!("queue-test-{tag}"))
@@ -347,14 +346,33 @@ fn a_corrupt_queue_file_is_never_overwritten_and_is_reported() {
 }
 
 #[test]
-fn global_ceiling_queues_at_the_limit_and_admits_once_one_ends() {
+fn global_ceiling_queues_at_the_limit_and_admits_below_it() {
+    assert_eq!(admit_global(1, 2), Admission::Start);
+    assert_eq!(admit_global(2, 2), Admission::Queue);
+    assert_eq!(admit_global(3, 2), Admission::Queue);
+}
+
+#[test]
+fn global_ceiling_reason_serializes_as_kebab_case() {
     assert_eq!(
-        admit_global(MAX_LIVE_SESSIONS - 1, MAX_LIVE_SESSIONS),
-        Admission::Start
+        serde_json::to_value(QueueReason::GlobalCeiling).unwrap(),
+        "global-ceiling"
     );
-    assert_eq!(
-        admit_global(MAX_LIVE_SESSIONS, MAX_LIVE_SESSIONS),
-        Admission::Queue
-    );
-    assert_eq!(MAX_LIVE_SESSIONS, 32);
+}
+
+#[test]
+fn take_removes_the_entry_with_that_id_not_the_head_of_its_key() {
+    let ws = temp_dir("take-by-id");
+    let queue = Queue::load(ws.path(), Arc::new(Bus::new()));
+    let head = entry_in("/wt", "2026-01-01T00:00:00Z");
+    let later = entry_in("/wt", "2026-01-02T00:00:00Z");
+    queue.enqueue(head.clone());
+    queue.enqueue(later.clone());
+
+    let taken = queue.take(&later.id).expect("entry by id");
+
+    assert_eq!(taken.id, later.id);
+    assert_eq!(queue.get(&head.id).map(|e| e.id), Some(head.id.clone()));
+    assert!(queue.take(&later.id).is_none());
+    assert_eq!(queue.depth(), 1);
 }

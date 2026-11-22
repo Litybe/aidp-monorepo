@@ -229,3 +229,11 @@ fn an_action_timeout_comes_from_the_settings_when_it_runs() {
         Duration::from_secs(7)
     );
 }
+
+/// Without the lossy read the cut inside a character left the whole text empty.
+#[test]
+fn read_capped_keeps_the_characters_before_a_mid_character_cut() {
+    let input = "é".repeat(4);
+    let text = read_capped(&mut input.as_bytes(), 5);
+    assert_eq!(text, "éé\u{FFFD}");
+}

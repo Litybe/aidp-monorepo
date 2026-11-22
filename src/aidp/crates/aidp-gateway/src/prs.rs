@@ -20,10 +20,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const STATUS_TTL_MS: i64 =
-    aidp_core::models::constants::settings_caches::DEFAULT_PR_STATUS_TTL_MS;
-pub const RULES_TTL_MS: i64 =
-    aidp_core::models::constants::settings_caches::DEFAULT_PR_RULES_TTL_MS;
 pub const PR_STATUS_EVENT: &str = "pr.status";
 pub const NO_PR_REASON_PREFIX: &str = "no pull request for ";
 pub const TICKET_BRANCH_PREFIX: &str = FEATURE_BRANCH_PREFIX;

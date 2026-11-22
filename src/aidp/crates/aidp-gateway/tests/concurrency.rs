@@ -52,6 +52,8 @@ const SSE_CONNECTED_MARKER: &str = ": connected";
 const SSE_DATA_PREFIX: &str = "data: ";
 /// Status line prefix of a successful raw HTTP response.
 const HTTP_OK_PREFIX: &str = "HTTP/1.1 200";
+/// Status line start of a refused request.
+const HTTP_SERVICE_UNAVAILABLE_PREFIX: &str = "HTTP/1.1 503";
 /// Last bytes of a chunked body.
 const CHUNKED_TERMINATOR: &[u8] = b"0\r\n\r\n";
 
@@ -109,8 +111,14 @@ const BUS_EMITS: usize = 10_000;
 const SATURATION_CEILING: usize = 4;
 /// Above the size `tiny_http` buffers before it hands the request over.
 const STALLED_BODY_LENGTH: usize = 65_536;
-/// Lets the accept thread hand every stalled request to its worker before the probe.
-const STALLED_SETTLE_MS: u64 = 500;
+/// Time one health probe may take before it is retried on a new connection.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+/// Interval between health probes while a saturated daemon settles.
+const HEALTH_POLL: Duration = Duration::from_millis(20);
+/// Open-stream budget installed for the stream-ceiling scenario.
+const STREAM_BUDGET: usize = 2;
+/// Stalled refused requests opened one after the other in scenario 7b.
+const EXTRA_REFUSED: usize = 3;
 /// Status code of a request refused at the ceiling.
 const SERVICE_UNAVAILABLE: u16 = 503;
 /// Status code of a successful request.
@@ -658,6 +666,46 @@ fn open_stalled_request(port: u16) -> TcpStream {
     stream
 }
 
+/// Polls `/api/health` until it answers 503 or `CONNECT_DEADLINE` passes; returns the last reply.
+/// A probe unanswered within `PROBE_TIMEOUT` is retried on a fresh connection.
+fn health_until_refused(daemon: &Daemon) -> (u16, Value) {
+    let end = Instant::now() + CONNECT_DEADLINE;
+    let probe = ureq::AgentBuilder::new().timeout(PROBE_TIMEOUT).build();
+    loop {
+        let reply = probe
+            .get(&daemon.url("/api/health"))
+            .call()
+            .map(Some)
+            .or_else(|error| error.into_response().map(Some).ok_or(()))
+            .ok()
+            .flatten()
+            .map(|response| (response.status(), response));
+        let now = Instant::now();
+        match reply {
+            Some((SERVICE_UNAVAILABLE, response)) => {
+                return (
+                    SERVICE_UNAVAILABLE,
+                    response.into_json().unwrap_or(Value::Null),
+                )
+            }
+            Some((status, response)) if now >= end => {
+                return (status, response.into_json().unwrap_or(Value::Null))
+            }
+            None if now >= end => return (0, Value::Null),
+            _ => thread::sleep(HEALTH_POLL),
+        }
+    }
+}
+
+fn assert_health_refused(daemon: &Daemon) {
+    let (status, body) = health_until_refused(daemon);
+    assert_eq!(
+        status, SERVICE_UNAVAILABLE,
+        "expected 503, got {status}: {body}"
+    );
+    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+}
+
 #[test]
 fn scenario_7_request_beyond_ceiling_gets_503() {
     let ceiling = SATURATION_CEILING.to_string();
@@ -673,13 +721,7 @@ fn scenario_7_request_beyond_ceiling_gets_503() {
     let stalled: Vec<TcpStream> = (0..SATURATION_CEILING)
         .map(|_| open_stalled_request(daemon.port))
         .collect();
-    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
-    let (status, body) = get_json(&daemon, "/api/health");
-    assert_eq!(
-        status, SERVICE_UNAVAILABLE,
-        "expected 503, got {status}: {body}"
-    );
-    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+    assert_health_refused(&daemon);
     drop(stalled);
     drop(open_streams);
 }
@@ -693,15 +735,46 @@ fn scenario_7b_refusing_an_unfinished_body_keeps_the_accept_thread_free() {
     let stalled: Vec<TcpStream> = (0..SATURATION_CEILING)
         .map(|_| open_stalled_request(daemon.port))
         .collect();
-    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
-    let refused = open_stalled_request(daemon.port);
-    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
-    let (status, body) = get_json(&daemon, "/api/health");
-    assert_eq!(
-        status, SERVICE_UNAVAILABLE,
-        "expected 503, got {status}: {body}"
-    );
-    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+    assert_health_refused(&daemon);
+    let refused: Vec<TcpStream> = (0..=EXTRA_REFUSED)
+        .map(|_| {
+            let stream = open_stalled_request(daemon.port);
+            assert_health_refused(&daemon);
+            stream
+        })
+        .collect();
     drop(refused);
     drop(stalled);
+}
+
+#[test]
+fn scenario_7c_streams_beyond_the_installed_budget_get_503() {
+    let previous = aidp_core::settings::current();
+    let mut settings = (*previous).clone();
+    settings.gateway.max_open_streams = STREAM_BUDGET;
+    aidp_core::settings::install(settings);
+    let daemon = boot_daemon("gw-conc-stream-budget", |_| {});
+
+    let open_streams: Vec<TcpStream> = (0..STREAM_BUDGET)
+        .map(|_| open_raw_event_stream(daemon.port))
+        .collect();
+    let mut refused = TcpStream::connect((LOOPBACK, daemon.port)).expect("connect refused SSE");
+    refused
+        .set_read_timeout(Some(RAW_READ_TIMEOUT))
+        .expect("set read timeout");
+    write!(
+        refused,
+        "GET /api/events HTTP/1.1\r\nHost: {LOOPBACK}:{}\r\nConnection: close\r\n\r\n",
+        daemon.port
+    )
+    .expect("write refused SSE request");
+    let received = read_until_marker(&mut refused, TOO_MANY_REQUESTS_MESSAGE);
+    assert!(
+        received.starts_with(HTTP_SERVICE_UNAVAILABLE_PREFIX),
+        "third stream was not refused with 503: {received}"
+    );
+    let (status, body) = get_json(&daemon, "/api/health");
+    assert_eq!(status, OK, "refused stream must not saturate: {body}");
+    drop(open_streams);
+    aidp_core::settings::install((*previous).clone());
 }
