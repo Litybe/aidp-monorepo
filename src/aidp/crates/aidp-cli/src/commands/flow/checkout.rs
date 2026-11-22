@@ -293,6 +293,12 @@ fn checkout_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutpu
         Some(own) => own,
         None => base_branch(ctx, &workspace)?,
     };
+    if base.is_empty() || base.starts_with('-') {
+        return Err(typed(
+            ExitStatus::Usage,
+            format!("{INVALID_BASE_MESSAGE}: {base:?}"),
+        ));
+    }
     let current = current_branch(ctx, &workspace)?;
     if current == branch {
         if let Some(blocked) = sync_with_origin(ctx, &workspace, &branch, &base, force)? {

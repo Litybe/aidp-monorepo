@@ -120,16 +120,18 @@ where
         entries.retain(|key, entry| {
             key == keep || entry.refreshing || entry.stored_at.elapsed() < limits.evict_after
         });
-        while entries.len() > limits.max_entries {
-            let stalest = entries
-                .iter()
-                .filter(|(key, _)| *key != keep)
-                .min_by_key(|(_, entry)| entry.stored_at)
-                .map(|(key, _)| key.clone());
-            match stalest {
-                Some(key) => entries.remove(&key),
-                None => break,
-            };
+        let excess = entries.len().saturating_sub(limits.max_entries);
+        if excess == 0 {
+            return;
+        }
+        let mut aged: Vec<(Instant, K)> = entries
+            .iter()
+            .filter(|(key, _)| *key != keep)
+            .map(|(key, entry)| (entry.stored_at, key.clone()))
+            .collect();
+        aged.sort_by_key(|(stored_at, _)| *stored_at);
+        for (_, key) in aged.into_iter().take(excess) {
+            entries.remove(&key);
         }
     }
 

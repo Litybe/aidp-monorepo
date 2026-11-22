@@ -11,10 +11,16 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// The retired label `aidp:fixing` replaces.
 pub const NEED_FIX_LABEL: &str = "aidp:need-fix";
+
+/// Closing keywords followed by an issue number in a PR body.
+static CLOSING_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")
+        .expect("closing reference pattern is valid")
+});
 
 /// Most labels, issues and pull requests read per call.
 const READ_LIMIT: &str = "500";
@@ -142,7 +148,6 @@ fn issues_with_open_pr(runner: &dyn ProcessRunner, repo: &str) -> anyhow::Result
             "number,body,closingIssuesReferences",
         ]),
     )?;
-    let closing = Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")?;
     let prs: Vec<Value> = serde_json::from_str(&json)?;
     let mut out = HashSet::new();
     for pr in &prs {
@@ -153,7 +158,7 @@ fn issues_with_open_pr(runner: &dyn ProcessRunner, repo: &str) -> anyhow::Result
             );
         }
         let body = pr.get("body").and_then(Value::as_str).unwrap_or_default();
-        for capture in closing.captures_iter(body) {
+        for capture in CLOSING_REFERENCE.captures_iter(body) {
             if let Ok(number) = capture[1].parse::<u64>() {
                 out.insert(number);
             }

@@ -54,3 +54,9 @@ fn closed_view_value_yields_no_candidate() {
 
     assert!(candidate_from_value(&value, FALLBACK_BRANCH).is_none());
 }
+
+/// A reference starting with a dash is never handed to `gh`.
+#[test]
+fn dash_reference_is_refused() {
+    assert!(view_pr(std::path::Path::new("."), "--web").is_none());
+}

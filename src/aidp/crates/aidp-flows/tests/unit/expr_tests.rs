@@ -109,3 +109,11 @@ fn lookup_walks_arrays_by_index() {
 
     assert!(parsed.eval_bool(&context).unwrap());
 }
+
+#[test]
+fn deeply_nested_parentheses_are_rejected() {
+    let source = format!("{}true{}", "(".repeat(10_000), ")".repeat(10_000));
+    assert!(parse(&source).is_err());
+    let bangs = format!("{}true", "!".repeat(10_000));
+    assert!(parse(&bangs).is_err());
+}

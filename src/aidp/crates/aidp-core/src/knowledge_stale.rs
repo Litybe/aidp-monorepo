@@ -161,6 +161,8 @@ pub fn stale_with(knowledge_dir: &Path, workspace_root: &Path, git: &dyn Git) ->
         return Vec::new();
     }
     let notes = crate::knowledge::list(knowledge_dir);
+    let mut commit_dates: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
     let collected: Vec<NoteFiles> = notes
         .into_iter()
         .map(|n| {
@@ -170,7 +172,10 @@ pub fn stale_with(knowledge_dir: &Path, workspace_root: &Path, git: &dyn Git) ->
                 .map(|f| {
                     let exists = workspace_root.join(f).exists();
                     let ts = if exists {
-                        git.last_commit_date(workspace_root, f)
+                        commit_dates
+                            .entry(f.clone())
+                            .or_insert_with(|| git.last_commit_date(workspace_root, f))
+                            .clone()
                     } else {
                         None
                     };

@@ -1359,3 +1359,21 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
     aidp_state::unbind_vault(&vault);
     assert!(found.is_some());
 }
+
+#[test]
+fn loopback_host_trusted_accepts_only_local_and_allowed_hosts() {
+    let allowed = vec!["https://ui.example:8443".to_string()];
+    assert!(loopback_host_trusted("localhost:3001", &allowed));
+    assert!(loopback_host_trusted("127.0.0.1:3001", &allowed));
+    assert!(loopback_host_trusted("[::1]:3001", &allowed));
+    assert!(loopback_host_trusted("ui.example:3001", &allowed));
+    assert!(!loopback_host_trusted("evil.example:3001", &allowed));
+    assert!(!loopback_host_trusted("", &allowed));
+}
+
+#[test]
+fn hostname_of_strips_scheme_port_and_brackets() {
+    assert_eq!(hostname_of("http://a.b:80/x"), "a.b");
+    assert_eq!(hostname_of("[::1]:3001"), "::1");
+    assert_eq!(hostname_of("localhost"), "localhost");
+}

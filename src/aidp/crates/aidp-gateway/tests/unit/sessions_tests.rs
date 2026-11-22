@@ -1792,3 +1792,11 @@ fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry()
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn tail_keeps_the_last_chars_on_char_boundaries() {
+    assert_eq!(tail("héllo wörld", 5), "wörld");
+    assert_eq!(tail("abc", 5), "abc");
+    assert_eq!(tail("abc", 0), "");
+    assert_eq!(tail("abc", 3), "abc");
+}

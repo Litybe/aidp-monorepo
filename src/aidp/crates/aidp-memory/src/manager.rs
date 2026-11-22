@@ -399,10 +399,11 @@ pub(crate) fn load(connection: &Connection, project: &str, number: i64) -> Resul
 pub(crate) fn save(connection: &Connection, memory: &Memory) -> Result<()> {
     let number = parse_id(&memory.id)?;
     let supersedes = memory.supersedes.as_deref().map(parse_id).transpose()?;
-    connection.execute(
+    connection.prepare_cached(
         "UPDATE memories SET kind = ?1, title = ?2, text = ?3, scope = ?4, refs = ?5, confidence = ?6, \
          evidence = ?7, status = ?8, supersedes = ?9, updated_at = ?10, last_used_at = ?11, uses = ?12 \
          WHERE num = ?13",
+    )?.execute(
         params![
             memory.kind.as_str(),
             memory.title,
@@ -424,16 +425,19 @@ pub(crate) fn save(connection: &Connection, memory: &Memory) -> Result<()> {
 
 fn index_fts(connection: &Connection, memory: &Memory) -> Result<()> {
     let number = parse_id(&memory.id)?;
-    connection.execute("DELETE FROM memories_fts WHERE rowid = ?1", params![number])?;
-    connection.execute(
-        "INSERT INTO memories_fts (rowid, title, text, tags) VALUES (?1, ?2, ?3, ?4)",
-        params![
+    connection
+        .prepare_cached("DELETE FROM memories_fts WHERE rowid = ?1")?
+        .execute(params![number])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO memories_fts (rowid, title, text, tags) VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![
             number,
             memory.title,
             memory.text,
             memory.scope.tags.join(" ")
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -532,34 +536,61 @@ fn union(target: &mut Vec<String>, extra: &[String]) {
     }
 }
 
-/// Rewrites the `memory` chunks of a project from its active memories.
+/// Syncs the `memory` chunks of a project with its active memories, keeping unchanged rows and vectors.
 pub(crate) fn sync_chunks(connection: &Connection, project: &str) -> Result<()> {
-    connection.execute(
-        "DELETE FROM chunks WHERE project = ?1 AND source = ?2",
-        params![project, Source::Memory.as_str()],
-    )?;
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT {MEMORY_COLUMNS} FROM memories m WHERE m.project = ?1 AND m.status = 'active' ORDER BY m.num"
     ))?;
     let rows = statement.query_map(params![project], row_to_memory)?;
     let memories = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
+    let active: std::collections::HashSet<String> = memories
+        .iter()
+        .map(|memory| format!("{MEMORY_CHUNK_PREFIX}{}", memory.id))
+        .collect();
+    let existing = {
+        let mut statement = connection
+            .prepare_cached("SELECT id FROM chunks WHERE project = ?1 AND source = ?2")?;
+        let rows = statement.query_map(params![project, Source::Memory.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+    };
+    for id in existing.iter().filter(|id| !active.contains(*id)) {
+        connection
+            .prepare_cached("DELETE FROM chunks WHERE id = ?1")?
+            .execute(params![id])?;
+    }
     for memory in memories {
         let text = format!("{}\n{}", memory.title, memory.text);
-        connection.execute(
-            "INSERT OR REPLACE INTO chunks (id, project, source, path, line_start, line_end, title, text, idents, hash, mtime, meta) \
-             VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?6, ?7, ?8, 0, '{}')",
-            params![
-                format!("{MEMORY_CHUNK_PREFIX}{}", memory.id),
+        let id = format!("{MEMORY_CHUNK_PREFIX}{}", memory.id);
+        let hash = short_hash(&text);
+        connection
+            .prepare_cached(
+                "DELETE FROM chunk_vectors WHERE chunk_id IN (SELECT rowid FROM chunks WHERE id = ?1 AND hash != ?2)",
+            )?
+            .execute(params![id, hash])?;
+        connection
+            .prepare_cached(
+                "INSERT INTO chunks (id, project, source, path, line_start, line_end, title, text, idents, hash, mtime, meta) \
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?6, ?7, ?8, 0, '{}') \
+                 ON CONFLICT(id) DO UPDATE SET project = excluded.project, source = excluded.source, \
+                 path = excluded.path, title = excluded.title, text = excluded.text, idents = excluded.idents, \
+                 hash = excluded.hash \
+                 WHERE chunks.hash != excluded.hash OR chunks.idents != excluded.idents \
+                 OR chunks.title != excluded.title OR chunks.project != excluded.project \
+                 OR chunks.source != excluded.source OR chunks.path != excluded.path",
+            )?
+            .execute(params![
+                id,
                 project,
                 Source::Memory.as_str(),
                 format!("{MEMORY_PATH_PREFIX}{}", memory.id),
                 memory.title,
                 text,
                 memory.scope.tags.join(" "),
-                short_hash(&text),
-            ],
-        )?;
+                hash,
+            ])?;
     }
     Ok(())
 }

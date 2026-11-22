@@ -21,9 +21,21 @@ aidp_install_binary() {
     printf '%s\n' "$target"
 }
 
+aidp_check_install_dir() {
+    local nl='
+'
+    case "$1" in
+        *'"'* | *'$'* | *'`'* | *'\'* | *"$nl"*)
+            printf 'aidp install dir must not contain " $ ` \\ or a newline: %s\n' "$1" >&2
+            return 1
+            ;;
+    esac
+}
+
 aidp_path_line() {
     local install_dir="$1"
     local shell_name="$2"
+    aidp_check_install_dir "$install_dir" || return 1
     if [ "$shell_name" = "fish" ]; then
         printf 'set -gx PATH "%s" $PATH\n' "$install_dir"
     else
@@ -37,7 +49,8 @@ aidp_migrate_rc() {
     local shell_name="$3"
     local desired_line marker_count current_line had_marker=0 rc_dir tmp_file created=0
 
-    desired_line="$(aidp_path_line "$install_dir" "$shell_name")"
+    aidp_check_install_dir "$install_dir" || return 1
+    desired_line="$(aidp_path_line "$install_dir" "$shell_name")" || return 1
 
     if [ -f "$rc_file" ]; then
         marker_count="$(grep -c -x -F -e "$AIDP_PATH_MARKER" "$rc_file" || true)"
@@ -72,7 +85,12 @@ aidp_migrate_rc() {
         printf '\n%s\n%s\n' "$AIDP_PATH_MARKER" "$desired_line"
     } >> "$tmp_file" || { rm -f "$tmp_file"; return 1; }
 
-    [ "$created" = "1" ] && chmod 644 "$tmp_file"
+    if [ "$created" = "1" ]; then
+        chmod 644 "$tmp_file"
+    else
+        chmod --reference="$rc_file" "$tmp_file" 2>/dev/null \
+            || chmod "$(stat -f '%Lp' "$rc_file" 2>/dev/null || printf 644)" "$tmp_file"
+    fi
     mv -f "$tmp_file" "$rc_file" || { rm -f "$tmp_file"; return 1; }
 
     if [ "$had_marker" = "1" ]; then

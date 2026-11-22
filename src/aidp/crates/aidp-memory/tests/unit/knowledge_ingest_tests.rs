@@ -395,6 +395,15 @@ fn a_file_is_read_from_disk() {
 }
 
 #[test]
+fn an_oversized_file_is_refused_before_reading() {
+    let fixture = Fixture::new(&[]);
+    let file = fixture.workspace.path().join("big.json");
+    std::fs::write(&file, vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+    let error = fixture.ingestor().ingest_file(&file, "manual").unwrap_err();
+    assert!(error.to_string().contains("exceeds 1000000 bytes"));
+}
+
+#[test]
 fn the_report_adds_up() {
     let mut total = KnowledgeIngestReport::default();
     let fixture = Fixture::new(&[]);

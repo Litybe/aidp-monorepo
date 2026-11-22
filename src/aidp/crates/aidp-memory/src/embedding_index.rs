@@ -28,12 +28,15 @@ pub fn embed_pending(
 ) -> Result<usize> {
     let source_filter = source.map(|source| source.as_str());
     let mut embedded = 0;
+    let mut last_rowid = 0_i64;
     loop {
-        let batch =
-            store.read(|connection| pending_batch(connection, embedder, project, source_filter))?;
+        let batch = store.read(|connection| {
+            pending_batch(connection, embedder, project, source_filter, last_rowid)
+        })?;
         if batch.is_empty() {
             return Ok(embedded);
         }
+        last_rowid = batch.last().map_or(last_rowid, |(chunk_id, _)| *chunk_id);
         let texts: Vec<&str> = batch.iter().map(|(_, text)| text.as_str()).collect();
         let vectors = embedder.embed(&texts)?;
         check_vectors(embedder, &vectors, batch.len())?;
@@ -103,12 +106,13 @@ fn pending_batch(
     embedder: &dyn Embedder,
     project: &str,
     source: Option<&str>,
+    after_rowid: i64,
 ) -> Result<Vec<(i64, String)>> {
     let mut statement = connection.prepare_cached(
         "SELECT c.rowid, c.title, c.text FROM chunks c \
          LEFT JOIN chunk_vectors v ON v.chunk_id = c.rowid \
          WHERE c.project = ?1 AND (?2 IS NULL OR c.source = ?2) \
-         AND (v.chunk_id IS NULL OR v.model != ?3 OR v.dim != ?4) \
+         AND (v.chunk_id IS NULL OR v.model != ?3 OR v.dim != ?4) AND c.rowid > ?6 \
          ORDER BY c.rowid LIMIT ?5",
     )?;
     let rows = statement.query_map(
@@ -117,7 +121,8 @@ fn pending_batch(
             source,
             embedder.model_id(),
             embedder.dim() as i64,
-            EMBED_BATCH as i64
+            EMBED_BATCH as i64,
+            after_rowid
         ],
         |row| {
             let title: String = row.get(1)?;

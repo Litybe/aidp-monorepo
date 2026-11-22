@@ -620,9 +620,14 @@ impl Launch {
 }
 
 fn tail(s: &str, n: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let start = chars.len().saturating_sub(n);
-    chars[start..].iter().collect()
+    match n
+        .checked_sub(1)
+        .and_then(|skip| s.char_indices().rev().nth(skip))
+    {
+        Some((start, _)) => s[start..].to_string(),
+        None if n == 0 => String::new(),
+        None => s.to_string(),
+    }
 }
 
 /// Case-insensitive `GET /api/sessions?q=` match on title, template, target and project name.
@@ -1059,15 +1064,15 @@ pub fn claude_command(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
-        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
-        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
-    }
     if let Some(root) = skill_root() {
         cmd.env(SKILL_ROOT_ENV, root);
     }
     for (k, v) in extra_env {
         cmd.env(k, v);
+    }
+    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
+        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
+        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
     }
     #[cfg(windows)]
     {

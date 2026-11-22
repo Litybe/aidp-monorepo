@@ -733,3 +733,20 @@ fn gate_ok_follows_the_github_review_decision() {
     assert_eq!(gate_of(&rows, NUMBER_REVIEW_REQUIRED), GATE_CLOSED);
     assert_eq!(gate_of(&rows, NUMBER_CHANGES_REQUESTED), GATE_CLOSED);
 }
+
+#[test]
+fn lane_id_matches_serde_form_for_every_lane() {
+    let lanes = [
+        Lane::NeedsAction,
+        Lane::ReReview,
+        Lane::FirstReview,
+        Lane::Discussion,
+        Lane::Reviewed,
+        Lane::Drafts,
+        Lane::Mine,
+    ];
+    for lane in lanes {
+        let serde_form = serde_json::to_value(lane).unwrap();
+        assert_eq!(serde_form.as_str().unwrap(), lane_id(lane));
+    }
+}
