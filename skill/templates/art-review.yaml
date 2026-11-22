@@ -64,7 +64,8 @@ stages:
         body,files,commits,headRefOid`. Download each PR file (and the preview
         images) into the `files/` folder of the stage dir with `rtk gh api
         "repos/<repo>/contents/<path>?ref=<headRefOid>" -H "Accept:
-        application/vnd.github.raw"`. (5) Review round: 1 + the number of PR
+        application/vnd.github.raw"`. Read (as images) only the PNGs the
+        criteria concern, five at most; more when a finding needs it. (5) Review round: 1 + the number of PR
         comments headed « Revue avocat du diable ». Write context.json: repo,
         pr, issue, headSha, round, criteria (list of {id, text}), files
         (list of {path, local}).
@@ -109,7 +110,7 @@ stages:
         Markdown, embedding each finding's preview and evidence, headed « ## Revue avocat du diable — verdict : done |
         need-fix ») and findings.json: {"findings": [{id, severity
         (bloquant|majeur|mineur), criterion, file, where, measure, expected,
-        fix, evidence {measure: the tool and its raw output, preview: path of a PNG in your stage dir showing the defect (preview at x8, crop or strip, the area circled or listed by coordinates), why: what a player sees, risk: what the fix could make worse (a fix often degrades the Pixellab render)}}], "fix_needed": <bool>, "criteria": [{id, status, proof}], "deferred": [{id, criterion,
+        fix, evidence {measure: the tool and its raw output, preview: path of a PNG in your stage dir showing the defect (preview at the largest integer nearest-neighbour scale keeping the longest side at 768 px or less, cropped to the defect or as one strip, never smoothed; the area circled or listed by coordinates), why: what a player sees, risk: what the fix could make worse (a fix often degrades the Pixellab render)}}], "fix_needed": <bool>, "criteria": [{id, status, proof}], "deferred": [{id, criterion,
         kind: "unity-import", expected}]}. `expected` is the value art-import
         must apply (for example ppu 16, filter Point, mipmaps off,
         textureCompression 0 on every platform, spriteBorder, Unity pivot as

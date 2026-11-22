@@ -88,7 +88,8 @@ stages:
         project lints of `context.project_lints` when their usage says they take the .ldtk and
         rooms (r1lint.py <ldtk> <rooms>). (4) Renders: `python $S/ldtk/scripts/ldtk.py --file
         <ldtk_file> render <room> --grid --out <stage dir>/<room>.png` and `show <room>` (ASCII);
-        look at each PNG (Read) and note the visible defects (flat or empty room, missing
+        look at the PNG (Read) of each room under review, five at most (more when a
+        finding needs it), and note the visible defects (flat or empty room, missing
         entities, door without opening, hole in the ceiling). (5) Each CA-n gets a verdict: ok,
         ko (measured vs expected), deferred (needs Unity, say what), minor. (6) The .meta: from
         the worktree root run `python D:/AIDP/skill/scripts/unity_meta.py --repo . --base
