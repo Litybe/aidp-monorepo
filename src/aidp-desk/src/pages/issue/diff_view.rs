@@ -272,17 +272,18 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let small = FontId::proportional(theme::SIZE_SMALL);
     let row_h = ui.fonts(|f| f.row_height(&mono)) + 3.0;
     let char_w = ui.fonts(|f| f.glyph_width(&mono, 'M'));
-    // Longest-line scan is O(patch): cache it per file, keyed by row count and font size.
-    let longest_id = egui::Id::new(("diff-longest", name, rows.len(), rs.size.to_bits()));
-    let longest = match ui.data(|d| d.get_temp::<usize>(longest_id)) {
-        Some(n) => n,
-        None => {
+    // Longest-line scan is O(patch): one cached entry per file, keyed by patch hash and font size.
+    let longest_id = egui::Id::new(("diff-longest", name));
+    let key = (parsed.hash, rs.size.to_bits());
+    let longest = match ui.data(|d| d.get_temp::<((u64, u32), usize)>(longest_id)) {
+        Some((k, n)) if k == key => n,
+        _ => {
             let n = rows
                 .iter()
                 .map(|r| r.text.chars().count() + 3 * r.text.matches('\t').count())
                 .max()
                 .unwrap_or(0);
-            ui.data_mut(|d| d.insert_temp(longest_id, n));
+            ui.data_mut(|d| d.insert_temp(longest_id, (key, n)));
             n
         }
     };
@@ -348,14 +349,14 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     egui::ScrollArea::horizontal()
         .id_salt(("diff-x", name))
         .auto_shrink([false, true])
-        .show(ui, |ui| {
+        .show_viewport(ui, |ui, viewport| {
             {
                 // Natural height inside the page scroll: paint only the rows in the visible rect.
                 // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
                 let (area, _) = ui.allocate_exact_size(vec2(content_w, total), Sense::drag());
                 let vp = ui.clip_rect().translate(-area.min.to_vec2());
                 // Boxes follow the horizontal scroll so they stay in the visible viewport.
-                let pin = (ui.clip_rect().left() - area.left()).max(0.0);
+                let pin = viewport.min.x.max(0.0);
                 if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
                     // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
                     // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then

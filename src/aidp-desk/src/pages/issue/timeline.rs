@@ -15,7 +15,7 @@ use crate::format::{datetime_iso, elapsed, tokens, usd};
 use crate::store::State;
 use crate::theme;
 use crate::ui::{self, Tone};
-use egui::{RichText, Ui};
+use egui::{Align, Layout, RichText, Ui};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -190,7 +190,7 @@ fn pipeline_view(
     let name = run.template_id.as_deref().unwrap_or(run_id);
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
+        row(ui, |ui, wide| {
             status_dot(ui, run_icon(run.status.as_deref()));
             ui.label(
                 RichText::new("PIPELINE")
@@ -200,14 +200,12 @@ fn pipeline_view(
             );
             ui.label(RichText::new(name).monospace().strong());
             ui::muted(ui, run_label(run.status.as_deref().unwrap_or("")));
-            ui::muted(ui, &format!("{settled}/{total} phases"));
+            let mut m = vec![dur(run.started_at.as_deref(), run.ended_at.as_deref(), now)];
             if let Some(c) = run_cost(stages) {
-                ui::muted(ui, &usd(c));
+                m.push(usd(c));
             }
-            ui::muted(
-                ui,
-                &dur(run.started_at.as_deref(), run.ended_at.as_deref(), now),
-            );
+            m.push(format!("{settled}/{total} phases"));
+            metrics(ui, wide, m);
         });
         if let Some(r) = &run.reason {
             lines_warn(ui, r, t.failure);
@@ -223,7 +221,7 @@ fn pipeline_view(
                 .copied()
                 .unwrap_or_else(|| stage_default_open(s, run.pending_gate.as_deref()));
             let icon = stage_icon(s, run.pending_gate.as_deref());
-            ui.horizontal_wrapped(|ui| {
+            row(ui, |ui, wide| {
                 if s.name.contains('#') {
                     ui.add_space(16.0);
                 }
@@ -248,13 +246,11 @@ fn pipeline_view(
                     badge(ui, &format!("{} tentatives", s.attempts), Tone::Muted);
                 }
                 ui::muted(ui, icon.label());
-                ui::muted(
-                    ui,
-                    &dur(s.started_at.as_deref(), s.finished_at.as_deref(), now),
-                );
+                let mut m = vec![dur(s.started_at.as_deref(), s.finished_at.as_deref(), now)];
                 if let Some(c) = s.cost_usd {
-                    ui::muted(ui, &usd(c));
+                    m.push(usd(c));
                 }
+                metrics(ui, wide, m);
             });
             if open {
                 stage_detail(ui, cx, ast, s);
@@ -407,7 +403,7 @@ fn step_list(
                 .unwrap_or_else(|| default_open(step, current));
             let human = is_human_step(step) && !matches!(step.status, "done" | "skipped");
             let show_iter = step.iteration > 1 || (js.children > 0 && step.iteration > 0);
-            ui.horizontal_wrapped(|ui| {
+            row(ui, |ui, wide| {
                 if js.parent.is_some() {
                     ui.add_space(16.0);
                 }
@@ -439,17 +435,15 @@ fn step_list(
                     ui::muted(ui, step_label(step.status));
                 }
                 let s = step.state;
-                ui::muted(
-                    ui,
-                    &dur(
-                        s.and_then(|s| s.started_at.as_deref()),
-                        s.and_then(|s| s.finished_at.as_deref()),
-                        now,
-                    ),
-                );
+                let mut m = vec![dur(
+                    s.and_then(|s| s.started_at.as_deref()),
+                    s.and_then(|s| s.finished_at.as_deref()),
+                    now,
+                )];
                 if let Some(n) = step.tokens {
-                    ui::muted(ui, &tokens(n));
+                    m.push(tokens(n));
                 }
+                metrics(ui, wide, m);
             });
             if is_step_unblockable(&flow.status, Some(step.status)) {
                 ui.horizontal(|ui| {
@@ -464,6 +458,32 @@ fn step_list(
         }
     });
     let _ = t;
+}
+
+/// Width from which a row's metrics are right-aligned; below it they wrap inline.
+const WIDE_ROW_W: f32 = 520.0;
+
+fn row(ui: &mut Ui, f: impl FnOnce(&mut Ui, bool)) {
+    if ui.available_width() >= WIDE_ROW_W {
+        ui.horizontal(|ui| f(ui, true));
+    } else {
+        ui.horizontal_wrapped(|ui| f(ui, false));
+    }
+}
+
+/// `items` are given rightmost first (right-to-left order).
+fn metrics(ui: &mut Ui, wide: bool, items: Vec<String>) {
+    if wide {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            for m in &items {
+                ui::muted(ui, m);
+            }
+        });
+    } else {
+        for m in items.iter().rev() {
+            ui::muted(ui, m);
+        }
+    }
 }
 
 const SIDEBAR_W: f32 = 210.0;
@@ -520,21 +540,23 @@ pub fn timeline(
             });
             let total: usize = jobs.iter().map(|j| j.steps.len()).sum();
             let finished: usize = jobs.iter().map(|j| j.finished).sum();
-            egui::Grid::new("flow-summary").show(ui, |ui| {
-                for (k, v) in [
-                    ("Flow", flow.def.id.clone()),
-                    ("Étapes", format!("{finished}/{total}")),
-                    (
-                        "Durée",
-                        dur(flow.started_at.as_deref(), flow.ended_at.as_deref(), now),
-                    ),
-                    ("Début", datetime_iso(flow.started_at.as_deref())),
-                ] {
-                    ui.label(RichText::new(k).small().color(t.ink_faint));
-                    ui.add(egui::Label::new(RichText::new(v).small()).truncate());
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("flow-summary")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (k, v) in [
+                        ("Flow", flow.def.id.clone()),
+                        ("Étapes", format!("{finished}/{total}")),
+                        (
+                            "Durée",
+                            dur(flow.started_at.as_deref(), flow.ended_at.as_deref(), now),
+                        ),
+                        ("Début", datetime_iso(flow.started_at.as_deref())),
+                    ] {
+                        ui.label(RichText::new(k).small().color(t.ink_faint));
+                        ui.label(RichText::new(v).small());
+                        ui.end_row();
+                    }
+                });
             ui.separator();
             ui.label(
                 RichText::new("JOBS")

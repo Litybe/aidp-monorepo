@@ -418,8 +418,7 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
                     }
                     ui.end_row();
                     for name in &names {
-                        ui.add(egui::Label::new(name).truncate())
-                            .on_hover_text(name);
+                        ui.label(name);
                         let get = |r: &RoutingUi, f: &str| {
                             r.form.repos[name]
                                 .get(f)
@@ -653,8 +652,7 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
     let flows = cx.get::<List<CatalogFlow>>(CAT_FLOWS, "/catalog/flows");
     let templates = cx.get::<List<CatalogTemplate>>(CAT_TEMPLATES, "/catalog/templates");
     section(ui, "Catalogues", |ui| {
-        let stacked = ui.available_width() < 560.0;
-        if stacked {
+        let flows_col = |ui: &mut Ui| {
             ui.label(RichText::new("Flows").color(theme::get().ink_muted));
             if !waiting(ui, &flows, "Catalogue des flows") {
                 for f in flows.data.iter().flat_map(|l| &l.0) {
@@ -664,6 +662,8 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
                     }
                 }
             }
+        };
+        let templates_col = |ui: &mut Ui| {
             ui.label(RichText::new("Templates").color(theme::get().ink_muted));
             if !waiting(ui, &templates, "Catalogue des templates") {
                 for t in templates.data.iter().flat_map(|l| &l.0) {
@@ -673,28 +673,16 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
                     });
                 }
             }
-            return;
+        };
+        if ui.available_width() < 560.0 {
+            flows_col(ui);
+            templates_col(ui);
+        } else {
+            ui.columns(2, |cols| {
+                flows_col(&mut cols[0]);
+                templates_col(&mut cols[1]);
+            });
         }
-        ui.columns(2, |cols| {
-            cols[0].label(RichText::new("Flows").color(theme::get().ink_muted));
-            if !waiting(&mut cols[0], &flows, "Catalogue des flows") {
-                for f in flows.data.iter().flat_map(|l| &l.0) {
-                    let r = cols[0].label(f.name.as_deref().unwrap_or(&f.id));
-                    if let Some(d) = &f.description {
-                        r.on_hover_text(d);
-                    }
-                }
-            }
-            cols[1].label(RichText::new("Templates").color(theme::get().ink_muted));
-            if !waiting(&mut cols[1], &templates, "Catalogue des templates") {
-                for t in templates.data.iter().flat_map(|l| &l.0) {
-                    cols[1].label(match t.stage_count {
-                        Some(n) => format!("{} · {n} stages", t.id),
-                        None => t.id.clone(),
-                    });
-                }
-            }
-        });
     });
 }
 
