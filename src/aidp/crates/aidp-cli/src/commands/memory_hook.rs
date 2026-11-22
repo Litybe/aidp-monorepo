@@ -8,10 +8,9 @@ use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
-    DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_MODEL, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
-    DISTILL_SCRATCH_DIR, DISTILL_TIMEOUT_SECS, ENV_DISTILLING, ENV_DISTILLING_VALUE,
-    ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR,
-    HOOK_DEADLINE_SECS, TRANSCRIPT_CURSOR_DIR,
+    DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
+    DISTILL_SCRATCH_DIR, ENV_DISTILLING, ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN,
+    EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, TRANSCRIPT_CURSOR_DIR,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -20,7 +19,6 @@ use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
 use aidp_memory::distill::{distill_prompt, proposals_from_reply, should_distill};
-use aidp_memory::models::constants::knowledge::HOOK_MAX_CHARS;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::sessions::JOURNAL_DIR;
 use aidp_memory::models::enums::DistillTrigger;
@@ -44,9 +42,13 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     {
         return CommandOutput::empty();
     }
+    if let Some(vault) = ctx.vault_override() {
+        aidp_tickets::config::load(&vault.root);
+    }
+    let deadline = aidp_core::settings::current().agents.hook_deadline();
     // A locked or slow memory database must never hold a session: leave silent after the deadline.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(HOOK_DEADLINE_SECS));
+    std::thread::spawn(move || {
+        std::thread::sleep(deadline);
         tracing::warn!("memory hook deadline reached");
         std::process::exit(0);
     });
@@ -120,7 +122,7 @@ fn subagent_knowledge(
         agent_type,
         prompt,
         route,
-        HOOK_MAX_CHARS,
+        aidp_core::settings::current().memory.hook_max_chars(),
     )?;
     Ok((!context.is_empty()).then_some((EVENT_SUBAGENT_START, context)))
 }
@@ -216,7 +218,7 @@ fn detached_distill_command(session: &str, note: &Path, cwd: &str) -> anyhow::Re
         quoted(&std::env::current_exe()?.to_string_lossy()),
         quoted(&arguments)
     );
-    let mut command = Command::new(POWERSHELL_PROGRAM);
+    let mut command = Command::new(aidp_core::settings::current().programs.powershell());
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW);
@@ -284,7 +286,7 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
     let arguments: Vec<String> = [
         "-p",
         "--model",
-        DISTILL_MODEL,
+        aidp_core::settings::current().agents.distill_model(),
         "--tools",
         "",
         "--no-session-persistence",
@@ -310,7 +312,8 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes())?;
     }
-    let deadline = Instant::now() + Duration::from_secs(DISTILL_TIMEOUT_SECS);
+    let timeout = aidp_core::settings::current().agents.distill_timeout();
+    let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
@@ -320,7 +323,7 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            bail!("claude did not answer within {DISTILL_TIMEOUT_SECS} s");
+            bail!("claude did not answer within {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(DISTILL_POLL_MS));
     }

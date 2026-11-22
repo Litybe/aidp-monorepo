@@ -17,6 +17,19 @@ pub const EVENT_SECTION_KEY: &str = "section";
 pub const TEMP_SUFFIX: &str = "settings-tmp";
 
 pub const KEY_MODELS: &str = "models";
+pub const KEY_SYSTEM: &str = "system";
+/// Sections of a `system` body, each a top-level key of `config.yaml`.
+pub const SYSTEM_SECTIONS: [&str; 7] = [
+    "programs",
+    "network",
+    "gateway",
+    "agents",
+    "doctor_tuning",
+    "memory",
+    "caches",
+];
+/// Section of a `system` update that the daemon reads only at start.
+pub const SYSTEM_RESTART_SECTION: &str = "network";
 pub const KEY_DEFAULTS: &str = "defaults";
 pub const KEY_RULES: &str = "rules";
 pub const KEY_REPOS: &str = "repos";

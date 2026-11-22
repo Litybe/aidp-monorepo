@@ -12,6 +12,7 @@ const CONFIG_FIXTURE: &str = include_str!("fixtures/settings/config.yaml");
 const BUDGET_PATH: &str = "/api/settings/budget";
 const ROUTING_PATH: &str = "/api/settings/routing";
 const MODELS_PATH: &str = "/api/settings/models";
+const SYSTEM_PATH: &str = "/api/settings/system";
 const UNKNOWN_PATH: &str = "/api/settings/unknown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
 const CONFIG_FILE: &str = "config.yaml";
@@ -368,4 +369,37 @@ fn diagnostics_lists_a_gateway_document_that_cannot_be_read() {
         .unwrap()
         .contains(AUTOMATIONS_FILE));
     daemon.handle.stop();
+}
+
+#[test]
+fn system_get_put_round_trip_and_read_only_refusal() {
+    let daemon = boot("settings-system", false);
+    let (status, before) = daemon.get(SYSTEM_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(before["system"], before["defaults"]);
+
+    let (status, after) = daemon.put(
+        SYSTEM_PATH,
+        json!({ "system": { "caches": { "swr_max_entries": 11 } } }),
+    );
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(after["system"]["caches"]["swr_max_entries"], 11);
+    assert_eq!(after["changed"], true);
+    assert_eq!(after["reloadRequired"], false);
+    assert_eq!(daemon.change_events(), vec![json!({ "section": "system" })]);
+    assert!(daemon
+        .text(CONFIG_FILE)
+        .contains("# tickets in-progress at once"));
+
+    let (status, _) = daemon.put(
+        SYSTEM_PATH,
+        json!({ "system": { "caches": { "nope": 1 } } }),
+    );
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    daemon.handle.stop();
+
+    let read_only = boot("settings-system-ro", true);
+    let (status, _) = read_only.put(SYSTEM_PATH, json!({ "system": {} }));
+    assert_eq!(status, STATUS_FORBIDDEN);
+    read_only.handle.stop();
 }

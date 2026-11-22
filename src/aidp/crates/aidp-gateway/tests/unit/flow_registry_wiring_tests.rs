@@ -216,3 +216,16 @@ fn pipeline_start_request_references_the_ticket_key_in_the_origin() {
     assert_eq!(origin.r#ref.as_deref(), Some("GH-12"));
     assert_eq!(origin.label.as_deref(), Some(LAUNCH_STEP));
 }
+
+#[test]
+fn an_action_timeout_comes_from_the_settings_when_it_runs() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.gateway.action_timeout_seconds = 42;
+    aidp_core::settings::install(settings);
+    let action = SubprocessAction::new(["x"]);
+    assert_eq!(action.resolved_timeout(), Duration::from_secs(42));
+    assert_eq!(
+        action.timeout(Duration::from_secs(7)).resolved_timeout(),
+        Duration::from_secs(7)
+    );
+}

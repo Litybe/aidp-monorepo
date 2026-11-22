@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::pr_fix::PR_FIX_SUMMARY_PREFIX;
+use crate::models::constants::pr_fix::{PR_FIX_DEFAULT_MODEL, PR_FIX_SUMMARY_PREFIX};
 use crate::models::constants::pr_fix_keys::{
     KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
     KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
@@ -900,4 +900,21 @@ fn pr_fix_purges_a_vault_holder_whose_run_is_dead_and_proceeds() {
     );
     assert!(pr_workspace_holder::read(&harness.vault, REPO_DIR, NUMBER).is_none());
     assert_eq!(host.started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_pr_fix_model_comes_from_the_settings() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.agents.pr_fix_model = "opus".to_string();
+    aidp_core::settings::install(settings);
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost::default();
+    run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+    assert_eq!(host.only_start().model.as_deref(), Some("opus"));
 }

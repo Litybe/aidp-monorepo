@@ -6,7 +6,6 @@ use crate::embedding_index::embed_pending;
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::paths::{
     BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIR, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
     SEPARATOR,
@@ -217,7 +216,11 @@ fn index_source(
                 continue;
             }
             let metadata = match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.len() <= MAX_FILE_BYTES => metadata,
+                Ok(metadata)
+                    if metadata.len() <= aidp_core::settings::current().memory.max_file_bytes() =>
+                {
+                    metadata
+                }
                 _ => continue,
             };
             let mtime = metadata

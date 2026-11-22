@@ -183,3 +183,13 @@ fn a_computed_key_leaves_no_in_flight_marker_behind() {
     }
     assert!(lock(&cache.shared.flights).is_empty());
 }
+
+#[test]
+fn a_live_cache_reads_its_ttl_from_the_settings() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.caches.worktrees_ttl_seconds = 600;
+    aidp_core::settings::install(settings);
+    let cache: SwrCache<&'static str, u32> =
+        SwrCache::live(|| aidp_core::settings::current().caches.worktrees_ttl());
+    assert_eq!(cache.ttl(), Duration::from_secs(600));
+}

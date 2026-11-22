@@ -4,8 +4,7 @@ use crate::error::{MemoryError, Result};
 use crate::models::add_outcome::AddOutcome;
 use crate::models::constants::limits::{
     AUTO_ACTIVATE_CONFIDENCE, AUTO_ACTIVATE_EVIDENCE, AUTO_ACTIVATE_ISSUES,
-    AUTO_SOURCE_ACTIVATE_CONFIDENCE, DEDUP_CANDIDATES, DEDUP_SIMILARITY, STALE_AFTER_DAYS,
-    TEXT_MAX_CHARS, TITLE_MAX_CHARS,
+    AUTO_SOURCE_ACTIVATE_CONFIDENCE, DEDUP_CANDIDATES, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use crate::models::constants::schema::{
     MEMORY_CHUNK_PREFIX, MEMORY_ID_PREFIX, MEMORY_PATH_PREFIX, MEMORY_WEIGHTS,
@@ -274,7 +273,10 @@ impl<'a> MemoryManager<'a> {
 
     /// Marks stale the active memories unused for the default 60 days.
     pub fn gc(&self, project: &str) -> Result<Vec<Memory>> {
-        self.gc_after(project, STALE_AFTER_DAYS)
+        self.gc_after(
+            project,
+            aidp_core::settings::current().memory.stale_after_days(),
+        )
     }
 
     /// Marks stale the active memories unused for `days` days; returns them.
@@ -464,7 +466,8 @@ fn find_duplicate(connection: &Connection, new: &NewMemory) -> Result<Option<Mem
             &wanted,
             &word_set(&format!("{} {}", memory.title, memory.text)),
         );
-        if similarity >= DEDUP_SIMILARITY && best.as_ref().is_none_or(|(top, _)| similarity > *top)
+        if similarity >= aidp_core::settings::current().memory.dedup_similarity()
+            && best.as_ref().is_none_or(|(top, _)| similarity > *top)
         {
             best = Some((similarity, memory));
         }

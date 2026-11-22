@@ -4,10 +4,6 @@ pub const ENV_PIPELINE_RUN: &str = "AIDP_RUN";
 pub const ENV_DISTILLING: &str = "AIDP_MEMORY_DISTILLING";
 /// Value of `ENV_DISTILLING`.
 pub const ENV_DISTILLING_VALUE: &str = "1";
-/// Model of the extraction.
-pub const DISTILL_MODEL: &str = "haiku";
-/// Longest extraction, in seconds.
-pub const DISTILL_TIMEOUT_SECS: u64 = 180;
 /// Delay between two looks at the extraction process, in milliseconds.
 pub const DISTILL_POLL_MS: u64 = 500;
 /// Ledger of the prompt count already extracted per session, under the memory folder.
@@ -26,9 +22,5 @@ pub const EVENT_SESSION_START: &str = "SessionStart";
 pub const EVENT_PROMPT_SUBMIT: &str = "UserPromptSubmit";
 /// Field of a hook reply that names the event.
 pub const EVENT_SUBAGENT_START: &str = "SubagentStart";
-/// Program that launches the extraction on Windows.
-pub const POWERSHELL_PROGRAM: &str = "powershell";
-/// Longest a hook may run before it exits silently, in seconds.
-pub const HOOK_DEADLINE_SECS: u64 = 8;
 /// Read position of each transcript, under the memory folder.
 pub const TRANSCRIPT_CURSOR_DIR: &str = "transcript-cursors";

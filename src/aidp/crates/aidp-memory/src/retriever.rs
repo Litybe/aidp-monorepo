@@ -6,7 +6,7 @@ use crate::knowledge_filter::{boost_importance, retain_allowed};
 use crate::mmr;
 use crate::models::constants::limits::{
     CANDIDATE_FACTOR, FILTERED_CANDIDATES, GRAPH_DAMPING, GRAPH_MAX_ADDED,
-    GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES, MMR_LAMBDA, SOURCE_WEIGHTS,
+    GRAPH_NEIGHBOURS_PER_SEED, GRAPH_SEED_HITS, MIN_CANDIDATES,
 };
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::enums::Source;
@@ -203,7 +203,11 @@ impl Retriever for Bm25Retriever<'_> {
     fn search(&self, query: &SearchQuery) -> Result<Vec<Hit>> {
         let mut hits = self.ranked(query)?;
         boost_importance(self.store, &mut hits)?;
-        Ok(mmr::select(hits, query.k, MMR_LAMBDA))
+        Ok(mmr::select(
+            hits,
+            query.k,
+            aidp_core::settings::current().memory.mmr_lambda(),
+        ))
     }
 }
 
@@ -227,10 +231,15 @@ pub(crate) fn path_pattern(query: &SearchQuery) -> Result<Option<glob::Pattern>>
 
 /// How much a hit of this source and path counts against the others.
 pub(crate) fn source_weight(hit: &Hit) -> f64 {
-    SOURCE_WEIGHTS
-        .iter()
-        .find(|(source, _)| *source == hit.source)
-        .map_or(1.0, |(_, weight)| *weight)
+    let weights = &aidp_core::settings::current().memory.source_weights;
+    match hit.source {
+        Source::Memory => weights.memory,
+        Source::Bible => weights.bible,
+        Source::Doc => weights.doc,
+        Source::Code => weights.code,
+        Source::Knowledge => weights.knowledge,
+        Source::Ticket => weights.ticket,
+    }
 }
 
 fn keep_best(map: &mut HashMap<String, Hit>, hit: Hit) {

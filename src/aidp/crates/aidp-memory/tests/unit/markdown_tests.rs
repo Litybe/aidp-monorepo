@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::constants::limits::MARKDOWN_MAX_CHARS;
 
 #[test]
 fn splits_by_heading_with_path_titles_and_lines() {
@@ -46,4 +47,15 @@ fn long_section_respects_max_size_with_overlap() {
         .iter()
         .all(|c| c.text.chars().count() <= MARKDOWN_MAX_CHARS));
     assert!(chunks[1].line_start <= chunks[0].line_end);
+}
+
+#[test]
+fn a_smaller_markdown_max_gives_more_chunks() {
+    let text = "# T\n".to_string() + &"word word word word\n".repeat(60);
+    let before = chunk_markdown(&text, "f").len();
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.markdown_max_chars = 300;
+    settings.memory.markdown_overlap_chars = 0;
+    aidp_core::settings::install(settings);
+    assert!(chunk_markdown(&text, "f").len() > before);
 }

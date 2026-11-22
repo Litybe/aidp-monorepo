@@ -28,3 +28,36 @@ fn process_spec_builder_accumulates_args() {
     let spec = ProcessSpec::new("git").arg("status").arg("--porcelain");
     assert_eq!(spec.args, vec!["status", "--porcelain"]);
 }
+
+fn custom_programs() -> crate::models::programs_settings::ProgramsSettings {
+    crate::models::programs_settings::ProgramsSettings {
+        git: "/opt/git".to_string(),
+        gh: "gh-x".to_string(),
+        powershell: "pwsh".to_string(),
+    }
+}
+
+#[test]
+fn configured_maps_known_names_and_leaves_others() {
+    let p = custom_programs();
+    assert_eq!(crate::program::configured("git", &p), "/opt/git");
+    assert_eq!(crate::program::configured("gh", &p), "gh-x");
+    assert_eq!(crate::program::configured("powershell", &p), "pwsh");
+    assert_eq!(crate::program::configured("powershell.exe", &p), "pwsh");
+    assert_eq!(crate::program::configured("claude", &p), "claude");
+    assert_eq!(
+        crate::program::configured("/usr/bin/git", &p),
+        "/usr/bin/git"
+    );
+}
+
+#[test]
+fn configured_keeps_original_spelling_for_default_settings() {
+    let p = crate::models::programs_settings::ProgramsSettings::default();
+    assert_eq!(
+        crate::program::configured("powershell.exe", &p),
+        "powershell.exe"
+    );
+    assert_eq!(crate::program::configured("git", &p), "git");
+    assert_eq!(crate::program::configured("gh", &p), "gh");
+}

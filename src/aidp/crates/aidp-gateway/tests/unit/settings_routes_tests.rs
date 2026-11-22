@@ -385,3 +385,74 @@ fn only_the_three_sections_are_routed() {
     );
     assert_eq!(SettingsSection::parse("unknown"), None);
 }
+
+#[test]
+fn a_system_get_on_a_fresh_vault_gives_the_defaults_twice() {
+    let vault = vault_with(None, None);
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    let defaults = serde_json::to_value(SystemSettings::default()).unwrap();
+    assert_eq!(body["system"], defaults);
+    assert_eq!(body["defaults"], defaults);
+}
+
+#[test]
+fn a_system_put_merges_two_sections_and_keeps_the_rest_of_the_file() {
+    let vault = vault_with(Some(CONFIG), None);
+    let budget_before = read(vault.path(), SettingsSection::Budget).unwrap();
+    let body = json!({ "system": {
+        "network": { "connect_timeout_seconds": 7 },
+        "memory": { "source_weights": { "code": 0.25 } },
+    }});
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["system"]["network"]["connect_timeout_seconds"], 7);
+    assert_eq!(reply["system"]["memory"]["source_weights"]["code"], 0.25);
+    assert_eq!(reply["reloadRequired"], true);
+    let defaults = serde_json::to_value(SystemSettings::default()).unwrap();
+    assert_eq!(reply["system"]["gateway"], defaults["gateway"]);
+    assert_eq!(
+        reply["system"]["memory"]["source_weights"]["doc"],
+        defaults["memory"]["source_weights"]["doc"]
+    );
+    assert_eq!(
+        read(vault.path(), SettingsSection::System).unwrap()["system"],
+        reply["system"]
+    );
+    assert_eq!(
+        read(vault.path(), SettingsSection::Budget).unwrap(),
+        budget_before
+    );
+    assert_eq!(
+        aidp_core::settings::current()
+            .network
+            .connect_timeout_seconds,
+        7
+    );
+}
+
+#[test]
+fn a_system_put_with_an_unknown_field_is_refused_and_writes_nothing() {
+    let vault = vault_with(Some(CONFIG), None);
+    let before = text_of(&vault, CONFIG_FILE);
+    let body = json!({ "system": { "network": { "nope": 1 }, "bogus": {} } });
+
+    let paths = paths_of(write(vault.path(), SettingsSection::System, &body));
+
+    assert_reported(&paths, &["network.nope", "bogus"]);
+    assert_eq!(text_of(&vault, CONFIG_FILE), before);
+}
+
+#[test]
+fn a_system_put_with_a_wrong_type_is_refused() {
+    let vault = vault_with(Some(CONFIG), None);
+    let body = json!({ "system": { "network": { "connect_timeout_seconds": "slow" } } });
+
+    assert_eq!(
+        paths_of(write(vault.path(), SettingsSection::System, &body)),
+        ["system"]
+    );
+}

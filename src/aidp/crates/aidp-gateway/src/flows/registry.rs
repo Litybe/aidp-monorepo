@@ -75,7 +75,6 @@ const RUN_STATUS_KEY: &str = "status";
 const TICKET_PROJECT: &str = "project";
 const TICKET_SERVICE: &str = "service";
 const PROCESS_POLL: Duration = Duration::from_millis(20);
-const DEFAULT_ACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const TIMEOUT_MESSAGE: &str = "timed out";
 const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
@@ -153,9 +152,14 @@ impl WaitProbe for TimerProbe {
 /// An `aidp` subprocess with JSON output, run in the ticket workspace.
 pub struct SubprocessAction {
     args: Vec<String>,
-    timeout: Duration,
+    timeout: Option<Duration>,
+    timeout_source: fn() -> Duration,
     business_codes: Vec<i32>,
     writes: bool,
+}
+
+fn default_timeout() -> Duration {
+    aidp_core::settings::current().gateway.action_timeout()
 }
 
 impl SubprocessAction {
@@ -166,15 +170,26 @@ impl SubprocessAction {
     {
         SubprocessAction {
             args: args.into_iter().map(Into::into).collect(),
-            timeout: DEFAULT_ACTION_TIMEOUT,
+            timeout: None,
+            timeout_source: default_timeout,
             business_codes: EXIT_CODES_BUSINESS.to_vec(),
             writes: false,
         }
     }
 
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.timeout = Some(timeout);
         self
+    }
+
+    /// Reads the timeout from `source` each time the action runs.
+    pub fn timeout_from(mut self, source: fn() -> Duration) -> Self {
+        self.timeout_source = source;
+        self
+    }
+
+    fn resolved_timeout(&self) -> Duration {
+        self.timeout.unwrap_or_else(self.timeout_source)
     }
 
     /// Exit codes the action declares as business errors.
@@ -242,7 +257,8 @@ impl FlowAction for SubprocessAction {
         };
         let stdout_reader = child.take_stdout().map(drain);
         let stderr_reader = child.take_stderr().map(drain);
-        let deadline = Instant::now() + self.timeout;
+        let timeout = self.resolved_timeout();
+        let deadline = Instant::now() + timeout;
         let code = loop {
             match child.try_wait() {
                 Ok(Some(code)) => break code,
@@ -258,7 +274,7 @@ impl FlowAction for SubprocessAction {
                     }
                     return ActionOutcome::TechnicalError(format!(
                         "{TIMEOUT_MESSAGE} after {}s",
-                        self.timeout.as_secs()
+                        timeout.as_secs()
                     ));
                 }
                 Ok(None) => std::thread::sleep(PROCESS_POLL),

@@ -1,13 +1,9 @@
-use crate::models::enums::Source;
-
-/// Largest Markdown or plain-text chunk, in characters.
-pub const MARKDOWN_MAX_CHARS: usize = 1200;
-/// Characters repeated at the start of the next Markdown chunk of one section.
-pub const MARKDOWN_OVERLAP_CHARS: usize = 150;
-/// Largest C# chunk, in characters.
-pub const CODE_MAX_CHARS: usize = 1800;
-/// Files above this size are not indexed.
-pub const MAX_FILE_BYTES: u64 = 1_000_000;
+/// Default of the setting; see `aidp_core::settings`.
+pub const MARKDOWN_MAX_CHARS: usize =
+    aidp_core::models::constants::settings_memory::DEFAULT_MARKDOWN_MAX_CHARS;
+/// Default of the setting; see `aidp_core::settings`.
+pub const MAX_FILE_BYTES: u64 =
+    aidp_core::models::constants::settings_memory::DEFAULT_MAX_FILE_BYTES;
 /// Characters per token in every budget computation.
 pub const CHARS_PER_TOKEN: usize = 4;
 /// Longest memory title, in characters.
@@ -24,8 +20,6 @@ pub const DEFAULT_SEARCH_BUDGET: usize = 1500;
 pub const DEFAULT_CONTEXT_BUDGET: usize = 2000;
 /// Share of the context budget the memories may use.
 pub const MEMORY_BUDGET_SHARE: f64 = 0.4;
-/// MMR trade-off: 1.0 is pure relevance, 0.0 pure diversity.
-pub const MMR_LAMBDA: f64 = 0.7;
 /// Candidates kept before the MMR pass, as a multiple of `k`.
 pub const CANDIDATE_FACTOR: usize = 5;
 /// Fewest candidates fetched from the index.
@@ -40,8 +34,6 @@ pub const GRAPH_SEED_HITS: usize = 8;
 pub const GRAPH_NEIGHBOURS_PER_SEED: usize = 5;
 /// Most chunks added by the graph expansion.
 pub const GRAPH_MAX_ADDED: usize = 30;
-/// Jaccard similarity from which a proposal duplicates a memory.
-pub const DEDUP_SIMILARITY: f64 = 0.55;
 /// Memories fetched as dedup candidates.
 pub const DEDUP_CANDIDATES: usize = 8;
 /// Evidence needed for the automatic activation.
@@ -52,8 +44,6 @@ pub const AUTO_ACTIVATE_ISSUES: usize = 2;
 pub const AUTO_ACTIVATE_CONFIDENCE: f64 = 0.8;
 /// Confidence from which a memory written by an automatic source is active at once.
 pub const AUTO_SOURCE_ACTIVATE_CONFIDENCE: f64 = 0.7;
-/// Days without use after which an active memory goes stale.
-pub const STALE_AFTER_DAYS: i64 = 60;
 /// Confidence given to a memory added without one.
 pub const DEFAULT_CONFIDENCE: f64 = 0.7;
 /// Most active memories considered for one context block.
@@ -68,18 +58,7 @@ pub const PREFIX_MIN_CHARS: usize = 3;
 pub const PLURAL_MIN_CHARS: usize = 5;
 /// Directory depth explored by `memory ingest` under a folder.
 pub const INGEST_MAX_DEPTH: usize = 6;
-/// Busy timeout of the database, in milliseconds.
-pub const BUSY_TIMEOUT_MS: u64 = 5000;
 /// Rows deleted per transaction by `memory prune`.
 pub const PRUNE_BATCH: usize = 5000;
 /// Spelling of the source of run files, no longer indexed and ignored when asked for.
 pub const RETIRED_RUN_SOURCE: &str = "run";
-/// Score multiplier per source: memories and the canon first, tickets last.
-pub const SOURCE_WEIGHTS: [(Source, f64); 6] = [
-    (Source::Memory, 1.5),
-    (Source::Bible, 1.2),
-    (Source::Doc, 1.0),
-    (Source::Code, 1.0),
-    (Source::Knowledge, 0.9),
-    (Source::Ticket, 0.7),
-];

@@ -5,6 +5,7 @@ use crate::models::constants::swr_cache::{
     EVICT_AFTER_TTLS, EVICT_MIN_AGE, MAX_ENTRIES, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
 };
 use crate::sync::lock;
+use aidp_core::settings::current;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,6 +35,7 @@ pub struct EvictionLimits {
 
 struct Shared<K, V> {
     ttl: Duration,
+    live_ttl: Option<fn() -> Duration>,
     limits: EvictionLimits,
     entries: Mutex<HashMap<K, Entry<V>>>,
     flights: Mutex<HashMap<K, Arc<Mutex<()>>>>,
@@ -69,11 +71,36 @@ where
         )
     }
 
+    /// A cache whose TTL and entry cap are read from the settings at each use.
+    pub fn live(ttl: fn() -> Duration) -> Self {
+        let mut cache = Self::new(ttl());
+        if let Some(shared) = Arc::get_mut(&mut cache.shared) {
+            shared.live_ttl = Some(ttl);
+        }
+        cache
+    }
+
+    fn ttl(&self) -> Duration {
+        self.shared.live_ttl.map_or(self.shared.ttl, |ttl| ttl())
+    }
+
+    fn limits(&self) -> EvictionLimits {
+        match self.shared.live_ttl {
+            Some(ttl) => EvictionLimits {
+                evict_after: (ttl() * EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                sweep_above: SWEEP_ABOVE_ENTRIES,
+                max_entries: current().caches.swr_max_entries(),
+            },
+            None => self.shared.limits,
+        }
+    }
+
     /// A cache with its own eviction limits.
     pub fn with_limits(ttl: Duration, limits: EvictionLimits) -> Self {
         SwrCache {
             shared: Arc::new(Shared {
                 ttl,
+                live_ttl: None,
                 limits,
                 entries: Mutex::new(HashMap::new()),
                 flights: Mutex::new(HashMap::new()),
@@ -86,7 +113,7 @@ where
         let mut entries = lock(&self.shared.entries);
         match entries.get_mut(key) {
             None => Lookup::Missing,
-            Some(entry) if entry.stored_at.elapsed() < self.shared.ttl => {
+            Some(entry) if entry.stored_at.elapsed() < self.ttl() => {
                 Lookup::Fresh(entry.value.clone())
             }
             Some(entry) if entry.refreshing => Lookup::Stale(entry.value.clone()),
@@ -113,7 +140,7 @@ where
     /// Drops the entries nobody refreshed for several TTLs, then the stalest ones over the cap;
     /// `keep` (the entry just stored) stays. Does nothing while the cache is small.
     fn prune(&self, entries: &mut HashMap<K, Entry<V>>, keep: &K) {
-        let limits = self.shared.limits;
+        let limits = self.limits();
         if entries.len() <= limits.sweep_above {
             return;
         }

@@ -7,7 +7,7 @@ use crate::mmr;
 use crate::models::constants::embedding::{
     EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR, VIA_HYBRID, VIA_VECTOR,
 };
-use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES, MMR_LAMBDA};
+use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{
@@ -102,7 +102,11 @@ impl Retriever for HybridRetriever<'_> {
         }
         sort_hits(&mut fused);
         boost_importance(self.store, &mut fused)?;
-        Ok(mmr::select(fused, query.k, MMR_LAMBDA))
+        Ok(mmr::select(
+            fused,
+            query.k,
+            aidp_core::settings::current().memory.mmr_lambda(),
+        ))
     }
 }
 
