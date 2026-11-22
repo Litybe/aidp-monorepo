@@ -1,9 +1,0 @@
-version: 5
-id: cyc
-stages:
-  - name: a
-    agent: analyzer
-    needs: [b]
-  - name: b
-    agent: analyzer
-    needs: [a]
