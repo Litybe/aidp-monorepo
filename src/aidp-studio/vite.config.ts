@@ -43,8 +43,22 @@ function precompress(): Plugin {
   }
 }
 
+const CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+
+/** The policy forbids Vite's inline HMR preamble and ws:, so it only lands in the built page. */
+function csp(): Plugin {
+  return {
+    name: 'aidp-csp',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' },
+    ],
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress()],
+  plugins: [react(), tailwindcss(), csp(), precompress()],
   build: {
     target: 'es2022',
     sourcemap: false,

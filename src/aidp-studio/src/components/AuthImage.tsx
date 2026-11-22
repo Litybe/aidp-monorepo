@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react'
 import { authFetch, useHasToken } from '../api/auth'
 
 const MAX_CONCURRENT = 3
+const DOWNLOAD_TIMEOUT_MS = 30_000
 let active = 0
 const waiting: Array<() => void> = []
 
@@ -58,7 +59,7 @@ export function AuthImage({ src, alt, ...rest }: Props) {
       await acquire()
       try {
         if (controller.signal.aborted) return
-        const response = await authFetch(src, { signal: controller.signal })
+        const response = await authFetch(src, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]) })
         if (!response.ok) return
         const blob = await response.blob()
         if (controller.signal.aborted) return
