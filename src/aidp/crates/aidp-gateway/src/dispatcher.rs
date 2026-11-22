@@ -536,6 +536,8 @@ fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
 pub struct Dispatcher {
     /// The persisted form of the last state written, so an unchanged state is not written again.
     last_written_state: Mutex<Option<String>>,
+    /// Serializes `set_paused` so its config write never holds the `state` mutex the HTTP readers take.
+    pause_lock: Mutex<()>,
     /// Vault root from `aidp_core::vault::resolve_global`; empty when no vault is configured.
     /// Every tick then no-ops after a one-time warning.
     vault_root: PathBuf,
@@ -1047,6 +1049,7 @@ impl Dispatcher {
             bus,
             state: Mutex::new(initial_state),
             last_written_state: Mutex::new(written),
+            pause_lock: Mutex::new(()),
             skill_root,
             last_sync: Mutex::new(None),
             catalog_cache: Mutex::new(None),
@@ -2010,7 +2013,7 @@ impl Dispatcher {
             }
             .into());
         }
-        let mut state = lock(&self.state);
+        let _pause_guard = lock(&self.pause_lock);
         let mut cfg = aidp_tickets::config::load(&self.vault_root);
         if cfg.dispatcher.paused == paused {
             return Ok(paused);
@@ -2022,14 +2025,17 @@ impl Dispatcher {
             None => serde_yaml::to_string(&cfg)?,
         };
         write_text_atomic(&path, &text)?;
-        state.paused = paused;
-        state.mode = if paused {
-            DispatcherMode::Paused
-        } else {
-            DispatcherMode::Normal
+        {
+            let mut state = lock(&self.state);
+            state.paused = paused;
+            state.mode = if paused {
+                DispatcherMode::Paused
+            } else {
+                DispatcherMode::Normal
+            }
+            .as_str()
+            .to_string();
         }
-        .as_str()
-        .to_string();
         let event = DispatcherPausedChangedEvent {
             paused,
             actor: actor.to_string(),
