@@ -42,7 +42,7 @@ fn system_processes() -> Vec<UnityProcess> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const SCRIPT: &str = "Get-CimInstance Win32_Process -Filter \"Name='Unity.exe'\" | \
          Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress";
-    let output = std::process::Command::new("powershell")
+    let output = std::process::Command::new(aidp_core::program::configured_now("powershell"))
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .creation_flags(CREATE_NO_WINDOW)
         .output();

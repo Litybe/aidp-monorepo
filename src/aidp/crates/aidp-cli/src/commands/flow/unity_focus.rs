@@ -49,7 +49,7 @@ fn run_file(script: &Path, workspace: &Path) -> std::io::Result<String> {
         .fold(workspace.to_path_buf(), |path: PathBuf, part| {
             path.join(part)
         });
-    let output = std::process::Command::new(POWERSHELL_PROGRAM)
+    let output = std::process::Command::new(aidp_core::program::configured_now(POWERSHELL_PROGRAM))
         .args(POWERSHELL_ARGS)
         .arg(POWERSHELL_FILE_FLAG)
         .arg(script)

@@ -9,8 +9,8 @@ use crate::flows::executor::step_at_cursor;
 use crate::flows::facts;
 use crate::flows::registry::SessionState;
 use crate::models::constants::doctor::{
-    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, MAX_TRANSIENT_RETRIES, PARAM_RECHECK, PARAM_STAGE,
-    PARAM_STEP, RECHECK_CLEAN, UNITY_WAIT_MULTIPLIER,
+    BUDGET_RAISED_NOTE, DOCTOR_ACTOR, PARAM_RECHECK, PARAM_STAGE, PARAM_STEP, RECHECK_CLEAN,
+    UNITY_WAIT_MULTIPLIER,
 };
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -321,9 +321,12 @@ pub(super) fn retry_with_fallback(target: &ActionTarget<'_>) -> DoctorActionResu
         .iter()
         .filter(|done| done.action == DoctorAction::RetryStep)
         .count();
-    if retries < MAX_TRANSIENT_RETRIES {
+    let max_retries = aidp_core::settings::current()
+        .doctor_tuning
+        .max_transient_retries;
+    if retries < max_retries {
         return Refused(format!(
-            "{retries} resumptions so far: the fallback comes after {MAX_TRANSIENT_RETRIES}"
+            "{retries} resumptions so far: the fallback comes after {max_retries}"
         ));
     }
     let Some(run_id) = target.incident.candidate.run_id.as_deref() else {

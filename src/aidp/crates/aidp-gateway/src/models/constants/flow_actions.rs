@@ -86,10 +86,6 @@ pub const OUTPUT_SKIPPED: &str = "skipped";
 pub const OUTPUT_REASON: &str = "reason";
 pub const OUTPUT_WAITING_EXTERNAL: &str = "waiting_external";
 
-pub const GIT_PUSH_TIMEOUT_SECONDS: u64 = 15 * 60;
-/// Above the verb's own 600 s wait for the compile result, so the verb reports `blocked` itself.
-pub const UNITY_REFRESH_TIMEOUT_SECONDS: u64 = 11 * 60;
-
 pub const LOCAL_KEY_SEPARATOR: &str = "-";
 
 /// Failure of a `gh.merge` step run before a human step of the run was approved.

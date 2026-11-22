@@ -255,13 +255,6 @@ fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: StdDuration
     true
 }
 
-/// Gap between two merge probes of the in-review tickets.
-const MERGE_PROBE_INTERVAL_MS: i64 = 10 * 60_000;
-
-/// How long `Dispatcher::catalog()` may serve a cached `TemplateCatalog`.
-/// Templates change far less often than tickets, so five minutes is accepted.
-const TEMPLATE_CATALOG_REFRESH_MS: i64 = 300_000;
-
 /// The `mode` a tick reports when another tick already holds the tick lock:
 /// it returns at once, touching neither the store nor the persisted state.
 const BUSY_MODE: &str = DispatcherMode::Busy.as_str();
@@ -556,7 +549,7 @@ pub struct Dispatcher {
     /// the first one this process has run.
     last_sync: Mutex<Option<i64>>,
     /// `(built_at_ms, catalog)`, refreshed at most every
-    /// [`TEMPLATE_CATALOG_REFRESH_MS`] — see [`Dispatcher::catalog`].
+    /// `caches.template_catalog_refresh_ms` — see [`Dispatcher::catalog`].
     catalog_cache: Mutex<Option<(i64, plan::TemplateCatalog)>>,
     /// Serializes `tick_inner`: the timer thread, the bus subscriber and any
     /// HTTP thread may all tick, but only one may run the body at a time.
@@ -1137,7 +1130,11 @@ impl Dispatcher {
         {
             let cache = lock(&self.catalog_cache);
             if let Some((built_at, cached)) = cache.as_ref() {
-                if now - built_at < TEMPLATE_CATALOG_REFRESH_MS {
+                if now - built_at
+                    < aidp_core::settings::current()
+                        .caches
+                        .template_catalog_refresh_ms()
+                {
                     return cached.clone();
                 }
             }
@@ -1480,7 +1477,12 @@ impl Dispatcher {
         if run_housekeeping {
             let due = match *lock(&self.last_sync) {
                 None => true,
-                Some(ts) => now_ms() - ts >= MERGE_PROBE_INTERVAL_MS,
+                Some(ts) => {
+                    now_ms() - ts
+                        >= aidp_core::settings::current()
+                            .caches
+                            .merge_probe_interval_ms()
+                }
             };
             if due {
                 self.probe_reviews(&store);

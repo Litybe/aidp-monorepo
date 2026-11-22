@@ -2,7 +2,7 @@
 
 use crate::bus::Bus;
 use crate::http::App;
-use crate::models::constants::pr_fix::{PR_FIX_DEFAULT_MODEL, PR_FIX_EVENT};
+use crate::models::constants::pr_fix::PR_FIX_EVENT;
 use crate::models::constants::pr_fix_keys::{
     KEY_AUTHOR, KEY_BODY, KEY_COMMENTS, KEY_DIFF_HUNK, KEY_IS_RESOLVED, KEY_KIND, KEY_LINE,
     KEY_PATH, KEY_RESULT, KEY_TEXT, KEY_THREADS, KEY_THREAD_ID,
@@ -599,7 +599,12 @@ pub fn fix_pull_request(
         project_id: ports.project.id.clone(),
         engine: Some(Engine::Prompt.as_str().to_string()),
         prompt: Some(prompt),
-        model: Some(model.unwrap_or_else(|| PR_FIX_DEFAULT_MODEL.to_string())),
+        model: Some(model.unwrap_or_else(|| {
+            aidp_core::settings::current()
+                .agents
+                .pr_fix_model()
+                .to_string()
+        })),
         effort,
         workspace: Some(workspace.request.clone()),
         auto_close: Some(true),

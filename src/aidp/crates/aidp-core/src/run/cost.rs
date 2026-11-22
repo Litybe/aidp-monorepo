@@ -138,11 +138,13 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
             if u.agent_type.is_none() {
                 u.agent_type = a.agent_type.clone();
             }
-            let tier = a
+            let tier_key = a
                 .model
                 .as_deref()
-                .map_or(crate::cost::ModelTier::Unknown, crate::cost::tier);
-            let cost_here = ports.prices.cost_usd(tier.as_str(), &a.usage, None);
+                .map_or(crate::cost::ModelTier::Unknown.as_str(), |model| {
+                    ports.prices.tier_key(model)
+                });
+            let cost_here = ports.prices.cost_usd(tier_key, &a.usage, None);
             stage_cost += cost_here;
 
             if let Some(ts) = &a.first_ts {

@@ -43,7 +43,7 @@ fn verified(repo: &str, clone: &Path) -> Result<PathBuf, String> {
     if !clone.join(".git").exists() {
         return Err(format!("{} is not a git repository", clone.display()));
     }
-    let output = Command::new("git")
+    let output = Command::new(aidp_core::program::configured_now("git"))
         .args(["remote", "get-url", CLONE_REMOTE])
         .current_dir(clone)
         .output()

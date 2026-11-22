@@ -8,9 +8,9 @@ use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::settings::{
     BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS, CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS,
     DEFAULTS_KEYS, EVENT_SECTION_KEY, EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_TRACK,
-    MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT, TEMP_SUFFIX,
-    TRACK_NAMES,
+    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
+    KEY_TRACK, MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT,
+    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -19,6 +19,7 @@ use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEd
 use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
 use aidp_core::models::enums::ModelTier;
+use aidp_core::models::system_settings::SystemSettings;
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::models::token_amount::TokenAmount;
@@ -87,6 +88,10 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
             to_json(&BudgetSettings::from(&config::load(vault)))
         }
+        SettingsSection::System => {
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            system_reply(&config::load(vault).system())
+        }
         SettingsSection::Models => {
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
             to_json(&ModelsSettings::new(load_policy(&todo_file(
@@ -122,9 +127,12 @@ fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
         SettingsSection::Routing => write_routing(vault, body)?,
         SettingsSection::Budget => write_budget(vault, body)?,
         SettingsSection::Models => write_models(vault, body)?,
+        SettingsSection::System => write_system(vault, body)?,
     };
     if let Some(object) = reply.as_object_mut() {
-        object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(false));
+        object
+            .entry(KEY_RELOAD_REQUIRED.to_string())
+            .or_insert(Value::Bool(false));
         object.insert(KEY_CHANGED.to_string(), Value::Bool(changed));
     }
     Ok((reply, changed))
@@ -744,6 +752,109 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
         ))))?,
         changed,
     ))
+}
+
+fn system_reply(settings: &SystemSettings) -> Result<Value, SettingsFailure> {
+    Ok(json!({
+        KEY_SYSTEM: to_json(settings)?,
+        KEY_DEFAULTS: to_json(&SystemSettings::default())?,
+    }))
+}
+
+/// Reports every key of `received` that `current` does not have; objects recurse.
+fn unknown_system_keys(
+    prefix: &mut Vec<String>,
+    received: &Value,
+    current: &Value,
+    issues: &mut Vec<SettingIssue>,
+) {
+    let (Some(received), Some(current)) = (received.as_object(), current.as_object()) else {
+        return;
+    };
+    for (key, child) in received {
+        prefix.push(key.clone());
+        match current.get(key) {
+            None => issues.push(issue(prefix.join("."), "unknown setting")),
+            Some(known) if known.is_object() && !child.is_object() => {
+                issues.push(issue(prefix.join("."), "must be an object"));
+            }
+            Some(known) => unknown_system_keys(prefix, child, known, issues),
+        }
+        prefix.pop();
+    }
+}
+
+fn merge_json(target: &mut Value, patch: &Value) {
+    match (target, patch) {
+        (Value::Object(target), Value::Object(patch)) => {
+            for (key, child) in patch {
+                match target.get_mut(key) {
+                    Some(slot) => merge_json(slot, child),
+                    None => {
+                        target.insert(key.clone(), child.clone());
+                    }
+                }
+            }
+        }
+        (slot, patch) => *slot = patch.clone(),
+    }
+}
+
+fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec<SettingIssue>> {
+    let Some(patch) = body
+        .as_object()
+        .and_then(|object| object.get(KEY_SYSTEM))
+        .filter(|patch| patch.is_object())
+    else {
+        return Err(vec![issue(
+            KEY_SYSTEM,
+            "the body must be an object with a system object",
+        )]);
+    };
+    let mut issues: Vec<SettingIssue> = body
+        .as_object()
+        .into_iter()
+        .flat_map(|object| object.keys())
+        .filter(|key| key.as_str() != KEY_SYSTEM)
+        .map(|key| issue(key.clone(), "unknown setting"))
+        .collect();
+    unknown_system_keys(&mut vec![], patch, current, &mut issues);
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+    let mut merged = current.clone();
+    merge_json(&mut merged, patch);
+    serde_json::from_value::<SystemSettings>(merged)
+        .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])
+}
+
+fn write_system(vault: &Path, body: &Value) -> Outcome {
+    let file = todo_file(vault, CONFIG_FILE);
+    let _guard = lock(&WRITE_LOCK);
+    ensure_config_readable(&file)?;
+    let before = config::load(vault).system();
+    let before_json = to_json(&before)?;
+    let updated = normalize_system(body, &before_json).map_err(SettingsFailure::Issues)?;
+    let after_json = to_json(&updated)?;
+    let mut changes = Vec::new();
+    for key in SYSTEM_SECTIONS {
+        if before_json.get(key) != after_json.get(key) {
+            let value = serde_yaml::to_value(&after_json[key])
+                .map_err(|error| failure(ApiStatus::Internal, error))?;
+            changes.push((key, Some(value)));
+        }
+    }
+    let changed = !changes.is_empty();
+    if changed {
+        rewrite_sections(&file, config::default_yaml(), &changes)?;
+    }
+    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION)
+        || before.agents.embedding_model != updated.agents.embedding_model;
+    let mut reply = system_reply(&config::load(vault).system())?;
+    if let Some(object) = reply.as_object_mut() {
+        object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(restart));
+    }
+    Ok((reply, changed))
 }
 
 #[cfg(test)]

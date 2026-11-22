@@ -2835,9 +2835,9 @@ Published on every change of the holder or of the waiters:
 
 `holder` is `null` when `held` is false.
 
-## Settings — `/api/settings/{routing,budget,models}`
+## Settings — `/api/settings/{routing,budget,models,system}`
 
-The three routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
+The four routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
 
 `PUT` takes a partial body. Every value is checked first: the keys and types against the daemon's own config types, the ranges, the times, the regular expressions and the route, track and tier names. Refused values are reported together, nothing is written, and the answer is `400`:
 
@@ -2848,7 +2848,7 @@ The three routes read and write `routing.yaml` (state directory) and `config.yam
 
 `path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`.
 
-On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is always `false`: the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" }`. `PUT` is refused in read-only mode (`403`).
+On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is `false` for every section but `system` (see below): the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" | "system" }`. `PUT` is refused in read-only mode (`403`).
 
 The write is atomic (a `.settings-tmp` file in the same directory, then a rename) and serialized with the other settings writes. `budget` edits patch the lines of `config.yaml` in place, so comments, order and the other sections survive; `routing` and `models` replace only the sections the body carries (`defaults`, `rules`, `repos` / the `models:` block), keep the rest of the file, and lose the comments inside a replaced section. A section whose content is unchanged is not touched.
 
@@ -2887,6 +2887,94 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 ```
 
 `routes`, `stages` and `tiers` list the usual words and are read-only. `PUT` body: `{ "models": { "<route>": { "<stageId>": "<tier>" } } }`; it replaces the whole policy (an empty object or `null` removes the `models:` block). The route must be one of `routes`, a stage id any `[A-Za-z0-9_-]+` name, the tier one of `tiers`.
+
+### `GET /api/settings/system`
+
+```json
+{ "system": <settings in force>, "defaults": <the built-in defaults, same shape> }
+```
+
+`system` and `defaults` have the seven top-level keys of `config.yaml` that tune the daemon, each an object of scalar fields (`memory.source_weights` is one nested object of numbers): `programs`, `network`, `gateway`, `agents`, `doctor_tuning`, `memory`, `caches`. Both objects are identical on a vault whose `config.yaml` sets none of them:
+
+```json
+{
+  "agents": {
+    "distill_model": "haiku",
+    "distill_timeout_seconds": 180,
+    "embedding_model": "potion-multilingual-128M",
+    "hook_deadline_seconds": 8,
+    "pr_fix_model": "sonnet"
+  },
+  "caches": {
+    "catalog_ttl_seconds": 30,
+    "memory_ttl_seconds": 10,
+    "merge_probe_interval_ms": 600000,
+    "pr_rules_ttl_ms": 3600000,
+    "pr_status_ttl_ms": 20000,
+    "squad_ttl_ms": 120000,
+    "swr_max_entries": 256,
+    "template_catalog_refresh_ms": 300000,
+    "ticket_pr_ttl_seconds": 30,
+    "worktrees_ttl_seconds": 20
+  },
+  "doctor_tuning": {
+    "investigation_retry_delay_ms": 900000,
+    "max_investigation_failures": 2,
+    "max_transient_retries": 2,
+    "max_transient_retries_per_ticket": 6,
+    "min_confidence": 0.7,
+    "retry_backoff_base_ms": 120000,
+    "tick_seconds": 60,
+    "unity_heartbeat_stale_seconds": 300,
+    "waiting_external_minutes": 30
+  },
+  "gateway": {
+    "action_timeout_seconds": 300,
+    "agent_job_timeout_minutes": 90,
+    "git_push_timeout_seconds": 900,
+    "max_live_sessions": 32,
+    "max_open_streams": 64,
+    "read_only_sessions": 3,
+    "unity_refresh_timeout_seconds": 660
+  },
+  "memory": {
+    "busy_timeout_ms": 5000,
+    "code_max_chars": 1800,
+    "dedup_similarity": 0.55,
+    "hook_k": 12,
+    "hook_max_chars": 9000,
+    "markdown_max_chars": 1200,
+    "markdown_overlap_chars": 150,
+    "max_file_bytes": 1000000,
+    "mmr_lambda": 0.7,
+    "source_weights": {
+      "bible": 1.2,
+      "code": 1.0,
+      "doc": 1.0,
+      "knowledge": 0.9,
+      "memory": 1.5,
+      "ticket": 0.7
+    },
+    "stale_after_days": 60,
+    "vector_cache_idle_minutes": 10,
+    "vector_cache_max_bytes": 268435456,
+    "vector_cache_max_matrices": 4
+  },
+  "network": {
+    "connect_timeout_seconds": 10,
+    "long_read_timeout_seconds": 900,
+    "read_timeout_seconds": 30,
+    "write_timeout_seconds": 30
+  },
+  "programs": {
+    "gh": "gh",
+    "git": "git",
+    "powershell": "powershell"
+  }
+}
+```
+
+`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` when the update changed any `network.*` field or `agents.embedding_model`, which are read only when the daemon starts. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`.
 
 ### `GET /api/settings/routing`
 

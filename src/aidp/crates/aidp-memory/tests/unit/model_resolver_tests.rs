@@ -1,5 +1,6 @@
 use super::*;
 use crate::indexer::Indexer;
+use crate::models::constants::embedding::DEFAULT_MODEL_NAME;
 use crate::models::index_options::IndexOptions;
 use crate::test_support::{fixture_project, HashEmbedder, FAKE_DIM};
 

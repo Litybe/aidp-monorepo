@@ -1,5 +1,6 @@
-/// Model used when the caller names none.
-pub const DEFAULT_MODEL_NAME: &str = "potion-multilingual-128M";
+/// Default of the setting; see `aidp_core::settings`.
+pub const DEFAULT_MODEL_NAME: &str =
+    aidp_core::models::constants::settings_agents::DEFAULT_EMBEDDING_MODEL;
 /// Folder of the embedding models under `<gateway>/memory`.
 pub const MODELS_DIR: &str = "models";
 /// Files a Model2Vec model folder must hold.

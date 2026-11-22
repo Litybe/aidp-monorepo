@@ -150,3 +150,22 @@ fn scoped_candidates_match_the_filter_after_match_query() {
         .iter()
         .all(|hit| !hit.id.starts_with(OTHER_PROJECT) && !hit.id.contains("doc:3#")));
 }
+
+#[test]
+fn a_changed_source_weight_changes_the_lookup() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.source_weights.ticket = 3.0;
+    aidp_core::settings::install(settings);
+    let hit = Hit {
+        id: "t".to_string(),
+        source: Source::Ticket,
+        path: String::new(),
+        line_start: 1,
+        line_end: 1,
+        title: String::new(),
+        score: 1.0,
+        text: String::new(),
+        via: String::new(),
+    };
+    assert_eq!(source_weight(&hit), 3.0);
+}

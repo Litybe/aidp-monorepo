@@ -1,6 +1,7 @@
 use super::*;
 use crate::embedder::Embedder;
 use crate::indexer::Indexer;
+use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_root::IndexRoot;
 use crate::models::project_ref::ProjectRef;
@@ -517,4 +518,16 @@ fn evidence_text_is_kept_on_one_line() {
     let written = fixture.read("Knowledge/Mini/notes/unity/new-rule.md");
     assert_eq!(crate::note_text::evidence_of(&written).len(), 1);
     assert_eq!(written.matches("## Evidence").count(), 2);
+}
+
+#[test]
+fn the_file_cap_follows_the_setting() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.max_file_bytes = 10;
+    aidp_core::settings::install(settings);
+    let fixture = Fixture::new(&[]);
+    let file = fixture.workspace.path().join("small.json");
+    std::fs::write(&file, vec![b' '; 11]).unwrap();
+    let error = fixture.ingestor().ingest_file(&file, "manual").unwrap_err();
+    assert!(error.to_string().contains("exceeds 10 bytes"));
 }

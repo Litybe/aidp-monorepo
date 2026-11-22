@@ -10,7 +10,6 @@ use crate::models::constants::knowledge_proposals::{
     KEY_ACTION, KEY_CANDIDATE_OF, KEY_REPO, KEY_SCOPE, KEY_SOURCE, KEY_TARGET, MERGE_COSINE,
     NAME_COLLISION_SEPARATOR,
 };
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{
@@ -76,9 +75,10 @@ impl<'a> KnowledgeIngestor<'a> {
 
     /// Ingests one proposals file; `source` is the `source` of the notes, such as `run:<id>`.
     pub fn ingest_file(&self, file: &Path, source: &str) -> Result<KnowledgeIngestReport> {
-        if std::fs::metadata(file)?.len() > MAX_FILE_BYTES {
+        let max_file_bytes = aidp_core::settings::current().memory.max_file_bytes();
+        if std::fs::metadata(file)?.len() > max_file_bytes {
             return Err(MemoryError::Invalid(format!(
-                "{} exceeds {MAX_FILE_BYTES} bytes",
+                "{} exceeds {max_file_bytes} bytes",
                 file.display()
             )));
         }
