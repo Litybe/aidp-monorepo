@@ -531,3 +531,23 @@ fn reconcile_opens_span_with_run_id_field() {
         .expect("reconcile span opened");
     assert_eq!(span.run_id.as_deref(), Some(SPAN_RUN_ID));
 }
+
+#[test]
+fn render_shows_cache_tokens_only_with_usage() {
+    let mut st = RunState {
+        stages: vec![StageState {
+            name: "code".into(),
+            tokens_used: Some(500),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(!render_summary(&st).contains("cache"));
+    st.stages[0].usage = Some(crate::run::StageUsage {
+        cache_read: 2_000,
+        cache_creation: 300,
+        ..Default::default()
+    });
+    assert!(render_summary(&st).contains("- cache tokens: cache read 2.0k / creation 300"));
+    assert!(render_progress(&st).contains("500 (cache read 2.0k / creation 300)"));
+}
