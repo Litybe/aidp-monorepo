@@ -1,1 +1,1 @@
-{ "name": "aidp-mod", "version": "0.1.0", "description": "Condenses long Bash output and routes read-only subagents to Haiku." }
+{ "name": "aidp-mod", "version": "0.2.0", "description": "Condenses long Bash output and journals condensations and token usage per session." }

@@ -1,0 +1,5 @@
+{
+  "name": "aidp",
+  "owner": { "name": "Litybe" },
+  "plugins": [{ "name": "aidp-mod", "source": "./skill/mod" }]
+}
