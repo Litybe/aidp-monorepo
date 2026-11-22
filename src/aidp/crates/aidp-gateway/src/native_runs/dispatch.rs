@@ -151,18 +151,22 @@ pub fn usage_of(record: &SessionRecord) -> Option<StageUsage> {
     ))
 }
 
-/// The usage of `counted` tokens priced by the tier of `model`, else the cost the provider reported.
+/// The usage of `counted` tokens costed by the provider-reported cost, else by the tier of `model`.
+/// `pricing_version` is set only when the price grid produced the cost.
 pub fn priced_usage(
     counted: &TokenUsage,
     model: Option<&str>,
     reported_cost: Option<f64>,
 ) -> StageUsage {
-    let tier = model.map(cost::tier);
+    let tier = model
+        .map(cost::tier)
+        .filter(|tier| *tier != ModelTier::Unknown);
     let prices = PriceTable::from_env_or_embedded();
-    let priced = tier.filter(|tier| *tier != ModelTier::Unknown);
-    let cost_usd = match priced {
-        Some(tier) => Some(prices.cost_usd(tier.as_str(), counted, None)),
-        None => reported_cost,
+    let gridded = tier.filter(|_| reported_cost.is_none());
+    let cost_usd = match (reported_cost, gridded) {
+        (Some(reported), _) => Some(reported),
+        (None, Some(tier)) => Some(prices.cost_usd(tier.as_str(), counted, None)),
+        (None, None) => None,
     };
     StageUsage {
         input: counted.input_tokens,
@@ -172,7 +176,7 @@ pub fn priced_usage(
         model: model.map(str::to_string),
         bucket: ComplexityBucket::default(),
         cost_usd,
-        pricing_version: priced.map(|_| prices.pricing_version().to_string()),
+        pricing_version: gridded.map(|_| prices.pricing_version().to_string()),
         source: UsageSource::Jsonl,
         ..StageUsage::default()
     }
