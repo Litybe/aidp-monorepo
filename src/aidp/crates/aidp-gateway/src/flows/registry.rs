@@ -325,11 +325,17 @@ fn placeholder_value(
     }
 }
 
+/// Largest part of a child's output that is kept; the rest is drained and dropped.
+const OUTPUT_CAP_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Reads a child's output to its end on a helper thread.
 fn drain(mut source: Box<dyn Read + Send>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut text = String::new();
-        let _ = source.read_to_string(&mut text);
+        let _ = (&mut source)
+            .take(OUTPUT_CAP_BYTES)
+            .read_to_string(&mut text);
+        let _ = std::io::copy(&mut source, &mut std::io::sink());
         text
     })
 }

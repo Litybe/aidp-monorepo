@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 
 /// Root segment of a path that reads a step.
 const STEPS_ROOT: &str = "steps";
+/// Deepest nesting of `!` and `(` the parser accepts.
+const MAX_NESTING_DEPTH: usize = 128;
+const NESTING_TOO_DEEP: &str = "expression nested too deeply";
 const KEYWORD_TRUE: &str = "true";
 const KEYWORD_FALSE: &str = "false";
 const KEYWORD_NULL: &str = "null";
@@ -101,6 +104,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, FlowError> {
 struct Parser {
     tokens: Vec<Token>,
     position: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -171,9 +175,20 @@ impl Parser {
         }
     }
 
+    fn enter(&mut self) -> Result<(), FlowError> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(FlowError::Parse(NESTING_TOO_DEEP.into()));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn parse_unary(&mut self) -> Result<Expr, FlowError> {
         if self.eat(&Token::Bang) {
-            return Ok(Expr::Not(Box::new(self.parse_unary()?)));
+            self.enter()?;
+            let inner = self.parse_unary();
+            self.depth -= 1;
+            return Ok(Expr::Not(Box::new(inner?)));
         }
         self.parse_primary()
     }
@@ -184,7 +199,10 @@ impl Parser {
             Some(Token::Num(number)) => Ok(Expr::Literal(number_value(number))),
             Some(Token::Ident(name)) => ident_expr(&name),
             Some(Token::LParen) => {
-                let inner = self.parse_or()?;
+                self.enter()?;
+                let inner = self.parse_or();
+                self.depth -= 1;
+                let inner = inner?;
                 if self.eat(&Token::RParen) {
                     Ok(inner)
                 } else {
@@ -222,6 +240,7 @@ fn ident_expr(name: &str) -> Result<Expr, FlowError> {
 /// Parses an expression. The whole input must be consumed.
 pub fn parse(source: &str) -> Result<Expr, FlowError> {
     let mut parser = Parser {
+        depth: 0,
         tokens: tokenize(source)?,
         position: 0,
     };

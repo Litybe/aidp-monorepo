@@ -1219,7 +1219,8 @@ impl Dispatcher {
                 .collect(),
             None => Vec::new(),
         };
-        candidates.retain(|t| !flow_owned.contains(&t.key));
+        let flow_owned_keys: HashSet<&str> = flow_owned.iter().map(String::as_str).collect();
+        candidates.retain(|t| !flow_owned_keys.contains(t.key.as_str()));
         let plan_updated_at: HashMap<String, DateTime<Utc>> = candidates
             .iter()
             .map(|t| (t.key.clone(), t.updated))
@@ -1268,7 +1269,8 @@ impl Dispatcher {
             store.config().dispatcher.max_worktrees_per_project,
             &bug_keys,
         );
-        let (dev_flows, bug_flows, test_flows) = lock(&self.flows)
+        let flows_engine = lock(&self.flows).clone();
+        let (dev_flows, bug_flows, test_flows) = flows_engine
             .as_ref()
             .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
             .unwrap_or_default();
@@ -1465,7 +1467,8 @@ impl Dispatcher {
         }
 
         // A test flow that ended with a failed checkout restore blocks the test lane until redone.
-        if let Some(engine) = lock(&self.flows).as_ref() {
+        let flows_engine = lock(&self.flows).clone();
+        if let Some(engine) = flows_engine.as_ref() {
             engine.retry_failed_restores();
         }
 

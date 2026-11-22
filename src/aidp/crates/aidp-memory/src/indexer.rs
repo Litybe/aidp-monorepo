@@ -240,10 +240,11 @@ fn index_source(
             let hash = short_hash(&content);
             if let Some(previous) = &previous {
                 if !full && previous.hash == hash {
-                    transaction.execute(
-                        "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
-                        params![mtime, size, project.key, source.as_str(), stored_path],
-                    )?;
+                    transaction
+                        .prepare_cached(
+                            "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
+                        )?
+                        .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
                     report.unchanged += 1;
                     continue;
                 }
@@ -259,10 +260,11 @@ fn index_source(
                 &raw,
                 note.as_ref(),
             )?;
-            transaction.execute(
-                "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![project.key, source.as_str(), stored_path, hash, mtime, size],
-            )?;
+            transaction
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![project.key, source.as_str(), stored_path, hash, mtime, size])?;
             if previous.is_some() {
                 report.updated += 1;
             } else {
@@ -272,10 +274,9 @@ fn index_source(
     }
     for vanished in stored.keys() {
         delete_chunks(transaction, &project.key, source, vanished)?;
-        transaction.execute(
-            "DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3",
-            params![project.key, source.as_str(), vanished],
-        )?;
+        transaction
+            .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?
+            .execute(params![project.key, source.as_str(), vanished])?;
         report.removed += 1;
     }
     Ok(())
@@ -405,10 +406,9 @@ pub(crate) fn delete_chunks(
     source: Source,
     path: &str,
 ) -> Result<()> {
-    transaction.execute(
-        "DELETE FROM chunks WHERE project = ?1 AND source = ?2 AND path = ?3",
-        params![project, source.as_str(), path],
-    )?;
+    transaction
+        .prepare_cached("DELETE FROM chunks WHERE project = ?1 AND source = ?2 AND path = ?3")?
+        .execute(params![project, source.as_str(), path])?;
     Ok(())
 }
 

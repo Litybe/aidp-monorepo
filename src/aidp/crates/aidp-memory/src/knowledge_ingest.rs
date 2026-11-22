@@ -10,6 +10,7 @@ use crate::models::constants::knowledge_proposals::{
     KEY_ACTION, KEY_CANDIDATE_OF, KEY_REPO, KEY_SCOPE, KEY_SOURCE, KEY_TARGET, MERGE_COSINE,
     NAME_COLLISION_SEPARATOR,
 };
+use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::schema::GLOBAL_PROJECT;
 use crate::models::duplicate_verdict::DuplicateVerdict;
 use crate::models::enums::{
@@ -33,6 +34,8 @@ use crate::vectors::{cosine, decode_vector};
 use rusqlite::params;
 use std::collections::HashSet;
 use std::path::Path;
+
+type StoredVector = (String, Vec<f32>);
 
 const HEAD_CHARS: usize = 1200;
 const QUERY_BODY_CHARS: usize = 200;
@@ -73,6 +76,12 @@ impl<'a> KnowledgeIngestor<'a> {
 
     /// Ingests one proposals file; `source` is the `source` of the notes, such as `run:<id>`.
     pub fn ingest_file(&self, file: &Path, source: &str) -> Result<KnowledgeIngestReport> {
+        if std::fs::metadata(file)?.len() > MAX_FILE_BYTES {
+            return Err(MemoryError::Invalid(format!(
+                "{} exceeds {MAX_FILE_BYTES} bytes",
+                file.display()
+            )));
+        }
         let bytes = std::fs::read(file)?;
         self.ingest_bytes(&file.display().to_string(), &bytes, source)
     }
@@ -96,8 +105,12 @@ impl<'a> KnowledgeIngestor<'a> {
             }
         };
         report.files = 1;
+        let vectors = match self.embedder {
+            Some(embedder) => Some(self.stored_vectors(embedder.model_id())?),
+            None => None,
+        };
         for proposal in &file.proposals {
-            match self.apply(proposal, source) {
+            match self.apply(proposal, source, vectors.as_deref()) {
                 Ok(result) => record(&mut report, result),
                 Err(error) => report.rejected.push(IngestRejection {
                     file: format!("{label}#{}", proposal.slug),
@@ -108,16 +121,26 @@ impl<'a> KnowledgeIngestor<'a> {
         Ok(report)
     }
 
-    fn apply(&self, proposal: &KnowledgeProposal, source: &str) -> Result<ProposalResult> {
+    fn apply(
+        &self,
+        proposal: &KnowledgeProposal,
+        source: &str,
+        vectors: Option<&[StoredVector]>,
+    ) -> Result<ProposalResult> {
         match proposal.action {
-            ProposalAction::Add => self.add(proposal, source),
+            ProposalAction::Add => self.add(proposal, source, vectors),
             ProposalAction::Update => self.update(proposal, source),
             ProposalAction::Supersede => self.supersede(proposal, source),
         }
     }
 
-    fn add(&self, proposal: &KnowledgeProposal, source: &str) -> Result<ProposalResult> {
-        let verdict = self.verdict(proposal)?;
+    fn add(
+        &self,
+        proposal: &KnowledgeProposal,
+        source: &str,
+        vectors: Option<&[StoredVector]>,
+    ) -> Result<ProposalResult> {
+        let verdict = self.verdict(proposal, vectors)?;
         let destination = self.destination(proposal);
         if self.vault.has_source(&destination, source) {
             return Ok(result(proposal, ProposalOutcome::Merged, &destination));
@@ -317,9 +340,13 @@ impl<'a> KnowledgeIngestor<'a> {
             .map(|path| vault_relative(&self.vault.root, &path))
     }
 
-    fn verdict(&self, proposal: &KnowledgeProposal) -> Result<DuplicateVerdict> {
-        if let Some(embedder) = self.embedder {
-            if let Some(verdict) = self.vector_verdict(embedder, proposal)? {
+    fn verdict(
+        &self,
+        proposal: &KnowledgeProposal,
+        vectors: Option<&[StoredVector]>,
+    ) -> Result<DuplicateVerdict> {
+        if let (Some(embedder), Some(vectors)) = (self.embedder, vectors) {
+            if let Some(verdict) = self.vector_verdict(embedder, proposal, vectors)? {
                 return Ok(verdict);
             }
         }
@@ -330,20 +357,21 @@ impl<'a> KnowledgeIngestor<'a> {
         &self,
         embedder: &dyn Embedder,
         proposal: &KnowledgeProposal,
+        rows: &[StoredVector],
     ) -> Result<Option<DuplicateVerdict>> {
         let head: String = proposal.body.chars().take(HEAD_CHARS).collect();
         let whole = embedding_text(&proposal.title, &proposal.body);
         let short = embedding_text(&proposal.title, &head);
         let queries = embedder.embed(&[whole.as_str(), short.as_str()])?;
-        let rows = self.stored_vectors(embedder.model_id())?;
         let mut best: Option<(String, f64)> = None;
         for (path, vector) in rows {
+            let path = path.clone();
             if !self.vault.exists(&path) {
                 continue;
             }
             let score = queries
                 .iter()
-                .map(|query| cosine(query, &vector))
+                .map(|query| cosine(query, vector))
                 .fold(0.0_f64, f64::max);
             if best.as_ref().is_none_or(|(_, top)| score > *top) {
                 best = Some((path, score));
@@ -360,7 +388,7 @@ impl<'a> KnowledgeIngestor<'a> {
         }))
     }
 
-    fn stored_vectors(&self, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
+    fn stored_vectors(&self, model: &str) -> Result<Vec<StoredVector>> {
         self.store.read(|connection| {
             let mut statement = connection.prepare(
                 "SELECT c.path, v.vector FROM chunk_vectors v JOIN chunks c ON c.rowid = v.chunk_id \

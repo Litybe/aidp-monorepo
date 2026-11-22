@@ -19,6 +19,7 @@ pub const GIT_FETCH: &str = "fetch";
 pub const GIT_LOG: &str = "log";
 pub const GIT_AUTHOR_EMAIL_FORMAT: &str = "--format=%ae%x09%cn%x09%ce";
 pub const GITHUB_COMMITTER_NAME: &str = "GitHub";
+pub const INVALID_BASE_MESSAGE: &str = "invalid base branch name";
 pub const GITHUB_COMMITTER_EMAIL: &str = "noreply@github.com";
 pub const LOG_FIELD_SEPARATOR: char = '\t';
 pub const GIT_CONFIG: &str = "config";

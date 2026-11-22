@@ -65,12 +65,11 @@ impl<'a> HybridRetriever<'a> {
         let scored = matrix.top(&query_vector, &query.sources, limit);
         let hits = self.store.read(|connection| {
             let mut hits = Vec::with_capacity(scored.len());
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"
+            ))?;
             for (similarity, chunk_id) in scored {
-                let hit = connection.query_row(
-                    &format!("SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"),
-                    [chunk_id],
-                    |row| hit_from_row(row, VIA_VECTOR),
-                );
+                let hit = statement.query_row([chunk_id], |row| hit_from_row(row, VIA_VECTOR));
                 let Ok(mut hit) = hit else { continue };
                 if pattern
                     .as_ref()

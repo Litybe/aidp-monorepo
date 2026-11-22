@@ -370,6 +370,14 @@ fn refuse_saturated(request: Request) {
     let _ = request.respond(response);
 }
 
+/// Most live SSE tokens held at once; minting beyond it is refused with `503`.
+const MAX_SSE_TOKENS: usize = 1024;
+
+/// Host name of this machine, trusted for the loopback token exemption.
+const HOST_LOCALHOST: &str = "localhost";
+
+const HEADER_HOST: &str = "Host";
+
 /// Lifetime of an ephemeral SSE token.
 const SSE_TOKEN_TTL: Duration = Duration::from_secs(30);
 
@@ -1527,8 +1535,36 @@ fn bound_body(declared_len: Option<usize>, max: usize) -> BodyBound {
 
 /// Reads what is left of the body through a fixed buffer, required before every respond:
 /// dropping an unread request allocates the size the client announced.
-fn drain_body(req: &mut Request) {
-    let _ = std::io::copy(req.as_reader(), &mut std::io::sink());
+/// Reading stops at `limit` bytes, so an oversized body cannot keep the worker busy.
+fn drain_body(req: &mut Request, limit: usize) {
+    let _ = std::io::copy(
+        &mut req.as_reader().take(limit as u64),
+        &mut std::io::sink(),
+    );
+}
+
+/// Hostname of a `Host` header value or an origin: scheme, port and IPv6 brackets removed.
+fn hostname_of(value: &str) -> &str {
+    let rest = value.split_once("://").map_or(value, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => authority.split(':').next().unwrap_or(authority),
+    }
+}
+
+/// Whether a loopback peer may skip the token: its `Host` names this machine or an allowed
+/// origin, which a DNS-rebound page cannot forge. A missing `Host` is not exempt.
+fn loopback_host_trusted(host_header: &str, allowed: &[String]) -> bool {
+    let host = hostname_of(host_header.trim());
+    if host.is_empty() {
+        return false;
+    }
+    host.eq_ignore_ascii_case(HOST_LOCALHOST)
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || allowed
+            .iter()
+            .any(|o| hostname_of(o).eq_ignore_ascii_case(host))
 }
 
 fn too_large(max: usize) -> Reply {
@@ -1570,12 +1606,15 @@ fn read_body(req: &mut Request, method: &Method, max: usize) -> Result<(Value, V
 }
 
 /// Mint a single-use SSE token, evicting expired ones first.
-fn mint_sse_token(app: &App) -> String {
+fn mint_sse_token(app: &App) -> Option<String> {
     let t = crate::ids::new_id().replace('-', "");
     let mut m = crate::sync::lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
+    if m.len() >= MAX_SSE_TOKENS {
+        return None;
+    }
     m.insert(t.clone(), Instant::now());
-    t
+    Some(t)
 }
 
 /// Consume an SSE token: true when it existed and was still fresh. Always single use.
@@ -1637,10 +1676,12 @@ fn handle(app: Arc<App>, mut req: Request) {
     };
     let origin_allowed = origin.is_allowed();
 
+    let host_hdr = header_value(&req, HEADER_HOST);
     let is_loopback = req
         .remote_addr()
         .map(|a| a.ip().is_loopback() && !app.require_loopback_token)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        && loopback_host_trusted(&host_hdr, &app.allowed_origins);
     let p_for_gate = path.trim_start_matches("/api").trim_matches('/');
     let segs_for_gate: Vec<&str> = if p_for_gate.is_empty() {
         vec![]
@@ -1694,19 +1735,19 @@ fn handle(app: Arc<App>, mut req: Request) {
     let mut stop_after_reply = false;
     let reply = match decision {
         Gate::ForbiddenOrigin => {
-            drain_body(&mut req);
+            drain_body(&mut req, app.max_body_bytes);
             err(HTTP_FORBIDDEN, FORBIDDEN_ORIGIN_MESSAGE)
         }
         Gate::Unauthorized => {
-            drain_body(&mut req);
+            drain_body(&mut req, app.max_body_bytes);
             err(HTTP_UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
         }
         Gate::ReadOnly => {
-            drain_body(&mut req);
+            drain_body(&mut req, app.max_body_bytes);
             err(HTTP_FORBIDDEN, READ_ONLY_MESSAGE)
         }
         Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
-            drain_body(&mut req);
+            drain_body(&mut req, app.max_body_bytes);
             if shutdown_peer_allowed(req.remote_addr().map(|peer| peer.ip())) {
                 stop_after_reply = true;
                 let already_stopping = app.stopping.load(Ordering::SeqCst);
@@ -1729,7 +1770,7 @@ fn handle(app: Arc<App>, mut req: Request) {
         }
         Gate::Allow => {
             let body = read_body(&mut req, &method, app.max_body_bytes);
-            drain_body(&mut req);
+            drain_body(&mut req, app.max_body_bytes);
             match body {
                 Err(r) => r,
                 Ok((body_json, raw)) => {
@@ -2986,10 +3027,13 @@ fn route(
             Reply::Json(HTTP_OK, crate::health::cleanup_json(&ids, &sweep))
         }
 
-        (Method::Post, ["events", "token"]) => Reply::Json(
-            HTTP_OK,
-            json!({ "token": mint_sse_token(app), "expiresIn": SSE_TOKEN_TTL.as_secs() }),
-        ),
+        (Method::Post, ["events", "token"]) => match mint_sse_token(app) {
+            Some(token) => Reply::Json(
+                HTTP_OK,
+                json!({ "token": token, "expiresIn": SSE_TOKEN_TTL.as_secs() }),
+            ),
+            None => err(HTTP_SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS_MESSAGE),
+        },
         (Method::Get, ["events"]) => {
             Reply::Stream(Box::new(event_stream(app, qn(QUERY_SINCE, 0) as u64)))
         }

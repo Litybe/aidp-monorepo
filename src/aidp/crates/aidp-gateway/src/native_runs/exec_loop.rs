@@ -44,6 +44,7 @@ use tracing::{info, warn};
 
 const MAX_PARALLEL_SETTING: &str = "max_parallel";
 const DEFAULT_MAX_PARALLEL: usize = 3;
+const MERGE_OUT_REJECTED: &str = "merge output must stay inside the stage directory";
 const GATE_POLL: Duration = Duration::from_millis(500);
 const MAX_COMPILE_PASSES: usize = 64;
 const WILDCARD_GATE: &str = "*";
@@ -926,6 +927,19 @@ impl RunExec {
             Ok(outcome) => outcome,
             Err(error) => return Ok(Some(format!("findings merge: {error}"))),
         };
+        let relative = Path::new(&merge.out);
+        if relative.is_absolute()
+            || relative.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Ok(Some(format!("findings merge: {MERGE_OUT_REJECTED}")));
+        }
         let out = self.dispatcher.stage_dir(&spec.name).join(&merge.out);
         std::fs::write(&out, serde_json::to_vec_pretty(&outcome.findings)?)?;
         self.store.set_signal(

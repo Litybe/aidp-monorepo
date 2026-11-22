@@ -186,10 +186,12 @@ impl Queue {
     }
 
     pub fn list(&self, project_id: Option<&str>) -> Vec<QueuedLaunch> {
-        let l = lock(&self.list).clone();
-        let filtered: Vec<QueuedLaunch> = match project_id {
-            Some(pid) => l.into_iter().filter(|e| e.project_id == pid).collect(),
-            None => l,
+        let filtered: Vec<QueuedLaunch> = {
+            let l = lock(&self.list);
+            match project_id {
+                Some(pid) => l.iter().filter(|e| e.project_id == pid).cloned().collect(),
+                None => l.clone(),
+            }
         };
         Self::sorted(filtered)
     }

@@ -290,13 +290,29 @@ fn ledger(ctx: &Ctx, run: &str, out: Option<PathBuf>) -> anyhow::Result<CommandO
     Ok(CommandOutput::text(serde_json::to_string_pretty(&summary)?).with_diagnostics(diagnostics))
 }
 
+/// Counts the `\n` bytes of `reader` through its fixed buffer.
+fn count_newlines(mut reader: impl std::io::BufRead) -> usize {
+    let mut count = 0;
+    loop {
+        let Ok(chunk) = reader.fill_buf() else {
+            return count;
+        };
+        let len = chunk.len();
+        if len == 0 {
+            return count;
+        }
+        count += chunk.iter().filter(|byte| **byte == b'\n').count();
+        reader.consume(len);
+    }
+}
+
 /// Rotate the ledger at 20 000 lines by renaming it to `<name>.1` (clobbering
 /// any previous `.1`).
 fn rotate_ledger_if_needed(path: &Path) {
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return;
     };
-    if content.lines().count() < LEDGER_MAX_LINES {
+    if count_newlines(std::io::BufReader::new(file)) < LEDGER_MAX_LINES {
         return;
     }
     let rotated = path.with_extension(match path.extension().and_then(|e| e.to_str()) {

@@ -67,3 +67,9 @@ fn cost_points_read_the_costs_stored_for_a_repo_oldest_first() {
     assert_eq!(ids, vec!["20260101-000000-bbbb", "20260102-000000-aaaa"]);
     assert!(cost_points(dir.path(), "other", &None).is_empty());
 }
+
+#[test]
+fn count_newlines_counts_every_line_break() {
+    assert_eq!(count_newlines(&b"a\nb\n\nc"[..]), 3);
+    assert_eq!(count_newlines(&b""[..]), 0);
+}

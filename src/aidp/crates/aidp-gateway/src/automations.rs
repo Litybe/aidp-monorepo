@@ -348,6 +348,9 @@ const TEMPLATE_LABEL_PROMPT: &str = "prompt";
 /// HTTP method used by default for a webhook action.
 const METHOD_POST: &str = "POST";
 /// HTTP PUT method, upper case.
+const URL_SCHEME_HTTP: &str = "http://";
+const URL_SCHEME_HTTPS: &str = "https://";
+const WEBHOOK_SCHEME_REFUSED: &str = "webhook url scheme must be http or https";
 const METHOD_PUT_UPPER: &str = "PUT";
 /// HTTP PUT method, lower case.
 const METHOD_PUT_LOWER: &str = "put";
@@ -792,8 +795,9 @@ impl AutomationEngine {
     }
 
     pub fn list(&self) -> Vec<Automation> {
+        let automations = self.list_raw();
         let next = lock(&self.next);
-        self.list_raw()
+        automations
             .into_iter()
             .map(|mut a| {
                 a.next_run_at = next
@@ -907,12 +911,13 @@ impl AutomationEngine {
         let mut l = lock(&self.list);
         let before = l.len();
         l.retain(|a| a.id != id);
-        lock(&self.next).remove(id);
-        if l.len() == before {
-            return false;
+        let removed = l.len() != before;
+        if removed {
+            self.save_list(&l);
         }
-        self.save_list(&l);
-        true
+        drop(l);
+        lock(&self.next).remove(id);
+        removed
     }
 
     pub fn list_runs(&self, automation_id: Option<&str>, limit: usize) -> Vec<AutomationRun> {
@@ -1124,6 +1129,10 @@ impl AutomationEngine {
                 ));
                 trace.push(render_action_trace(&a.action, &rctx));
                 let u = render(url, &rctx);
+                let lowered = u.trim_start().to_ascii_lowercase();
+                if !lowered.starts_with(URL_SCHEME_HTTP) && !lowered.starts_with(URL_SCHEME_HTTPS) {
+                    bail!(WEBHOOK_SCHEME_REFUSED);
+                }
                 let mut r = match method.as_deref() {
                     Some(METHOD_PUT_UPPER) | Some(METHOD_PUT_LOWER) => crate::net::agent().put(&u),
                     _ => crate::net::agent().post(&u),

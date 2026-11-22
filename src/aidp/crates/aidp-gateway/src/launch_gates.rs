@@ -13,6 +13,8 @@ use aidp_tickets::ticket_route::route_of_ticket;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+const TEMPLATE_FIELD: &str = "template";
+
 const TEMPLATES_DIR: &str = "templates";
 const TEMPLATE_EXTENSION: &str = "yaml";
 const PIXELLAB_HELD: &str = "pixellab";
@@ -40,6 +42,9 @@ fn template_is_heavy(inputs: &GateInputs<'_>, template: &str, route: Option<Budg
     let Some(skill_root) = inputs.skill_root else {
         return false;
     };
+    if aidp_core::safe_name::check(TEMPLATE_FIELD, template).is_err() {
+        return false;
+    }
     let path = skill_root
         .join(TEMPLATES_DIR)
         .join(format!("{template}.{TEMPLATE_EXTENSION}"));

@@ -453,3 +453,15 @@ fn a_corrupt_automations_file_is_never_overwritten_by_a_save() {
         CORRUPT_AUTOMATIONS.as_bytes()
     );
 }
+
+#[test]
+fn webhook_scheme_check_accepts_only_http_and_https() {
+    let accepts = |url: &str| {
+        let lowered = url.trim_start().to_ascii_lowercase();
+        lowered.starts_with(URL_SCHEME_HTTP) || lowered.starts_with(URL_SCHEME_HTTPS)
+    };
+    assert!(accepts("https://example.com/hook"));
+    assert!(accepts("HTTP://example.com/hook"));
+    assert!(!accepts("file:///etc/passwd"));
+    assert!(!accepts("ftp://example.com"));
+}

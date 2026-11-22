@@ -267,7 +267,9 @@ arm having to remember it. Rules, evaluated in order:
    An **unset** `AIDP_UI_TOKEN` therefore makes every route 401 for off-loopback callers.
 5. A loopback caller always passes, by design: the viewer proxies `/api/*` with no token until
    Lot 5b's login page exists, and `aidp gateway <cmd>` is itself a loopback client. A peer address
-   `tiny_http` reports as `None` counts as non-loopback, not loopback.
+   `tiny_http` reports as `None` counts as non-loopback, not loopback. The exemption also needs a
+   `Host` header naming `localhost`, a loopback address or the host of an allowed origin: any other
+   `Host` (a DNS-rebound page) or a missing one is handled as a non-loopback caller.
 
 The token is read from `Authorization: Bearer <t>`, else `X-Aidp-Token`. The `?token=` query
 fallback was removed by LOC-26 (see [Access policy — LOC-26](#access-policy--loc-26)). It is
