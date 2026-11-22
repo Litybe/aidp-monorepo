@@ -683,3 +683,25 @@ fn scenario_7_request_beyond_ceiling_gets_503() {
     drop(stalled);
     drop(open_streams);
 }
+
+#[test]
+fn scenario_7b_refusing_an_unfinished_body_keeps_the_accept_thread_free() {
+    let ceiling = SATURATION_CEILING.to_string();
+    let _env = EnvGuard::set(MAX_INFLIGHT_ENV, &ceiling);
+    let daemon = boot_daemon("gw-conc-refuse-body", |_| {});
+
+    let stalled: Vec<TcpStream> = (0..SATURATION_CEILING)
+        .map(|_| open_stalled_request(daemon.port))
+        .collect();
+    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
+    let refused = open_stalled_request(daemon.port);
+    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
+    let (status, body) = get_json(&daemon, "/api/health");
+    assert_eq!(
+        status, SERVICE_UNAVAILABLE,
+        "expected 503, got {status}: {body}"
+    );
+    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+    drop(refused);
+    drop(stalled);
+}
