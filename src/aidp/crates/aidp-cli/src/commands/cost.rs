@@ -173,7 +173,7 @@ fn ledger_row(
     run_state: &aidp_core::run::RunState,
     agent: &aidp_core::tokens::AgentUsage,
     repo: &str,
-    pricing_available: bool,
+    prices: &aidp_core::cost::PriceTable,
 ) -> serde_json::Value {
     let stage_state = run_state
         .stages
@@ -195,9 +195,13 @@ fn ledger_row(
     let tier = agent
         .model
         .as_deref()
-        .map_or(aidp_core::cost::ModelTier::Unknown, aidp_core::cost::tier);
-    let cost_usd =
-        pricing_available.then(|| aidp_core::cost::cost_usd(tier.as_str(), &agent.usage, None));
+        .map_or(aidp_core::models::constants::cost::UNKNOWN_TIER, |id| {
+            prices.tier_key(id)
+        });
+    let cost_usd = prices
+        .load_error()
+        .is_none()
+        .then(|| prices.cost_usd(tier, &agent.usage, None));
     serde_json::json!({
         "v": LEDGER_SCHEMA_VERSION,
         "run_id": run_state.run_id,
@@ -245,8 +249,8 @@ fn append_ledger_rows(
         Some(dir) => aidp_core::tokens::scan_run_agents(&dir, workspace, &run_state.run_id),
         None => Vec::new(),
     };
-    let pricing_load_error = aidp_core::cost::load_error();
-    if let Some(reason) = pricing_load_error {
+    let prices = aidp_core::cost::PriceTable::from_env_or_embedded();
+    if let Some(reason) = prices.load_error() {
         diagnostics.push(format!("{COST_LEDGER_PRICING_UNAVAILABLE}: {reason}"));
     }
     let mut file = std::fs::OpenOptions::new()
@@ -255,7 +259,7 @@ fn append_ledger_rows(
         .open(dest)?;
     let mut lines_written: u64 = 0;
     for agent in &agents {
-        let row = ledger_row(run_state, agent, repo, pricing_load_error.is_none());
+        let row = ledger_row(run_state, agent, repo, &prices);
         writeln!(file, "{}", serde_json::to_string(&row)?)?;
         lines_written += 1;
     }

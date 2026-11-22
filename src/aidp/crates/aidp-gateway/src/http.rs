@@ -1266,7 +1266,7 @@ fn build_doctor(
     native_runs: &Arc<crate::native_runs::NativeRunManager>,
     projects: &Arc<Projects>,
 ) -> Arc<crate::doctor::Doctor> {
-    use crate::models::constants::doctor::{FIRST_TICK_DELAY, TICK_INTERVAL};
+    use crate::models::constants::doctor::FIRST_TICK_DELAY;
     let vault = config.vault_root.clone();
     let settings: crate::doctor::ports::DoctorSettings =
         Arc::new(move || aidp_tickets::config::load(&vault).doctor);
@@ -1292,7 +1292,7 @@ fn build_doctor(
             skill_root(),
         ),
         first_delay: FIRST_TICK_DELAY,
-        interval: TICK_INTERVAL,
+        interval: aidp_core::settings::current().doctor_tuning.tick_interval(),
     })
 }
 
