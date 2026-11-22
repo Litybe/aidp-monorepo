@@ -307,13 +307,22 @@ impl MemoryPage {
                 .as_ref()
                 .and_then(|id| items.iter().find(|m| &m.id == id));
             let sel_id = sel.map(|m| m.id.clone());
-            ui.columns(2, |cols| {
-                self.list(&mut cols[0], items);
+            if ui.available_width() < 760.0 {
+                self.list(ui, items);
+                ui.add_space(theme::GAP);
                 match sel {
-                    Some(m) => self.detail(&mut cols[1], cx, m),
-                    None => ui::muted(&mut cols[1], "Choisis une mémoire."),
+                    Some(m) => self.detail(ui, cx, m),
+                    None => ui::muted(ui, "Choisis une mémoire."),
                 }
-            });
+            } else {
+                ui.columns(2, |cols| {
+                    self.list(&mut cols[0], items);
+                    match sel {
+                        Some(m) => self.detail(&mut cols[1], cx, m),
+                        None => ui::muted(&mut cols[1], "Choisis une mémoire."),
+                    }
+                });
+            }
             if sel_id.is_none() {
                 self.edit = None;
             }
@@ -357,7 +366,7 @@ impl MemoryPage {
                         tj.wrap.break_anywhere = true;
                         let title = p.layout_job(tj);
                         p.galley(inner.left_top(), title, t.ink);
-                        let meta = meta_job(m, inner.width());
+                        let meta = meta_job(m, inner.width(), ui.style());
                         let g = p.layout_job(meta);
                         p.galley(
                             egui::pos2(inner.left(), inner.bottom() - g.size().y),
@@ -446,7 +455,7 @@ impl MemoryPage {
                 let body = cx.project.as_ref().map(|p| json!({ "project": p }));
                 let can_approve = m.status == "proposed" || m.status == "stale";
                 let can_archive = m.status != "archived" && m.status != "superseded";
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if can_approve {
                         cx.action_button(
                             ui,
@@ -475,7 +484,7 @@ impl MemoryPage {
                         });
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.into)
                             .desired_width(110.0)
@@ -525,7 +534,7 @@ impl MemoryPage {
                 .char_limit(TEXT_MAX),
         );
         let mut done = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let busy = cx.action_state(eid) == ActionState::Pending;
             if ui
                 .add_enabled(!busy, egui::Button::new("Enregistrer"))
@@ -607,7 +616,8 @@ impl MemoryPage {
                             ui::card(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 let mut job = LayoutJob::default();
-                                let mono = egui::FontId::monospace(12.0);
+                                let mono = egui::FontId::monospace(theme::SIZE_MONO);
+                                job.wrap.break_anywhere = true;
                                 job.append(
                                     &citation(&h.path, &h.lines),
                                     0.0,
@@ -633,12 +643,13 @@ impl MemoryPage {
 }
 
 /// Second line of a list row: id, type, status (amber when proposed), evidence, confidence.
-fn meta_job(m: &Memory, width: f32) -> LayoutJob {
+fn meta_job(m: &Memory, width: f32, style: &egui::Style) -> LayoutJob {
     let t = theme::get();
-    let font = egui::TextStyle::Small.resolve(&egui::Style::default());
+    let font = egui::TextStyle::Small.resolve(style);
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
     let mut add = |s: String, c: Color32| {
         job.append(&s, 0.0, TextFormat::simple(font.clone(), c));
     };

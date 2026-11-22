@@ -60,9 +60,10 @@ impl Toasts {
                         .corner_radius(10)
                         .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
+                            ui.set_max_width(360.0_f32.min(ctx.screen_rect().width() - 32.0));
+                            ui.horizontal_wrapped(|ui| {
                                 super::dot(ui, t.tone);
-                                ui.label(&t.text)
+                                ui.add(egui::Label::new(&t.text).wrap())
                             })
                             .inner
                         })

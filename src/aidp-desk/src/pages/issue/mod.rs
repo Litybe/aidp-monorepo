@@ -132,7 +132,7 @@ impl IssuePage {
                     });
                 }
                 Some(e) => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.colored_label(Tone::Danger.color(), format!("Issue illisible : {e}"));
                         if ui.button("Réessayer").clicked() {
                             cx.store.retry(&format!("tickets/one/{key}/p"));
@@ -429,7 +429,7 @@ fn tab_bar(
     selected: Tab,
     tabs: &[(Tab, Option<&'static str>)],
 ) {
-    let row = ui.horizontal(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (tab, attention) in tabs {
             let r = ui::tab_item(ui, *tab == selected, tab.label(), attention.is_some());

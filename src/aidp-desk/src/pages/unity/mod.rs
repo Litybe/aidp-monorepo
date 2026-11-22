@@ -67,7 +67,7 @@ impl UnityPage {
                         RichText::new(
                             "P7 : bibliothèque de scénarios, non-régression et enregistrement de repro.",
                         )
-                        .small()
+                        .size(theme::SIZE_SMALL)
                         .color(theme::get().ink_faint),
                     );
                 });
@@ -86,7 +86,9 @@ impl UnityPage {
                     ui::muted(ui, &format!("PID {pid}"));
                 }
             });
-            ui::muted(ui, e.project_path.as_deref().unwrap_or("projet inconnu"));
+            let path = e.project_path.as_deref().unwrap_or("projet inconnu");
+            ui.add(egui::Label::new(RichText::new(path).color(theme::get().ink_muted)).truncate())
+                .on_hover_text(path);
         });
     }
 
@@ -188,10 +190,14 @@ fn compile(ui: &mut Ui, c: Option<&CompileResult>) {
                             ui.label(
                                 RichText::new(format!("{}:{}", e.file, e.line))
                                     .monospace()
-                                    .small()
+                                    .size(theme::SIZE_SMALL)
                                     .color(ui::Tone::Danger.color()),
                             );
-                            ui.label(RichText::new(&e.message).monospace().small());
+                            ui.label(
+                                RichText::new(&e.message)
+                                    .monospace()
+                                    .size(theme::SIZE_SMALL),
+                            );
                         });
                     }
                 });

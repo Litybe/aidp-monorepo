@@ -128,7 +128,7 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
         egui::Button::new(
             RichText::new(text)
                 .color(t.on_accent)
-                .font(theme::bold(13.0)),
+                .font(theme::bold(theme::SIZE_BODY)),
         )
         .fill(t.accent)
         .stroke(egui::Stroke::NONE)
@@ -218,7 +218,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
                         .id(id)
                         .frame(false)
                         .hint_text(hint)
-                        .desired_width(width),
+                        .desired_width(width.min(ui.available_width())),
                 )
             })
             .inner
@@ -241,7 +241,7 @@ pub fn confirm_button(ui: &mut Ui, id: &str, label: &str, tone: Tone) -> bool {
             egui::Button::new(
                 RichText::new(label)
                     .color(t.on_accent)
-                    .font(theme::bold(13.0)),
+                    .font(theme::bold(theme::SIZE_BODY)),
             )
             .fill(t.success)
         } else {
@@ -303,7 +303,7 @@ pub fn action_button(
 /// Underline tab bar over `(value, label)` pairs; true when the selection changed.
 pub fn tab_bar<T: PartialEq + Clone>(ui: &mut Ui, current: &mut T, tabs: &[(T, &str)]) -> bool {
     let mut changed = false;
-    let row = ui.horizontal(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (value, label) in tabs {
             if tab_item(ui, current == value, label, false).clicked() && current != value {
@@ -355,14 +355,17 @@ pub fn virtual_list(
 pub fn query_ui<T>(ui: &mut Ui, q: &Query<T>, add: impl FnOnce(&mut Ui, &T)) -> bool {
     let mut retry = false;
     if let (Some(e), State::Error) = (&q.error, q.state) {
-        ui.horizontal(|ui| {
-            ui.colored_label(
-                Tone::Danger.color(),
-                if e.is_not_found() {
-                    "bientôt disponible".to_string()
-                } else {
-                    e.to_string()
-                },
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(if e.is_not_found() {
+                        "bientôt disponible".to_string()
+                    } else {
+                        e.to_string()
+                    })
+                    .color(Tone::Danger.color()),
+                )
+                .wrap(),
             );
             retry = ui.button("Réessayer").clicked();
         });
@@ -380,7 +383,7 @@ pub fn modal(ctx: &egui::Context, id: &str, title: &str, add: impl FnOnce(&mut U
     egui::Modal::new(egui::Id::new(id))
         .frame(modal_frame(ctx))
         .show(ctx, |ui| {
-            ui.set_width(420.0);
+            ui.set_width(420.0_f32.min(ctx.screen_rect().width() - 32.0));
             modal_title(ui, title);
             add(ui);
         })

@@ -398,8 +398,8 @@ fn segmented(ui: &mut Ui, cur: &mut Kind, items: &[(Kind, &str)], counts: [usize
             ui.horizontal(|ui| {
                 for (i, (kind, label)) in items.iter().enumerate() {
                     let on = cur == kind;
-                    let text =
-                        RichText::new(format!("{label} {}", counts[i])).font(theme::medium(12.5));
+                    let text = RichText::new(format!("{label} {}", counts[i]))
+                        .font(theme::medium(theme::SIZE_BODY));
                     let b = egui::Button::new(text.color(if on { t.ink } else { t.ink_soft }))
                         .fill(if on {
                             t.raised
@@ -427,6 +427,8 @@ fn pick<'a>(
     options: impl Iterator<Item = (&'a str, &'a str)>,
 ) {
     egui::ComboBox::from_id_salt(id)
+        .width(160.0_f32.min(ui.available_width()))
+        .truncate()
         .selected_text(if shown.is_empty() { all } else { shown })
         .show_ui(ui, |ui| {
             ui.selectable_value(current, String::new(), all);
@@ -462,7 +464,7 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
                                 );
                                 ui.painter()
                                     .circle_filled(r.center(), 4.0, col.tone().color());
-                                ui.label(RichText::new(label).font(theme::bold(12.5)));
+                                ui.label(RichText::new(label).font(theme::bold(theme::SIZE_BODY)));
                                 ui::muted(ui, &idx.len().to_string());
                             });
                             ui.add_space(2.0);

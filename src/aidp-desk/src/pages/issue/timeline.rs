@@ -495,7 +495,7 @@ pub fn timeline(
     let t = theme::get();
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(210.0);
+            ui.set_width(210.0_f32.min(ui.available_width()));
             ui::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -517,7 +517,7 @@ pub fn timeline(
                         ("Début", datetime_iso(flow.started_at.as_deref())),
                     ] {
                         ui.label(RichText::new(k).small().color(t.ink_faint));
-                        ui.label(RichText::new(v).small());
+                        ui.add(egui::Label::new(RichText::new(v).small()).truncate());
                         ui.end_row();
                     }
                 });

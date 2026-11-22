@@ -866,7 +866,7 @@ pub fn batch_bar(ui: &mut Ui, cx: &mut Cx, rs: &mut ReviewState, repo: &str, num
                         );
                     });
                     let busy = rs.batch.is_some();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if busy {
                             if let Some(b) = &rs.batch {
                                 ui::muted(
