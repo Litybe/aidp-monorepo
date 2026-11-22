@@ -69,7 +69,7 @@ impl KnowledgeInbox {
                 .unwrap_or_else(|| ProposalAction::Add.to_string()),
             target: front.target.as_deref().map(unlink),
             candidate_of: front.candidate_of.as_deref().map(unlink),
-            source: front.source.clone(),
+            source: front.source,
         })
     }
 

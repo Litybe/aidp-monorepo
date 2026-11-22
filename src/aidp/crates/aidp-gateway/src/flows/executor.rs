@@ -1433,17 +1433,13 @@ impl Executor {
                     repo,
                     effect_id: effect,
                     name: step.use_.clone().unwrap_or_default(),
-                    with: step.with.clone(),
+                    with: step.with,
                 });
                 Ok(())
             }
-            (StepKind::Human, StepStatus::WaitingHuman) => self.create_inbox(
-                &repo,
-                &state,
-                &step_id,
-                step.prompt.clone(),
-                step.choices.clone(),
-            ),
+            (StepKind::Human, StepStatus::WaitingHuman) => {
+                self.create_inbox(&repo, &state, &step_id, step.prompt.clone(), step.choices)
+            }
             (StepKind::Wait, StepStatus::WaitingExternal) => {
                 self.reconcile_wait(&repo, &state, &step_id, iteration, &step)
             }

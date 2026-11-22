@@ -942,7 +942,7 @@ impl NativeRunManager {
                     automation_id: None,
                     project_id: Some(view.request.project_id.clone()),
                     project_name: None,
-                    at: view.started_at.clone(),
+                    at: view.started_at,
                     urgency: 0,
                 })
             })

@@ -224,21 +224,21 @@ mod tests {
 
         let input = vec![
             (
-                up_to_date.clone(),
+                up_to_date,
                 vec![(
                     "src/a.rs".to_string(),
                     Some("2026-03-01T00:00:00Z".to_string()),
                 )],
             ),
             (
-                late.clone(),
+                late,
                 vec![(
                     "src/b.rs".to_string(),
                     Some("2026-05-01T00:00:00Z".to_string()),
                 )],
             ),
             (
-                files_gone.clone(),
+                files_gone,
                 vec![
                     ("src/c.rs".to_string(), None),
                     ("src/d.rs".to_string(), None),

@@ -13,7 +13,7 @@ fn record_resume_persists_runid_and_gates() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         ..Default::default()
     };
@@ -43,7 +43,7 @@ fn record_resume_tracks_and_clears_pending_gate() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         ..Default::default()
     };
@@ -110,7 +110,7 @@ fn approve_gate_is_baked_before_the_first_emit() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "fixture-gates".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         ..Default::default()
     };

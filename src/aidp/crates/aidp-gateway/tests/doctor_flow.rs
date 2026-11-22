@@ -355,7 +355,7 @@ fn world_on(
     });
     let ports = Ports {
         sessions: Arc::new(
-            ManagerSessions::new(sessions.clone(), projects.clone(), launcher)
+            ManagerSessions::new(sessions.clone(), projects, launcher)
                 .with_vault_root(vault.clone()),
         ),
         budget: Arc::new(AlwaysAllow),
@@ -384,7 +384,7 @@ fn world_on(
         ),
         None => HARNESS_FIXTURE.copy_with_origin_into(&harness, &harness_origin),
     }
-    let clone = harness.clone();
+    let clone = harness;
     let harness_repos: HarnessRepos =
         Arc::new(move |repo: &str| (repo == HARNESS_REPO).then(|| clone.clone()));
     if !seed.is_empty() {
@@ -615,7 +615,7 @@ impl World {
             DoctorIncidentStatus::Investigating,
             "{started:?}"
         );
-        let run_id = started.investigation_run_id.clone().unwrap();
+        let run_id = started.investigation_run_id.unwrap();
         let deadline = Instant::now() + SETTLE;
         loop {
             let view = self.native.wait_for(&run_id, POLL).unwrap();
@@ -660,7 +660,7 @@ fn a_failed_flow_is_diagnosed_then_retried_and_reported() {
     );
     assert_eq!(closed.actions.len(), 1);
     assert!(closed.commented);
-    let bundle = PathBuf::from(closed.bundle.clone().unwrap());
+    let bundle = PathBuf::from(closed.bundle.unwrap());
     assert!(bundle.join("evidence/flow-state.json").is_file());
     assert!(bundle.join("evidence/native-run.json").is_file());
 
@@ -758,7 +758,7 @@ fn a_failed_investigation_never_starts_another_doctor() {
         DoctorIncidentStatus::InvestigationFailed,
         "{closed:?}"
     );
-    let run_id = closed.investigation_run_id.clone().unwrap();
+    let run_id = closed.investigation_run_id.unwrap();
     assert_eq!(
         world.native.get(&run_id).unwrap().status,
         NativeRunStatus::Paused

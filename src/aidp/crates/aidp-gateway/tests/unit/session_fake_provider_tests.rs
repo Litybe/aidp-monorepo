@@ -107,7 +107,7 @@ fn harness(name: &str, build: impl FnOnce(Arc<SessionManager>) -> Arc<SessionMan
     Harness {
         bus,
         manager,
-        project_id: project.id.clone(),
+        project_id: project.id,
         project_dir: project_dir.to_str().unwrap().to_string(),
         _ws: ws,
     }

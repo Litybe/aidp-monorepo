@@ -165,7 +165,7 @@ where
     ) -> bool {
         let cache = self.clone();
         let generation = self.shared.generation.load(Ordering::SeqCst);
-        let thread_key = key.clone();
+        let thread_key = key;
         std::thread::Builder::new()
             .name(REFRESH_THREAD_NAME.to_string())
             .spawn(move || {

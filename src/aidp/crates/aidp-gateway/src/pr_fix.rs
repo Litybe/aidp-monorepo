@@ -628,14 +628,14 @@ pub fn fix_pull_request(
 
     record_fix(ports, &repo, number, &started.id, &thread_ids, &points);
     let tracking = FixTracking {
-        repo: repo.clone(),
+        repo,
         number,
         session_id: started.id.clone(),
         threads: thread_ids.clone(),
         worktree: workspace.path.clone(),
         owned_worktree: workspace.owned,
         project_path: PathBuf::from(&ports.project.path),
-        viewer: pull.viewer.clone().unwrap_or_default(),
+        viewer: pull.viewer.unwrap_or_default(),
         comment_counts: comment_counts(&document, &thread_ids),
     };
     publish(&ports.bus, &event_for(&tracking, PrFixPhase::Started));

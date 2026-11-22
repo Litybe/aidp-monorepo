@@ -264,7 +264,7 @@ fn scenario_2_read_only_mode() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
+        state_dir,
         vault_root: PathBuf::new(),
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),
@@ -448,7 +448,7 @@ fn scenario_6_usage_aggregation() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
+        state_dir,
         vault_root: PathBuf::new(),
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),
@@ -526,7 +526,7 @@ fn scenario_7_dispatcher_plan_no_vault() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
+        state_dir,
         vault_root: PathBuf::new(), // ← empty vault root = no-vault mode
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),
@@ -583,7 +583,7 @@ fn scenario_8_export() {
     let port = listener.local_addr().expect("no local_addr").port();
 
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
+        state_dir,
         vault_root: PathBuf::new(),
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),

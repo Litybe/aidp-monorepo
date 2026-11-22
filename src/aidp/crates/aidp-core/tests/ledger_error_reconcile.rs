@@ -40,7 +40,7 @@ fn reconcile_never_fails_on_ledger_error() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         stages: vec![mk("code")],
         ..Default::default()

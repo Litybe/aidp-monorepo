@@ -809,7 +809,7 @@ fn serve_locked(
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
-        let backfill_database = database.clone();
+        let backfill_database = database;
         std::thread::spawn(move || {
             match crate::pixellab_usage::backfill_runs(&backfill_database) {
                 Ok(filled) if filled > 0 => {
@@ -2169,7 +2169,7 @@ fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
         ),
         model: parent.model.clone(),
         max_budget_usd: body["maxBudgetUsd"].as_f64().or(parent.max_budget_usd),
-        resume_from: Some(parent.id.clone()),
+        resume_from: Some(parent.id),
         origin: Some(origin),
         auto_close: Some(auto_close),
         ..Default::default()
@@ -3770,8 +3770,7 @@ fn route(
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
                 Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
             };
-            let request =
-                serde_json::from_value::<TicketFlowRequest>(body.clone()).unwrap_or_default();
+            let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
             Reply::Json(reply.status, reply.body)
         }
@@ -3819,7 +3818,7 @@ fn route(
         }
         (Method::Post, ["tickets", key, "adopt"]) => {
             let store = ticket_store_or_503!(app);
-            let Some(reference) = serde_json::from_value::<AdoptRequest>(body.clone())
+            let Some(reference) = serde_json::from_value::<AdoptRequest>(body)
                 .ok()
                 .and_then(|request| request.pr.gh_reference())
             else {
