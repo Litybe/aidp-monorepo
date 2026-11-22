@@ -359,7 +359,7 @@ agents:                          # models and deadlines of helper agents
   distill_model: haiku           # model that distills transcripts into memories
   distill_timeout_seconds: 180   # seconds a distillation may run
   hook_deadline_seconds: 8       # seconds a memory hook may take before it gives up
-  embedding_model: potion-multilingual-128M  # embedding model of the memory (read at daemon start)
+  embedding_model: potion-multilingual-128M  # embedding model of the memory (read at the next model resolution)
 doctor_tuning:                   # thresholds of the doctor's retries and verdicts
   max_transient_retries: 2       # automatic retries of a transient failure per run
   max_transient_retries_per_ticket: 6  # automatic retries per ticket
@@ -404,7 +404,7 @@ caches:                          # lifetimes of the gateway's caches
   merge_probe_interval_ms: 600000      # interval of the merge-readiness probe
 ```
 
-Every number of `programs`, `network`, `gateway`, `agents`, `doctor_tuning`, `memory` and `caches` counts as 1 when set to 0 (ratios are clamped to 0..1), and a missing key keeps the value shown. They are applied process-wide each time `config.yaml` is loaded, so an edit is picked up without a restart, except `network` and `agents.embedding_model`, which are read at daemon start (restart to apply). The `memory` chunk-size keys (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) only affect files indexed after the change; a full re-index applies them everywhere.
+Every number of `programs`, `network`, `gateway`, `agents`, `doctor_tuning`, `memory` and `caches` counts as 1 when set to 0 (ratios are clamped to 0..1), and a missing key keeps the value shown. They are applied process-wide each time `config.yaml` is loaded. Only `network.*` is read at daemon start (restart to apply, and the settings route reports `reloadRequired` for it); everything else applies live: caches at the next freshness check, the doctor at the next tick, flow timeouts at the next action run, `memory` chunk sizes (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) for files indexed afterwards (a full re-index applies them everywhere), and `agents.embedding_model` at the next model resolution. `programs.*` apply to every `git` / `gh` / `powershell` spawn of the daemon and the CLI; CLI commands outside the memory hook use the built-in defaults unless they load the vault config.
 
 `gateway` is read by the daemon at each session start, queue replay, SSE stream and native agent job. `doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
 resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is `budget`, to compute

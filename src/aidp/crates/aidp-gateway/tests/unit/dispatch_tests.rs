@@ -182,7 +182,11 @@ fn a_reported_cost_wins_over_the_grid_for_a_known_tier() {
 #[test]
 fn a_known_tier_without_reported_cost_is_priced_by_the_grid() {
     let prices = PriceTable::from_env_or_embedded();
-    let expected = prices.cost_usd(cost::tier(KNOWN_MODEL).as_str(), &counted_tokens(), None);
+    let expected = prices.cost_usd(
+        aidp_core::cost::tier(KNOWN_MODEL).as_str(),
+        &counted_tokens(),
+        None,
+    );
     let usage = priced_usage(&counted_tokens(), Some(KNOWN_MODEL), None);
     assert_eq!(usage.cost_usd, Some(expected));
     assert_eq!(

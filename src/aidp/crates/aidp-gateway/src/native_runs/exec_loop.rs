@@ -114,14 +114,17 @@ pub fn when_skip_reason(expression: &str) -> String {
     format!("when `{expression}` is false")
 }
 
-/// Concurrency cap of parallel groups: `settings.max_parallel`, at least one, default three.
+/// Concurrency cap of parallel groups: `settings.max_parallel` (default three), bounded by
+/// `gateway.max_live_sessions`, at least one.
 pub fn max_parallel(settings: &Settings) -> usize {
+    let ceiling = aidp_core::settings::current().gateway.max_live_sessions();
     settings
         .extra
         .get(MAX_PARALLEL_SETTING)
         .and_then(|value| value.as_u64())
-        .map(|count| (count as usize).max(1))
-        .unwrap_or(DEFAULT_MAX_PARALLEL)
+        .map_or(DEFAULT_MAX_PARALLEL, |count| count as usize)
+        .min(ceiling)
+        .max(1)
 }
 
 /// Splits fan-out items into shards: at most `max` of them, the overflow folded into the last

@@ -419,6 +419,7 @@ answers the next request itself, without spawning a handler thread:
   stream gets `503`.
 - At most `gateway.max_live_sessions` (default `32`, `config.yaml`) sessions run at once. Further starts are queued exactly like a
   busy workspace and replayed when a session ends.
+  Native-run parallelism (`settings.max_parallel` of a pipeline) is capped by the same `gateway.max_live_sessions`.
 - One-use SSE tokens are capped at `MAX_SSE_TOKENS` (`1024`); minting past it answers `503`.
 - A slot is released when its handler thread finishes, even if the handler panics.
 

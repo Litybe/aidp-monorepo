@@ -90,9 +90,6 @@ pub const FORBIDDEN_BRANCH_PREFIX: &str = "gamedev/";
 pub const PARAM_SUMMARY: &str = "summary";
 /// Window over which the per-ticket investigation cap counts.
 pub const ATTEMPT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
-/// Interval between two passes of the doctor's thread.
-pub const TICK_INTERVAL: Duration =
-    Duration::from_secs(aidp_core::models::constants::settings_doctor::DEFAULT_TICK_SECONDS);
 /// Delay before the first pass, so the daemon finishes starting first.
 pub const FIRST_TICK_DELAY: Duration = Duration::from_secs(30);
 /// Sleep slice of the doctor's thread, so a shutdown is seen quickly.
