@@ -30,6 +30,24 @@ pub const SYSTEM_SECTIONS: [&str; 7] = [
 ];
 /// Section of a `system` update that the daemon reads only at start.
 pub const SYSTEM_RESTART_SECTION: &str = "network";
+/// Section of a `system` update that only `config.yaml` can change.
+pub const SYSTEM_READ_ONLY_SECTION: &str = "programs";
+pub const MESSAGE_READ_ONLY: &str = "read-only over HTTP: edit config.yaml";
+pub const MESSAGE_NEGATIVE: &str = "must be a number >= 0";
+pub const MESSAGE_RATIO: &str = "must be between 0 and 1";
+pub const MESSAGE_MODEL_NAME: &str =
+    "must be a non-empty name without spaces, control characters or a leading -";
+pub const MESSAGE_FOLDER_NAME: &str = "must be a plain folder name: no / \\ : and not . or ..";
+/// Model-name fields of the `agents` section.
+pub const AGENT_MODEL_FIELDS: [&str; 2] = ["pr_fix_model", "distill_model"];
+pub const AGENT_EMBEDDING_FIELD: &str = "embedding_model";
+pub const SECTION_AGENTS: &str = "agents";
+/// Ratio fields of a `system` update, as paths.
+pub const SYSTEM_RATIO_PATHS: [&str; 3] = [
+    "doctor_tuning.min_confidence",
+    "memory.mmr_lambda",
+    "memory.dedup_similarity",
+];
 pub const KEY_DEFAULTS: &str = "defaults";
 pub const KEY_RULES: &str = "rules";
 pub const KEY_REPOS: &str = "repos";

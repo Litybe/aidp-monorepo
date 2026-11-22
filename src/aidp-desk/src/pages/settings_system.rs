@@ -16,7 +16,10 @@ const SYSTEM_FIELD: &str = "system";
 const DEFAULTS_FIELD: &str = "defaults";
 const PATH_SEP: char = '.';
 const FLOAT_SPEED: f64 = 0.01;
-const FLOAT_DECIMALS: usize = 2;
+const FLOAT_MIN_DECIMALS: usize = 2;
+const FLOAT_MAX_DECIMALS: usize = 4;
+const INT_SPEED_DIVISOR: u64 = 100;
+const ISSUE_SEP: &str = ": ";
 const INDENT_ID: &str = "settings-system";
 
 const SECTION_TITLES: &[(&str, &str)] = &[
@@ -28,6 +31,17 @@ const SECTION_TITLES: &[(&str, &str)] = &[
     ("memory", "Mémoire"),
     ("caches", "Caches"),
 ];
+
+/// Sections the daemon refuses to change over HTTP: shown, never edited nor sent.
+const READ_ONLY_SECTIONS: &[&str] = &["programs"];
+/// Keys the server accepts only within 0..=1.
+const RATIO_KEYS: &[&str] = &[
+    "doctor_tuning.min_confidence",
+    "memory.mmr_lambda",
+    "memory.dedup_similarity",
+];
+const RATIO_MAX: f64 = 1.0;
+const READ_ONLY_HINT: &str = "modifiable uniquement dans config.yaml";
 
 const RESTART_SECTION: &str = "network";
 const REINDEX_KEYS: &[&str] = &[
@@ -337,9 +351,77 @@ fn shown(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), String::from)
 }
 
-fn round_float(v: f64) -> f64 {
-    let scale = 10f64.powi(FLOAT_DECIMALS as i32);
-    (v * scale).round() / scale
+/// Whether the section of `path` cannot be changed over HTTP.
+pub fn is_read_only(path: &str) -> bool {
+    path.split(PATH_SEP)
+        .next()
+        .is_some_and(|s| READ_ONLY_SECTIONS.contains(&s))
+}
+
+/// The range the server accepts for the number at `path`.
+pub fn float_range(path: &str) -> std::ops::RangeInclusive<f64> {
+    if RATIO_KEYS.contains(&path) {
+        0.0..=RATIO_MAX
+    } else {
+        0.0..=f64::MAX
+    }
+}
+
+/// The kind of the field: the in-force value decides, except an integer-looking value whose default is a float.
+pub fn field_kind(path: &str, current: &Value, defaults: &Value) -> WidgetKind {
+    let kind = widget_kind(current);
+    let default_is_float = value_at(defaults, path).map(widget_kind) == Some(WidgetKind::Float);
+    if kind == WidgetKind::Integer && default_is_float {
+        WidgetKind::Float
+    } else {
+        kind
+    }
+}
+
+/// The new JSON float, or `None` when the number did not change; always a JSON float.
+pub fn float_edit(prev: &Value, new: f64) -> Option<Value> {
+    (new.is_finite() && prev.as_f64() != Some(new)).then(|| Value::from(new))
+}
+
+/// The new JSON integer, or `None` when the number did not change.
+pub fn uint_edit(prev: &Value, new: u64) -> Option<Value> {
+    (prev.as_u64() != Some(new)).then(|| Value::from(new))
+}
+
+/// Drag speed proportional to the magnitude of the value.
+fn int_speed(n: u64) -> f64 {
+    (n / INT_SPEED_DIVISOR).max(1) as f64
+}
+
+fn trim_strings(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::from(s.trim()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| (k.clone(), trim_strings(x)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The PUT body: trimmed strings, read-only sections left out, only the changed leaves.
+pub fn put_body(base: &Value, draft: &Value) -> Option<Value> {
+    let mut d = trim_strings(draft);
+    if let Value::Object(o) = &mut d {
+        o.retain(|k, _| !READ_ONLY_SECTIONS.contains(&k.as_str()));
+    }
+    diff_body(base, &d).map(|d| serde_json::json!({ SYSTEM_FIELD: d }))
+}
+
+/// `path -> message` for the validation errors written `path: message`.
+pub fn field_issues(errors: &[String]) -> std::collections::BTreeMap<String, String> {
+    errors
+        .iter()
+        .filter_map(|e| e.split_once(ISSUE_SEP))
+        .filter(|(p, _)| !p.is_empty() && !p.contains(' '))
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+        .collect()
 }
 
 /// Draft state of the card.
@@ -352,6 +434,7 @@ pub struct SystemUi {
     touched: BTreeSet<String>,
     saved: String,
     reload: bool,
+    issues: std::collections::BTreeMap<String, String>,
 }
 
 impl SystemUi {
@@ -397,13 +480,13 @@ impl SystemUi {
     }
 
     fn body(&self) -> Option<Value> {
-        diff_body(&self.base, &self.draft).map(|d| serde_json::json!({ SYSTEM_FIELD: d }))
+        put_body(&self.base, &self.draft)
     }
 }
 
 /// One editable leaf; `Some` with the new value when the user changed it.
-fn edit_value(ui: &mut Ui, path: &str, current: &Value) -> Option<Value> {
-    match widget_kind(current) {
+fn edit_value(ui: &mut Ui, path: &str, current: &Value, kind: WidgetKind) -> Option<Value> {
+    match kind {
         WidgetKind::Text => {
             let mut s = current.as_str().unwrap_or_default().to_string();
             let changed = ui
@@ -412,15 +495,20 @@ fn edit_value(ui: &mut Ui, path: &str, current: &Value) -> Option<Value> {
             changed.then(|| Value::from(s))
         }
         WidgetKind::Integer => {
-            let mut n = current.as_i64().unwrap_or(i64::MAX);
+            let Some(mut n) = current.as_u64() else {
+                ui::muted(ui, &shown(current));
+                return None;
+            };
+            let speed = int_speed(n);
             let changed = ui
                 .add(
                     egui::DragValue::new(&mut n)
-                        .range(0..=i64::MAX)
-                        .fixed_decimals(0),
+                        .speed(speed)
+                        .range(0..=u64::MAX)
+                        .clamp_existing_to_range(false),
                 )
                 .changed();
-            changed.then(|| Value::from(n))
+            changed.then(|| uint_edit(current, n)).flatten()
         }
         WidgetKind::Float => {
             let mut f = current.as_f64().unwrap_or_default();
@@ -428,11 +516,13 @@ fn edit_value(ui: &mut Ui, path: &str, current: &Value) -> Option<Value> {
                 .add(
                     egui::DragValue::new(&mut f)
                         .speed(FLOAT_SPEED)
-                        .range(0.0..=f64::MAX)
-                        .fixed_decimals(FLOAT_DECIMALS),
+                        .range(float_range(path))
+                        .clamp_existing_to_range(false)
+                        .min_decimals(FLOAT_MIN_DECIMALS)
+                        .max_decimals(FLOAT_MAX_DECIMALS),
                 )
                 .changed();
-            changed.then(|| Value::from(round_float(f)))
+            changed.then(|| float_edit(current, f)).flatten()
         }
         WidgetKind::Group | WidgetKind::Unsupported => {
             ui::muted(ui, &format!("{path} : {}", shown(current)));
@@ -473,16 +563,20 @@ fn value_at_prefix<'a>(v: &'a Value, prefix: &str) -> Option<&'a Value> {
 }
 
 fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Value) {
-    let modified = value_at(&st.base, path) != Some(current);
+    let read_only = is_read_only(path);
+    let kind = field_kind(path, current, &st.defaults);
+    let modified = !read_only && value_at(&st.base, path) != Some(&trim_strings(current));
     let default = value_at(&st.defaults, path).cloned();
-    let off_default = default.as_ref().is_some_and(|d| d != current);
+    let off_default = !read_only && default.as_ref().is_some_and(|d| d != current);
     ui.horizontal_wrapped(|ui| {
         let mut name = RichText::new(key).monospace();
         if modified {
             name = name.color(Tone::Accent.color());
         }
         ui.label(name);
-        if let Some(v) = edit_value(ui, path, current) {
+        if read_only {
+            ui.label(RichText::new(shown(current)).monospace());
+        } else if let Some(v) = edit_value(ui, path, current, kind) {
             set_at(&mut st.draft, path, v);
             st.touched.insert(path.to_string());
         }
@@ -500,6 +594,12 @@ fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Val
     ui.horizontal_wrapped(|ui| {
         if let Some(doc) = doc_of(path) {
             ui::muted(ui, doc);
+        }
+        if read_only {
+            ui.label(RichText::new(READ_ONLY_HINT).color(Tone::Warn.color()));
+        }
+        if let Some(issue) = st.issues.get(path) {
+            ui.colored_label(Tone::Danger.color(), issue);
         }
         if is_restart(path) {
             ui.label(RichText::new(RESTART_HINT).color(Tone::Warn.color()));
@@ -542,6 +642,10 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
         let defaults = data.get(DEFAULTS_FIELD).cloned().unwrap_or(Value::Null);
         let st = slot.get_or_insert_with(|| SystemUi::new(&system, &defaults));
         st.refresh(&system, &defaults);
+        st.issues = match &state {
+            ActionState::Failed(ApiError::Http { errors, .. }) => field_issues(errors),
+            _ => Default::default(),
+        };
         if state == ActionState::Done {
             if let Some(reply) = cx.actions.take_result(SYSTEM_ID) {
                 st.apply_reply(&reply);
@@ -670,5 +774,85 @@ mod tests {
         assert!(!is_restart("agents.pr_fix_model"));
         assert!(doc_of("memory.hook_k").is_some());
         assert!(doc_of("memory.nope").is_none());
+    }
+
+    #[test]
+    fn put_body_never_has_read_only_sections() {
+        let base = json!({"programs": {"git": "git"}, "gateway": {"hook": 1}});
+        let mut draft = base.clone();
+        set_at(&mut draft, "programs.git", json!("/usr/bin/git"));
+        assert_eq!(put_body(&base, &draft), None);
+        set_at(&mut draft, "gateway.hook", json!(2));
+        assert_eq!(
+            put_body(&base, &draft),
+            Some(json!({"system": {"gateway": {"hook": 2}}}))
+        );
+        assert!(is_read_only("programs.git") && !is_read_only("gateway.hook"));
+    }
+
+    #[test]
+    fn untouched_float_is_not_altered() {
+        let base = json!({"memory": {"w": 0.125}});
+        assert_eq!(float_edit(&json!(0.125), 0.125), None);
+        assert_eq!(put_body(&base, &base), None);
+        let mut draft = base.clone();
+        set_at(
+            &mut draft,
+            "memory.w",
+            float_edit(&json!(0.125), 0.2).unwrap(),
+        );
+        assert_eq!(
+            put_body(&base, &draft),
+            Some(json!({"system": {"memory": {"w": 0.2}}}))
+        );
+    }
+
+    #[test]
+    fn number_kinds_are_preserved() {
+        let f = float_edit(&json!(0.5), 1.0).unwrap();
+        assert!(f.is_f64() && f == json!(1.0));
+        let i = uint_edit(&json!(5), 7).unwrap();
+        assert!(i.is_u64() && i == json!(7));
+        assert_eq!(uint_edit(&json!(268435456u64), 268435456), None);
+        let defaults = json!({"memory": {"w": 1.0, "n": 3}});
+        assert_eq!(
+            field_kind("memory.w", &json!(1), &defaults),
+            WidgetKind::Float
+        );
+        assert_eq!(
+            field_kind("memory.n", &json!(3), &defaults),
+            WidgetKind::Integer
+        );
+        assert_eq!(int_speed(5), 1.0);
+        assert_eq!(int_speed(268435456), 2684354.0);
+    }
+
+    #[test]
+    fn strings_are_trimmed_in_the_diff() {
+        let base = json!({"agents": {"m": "a"}});
+        assert_eq!(put_body(&base, &json!({"agents": {"m": " a "}})), None);
+        assert_eq!(
+            put_body(&base, &json!({"agents": {"m": "  b\t"}})),
+            Some(json!({"system": {"agents": {"m": "b"}}}))
+        );
+    }
+
+    #[test]
+    fn ratio_table_clamps() {
+        assert_eq!(float_range("memory.mmr_lambda"), 0.0..=1.0);
+        assert_eq!(float_range("doctor_tuning.min_confidence"), 0.0..=1.0);
+        assert_eq!(float_range("memory.dedup_similarity"), 0.0..=1.0);
+        assert_eq!(*float_range("memory.source_weights.code").end(), f64::MAX);
+    }
+
+    #[test]
+    fn issues_map_to_fields() {
+        let e = vec![
+            "memory.hook_k: trop grand".to_string(),
+            "message libre".to_string(),
+        ];
+        let m = field_issues(&e);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m["memory.hook_k"], "trop grand");
     }
 }

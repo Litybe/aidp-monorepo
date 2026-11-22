@@ -6,11 +6,14 @@
 use crate::http::App;
 use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::settings::{
-    BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS, CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS,
-    DEFAULTS_KEYS, EVENT_SECTION_KEY, EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
-    KEY_TRACK, MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT,
-    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
+    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
+    CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
+    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MODELS, KEY_RELOAD_REQUIRED,
+    KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM, KEY_TRACK, MAX_PERCENT,
+    MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, MESSAGE_READ_ONLY,
+    REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SETTINGS_SEGMENT,
+    SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
+    TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -800,6 +803,88 @@ fn merge_json(target: &mut Value, patch: &Value) {
     }
 }
 
+fn walk_numbers(prefix: &mut Vec<String>, value: &Value, issues: &mut Vec<SettingIssue>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                prefix.push(key.clone());
+                walk_numbers(prefix, child, issues);
+                prefix.pop();
+            }
+        }
+        Value::Number(number) if number.as_f64().is_none_or(|n| !n.is_finite() || n < 0.0) => {
+            issues.push(issue(prefix.join("."), MESSAGE_NEGATIVE));
+        }
+        _ => {}
+    }
+}
+
+fn is_model_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn is_folder_name(name: &str) -> bool {
+    is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+}
+
+/// Value rules of a `system` patch; `programs` may only be echoed unchanged.
+fn validate_system_values(patch: &Value, current: &Value, issues: &mut Vec<SettingIssue>) {
+    if let Some(programs) = patch
+        .get(SYSTEM_READ_ONLY_SECTION)
+        .and_then(Value::as_object)
+    {
+        for (key, value) in programs {
+            if current
+                .get(SYSTEM_READ_ONLY_SECTION)
+                .and_then(|c| c.get(key))
+                != Some(value)
+            {
+                issues.push(issue(
+                    format!("{SYSTEM_READ_ONLY_SECTION}.{key}"),
+                    MESSAGE_READ_ONLY,
+                ));
+            }
+        }
+    }
+    walk_numbers(&mut Vec::new(), patch, issues);
+    for path in SYSTEM_RATIO_PATHS {
+        let found = path
+            .split('.')
+            .try_fold(patch, |node, key| node.get(key))
+            .and_then(Value::as_f64);
+        if found.is_some_and(|ratio| !(0.0..=1.0).contains(&ratio)) {
+            issues.push(issue(path, MESSAGE_RATIO));
+        }
+    }
+    let Some(agents) = patch.get(SECTION_AGENTS) else {
+        return;
+    };
+    for field in AGENT_MODEL_FIELDS {
+        if agents
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|name| !is_model_name(name))
+        {
+            issues.push(issue(
+                format!("{SECTION_AGENTS}.{field}"),
+                MESSAGE_MODEL_NAME,
+            ));
+        }
+    }
+    if agents
+        .get(AGENT_EMBEDDING_FIELD)
+        .and_then(Value::as_str)
+        .is_some_and(|name| !is_folder_name(name))
+    {
+        issues.push(issue(
+            format!("{SECTION_AGENTS}.{AGENT_EMBEDDING_FIELD}"),
+            MESSAGE_FOLDER_NAME,
+        ));
+    }
+}
+
 fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec<SettingIssue>> {
     let Some(patch) = body
         .as_object()
@@ -819,6 +904,9 @@ fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec
         .map(|key| issue(key.clone(), "unknown setting"))
         .collect();
     unknown_system_keys(&mut vec![], patch, current, &mut issues);
+    if issues.is_empty() {
+        validate_system_values(patch, current, &mut issues);
+    }
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -848,8 +936,8 @@ fn write_system(vault: &Path, body: &Value) -> Outcome {
     if changed {
         rewrite_sections(&file, config::default_yaml(), &changes)?;
     }
-    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION)
-        || before.agents.embedding_model != updated.agents.embedding_model;
+    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION);
+    config::apply_system_settings(vault);
     let mut reply = system_reply(&config::load(vault).system())?;
     if let Some(object) = reply.as_object_mut() {
         object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(restart));

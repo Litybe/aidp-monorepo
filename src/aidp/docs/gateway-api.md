@@ -699,9 +699,11 @@ project's Claude transcripts (see `GET /api/projects/:id/claude-sessions`) and s
 `400` if `resumeFrom` is missing, `404` if the id is unknown.
 
 **Read-only plan lane.** Sessions with `permissionMode: "plan"` are admitted on a separate lane that does
-not count against writers: up to 3 run at once (`read-only-ceiling`), even beside a writer on the same
-workspace. A writer launch on a busy workspace is queued with reason `workspace-busy`; a plan launch over
-the ceiling is queued with reason `read-only-ceiling`. The reason is the `reason` field of the queue entry.
+not count against writers: up to `gateway.read_only_sessions` (default 3) run at once (`read-only-ceiling`),
+even beside a writer on the same workspace. A writer launch on a busy workspace is queued with reason
+`workspace-busy`; a plan launch over the ceiling is queued with reason `read-only-ceiling`; a launch the
+lane admits while `gateway.max_live_sessions` sessions already run is queued with reason `global-ceiling`.
+The reason is the `reason` field of the queue entry.
 
 ### `PUT /api/projects/:id`
 
@@ -1420,7 +1422,7 @@ Pure liveness probe, answered from memory: no disk access, no subprocess, no loc
 Same auth rules as every other route.
 
 ```json
-{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.13.1" }
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.14.0" }
 ```
 
 ### `GET /api/diagnostics`
@@ -2975,7 +2977,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 }
 ```
 
-`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` when the update changed any `network.*` field or `agents.embedding_model`, which are read only when the daemon starts. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`.
+`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` only when the update changed a `network.*` field, which is read only when the daemon starts; `agents.embedding_model` is read at each model resolution and needs no restart. The settings are installed at once after the write; a manual edit of `config.yaml` is picked up at the next dispatcher tick, and an invalid file keeps the last valid system settings. The `programs` section is read-only over HTTP: a `PUT` whose `programs` values differ from the current ones is refused with `400`, one issue per key at path `programs.<key>` and message `read-only over HTTP: edit config.yaml` (an unchanged `programs` object may be echoed back). Values are validated before anything is written, `400` with path `<section>.<field>`: every number must be finite and >= 0 (`memory.source_weights.*` included); `doctor_tuning.min_confidence`, `memory.mmr_lambda` and `memory.dedup_similarity` must lie in 0..=1; `agents.pr_fix_model` and `agents.distill_model` must be non-empty, without whitespace or control characters and must not start with `-`; `agents.embedding_model` follows the same rules and is a folder name: no `/`, `\`, `:`, and not `.` or `..`. `programs.*` apply to every git / gh / powershell spawn of the daemon; the memory and rag CLI commands apply the vault's settings, other CLI commands use the built-in defaults. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`.
 
 ### `GET /api/settings/routing`
 

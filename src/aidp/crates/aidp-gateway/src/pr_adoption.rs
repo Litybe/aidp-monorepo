@@ -99,12 +99,17 @@ pub fn list_args(slug: &str, key: &str) -> Vec<String> {
 }
 
 /// The `gh pr view` argument vector for a pull request url or number.
-pub fn view_args(reference: &str) -> Vec<String> {
-    debug_assert!(!reference.starts_with('-'));
-    [GH_PR, GH_VIEW, reference, GH_JSON_FLAG, GH_ADOPTION_FIELDS]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect()
+/// `None` for a reference that `gh` would read as a flag.
+pub fn view_args(reference: &str) -> Option<Vec<String>> {
+    if reference.trim_start().starts_with('-') {
+        return None;
+    }
+    Some(
+        [GH_PR, GH_VIEW, reference, GH_JSON_FLAG, GH_ADOPTION_FIELDS]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect(),
+    )
 }
 
 fn run_gh(cwd: &Path, args: Vec<String>) -> Option<Vec<u8>> {
@@ -117,10 +122,7 @@ fn run_gh(cwd: &Path, args: Vec<String>) -> Option<Vec<u8>> {
 
 /// Resolves a pull request by url or number in the project at `cwd`.
 pub fn view_pr(cwd: &Path, reference: &str) -> Option<GhPrView> {
-    if reference.trim_start().starts_with('-') {
-        return None;
-    }
-    let stdout = run_gh(cwd, view_args(reference))?;
+    let stdout = run_gh(cwd, view_args(reference)?)?;
     serde_json::from_slice(&stdout).ok()
 }
 

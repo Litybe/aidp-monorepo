@@ -33,6 +33,7 @@ mod it_log_stdout_contract;
 mod it_memory_hook;
 mod it_memory_knowledge;
 mod it_memory_model;
+mod it_memory_settings;
 mod it_merge_hooks;
 mod it_mock_cli;
 mod it_plan_exec;

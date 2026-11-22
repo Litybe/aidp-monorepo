@@ -18,6 +18,10 @@ pub fn current() -> Arc<SystemSettings> {
 
 /// Makes `settings` the ones in force; nothing changes when they already are.
 pub fn install(settings: SystemSettings) {
+    let unchanged = *current() == settings;
+    if unchanged {
+        return;
+    }
     let mut guard = CURRENT
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

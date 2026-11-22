@@ -294,9 +294,6 @@ fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
     }
 }
 
-/// Ceiling on concurrently running refusal threads; past it a body-carrying refusal runs inline.
-const MAX_REFUSAL_THREADS: usize = 64;
-
 /// Name of a thread answering `503` to a saturated request that may carry an unread body.
 const REFUSAL_THREAD_NAME: &str = "aidp-refuse-saturated";
 
@@ -402,35 +399,26 @@ fn may_carry_unread_body(request: &Request) -> bool {
     }
 }
 
-/// Refuses on the accept thread; a request that may carry an unread body goes to a bounded
-/// refusal thread, since dropping it drains the body. At the bound it is refused inline.
-fn refuse_from_accept_thread(request: Request, refusals: &Arc<AtomicUsize>) {
+/// Refuses on the accept thread; a request that may carry an unread body gets its own thread,
+/// since dropping it drains the body. Inline only without a body or when the spawn fails.
+fn refuse_from_accept_thread(request: Request) {
     if !may_carry_unread_body(&request) {
         refuse_saturated(request);
         return;
     }
-    let previous = refusals.fetch_add(1, Ordering::SeqCst);
-    let guard = InflightSlot {
-        counter: Arc::clone(refusals),
-    };
-    if previous >= MAX_REFUSAL_THREADS {
-        drop(guard);
-        refuse_saturated(request);
-        return;
-    }
-    let slot = Arc::new(Mutex::new(Some((request, guard))));
+    let slot = Arc::new(Mutex::new(Some(request)));
     let thread_slot = Arc::clone(&slot);
     let spawned = thread::Builder::new()
         .name(REFUSAL_THREAD_NAME.to_string())
         .spawn(move || {
             let taken = thread_slot.lock().ok().and_then(|mut g| g.take());
-            if let Some((request, _guard)) = taken {
+            if let Some(request) = taken {
                 refuse_saturated(request);
             }
         });
     if spawned.is_err() {
         let taken = slot.lock().ok().and_then(|mut g| g.take());
-        if let Some((request, _guard)) = taken {
+        if let Some(request) = taken {
             refuse_saturated(request);
         }
     }
@@ -893,7 +881,7 @@ fn serve_locked(
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
-        aidp_tickets::config::load(&config.vault_root);
+        aidp_tickets::config::apply_system_settings(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
         let backfill_database = database;
         std::thread::spawn(move || {
@@ -1064,11 +1052,10 @@ fn serve_locked(
 
     let services = Arc::clone(&app);
     let server_clone = Arc::clone(&server);
-    let refusals = Arc::new(AtomicUsize::new(0));
     let accept_thread = std::thread::spawn(move || {
         for request in server_clone.incoming_requests() {
             if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
-                refuse_from_accept_thread(request, &refusals);
+                refuse_from_accept_thread(request);
                 continue;
             }
             let slot = InflightSlot::acquire(&app.inflight_requests);
@@ -1928,9 +1915,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
-            let stream_ceiling = aidp_tickets::config::load(&app.vault_root)
-                .gateway
-                .max_open_streams();
+            let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
             let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, stream_ceiling)
             else {
                 drop(reader);

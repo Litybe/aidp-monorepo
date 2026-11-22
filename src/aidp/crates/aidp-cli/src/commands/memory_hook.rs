@@ -8,7 +8,7 @@ use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
-    DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
+    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
     DISTILL_SCRATCH_DIR, ENV_DISTILLING, ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN,
     EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, TRANSCRIPT_CURSOR_DIR,
 };
@@ -34,6 +34,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// True once `elapsed` has reached `deadline`: a locked database must never hold a session.
+pub(super) fn deadline_passed(elapsed: Duration, deadline: Duration) -> bool {
+    elapsed >= deadline
+}
+
 /// Answers one hook event; silent on any failure and inside pipelines.
 pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     if [ENV_PIPELINE_RUN, ENV_DISTILLING]
@@ -42,16 +47,18 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     {
         return CommandOutput::empty();
     }
-    if let Some(vault) = ctx.vault_override() {
-        aidp_tickets::config::load(&vault.root);
-    }
-    let deadline = aidp_core::settings::current().agents.hook_deadline();
-    // A locked or slow memory database must never hold a session: leave silent after the deadline.
-    std::thread::spawn(move || {
-        std::thread::sleep(deadline);
-        tracing::warn!("memory hook deadline reached");
-        std::process::exit(0);
+    let started = Instant::now();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(DEADLINE_POLL_MS));
+        if deadline_passed(
+            started.elapsed(),
+            aidp_core::settings::current().agents.hook_deadline(),
+        ) {
+            tracing::warn!("memory hook deadline reached");
+            std::process::exit(0);
+        }
     });
+    ctx.apply_vault_settings();
     match handle(ctx, event) {
         Ok(Some((name, context))) => match serde_json::to_value(HookReply::new(name, context)) {
             Ok(reply) => CommandOutput::json(Some(Format::JsonCompact), reply),
@@ -328,3 +335,7 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
         std::thread::sleep(Duration::from_millis(DISTILL_POLL_MS));
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/memory_hook_tests.rs"]
+mod tests;

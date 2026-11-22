@@ -1251,14 +1251,6 @@ impl SessionManager {
             .or_else(skill_root)
     }
 
-    /// The `gateway:` section of the configured vault; the defaults without a vault.
-    fn gateway_config(&self) -> aidp_tickets::config::GatewayConfig {
-        match self.configured_vault() {
-            Ok(Some(vault)) => aidp_tickets::config::load(&vault.root).gateway,
-            _ => aidp_tickets::config::GatewayConfig::default(),
-        }
-    }
-
     fn configured_vault(&self) -> anyhow::Result<Option<aidp_core::vault::Vault>> {
         let environment = lock(&self.runtime_environment);
         let Some(environment) = environment.as_ref() else {
@@ -2289,57 +2281,60 @@ impl SessionManager {
         }
     }
 
-    /// Replay the next queued launch for `workspace_key` after its session ended.
-    /// Entries without a workspace key wait on the project id; never panics.
+    /// Replays queued launches after a session ended, while the ceilings admit one; never panics.
+    /// Entries without a workspace key wait on the project id.
     fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return;
-        }
-        let entry = {
-            let gate = lock(&self.admission);
-            let (writer_keys, read_only_keys) = self.running_lane_keys();
-            let gateway = self.gateway_config();
-            let under_ceiling =
-                crate::queue::admit_global(lock(&self.live).len(), gateway.max_live_sessions())
-                    == Admission::Start;
-            let own = self.next_queued(workspace_key, project_id).filter(|c| {
-                under_ceiling
-                    && crate::queue::admit_lane(
-                        workspace_key,
-                        queued_read_only(c),
-                        queued_writer_group(c).as_deref(),
-                        &writer_keys,
-                        &read_only_keys,
-                        gateway.read_only_sessions(),
-                    ) == Admission::Start
-            });
-            let candidate = own.or_else(|| {
-                if !under_ceiling {
-                    return None;
-                }
-                self.queue.list(None).into_iter().find(|c| {
-                    c.workspace_key.as_deref().is_some_and(|key| {
-                        crate::queue::admit_lane(
-                            key,
-                            queued_read_only(c),
-                            queued_writer_group(c).as_deref(),
-                            &writer_keys,
-                            &read_only_keys,
-                            gateway.read_only_sessions(),
-                        ) == Admission::Start
-                    })
-                })
-            });
-            let Some(candidate) = candidate else {
+        for _ in 0..self.queue.depth() {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(entry) = self.take_admissible(workspace_key, project_id) else {
                 return;
             };
-            let entry = self.queue.take_next(candidate.admission_key());
-            drop(gate);
-            entry
+            self.replay_queued(entry, project_id);
+        }
+    }
+
+    /// Removes the next queued launch the lane and global ceilings admit, by its own queue id.
+    fn take_admissible(&self, workspace_key: &str, project_id: &str) -> Option<QueuedLaunch> {
+        let gate = lock(&self.admission);
+        let (writer_keys, read_only_keys) = self.running_lane_keys();
+        let gateway = aidp_core::settings::current().gateway.clone();
+        if crate::queue::admit_global(lock(&self.live).len(), gateway.max_live_sessions())
+            == Admission::Queue
+        {
+            return None;
+        }
+        let lane_admits = |key: &str, c: &QueuedLaunch| {
+            crate::queue::admit_lane(
+                key,
+                queued_read_only(c),
+                queued_writer_group(c).as_deref(),
+                &writer_keys,
+                &read_only_keys,
+                gateway.read_only_sessions(),
+            ) == Admission::Start
         };
-        let Some(entry) = entry else {
-            return;
-        };
+        let own = self
+            .next_queued(workspace_key, project_id)
+            .filter(|c| lane_admits(workspace_key, c));
+        let candidate = own.or_else(|| {
+            self.queue.list(None).into_iter().find(|c| {
+                let key = c.workspace_key.clone().or_else(|| {
+                    self.projects
+                        .get(&c.project_id)
+                        .map(|project| project_workspace(&project.path).key())
+                });
+                key.is_some_and(|key| lane_admits(&key, c))
+            })
+        })?;
+        let entry = self.queue.take(&candidate.id);
+        drop(gate);
+        entry
+    }
+
+    /// Starts one taken queue entry and emits its `session.dequeued` outcome.
+    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch, project_id: &str) {
         let req = match serde_json::from_value::<StartRequest>(entry.request.clone()) {
             Ok(r) => r,
             Err(e) => {
@@ -2668,15 +2663,16 @@ impl SessionManager {
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
         let live_sessions = lock(&self.live).len();
-        let gateway = self.gateway_config();
-        if crate::queue::admit_lane(
+        let gateway = aidp_core::settings::current().gateway.clone();
+        let lane_busy = crate::queue::admit_lane(
             &workspace_key,
             read_only,
             writer_group,
             &writer_keys,
             &read_only_keys,
             gateway.read_only_sessions(),
-        ) == Admission::Queue
+        ) == Admission::Queue;
+        if lane_busy
             || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
                 == Admission::Queue
         {
@@ -2693,7 +2689,11 @@ impl SessionManager {
                 queued_at: now_iso(),
                 origin,
                 workspace_key: Some(workspace_key),
-                reason: Some(crate::queue::queue_reason(read_only)),
+                reason: Some(if lane_busy {
+                    crate::queue::queue_reason(read_only)
+                } else {
+                    crate::models::enums::queue_reason::QueueReason::GlobalCeiling
+                }),
                 request: serde_json::to_value(&req)?,
             };
             return Ok(Launch::Queued(Box::new(self.queue.enqueue(entry))));

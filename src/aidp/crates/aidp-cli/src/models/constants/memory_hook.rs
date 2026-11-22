@@ -6,6 +6,8 @@ pub const ENV_DISTILLING: &str = "AIDP_MEMORY_DISTILLING";
 pub const ENV_DISTILLING_VALUE: &str = "1";
 /// Delay between two looks at the extraction process, in milliseconds.
 pub const DISTILL_POLL_MS: u64 = 500;
+/// Step of the hook deadline watcher.
+pub const DEADLINE_POLL_MS: u64 = 50;
 /// Ledger of the prompt count already extracted per session, under the memory folder.
 pub const DISTILL_LEDGER_FILE: &str = "distilled.json";
 /// Outcome of each extraction, under the memory folder.

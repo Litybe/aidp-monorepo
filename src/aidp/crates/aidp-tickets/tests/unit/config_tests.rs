@@ -262,9 +262,9 @@ fn gateway_zero_is_clamped_to_one() {
     assert_eq!(gateway.agent_job_timeout_minutes(), 1);
 }
 
-/// Loading a vault's config installs its settings into the core global and a rewrite updates them.
+/// Applying a vault's config installs its settings and a rewrite updates them.
 #[test]
-fn load_installs_settings_and_a_rewrite_updates_them() {
+fn apply_installs_settings_and_a_rewrite_updates_them() {
     let vault = tempfile::tempdir().unwrap();
     let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
     let file = isolated.state_dir().join(CONFIG_FILE);
@@ -273,8 +273,7 @@ fn load_installs_settings_and_a_rewrite_updates_them() {
         "memory:\n  hook_k: 4\ngateway:\n  action_timeout_seconds: 42\n",
     )
     .unwrap();
-    let config = load(vault.path());
-    assert_eq!(config.memory.hook_k, 4);
+    assert!(apply_system_settings(vault.path()));
     let installed = aidp_core::settings::current();
     assert_eq!(installed.memory.hook_k(), 4);
     assert_eq!(
@@ -284,11 +283,81 @@ fn load_installs_settings_and_a_rewrite_updates_them() {
     assert_eq!(installed.programs.git(), "git");
 
     fs::write(&file, "memory:\n  hook_k: 8\n  max_file_bytes: 12345678\n").unwrap();
-    load(vault.path());
+    assert!(apply_system_settings(vault.path()));
     let reloaded = aidp_core::settings::current();
     assert_eq!(reloaded.memory.hook_k(), 8);
     assert_eq!(reloaded.memory.max_file_bytes(), 12_345_678);
     assert_eq!(reloaded.gateway.action_timeout().as_secs(), 300);
+}
+
+/// An invalid or mistyped file keeps the installed settings; without the guard it would install defaults.
+#[test]
+fn an_invalid_config_keeps_the_installed_settings() {
+    let vault = tempfile::tempdir().unwrap();
+    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let file = isolated.state_dir().join(CONFIG_FILE);
+    fs::write(&file, "gateway:\n  max_live_sessions: 7\n").unwrap();
+    assert!(apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
+
+    fs::write(&file, "gateway: [unclosed\n  : :\n").unwrap();
+    assert!(!apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
+
+    fs::write(&file, "dispatcher:\n  slots: many\n").unwrap();
+    assert!(!apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
+}
+
+/// A missing file installs the defaults.
+#[test]
+fn a_missing_config_installs_the_defaults() {
+    let vault = tempfile::tempdir().unwrap();
+    let _isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let mut changed = aidp_core::models::system_settings::SystemSettings::default();
+    changed.gateway.max_live_sessions = 9;
+    aidp_core::settings::install(changed);
+    assert!(apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        32
+    );
+}
+
+/// Plain `load` of another vault never touches the installed settings.
+#[test]
+fn load_does_not_install() {
+    let first = tempfile::tempdir().unwrap();
+    let isolated = aidp_state::IsolatedState::bind(first.path()).unwrap();
+    fs::write(
+        isolated.state_dir().join(CONFIG_FILE),
+        "gateway:\n  max_live_sessions: 7\n",
+    )
+    .unwrap();
+    assert!(apply_system_settings(first.path()));
+    drop(isolated);
+
+    let second = tempfile::tempdir().unwrap();
+    let other = aidp_state::IsolatedState::bind(second.path()).unwrap();
+    fs::write(
+        other.state_dir().join(CONFIG_FILE),
+        "gateway:\n  max_live_sessions: 3\n",
+    )
+    .unwrap();
+    assert_eq!(load(second.path()).gateway.max_live_sessions, 3);
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
 }
 
 /// Every new section parses from a top-level key of `config.yaml` and leaves the rest at default.

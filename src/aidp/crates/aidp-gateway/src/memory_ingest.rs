@@ -17,7 +17,6 @@ use crate::projects::{Project, Projects};
 use crate::sync::lock;
 use crate::ticket_text_feed;
 use aidp_memory::embedding_index::{embed_projects, vector_counts};
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
@@ -227,9 +226,13 @@ impl MemoryHub {
                 return *chunks;
             }
         }
-        let counts = self.store().and_then(|store| {
-            store.read(|connection| vector_counts(connection, DEFAULT_MODEL_NAME))
-        });
+        let model = aidp_core::settings::current()
+            .agents
+            .embedding_model()
+            .to_string();
+        let counts = self
+            .store()
+            .and_then(|store| store.read(|connection| vector_counts(connection, &model)));
         let chunks = match counts {
             Ok((embedded, stale, total)) => ModelChunks {
                 total,

@@ -1,6 +1,7 @@
 //! Tests for the settings sections and their accessors.
 
 use super::*;
+use crate::models::agents_settings::AgentsSettings;
 use std::time::Duration;
 
 const ONE_FIELD_PER_SECTION: &str = "programs:
@@ -134,4 +135,32 @@ fn install_replaces_current_and_ignores_an_equal_value() {
     assert_eq!(first.memory.hook_k(), 5);
     install(changed);
     assert!(Arc::ptr_eq(&first, &current()));
+}
+
+/// Hand-edited model names that could be read as options or paths fall back to the defaults.
+#[test]
+fn unsafe_agent_names_fall_back_to_the_defaults() {
+    let mut agents = AgentsSettings::default();
+    for bad in ["../x", "a/b", "a\\b", "C:x", ".", "..", "-m"] {
+        agents.embedding_model = bad.to_string();
+        assert_eq!(
+            agents.embedding_model(),
+            "potion-multilingual-128M",
+            "{bad}"
+        );
+    }
+    agents.embedding_model = " custom ".to_string();
+    assert_eq!(agents.embedding_model(), "custom");
+    for bad in ["--evil", "two words", "a\tb"] {
+        agents.pr_fix_model = bad.to_string();
+        agents.distill_model = bad.to_string();
+        assert_eq!(agents.pr_fix_model(), "sonnet", "{bad}");
+        assert_eq!(
+            agents.distill_model(),
+            AgentsSettings::default().distill_model,
+            "{bad}"
+        );
+    }
+    agents.pr_fix_model = "opus".to_string();
+    assert_eq!(agents.pr_fix_model(), "opus");
 }

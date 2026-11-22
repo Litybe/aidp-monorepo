@@ -59,4 +59,7 @@ fn closed_view_value_yields_no_candidate() {
 #[test]
 fn dash_reference_is_refused() {
     assert!(view_pr(std::path::Path::new("."), "--web").is_none());
+    assert!(view_args("--web").is_none());
+    assert!(view_args(" -R").is_none());
+    assert_eq!(view_args("42").unwrap()[2], "42");
 }

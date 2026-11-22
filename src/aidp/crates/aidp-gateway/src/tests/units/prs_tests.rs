@@ -109,7 +109,10 @@ fn rules_are_cached_for_an_hour() {
         BranchRules::default()
     };
     cache.rules(REPO, BASE, fetch);
-    time.fetch_add(RULES_TTL_MS - 1, Ordering::SeqCst);
+    time.fetch_add(
+        aidp_core::models::constants::settings_caches::DEFAULT_PR_RULES_TTL_MS - 1,
+        Ordering::SeqCst,
+    );
     cache.rules(REPO, BASE, fetch);
     assert_eq!(calls.get(), 1);
     time.fetch_add(2, Ordering::SeqCst);

@@ -1426,6 +1426,8 @@ impl Dispatcher {
             return json!({ FIELD_MODE: DispatcherMode::NoVault.as_str(), FIELD_LAST_REASON: reason, FIELD_LAUNCHED: [], FIELD_SKIPPED: [] });
         }
 
+        aidp_tickets::config::apply_system_settings(&self.vault_root);
+
         let store = match TicketStore::open(&self.vault_root) {
             Ok(s) => s,
             Err(e) => {

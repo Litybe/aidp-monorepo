@@ -403,3 +403,25 @@ fn system_get_put_round_trip_and_read_only_refusal() {
     assert_eq!(status, STATUS_FORBIDDEN);
     read_only.handle.stop();
 }
+
+/// Without the read-only guard the PUT would change the installed git program.
+#[test]
+fn a_put_cannot_change_the_programs_over_http() {
+    let daemon = boot("settings-programs", false);
+    let git_before = aidp_core::settings::current().programs.git().to_string();
+
+    let (status, reply) = daemon.put(
+        SYSTEM_PATH,
+        json!({ "system": { "programs": { "git": "powershell" } } }),
+    );
+
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(reply["errors"][0]["path"], "programs.git");
+    assert_eq!(
+        reply["errors"][0]["message"],
+        "read-only over HTTP: edit config.yaml"
+    );
+    assert_eq!(aidp_core::settings::current().programs.git(), git_before);
+    assert_eq!(daemon.text(CONFIG_FILE), CONFIG_FIXTURE);
+    daemon.handle.stop();
+}
