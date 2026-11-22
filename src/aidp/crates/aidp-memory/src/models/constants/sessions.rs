@@ -36,3 +36,5 @@ pub const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 pub const SHELL_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
 /// Commit subject in a shell command: `-m "x"`, a heredoc or a PowerShell here-string.
 pub const COMMIT_PATTERN: &str = r#"(?s)git\b[^\n]*\bcommit\b.*?(?:-m\s+["']([^"'\r\n]+)|<<-?\s*'?\w+'?\r?\n([^\r\n]+)|@'\r?\n([^\r\n]+))"#;
+/// Bytes at the start of a transcript hashed to tell whether it is still the same file.
+pub const TRANSCRIPT_HEAD_BYTES: usize = 512;

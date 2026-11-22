@@ -4,12 +4,14 @@ use crate::error::Result;
 use crate::models::constants::sessions::{
     COMMIT_PATTERN, EDIT_TOOLS, HARNESS_MESSAGE_PREFIX, JOURNAL_HEADING_CHARS, JOURNAL_MAX_COMMITS,
     JOURNAL_MAX_FILES, JOURNAL_MAX_PROMPTS, JOURNAL_PROMPT_CHARS, JOURNAL_REPLY_CHARS,
-    JOURNAL_SESSION_CHARS, PIPELINE_PROMPT_PREFIX, SHELL_TOOLS,
+    JOURNAL_SESSION_CHARS, PIPELINE_PROMPT_PREFIX, SHELL_TOOLS, TRANSCRIPT_HEAD_BYTES,
 };
 use crate::models::session_journal::SessionJournal;
+use crate::models::transcript_cursor::TranscriptCursor;
+use crate::text::short_hash;
 use regex::Regex;
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -94,25 +96,74 @@ fn clipped(text: &str, limit: usize) -> String {
 
 /// Builds the journal of a transcript; unreadable lines are skipped.
 pub fn read_transcript(path: &Path) -> Result<SessionJournal> {
-    let reader = BufReader::new(std::fs::File::open(path)?);
-    let mut journal = SessionJournal::default();
-    for line in reader.lines().map_while(std::result::Result::ok) {
-        if !LINE_MARKERS.iter().any(|marker| line.contains(marker)) {
-            continue;
+    Ok(read_transcript_from(path, None)?.journal)
+}
+
+/// Continues a previous read: only the lines appended since are parsed.
+///
+/// A truncated or replaced transcript, or no cursor, reads the whole file again.
+pub fn read_transcript_from(
+    path: &Path,
+    previous: Option<TranscriptCursor>,
+) -> Result<TranscriptCursor> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut cursor = previous
+        .filter(|cursor| {
+            cursor.offset <= length && cursor.head == head_hash(&mut file, cursor.offset)
+        })
+        .unwrap_or_default();
+    file.seek(SeekFrom::Start(cursor.offset))?;
+    let mut reader = BufReader::new(file);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        if reader.read_until(b'\n', &mut raw)? == 0 {
+            break;
         }
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Ok(line) = std::str::from_utf8(&raw) else {
+            break;
         };
-        if entry["isSidechain"] == Value::Bool(true) || entry["isMeta"] == Value::Bool(true) {
-            continue;
+        let complete = line.ends_with('\n');
+        let applied = read_line(line.trim_end_matches(['\n', '\r']), &mut cursor.journal);
+        if !complete && !applied {
+            break;
         }
-        match entry[TYPE_FIELD].as_str() {
-            Some(TYPE_USER) => read_user(&entry, &mut journal),
-            Some(TYPE_ASSISTANT) => read_assistant(&entry, &mut journal),
-            _ => {}
-        }
+        cursor.offset += raw.len() as u64;
     }
-    Ok(journal)
+    cursor.head = head_hash(reader.get_mut(), cursor.offset);
+    Ok(cursor)
+}
+
+fn head_hash(file: &mut std::fs::File, offset: u64) -> String {
+    let wanted = offset.min(TRANSCRIPT_HEAD_BYTES as u64);
+    let mut head = Vec::new();
+    let read = file
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| file.take(wanted).read_to_end(&mut head));
+    match read {
+        Ok(_) => short_hash(&String::from_utf8_lossy(&head)),
+        Err(_) => String::new(),
+    }
+}
+
+/// True when the line is complete JSON, whatever it adds to the journal.
+fn read_line(line: &str, journal: &mut SessionJournal) -> bool {
+    let Ok(entry) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    if !LINE_MARKERS.iter().any(|marker| line.contains(marker))
+        || entry["isSidechain"] == Value::Bool(true)
+        || entry["isMeta"] == Value::Bool(true)
+    {
+        return true;
+    }
+    match entry[TYPE_FIELD].as_str() {
+        Some(TYPE_USER) => read_user(&entry, journal),
+        Some(TYPE_ASSISTANT) => read_assistant(&entry, journal),
+        _ => {}
+    }
+    true
 }
 
 fn stamp(entry: &Value, journal: &mut SessionJournal) {

@@ -67,3 +67,53 @@ fn a_pipeline_session_and_a_single_question_are_not_kept() {
     assert!(!question.worth_keeping());
     assert!(journal().worth_keeping());
 }
+
+fn grown_transcript(lines: usize) -> String {
+    let all: Vec<&str> = TRANSCRIPT.lines().collect();
+    let kept = all[..lines.min(all.len())].join("\n");
+    format!("{kept}\n")
+}
+
+#[test]
+fn a_transcript_read_in_three_steps_equals_the_one_shot_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let total = TRANSCRIPT.lines().count();
+    let mut cursor = None;
+    for step in [total / 3, 2 * total / 3, total] {
+        std::fs::write(&path, grown_transcript(step)).unwrap();
+        cursor = Some(read_transcript_from(&path, cursor).unwrap());
+    }
+    assert_eq!(cursor.unwrap().journal, journal());
+}
+
+#[test]
+fn a_partial_last_line_is_left_for_the_next_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let full = grown_transcript(usize::MAX);
+    let cut = full.len() - 20;
+    std::fs::write(&path, &full[..cut]).unwrap();
+    let first = read_transcript_from(&path, None).unwrap();
+    assert!(first.offset < cut as u64);
+    std::fs::write(&path, &full).unwrap();
+    let second = read_transcript_from(&path, Some(first)).unwrap();
+    assert_eq!(second.journal, journal());
+    assert_eq!(second.offset, full.len() as u64);
+}
+
+#[test]
+fn a_replaced_or_truncated_transcript_is_read_again_from_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    std::fs::write(&path, TRANSCRIPT).unwrap();
+    let cursor = read_transcript_from(&path, None).unwrap();
+    let replaced = TRANSCRIPT.replace("Corrige le dash du joueur", "Corrige le saut du joueur");
+    std::fs::write(&path, &replaced).unwrap();
+    let again = read_transcript_from(&path, Some(cursor.clone())).unwrap();
+    assert_eq!(again.journal.prompts[0], "Corrige le saut du joueur");
+    assert_eq!(again.journal.prompt_count, 2);
+    std::fs::write(&path, grown_transcript(2)).unwrap();
+    let shorter = read_transcript_from(&path, Some(cursor)).unwrap();
+    assert_eq!(shorter.journal, read_transcript(&path).unwrap());
+}
