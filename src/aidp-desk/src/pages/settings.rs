@@ -674,7 +674,7 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
                 }
             }
         };
-        if ui.available_width() < 560.0 {
+        if ui.available_width() < theme::BP_NARROW {
             flows_col(ui);
             templates_col(ui);
         } else {

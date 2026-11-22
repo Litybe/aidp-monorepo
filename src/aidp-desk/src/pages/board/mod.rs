@@ -400,8 +400,8 @@ fn segmented(ui: &mut Ui, cur: &mut Kind, items: &[(Kind, &str)], counts: [usize
             ui.horizontal(|ui| {
                 for (i, (kind, label)) in items.iter().enumerate() {
                     let on = cur == kind;
-                    let text = RichText::new(format!("{label} {}", counts[i]))
-                        .font(theme::medium(theme::SIZE_BODY));
+                    let text =
+                        RichText::new(format!("{label} {}", counts[i])).font(theme::medium(12.5));
                     let b = egui::Button::new(text.color(if on { t.ink } else { t.ink_soft }))
                         .fill(if on {
                             t.raised
@@ -440,14 +440,15 @@ fn pick<'a>(
         });
 }
 
-/// Column width: share the room when every column fits at `COL_MIN` or more, else a width that
-/// shows whole columns and scrolls for the rest.
-fn col_width(avail: f32, cols: usize, strips: usize) -> f32 {
+/// Column width for `cols` columns, all counted at full width (stable when columns empty or fill):
+/// share the room when every column fits at `COL_MIN` or more, else a width that shows whole
+/// columns and scrolls for the rest.
+fn col_width(avail: f32, cols: usize) -> f32 {
     let gap = theme::CARD_GAP;
     if cols == 0 {
         return COL_PREF;
     }
-    let fixed = strips as f32 * STRIP_W + (cols + strips - 1) as f32 * gap;
+    let fixed = (cols - 1) as f32 * gap;
     let shared = (avail - fixed) / cols as f32;
     if shared >= COL_MIN {
         return shared.floor().min(COL_MAX);
@@ -458,11 +459,7 @@ fn col_width(avail: f32, cols: usize, strips: usize) -> f32 {
 
 fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &mut Vec<Cmd>) {
     let h = ui.available_height().max(120.0);
-    let cols = COLUMNS
-        .iter()
-        .filter(|c| !cache.board[c.index()].is_empty())
-        .count();
-    let col_w = col_width(ui.available_width(), cols, COLUMNS.len() - cols);
+    let col_w = col_width(ui.available_width(), COLUMNS.len());
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -487,7 +484,7 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
                                 );
                                 ui.painter()
                                     .circle_filled(r.center(), 4.0, col.tone().color());
-                                ui.label(RichText::new(label).font(theme::bold(theme::SIZE_BODY)));
+                                ui.label(RichText::new(label).font(theme::bold(12.5)));
                                 ui::muted(ui, &idx.len().to_string());
                             });
                             ui.add_space(2.0);
@@ -534,10 +531,10 @@ mod col_tests {
 
     #[test]
     fn col_width_shares_or_scrolls() {
-        assert_eq!(col_width(10_000.0, 3, 0), COL_MAX);
-        let w = col_width(1000.0, 3, 0);
+        assert_eq!(col_width(10_000.0, 3), COL_MAX);
+        let w = col_width(1000.0, 3);
         assert!((COL_MIN..=COL_MAX).contains(&w));
-        let w = col_width(900.0, 9, 0);
+        let w = col_width(900.0, 9);
         assert!((COL_MIN..=COL_MAX).contains(&w));
     }
 }

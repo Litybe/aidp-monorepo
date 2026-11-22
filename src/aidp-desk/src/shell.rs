@@ -109,7 +109,7 @@ fn run_row(ui: &mut Ui, key: &str, summary: &str) -> Response {
     let p = ui.painter();
     let cy = rect.center().y;
     p.circle_filled(egui::pos2(rect.left() + 14.0, cy), 3.5, t.running);
-    let font = egui::FontId::proportional(theme::SIZE_BODY);
+    let font = egui::FontId::proportional(12.5);
     let kg = p.layout_no_wrap(
         key.to_string(),
         egui::FontId::monospace(theme::SIZE_SMALL),
@@ -233,17 +233,20 @@ pub struct Shell {
     pub panes: usize,
     /// Pane commands raised by shortcuts this frame.
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
-    /// Explicit sidebar toggle by the user (None = automatic by window width).
-    sidebar_user: Option<bool>,
+    /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
+    sidebar: Option<bool>,
 }
 
-const SIDEBAR_AUTO_MIN_W: f32 = 900.0;
-
-fn sidebar_shown(user: Option<bool>, width: f32) -> bool {
-    user.unwrap_or(width >= SIDEBAR_AUTO_MIN_W)
-}
+const PREF_SIDEBAR: &str = "shell/sidebar";
 
 impl Shell {
+    /// Shown by default; the saved choice is read once.
+    fn sidebar_shown(&mut self, cx: &mut Cx) -> bool {
+        *self
+            .sidebar
+            .get_or_insert_with(|| cx.prefs().parse::<bool>(PREF_SIDEBAR).unwrap_or(true))
+    }
+
     /// Opens a dialog asked through `Cx` (`open_run_dialog`, `open_ticket_run_dialog`).
     pub fn open(&mut self, r: Request) {
         self.run_seq += 1;
@@ -322,7 +325,7 @@ impl Shell {
     }
 
     pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
-        if !sidebar_shown(self.sidebar_user, ctx.screen_rect().width()) {
+        if !self.sidebar_shown(cx) {
             return;
         }
         let t = theme::get();
@@ -587,7 +590,7 @@ impl Shell {
                     egui::Stroke::new(1.0, t.line),
                 );
                 ui.horizontal_centered(|ui| {
-                    let shown = sidebar_shown(self.sidebar_user, ctx.screen_rect().width());
+                    let shown = self.sidebar_shown(cx);
                     if ui::ghost_button(ui, egui_phosphor::regular::SIDEBAR_SIMPLE)
                         .on_hover_text(if shown {
                             "Masquer la barre latérale"
@@ -596,7 +599,8 @@ impl Shell {
                         })
                         .clicked()
                     {
-                        self.sidebar_user = Some(!shown);
+                        self.sidebar = Some(!shown);
+                        cx.prefs().set(PREF_SIDEBAR, &(!shown).to_string());
                     }
                     if cx.nav.can_back()
                         && ui::ghost_button(ui, egui_phosphor::regular::CARET_LEFT).clicked()
@@ -629,7 +633,7 @@ impl Shell {
                     } else {
                         ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
                     }
-                    let narrow = ui.available_width() < 520.0;
+                    let narrow = ui.available_width() < theme::BP_COMPACT;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui::primary_button(ui, if narrow { "+" } else { "+ Nouveau run" })
                             .on_hover_text("Nouveau run (palette : Ctrl+K)")
@@ -799,18 +803,5 @@ impl Shell {
             });
         });
         retry
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sidebar_auto_and_override() {
-        assert!(sidebar_shown(None, 1200.0));
-        assert!(!sidebar_shown(None, 800.0));
-        assert!(sidebar_shown(Some(true), 800.0));
-        assert!(!sidebar_shown(Some(false), 1200.0));
     }
 }

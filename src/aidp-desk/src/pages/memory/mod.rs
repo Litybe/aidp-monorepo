@@ -35,7 +35,6 @@ const SOURCES: [&str; 8] = [
 const ROW_H: f32 = 44.0;
 const LIST_H: f32 = 448.0;
 const LIST_H_MIN: f32 = 220.0;
-const HEADER_STACK_W: f32 = 560.0;
 
 /// List height from the visible viewport: leaves room for the header and filters.
 fn list_height(viewport_h: f32) -> f32 {
@@ -182,7 +181,7 @@ pub struct MemoryPage {
 impl MemoryPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.follow_events(cx);
-        if ui.available_width() < HEADER_STACK_W {
+        if ui.available_width() < theme::BP_NARROW {
             ui::page_title(ui, "Mémoire");
             ui.horizontal_wrapped(|ui| self.reindex_button(ui, cx));
         } else {
@@ -319,7 +318,7 @@ impl MemoryPage {
                 .as_ref()
                 .and_then(|id| items.iter().find(|m| &m.id == id));
             let sel_id = sel.map(|m| m.id.clone());
-            if ui.available_width() < 760.0 {
+            if ui.available_width() < theme::BP_STACK {
                 self.list(ui, items);
                 ui.add_space(theme::GAP);
                 match sel {
