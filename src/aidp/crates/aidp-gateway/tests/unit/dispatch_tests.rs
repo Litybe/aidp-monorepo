@@ -157,3 +157,44 @@ fn session_job_workspace_override_reaches_the_start_request() {
     assert_eq!(session_workspace(Some(isolated), run), isolated);
     assert_eq!(session_workspace(None, run), run);
 }
+
+const KNOWN_MODEL: &str = "claude-sonnet-4-5";
+const UNKNOWN_MODEL: &str = "no-such-model";
+const REPORTED_COST: f64 = 1.25;
+
+fn counted_tokens() -> TokenUsage {
+    TokenUsage {
+        input_tokens: 1000,
+        output_tokens: 500,
+        ..TokenUsage::default()
+    }
+}
+
+/// A reported cost wins over the grid for a known tier and leaves no pricing version.
+#[test]
+fn a_reported_cost_wins_over_the_grid_for_a_known_tier() {
+    let usage = priced_usage(&counted_tokens(), Some(KNOWN_MODEL), Some(REPORTED_COST));
+    assert_eq!(usage.cost_usd, Some(REPORTED_COST));
+    assert_eq!(usage.pricing_version, None);
+}
+
+/// A known tier without a reported cost is priced by the grid and carries its version.
+#[test]
+fn a_known_tier_without_reported_cost_is_priced_by_the_grid() {
+    let prices = PriceTable::from_env_or_embedded();
+    let expected = prices.cost_usd(cost::tier(KNOWN_MODEL).as_str(), &counted_tokens(), None);
+    let usage = priced_usage(&counted_tokens(), Some(KNOWN_MODEL), None);
+    assert_eq!(usage.cost_usd, Some(expected));
+    assert_eq!(
+        usage.pricing_version.as_deref(),
+        Some(prices.pricing_version())
+    );
+}
+
+/// An unknown tier without a reported cost has no cost at all.
+#[test]
+fn an_unknown_tier_without_reported_cost_has_no_cost() {
+    let usage = priced_usage(&counted_tokens(), Some(UNKNOWN_MODEL), None);
+    assert_eq!(usage.cost_usd, None);
+    assert_eq!(usage.pricing_version, None);
+}

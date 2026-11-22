@@ -112,13 +112,17 @@ Une compilation = une requête identifiée par un `requestId` unique
    - `ok: true` : compile gate vert. Les warnings des fichiers que tu as touchés se corrigent aussi.
    - `ok: false` : corrige chaque erreur (`file:line`) et relance une **nouvelle** requête. Au plus
      5 requêtes par stage ; ensuite le stage échoue (`status: failed`) avec la dernière liste.
-   - Pas de fichier au bout de 600 s, ou heartbeat périmé avant (§0.1) : regarde la fin de
-     `<projectRoot>/Logs/Editor.log` (fenêtre modale, domain reload bloqué, package absent), puis sors
+   - Pas de fichier au bout de 600 s, ou heartbeat périmé avant (§0.1) : lance
+     `python <skill>/scripts/unity_lane.py editor-log --path <projectRoot>/Logs/Editor.log` (fenêtre modale, domain reload bloqué, package absent), puis sors
      `blocked: unity-editor` avec le heartbeat dans `summary`.
 4. Rapporte dans le JSON du stage : `verification.compile` = `{ ok, errors, warnings, durationMs,
    requestId }`. Ne déclare jamais `ok` pour une compilation qui n'a pas tourné.
 
-Shaders : le gate C1 les couvre si Unity les compile ; cherche `Shader error in` dans `Logs/Editor.log`.
+Shaders : le gate C1 les couvre si Unity les compile. Pour les erreurs d'import et de shader, lance
+`python <skill>/scripts/unity_lane.py editor-log --path <projectRoot>/Logs/Editor.log [--max 20]` : JSON
+`{log, bytes, compile|shader|import: {count, items}}`, `items` plafonné à `--max`, `count` = total trouvé.
+Ne lis jamais `Editor.log` en entier (plusieurs Mo) : seulement un `Grep` étroit sur ce fichier quand le
+résumé ne suffit pas (`count` > `items`, ou contexte d'une ligne).
 
 ## 2. Tests EditMode et PlayMode
 
@@ -194,6 +198,9 @@ Lancer un scénario :
      "captures": [ ".aidp/playtest/results/<id>/after-dash.png" ], "gif": null, "log": [], "error": null }
    ```
    `passed: false` ou `error` non nul = scénario KO ; garde `expr`, `actual`, `message` comme preuve.
+   Les captures sont réduites à 1024 px de large par défaut (ratio gardé, jamais agrandies). Pour un
+   contrôle de détail (texte, sprite), mets `"captureMaxWidth": 0` (taille native) ou une largeur en px dans
+   le scénario.
    `gif: null` est normal quand `D:\DevTools\ffmpeg\bin\ffmpeg.exe` n'existe pas.
 4. Le résultat ne vient jamais d'une capture d'écran ni du computer use : seulement du fichier de
    résultat. Pas de fichier au délai : `blocked: unity-editor`.

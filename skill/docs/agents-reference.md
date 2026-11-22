@@ -38,7 +38,7 @@ discovered instead of v4's. In the gamedev profile: `D:\AIDP\skill`, set as a us
 
 Gateway-launched sessions also get `AIDP_BIN` (absolute `aidp` path). If an `aidp` call exits 127
 mid-run, retry through `"$AIDP_BIN"`; if that fails, stop and report the run dir and the
-`record-resume` to replay (SKILL.md "Exit 127", §14).
+`record-resume` to replay (`docs/driver/recovery.md`, §14).
 
 **v7's one structural change: output lives in an Obsidian vault**, at
 `<vault>/Pipelines/<repo>/<feature>/<run_id>/`, not in the repo's `.aidp/`. `aidp` generates the index
@@ -671,7 +671,7 @@ Per-task envelopes are recorded under `results["<stage>#<task_id>"]`; `rtk aidp 
   own Workflow pass (`workflow_emit`'s `awaiting_composite`) only if crossing it without stopping
   would push the current pass's accumulated stage count over `settings.max_stages_per_pass`
   (default 10) — a composite small enough to fit is merged straight into the surrounding pass
-  instead. See SKILL.md's "Composite stages" section for the full contract.
+  instead. See `docs/driver/plan-and-composite.md` (composite stages) for the full contract.
 
 **Composition trap (verified, Lot T): pipeline-level `policy:` does not survive `uses:`.**
 `compose::expand` builds `out` as `pipe.clone()` — the **parent's own** top-level fields (`id`, `kind`,
@@ -976,7 +976,7 @@ Two earlier guard hooks — one blocking the main orchestrator's own edits, one 
 write against its stage's scope as it happened — were removed for good: both were gated on
 `AIDP_RUN`/`AIDP_STAGE` being non-empty, but those variables are only ever written into a sub-agent's
 **prompt text**, never into the hook's process environment, so the guard condition could never be
-satisfied and neither hook ever fired (full history: `SKILL.md`'s `hooks/` entry).
+satisfied and neither hook ever fired (full history: `docs/driver/reference.md`, `hooks/` entry).
 
 Scope is checked **after the fact**, at reconciliation: `rtk aidp run reconcile` diffs the paths git says
 the run actually changed against the declared `scope` of every stage that succeeded, and records the
@@ -1209,6 +1209,8 @@ session. A cargo build alone does not change the `aidp` on PATH. On Windows, an 
 ```
 ai-dev-pipeline-v7/     # this skill (repository AlexisVuk/ai-dev-pipeline-skill)
 ├── SKILL.md            # short trigger-time procedure (loaded each session); declares min_aidp_version
+├── docs/driver/        # driver detail files SKILL.md points to: recovery, plan-and-composite, paused-and-loops,
+│                       #   reconcile-notes, vault-knowledge, environment, native-and-plan-exec, reference
 ├── README.md           # human onboarding (FR)
 ├── USER-GUIDE.md       # full user guide (FR)
 ├── AGENTS.md           # essential rules, loaded by every agent in this repo

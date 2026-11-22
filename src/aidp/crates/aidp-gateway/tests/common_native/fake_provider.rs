@@ -115,9 +115,16 @@ impl ScriptedProvider {
             .count()
     }
 
+    /// A prompt without the stage marker is a resumed session: it continues the latest call.
     fn record(&self, prompt: &str) -> Call {
         let mut calls = self.calls.lock().expect("calls lock");
-        let mut call = parse_call(prompt);
+        let mut call = match (prompt.contains(STAGE_MARKER), calls.last()) {
+            (false, Some(last)) => Call {
+                prompt: prompt.to_string(),
+                ..last.clone()
+            },
+            _ => parse_call(prompt),
+        };
         call.nth = calls.iter().filter(|seen| seen.label == call.label).count() + 1;
         calls.push(call.clone());
         call

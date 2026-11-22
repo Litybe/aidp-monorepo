@@ -26,6 +26,14 @@ fn format_tokens(n: u64) -> String {
     format!("{:.1}M", n as f64 / 1_000_000.0)
 }
 
+fn format_cache(read: u64, creation: u64) -> String {
+    format!(
+        "cache read {} / creation {}",
+        format_tokens(read),
+        format_tokens(creation)
+    )
+}
+
 pub fn render_progress(state: &RunState) -> String {
     let mut s = String::new();
     s.push_str(&format!(
@@ -59,7 +67,14 @@ pub fn render_progress(state: &RunState) -> String {
                 .map(format_duration)
                 .as_deref()
                 .unwrap_or("-"),
-            st.tokens_used.map(format_tokens).as_deref().unwrap_or("-")
+            st.tokens_used
+                .map(format_tokens)
+                .unwrap_or_else(|| "-".into())
+                + &st
+                    .usage
+                    .as_ref()
+                    .map(|u| format!(" ({})", format_cache(u.cache_read, u.cache_creation)))
+                    .unwrap_or_default()
         ));
     }
     if !state.plan.is_empty() {
@@ -129,6 +144,15 @@ pub fn render_summary(state: &RunState) -> String {
         format_duration(total_duration), format_tokens(total_tokens),
         state.run_dir.display()
     );
+    if state.stages.iter().any(|st| st.usage.is_some()) {
+        let usages = state.stages.iter().filter_map(|st| st.usage.as_ref());
+        let (read, creation) =
+            usages.fold((0, 0), |(r, c), u| (r + u.cache_read, c + u.cache_creation));
+        s.push_str(&format!(
+            "- cache tokens: {}\n",
+            format_cache(read, creation)
+        ));
+    }
     if let Some(cost) = &state.cost {
         match cost.total_usd {
             Some(usd) => s.push_str(&format!(

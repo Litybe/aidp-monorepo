@@ -20,6 +20,9 @@ pub const DENY_AIDP_CONFIG_WRITE: &str = "Write(~/.aidp/**)";
 pub const DENY_ENV_FILES: &str = "Read(**/.env*)";
 pub const DENY_SSH_KEYS: &str = "Read(~/.ssh/**)";
 pub const DENY_AWS_CREDENTIALS: &str = "Read(~/.aws/**)";
+pub const DENY_UNITY_LIBRARY: &str = "Read(**/Library/**)";
+pub const DENY_UNITY_TEMP: &str = "Read(**/Temp/**)";
+pub const DENY_UNITY_OBJ: &str = "Read(**/obj/**)";
 pub const ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
 pub const ADD_DIR_FLAG: &str = "--add-dir";
 pub const DENY_PUSH_PLUS_REFSPEC: &str = "Bash(git push origin +*)";
@@ -58,4 +61,7 @@ pub const DENY_RULES: &[&str] = &[
     DENY_ENV_FILES,
     DENY_SSH_KEYS,
     DENY_AWS_CREDENTIALS,
+    DENY_UNITY_LIBRARY,
+    DENY_UNITY_TEMP,
+    DENY_UNITY_OBJ,
 ];
