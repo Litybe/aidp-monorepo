@@ -107,6 +107,10 @@ const BUS_EMITS: usize = 10_000;
 
 /// In-flight ceiling of the saturation test.
 const SATURATION_CEILING: usize = 4;
+/// Above the size `tiny_http` buffers before it hands the request over.
+const STALLED_BODY_LENGTH: usize = 65_536;
+/// Lets the accept thread hand every stalled request to its worker before the probe.
+const STALLED_SETTLE_MS: u64 = 500;
 /// Status code of a request refused at the ceiling.
 const SERVICE_UNAVAILABLE: u16 = 503;
 /// Status code of a successful request.
@@ -643,6 +647,17 @@ fn scenario_6_clean_shutdown() {
     }
 }
 
+/// Opens a request whose announced body never arrives: it holds one request slot.
+fn open_stalled_request(port: u16) -> TcpStream {
+    let mut stream = TcpStream::connect((LOOPBACK, port)).expect("connect stalled request");
+    write!(
+        stream,
+        "POST /api/sessions HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\nContent-Length: {STALLED_BODY_LENGTH}\r\n\r\n"
+    )
+    .expect("write stalled request");
+    stream
+}
+
 #[test]
 fn scenario_7_request_beyond_ceiling_gets_503() {
     let ceiling = SATURATION_CEILING.to_string();
@@ -652,12 +667,19 @@ fn scenario_7_request_beyond_ceiling_gets_503() {
     let open_streams: Vec<TcpStream> = (0..SATURATION_CEILING)
         .map(|_| open_raw_event_stream(daemon.port))
         .collect();
+    let (status, body) = get_json(&daemon, "/api/health");
+    assert_eq!(status, 200, "open streams hold no request slot: {body}");
 
+    let stalled: Vec<TcpStream> = (0..SATURATION_CEILING)
+        .map(|_| open_stalled_request(daemon.port))
+        .collect();
+    thread::sleep(Duration::from_millis(STALLED_SETTLE_MS));
     let (status, body) = get_json(&daemon, "/api/health");
     assert_eq!(
         status, SERVICE_UNAVAILABLE,
         "expected 503, got {status}: {body}"
     );
     assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+    drop(stalled);
     drop(open_streams);
 }
