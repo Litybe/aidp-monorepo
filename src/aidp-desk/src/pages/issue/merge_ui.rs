@@ -89,45 +89,49 @@ fn criteria_table(ui: &mut Ui, rows: &[CriterionRow]) {
         return ui::muted(ui, "Aucun critère d'acceptation trouvé dans l'issue.");
     }
     let t = theme::get();
-    egui::Grid::new("criteria")
-        .striped(true)
-        .num_columns(4)
-        .spacing([14.0, 8.0])
+    egui::ScrollArea::horizontal()
+        .id_salt("criteria_scroll")
         .show(ui, |ui| {
-            for h in ["Critère", "Libellé", "Résultat", "Preuve"] {
-                ui.label(
-                    RichText::new(h.to_uppercase())
-                        .small()
-                        .family(crate::theme::bold_family())
-                        .color(t.ink_faint),
-                );
-            }
-            ui.end_row();
-            for r in rows {
-                let id = RichText::new(&r.id).monospace().strong();
-                ui.label(if r.status == CriterionStatus::Fail {
-                    id.color(t.failure)
-                } else {
-                    id
-                });
-                ui.scope(|ui| {
-                    ui.set_max_width(320.0);
-                    if !r.label.is_empty() {
-                        ui.label(RichText::new(&r.label).color(t.ink_soft));
-                    } else if !r.listed {
-                        ui::muted(ui, "Vérification des stages, absente de l'issue.");
+            egui::Grid::new("criteria")
+                .striped(true)
+                .num_columns(4)
+                .spacing([14.0, 8.0])
+                .show(ui, |ui| {
+                    for h in ["Critère", "Libellé", "Résultat", "Preuve"] {
+                        ui.label(
+                            RichText::new(h.to_uppercase())
+                                .small()
+                                .family(crate::theme::bold_family())
+                                .color(t.ink_faint),
+                        );
+                    }
+                    ui.end_row();
+                    for r in rows {
+                        let id = RichText::new(&r.id).monospace().strong();
+                        ui.label(if r.status == CriterionStatus::Fail {
+                            id.color(t.failure)
+                        } else {
+                            id
+                        });
+                        ui.scope(|ui| {
+                            ui.set_max_width(320.0);
+                            if !r.label.is_empty() {
+                                ui.label(RichText::new(&r.label).color(t.ink_soft));
+                            } else if !r.listed {
+                                ui::muted(ui, "Vérification des stages, absente de l'issue.");
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            status_dot(ui, criterion_icon(r.status));
+                            ui.label(r.status.label());
+                        });
+                        ui.scope(|ui| {
+                            ui.set_max_width(380.0);
+                            proof(ui, r);
+                        });
+                        ui.end_row();
                     }
                 });
-                ui.horizontal(|ui| {
-                    status_dot(ui, criterion_icon(r.status));
-                    ui.label(r.status.label());
-                });
-                ui.scope(|ui| {
-                    ui.set_max_width(380.0);
-                    proof(ui, r);
-                });
-                ui.end_row();
-            }
         });
 }
 
@@ -635,13 +639,15 @@ fn result_image(ui: &mut Ui, cx: &mut Cx, src: &str, path: &str, note: &str) {
             Some(tex) => {
                 let size = tex.size_vec2();
                 let scale = zoom_for(size.x, size.y, 480.0, 360.0);
+                let avail = (ui.available_width() - 16.0).max(1.0);
+                let fit = |v: egui::Vec2| v * (avail / v.x).min(1.0);
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(71, 85, 105))
                     .inner_margin(8)
                     .show(ui, |ui| {
                         ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
                             tex.id(),
-                            size * scale,
+                            fit(size * scale),
                         )));
                     });
                 ui.label(RichText::new(path).monospace().small().color(t.ink_soft));
@@ -661,7 +667,7 @@ fn result_image(ui: &mut Ui, cx: &mut Cx, src: &str, path: &str, note: &str) {
                 ui::muted(ui, "Taille réelle (1×)");
                 ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
                     tex.id(),
-                    size,
+                    fit(size),
                 )));
             }
             None if cx.images.failed(src) => ui::muted(ui, &format!("Image illisible : {path}")),

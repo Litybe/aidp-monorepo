@@ -233,6 +233,15 @@ pub struct Shell {
     pub panes: usize,
     /// Pane commands raised by shortcuts this frame.
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
+    /// Explicit sidebar toggle by the user (None = automatic by window width).
+    sidebar_user: Option<bool>,
+}
+
+const SIDEBAR_AUTO_MIN_W: f32 = 900.0;
+const STATUS_COMPACT_W: f32 = 640.0;
+
+fn sidebar_shown(user: Option<bool>, width: f32) -> bool {
+    user.unwrap_or(width >= SIDEBAR_AUTO_MIN_W)
 }
 
 impl Shell {
@@ -314,6 +323,9 @@ impl Shell {
     }
 
     pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
+        if !sidebar_shown(self.sidebar_user, ctx.screen_rect().width()) {
+            return;
+        }
         let t = theme::get();
         let inbox = cx
             .get::<List<InboxEntry>>(keys::INBOX, "/inbox")
@@ -576,6 +588,17 @@ impl Shell {
                     egui::Stroke::new(1.0, t.line),
                 );
                 ui.horizontal_centered(|ui| {
+                    let shown = sidebar_shown(self.sidebar_user, ctx.screen_rect().width());
+                    if ui::ghost_button(ui, egui_phosphor::regular::SIDEBAR_SIMPLE)
+                        .on_hover_text(if shown {
+                            "Masquer la barre latérale"
+                        } else {
+                            "Afficher la barre latérale"
+                        })
+                        .clicked()
+                    {
+                        self.sidebar_user = Some(!shown);
+                    }
                     if cx.nav.can_back()
                         && ui::ghost_button(ui, egui_phosphor::regular::CARET_LEFT).clicked()
                     {
@@ -673,6 +696,7 @@ impl Shell {
             ),
         };
         let url = cx.client.base().to_string();
+        let compact = ctx.screen_rect().width() < STATUS_COMPACT_W;
         egui::TopBottomPanel::bottom("statusbar")
             .exact_height(theme::STATUSBAR_H)
             .frame(
@@ -706,9 +730,16 @@ impl Shell {
                         if let Some(w) = &d.wait_until {
                             tip.push_str(&format!("\nAttente jusqu'à {w}"));
                         }
+                        let p = ui.cursor().min;
                         ui::dot(ui, tone);
-                        ui.label(RichText::new(text).small().color(t.ink_muted))
-                            .on_hover_text(tip);
+                        if compact {
+                            let area = egui::Rect::from_min_size(p, egui::vec2(8.0, 14.0));
+                            ui.interact(area, ui.id().with("disp_dot"), egui::Sense::hover())
+                                .on_hover_text(format!("{text}\n{tip}"));
+                        } else {
+                            ui.label(RichText::new(text).small().color(t.ink_muted))
+                                .on_hover_text(tip);
+                        }
                     }
                     ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
                     let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
@@ -777,5 +808,18 @@ impl Shell {
             });
         });
         retry
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_auto_and_override() {
+        assert!(sidebar_shown(None, 1200.0));
+        assert!(!sidebar_shown(None, 800.0));
+        assert!(sidebar_shown(Some(true), 800.0));
+        assert!(!sidebar_shown(Some(false), 1200.0));
     }
 }

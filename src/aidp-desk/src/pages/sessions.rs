@@ -993,23 +993,20 @@ impl SessionsPage {
         let pin_w = if meta.pinned { 18.0 } else { 0.0 };
         let tx = fill.left() + 24.0;
         let col = if hov || open { th.ink } else { th.ink_soft };
-        let tg = galley(
-            ui,
-            &title,
-            SIZE_BODY,
-            col,
-            (right - 10.0 - pin_w - tx).max(20.0),
-        );
-        let tw = tg.size().x;
-        p.galley(egui::pos2(tx, cy - tg.size().y / 2.0), tg, col);
-        if meta.pinned {
-            p.text(
-                egui::pos2(tx + tw + 5.0, cy),
-                Align2::LEFT_CENTER,
-                PUSH_PIN,
-                crate::theme::icon(12.0),
-                th.ink_muted,
-            );
+        let avail = right - 10.0 - pin_w - tx;
+        if avail >= 12.0 {
+            let tg = galley(ui, &title, SIZE_BODY, col, avail);
+            let tw = tg.size().x;
+            p.galley(egui::pos2(tx, cy - tg.size().y / 2.0), tg, col);
+            if meta.pinned {
+                p.text(
+                    egui::pos2(tx + tw + 5.0, cy),
+                    Align2::LEFT_CENTER,
+                    PUSH_PIN,
+                    crate::theme::icon(12.0),
+                    th.ink_muted,
+                );
+            }
         }
         resp.context_menu(|ui| {
             for st in STATUSES {
