@@ -516,6 +516,27 @@ fn ac2_invalid_reply_is_repaired_by_one_relaunch() {
 }
 
 #[test]
+fn ac2_repair_resumes_the_failed_session_with_only_the_error() {
+    let harness = plain_harness("native-ac2-resume", |call| {
+        if call.label == "draft" && call.nth == 1 {
+            Behaviour::raw("this is not json")
+        } else {
+            Behaviour::ok()
+        }
+    });
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    let view = harness.finish(&run_id);
+
+    assert_done(&view);
+    let calls = harness.provider.calls();
+    let draft: Vec<_> = calls.iter().filter(|call| call.label == "draft").collect();
+    assert_eq!(draft.len(), 2);
+    assert!(draft[0].prompt.contains("AIDP_STAGE="));
+    assert!(draft[1].prompt.contains("rejected"));
+    assert!(!draft[1].prompt.contains("AIDP_STAGE="));
+}
+
+#[test]
 fn ac2_second_invalid_reply_fails_the_stage_with_a_reason() {
     let harness = plain_harness("native-ac2-fail", |call| {
         if call.label == "draft" {
