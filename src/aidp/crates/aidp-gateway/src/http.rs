@@ -238,7 +238,7 @@ pub struct App {
     pub inflight_requests: Arc<AtomicUsize>,
     /// Ceiling on [`App::inflight_requests`]; beyond it a request gets `503`.
     pub max_inflight_requests: usize,
-    /// SSE streams currently open, capped at [`MAX_OPEN_STREAMS`]; they hold no request slot.
+    /// SSE streams currently open, capped by `gateway.max_open_streams`; they hold no request slot.
     pub open_streams: Arc<AtomicUsize>,
     /// The ticket flow engine; `None` when no vault is configured.
     pub flows: Option<Arc<crate::flows::FlowEngine>>,
@@ -306,9 +306,6 @@ const HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
 /// Default ceiling on concurrently running request threads (override:
 /// `AIDP_MAX_INFLIGHT_REQUESTS`, see [`parse_max_inflight_requests`]).
 pub const MAX_INFLIGHT_REQUESTS: usize = 256;
-
-/// Ceiling on concurrently open SSE streams, counted apart from request slots.
-pub const MAX_OPEN_STREAMS: usize = 64;
 
 /// Error message of the `503` answered when every request slot is taken.
 pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
@@ -1930,7 +1927,10 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
-            let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, MAX_OPEN_STREAMS)
+            let stream_ceiling = aidp_tickets::config::load(&app.vault_root)
+                .gateway
+                .max_open_streams();
+            let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, stream_ceiling)
             else {
                 drop(reader);
                 drop(slot);

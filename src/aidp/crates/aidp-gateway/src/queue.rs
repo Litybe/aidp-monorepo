@@ -14,8 +14,6 @@ const QUEUE_FILE: &str = "queue.json";
 const SESSION_QUEUED_EVENT: &str = "session.queued";
 const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
 const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
-pub const READ_ONLY_CEILING: usize = 3;
-pub const MAX_LIVE_SESSIONS: usize = 32;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +111,7 @@ pub fn admit_lane(
     shared_writer_group: Option<&str>,
     writers: &[WriterLane],
     read_only_keys: &[String],
+    read_only_ceiling: usize,
 ) -> Admission {
     if !read_only {
         let writer_keys: Vec<String> = writers.iter().map(|(key, _)| key.clone()).collect();
@@ -127,7 +126,7 @@ pub fn admit_lane(
         .iter()
         .filter(|key| key.as_str() == workspace_key)
         .count();
-    if live < READ_ONLY_CEILING {
+    if live < read_only_ceiling {
         Admission::Start
     } else {
         Admission::Queue

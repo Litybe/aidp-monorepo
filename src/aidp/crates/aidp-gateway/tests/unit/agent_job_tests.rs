@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::agent_jobs::{ENV_ALLOWLIST, REPAIR_HEADING};
+use crate::models::constants::agent_jobs::{ENV_ALLOWLIST, JOB_TIMEOUT_MINUTES, REPAIR_HEADING};
 use crate::models::constants::session_profile::AUTONOMOUS_ENV;
 use crate::models::enums::native_reply_error::NativeReplyError;
 use crate::models::enums::native_run_status::NativeRunStatus;

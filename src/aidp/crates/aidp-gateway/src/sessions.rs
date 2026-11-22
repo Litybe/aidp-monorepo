@@ -1251,6 +1251,14 @@ impl SessionManager {
             .or_else(skill_root)
     }
 
+    /// The `gateway:` section of the configured vault; the defaults without a vault.
+    fn gateway_config(&self) -> aidp_tickets::config::GatewayConfig {
+        match self.configured_vault() {
+            Ok(Some(vault)) => aidp_tickets::config::load(&vault.root).gateway,
+            _ => aidp_tickets::config::GatewayConfig::default(),
+        }
+    }
+
     fn configured_vault(&self) -> anyhow::Result<Option<aidp_core::vault::Vault>> {
         let environment = lock(&self.runtime_environment);
         let Some(environment) = environment.as_ref() else {
@@ -2290,8 +2298,9 @@ impl SessionManager {
         let entry = {
             let gate = lock(&self.admission);
             let (writer_keys, read_only_keys) = self.running_lane_keys();
+            let gateway = self.gateway_config();
             let under_ceiling =
-                crate::queue::admit_global(lock(&self.live).len(), crate::queue::MAX_LIVE_SESSIONS)
+                crate::queue::admit_global(lock(&self.live).len(), gateway.max_live_sessions())
                     == Admission::Start;
             let own = self.next_queued(workspace_key, project_id).filter(|c| {
                 under_ceiling
@@ -2301,6 +2310,7 @@ impl SessionManager {
                         queued_writer_group(c).as_deref(),
                         &writer_keys,
                         &read_only_keys,
+                        gateway.read_only_sessions(),
                     ) == Admission::Start
             });
             let candidate = own.or_else(|| {
@@ -2315,6 +2325,7 @@ impl SessionManager {
                             queued_writer_group(c).as_deref(),
                             &writer_keys,
                             &read_only_keys,
+                            gateway.read_only_sessions(),
                         ) == Admission::Start
                     })
                 })
@@ -2657,14 +2668,16 @@ impl SessionManager {
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
         let live_sessions = lock(&self.live).len();
+        let gateway = self.gateway_config();
         if crate::queue::admit_lane(
             &workspace_key,
             read_only,
             writer_group,
             &writer_keys,
             &read_only_keys,
+            gateway.read_only_sessions(),
         ) == Admission::Queue
-            || crate::queue::admit_global(live_sessions, crate::queue::MAX_LIVE_SESSIONS)
+            || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
                 == Admission::Queue
         {
             drop(one_session_per_project_gate);

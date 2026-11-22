@@ -9,6 +9,10 @@
 //! transition. Every section is modelled in full, matching
 //! [`Config::default`].
 
+use crate::models::constants::gateway::{
+    DEFAULT_AGENT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
+    DEFAULT_READ_ONLY_SESSIONS, GATEWAY_MIN_VALUE,
+};
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
@@ -395,6 +399,66 @@ impl Default for DoctorConfig {
     }
 }
 
+/// Gateway tunables; every accessor clamps to at least 1 so a `0` cannot stall the daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewayConfig {
+    /// Sessions live at once, across every project; more are queued.
+    #[serde(default = "GatewayConfig::default_max_live_sessions")]
+    pub max_live_sessions: usize,
+    /// Read-only (plan mode) sessions live at once per workspace.
+    #[serde(default = "GatewayConfig::default_read_only_sessions")]
+    pub read_only_sessions: usize,
+    /// SSE streams open at once.
+    #[serde(default = "GatewayConfig::default_max_open_streams")]
+    pub max_open_streams: usize,
+    /// Minutes a native agent job may run.
+    #[serde(default = "GatewayConfig::default_agent_job_timeout_minutes")]
+    pub agent_job_timeout_minutes: u32,
+}
+
+impl GatewayConfig {
+    fn default_max_live_sessions() -> usize {
+        DEFAULT_MAX_LIVE_SESSIONS
+    }
+    fn default_read_only_sessions() -> usize {
+        DEFAULT_READ_ONLY_SESSIONS
+    }
+    fn default_max_open_streams() -> usize {
+        DEFAULT_MAX_OPEN_STREAMS
+    }
+    fn default_agent_job_timeout_minutes() -> u32 {
+        DEFAULT_AGENT_JOB_TIMEOUT_MINUTES
+    }
+
+    pub fn max_live_sessions(&self) -> usize {
+        self.max_live_sessions.max(GATEWAY_MIN_VALUE)
+    }
+
+    pub fn read_only_sessions(&self) -> usize {
+        self.read_only_sessions.max(GATEWAY_MIN_VALUE)
+    }
+
+    pub fn max_open_streams(&self) -> usize {
+        self.max_open_streams.max(GATEWAY_MIN_VALUE)
+    }
+
+    pub fn agent_job_timeout_minutes(&self) -> u32 {
+        self.agent_job_timeout_minutes.max(1)
+    }
+}
+
+impl Default for GatewayConfig {
+    fn default() -> Self {
+        GatewayConfig {
+            max_live_sessions: Self::default_max_live_sessions(),
+            read_only_sessions: Self::default_read_only_sessions(),
+            max_open_streams: Self::default_max_open_streams(),
+            agent_job_timeout_minutes: Self::default_agent_job_timeout_minutes(),
+        }
+    }
+}
+
 /// One GitHub repository whose open issues are mirrored as tickets of that service.
 ///
 /// Written either as a bare `owner/name` string or as a mapping.
@@ -610,6 +674,8 @@ pub struct Config {
     pub models: ModelPolicy,
     /// The pipeline doctor: automatic investigation of broken flows and runs.
     pub doctor: DoctorConfig,
+    /// Ceilings and timeouts of the gateway daemon.
+    pub gateway: GatewayConfig,
 }
 
 /// Load `config.yaml` from the vault's state directory. A missing file, an empty file, or a file
