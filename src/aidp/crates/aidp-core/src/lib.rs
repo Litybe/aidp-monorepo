@@ -39,6 +39,7 @@ pub mod render;
 pub mod run;
 pub mod safe_name;
 pub mod scope;
+pub mod settings;
 pub mod skill_compat;
 pub mod skill_rules;
 pub mod skills;

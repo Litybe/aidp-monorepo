@@ -261,3 +261,50 @@ fn gateway_zero_is_clamped_to_one() {
     assert_eq!(gateway.max_open_streams(), 1);
     assert_eq!(gateway.agent_job_timeout_minutes(), 1);
 }
+
+/// Loading a vault's config installs its settings into the core global and a rewrite updates them.
+#[test]
+fn load_installs_settings_and_a_rewrite_updates_them() {
+    let vault = tempfile::tempdir().unwrap();
+    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    let file = isolated.state_dir().join(CONFIG_FILE);
+    fs::write(
+        &file,
+        "memory:\n  hook_k: 4\ngateway:\n  action_timeout_seconds: 42\n",
+    )
+    .unwrap();
+    let config = load(vault.path());
+    assert_eq!(config.memory.hook_k, 4);
+    let installed = aidp_core::settings::current();
+    assert_eq!(installed.memory.hook_k(), 4);
+    assert_eq!(
+        installed.gateway.action_timeout(),
+        std::time::Duration::from_secs(42)
+    );
+    assert_eq!(installed.programs.git(), "git");
+
+    fs::write(&file, "memory:\n  hook_k: 8\n  max_file_bytes: 12345678\n").unwrap();
+    load(vault.path());
+    let reloaded = aidp_core::settings::current();
+    assert_eq!(reloaded.memory.hook_k(), 8);
+    assert_eq!(reloaded.memory.max_file_bytes(), 12_345_678);
+    assert_eq!(reloaded.gateway.action_timeout().as_secs(), 300);
+}
+
+/// Every new section parses from a top-level key of `config.yaml` and leaves the rest at default.
+#[test]
+fn new_sections_parse_from_top_level_keys() {
+    let config: Config = serde_yaml::from_str(
+        "programs:\n  gh: gh2\nnetwork:\n  connect_timeout_seconds: 3\nagents:\n  hook_deadline_seconds: 4\ndoctor_tuning:\n  max_transient_retries: 9\nmemory:\n  code_max_chars: 77\ncaches:\n  squad_ttl_ms: 5\n",
+    )
+    .unwrap();
+    let system = config.system();
+    assert_eq!(system.programs.gh(), "gh2");
+    assert_eq!(system.network.connect_timeout_seconds, 3);
+    assert_eq!(system.agents.hook_deadline_seconds, 4);
+    assert_eq!(system.doctor_tuning.max_transient_retries, 9);
+    assert_eq!(system.memory.code_max_chars, 77);
+    assert_eq!(system.caches.squad_ttl_ms, 5);
+    assert_eq!(system.programs.git(), "git");
+    assert_eq!(config.dispatcher, DispatcherConfig::default());
+}

@@ -6,7 +6,9 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { configDefaults, defineConfig } from 'vitest/config'
 
-const DAEMON = 'http://127.0.0.1:3001'
+const DAEMON = process.env.AIDP_GATEWAY_URL || 'http://127.0.0.1:3001'
+const DEV_HOST = process.env.AIDP_STUDIO_HOST || '127.0.0.1'
+const DEV_PORT = Number(process.env.AIDP_STUDIO_PORT) || 5173
 const COMPRESSIBLE = /\.(js|css|html|svg|json|txt|webmanifest)$/
 const MIN_COMPRESS_BYTES = 1024
 
@@ -66,8 +68,8 @@ export default defineConfig({
     reportCompressedSize: true,
   },
   server: {
-    host: '127.0.0.1',
-    port: 5173,
+    host: DEV_HOST,
+    port: DEV_PORT,
     strictPort: true,
     proxy: {
       '/api': { target: DAEMON, changeOrigin: false, ws: false },
