@@ -414,8 +414,12 @@ answers the next request itself, without spawning a handler thread:
 - This `503` is not LOC-25's `413`: the `413` rejects one request that is too large, the `503`
   rejects a request because too many others are running. The `503` carries no CORS headers and
   does not drain the body, to keep the saturated path cheap.
-- An SSE connection (`GET /api/events`, `GET /api/sessions/:id/stream`) holds its slot for as long
-  as it stays open.
+- An SSE stream (`GET /api/events`, `GET /api/sessions/:id/stream`) has its own budget of
+  `MAX_OPEN_STREAMS` (`64`) concurrent streams and does not consume request slots; past it a new
+  stream gets `503`.
+- At most `MAX_LIVE_SESSIONS` (`32`) sessions run at once. Further starts are queued exactly like a
+  busy workspace and replayed when a session ends.
+- One-use SSE tokens are capped at `MAX_SSE_TOKENS` (`1024`); minting past it answers `503`.
 - A slot is released when its handler thread finishes, even if the handler panics.
 
 **Bounded bus subscriptions.** Each bus subscriber gets a queue of `SUBSCRIBER_CAPACITY` (`1024`)

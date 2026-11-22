@@ -294,6 +294,15 @@ fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
     }
 }
 
+/// Ceiling on concurrently running refusal threads; past it a body-carrying refusal runs inline.
+const MAX_REFUSAL_THREADS: usize = 64;
+
+/// Name of a thread answering `503` to a saturated request that may carry an unread body.
+const REFUSAL_THREAD_NAME: &str = "aidp-refuse-saturated";
+
+/// Request header announcing a chunked body.
+const HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
+
 /// Default ceiling on concurrently running request threads (override:
 /// `AIDP_MAX_INFLIGHT_REQUESTS`, see [`parse_max_inflight_requests`]).
 pub const MAX_INFLIGHT_REQUESTS: usize = 256;
@@ -385,7 +394,52 @@ impl Drop for StreamSlot {
     }
 }
 
-/// Answers `503` on the accept thread, without spawning, when every slot is taken.
+/// True when dropping `request` after its reply would read an announced body from the socket.
+fn may_carry_unread_body(request: &Request) -> bool {
+    match request.body_length() {
+        Some(len) => len > 0,
+        None => request
+            .headers()
+            .iter()
+            .any(|h| h.field.equiv(HEADER_TRANSFER_ENCODING)),
+    }
+}
+
+/// Refuses on the accept thread; a request that may carry an unread body goes to a bounded
+/// refusal thread, since dropping it drains the body. At the bound it is refused inline.
+fn refuse_from_accept_thread(request: Request, refusals: &Arc<AtomicUsize>) {
+    if !may_carry_unread_body(&request) {
+        refuse_saturated(request);
+        return;
+    }
+    let previous = refusals.fetch_add(1, Ordering::SeqCst);
+    let guard = InflightSlot {
+        counter: Arc::clone(refusals),
+    };
+    if previous >= MAX_REFUSAL_THREADS {
+        drop(guard);
+        refuse_saturated(request);
+        return;
+    }
+    let slot = Arc::new(Mutex::new(Some((request, guard))));
+    let thread_slot = Arc::clone(&slot);
+    let spawned = thread::Builder::new()
+        .name(REFUSAL_THREAD_NAME.to_string())
+        .spawn(move || {
+            let taken = thread_slot.lock().ok().and_then(|mut g| g.take());
+            if let Some((request, _guard)) = taken {
+                refuse_saturated(request);
+            }
+        });
+    if spawned.is_err() {
+        let taken = slot.lock().ok().and_then(|mut g| g.take());
+        if let Some((request, _guard)) = taken {
+            refuse_saturated(request);
+        }
+    }
+}
+
+/// Answers `503` without spawning a request thread, when every slot is taken.
 fn refuse_saturated(request: Request) {
     let logged_path = loggable_path(request.url());
     warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: too many in flight");
@@ -1012,10 +1066,11 @@ fn serve_locked(
 
     let services = Arc::clone(&app);
     let server_clone = Arc::clone(&server);
+    let refusals = Arc::new(AtomicUsize::new(0));
     let accept_thread = std::thread::spawn(move || {
         for request in server_clone.incoming_requests() {
             if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
-                refuse_saturated(request);
+                refuse_from_accept_thread(request, &refusals);
                 continue;
             }
             let slot = InflightSlot::acquire(&app.inflight_requests);
