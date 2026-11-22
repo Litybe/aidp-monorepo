@@ -151,18 +151,22 @@ pub fn usage_of(record: &SessionRecord) -> Option<StageUsage> {
     ))
 }
 
-/// The usage of `counted` tokens priced by the tier of `model`, else the cost the provider reported.
+/// The usage of `counted` tokens costed by the provider-reported cost, else by the tier of `model`.
+/// `pricing_version` is set only when the price grid produced the cost.
 pub fn priced_usage(
     counted: &TokenUsage,
     model: Option<&str>,
     reported_cost: Option<f64>,
 ) -> StageUsage {
-    let tier = model.map(cost::tier);
+    let tier = model
+        .map(cost::tier)
+        .filter(|tier| *tier != ModelTier::Unknown);
     let prices = PriceTable::from_env_or_embedded();
-    let priced = tier.filter(|tier| *tier != ModelTier::Unknown);
-    let cost_usd = match priced {
-        Some(tier) => Some(prices.cost_usd(tier.as_str(), counted, None)),
-        None => reported_cost,
+    let gridded = tier.filter(|_| reported_cost.is_none());
+    let cost_usd = match (reported_cost, gridded) {
+        (Some(reported), _) => Some(reported),
+        (None, Some(tier)) => Some(prices.cost_usd(tier.as_str(), counted, None)),
+        (None, None) => None,
     };
     StageUsage {
         input: counted.input_tokens,
@@ -172,7 +176,7 @@ pub fn priced_usage(
         model: model.map(str::to_string),
         bucket: ComplexityBucket::default(),
         cost_usd,
-        pricing_version: priced.map(|_| prices.pricing_version().to_string()),
+        pricing_version: gridded.map(|_| prices.pricing_version().to_string()),
         source: UsageSource::Jsonl,
         ..StageUsage::default()
     }
@@ -296,13 +300,15 @@ impl Dispatcher {
     fn run_attempts(&self, job: &SessionJob) -> anyhow::Result<SessionRun> {
         let mut usage: Option<StageUsage> = None;
         let mut prompt = self.with_resume_note(job);
+        let mut repair: Option<(String, String)> = None;
         let finish = |outcome: SessionOutcome, usage: Option<StageUsage>| SessionRun {
             outcome,
             usage,
             duration_ms: 0,
         };
         for repairing in [false, true] {
-            let Some(awaited) = self.run_session(job, &prompt, &mut usage)? else {
+            let resumed = repair.take();
+            let Some(awaited) = self.run_attempt(job, &prompt, resumed, &mut usage)? else {
                 return Ok(finish(SessionOutcome::Cancelled, usage));
             };
             let record = &awaited.record;
@@ -333,15 +339,44 @@ impl Dispatcher {
                     return Ok(finish(SessionOutcome::Failed(reason), usage));
                 }
                 Err(error) => {
+                    let instruction = repair_instruction(&error);
                     prompt = format!(
-                        "{}{REPAIR_HEADING}{}",
-                        self.with_resume_note(job),
-                        repair_instruction(&error)
+                        "{}{REPAIR_HEADING}{instruction}",
+                        self.with_resume_note(job)
                     );
+                    repair = Some((record.id.clone(), instruction));
                 }
             }
         }
         Ok(finish(SessionOutcome::Cancelled, usage))
+    }
+
+    /// One attempt. A repair first resumes the failed session with only the instruction, and falls
+    /// back to a fresh session with the full `prompt` when that launch or session fails.
+    fn run_attempt(
+        &self,
+        job: &SessionJob,
+        prompt: &str,
+        resumed: Option<(String, String)>,
+        usage: &mut Option<StageUsage>,
+    ) -> anyhow::Result<Option<AwaitedSession>> {
+        let Some((previous, instruction)) = resumed else {
+            return self.run_session(job, prompt, None, usage);
+        };
+        match self.run_session(job, &instruction, Some(&previous), usage) {
+            Ok(Some(awaited)) if awaited.record.status == SessionStatus::Failed => {
+                *usage = add_usage(usage.take(), usage_of(&awaited.record));
+                warn!(
+                    session = previous,
+                    "repair resume failed; relaunching fresh"
+                );
+            }
+            Ok(outcome) => return Ok(outcome),
+            Err(error) => {
+                warn!(session = previous, %error, "repair resume not launched; relaunching fresh");
+            }
+        }
+        self.run_session(job, prompt, None, usage)
     }
 
     /// Launches and waits, refusing explicit policy changes and falling back only for legacy requests.
@@ -349,13 +384,14 @@ impl Dispatcher {
         &self,
         job: &SessionJob,
         prompt: &str,
+        resume_from: Option<&str>,
         usage: &mut Option<StageUsage>,
     ) -> anyhow::Result<Option<AwaitedSession>> {
         let request = self.store.view().request;
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);
-            let Some(id) = self.launch(job, prompt, mode)? else {
+            let Some(id) = self.launch(job, prompt, mode, resume_from)? else {
                 return Ok(None);
             };
             self.store.attach_session(&job.label, &id)?;
@@ -426,6 +462,7 @@ impl Dispatcher {
         job: &SessionJob,
         prompt: &str,
         mode: PermissionMode,
+        resume_from: Option<&str>,
     ) -> anyhow::Result<Option<String>> {
         let view = self.store.view();
         let provider = self.provider_for(&job.stage, &view)?;
@@ -438,7 +475,7 @@ impl Dispatcher {
                 self.control.wait_for_wake(BUDGET_WAIT);
                 continue;
             }
-            let request = self.start_request(job, prompt, &view, &provider, mode);
+            let request = self.start_request(job, prompt, &view, &provider, mode, resume_from);
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
@@ -457,6 +494,7 @@ impl Dispatcher {
         view: &NativeRunView,
         provider: &str,
         mode: PermissionMode,
+        resume_from: Option<&str>,
     ) -> StartRequest {
         StartRequest {
             project_id: view.request.project_id.clone(),
@@ -503,6 +541,7 @@ impl Dispatcher {
                 view.request.headless,
             ),
             headless: view.request.headless,
+            resume_from: resume_from.map(str::to_string),
             ..StartRequest::default()
         }
     }

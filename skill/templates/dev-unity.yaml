@@ -43,9 +43,9 @@ stages:
   - name: prepare
     agent: executor
     model: haiku
+    effort: low
     scope: { mode: stage_dir_only }
     policy:
-      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Read only: no commit, no push, no branch switch, no GitHub write."
     inputs:
       issue: "{{ inputs.issue }}"
@@ -87,7 +87,7 @@ stages:
     scope: { mode: stage_dir_only }
     with: { mode: feature }
     policy:
-      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption. Record the assumptions in the plan's Assumptions section."
+      - "Record the assumptions in the plan's Assumptions section."
       - "Read only: no commit, no push, no branch switch, no GitHub write, no file written outside the stage dir."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
@@ -213,6 +213,7 @@ stages:
   - name: report
     agent: executor
     model: haiku
+    effort: low
     needs: [playtest_fix]
     scope: { mode: stage_dir_only }
     policy:

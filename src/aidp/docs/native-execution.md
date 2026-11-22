@@ -51,7 +51,7 @@ Each stage is one daemon session: engine `stage`, origin `{kind: run, ref: <run_
 - follows the reviewer rules, for a reviewer stage;
 - names every declared output, and each file exists.
 
-On a failed check the stage is relaunched once with the error. A second failure marks the stage `failed`.
+On a failed check the stage is relaunched once with the error. The relaunch resumes the failed session (`claude --resume`) and sends only the error and the instruction to rewrite the reply, so the agent does not redo the stage. When the failed session has no known Claude session id, or the resume launch or session fails, the relaunch is a fresh session with the full stage prompt and the error. A second failure marks the stage `failed`. Host-run jobs (`agentExecutor: external`) always relaunch fresh.
 
 ### The rag tool
 
