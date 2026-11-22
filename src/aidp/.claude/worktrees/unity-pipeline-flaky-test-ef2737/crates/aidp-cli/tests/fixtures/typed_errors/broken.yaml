@@ -1,5 +1,0 @@
-id: broken
-name: Broken
-stages:
-  - name: a
-     agent: x

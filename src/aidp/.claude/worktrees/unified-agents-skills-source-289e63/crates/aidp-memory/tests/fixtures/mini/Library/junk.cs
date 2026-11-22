@@ -1,1 +1,0 @@
-class Junk { void Nope() {} }

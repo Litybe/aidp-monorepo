@@ -1,5 +1,0 @@
-version: 5
-id: plain
-stages:
-  - name: work
-    agent: executor
