@@ -30,3 +30,5 @@ pub const EVENT_SUBAGENT_START: &str = "SubagentStart";
 pub const POWERSHELL_PROGRAM: &str = "powershell";
 /// Longest a hook may run before it exits silently, in seconds.
 pub const HOOK_DEADLINE_SECS: u64 = 8;
+/// Read position of each transcript, under the memory folder.
+pub const TRANSCRIPT_CURSOR_DIR: &str = "transcript-cursors";

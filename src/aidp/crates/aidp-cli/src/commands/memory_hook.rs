@@ -11,7 +11,7 @@ use crate::models::constants::memory_hook::{
     DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_MODEL, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
     DISTILL_SCRATCH_DIR, DISTILL_TIMEOUT_SECS, ENV_DISTILLING, ENV_DISTILLING_VALUE,
     ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR,
-    HOOK_DEADLINE_SECS,
+    HOOK_DEADLINE_SECS, TRANSCRIPT_CURSOR_DIR,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -25,7 +25,8 @@ use aidp_memory::models::constants::paths::{MEMORY_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::sessions::JOURNAL_DIR;
 use aidp_memory::models::enums::DistillTrigger;
 use aidp_memory::models::session_journal::SessionJournal;
-use aidp_memory::session_journal::read_transcript;
+use aidp_memory::models::transcript_cursor::TranscriptCursor;
+use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
 use anyhow::{bail, Context};
@@ -136,7 +137,14 @@ fn record_session(
     if !opened.known_root || !opened.project.root.join(GIT_DIR).exists() {
         return Ok(());
     }
-    let journal = read_transcript(Path::new(transcript))?;
+    let cursor_path = memory_dir()?
+        .join(TRANSCRIPT_CURSOR_DIR)
+        .join(format!("{}.json", short_hash(transcript)));
+    let previous: Option<TranscriptCursor> = std::fs::read_to_string(&cursor_path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok());
+    let cursor = read_transcript_from(Path::new(transcript), previous)?;
+    let journal = &cursor.journal;
     if !journal.worth_keeping() {
         return Ok(());
     }
@@ -148,7 +156,11 @@ fn record_session(
         std::fs::create_dir_all(parent)?;
     }
     write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
-    launch_distill_if_due(payload, &journal, &target, trigger)
+    if let Some(parent) = cursor_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
+    launch_distill_if_due(payload, journal, &target, trigger)
 }
 
 /// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
