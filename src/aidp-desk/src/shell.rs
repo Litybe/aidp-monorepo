@@ -109,7 +109,7 @@ fn run_row(ui: &mut Ui, key: &str, summary: &str) -> Response {
     let p = ui.painter();
     let cy = rect.center().y;
     p.circle_filled(egui::pos2(rect.left() + 14.0, cy), 3.5, t.running);
-    let font = egui::FontId::proportional(12.5);
+    let font = egui::FontId::proportional(theme::SIZE_BODY);
     let kg = p.layout_no_wrap(
         key.to_string(),
         egui::FontId::monospace(theme::SIZE_SMALL),
@@ -184,7 +184,11 @@ fn palette_field(ui: &mut Ui) -> Response {
         egui::FontId::proportional(theme::SIZE_BODY),
         t.ink_faint,
     );
-    let chip = p.layout_no_wrap("Ctrl K".into(), egui::FontId::monospace(10.5), t.ink_soft);
+    let chip = p.layout_no_wrap(
+        "Ctrl K".into(),
+        egui::FontId::monospace(theme::SIZE_LABEL),
+        t.ink_soft,
+    );
     let chip_r = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 10.0 - (chip.size().x + 10.0) / 2.0, cy),
         chip.size() + egui::vec2(10.0, 2.0),
@@ -433,11 +437,18 @@ impl Shell {
                     theme::bold(13.0),
                     t.ink,
                 );
-                p.text(
-                    egui::pos2(rect.left() + 42.0, cy + 8.0),
-                    egui::Align2::LEFT_CENTER,
-                    shown,
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    shown.to_string(),
                     egui::FontId::proportional(theme::SIZE_SMALL),
+                    t.ink_muted,
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(
+                    (rect.width() - 42.0 - 34.0).max(0.0),
+                );
+                let pg = p.layout_job(job);
+                p.galley(
+                    egui::pos2(rect.left() + 42.0, cy + 8.0 - pg.size().y / 2.0),
+                    pg,
                     t.ink_muted,
                 );
                 p.text(
@@ -588,12 +599,17 @@ impl Shell {
                         } else {
                             base.to_string()
                         };
-                        ui.label(RichText::new(label).font(theme::bold(14.0)));
+                        ui.add(
+                            egui::Label::new(RichText::new(&label).font(theme::bold(14.0)))
+                                .truncate(),
+                        )
+                        .on_hover_text(&label);
                     } else {
                         ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
                     }
+                    let narrow = ui.available_width() < 520.0;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::primary_button(ui, "+ Nouveau run")
+                        if ui::primary_button(ui, if narrow { "+" } else { "+ Nouveau run" })
                             .on_hover_text("Nouveau run (palette : Ctrl+K)")
                             .clicked()
                         {
@@ -710,7 +726,7 @@ impl Shell {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.3);
                 ui::card(ui, |ui| {
-                    ui.set_width(340.0);
+                    ui.set_width(340.0_f32.min(ui.available_width()));
                     ui.heading("Connexion");
                     ui::muted(ui, "Le daemon demande un jeton (AIDP_UI_TOKEN).");
                     let r = ui.add(

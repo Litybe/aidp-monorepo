@@ -626,7 +626,7 @@ impl TerminalPage {
         self.toolbar(ui);
         if self.offer {
             ui::card(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!(
                         "{} terminal(aux) de la dernière session.",
                         self.cfg.open.len()
@@ -669,7 +669,7 @@ impl TerminalPage {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut self.side, "Sessions");
             for (l, label) in [
                 (Layout::One, "1"),
@@ -684,7 +684,7 @@ impl TerminalPage {
             ui.toggle_value(&mut self.settings, "Réglages");
         });
         if self.settings {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Commande Claude");
                 ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
                 ui.label("Arguments");
@@ -911,7 +911,12 @@ impl TerminalPage {
                 );
                 match (&t.err, t.exit()) {
                     (Some(e), _) => {
-                        b.colored_label(Tone::Danger.color(), format!("Échec du lancement : {e}"));
+                        let msg = format!("Échec du lancement : {e}");
+                        b.add(
+                            egui::Label::new(RichText::new(&msg).color(Tone::Danger.color()))
+                                .truncate(),
+                        )
+                        .on_hover_text(msg);
                     }
                     (_, Some(c)) => {
                         let tone = if c == 0 { Tone::Muted } else { Tone::Danger };
@@ -978,7 +983,7 @@ impl TerminalPage {
                 (Src::Trees, "Worktrees"),
             ],
         );
-        let w = ui.available_width() - 40.0;
+        let w = ui.available_width() - 46.0;
         ui::search_field(ui, &mut self.q, "Rechercher…", w);
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
@@ -988,9 +993,10 @@ impl TerminalPage {
                 .find(|p| Some(&p.id) == id.as_ref())
                 .map_or("Tous les projets".to_string(), |p| p.name.clone())
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("term_proj")
                 .selected_text(pname(&self.project))
+                .truncate()
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.project, None, "Tous les projets");
                     for p in &projects {
@@ -1073,12 +1079,16 @@ impl TerminalPage {
                 }
             });
             if !r.sub.is_empty() {
-                ui::muted(ui, &r.sub);
+                ui.add(
+                    egui::Label::new(RichText::new(&r.sub).color(crate::theme::get().ink_muted))
+                        .truncate(),
+                )
+                .on_hover_text(&r.sub);
             }
             if let Some(ms) = crate::format::parse_rfc3339(&r.when) {
                 ui::muted(ui, &crate::format::relative(ms, crate::format::now_ms()));
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if r.driven {
                     ui.colored_label(Tone::Warn.color(), "pilotée par le daemon");
                     if ui.button("Ouvrir le ticket").clicked() {
@@ -1129,8 +1139,12 @@ impl TerminalPage {
         for (title, sub, path) in targets {
             ui::card(ui, |ui| {
                 ui.label(RichText::new(&title).family(crate::theme::bold_family()));
-                ui::muted(ui, &sub);
-                ui.horizontal(|ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(&sub).color(crate::theme::get().ink_muted))
+                        .truncate(),
+                )
+                .on_hover_text(&sub);
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Nouvelle session Claude").clicked() {
                         self.open_new(cx.ctx, &path, &title);
                     }

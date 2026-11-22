@@ -70,7 +70,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                         .on_hover_text("La branche de base a avancé depuis la création de la PR");
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut right = |ui: &mut Ui| {
                 if !h.cost.is_empty() {
                     ui.label(
                         RichText::new(format!("$ {}", h.cost))
@@ -118,12 +118,17 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
                     cx.open_ticket_run_dialog(&ticket.key);
                 }
-            });
+            };
+            if ui.available_width() < 520.0 {
+                right(ui);
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+            }
         });
         wrapped_label(
             ui,
             &ticket.summary,
-            egui::FontId::new(20.0, crate::theme::bold_family()),
+            egui::FontId::new(crate::theme::SIZE_PAGE, crate::theme::bold_family()),
             ui.visuals().text_color(),
         );
         if let Some(f) = h.flow {

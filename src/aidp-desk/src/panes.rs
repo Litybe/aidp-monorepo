@@ -789,18 +789,20 @@ fn header(id: u32, head: Rect, ui: &mut Ui, cx: &Cx, v: &mut View) {
         };
         ui.painter().rect_filled(r, 4.0, bg);
         let clip = Rect::from_min_max(r.min, pos2(cross.left(), r.bottom()));
-        ui.painter().with_clip_rect(clip).text(
-            pos2(r.left() + 8.0, r.center().y),
-            egui::Align2::LEFT_CENTER,
-            title,
-            font.clone(),
-            if active { t.ink } else { t.ink_muted },
+        let col = if active { t.ink } else { t.ink_muted };
+        let mut job = egui::text::LayoutJob::simple_singleline(title, font.clone(), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((clip.width() - 12.0).max(0.0));
+        let g = ui.painter().layout_job(job);
+        ui.painter().with_clip_rect(clip).galley(
+            pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0),
+            g,
+            col,
         );
         ui.painter().text(
             cross.center(),
             egui::Align2::CENTER_CENTER,
             "\u{2715}",
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(theme::SIZE_BODY),
             if cresp.hovered() {
                 t.failure
             } else {
@@ -832,7 +834,12 @@ fn leaf(id: u32, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
     let Some(sl) = v.slots.get_mut(&slot_id) else {
         return;
     };
-    let inner = body.shrink2(vec2(theme::PAGE_MARGIN as f32, theme::PAD));
+    let margin = if body.width() < 600.0 {
+        12.0
+    } else {
+        theme::PAGE_MARGIN as f32
+    };
+    let inner = body.shrink2(vec2(margin, theme::PAD));
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(inner)

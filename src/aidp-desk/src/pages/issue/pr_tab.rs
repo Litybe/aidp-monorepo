@@ -236,12 +236,12 @@ fn header(
             if let Some(n) = s.behind_by.filter(|n| *n > 0) {
                 ui::pill(ui, &format!("En retard de {n}"), Tone::Warn);
             }
-            ui.label(
-                RichText::new(format!("{} → {}", s.head.name, s.base.name))
-                    .monospace()
-                    .small()
-                    .color(t.ink_soft),
-            );
+            let refs = format!("{} → {}", s.head.name, s.base.name);
+            ui.add(
+                egui::Label::new(RichText::new(&refs).monospace().small().color(t.ink_soft))
+                    .truncate(),
+            )
+            .on_hover_text(&refs);
             if let Some(u) = s.url.as_deref().or(facts.url.as_deref()) {
                 ui.hyperlink_to("Ouvrir sur GitHub", u);
             }
@@ -371,7 +371,8 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
             let k = check_kind(r);
             ui.horizontal(|ui| {
                 ui::dot(ui, check_tone(k));
-                ui.label(&r.name);
+                ui.add(egui::Label::new(&r.name).truncate())
+                    .on_hover_text(&r.name);
                 ui.label(
                     RichText::new(
                         r.conclusion
@@ -381,7 +382,7 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
                             .to_lowercase(),
                     )
                     .monospace()
-                    .size(11.0)
+                    .size(theme::SIZE_LABEL)
                     .color(theme::get().ink_muted),
                 );
                 if let Some(u) = r.url.as_deref().filter(|u| !u.is_empty()) {
@@ -554,7 +555,11 @@ fn thread_card(
                 (Some(p), None) => p.clone(),
                 _ => "Fil général".into(),
             };
-            ui.label(RichText::new(place).monospace().small().color(t.ink_soft));
+            ui.add(
+                egui::Label::new(RichText::new(&place).monospace().small().color(t.ink_soft))
+                    .truncate(),
+            )
+            .on_hover_text(&place);
             if th.is_resolved {
                 ui::pill(ui, "Résolu", Tone::Ok);
             }
@@ -585,7 +590,7 @@ fn thread_card(
                 ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .hint_text("Répondre…")
-                        .desired_width(260.0),
+                        .desired_width(ui.available_width().min(360.0)),
                 );
                 let id = format!("pr-reply:{}", th.thread_id);
                 let body =

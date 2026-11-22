@@ -475,8 +475,9 @@ fn navigator(ui: &mut Ui, st: &mut MergeState, files: &[PrFileEntry], shown: usi
                         let b = egui::Button::new(
                             RichText::new(base).monospace().size(theme::SIZE_BODY),
                         )
-                        .frame(false);
-                        if ui.add(b).clicked() {
+                        .frame(false)
+                        .truncate();
+                        if ui.add(b).on_hover_text(&f.filename).clicked() {
                             st.open.insert(format!("file:{}", f.filename), true);
                             st.scroll_to = Some(f.filename.clone());
                             if i >= shown {
@@ -545,7 +546,11 @@ fn file_card(
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .size(theme::SIZE_BODY);
-            if ui.add(egui::Button::new(title).frame(false)).clicked() {
+            if ui
+                .add(egui::Button::new(title).frame(false).truncate())
+                .on_hover_text(&f.filename)
+                .clicked()
+            {
                 st.open.insert(key.clone(), !open);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

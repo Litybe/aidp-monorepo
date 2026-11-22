@@ -289,18 +289,30 @@ impl BudgetPage {
                 ui.add_space(theme::GAP);
                 self.chart(ui, cx, "Tokens par jour", "day", Kind::Days);
                 ui.add_space(theme::GAP);
-                ui.columns(3, |cols| {
-                    self.chart(&mut cols[0], cx, "Par route", "route", Kind::Plain);
-                    self.chart(&mut cols[1], cx, "Par stage", "stage", Kind::Plain);
-                    self.chart(&mut cols[2], cx, "Par modèle", "model", Kind::Plain);
-                });
+                if ui.available_width() < 720.0 {
+                    self.chart(ui, cx, "Par route", "route", Kind::Plain);
+                    self.chart(ui, cx, "Par stage", "stage", Kind::Plain);
+                    self.chart(ui, cx, "Par modèle", "model", Kind::Plain);
+                } else {
+                    ui.columns(3, |cols| {
+                        self.chart(&mut cols[0], cx, "Par route", "route", Kind::Plain);
+                        self.chart(&mut cols[1], cx, "Par stage", "stage", Kind::Plain);
+                        self.chart(&mut cols[2], cx, "Par modèle", "model", Kind::Plain);
+                    });
+                }
                 ui.add_space(theme::GAP);
                 self.top_issues(ui, cx);
                 ui.add_space(theme::GAP);
-                ui.columns(2, |cols| {
-                    self.pixellab(&mut cols[0], cx);
-                    self.anomalies(&mut cols[1], cx);
-                });
+                if ui.available_width() < 720.0 {
+                    self.pixellab(ui, cx);
+                    ui.add_space(theme::GAP);
+                    self.anomalies(ui, cx);
+                } else {
+                    ui.columns(2, |cols| {
+                        self.pixellab(&mut cols[0], cx);
+                        self.anomalies(&mut cols[1], cx);
+                    });
+                }
                 ui.add_space(theme::GAP);
                 self.settings(ui, cx);
             });
@@ -320,10 +332,15 @@ impl BudgetPage {
             ui::query_ui(ui, &q, |ui, b| {
                 let inputs = gauge_inputs(Some(b), last.as_ref());
                 let now = format::now_ms();
-                ui.columns(2, |c| {
-                    gauge_large(&mut c[0], "5h", inputs.source, &inputs.five_hour, now);
-                    gauge_large(&mut c[1], "7j", inputs.source, &inputs.seven_day, now);
-                });
+                if ui.available_width() < 560.0 {
+                    gauge_large(ui, "5h", inputs.source, &inputs.five_hour, now);
+                    gauge_large(ui, "7j", inputs.source, &inputs.seven_day, now);
+                } else {
+                    ui.columns(2, |c| {
+                        gauge_large(&mut c[0], "5h", inputs.source, &inputs.five_hour, now);
+                        gauge_large(&mut c[1], "7j", inputs.source, &inputs.seven_day, now);
+                    });
+                }
                 if inputs.source == gauge::Source::None {
                     ui::muted(ui, "aucun relevé");
                 }
@@ -333,7 +350,7 @@ impl BudgetPage {
                     let t = theme::get();
                     let row = |ui: &mut Ui, k: &str, val: String| {
                         ui.label(RichText::new(k).color(t.ink_muted));
-                        ui.label(val);
+                        ui.add(egui::Label::new(val).wrap());
                         ui.end_row();
                     };
                     row(
