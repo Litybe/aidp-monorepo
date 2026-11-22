@@ -1,3 +1,5 @@
+import { journal } from './log.js'
+
 const ERR = /error|warning|failed|panicked|traceback|exception|fatal|test result:/i
 
 // Pure: keep errors (+-2 lines), first 20 and last 40 lines, in order.
@@ -32,12 +34,15 @@ export const register = on => {
       const r = ran.result
       const text = typeof r === 'string' ? r : r?.stdout
       if (typeof text !== 'string' || text.length <= max) return ran
-      const dir = ((await $.session.info()).scratchpadDir ?? '/tmp') + '/aidp-mod'
-      const rawPath = `${dir}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.log`
+      const j = await journal($)
+      if (!j.dir) return ran
+      const rawPath = `${j.dir}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.log`
       const short = condense(text, { max, rawPath })
       if (short === text) return ran
       await $.fs.write(rawPath, text)
-      return { ...ran, result: typeof r === 'string' ? short : { ...r, stdout: short } }
+      j.append('condense', { bytesBefore: text.length, bytesAfter: short.length, command: String(e.command ?? '').slice(0, 80), rawPath })
+      // A failed call's string result is not a valid output: answer with the { stdout, stderr, interrupted } shape.
+      return { ...ran, result: typeof r === 'string' ? { stdout: short, stderr: '', interrupted: false } : { ...r, stdout: short } }
     } catch {
       return ran
     }
