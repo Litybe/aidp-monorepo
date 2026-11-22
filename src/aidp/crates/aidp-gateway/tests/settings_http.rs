@@ -202,7 +202,7 @@ fn routing_and_models_round_trip_over_http() {
     assert_eq!(routing["rules"].as_array().unwrap().len(), 10);
     assert_eq!(routing["repos"]["pixelhood-map"]["flow"], "game-map");
 
-    let mut edited = routing.clone();
+    let mut edited = routing;
     edited["repos"]["pixelhood-map"]["flow"] = json!("game-map-v2");
     let (status, saved) = daemon.put(ROUTING_PATH, edited);
     assert_eq!(status, STATUS_OK);

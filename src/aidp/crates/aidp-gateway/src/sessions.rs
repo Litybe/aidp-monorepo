@@ -1902,7 +1902,7 @@ impl SessionManager {
                     d["usage"] = json!(rec.usage);
                     self.bus.emit(EVENT_TURN_END, d);
 
-                    let (bus, sid, cwd) = (self.bus.clone(), rec.id.clone(), rec.cwd.clone());
+                    let (bus, sid, cwd) = (self.bus.clone(), rec.id.clone(), rec.cwd);
                     std::thread::spawn(move || {
                         let count = crate::changes::changed_count(Path::new(&cwd));
                         bus.emit(
@@ -2642,14 +2642,14 @@ impl SessionManager {
             let entry = QueuedLaunch {
                 id: new_id(),
                 project_id: project.id.clone(),
-                project_name: project.name.clone(),
+                project_name: project.name,
                 template_id: req.template_id.clone(),
                 target: req.target.clone(),
-                engine: engine.clone(),
+                engine,
                 priority: req.priority.unwrap_or(0),
                 status: SessionStatus::Queued.as_str().to_string(),
                 queued_at: now_iso(),
-                origin: origin.clone(),
+                origin,
                 workspace_key: Some(workspace_key),
                 reason: Some(crate::queue::queue_reason(read_only)),
                 request: serde_json::to_value(&req)?,
@@ -2688,9 +2688,9 @@ impl SessionManager {
             provider: Some(provider.id().to_string()),
             provider_session_id: None,
             project_id: project.id.clone(),
-            project_name: project.name.clone(),
+            project_name: project.name,
             cwd: workspace.path.to_string_lossy().to_string(),
-            engine: engine.clone(),
+            engine,
             template_id: req.template_id.clone(),
             target: req.target.clone(),
             inputs: req.inputs.clone(),

@@ -215,7 +215,7 @@ fn merged_output_file_is_byte_stable_except_generated_at() {
         serde_json::from_str(&merged_content).expect("merged.json should be valid JSON");
 
     // Use insta to snapshot the merged file, redacting only generated_at
-    let mut snapshot_value = merged_json.clone();
+    let mut snapshot_value = merged_json;
     snapshot_value["generated_at"] = serde_json::Value::String("[REDACTED]".to_string());
 
     insta::with_settings!({

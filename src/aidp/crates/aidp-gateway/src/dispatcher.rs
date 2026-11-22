@@ -1083,7 +1083,7 @@ impl Dispatcher {
         }
         {
             let me = self.clone();
-            let shutdown_bus = shutdown.clone();
+            let shutdown_bus = shutdown;
             let rx = self.bus.subscribe();
             thread::spawn(move || {
                 let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_BUS);
@@ -1687,7 +1687,7 @@ impl Dispatcher {
             LaunchAttemptOutcome::Launched(session_id) => Some(LaunchedSession {
                 key: key.to_string(),
                 session_id: session_id.clone(),
-                service: launch.service.clone(),
+                service: launch.service,
             }),
             LaunchAttemptOutcome::Skipped { .. } => None,
         };
@@ -1718,7 +1718,7 @@ impl Dispatcher {
             slots: prev.slots.clone(),
             running: prev.running.clone(),
             last_plan: prev.last_plan.clone(),
-            budget: prev.budget.clone(),
+            budget: prev.budget,
         };
         self.write_state(store, &state);
         let report = json!({
@@ -1788,7 +1788,7 @@ impl Dispatcher {
                 launched: launched.clone(),
                 skipped: skipped.clone(),
             },
-            budget: prev.budget.clone(),
+            budget: prev.budget,
         };
         self.write_state(store, &state);
         let report = with_warnings(
@@ -2468,7 +2468,7 @@ impl Dispatcher {
         if let Err(e) = self.announce_adoption(&ticket, &event) {
             error!("cannot announce the adoption of {key}: {e}");
         }
-        let reason = event.reason.clone().unwrap_or_default();
+        let reason = event.reason.unwrap_or_default();
         Some(skipped_with_detail(reason, candidate.adopted.pr.url))
     }
 
@@ -2555,7 +2555,7 @@ impl Dispatcher {
             let Ok((ticket, _, _)) = store.get(&candidate.key) else {
                 continue;
             };
-            let cwd = self.projects.get(&ticket.service).map(|p| p.path.clone());
+            let cwd = self.projects.get(&ticket.service).map(|p| p.path);
             let workflow_run_id = self
                 .sessions
                 .get(&session_id)

@@ -370,7 +370,7 @@ fn launch_to_json_exposes_id_and_status_for_both_variants() {
     let started = Launch::Started(Box::new(rec.clone()));
     assert_eq!(started.id(), "sess-launch");
     assert_eq!(started.status(), "running");
-    assert_eq!(started.record().map(|r| r.id.clone()), Some(rec.id.clone()));
+    assert_eq!(started.record().map(|r| r.id.clone()), Some(rec.id));
     let started_json = started.to_json();
     assert_eq!(started_json["id"], json!("sess-launch"));
     assert_eq!(started_json["status"], json!("running"));
@@ -390,7 +390,7 @@ fn launch_to_json_exposes_id_and_status_for_both_variants() {
         reason: None,
         request: json!({ "secret": "do-not-expose" }),
     };
-    let launch = Launch::Queued(Box::new(queued.clone()));
+    let launch = Launch::Queued(Box::new(queued));
     assert_eq!(launch.id(), "q-1");
     assert_eq!(launch.status(), "queued");
     assert!(launch.record().is_none());
@@ -721,7 +721,7 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
 
     manager.shutdown();
     let result = manager.start(StartRequest {
-        project_id: project.id.clone(),
+        project_id: project.id,
         prompt: Some("hello".to_string()),
         ..Default::default()
     });
@@ -1098,7 +1098,7 @@ fn a_queued_writer_is_dequeued_while_a_plan_session_runs_on_its_workspace() {
     manager.queue.enqueue(QueuedLaunch {
         id: "queued-writer".to_string(),
         project_id: project_id.clone(),
-        project_name: project.name.clone(),
+        project_name: project.name,
         template_id: None,
         target: None,
         engine: ENGINE_PROMPT.to_string(),

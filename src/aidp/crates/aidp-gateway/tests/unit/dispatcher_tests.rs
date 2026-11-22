@@ -90,7 +90,7 @@ fn queued(id: &str) -> QueuedLaunch {
 #[test]
 fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let entry = queued("q-1");
-    let launch = Launch::Queued(Box::new(entry.clone()));
+    let launch = Launch::Queued(Box::new(entry));
 
     let mut cancelled_ids: Vec<String> = Vec::new();
     let outcome = reconcile_launch(&launch, |id| cancelled_ids.push(id.to_string()));
@@ -107,7 +107,7 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
 
     // Started never calls the closure.
     let rec = sample_session_record("s-1", Origin::new("dispatcher"));
-    let started = Launch::Started(Box::new(rec.clone()));
+    let started = Launch::Started(Box::new(rec));
     let mut calls = 0usize;
     let outcome2 = reconcile_launch(&started, |_id| calls += 1);
     assert_eq!(calls, 0, "Started must never call the cancel closure");

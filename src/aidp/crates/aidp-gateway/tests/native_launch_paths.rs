@@ -401,11 +401,7 @@ fn ticket_start_creates_a_native_run_and_follows_the_pull_request_to_done() {
     assert_eq!(report["launched"], json!([TICKET_KEY]), "{report}");
     let started = stored_ticket(&stack.vault);
     assert_eq!(started.status, Status::InProgress);
-    let run_id = started
-        .autopilot
-        .run_id
-        .clone()
-        .expect("the run id is recorded");
+    let run_id = started.autopilot.run_id.expect("the run id is recorded");
     let view = stack.finish(&run_id);
     assert_eq!(stack.state_json(&view)[MODE_KEY], ENGINE_NATIVE);
     let worktree = worktree_path(

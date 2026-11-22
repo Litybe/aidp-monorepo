@@ -655,7 +655,7 @@ impl AutomationEngine {
         });
 
         let me = self.clone();
-        let shutdown_bus = shutdown.clone();
+        let shutdown_bus = shutdown;
         let rx = self.bus.subscribe();
         thread::spawn(move || {
             let _loop_guard = crate::threads::enter_loop(crate::threads::AUTOMATIONS_BUS);

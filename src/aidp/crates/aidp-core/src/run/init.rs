@@ -224,7 +224,7 @@ pub fn init_with_mode(
     let branch = ports.git.branch(workspace_root);
 
     let mut state = RunState {
-        run_id: run_id.clone(),
+        run_id,
         pipeline_path: eff_path,
         pipeline_id: pipe.id.clone(),
         workspace_root: aidp_state::plain_path(workspace_root),
@@ -244,7 +244,7 @@ pub fn init_with_mode(
         vault_root: vault.map(|v| aidp_state::plain_path(&v.root)),
         knowledge_root: Some(knowledge_root),
         repo,
-        feature: Some(ticket.clone()),
+        feature: Some(ticket),
         cost: None,
         base_sha,
         head_sha_end: None,

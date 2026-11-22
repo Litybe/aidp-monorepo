@@ -123,7 +123,7 @@ fn record_launch(tag: &str, request: impl FnOnce(String) -> StartRequest) -> Rec
     let project = projects.add(project_dir.to_str().unwrap());
     let runner = Arc::new(RecordingRunner::default());
     let manager = SessionManager::load_with_runner(&state_dir, bus, projects, runner.clone());
-    match manager.start(request(project.id.clone())).unwrap() {
+    match manager.start(request(project.id)).unwrap() {
         Launch::Started(_) => {}
         Launch::Queued(_) => panic!("expected an immediate launch"),
     }

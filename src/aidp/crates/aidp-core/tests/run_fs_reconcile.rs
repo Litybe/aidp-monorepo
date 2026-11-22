@@ -18,7 +18,7 @@ fn reconcile_without_jsonl_records_source_budget() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         stages: vec![mk("code")],
         ..Default::default()
@@ -54,7 +54,7 @@ fn reconcile_gated_run_keeps_unreached_stages_pending() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         stages: vec![mk("code"), mk("pr")],
         pending_gate: Some("pr".into()),
@@ -98,7 +98,7 @@ fn reconcile_clears_a_stale_verification_signal_once_the_output_is_fixed() {
         started_at: "t".into(),
         stages: vec![StageState {
             name: "plan".into(),
-            stage_dir: dir.clone(),
+            stage_dir: dir,
             outputs,
             ..Default::default()
         }],
@@ -264,7 +264,7 @@ fn plan_task_accounting_holds_for_one_task_and_for_many() {
         &mut one,
         &serde_json::json!({
             "status": "done",
-            "results": { "implement": env.clone(), "implement#T1": env }
+            "results": { "implement": env, "implement#T1": env }
         }),
     )
     .unwrap();
@@ -442,7 +442,7 @@ fn record_plan_schedules_preserves_known_outcomes() {
         pipeline_path: PathBuf::from("/nonexistent.yaml"),
         pipeline_id: "dev".into(),
         workspace_root: run_dir.clone(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "t".into(),
         ..Default::default()
     };

@@ -270,7 +270,7 @@ fn an_invalid_reply_publishes_one_repair_job() {
         )
         .unwrap();
     assert_eq!(ack.next, NEXT_REPAIR);
-    let repair_id = ack.repair_job_id.clone().unwrap();
+    let repair_id = ack.repair_job_id.unwrap();
     assert_eq!(repair_id, job_id_of(RUN_ID, 2));
     let repair = board.record(&repair_id).unwrap();
     assert_eq!(repair.job.job_kind, AgentJobKind::Repair);

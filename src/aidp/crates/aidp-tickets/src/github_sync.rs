@@ -994,7 +994,7 @@ pub fn label_ticket(
     let (ticket, meta) = github_of(store, key)?;
     let current = match port.view(&meta.repo, meta.number) {
         Ok(Some(issue)) => issue.labels,
-        _ => ticket.labels.clone(),
+        _ => ticket.labels,
     };
     let change = state_labels::edit(&current, &WantedLabel::Exactly(label.clone()), cfg);
     let Some(change) = change else {

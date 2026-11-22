@@ -61,7 +61,7 @@ fn graph_expansion_adds_called_neighbours_with_damped_score() {
     let (store, project) = indexed_store(dir.path());
     let without = search(&store, None, "jumpHeight Jump");
     assert!(without.iter().all(|h| h.via == "bm25"));
-    let with = search(&store, Some(project.root.clone()), "Jump");
+    let with = search(&store, Some(project.root), "Jump");
     let neighbour = with
         .iter()
         .find(|h| h.title == "Health.ApplyDamage")
