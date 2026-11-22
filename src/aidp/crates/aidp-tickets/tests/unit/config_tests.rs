@@ -229,3 +229,35 @@ fn an_unchanged_file_is_not_read_again_to_check_its_validity() {
     .unwrap();
     assert!(config_error_dir(dir.path()).unwrap().contains(CONFIG_FILE));
 }
+
+/// A `gateway:` section overrides every field.
+#[test]
+fn gateway_section_overrides_each_field() {
+    let yaml = "gateway:\n  max_live_sessions: 5\n  read_only_sessions: 2\n  max_open_streams: 7\n  agent_job_timeout_minutes: 12\n";
+    let gateway = serde_yaml::from_str::<Config>(yaml).unwrap().gateway;
+    assert_eq!(gateway.max_live_sessions(), 5);
+    assert_eq!(gateway.read_only_sessions(), 2);
+    assert_eq!(gateway.max_open_streams(), 7);
+    assert_eq!(gateway.agent_job_timeout_minutes(), 12);
+}
+
+/// An empty file yields today's gateway values.
+#[test]
+fn gateway_defaults_match_the_historical_constants() {
+    let gateway = serde_yaml::from_str::<Config>("{}").unwrap().gateway;
+    assert_eq!(gateway.max_live_sessions(), 32);
+    assert_eq!(gateway.read_only_sessions(), 3);
+    assert_eq!(gateway.max_open_streams(), 64);
+    assert_eq!(gateway.agent_job_timeout_minutes(), 90);
+}
+
+/// A zero ceiling or timeout is clamped to 1.
+#[test]
+fn gateway_zero_is_clamped_to_one() {
+    let yaml = "gateway:\n  max_live_sessions: 0\n  read_only_sessions: 0\n  max_open_streams: 0\n  agent_job_timeout_minutes: 0\n";
+    let gateway = serde_yaml::from_str::<Config>(yaml).unwrap().gateway;
+    assert_eq!(gateway.max_live_sessions(), 1);
+    assert_eq!(gateway.read_only_sessions(), 1);
+    assert_eq!(gateway.max_open_streams(), 1);
+    assert_eq!(gateway.agent_job_timeout_minutes(), 1);
+}

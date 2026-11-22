@@ -415,9 +415,9 @@ answers the next request itself, without spawning a handler thread:
   rejects a request because too many others are running. The `503` carries no CORS headers and
   does not drain the body, to keep the saturated path cheap.
 - An SSE stream (`GET /api/events`, `GET /api/sessions/:id/stream`) has its own budget of
-  `MAX_OPEN_STREAMS` (`64`) concurrent streams and does not consume request slots; past it a new
+  `gateway.max_open_streams` (default `64`, `config.yaml`) concurrent streams and does not consume request slots; past it a new
   stream gets `503`.
-- At most `MAX_LIVE_SESSIONS` (`32`) sessions run at once. Further starts are queued exactly like a
+- At most `gateway.max_live_sessions` (default `32`, `config.yaml`) sessions run at once. Further starts are queued exactly like a
   busy workspace and replayed when a session ends.
 - One-use SSE tokens are capped at `MAX_SSE_TOKENS` (`1024`); minting past it answers `503`.
 - A slot is released when its handler thread finishes, even if the handler panics.

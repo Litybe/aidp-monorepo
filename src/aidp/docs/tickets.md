@@ -337,9 +337,14 @@ doctor:                          # the pipeline doctor, see doctor.md
   max_budget_raise: 0            # times the doctor may lift a ticket's token ceiling per 24 h (0: never)
   prune_worktree_hours: 24       # hours a terminal or blocked flow keeps its worktree once the cap is full
   # fallback_model: sonnet        # model a run resumes with after the provider stayed overloaded
+gateway:                         # ceilings of the daemon, read per operation (no restart); 0 counts as 1
+  max_live_sessions: 32          # sessions running at once; further starts are queued
+  read_only_sessions: 3          # plan-mode sessions running at once per workspace
+  max_open_streams: 64           # open SSE streams
+  agent_job_timeout_minutes: 90  # minutes a native agent job may run
 ```
 
-`doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
+`gateway` is read by the daemon at each session start, queue replay, SSE stream and native agent job. `doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
 resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is `budget`, to compute
 the token-budget verdict (see [Budget](#budget)). A leftover `jira:` section is ignored. The `github:` section is described in [GitHub issues as tickets](#github-issues-as-tickets). No secret
 lives in the vault.
