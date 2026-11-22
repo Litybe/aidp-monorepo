@@ -21,8 +21,12 @@ namespace Aidp.Playtest.Editor
         private const double IntervalSeconds = 2;
         private const string LastErrorKey = "Aidp.EditorHeartbeat.LastError";
         private const int MaxErrorLength = 500;
+        private const double ErrorWriteIntervalSeconds = 0.5;
 
         private static double _nextAt;
+        private static double _nextErrorWriteAt;
+        private static string _lastErrorMessage;
+        private static string _pendingErrorMessage;
 
         static EditorHeartbeat()
         {
@@ -43,7 +47,21 @@ namespace Aidp.Playtest.Editor
             if (now < _nextAt)
                 return;
             _nextAt = now + IntervalSeconds;
+            if (_pendingErrorMessage != null)
+                SaveError(_pendingErrorMessage, now);
             Write(null);
+        }
+
+        private static void SaveError(string message, double now)
+        {
+            _pendingErrorMessage = null;
+            _lastErrorMessage = message;
+            _nextErrorWriteAt = now + ErrorWriteIntervalSeconds;
+            EditorSessionJson.Save(LastErrorKey, new LastError
+            {
+                Message = message,
+                At = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+            });
         }
 
         private static void Write(string forcedState)
@@ -94,11 +112,20 @@ namespace Aidp.Playtest.Editor
             string message = condition ?? string.Empty;
             if (message.Length > MaxErrorLength)
                 message = message.Substring(0, MaxErrorLength);
-            EditorSessionJson.Save(LastErrorKey, new LastError
+            if (message == _lastErrorMessage)
             {
-                Message = message,
-                At = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
-            });
+                _pendingErrorMessage = null;
+                return;
+            }
+
+            double now = EditorApplication.timeSinceStartup;
+            if (now < _nextErrorWriteAt)
+            {
+                _pendingErrorMessage = message;
+                return;
+            }
+
+            SaveError(message, now);
         }
     }
 }
