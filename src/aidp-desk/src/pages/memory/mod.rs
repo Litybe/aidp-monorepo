@@ -379,6 +379,7 @@ impl MemoryPage {
                         tj.wrap.break_anywhere = true;
                         tj.wrap.overflow_character = Some('…');
                         let title = p.layout_job(tj);
+                        let elided = title.elided;
                         p.galley(inner.left_top(), title, t.ink);
                         let meta = meta_job(m, inner.width(), ui.style());
                         let g = p.layout_job(meta);
@@ -391,7 +392,11 @@ impl MemoryPage {
                             [rect.left_bottom(), rect.right_bottom()],
                             egui::Stroke::new(1.0, t.line),
                         );
-                        let resp = resp.on_hover_text(&m.title);
+                        let resp = if elided {
+                            resp.on_hover_text(&m.title)
+                        } else {
+                            resp
+                        };
                         if resp.clicked() {
                             picked = Some(m.id.clone());
                         }

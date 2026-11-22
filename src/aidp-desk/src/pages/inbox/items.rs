@@ -148,19 +148,17 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
                             .small()
                             .color(crate::theme::get().ink_faint),
                     );
-                    let summary = egui::Label::new(
-                        RichText::new(&t.summary)
-                            .family(crate::theme::bold_family())
-                            .color(ui.visuals().hyperlink_color),
-                    )
-                    .truncate()
-                    .sense(egui::Sense::click());
-                    if ui
-                        .add(summary)
-                        .on_hover_text(&t.summary)
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                    let r = ui
+                        .scope(|ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                            ui.link(
+                                RichText::new(&t.summary)
+                                    .family(crate::theme::bold_family())
+                                    .color(crate::theme::get().ink),
+                            )
+                        })
+                        .inner;
+                    if r.on_hover_text(&t.summary).clicked() {
                         cx.open_issue(&t.key);
                     }
                 });

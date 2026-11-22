@@ -371,7 +371,7 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
             let k = check_kind(r);
             ui.horizontal_wrapped(|ui| {
                 ui::dot(ui, check_tone(k));
-                ui.label(&r.name).on_hover_text(&r.name);
+                ui.label(&r.name);
                 ui.label(
                     RichText::new(
                         r.conclusion

@@ -295,7 +295,7 @@ pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
         return ui::muted(ui, "Journal vide.");
     }
     let row_h = ui.text_style_height(&egui::TextStyle::Small);
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
         .id_salt("journal-scroll")
         .max_height(JOURNAL_VIEW_H)
         .auto_shrink([false, true])
@@ -310,9 +310,8 @@ pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
                             .small()
                             .color(theme::get().ink_soft),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(&text);
+                    .extend(),
+                );
             }
         });
 }

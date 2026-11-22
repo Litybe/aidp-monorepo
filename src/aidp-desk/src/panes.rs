@@ -257,17 +257,16 @@ impl Pane {
     }
 }
 
-/// Pane ids and slot ids come from the same counter (an old layout has pane id == slot id).
-/// The active slot of the focused pane has its `Nav` in `App::nav`.
-/// Side-by-side needs room for two panes; a known-narrow root stacks instead.
-fn split_dir(dir: Dir, root_w: f32) -> Dir {
-    if dir == Dir::Right && root_w > 0.0 && root_w < 2.0 * MIN_PANE_W {
-        Dir::Down
-    } else {
-        dir
+/// Side-by-side needs room for two panes; a known-narrow pane stacks instead.
+fn split_dir(dir: Dir, pane_w: Option<f32>) -> Dir {
+    match pane_w {
+        Some(w) if dir == Dir::Right && w > 0.0 && w < 2.0 * MIN_PANE_W => Dir::Down,
+        _ => dir,
     }
 }
 
+/// Pane ids and slot ids come from the same counter (an old layout has pane id == slot id).
+/// The active slot of the focused pane has its `Nav` in `App::nav`.
 pub struct Panes {
     tree: Node,
     focus: u32,
@@ -559,7 +558,14 @@ impl Panes {
 
     /// New pane after the focused one, showing `route` (queued terminal request included), and focused.
     pub fn open(&mut self, dir: Dir, route: Route, term: Option<TermRequest>, nav: &mut Nav) {
-        let dir = split_dir(dir, self.root.width());
+        let mut rects = Vec::new();
+        self.tree.rects(self.root, &mut rects);
+        let w = rects
+            .iter()
+            .find(|(i, _)| *i == self.focus)
+            .map(|(_, r)| r.width())
+            .filter(|w| w.is_finite());
+        let dir = split_dir(dir, w);
         let id = self.next;
         self.next += 1;
         if !self.tree.split(self.focus, dir, id) {
@@ -959,9 +965,9 @@ mod tests {
     #[test]
     fn narrow_root_stacks() {
         use super::*;
-        assert_eq!(split_dir(Dir::Right, 700.0), Dir::Down);
-        assert_eq!(split_dir(Dir::Right, 800.0), Dir::Right);
-        assert_eq!(split_dir(Dir::Right, f32::NEG_INFINITY), Dir::Right);
+        assert_eq!(split_dir(Dir::Right, Some(700.0)), Dir::Down);
+        assert_eq!(split_dir(Dir::Right, Some(800.0)), Dir::Right);
+        assert_eq!(split_dir(Dir::Right, None), Dir::Right);
     }
 
     use super::*;

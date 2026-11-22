@@ -238,7 +238,6 @@ pub struct Shell {
 }
 
 const SIDEBAR_AUTO_MIN_W: f32 = 900.0;
-const STATUS_COMPACT_W: f32 = 640.0;
 
 fn sidebar_shown(user: Option<bool>, width: f32) -> bool {
     user.unwrap_or(width >= SIDEBAR_AUTO_MIN_W)
@@ -696,7 +695,6 @@ impl Shell {
             ),
         };
         let url = cx.client.base().to_string();
-        let compact = ctx.screen_rect().width() < STATUS_COMPACT_W;
         egui::TopBottomPanel::bottom("statusbar")
             .exact_height(theme::STATUSBAR_H)
             .frame(
@@ -730,16 +728,9 @@ impl Shell {
                         if let Some(w) = &d.wait_until {
                             tip.push_str(&format!("\nAttente jusqu'à {w}"));
                         }
-                        let p = ui.cursor().min;
                         ui::dot(ui, tone);
-                        if compact {
-                            let area = egui::Rect::from_min_size(p, egui::vec2(8.0, 14.0));
-                            ui.interact(area, ui.id().with("disp_dot"), egui::Sense::hover())
-                                .on_hover_text(format!("{text}\n{tip}"));
-                        } else {
-                            ui.label(RichText::new(text).small().color(t.ink_muted))
-                                .on_hover_text(tip);
-                        }
+                        ui.label(RichText::new(text).small().color(t.ink_muted))
+                            .on_hover_text(tip);
                     }
                     ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
                     let [(first, a), (second, b)] = gauge::tightest_first(&inputs);

@@ -221,8 +221,6 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                             ui.spacing_mut().interact_size.x = 24.0;
                             ui.menu_button("…", |ui| {
                                 ui.spacing_mut().interact_size.y = theme::BTN_H;
-                                let room = ui.ctx().screen_rect().width() - 24.0;
-                                ui.set_max_width(room.clamp(120.0, 320.0));
                                 menu(ui, t, env, out)
                             })
                             .response
