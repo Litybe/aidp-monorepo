@@ -3,6 +3,7 @@
 
     unity_lane.py verify --lane dev|bug --source <checkout> [--ref R] [--tests none|EditMode|PlayMode|all] [--filter "A;B"] [--timeout 1800]
     unity_lane.py baseline --lane dev|bug [--ref origin/main]
+    unity_lane.py editor-log --path <projectRoot>/Logs/Editor.log [--max 20]   # erreurs compile/shader/import en JSON plafonne
 
 Un JSON sur stdout. Code 0 ok, 1 pas ok, 2 erreur d'infrastructure (verrou, Unity ou projet absent, git).
 Lane dev/bug : AIDP_UNITY_LANE_DEV / AIDP_UNITY_LANE_BUG. Jamais le projet de la lane test. Library et paquets ignores
@@ -44,6 +45,25 @@ def parse_compile_errors(text):
             if k not in seen:
                 seen.add(k)
                 out.append(e)
+    return out
+
+
+LOG_KINDS = {"shader": re.compile(r"Shader error in "),
+             "import": re.compile(r"Failed to import|Asset import failed|Error importing|ImportError", re.I)}
+
+
+def summarize_editor_log(text, path, cap=ub.ERROR_LINES_MAX):
+    """Editor.log -> {log, bytes, <kind>: {count, items}} ; count = total trouve, items plafonne a `cap` (jamais cache)."""
+    found = {"compile": [e["file"] + "(" + str(e["line"]) + "): " + e["message"] for e in parse_compile_errors(text)]}
+    for kind, rx in LOG_KINDS.items():
+        seen = []
+        for l in text.splitlines():
+            if rx.search(l) and l.strip()[:300] not in seen:
+                seen.append(l.strip()[:300])
+        found[kind] = seen
+    out = {"log": path.replace("\\", "/"), "bytes": len(text.encode("utf-8", "replace"))}
+    for kind, items in found.items():
+        out[kind] = {"count": len(items), "items": items[:cap]}
     return out
 
 
@@ -236,6 +256,9 @@ def baseline(a):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
+    el = sub.add_parser("editor-log")
+    el.add_argument("--path", required=True)
+    el.add_argument("--max", type=int, default=ub.ERROR_LINES_MAX)
     for name in ("verify", "baseline"):
         p = sub.add_parser(name)
         p.add_argument("--lane", required=True, choices=sorted(LANES))
@@ -246,6 +269,14 @@ def main(argv=None):
             p.add_argument("--source", required=True)
             p.add_argument("--filter")
     a = ap.parse_args(argv)
+    if a.cmd == "editor-log":
+        try:
+            text = open(a.path, encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            print(json.dumps({"ok": False, "error": str(e)}))
+            return 2
+        print(json.dumps(summarize_editor_log(text, a.path, a.max)))
+        return 0
     started = time.time()
     try:
         validate_args(a)

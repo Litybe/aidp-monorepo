@@ -68,7 +68,7 @@ namespace Aidp.Playtest
             {
                 string path = Path.Combine(framesDir, index.ToString("D4") + PlaytestConstants.PngExtension);
                 bool ok = false;
-                yield return ScreenshotService.CaptureTo(path, done => ok = done);
+                yield return ScreenshotService.CaptureTo(path, done => ok = done, _scenario.CaptureMaxWidth);
                 if (!ok)
                     yield break;
                 index++;

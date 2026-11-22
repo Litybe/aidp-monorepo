@@ -68,7 +68,7 @@ namespace Aidp.Playtest
     public sealed class Scenario
     {
         public Scenario(string id, string scene, int timeoutMs, IReadOnlyList<ScenarioCommand> setup,
-            IReadOnlyList<ScenarioStep> steps, IReadOnlyList<ScenarioAssertion> assertions, string clock = PlaytestConstants.ClockReal)
+            IReadOnlyList<ScenarioStep> steps, IReadOnlyList<ScenarioAssertion> assertions, string clock = PlaytestConstants.ClockReal, int captureMaxWidth = PlaytestConstants.DefaultCaptureMaxWidth)
         {
             Id = id;
             Scene = scene;
@@ -77,6 +77,7 @@ namespace Aidp.Playtest
             Steps = steps;
             Assertions = assertions;
             Clock = clock;
+            CaptureMaxWidth = captureMaxWidth;
         }
 
         public string Id { get; }
@@ -91,6 +92,9 @@ namespace Aidp.Playtest
 
         /// <summary>"real" (defaut, horloge murale) ou "game" (temps de jeu, Time.timeAsDouble) : unite de wait, hold, withinMs.</summary>
         public string Clock { get; }
+
+        /// <summary>Largeur max des captures en px (defaut 1024, jamais agrandie) ; 0 = taille native.</summary>
+        public int CaptureMaxWidth { get; }
 
         public bool UsesGameClock => Clock == PlaytestConstants.ClockGame;
     }

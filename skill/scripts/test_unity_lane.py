@@ -30,6 +30,14 @@ class Parts(unittest.TestCase):
         e = ul.parse_compile_errors(LOG)
         self.assertEqual(e, [{"file": "Assets/Scripts/A.cs", "line": 12, "message": "CS0103: The name 'x' does not exist"}])
 
+    def test_editor_log(self):
+        log = LOG + "Shader error in 'X': bad\n" * 3 + "Failed to import foo.png\n"
+        r = ul.summarize_editor_log(log, "C:\\p\\Editor.log", 1)
+        self.assertEqual(r["log"], "C:/p/Editor.log")
+        self.assertEqual((r["compile"]["count"], len(r["compile"]["items"])), (1, 1))
+        self.assertEqual((r["shader"]["count"], r["import"]["count"]), (1, 1))
+        self.assertEqual(ul.main(["editor-log", "--path", "/nonexistent/Editor.log"]), 2)
+
     def test_result(self):
         ok = {"total": 1, "passed": 1, "failed": 0, "skipped": 0, "failures": []}
         self.assertTrue(ul.build_result("dev", "p", "r", "s", [], {"EditMode": ok}, 1, "l")["ok"])

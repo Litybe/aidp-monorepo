@@ -236,7 +236,7 @@ namespace Aidp.Playtest
             string relative = PlaytestPaths.RelativeCaptureDir(s.Scenario.Id) + "/" + name + PlaytestConstants.PngExtension;
             string absolute = Path.Combine(_options.ProjectRoot, relative);
             bool ok = false;
-            yield return ScreenshotService.CaptureTo(absolute, done => ok = done);
+            yield return ScreenshotService.CaptureTo(absolute, done => ok = done, s.Scenario.CaptureMaxWidth);
             if (ok)
             {
                 s.Result.Captures.Add(relative);

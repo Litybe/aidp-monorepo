@@ -39,6 +39,8 @@ namespace Aidp.Playtest
         public const string KeyClock = "clock";
         public const string ClockReal = "real";
         public const string ClockGame = "game";
+        public const string KeyCaptureMaxWidth = "captureMaxWidth";
+        public const int DefaultCaptureMaxWidth = 1024;
 
         public const int DefaultTimeoutMs = 10000;
         public const int GifFrameIntervalMs = 125;
