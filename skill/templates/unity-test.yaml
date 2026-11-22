@@ -41,9 +41,9 @@ stages:
   - name: prepare
     agent: executor
     model: haiku
+    effort: low
     scope: { mode: stage_dir_only }
     policy:
-      - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Read only: no commit, no push, no branch switch, no GitHub write. Do not open or compile Unity."
     inputs:
       issue: "{{ inputs.issue }}"
