@@ -217,12 +217,17 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().interact_size.y = 20.0;
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
-                        ui.menu_button("…", |ui| {
-                            ui.spacing_mut().interact_size.y = theme::BTN_H;
-                            menu(ui, t, env, out)
-                        })
-                        .response
-                        .on_hover_text(format!("Actions {number}"));
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size.x = 24.0;
+                            ui.menu_button("…", |ui| {
+                                ui.spacing_mut().interact_size.y = theme::BTN_H;
+                                let room = ui.ctx().screen_rect().width() - 24.0;
+                                ui.set_max_width(room.clamp(120.0, 320.0));
+                                menu(ui, t, env, out)
+                            })
+                            .response
+                            .on_hover_text(format!("Actions {number}"));
+                        });
                         if bug {
                             ui::pill(ui, "BUG", Tone::Danger)
                                 .on_hover_text("Bug : lane dédiée, testé en priorité");
@@ -285,7 +290,12 @@ fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {
     let mut full = Vec::new();
     let resp = ui.horizontal(|ui| {
         if let Some(r) = &reason {
-            ui::pill(ui, r, Tone::Warn);
+            let short = if r.chars().count() > 24 {
+                format!("{}…", r.chars().take(23).collect::<String>())
+            } else {
+                r.to_string()
+            };
+            ui::pill(ui, &short, Tone::Warn).on_hover_text(r.as_str());
         } else if let Some((label, tone)) = flow.and_then(|f| flow_pill(&f.status)) {
             ui::pill(ui, label, tone);
         }

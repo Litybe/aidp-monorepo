@@ -225,6 +225,8 @@ pub struct TerminalPage {
     offer: bool,
     inited: bool,
     side: bool,
+    /// The side panel default (hidden on a narrow pane) is applied once.
+    side_sized: bool,
     src: Src,
     q: String,
     status: String,
@@ -252,6 +254,7 @@ impl TerminalPage {
             offer: false,
             inited: false,
             side: true,
+            side_sized: false,
             src: Src::Daemon,
             q: String::new(),
             status: String::new(),
@@ -645,6 +648,10 @@ impl TerminalPage {
                 });
             });
         }
+        if !self.side_sized {
+            self.side_sized = true;
+            self.side = side_default(ui.available_width());
+        }
         if self.side {
             egui::SidePanel::left(ui.id().with("term_side"))
                 .resizable(true)
@@ -739,11 +746,16 @@ impl TerminalPage {
                         }
                         let selected = self.active == t.id;
                         let font = egui::FontId::proportional(theme::SIZE_BODY);
-                        let tw = ui
-                            .painter()
-                            .layout_no_wrap(t.saved.title.clone(), font.clone(), th.ink)
-                            .size()
-                            .x;
+                        let mut job = egui::text::LayoutJob::simple(
+                            t.saved.title.clone(),
+                            font.clone(),
+                            th.ink,
+                            TAB_TITLE_MAX,
+                        );
+                        job.wrap.max_rows = 1;
+                        job.wrap.break_anywhere = true;
+                        let tg = ui.fonts(|f| f.layout_job(job));
+                        let tw = tg.size().x;
                         let (rect, r) = ui
                             .allocate_exact_size(egui::vec2(tw + 56.0, 30.0), egui::Sense::click());
                         let fill = if selected {
@@ -766,11 +778,9 @@ impl TerminalPage {
                             3.0,
                             tone.color(),
                         );
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 22.0, cy),
-                            egui::Align2::LEFT_CENTER,
-                            &t.saved.title,
-                            font,
+                        ui.painter().galley(
+                            egui::pos2(rect.left() + 22.0, cy - tg.size().y / 2.0),
+                            tg,
                             if selected { th.ink } else { th.ink_muted },
                         );
                         let xr = egui::Rect::from_center_size(
@@ -805,7 +815,10 @@ impl TerminalPage {
                         if r.double_clicked() {
                             self.rename = Some((t.id, t.saved.title.clone()));
                         }
-                        r.on_hover_text(format!("{}\nDouble-clic : renommer", t.saved.cwd));
+                        r.on_hover_text(format!(
+                            "{}\n{}\nDouble-clic : renommer",
+                            t.saved.title, t.saved.cwd
+                        ));
                     }
                     if ui::ghost_button(ui, "+")
                         .on_hover_text("Nouveau shell")
@@ -1157,9 +1170,25 @@ impl TerminalPage {
     }
 }
 
+/// Longest tab title before it is elided.
+const TAB_TITLE_MAX: f32 = 180.0;
+
+/// Below this pane width the sessions panel starts hidden (the toolbar toggle still opens it).
+const SIDE_MIN_W: f32 = 700.0;
+
+fn side_default(width: f32) -> bool {
+    width >= SIDE_MIN_W
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_hidden_when_narrow() {
+        assert!(!side_default(699.0));
+        assert!(side_default(700.0));
+    }
 
     #[test]
     fn layout_round_trip() {

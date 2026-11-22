@@ -271,6 +271,22 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let mono = FontId::monospace(rs.size);
     let small = FontId::proportional(theme::SIZE_SMALL);
     let row_h = ui.fonts(|f| f.row_height(&mono)) + 3.0;
+    let char_w = ui.fonts(|f| f.glyph_width(&mono, 'M'));
+    // Longest-line scan is O(patch): cache it per file, keyed by row count and font size.
+    let longest_id = egui::Id::new(("diff-longest", name, rows.len(), rs.size.to_bits()));
+    let longest = match ui.data(|d| d.get_temp::<usize>(longest_id)) {
+        Some(n) => n,
+        None => {
+            let n = rows
+                .iter()
+                .map(|r| r.text.chars().count() + 3 * r.text.matches('\t').count())
+                .max()
+                .unwrap_or(0);
+            ui.data_mut(|d| d.insert_temp(longest_id, n));
+            n
+        }
+    };
+    let content_w = width.max(gutter + 3.0 * PAD_X + (longest + 2) as f32 * char_w);
     let lay = |ui: &Ui, text: String, color: Color32| {
         ui.painter().layout(text, small.clone(), color, text_w)
     };
@@ -329,264 +345,283 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let mut hover_now: Option<(Side, u32)> = None;
     let mut press_at: Option<(Side, u32)> = None;
 
-    {
-        // Natural height inside the page scroll: paint only the rows in the visible rect.
-        // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
-        let (area, _) = ui.allocate_exact_size(vec2(width, total), Sense::drag());
-        let vp = ui.clip_rect().translate(-area.min.to_vec2());
-        if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
-            // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
-            // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then
-            // consume it so one notch is one step.
-            let wheel = ui.input_mut(|i| {
-                let y = i.raw_scroll_delta.y;
-                i.raw_scroll_delta = Vec2::ZERO;
-                i.smooth_scroll_delta = Vec2::ZERO;
-                y
-            });
-            if wheel != 0.0 {
-                rs.size = step_diff_size(rs.size, wheel.signum());
-            }
-        }
-        {
-            let first = ys.partition_point(|y| *y <= vp.min.y).saturating_sub(1);
-            let painter = ui.painter().clone();
-            for (k, (slot, h, galley)) in slots.iter().enumerate().skip(first) {
-                if ys[k] > vp.max.y {
-                    break;
+    egui::ScrollArea::horizontal()
+        .id_salt(("diff-x", name))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            {
+                // Natural height inside the page scroll: paint only the rows in the visible rect.
+                // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
+                let (area, _) = ui.allocate_exact_size(vec2(content_w, total), Sense::drag());
+                let vp = ui.clip_rect().translate(-area.min.to_vec2());
+                // Boxes follow the horizontal scroll so they stay in the visible viewport.
+                let pin = (ui.clip_rect().left() - area.left()).max(0.0);
+                if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
+                    // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
+                    // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then
+                    // consume it so one notch is one step.
+                    let wheel = ui.input_mut(|i| {
+                        let y = i.raw_scroll_delta.y;
+                        i.raw_scroll_delta = Vec2::ZERO;
+                        i.smooth_scroll_delta = Vec2::ZERO;
+                        y
+                    });
+                    if wheel != 0.0 {
+                        rs.size = step_diff_size(rs.size, wheel.signum());
+                    }
                 }
-                let r = Rect::from_min_size(pos2(area.left(), area.top() + ys[k]), vec2(width, *h));
-                let body_x = r.left() + gutter + PAD_X;
-                match slot {
-                    Slot::Row(i) => {
-                        let row = &rows[*i];
-                        let (fill, ink) = row_colors(row.kind);
-                        let a = anchor(row);
-                        let hot = pointer.is_some_and(|p| r.contains(p) && vp_hit(ui, p));
-                        painter.rect_filled(r, 0.0, fill);
-                        if a.is_some_and(|a| in_span(a, live_span)) {
-                            painter.rect_filled(r, 0.0, t.selected);
+                {
+                    let first = ys.partition_point(|y| *y <= vp.min.y).saturating_sub(1);
+                    let painter = ui.painter().clone();
+                    for (k, (slot, h, galley)) in slots.iter().enumerate().skip(first) {
+                        if ys[k] > vp.max.y {
+                            break;
                         }
-                        if row.kind == RowKind::Hunk {
-                            painter.text(
-                                pos2(r.left() + PAD_X, r.center().y),
-                                Align2::LEFT_CENTER,
-                                &row.text,
-                                mono.clone(),
-                                ink,
-                            );
-                            continue;
-                        }
-                        if row.kind == RowKind::Note {
-                            painter.text(
-                                pos2(body_x, r.center().y),
-                                Align2::LEFT_CENTER,
-                                &row.text,
-                                mono.clone(),
-                                ink,
-                            );
-                            continue;
-                        }
-                        for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
-                            if let Some(n) = n {
+                        let r = Rect::from_min_size(
+                            pos2(area.left(), area.top() + ys[k]),
+                            vec2(content_w, *h),
+                        );
+                        let body_x = r.left() + gutter + PAD_X;
+                        match slot {
+                            Slot::Row(i) => {
+                                let row = &rows[*i];
+                                let (fill, ink) = row_colors(row.kind);
+                                let a = anchor(row);
+                                let hot = pointer.is_some_and(|p| r.contains(p) && vp_hit(ui, p));
+                                painter.rect_filled(r, 0.0, fill);
+                                if a.is_some_and(|a| in_span(a, live_span)) {
+                                    painter.rect_filled(r, 0.0, t.selected);
+                                }
+                                if row.kind == RowKind::Hunk {
+                                    painter.text(
+                                        pos2(r.left() + PAD_X, r.center().y),
+                                        Align2::LEFT_CENTER,
+                                        &row.text,
+                                        mono.clone(),
+                                        ink,
+                                    );
+                                    continue;
+                                }
+                                if row.kind == RowKind::Note {
+                                    painter.text(
+                                        pos2(body_x, r.center().y),
+                                        Align2::LEFT_CENTER,
+                                        &row.text,
+                                        mono.clone(),
+                                        ink,
+                                    );
+                                    continue;
+                                }
+                                for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
+                                    if let Some(n) = n {
+                                        painter.text(
+                                            pos2(r.left() + x + num_w - 6.0, r.center().y),
+                                            Align2::RIGHT_CENTER,
+                                            n.to_string(),
+                                            mono.clone(),
+                                            t.ink_faint,
+                                        );
+                                    }
+                                }
+                                let sign = match row.kind {
+                                    RowKind::Add => "+",
+                                    RowKind::Del => "-",
+                                    _ => " ",
+                                };
+                                let text = format!("{sign} {}", row.text.replace('\t', "    "));
+                                painter
+                                    .with_clip_rect(r.intersect(painter.clip_rect()))
+                                    .text(
+                                        pos2(body_x, r.center().y),
+                                        Align2::LEFT_CENTER,
+                                        text,
+                                        mono.clone(),
+                                        ink,
+                                    );
+                                if let (Some(a), true) = (a, hot) {
+                                    hover_now = Some(a);
+                                    let plus = Rect::from_min_size(
+                                        pos2(r.left() + 2.0, r.top() + 1.0),
+                                        vec2(plus_w - 4.0, r.height() - 2.0),
+                                    );
+                                    let in_gutter =
+                                        pointer.is_some_and(|p| p.x < r.left() + gutter);
+                                    if in_gutter {
+                                        painter.rect_filled(plus, 3.0, t.accent);
+                                        painter.text(
+                                            plus.center(),
+                                            Align2::CENTER_CENTER,
+                                            "+",
+                                            mono.clone(),
+                                            t.on_accent,
+                                        );
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        if pressed {
+                                            press_at = Some(a);
+                                        }
+                                    }
+                                }
+                            }
+                            Slot::Fold(a, b) => {
+                                painter.rect_filled(r, 0.0, t.raised);
+                                let label = format!("{} lignes inchangées", b - a);
                                 painter.text(
-                                    pos2(r.left() + x + num_w - 6.0, r.center().y),
-                                    Align2::RIGHT_CENTER,
-                                    n.to_string(),
-                                    mono.clone(),
+                                    pos2(body_x, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    label,
+                                    small.clone(),
+                                    t.ink_muted,
+                                );
+                                let resp =
+                                    ui.interact(r, ui.id().with(("fold", *a)), Sense::click());
+                                if resp.clicked() {
+                                    acts.push(Act::Expand(*a));
+                                }
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                            }
+                            Slot::Gap(n) => {
+                                painter.text(
+                                    pos2(body_x, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    format!("… {n} lignes non modifiées hors diff"),
+                                    small.clone(),
                                     t.ink_faint,
                                 );
                             }
-                        }
-                        let sign = match row.kind {
-                            RowKind::Add => "+",
-                            RowKind::Del => "-",
-                            _ => " ",
-                        };
-                        let text = format!("{sign} {}", row.text.replace('\t', "    "));
-                        painter
-                            .with_clip_rect(r.intersect(painter.clip_rect()))
-                            .text(
-                                pos2(body_x, r.center().y),
-                                Align2::LEFT_CENTER,
-                                text,
-                                mono.clone(),
-                                ink,
-                            );
-                        if let (Some(a), true) = (a, hot) {
-                            hover_now = Some(a);
-                            let plus = Rect::from_min_size(
-                                pos2(r.left() + 2.0, r.top() + 1.0),
-                                vec2(plus_w - 4.0, r.height() - 2.0),
-                            );
-                            let in_gutter = pointer.is_some_and(|p| p.x < r.left() + gutter);
-                            if in_gutter {
-                                painter.rect_filled(plus, 3.0, t.accent);
-                                painter.text(
-                                    plus.center(),
-                                    Align2::CENTER_CENTER,
-                                    "+",
-                                    mono.clone(),
-                                    t.on_accent,
+                            Slot::Thread => {
+                                let box_r = Rect::from_min_max(
+                                    pos2(body_x + pin, r.top() + 3.0),
+                                    pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
                                 );
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                if pressed {
-                                    press_at = Some(a);
+                                painter.rect_filled(box_r, 4.0, t.card);
+                                painter.rect_stroke(
+                                    box_r,
+                                    4.0,
+                                    egui::Stroke::new(1.0, t.line),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if let Some(g) = galley {
+                                    painter.galley(
+                                        box_r.min + vec2(8.0, 5.0),
+                                        g.clone(),
+                                        t.ink_soft,
+                                    );
                                 }
                             }
-                        }
-                    }
-                    Slot::Fold(a, b) => {
-                        painter.rect_filled(r, 0.0, t.raised);
-                        let label = format!("{} lignes inchangées", b - a);
-                        painter.text(
-                            pos2(body_x, r.center().y),
-                            Align2::LEFT_CENTER,
-                            label,
-                            small.clone(),
-                            t.ink_muted,
-                        );
-                        let resp = ui.interact(r, ui.id().with(("fold", *a)), Sense::click());
-                        if resp.clicked() {
-                            acts.push(Act::Expand(*a));
-                        }
-                        if resp.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                    }
-                    Slot::Gap(n) => {
-                        painter.text(
-                            pos2(body_x, r.center().y),
-                            Align2::LEFT_CENTER,
-                            format!("… {n} lignes non modifiées hors diff"),
-                            small.clone(),
-                            t.ink_faint,
-                        );
-                    }
-                    Slot::Thread => {
-                        let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
-                        );
-                        painter.rect_filled(box_r, 4.0, t.card);
-                        painter.rect_stroke(
-                            box_r,
-                            4.0,
-                            egui::Stroke::new(1.0, t.line),
-                            egui::StrokeKind::Inside,
-                        );
-                        if let Some(g) = galley {
-                            painter.galley(box_r.min + vec2(8.0, 5.0), g.clone(), t.ink_soft);
-                        }
-                    }
-                    Slot::Ann(ai) => {
-                        let a = &rs.anns[*ai];
-                        let stale = rs.stale.contains(&a.id);
-                        let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
-                        );
-                        painter.rect_filled(box_r, 4.0, t.card);
-                        painter.rect_stroke(
-                            box_r,
-                            4.0,
-                            egui::Stroke::new(1.0, t.accent),
-                            egui::StrokeKind::Inside,
-                        );
-                        let (word, tone) = if stale {
-                            ("obsolète", Tone::Danger)
-                        } else {
-                            status_word(a.status)
-                        };
-                        let lines = if a.start < a.end {
-                            format!("lignes {}-{}", a.start, a.end)
-                        } else {
-                            format!("ligne {}", a.end)
-                        };
-                        let head = if galley.is_none() {
-                            let first = a.text.lines().next().unwrap_or("");
-                            let cut: String = first.chars().take(70).collect();
-                            format!("{word} · {lines} · {cut}")
-                        } else {
-                            format!("{word} · {lines}")
-                        };
-                        painter.text(
-                            box_r.min + vec2(8.0, HEADER_H / 2.0 - 2.0),
-                            Align2::LEFT_CENTER,
-                            head,
-                            small.clone(),
-                            tone.color(),
-                        );
-                        if let Some(g) = galley {
-                            painter.galley(box_r.min + vec2(8.0, HEADER_H - 4.0), g.clone(), t.ink);
-                        }
-                        if a.status == Status::Draft {
-                            let b = Rect::from_min_size(
-                                pos2(box_r.right() - 150.0, box_r.top() + 2.0),
-                                vec2(144.0, 20.0),
-                            );
-                            let mut bui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(b)
-                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                            );
-                            if bui.small_button("Supprimer").clicked() {
-                                acts.push(Act::Delete(a.id));
+                            Slot::Ann(ai) => {
+                                let a = &rs.anns[*ai];
+                                let stale = rs.stale.contains(&a.id);
+                                let box_r = Rect::from_min_max(
+                                    pos2(body_x + pin, r.top() + 3.0),
+                                    pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
+                                );
+                                painter.rect_filled(box_r, 4.0, t.card);
+                                painter.rect_stroke(
+                                    box_r,
+                                    4.0,
+                                    egui::Stroke::new(1.0, t.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                                let (word, tone) = if stale {
+                                    ("obsolète", Tone::Danger)
+                                } else {
+                                    status_word(a.status)
+                                };
+                                let lines = if a.start < a.end {
+                                    format!("lignes {}-{}", a.start, a.end)
+                                } else {
+                                    format!("ligne {}", a.end)
+                                };
+                                let head = if galley.is_none() {
+                                    let first = a.text.lines().next().unwrap_or("");
+                                    let cut: String = first.chars().take(70).collect();
+                                    format!("{word} · {lines} · {cut}")
+                                } else {
+                                    format!("{word} · {lines}")
+                                };
+                                painter.text(
+                                    box_r.min + vec2(8.0, HEADER_H / 2.0 - 2.0),
+                                    Align2::LEFT_CENTER,
+                                    head,
+                                    small.clone(),
+                                    tone.color(),
+                                );
+                                if let Some(g) = galley {
+                                    painter.galley(
+                                        box_r.min + vec2(8.0, HEADER_H - 4.0),
+                                        g.clone(),
+                                        t.ink,
+                                    );
+                                }
+                                if a.status == Status::Draft {
+                                    let b = Rect::from_min_size(
+                                        pos2(box_r.right() - 150.0, box_r.top() + 2.0),
+                                        vec2(144.0, 20.0),
+                                    );
+                                    let mut bui =
+                                        ui.new_child(egui::UiBuilder::new().max_rect(b).layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                        ));
+                                    if bui.small_button("Supprimer").clicked() {
+                                        acts.push(Act::Delete(a.id));
+                                    }
+                                    if !stale && bui.small_button("Modifier").clicked() {
+                                        acts.push(Act::Edit(a.id));
+                                    }
+                                }
                             }
-                            if !stale && bui.small_button("Modifier").clicked() {
-                                acts.push(Act::Edit(a.id));
+                            Slot::Editor => {
+                                let Some(ed) = editor.as_mut() else { continue };
+                                let box_r = Rect::from_min_max(
+                                    pos2(body_x + pin, r.top() + 3.0),
+                                    pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
+                                );
+                                painter.rect_filled(box_r, 4.0, t.panel);
+                                painter.rect_stroke(
+                                    box_r,
+                                    4.0,
+                                    egui::Stroke::new(1.0, t.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                                let mut eui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(box_r.shrink(8.0))
+                                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                                );
+                                let lines = if ed.start < ed.end {
+                                    format!("Annoter les lignes {}-{}", ed.start, ed.end)
+                                } else {
+                                    format!("Annoter la ligne {}", ed.end)
+                                };
+                                eui.label(RichText::new(lines).small().color(t.ink_muted));
+                                let te = eui.add(
+                                    egui::TextEdit::multiline(&mut ed.text)
+                                        .hint_text("Commentaire (markdown)")
+                                        .desired_rows(2)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                if !ed.focused {
+                                    te.request_focus();
+                                    ed.focused = true;
+                                }
+                                eui.horizontal(|ui| {
+                                    if ui::primary_button(ui, "Enregistrer").clicked()
+                                        && !ed.text.trim().is_empty()
+                                    {
+                                        acts.push(Act::Save);
+                                    }
+                                    if ui.button("Annuler").clicked() {
+                                        acts.push(Act::Cancel);
+                                    }
+                                });
                             }
                         }
-                    }
-                    Slot::Editor => {
-                        let Some(ed) = editor.as_mut() else { continue };
-                        let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
-                        );
-                        painter.rect_filled(box_r, 4.0, t.panel);
-                        painter.rect_stroke(
-                            box_r,
-                            4.0,
-                            egui::Stroke::new(1.0, t.accent),
-                            egui::StrokeKind::Inside,
-                        );
-                        let mut eui = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(box_r.shrink(8.0))
-                                .layout(egui::Layout::top_down(egui::Align::Min)),
-                        );
-                        let lines = if ed.start < ed.end {
-                            format!("Annoter les lignes {}-{}", ed.start, ed.end)
-                        } else {
-                            format!("Annoter la ligne {}", ed.end)
-                        };
-                        eui.label(RichText::new(lines).small().color(t.ink_muted));
-                        let te = eui.add(
-                            egui::TextEdit::multiline(&mut ed.text)
-                                .hint_text("Commentaire (markdown)")
-                                .desired_rows(2)
-                                .desired_width(f32::INFINITY),
-                        );
-                        if !ed.focused {
-                            te.request_focus();
-                            ed.focused = true;
-                        }
-                        eui.horizontal(|ui| {
-                            if ui::primary_button(ui, "Enregistrer").clicked()
-                                && !ed.text.trim().is_empty()
-                            {
-                                acts.push(Act::Save);
-                            }
-                            if ui.button("Annuler").clicked() {
-                                acts.push(Act::Cancel);
-                            }
-                        });
                     }
                 }
             }
-        }
-    }
+        });
 
     rs.editor = editor;
     rs.hover = hover_now.map(|a| (name.to_string(), a));
@@ -844,7 +879,7 @@ pub fn batch_bar(ui: &mut Ui, cx: &mut Cx, rs: &mut ReviewState, repo: &str, num
                 .inner_margin(10)
                 .show(ui, |ui| {
                     ui.set_width(w - 22.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("{n} annotation{}", super::util::plural(n)))
                                 .family(theme::bold_family()),
@@ -862,7 +897,7 @@ pub fn batch_bar(ui: &mut Ui, cx: &mut Cx, rs: &mut ReviewState, repo: &str, num
                         ui.add(
                             egui::TextEdit::singleline(&mut rs.note)
                                 .hint_text("Note globale pour l'agent (facultatif)")
-                                .desired_width(f32::INFINITY),
+                                .desired_width(ui.available_width().max(160.0)),
                         );
                     });
                     let busy = rs.batch.is_some();

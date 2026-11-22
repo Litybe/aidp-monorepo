@@ -369,10 +369,9 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
         });
         for r in &s.checks.runs {
             let k = check_kind(r);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui::dot(ui, check_tone(k));
-                ui.add(egui::Label::new(&r.name).truncate())
-                    .on_hover_text(&r.name);
+                ui.label(&r.name).on_hover_text(&r.name);
                 ui.label(
                     RichText::new(
                         r.conclusion
@@ -576,7 +575,11 @@ fn thread_card(
             egui::CollapsingHeader::new(RichText::new("Extrait du diff").small())
                 .id_salt(("hunk", &th.thread_id))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(h).monospace().small().color(t.ink_soft));
+                    egui::ScrollArea::horizontal()
+                        .id_salt(("hunk-x", &th.thread_id))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(h).monospace().small().color(t.ink_soft));
+                        });
                 });
         }
         for (i, c) in th.comments.iter().enumerate() {

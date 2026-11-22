@@ -272,6 +272,9 @@ pub fn last_lines(lines: &[JournalLine]) -> &[JournalLine] {
     &lines[lines.len().saturating_sub(JOURNAL_MAX)..]
 }
 
+/// Visible height of the journal list; the rest scrolls.
+const JOURNAL_VIEW_H: f32 = 480.0;
+
 pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
     let q = cx.get::<Journal>(
         &format!("flow/{flow_key}/journal"),
@@ -291,14 +294,27 @@ pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
     if lines.is_empty() {
         return ui::muted(ui, "Journal vide.");
     }
-    for l in lines {
-        ui.label(
-            RichText::new(journal_line(l))
-                .monospace()
-                .small()
-                .color(theme::get().ink_soft),
-        );
-    }
+    let row_h = ui.text_style_height(&egui::TextStyle::Small);
+    egui::ScrollArea::vertical()
+        .id_salt("journal-scroll")
+        .max_height(JOURNAL_VIEW_H)
+        .auto_shrink([false, true])
+        .stick_to_bottom(true)
+        .show_rows(ui, row_h, lines.len(), |ui, range| {
+            for l in &lines[range] {
+                let text = journal_line(l);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&text)
+                            .monospace()
+                            .small()
+                            .color(theme::get().ink_soft),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&text);
+            }
+        });
 }
 
 #[cfg(test)]

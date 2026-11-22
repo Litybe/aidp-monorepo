@@ -34,6 +34,13 @@ const SOURCES: [&str; 8] = [
 ];
 const ROW_H: f32 = 44.0;
 const LIST_H: f32 = 448.0;
+const LIST_H_MIN: f32 = 220.0;
+const HEADER_STACK_W: f32 = 560.0;
+
+/// List height from the visible viewport: leaves room for the header and filters.
+fn list_height(viewport_h: f32) -> f32 {
+    (viewport_h - 200.0).clamp(LIST_H_MIN, LIST_H.max(viewport_h))
+}
 const TEXT_MAX: usize = 600;
 
 pub fn kind_label(k: &str) -> &str {
@@ -175,12 +182,17 @@ pub struct MemoryPage {
 impl MemoryPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.follow_events(cx);
-        ui.horizontal(|ui| {
+        if ui.available_width() < HEADER_STACK_W {
             ui::page_title(ui, "Mémoire");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.reindex_button(ui, cx);
+            ui.horizontal_wrapped(|ui| self.reindex_button(ui, cx));
+        } else {
+            ui.horizontal(|ui| {
+                ui::page_title(ui, "Mémoire");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.reindex_button(ui, cx);
+                });
             });
-        });
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -339,12 +351,13 @@ impl MemoryPage {
         }
         let t = theme::get();
         let w = ui.available_width();
+        let list_h = list_height(ui.clip_rect().height());
         let mut picked: Option<String> = None;
         egui::Frame::new()
             .stroke(egui::Stroke::new(1.0, t.line))
             .corner_radius(theme::RADIUS)
             .show(ui, |ui| {
-                ui.allocate_ui(vec2(w - 2.0, LIST_H), |ui| {
+                ui.allocate_ui(vec2(w - 2.0, list_h), |ui| {
                     ui::virtual_list(ui, ROW_H, items.len(), |ui, i| {
                         let m = &items[i];
                         let selected = self.selected.as_deref() == Some(m.id.as_str());
@@ -364,6 +377,7 @@ impl MemoryPage {
                         tj.wrap.max_width = inner.width();
                         tj.wrap.max_rows = 1;
                         tj.wrap.break_anywhere = true;
+                        tj.wrap.overflow_character = Some('…');
                         let title = p.layout_job(tj);
                         p.galley(inner.left_top(), title, t.ink);
                         let meta = meta_job(m, inner.width(), ui.style());
@@ -377,6 +391,7 @@ impl MemoryPage {
                             [rect.left_bottom(), rect.right_bottom()],
                             egui::Stroke::new(1.0, t.line),
                         );
+                        let resp = resp.on_hover_text(&m.title);
                         if resp.clicked() {
                             picked = Some(m.id.clone());
                         }
@@ -725,6 +740,13 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((r.hits.len(), r.hits[0].id.as_str()), (1, "c1"));
+    }
+
+    #[test]
+    fn list_height_bounds() {
+        assert_eq!(list_height(300.0), LIST_H_MIN);
+        assert_eq!(list_height(700.0), 500.0);
+        assert_eq!(list_height(1400.0), 1200.0);
     }
 
     #[test]
