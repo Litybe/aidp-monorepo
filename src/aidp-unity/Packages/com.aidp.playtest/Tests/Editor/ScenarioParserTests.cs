@@ -78,5 +78,13 @@ namespace Aidp.Playtest.Tests
             Assert.IsTrue(ScenarioParser.Parse("{\"id\":\"a\",\"clock\":\"game\"}").UsesGameClock);
             Assert.Throws<ScenarioParseException>(() => ScenarioParser.Parse("{\"id\":\"a\",\"clock\":\"wall\"}"));
         }
+
+        [Test]
+        public void CaptureMaxWidthDefaults1024AndZeroMeansFull()
+        {
+            Assert.AreEqual(1024, ScenarioParser.Parse("{\"id\":\"a\"}").CaptureMaxWidth);
+            Assert.AreEqual(0, ScenarioParser.Parse("{\"id\":\"a\",\"captureMaxWidth\":0}").CaptureMaxWidth);
+            Assert.Throws<ScenarioParseException>(() => ScenarioParser.Parse("{\"id\":\"a\",\"captureMaxWidth\":-1}"));
+        }
     }
 }

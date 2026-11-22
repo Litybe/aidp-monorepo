@@ -40,6 +40,10 @@ namespace Aidp.Playtest
             if (clock != PlaytestConstants.ClockReal && clock != PlaytestConstants.ClockGame)
                 throw new ScenarioParseException("'clock' must be \"real\" or \"game\"");
 
+            int captureMaxWidth = ReadInt(root[PlaytestConstants.KeyCaptureMaxWidth], PlaytestConstants.DefaultCaptureMaxWidth, PlaytestConstants.KeyCaptureMaxWidth);
+            if (captureMaxWidth < 0)
+                throw new ScenarioParseException("'captureMaxWidth' must be >= 0 (0 = full size)");
+
             var setup = new List<ScenarioCommand>();
             foreach ((JToken token, int index) in Items(root["setup"], "setup"))
                 setup.Add(ParseCommand(token, "setup[" + index + "]"));
@@ -52,7 +56,7 @@ namespace Aidp.Playtest
             foreach ((JToken token, int index) in Items(root["assert"], "assert"))
                 assertions.Add(ParseAssertion(token, "assert[" + index + "]"));
 
-            return new Scenario(id, scene, timeoutMs, setup, steps, assertions, clock);
+            return new Scenario(id, scene, timeoutMs, setup, steps, assertions, clock, captureMaxWidth);
         }
 
         private static IEnumerable<(JToken, int)> Items(JToken token, string name)
