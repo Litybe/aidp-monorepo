@@ -563,7 +563,11 @@ pub fn start_flow(
     settings: Option<Value>,
 ) -> anyhow::Result<Value> {
     let read = get(url, &format!("{TICKETS}/{ticket}"))?;
-    post(url, FLOWS_PATH, start_flow_body(&read, ticket, flow, settings)?)
+    post(
+        url,
+        FLOWS_PATH,
+        start_flow_body(&read, ticket, flow, settings)?,
+    )
 }
 
 /// Body of `POST /api/flows` from the reply of `GET /api/tickets/:key`
