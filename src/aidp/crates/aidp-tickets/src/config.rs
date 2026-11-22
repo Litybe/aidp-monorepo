@@ -9,10 +9,6 @@
 //! transition. Every section is modelled in full, matching
 //! [`Config::default`].
 
-use crate::models::constants::gateway::{
-    DEFAULT_AGENT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
-    DEFAULT_READ_ONLY_SESSIONS, GATEWAY_MIN_VALUE,
-};
 use crate::models::constants::github::{
     DEFAULT_KEY_PREFIX, DEFAULT_LABEL_PREFIX, DEFAULT_LIMIT, DEFAULT_SYNC_MINUTES,
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
@@ -264,6 +260,15 @@ impl Default for PixellabBudget {
 
 /// Model policy: route, then stage id, then the tier that stage runs on.
 pub use aidp_core::model_policy::ModelPolicy;
+pub use aidp_core::models::agents_settings::AgentsSettings;
+pub use aidp_core::models::cache_settings::CacheSettings;
+pub use aidp_core::models::doctor_tuning::DoctorTuning;
+pub use aidp_core::models::gateway_config::GatewayConfig;
+pub use aidp_core::models::memory_settings::MemorySettings;
+pub use aidp_core::models::network_settings::NetworkSettings;
+pub use aidp_core::models::programs_settings::ProgramsSettings;
+pub use aidp_core::models::source_weights::SourceWeights;
+pub use aidp_core::models::system_settings::SystemSettings;
 
 impl BudgetConfig {
     fn default_max_utilization_5h() -> f64 {
@@ -395,66 +400,6 @@ impl Default for DoctorConfig {
             prune_worktree_hours: Self::default_prune_worktree_hours(),
             fallback_model: None,
             harness_repos: std::collections::BTreeMap::new(),
-        }
-    }
-}
-
-/// Gateway tunables; every accessor clamps to at least 1 so a `0` cannot stall the daemon.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GatewayConfig {
-    /// Sessions live at once, across every project; more are queued.
-    #[serde(default = "GatewayConfig::default_max_live_sessions")]
-    pub max_live_sessions: usize,
-    /// Read-only (plan mode) sessions live at once per workspace.
-    #[serde(default = "GatewayConfig::default_read_only_sessions")]
-    pub read_only_sessions: usize,
-    /// SSE streams open at once.
-    #[serde(default = "GatewayConfig::default_max_open_streams")]
-    pub max_open_streams: usize,
-    /// Minutes a native agent job may run.
-    #[serde(default = "GatewayConfig::default_agent_job_timeout_minutes")]
-    pub agent_job_timeout_minutes: u32,
-}
-
-impl GatewayConfig {
-    fn default_max_live_sessions() -> usize {
-        DEFAULT_MAX_LIVE_SESSIONS
-    }
-    fn default_read_only_sessions() -> usize {
-        DEFAULT_READ_ONLY_SESSIONS
-    }
-    fn default_max_open_streams() -> usize {
-        DEFAULT_MAX_OPEN_STREAMS
-    }
-    fn default_agent_job_timeout_minutes() -> u32 {
-        DEFAULT_AGENT_JOB_TIMEOUT_MINUTES
-    }
-
-    pub fn max_live_sessions(&self) -> usize {
-        self.max_live_sessions.max(GATEWAY_MIN_VALUE)
-    }
-
-    pub fn read_only_sessions(&self) -> usize {
-        self.read_only_sessions.max(GATEWAY_MIN_VALUE)
-    }
-
-    pub fn max_open_streams(&self) -> usize {
-        self.max_open_streams.max(GATEWAY_MIN_VALUE)
-    }
-
-    pub fn agent_job_timeout_minutes(&self) -> u32 {
-        self.agent_job_timeout_minutes.max(1)
-    }
-}
-
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        GatewayConfig {
-            max_live_sessions: Self::default_max_live_sessions(),
-            read_only_sessions: Self::default_read_only_sessions(),
-            max_open_streams: Self::default_max_open_streams(),
-            agent_job_timeout_minutes: Self::default_agent_job_timeout_minutes(),
         }
     }
 }
@@ -676,6 +621,33 @@ pub struct Config {
     pub doctor: DoctorConfig,
     /// Ceilings and timeouts of the gateway daemon.
     pub gateway: GatewayConfig,
+    /// Executables the tools launch.
+    pub programs: ProgramsSettings,
+    /// Timeouts of the gateway's outgoing HTTP calls.
+    pub network: NetworkSettings,
+    /// Models and deadlines of the helper agents.
+    pub agents: AgentsSettings,
+    /// Retry, backoff and confidence thresholds of the pipeline doctor.
+    pub doctor_tuning: DoctorTuning,
+    /// Chunking, retrieval and cache limits of the memory.
+    pub memory: MemorySettings,
+    /// Lifetimes and sizes of the gateway's caches.
+    pub caches: CacheSettings,
+}
+
+impl Config {
+    /// The user-tunable sections the other crates read through [`aidp_core::settings::current`].
+    pub fn system(&self) -> SystemSettings {
+        SystemSettings {
+            programs: self.programs.clone(),
+            network: self.network.clone(),
+            gateway: self.gateway.clone(),
+            agents: self.agents.clone(),
+            doctor_tuning: self.doctor_tuning.clone(),
+            memory: self.memory.clone(),
+            caches: self.caches.clone(),
+        }
+    }
 }
 
 /// Load `config.yaml` from the vault's state directory. A missing file, an empty file, or a file
@@ -686,8 +658,16 @@ pub struct Config {
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
     match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => crate::store::cached_config(&dir),
-        Err(_) => Config::default(),
+        Ok(dir) => {
+            let config = crate::store::cached_config(&dir);
+            aidp_core::settings::install(config.system());
+            config
+        }
+        Err(_) => {
+            let config = Config::default();
+            aidp_core::settings::install(config.system());
+            config
+        }
     }
 }
 
@@ -697,13 +677,15 @@ pub fn load_dir(config_dir: &Path) -> Config {
 }
 
 fn load_file(file: &Path) -> Config {
-    match parse_config_file(file) {
+    let config = match parse_config_file(file) {
         Ok(config) => config,
         Err(message) => {
             tracing::warn!("{message}; falling back to defaults");
             Config::default()
         }
-    }
+    };
+    aidp_core::settings::install(config.system());
+    config
 }
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.

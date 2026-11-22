@@ -4,19 +4,21 @@
 # Usage : powershell -NoProfile -ExecutionPolicy Bypass -File D:\AIDP\start-daemon.ps1 [-LocalOnly]
 param([switch]$LocalOnly)
 
-$env:AIDP_GATEWAY_DIR = 'D:\AIDP\gateway'
-$env:AIDP_SKILL_ROOT = 'D:\AIDP\skill'
-$env:AIDP_VAULT = 'D:\AIDP\Vault'
-$env:AIDP_SOURCE_ROOT = 'D:\AIDP\src\aidp'
-$env:AIDP_ALLOWED_ROOTS = 'D:\CLAUDE_UNITY\mixandjam-celestemovement;D:\AIDP\Vault;C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug'
+$root = if ($env:AIDP_ROOT) { $env:AIDP_ROOT } else { 'D:\AIDP' }
+if (-not $env:AIDP_GATEWAY_DIR) { $env:AIDP_GATEWAY_DIR = Join-Path $root 'gateway' }
+if (-not $env:AIDP_SKILL_ROOT) { $env:AIDP_SKILL_ROOT = Join-Path $root 'skill' }
+if (-not $env:AIDP_VAULT) { $env:AIDP_VAULT = Join-Path $root 'Vault' }
+if (-not $env:AIDP_SOURCE_ROOT) { $env:AIDP_SOURCE_ROOT = Join-Path $root 'src\aidp' }
+if (-not $env:AIDP_ALLOWED_ROOTS) { $env:AIDP_ALLOWED_ROOTS = "D:\CLAUDE_UNITY\mixandjam-celestemovement;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug" }
 
-$pidFile = 'D:\AIDP\gateway\daemon.pid'
+$gatewayDir = $env:AIDP_GATEWAY_DIR
+$pidFile = Join-Path $gatewayDir 'daemon.pid'
 $old = Get-Content $pidFile -TotalCount 1 -ErrorAction SilentlyContinue
 if ($old -and (Get-Process -Id ([int]$old) -ErrorAction SilentlyContinue)) { "daemon déjà lancé (PID $old)"; exit 0 }
 
-$serveArgs = @('gateway', 'serve', '--ui-dir', 'D:\AIDP\src\aidp-studio\dist')
+$serveArgs = @('gateway', 'serve', '--ui-dir', (Join-Path $root 'src\aidp-studio\dist'))
 if (-not $LocalOnly) {
-    $tokenFile = 'D:\AIDP\gateway\ui-token.txt'
+    $tokenFile = Join-Path $gatewayDir 'ui-token.txt'
     if (-not (Test-Path $tokenFile)) {
         $bytes = New-Object byte[] 32
         [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -27,13 +29,13 @@ if (-not $LocalOnly) {
     $serveArgs += @('--bind', '0.0.0.0')
 }
 
-$p = Start-Process -PassThru -WindowStyle Hidden -FilePath 'D:\AIDP\bin\aidp.exe' -ArgumentList $serveArgs `
-  -RedirectStandardError 'D:\AIDP\gateway\daemon.err.log' -RedirectStandardOutput 'D:\AIDP\gateway\daemon.out.log'
+$p = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $root 'bin\aidp.exe') -ArgumentList $serveArgs `
+  -RedirectStandardError (Join-Path $gatewayDir 'daemon.err.log') -RedirectStandardOutput (Join-Path $gatewayDir 'daemon.out.log')
 $p.Id | Out-File -Encoding ascii $pidFile
 "daemon lancé (PID $($p.Id)) : http://127.0.0.1:3001/"
 if (-not $LocalOnly) {
     $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
         Select-Object -First 1).IPAddress
-    if ($ip) { "téléphone : http://${ip}:3001/ (jeton : D:\AIDP\gateway\ui-token.txt)" }
+    if ($ip) { "téléphone : http://${ip}:3001/ (jeton : $tokenFile)" }
 }

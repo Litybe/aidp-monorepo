@@ -893,6 +893,7 @@ fn serve_locked(
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
+        aidp_tickets::config::load(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
         let backfill_database = database;
         std::thread::spawn(move || {

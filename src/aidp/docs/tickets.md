@@ -342,7 +342,69 @@ gateway:                         # ceilings of the daemon, read per operation (n
   read_only_sessions: 3          # plan-mode sessions running at once per workspace
   max_open_streams: 64           # open SSE streams
   agent_job_timeout_minutes: 90  # minutes a native agent job may run
+  action_timeout_seconds: 300    # seconds a flow action may run unless it has its own limit
+  git_push_timeout_seconds: 900  # seconds a git push flow action may run
+  unity_refresh_timeout_seconds: 660  # seconds a Unity refresh flow action may run
+programs:                        # executables launched by the tools; blank counts as the default
+  git: git
+  gh: gh
+  powershell: powershell
+network:                         # timeouts of the gateway's outgoing HTTP calls (read at daemon start)
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 30
+  write_timeout_seconds: 30
+  long_read_timeout_seconds: 900 # long calls such as model downloads and streamed replies
+agents:                          # models and deadlines of helper agents
+  pr_fix_model: sonnet           # model of the PR fix sessions
+  distill_model: haiku           # model that distills transcripts into memories
+  distill_timeout_seconds: 180   # seconds a distillation may run
+  hook_deadline_seconds: 8       # seconds a memory hook may take before it gives up
+  embedding_model: potion-multilingual-128M  # embedding model of the memory (read at daemon start)
+doctor_tuning:                   # thresholds of the doctor's retries and verdicts
+  max_transient_retries: 2       # automatic retries of a transient failure per run
+  max_transient_retries_per_ticket: 6  # automatic retries per ticket
+  retry_backoff_base_ms: 120000  # base of the retry delay
+  investigation_retry_delay_ms: 900000  # wait before an investigation that failed is retried
+  max_investigation_failures: 2  # failed investigations before the doctor gives up on an incident
+  tick_seconds: 60               # seconds between doctor passes
+  waiting_external_minutes: 30   # minutes a flow may wait on an external party before it is stuck
+  min_confidence: 0.7            # lowest diagnosis confidence acted on (0 to 1)
+  unity_heartbeat_stale_seconds: 300  # age after which the Unity editor heartbeat is stale
+memory:                          # chunking, retrieval and cache limits of the memory
+  markdown_max_chars: 1200       # characters of a Markdown chunk
+  markdown_overlap_chars: 150    # overlap of two Markdown chunks (kept below the chunk size)
+  code_max_chars: 1800           # characters of a code chunk
+  max_file_bytes: 1000000        # larger files are not indexed
+  stale_after_days: 60           # days after which a memory is flagged stale
+  mmr_lambda: 0.7                # relevance against diversity of the results (0 to 1)
+  dedup_similarity: 0.55         # similarity above which two memories are duplicates (0 to 1)
+  busy_timeout_ms: 5000          # wait on a locked memory database
+  vector_cache_max_bytes: 268435456  # memory held by cached vector matrices
+  vector_cache_max_matrices: 4   # cached vector matrices
+  vector_cache_idle_minutes: 10  # idle minutes before a matrix is dropped
+  hook_max_chars: 9000           # characters a hook injects
+  hook_k: 12                     # results a hook injects
+  source_weights:                # score multiplier per source
+    memory: 1.5
+    bible: 1.2
+    doc: 1.0
+    code: 1.0
+    knowledge: 0.9
+    ticket: 0.7
+caches:                          # lifetimes of the gateway's caches
+  pr_status_ttl_ms: 20000        # PR status
+  pr_rules_ttl_ms: 3600000       # PR merge rules
+  squad_ttl_ms: 120000           # squad PR list
+  worktrees_ttl_seconds: 20
+  ticket_pr_ttl_seconds: 30
+  catalog_ttl_seconds: 30
+  memory_ttl_seconds: 10
+  swr_max_entries: 256           # entries kept per stale-while-revalidate cache
+  template_catalog_refresh_ms: 300000  # refresh of the template catalog
+  merge_probe_interval_ms: 600000      # interval of the merge-readiness probe
 ```
+
+Every number of `programs`, `network`, `gateway`, `agents`, `doctor_tuning`, `memory` and `caches` counts as 1 when set to 0 (ratios are clamped to 0..1), and a missing key keeps the value shown. They are applied process-wide each time `config.yaml` is loaded, so an edit is picked up without a restart, except `network` and `agents.embedding_model`, which are read at daemon start (restart to apply). The `memory` chunk-size keys (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) only affect files indexed after the change; a full re-index applies them everywhere.
 
 `gateway` is read by the daemon at each session start, queue replay, SSE stream and native agent job. `doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
 resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is `budget`, to compute
