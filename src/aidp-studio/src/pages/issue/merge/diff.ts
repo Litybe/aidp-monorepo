@@ -16,9 +16,17 @@ export const OPEN_BUDGET_LINES = 300
 /** Files listed before the « afficher les autres » button. */
 export const FILE_CAP = 60
 
-export function parseDiff(patch: string): DiffLine[] {
-  const lines = patch.replace(/\r\n/g, '\n').split('\n')
-  if (lines.at(-1) === '') lines.pop()
+/** Number of lines `parseDiff` yields, without building them. */
+export function countDiffLines(patch: string): number {
+  if (patch === '') return 0
+  let count = 1
+  for (let at = patch.indexOf('\n'); at !== -1; at = patch.indexOf('\n', at + 1)) count++
+  return patch.endsWith('\n') ? count - 1 : count
+}
+
+export function parseDiff(patch: string, limit?: number): DiffLine[] {
+  const lines = patch.replace(/\r\n/g, '\n').split('\n', limit)
+  if (lines.at(-1) === '' && lines.length < (limit ?? Infinity)) lines.pop()
   return lines.map((text): DiffLine => {
     if (text.startsWith('@@')) return { kind: 'hunk', text }
     if (text.startsWith('\\')) return { kind: 'note', text }

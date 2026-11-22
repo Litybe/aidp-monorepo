@@ -6,6 +6,7 @@ import {
   type DiffLine,
   initialOpen,
   isBinaryPath,
+  countDiffLines,
   parseDiff,
   STATUS_WORD,
 } from './diff'
@@ -21,8 +22,8 @@ const LINE_CLASS: Record<DiffLine['kind'], string> = {
 
 function DiffBody({ patch }: { patch: string }) {
   const [all, setAll] = useState(false)
-  const lines = useMemo(() => parseDiff(patch), [patch])
-  const shown = all ? lines : lines.slice(0, DIFF_LINE_CAP)
+  const total = useMemo(() => countDiffLines(patch), [patch])
+  const shown = useMemo(() => parseDiff(patch, all ? undefined : DIFF_LINE_CAP), [patch, all])
   return (
     <div className="border-t border-line">
       <pre className="overflow-x-auto py-1 font-mono text-xs leading-5">
@@ -32,13 +33,13 @@ function DiffBody({ patch }: { patch: string }) {
           </span>
         ))}
       </pre>
-      {lines.length > shown.length ? (
+      {total > shown.length ? (
         <button
           type="button"
           className="m-2 min-h-10 rounded border border-line px-3 text-sm text-ink-soft hover:bg-raised"
           onClick={() => setAll(true)}
         >
-          Afficher les {lines.length - shown.length} lignes suivantes
+          Afficher les {total - shown.length} lignes suivantes
         </button>
       ) : null}
     </div>
