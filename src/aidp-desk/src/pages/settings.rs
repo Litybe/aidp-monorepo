@@ -80,6 +80,7 @@ pub struct SettingsPage {
     last_frame: u64,
     routing: Option<RoutingUi>,
     models: Option<ModelsUi>,
+    system: Option<super::settings_system::SystemUi>,
     from: String,
     url: String,
     token: String,
@@ -117,7 +118,7 @@ fn strs(a: &[&str]) -> Vec<String> {
 }
 
 /// Save outcome line: error (with the daemon's validation messages), or what was saved.
-fn status_ui(ui: &mut Ui, state: &ActionState, saved: &str) {
+pub(super) fn status_ui(ui: &mut Ui, state: &ActionState, saved: &str) {
     match state {
         ActionState::Failed(e) => {
             ui.colored_label(Tone::Danger.color(), e.to_string());
@@ -130,7 +131,7 @@ fn status_ui(ui: &mut Ui, state: &ActionState, saved: &str) {
     }
 }
 
-fn saved_text(reply: &Value) -> String {
+pub(super) fn saved_text(reply: &Value) -> String {
     if reply.get("reloadRequired").and_then(Value::as_bool) == Some(true) {
         "Enregistré : redémarrage du daemon requis.".into()
     } else if reply.get("changed").and_then(Value::as_bool) == Some(false) {
@@ -140,7 +141,7 @@ fn saved_text(reply: &Value) -> String {
     }
 }
 
-fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(title).family(crate::theme::bold_family()));
@@ -151,7 +152,7 @@ fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Query error / loading line when there is nothing to draw yet.
-fn waiting<T>(ui: &mut Ui, q: &crate::store::Query<T>, what: &str) -> bool {
+pub(super) fn waiting<T>(ui: &mut Ui, q: &crate::store::Query<T>, what: &str) -> bool {
     if q.data.is_some() {
         return false;
     }
@@ -192,6 +193,7 @@ impl SettingsPage {
                 catalog_card(ui, cx);
                 notify_card(ui, cx);
                 self.connection_card(ui, cx);
+                super::settings_system::system_card(ui, cx, &mut self.system);
             });
     }
 
