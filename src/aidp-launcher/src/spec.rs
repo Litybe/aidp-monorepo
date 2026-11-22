@@ -423,8 +423,31 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, &t)?;
+    write_private(path, &t)?;
     Ok(t)
+}
+
+/// Mode of the token file on unix: owner read/write only.
+#[cfg(unix)]
+const TOKEN_FILE_MODE: u32 = 0o600;
+
+#[cfg(unix)]
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(TOKEN_FILE_MODE)
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(TOKEN_FILE_MODE))?;
+    f.write_all(text.as_bytes())
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
 }
 
 impl Spec {
@@ -666,6 +689,22 @@ mod tests {
         assert_eq!(ensure_token(&p).unwrap(), t);
         std::fs::write(&p, "abc\n").unwrap();
         assert_eq!(ensure_token(&p).unwrap(), "abc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("aidp-launcher-mode-{}", std::process::id()));
+        let p = d.join("ui-token.txt");
+        let _ = std::fs::remove_dir_all(&d);
+        ensure_token(&p).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&p), 0o600);
+        std::fs::write(&p, "").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        ensure_token(&p).unwrap();
+        assert_eq!(mode(&p), 0o600);
     }
 
     fn tmpdir(name: &str) -> PathBuf {

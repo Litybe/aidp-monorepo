@@ -76,9 +76,32 @@ impl Config {
             let _ = std::fs::create_dir_all(d);
         }
         if let Ok(s) = serde_json::to_string_pretty(&c) {
-            let _ = std::fs::write(p, s);
+            let _ = write_private(&p, &s);
         }
     }
+}
+
+/// Mode of the config file on unix: owner read/write only (it may hold the daemon token).
+#[cfg(unix)]
+const CONFIG_FILE_MODE: u32 = 0o600;
+
+#[cfg(unix)]
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(CONFIG_FILE_MODE)
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(CONFIG_FILE_MODE))?;
+    f.write_all(text.as_bytes())
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
 }
 
 /// Typed-ish key/value section of the config for pages. `set` marks it dirty; the app saves it once,
