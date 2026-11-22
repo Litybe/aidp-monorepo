@@ -829,7 +829,7 @@ impl RunExec {
             workspace: None,
         };
         let mut run = self.dispatcher.run_job(&job)?;
-        if self.store.view().autonomous {
+        if self.store.read_view(|view| view.autonomous) {
             if let Some(envelope) = blocked_reply(&run) {
                 let answers = auto_answers(&envelope.ask_user_questions);
                 job.prompt = format!("{}{}", job.prompt, retry_note(&answers));
@@ -1654,19 +1654,20 @@ impl RunExec {
 
     /// Publishes a run event; `stage` adds the row's status and reason.
     fn emit(&self, event: &str, stage: Option<&str>) {
-        let view = self.store.view();
-        let row = stage.and_then(|name| view.stage(name));
-        let payload = NativeRunEvent {
-            run_id: view.run_id.clone(),
-            ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
-            template_id: view.template_id.clone(),
-            status: view.status,
-            stage: stage.map(str::to_string),
-            stage_status: row.map(|found| found.status),
-            reason: row
-                .and_then(|found| found.reason.clone())
-                .or_else(|| view.reason.clone()),
-        };
+        let payload = self.store.read_view(|view| {
+            let row = stage.and_then(|name| view.stage(name));
+            NativeRunEvent {
+                run_id: view.run_id.clone(),
+                ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
+                template_id: view.template_id.clone(),
+                status: view.status,
+                stage: stage.map(str::to_string),
+                stage_status: row.map(|found| found.status),
+                reason: row
+                    .and_then(|found| found.reason.clone())
+                    .or_else(|| view.reason.clone()),
+            }
+        });
         self.deps
             .bus
             .emit(event, serde_json::to_value(&payload).unwrap_or(Value::Null));

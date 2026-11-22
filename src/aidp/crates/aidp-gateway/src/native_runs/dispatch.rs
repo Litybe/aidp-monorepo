@@ -239,7 +239,7 @@ impl Dispatcher {
             .iter()
             .find(|state| state.name == stage)
             .map(|state| state.stage_dir.clone())
-            .unwrap_or_else(|| self.store.view().run_dir.join(stage))
+            .unwrap_or_else(|| self.store.run_dir().join(stage))
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -387,7 +387,7 @@ impl Dispatcher {
         resume_from: Option<&str>,
         usage: &mut Option<StageUsage>,
     ) -> anyhow::Result<Option<AwaitedSession>> {
-        let request = self.store.view().request;
+        let request = self.store.request();
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);
