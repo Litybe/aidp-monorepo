@@ -2,7 +2,7 @@
 
 A Claude Code mod with two modules, loaded through `hooks/index.js` (hooks.json takes a single module path).
 
-- `condense.js`: after a Bash call, output over 4000 chars is replaced by the error/warning lines (+-2 lines of context), the first 20 and last 40 lines, with `[... N lines omitted ...]` markers. The full output is saved under the session scratchpad (`aidp-mod/*.log`) and the path is the last line. Errored calls and non-Bash tools pass through untouched.
+- `condense.js`: after a Bash call, output over 4000 chars is replaced by the error/warning lines (+-2 lines of context), the first 20 and last 40 lines, with `[... N lines omitted ...]` markers. The full output is saved under the session scratchpad (`aidp-mod/*.log`) and the path is the last line. Failed calls are condensed the same way. Non-Bash tools pass through untouched.
 - `route.js`: sticky Haiku routing of read-only subagents via `turn.step`, with a usage JSONL log.
 
 ## Dev load
