@@ -1535,12 +1535,8 @@ fn bound_body(declared_len: Option<usize>, max: usize) -> BodyBound {
 
 /// Reads what is left of the body through a fixed buffer, required before every respond:
 /// dropping an unread request allocates the size the client announced.
-/// Reading stops at `limit` bytes, so an oversized body cannot keep the worker busy.
-fn drain_body(req: &mut Request, limit: usize) {
-    let _ = std::io::copy(
-        &mut req.as_reader().take(limit as u64),
-        &mut std::io::sink(),
-    );
+fn drain_body(req: &mut Request) {
+    let _ = std::io::copy(req.as_reader(), &mut std::io::sink());
 }
 
 /// Hostname of a `Host` header value or an origin: scheme, port and IPv6 brackets removed.
@@ -1735,19 +1731,19 @@ fn handle(app: Arc<App>, mut req: Request) {
     let mut stop_after_reply = false;
     let reply = match decision {
         Gate::ForbiddenOrigin => {
-            drain_body(&mut req, app.max_body_bytes);
+            drain_body(&mut req);
             err(HTTP_FORBIDDEN, FORBIDDEN_ORIGIN_MESSAGE)
         }
         Gate::Unauthorized => {
-            drain_body(&mut req, app.max_body_bytes);
+            drain_body(&mut req);
             err(HTTP_UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
         }
         Gate::ReadOnly => {
-            drain_body(&mut req, app.max_body_bytes);
+            drain_body(&mut req);
             err(HTTP_FORBIDDEN, READ_ONLY_MESSAGE)
         }
         Gate::Allow if is_shutdown_route(&method, &segs_for_gate) => {
-            drain_body(&mut req, app.max_body_bytes);
+            drain_body(&mut req);
             if shutdown_peer_allowed(req.remote_addr().map(|peer| peer.ip())) {
                 stop_after_reply = true;
                 let already_stopping = app.stopping.load(Ordering::SeqCst);
@@ -1770,7 +1766,7 @@ fn handle(app: Arc<App>, mut req: Request) {
         }
         Gate::Allow => {
             let body = read_body(&mut req, &method, app.max_body_bytes);
-            drain_body(&mut req, app.max_body_bytes);
+            drain_body(&mut req);
             match body {
                 Err(r) => r,
                 Ok((body_json, raw)) => {
