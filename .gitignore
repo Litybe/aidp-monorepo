@@ -10,7 +10,9 @@ src/aidp-studio-cache/
 src/aidp-studio-memory-model/
 node_modules/
 dist/
-.claude/
+.claude/*
+!.claude/skills/
+!.claude/agents/
 !src/aidp/crates/aidp-memory/tests/fixtures/**/.claude/
 graphify-out/
 *.log
