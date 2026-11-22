@@ -460,11 +460,9 @@ fn step_list(
     let _ = t;
 }
 
-/// Width from which a row's metrics are right-aligned; below it they wrap inline.
-const WIDE_ROW_W: f32 = 520.0;
-
+/// Width from which a row's metrics are right-aligned (`BP_COMPACT`); below it they wrap inline.
 fn row(ui: &mut Ui, f: impl FnOnce(&mut Ui, bool)) {
-    if ui.available_width() >= WIDE_ROW_W {
+    if ui.available_width() >= theme::BP_COMPACT {
         ui.horizontal(|ui| f(ui, true));
     } else {
         ui.horizontal_wrapped(|ui| f(ui, false));
@@ -487,11 +485,9 @@ fn metrics(ui: &mut Ui, wide: bool, items: Vec<String>) {
 }
 
 const SIDEBAR_W: f32 = 210.0;
-/// Below this width the summary sidebar stacks above the step list.
-const STACK_BELOW: f32 = 720.0;
-
+/// Below `BP_STACK` the summary sidebar stacks above the step list.
 fn is_stacked(avail: f32) -> bool {
-    avail < STACK_BELOW
+    avail < theme::BP_STACK
 }
 
 fn job_duration(job: &Job, now: f64) -> String {
@@ -750,8 +746,8 @@ mod tests {
 
     #[test]
     fn sidebar_stacks_when_narrow() {
-        assert!(is_stacked(719.0));
-        assert!(!is_stacked(720.0));
+        assert!(is_stacked(theme::BP_STACK - 1.0));
+        assert!(!is_stacked(theme::BP_STACK));
     }
 
     #[test]

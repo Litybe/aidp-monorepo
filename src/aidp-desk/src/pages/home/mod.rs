@@ -172,7 +172,7 @@ impl HomePage {
                     ui.add_space(theme::CARD_GAP);
                     active_card(ui, cx, &list.0, &sum, tickets.data.is_none());
                 };
-                if total < 760.0 {
+                if total < theme::BP_STACK {
                     section(ui, false);
                     ui.add_space(theme::CARD_GAP);
                     section(ui, true);
@@ -281,9 +281,9 @@ impl HomePage {
                 ),
             ];
             let w = ui.available_width();
-            let per = if w < 480.0 {
+            let per = if w < theme::BP_COMPACT {
                 2
-            } else if w < 720.0 {
+            } else if w < theme::BP_STACK {
                 3
             } else {
                 5

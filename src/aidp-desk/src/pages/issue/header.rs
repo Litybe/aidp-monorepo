@@ -119,7 +119,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                     cx.open_ticket_run_dialog(&ticket.key);
                 }
             };
-            if ui.available_width() < 520.0 {
+            if ui.available_width() < theme::BP_COMPACT {
                 right(ui);
             } else {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);

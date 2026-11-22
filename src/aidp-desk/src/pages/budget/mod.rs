@@ -289,7 +289,7 @@ impl BudgetPage {
                 ui.add_space(theme::GAP);
                 self.chart(ui, cx, "Tokens par jour", "day", Kind::Days);
                 ui.add_space(theme::GAP);
-                if ui.available_width() < 720.0 {
+                if ui.available_width() < theme::BP_STACK {
                     self.chart(ui, cx, "Par route", "route", Kind::Plain);
                     self.chart(ui, cx, "Par stage", "stage", Kind::Plain);
                     self.chart(ui, cx, "Par modèle", "model", Kind::Plain);
@@ -303,7 +303,7 @@ impl BudgetPage {
                 ui.add_space(theme::GAP);
                 self.top_issues(ui, cx);
                 ui.add_space(theme::GAP);
-                if ui.available_width() < 720.0 {
+                if ui.available_width() < theme::BP_STACK {
                     self.pixellab(ui, cx);
                     ui.add_space(theme::GAP);
                     self.anomalies(ui, cx);
@@ -332,7 +332,7 @@ impl BudgetPage {
             ui::query_ui(ui, &q, |ui, b| {
                 let inputs = gauge_inputs(Some(b), last.as_ref());
                 let now = format::now_ms();
-                if ui.available_width() < 560.0 {
+                if ui.available_width() < theme::BP_NARROW {
                     gauge_large(ui, "5h", inputs.source, &inputs.five_hour, now);
                     gauge_large(ui, "7j", inputs.source, &inputs.seven_day, now);
                 } else {
