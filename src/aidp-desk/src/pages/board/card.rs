@@ -217,15 +217,12 @@ pub fn draw(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().interact_size.y = 20.0;
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
-                        ui.scope(|ui| {
-                            ui.spacing_mut().interact_size.x = 24.0;
-                            ui.menu_button("…", |ui| {
-                                ui.spacing_mut().interact_size.y = theme::BTN_H;
-                                menu(ui, t, env, out)
-                            })
-                            .response
-                            .on_hover_text(format!("Actions {number}"));
-                        });
+                        ui.menu_button("…", |ui| {
+                            ui.spacing_mut().interact_size.y = theme::BTN_H;
+                            menu(ui, t, env, out)
+                        })
+                        .response
+                        .on_hover_text(format!("Actions {number}"));
                         if bug {
                             ui::pill(ui, "BUG", Tone::Danger)
                                 .on_hover_text("Bug : lane dédiée, testé en priorité");
@@ -285,43 +282,28 @@ fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {
         .and_then(|f| f.step_id.as_deref().filter(|s| !s.is_empty()))
         .or_else(|| flow.and_then(|f| f.phase.as_deref().filter(|s| !s.is_empty())));
     let cost = env.costs.get(&t.key);
-    let mut full = Vec::new();
-    let resp = ui.horizontal(|ui| {
+    ui.horizontal(|ui| {
         if let Some(r) = &reason {
-            let short = if r.chars().count() > 24 {
-                format!("{}…", r.chars().take(23).collect::<String>())
-            } else {
-                r.to_string()
-            };
-            ui::pill(ui, &short, Tone::Warn).on_hover_text(r.as_str());
+            ui::pill(ui, r, Tone::Warn);
         } else if let Some((label, tone)) = flow.and_then(|f| flow_pill(&f.status)) {
             ui::pill(ui, label, tone);
+        }
+        if let Some(s) = step {
+            ui.label(RichText::new(s).monospace().small().color(th.ink_soft));
         }
         if let Some(f) = flow.filter(|f| ACTIVE_FLOW.contains(&f.status.as_str())) {
             let el = format::elapsed(f.started_at.as_deref(), None, env.now);
             if !el.is_empty() {
                 env.live.set(true);
-                ui.label(RichText::new(&el).small().color(th.ink_muted));
-                full.push(el);
+                ui.label(RichText::new(el).small().color(th.ink_muted));
             }
         }
         for s in [cost_label(cost), turns_label(flow, cost)] {
             if !s.is_empty() {
-                ui.label(RichText::new(&s).small().color(th.ink_muted));
-                full.push(s);
+                ui.label(RichText::new(s).small().color(th.ink_muted));
             }
         }
-        if let Some(s) = step {
-            full.push(s.to_string());
-            ui.add(
-                egui::Label::new(RichText::new(s).monospace().small().color(th.ink_soft))
-                    .truncate(),
-            );
-        }
     });
-    if !full.is_empty() {
-        resp.response.on_hover_text(full.join(" · "));
-    }
 }
 
 fn menu(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {

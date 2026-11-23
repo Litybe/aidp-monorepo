@@ -195,7 +195,7 @@ fn body(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
             );
         });
         row(ui, "Chemin", |ui| {
-            ui.add(egui::Label::new(RichText::new(&m.path).monospace()).wrap());
+            ui.add(egui::Label::new(RichText::new(&m.path).monospace()));
         });
         if let Some(l) = m.loaded_at.as_deref() {
             row(ui, "Chargé le", |ui| {

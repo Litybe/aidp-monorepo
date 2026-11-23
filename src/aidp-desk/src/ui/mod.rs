@@ -356,17 +356,14 @@ pub fn query_ui<T>(ui: &mut Ui, q: &Query<T>, add: impl FnOnce(&mut Ui, &T)) -> 
     let mut retry = false;
     if let (Some(e), State::Error) = (&q.error, q.state) {
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(if e.is_not_found() {
-                        "bientôt disponible".to_string()
-                    } else {
-                        e.to_string()
-                    })
-                    .color(Tone::Danger.color()),
-                )
-                .wrap(),
-            );
+            ui.add(egui::Label::new(
+                egui::RichText::new(if e.is_not_found() {
+                    "bientôt disponible".to_string()
+                } else {
+                    e.to_string()
+                })
+                .color(Tone::Danger.color()),
+            ));
             retry = ui.button("Réessayer").clicked();
         });
     }

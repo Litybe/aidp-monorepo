@@ -467,13 +467,10 @@ impl ArtPage {
         ui::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(title_of(run.ticket.as_deref().unwrap_or("")))
-                            .family(crate::theme::bold_family()),
-                    )
-                    .wrap(),
-                );
+                ui.add(egui::Label::new(
+                    RichText::new(title_of(run.ticket.as_deref().unwrap_or("")))
+                        .family(crate::theme::bold_family()),
+                ));
                 ui::muted(
                     ui,
                     &format!(

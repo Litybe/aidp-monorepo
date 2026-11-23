@@ -1,5 +1,5 @@
 //! Cost: pure helpers (header label, run / stage sums) and the « Coûts » tab.
-use super::util::plural;
+use super::util::{hbar, plural};
 use crate::api::types::issue::{CostAmount, IssueCost, TicketCostSummary};
 use crate::api::types::RunStage;
 use crate::cx::Cx;
@@ -79,6 +79,7 @@ fn group_table(
             .family(crate::theme::bold_family()),
     );
     egui::ScrollArea::horizontal()
+        .scroll_bar_visibility(hbar(ui))
         .id_salt(("cost-scroll", title))
         .show(ui, |ui| {
             egui::Grid::new(("cost", title))
@@ -123,6 +124,7 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
             return;
         }
         egui::ScrollArea::horizontal()
+            .scroll_bar_visibility(hbar(ui))
             .id_salt("cost-total-scroll")
             .show(ui, |ui| {
                 egui::Grid::new("cost-total").striped(true).show(ui, |ui| {
@@ -178,6 +180,7 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
                             return;
                         }
                         egui::ScrollArea::horizontal()
+                            .scroll_bar_visibility(hbar(ui))
                             .id_salt(("cost-stages-scroll", &r.run_id))
                             .show(ui, |ui| {
                                 egui::Grid::new(("cost-stages", &r.run_id))

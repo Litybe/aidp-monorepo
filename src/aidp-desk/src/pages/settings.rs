@@ -288,44 +288,42 @@ impl SettingsPage {
                         .collect()
                 })
                 .unwrap_or_default();
-            egui::ScrollArea::horizontal()
-                .id_salt("models-scroll")
-                .show(ui, |ui| {
-                    egui::Grid::new("models-grid").striped(true).show(ui, |ui| {
-                        ui::muted(ui, "Stage");
-                        for r in &routes {
-                            ui::muted(ui, r);
-                        }
-                        ui::muted(ui, "Moy. tokens / session");
-                        ui.end_row();
-                        for stage in forms::stage_rows(&s.stages, &m.models) {
-                            ui.label(&stage);
-                            for route in &routes {
-                                let cur = m
-                                    .models
-                                    .get(route)
-                                    .and_then(|st| st.get(&stage))
-                                    .cloned()
-                                    .unwrap_or_default();
-                                if let Some(v) =
-                                    pick(ui, ("model", route, &stage), &cur, &tiers, "défaut")
-                                {
-                                    m.models
-                                        .entry(route.clone())
-                                        .or_default()
-                                        .insert(stage.clone(), v);
-                                }
+            hscroll(ui).id_salt("models-scroll").show(ui, |ui| {
+                egui::Grid::new("models-grid").striped(true).show(ui, |ui| {
+                    ui::muted(ui, "Stage");
+                    for r in &routes {
+                        ui::muted(ui, r);
+                    }
+                    ui::muted(ui, "Moy. tokens / session");
+                    ui.end_row();
+                    for stage in forms::stage_rows(&s.stages, &m.models) {
+                        ui.label(&stage);
+                        for route in &routes {
+                            let cur = m
+                                .models
+                                .get(route)
+                                .and_then(|st| st.get(&stage))
+                                .cloned()
+                                .unwrap_or_default();
+                            if let Some(v) =
+                                pick(ui, ("model", route, &stage), &cur, &tiers, "défaut")
+                            {
+                                m.models
+                                    .entry(route.clone())
+                                    .or_default()
+                                    .insert(stage.clone(), v);
                             }
-                            ui::muted(
-                                ui,
-                                &averages
-                                    .get(stage.as_str())
-                                    .map_or("—".to_string(), |a| crate::format::tokens(*a)),
-                            );
-                            ui.end_row();
                         }
-                    });
+                        ui::muted(
+                            ui,
+                            &averages
+                                .get(stage.as_str())
+                                .map_or("—".to_string(), |a| crate::format::tokens(*a)),
+                        );
+                        ui.end_row();
+                    }
                 });
+            });
             ui.horizontal_wrapped(|ui| {
                 let pending = state == ActionState::Pending;
                 if ui
@@ -409,41 +407,39 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
     } else {
         let mut remove = None;
         let names: Vec<String> = r.form.repos.keys().cloned().collect();
-        egui::ScrollArea::horizontal()
-            .id_salt("repos-scroll")
-            .show(ui, |ui| {
-                egui::Grid::new("repos-grid").striped(true).show(ui, |ui| {
-                    for h in ["Cible", "Flow", "Template", "Route", "Track", ""] {
-                        ui::muted(ui, h);
+        hscroll(ui).id_salt("repos-scroll").show(ui, |ui| {
+            egui::Grid::new("repos-grid").striped(true).show(ui, |ui| {
+                for h in ["Cible", "Flow", "Template", "Route", "Track", ""] {
+                    ui::muted(ui, h);
+                }
+                ui.end_row();
+                for name in &names {
+                    ui.label(name);
+                    let get = |r: &RoutingUi, f: &str| {
+                        r.form.repos[name]
+                            .get(f)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    for (field, ids, empty) in [
+                        ("flow", flow_ids.to_vec(), "flow : aucun"),
+                        ("template", template_ids.to_vec(), "template : aucun"),
+                        ("route", strs(&ROUTES), "route : nom"),
+                        ("track", strs(&TRACKS), "track : défaut"),
+                    ] {
+                        let cur = get(r, field);
+                        if let Some(v) = pick(ui, ("repo", name, field), &cur, &ids, empty) {
+                            r.form.set_field(name, field, &v);
+                        }
+                    }
+                    if ui.button("Retirer").clicked() {
+                        remove = Some(name.clone());
                     }
                     ui.end_row();
-                    for name in &names {
-                        ui.label(name);
-                        let get = |r: &RoutingUi, f: &str| {
-                            r.form.repos[name]
-                                .get(f)
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string()
-                        };
-                        for (field, ids, empty) in [
-                            ("flow", flow_ids.to_vec(), "flow : aucun"),
-                            ("template", template_ids.to_vec(), "template : aucun"),
-                            ("route", strs(&ROUTES), "route : nom"),
-                            ("track", strs(&TRACKS), "track : défaut"),
-                        ] {
-                            let cur = get(r, field);
-                            if let Some(v) = pick(ui, ("repo", name, field), &cur, &ids, empty) {
-                                r.form.set_field(name, field, &v);
-                            }
-                        }
-                        if ui.button("Retirer").clicked() {
-                            remove = Some(name.clone());
-                        }
-                        ui.end_row();
-                    }
-                });
+                }
             });
+        });
         if let Some(n) = remove {
             r.form.repos.remove(&n);
         }
@@ -598,22 +594,20 @@ fn project_card(ui: &mut Ui, cx: &mut Cx) {
     let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
     section(ui, "Projet et chemins", |ui| {
         if let Some(s) = &status {
-            egui::ScrollArea::horizontal()
-                .id_salt("paths-scroll")
-                .show(ui, |ui| {
-                    egui::Grid::new("daemon-paths").show(ui, |ui| {
-                        for (k, v) in [
-                            ("Vault", s.vault.clone().unwrap_or("désactivé".into())),
-                            ("État du daemon", s.state_dir.clone()),
-                            ("Skill", s.skill_root.clone().unwrap_or("—".into())),
-                            ("Démarré", s.started_at.clone()),
-                        ] {
-                            ui::muted(ui, k);
-                            ui.label(v);
-                            ui.end_row();
-                        }
-                    });
+            hscroll(ui).id_salt("paths-scroll").show(ui, |ui| {
+                egui::Grid::new("daemon-paths").show(ui, |ui| {
+                    for (k, v) in [
+                        ("Vault", s.vault.clone().unwrap_or("désactivé".into())),
+                        ("État du daemon", s.state_dir.clone()),
+                        ("Skill", s.skill_root.clone().unwrap_or("—".into())),
+                        ("Démarré", s.started_at.clone()),
+                    ] {
+                        ui::muted(ui, k);
+                        ui.label(v);
+                        ui.end_row();
+                    }
                 });
+            });
         }
         if let Some(list) = &projects {
             ui.add_space(4.0);
@@ -626,7 +620,6 @@ fn project_card(ui: &mut Ui, cx: &mut Cx) {
                     .map_or("Tous les projets", |p| p.name.as_str());
                 egui::ComboBox::from_id_salt("settings-project")
                     .selected_text(shown)
-                    .truncate()
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut *cx.project, None, "Tous les projets");
                         for p in &list.0 {
@@ -639,9 +632,8 @@ fn project_card(ui: &mut Ui, cx: &mut Cx) {
                     ui.label(&p.name);
                     ui.add(
                         egui::Label::new(RichText::new(&p.path).color(theme::get().ink_faint))
-                            .truncate(),
-                    )
-                    .on_hover_text(&p.path);
+                            .wrap(),
+                    );
                 });
             }
         }
@@ -684,6 +676,17 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
             });
         }
     });
+}
+
+/// Zone défilante horizontale ; sans barre quand elle démarre sous la zone visible (egui
+/// ramène sinon sa barre dans le clip, interactive, alors que la zone est hors écran).
+fn hscroll(ui: &Ui) -> egui::ScrollArea {
+    let a = egui::ScrollArea::horizontal();
+    if ui.cursor().top() >= ui.clip_rect().bottom() {
+        a.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+    } else {
+        a
+    }
 }
 
 #[cfg(test)]

@@ -630,12 +630,12 @@ impl Shell {
                         ui.add(
                             egui::Label::new(RichText::new(&label).font(theme::bold(14.0)))
                                 .truncate(),
-                        )
-                        .on_hover_text(&label);
+                        );
                     } else {
                         ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
                     }
-                    let narrow = ui.available_width() < theme::BP_COMPACT;
+                    // "+" seul seulement si la place restante pour le groupe de droite est vraiment courte.
+                    let narrow = ui.available_width() < 280.0;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui::primary_button(ui, if narrow { "+" } else { "+ Nouveau run" })
                             .on_hover_text("Nouveau run (palette : Ctrl+K)")

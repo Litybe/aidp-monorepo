@@ -429,8 +429,6 @@ fn pick<'a>(
     options: impl Iterator<Item = (&'a str, &'a str)>,
 ) {
     egui::ComboBox::from_id_salt(id)
-        .width(160.0_f32.min(ui.available_width()))
-        .truncate()
         .selected_text(if shown.is_empty() { all } else { shown })
         .show_ui(ui, |ui| {
             ui.selectable_value(current, String::new(), all);
@@ -453,8 +451,10 @@ fn col_width(avail: f32, cols: usize) -> f32 {
     if shared >= COL_MIN {
         return shared.floor().min(COL_MAX);
     }
-    let visible = ((avail + gap) / (COL_PREF + gap)).floor().max(1.0);
-    ((avail + gap) / visible - gap).clamp(COL_MIN, COL_MAX)
+    let n = ((avail + gap) / (COL_MIN + gap)).floor().max(1.0);
+    ((avail - (n - 1.0) * gap) / n)
+        .floor()
+        .clamp(COL_MIN, COL_MAX)
 }
 
 fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &mut Vec<Cmd>) {
@@ -531,10 +531,12 @@ mod col_tests {
 
     #[test]
     fn col_width_shares_or_scrolls() {
+        // Assez de place : on partage (cols = 3, gap 12) puis plafond COL_MAX.
         assert_eq!(col_width(10_000.0, 3), COL_MAX);
-        let w = col_width(1000.0, 3);
-        assert!((COL_MIN..=COL_MAX).contains(&w));
-        let w = col_width(900.0, 9);
-        assert!((COL_MIN..=COL_MAX).contains(&w));
+        assert_eq!(col_width(1148.0, 5), 220.0); // (1148 - 48) / 5 = 220 pile
+                                                 // Défilement : n = floor((avail + 12) / 232) colonnes entières.
+        assert_eq!(col_width(536.0, 5), 262.0); // n = 2, (536 - 12) / 2
+        assert_eq!(col_width(1104.0, 5), 267.0); // n = 4, (1104 - 36) / 4
+        assert_eq!(col_width(100.0, 5), COL_MIN); // n = 1, clampé
     }
 }

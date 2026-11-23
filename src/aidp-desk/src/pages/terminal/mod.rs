@@ -650,7 +650,8 @@ impl TerminalPage {
         }
         if !self.side_sized {
             self.side_sized = true;
-            self.side = side_default(ui.available_width());
+            // Sous BP_NARROW le panneau des sessions démarre masqué (le bouton de la barre l'ouvre).
+            self.side = ui.available_width() >= theme::BP_NARROW;
         }
         if self.side {
             egui::SidePanel::left(ui.id().with("term_side"))
@@ -915,21 +916,36 @@ impl TerminalPage {
             let focused = t.id == self.active;
             let mut body = rect;
             if t.dead() {
-                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 26.0));
-                body.min.y += 26.0;
+                let err_msg = t.err.as_ref().map(|e| format!("Échec du lancement : {e}"));
+                let err_w = (rect.width() - 110.0).max(60.0);
+                let bar_h = err_msg.as_ref().map_or(26.0, |m| {
+                    let g = ui.fonts(|f| {
+                        f.layout(
+                            m.clone(),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            egui::Color32::WHITE,
+                            err_w,
+                        )
+                    });
+                    (g.size().y + 8.0).max(26.0)
+                });
+                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), bar_h));
+                body.min.y += bar_h;
                 let mut b = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(bar)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 match (&t.err, t.exit()) {
-                    (Some(e), _) => {
-                        let msg = format!("Échec du lancement : {e}");
-                        b.add(
-                            egui::Label::new(RichText::new(&msg).color(Tone::Danger.color()))
-                                .truncate(),
-                        )
-                        .on_hover_text(msg);
+                    (Some(_), _) => {
+                        let msg = err_msg.as_deref().unwrap_or_default();
+                        b.scope(|b| {
+                            b.set_max_width(err_w);
+                            b.add(
+                                egui::Label::new(RichText::new(msg).color(Tone::Danger.color()))
+                                    .wrap(),
+                            );
+                        });
                     }
                     (_, Some(c)) => {
                         let tone = if c == 0 { Tone::Muted } else { Tone::Danger };
@@ -996,7 +1012,7 @@ impl TerminalPage {
                 (Src::Trees, "Worktrees"),
             ],
         );
-        let w = ui.available_width() - 46.0;
+        let w = ui.available_width();
         ui::search_field(ui, &mut self.q, "Rechercher…", w);
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
@@ -1009,7 +1025,6 @@ impl TerminalPage {
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("term_proj")
                 .selected_text(pname(&self.project))
-                .truncate()
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.project, None, "Tous les projets");
                     for p in &projects {
@@ -1094,9 +1109,8 @@ impl TerminalPage {
             if !r.sub.is_empty() {
                 ui.add(
                     egui::Label::new(RichText::new(&r.sub).color(crate::theme::get().ink_muted))
-                        .truncate(),
-                )
-                .on_hover_text(&r.sub);
+                        .wrap(),
+                );
             }
             if let Some(ms) = crate::format::parse_rfc3339(&r.when) {
                 ui::muted(ui, &crate::format::relative(ms, crate::format::now_ms()));
@@ -1154,9 +1168,8 @@ impl TerminalPage {
                 ui.label(RichText::new(&title).family(crate::theme::bold_family()));
                 ui.add(
                     egui::Label::new(RichText::new(&sub).color(crate::theme::get().ink_muted))
-                        .truncate(),
-                )
-                .on_hover_text(&sub);
+                        .wrap(),
+                );
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Nouvelle session Claude").clicked() {
                         self.open_new(cx.ctx, &path, &title);
@@ -1173,20 +1186,9 @@ impl TerminalPage {
 /// Longest tab title before it is elided.
 const TAB_TITLE_MAX: f32 = 180.0;
 
-/// Below `BP_NARROW` pane width the sessions panel starts hidden (the toolbar toggle still opens it).
-fn side_default(width: f32) -> bool {
-    width >= theme::BP_NARROW
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn side_hidden_when_narrow() {
-        assert!(!side_default(theme::BP_NARROW - 1.0));
-        assert!(side_default(theme::BP_NARROW));
-    }
 
     #[test]
     fn layout_round_trip() {

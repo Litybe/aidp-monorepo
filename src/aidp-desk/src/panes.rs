@@ -859,11 +859,7 @@ fn leaf(id: u32, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
     let Some(sl) = v.slots.get_mut(&slot_id) else {
         return;
     };
-    let margin = if body.width() < theme::BP_NARROW {
-        12.0
-    } else {
-        theme::PAGE_MARGIN as f32
-    };
+    let margin = theme::PAGE_MARGIN as f32;
     let inner = body.shrink2(vec2(margin, theme::PAD));
     let mut child = ui.new_child(
         UiBuilder::new()

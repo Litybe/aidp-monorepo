@@ -458,15 +458,15 @@ fn step_list(
 }
 
 /// Width from which a row's metrics are right-aligned (`BP_COMPACT`); below it they wrap inline.
-/// `items` are given rightmost first. Wide: metrics are laid out first, then `left` takes the remaining space.
-fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
+/// `items` are given rightmost first. Wide: metrics are laid out first, then `left` wraps in the remaining space.
+pub(super) fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
     if ui.available_width() >= theme::BP_COMPACT {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for m in &items {
                     ui::muted(ui, m);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), left);
+                ui.horizontal_wrapped(left);
             });
         });
     } else {
@@ -479,11 +479,7 @@ fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
     }
 }
 
-const SIDEBAR_W: f32 = 210.0;
-/// Below `BP_COMPACT` the summary sidebar stacks above the step list.
-fn is_stacked(avail: f32) -> bool {
-    avail < theme::BP_COMPACT
-}
+const SUMMARY_W: f32 = 210.0;
 
 fn job_duration(job: &Job, now: f64) -> String {
     dur(job.started_at, job.ended_at, now)
@@ -514,12 +510,13 @@ pub fn timeline(
         return;
     };
     let t = theme::get();
-    let stacked = is_stacked(ui.available_width());
+    // Below `BP_NARROW` the summary sidebar stacks above the step list.
+    let stacked = ui.available_width() < theme::BP_NARROW;
     let side = |ui: &mut Ui, st: &mut TimelineState| {
         ui.set_width(if stacked {
             ui.available_width()
         } else {
-            SIDEBAR_W.min(ui.available_width())
+            SUMMARY_W.min(ui.available_width())
         });
         ui::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -737,12 +734,6 @@ mod tests {
         o.insert("warnings".to_string(), serde_json::json!(["a", 2]));
         assert_eq!(warnings_of(&o), vec!["a", "2"]);
         assert!(warnings_of(&HashMap::new()).is_empty());
-    }
-
-    #[test]
-    fn sidebar_stacks_when_narrow() {
-        assert!(is_stacked(theme::BP_COMPACT - 1.0));
-        assert!(!is_stacked(theme::BP_COMPACT));
     }
 
     #[test]

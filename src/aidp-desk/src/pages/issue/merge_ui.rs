@@ -90,6 +90,7 @@ fn criteria_table(ui: &mut Ui, rows: &[CriterionRow]) {
     }
     let t = theme::get();
     egui::ScrollArea::horizontal()
+        .scroll_bar_visibility(super::util::hbar(ui))
         .id_salt("criteria_scroll")
         .show(ui, |ui| {
             egui::Grid::new("criteria")
@@ -476,31 +477,36 @@ fn navigator(ui: &mut Ui, st: &mut MergeState, files: &[PrFileEntry], shown: usi
                     let base = f.filename.rsplit('/').next().unwrap_or(&f.filename);
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
-                        let b = egui::Button::new(
-                            RichText::new(base).monospace().size(theme::SIZE_BODY),
-                        )
-                        .frame(false)
-                        .truncate();
-                        if ui.add(b).on_hover_text(&f.filename).clicked() {
-                            st.open.insert(format!("file:{}", f.filename), true);
-                            st.scroll_to = Some(f.filename.clone());
-                            if i >= shown {
-                                st.all_files = true;
-                            }
-                        }
-                        ui::muted(ui, status_word(&f.status));
-                        ui.label(
-                            RichText::new(format!("+{}", f.additions))
-                                .monospace()
-                                .size(theme::SIZE_BODY)
-                                .color(t.success),
-                        );
-                        ui.label(
-                            RichText::new(format!("−{}", f.deletions))
-                                .monospace()
-                                .size(theme::SIZE_BODY)
-                                .color(t.failure),
-                        );
+                        // Right-side items first so the truncated title only gets the remaining space.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("−{}", f.deletions))
+                                    .monospace()
+                                    .size(theme::SIZE_BODY)
+                                    .color(t.failure),
+                            );
+                            ui.label(
+                                RichText::new(format!("+{}", f.additions))
+                                    .monospace()
+                                    .size(theme::SIZE_BODY)
+                                    .color(t.success),
+                            );
+                            ui::muted(ui, status_word(&f.status));
+                            ui.horizontal_wrapped(|ui| {
+                                let b = egui::Button::new(
+                                    RichText::new(base).monospace().size(theme::SIZE_BODY),
+                                )
+                                .frame(false)
+                                .truncate();
+                                if ui.add(b).on_hover_text(&f.filename).clicked() {
+                                    st.open.insert(format!("file:{}", f.filename), true);
+                                    st.scroll_to = Some(f.filename.clone());
+                                    if i >= shown {
+                                        st.all_files = true;
+                                    }
+                                }
+                            });
+                        });
                     });
                 }
             }
@@ -550,13 +556,7 @@ fn file_card(
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .size(theme::SIZE_BODY);
-            if ui
-                .add(egui::Button::new(title).frame(false).truncate())
-                .on_hover_text(&f.filename)
-                .clicked()
-            {
-                st.open.insert(key.clone(), !open);
-            }
+            // Right-side items first so the truncated title only gets the remaining space.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!("−{}", f.deletions))
@@ -571,6 +571,15 @@ fn file_card(
                         .color(t.success),
                 );
                 ui::muted(ui, status_word(&f.status));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(egui::Button::new(title).frame(false).truncate())
+                        .on_hover_text(&f.filename)
+                        .clicked()
+                    {
+                        st.open.insert(key.clone(), !open);
+                    }
+                });
             });
         });
         if let Some(p) = &f.previous_filename {

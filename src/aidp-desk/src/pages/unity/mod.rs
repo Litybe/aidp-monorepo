@@ -87,8 +87,7 @@ impl UnityPage {
                 }
             });
             let path = e.project_path.as_deref().unwrap_or("projet inconnu");
-            ui.add(egui::Label::new(RichText::new(path).color(theme::get().ink_muted)).truncate())
-                .on_hover_text(path);
+            ui.add(egui::Label::new(RichText::new(path).color(theme::get().ink_muted)).wrap());
         });
     }
 

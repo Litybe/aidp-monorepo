@@ -236,12 +236,12 @@ fn header(
             if let Some(n) = s.behind_by.filter(|n| *n > 0) {
                 ui::pill(ui, &format!("En retard de {n}"), Tone::Warn);
             }
-            let refs = format!("{} → {}", s.head.name, s.base.name);
-            ui.add(
-                egui::Label::new(RichText::new(&refs).monospace().small().color(t.ink_soft))
-                    .truncate(),
-            )
-            .on_hover_text(&refs);
+            ui.label(
+                RichText::new(format!("{} → {}", s.head.name, s.base.name))
+                    .monospace()
+                    .small()
+                    .color(t.ink_soft),
+            );
             if let Some(u) = s.url.as_deref().or(facts.url.as_deref()) {
                 ui.hyperlink_to("Ouvrir sur GitHub", u);
             }
@@ -557,8 +557,7 @@ fn thread_card(
             ui.add(
                 egui::Label::new(RichText::new(&place).monospace().small().color(t.ink_soft))
                     .truncate(),
-            )
-            .on_hover_text(&place);
+            );
             if th.is_resolved {
                 ui::pill(ui, "Résolu", Tone::Ok);
             }
@@ -576,6 +575,7 @@ fn thread_card(
                 .id_salt(("hunk", &th.thread_id))
                 .show(ui, |ui| {
                     egui::ScrollArea::horizontal()
+                        .scroll_bar_visibility(super::util::hbar(ui))
                         .id_salt(("hunk-x", &th.thread_id))
                         .show(ui, |ui| {
                             ui.add(
@@ -598,7 +598,7 @@ fn thread_card(
                 ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .hint_text("Répondre…")
-                        .desired_width(ui.available_width().min(360.0)),
+                        .desired_width(260.0_f32.min(ui.available_width())),
                 );
                 let id = format!("pr-reply:{}", th.thread_id);
                 let body =

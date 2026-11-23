@@ -487,8 +487,8 @@ impl SessionsPage {
         let avail = ui.available_width();
         egui::SidePanel::left(ui.id().with("sessions_side"))
             .resizable(true)
-            .default_width((avail * 0.4).clamp(260.0, 460.0))
-            .min_width(260.0_f32.min(avail * 0.5))
+            .default_width((avail * 0.4).clamp(200.0, 460.0))
+            .min_width(180.0_f32.min(avail * 0.5))
             .max_width(avail * 0.6)
             .frame(egui::Frame::new())
             .show_inside(ui, |ui| self.left(ui, cx, &q));
@@ -544,7 +544,7 @@ impl SessionsPage {
             .inner_margin(egui::Margin::symmetric(16, 0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 46.0).max(80.0);
+                    let w = ui.available_width();
                     if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", w)
                         .changed()
                     {
@@ -645,7 +645,6 @@ impl SessionsPage {
             egui::ComboBox::from_id_salt("sess_folder")
                 .selected_text("Dossiers connus…")
                 .width(380.0_f32.min(ui.available_width()))
-                .truncate()
                 .show_ui(ui, |ui| {
                     for f in &known {
                         if ui.selectable_label(d.folder == *f, f).clicked() {
@@ -692,7 +691,6 @@ impl SessionsPage {
                 egui::ComboBox::from_id_salt("sess_base")
                     .selected_text(&d.base)
                     .width(380.0_f32.min(ui.available_width()))
-                    .truncate()
                     .show_ui(ui, |ui| {
                         for b in &branches {
                             ui.selectable_value(&mut d.base, b.clone(), b);

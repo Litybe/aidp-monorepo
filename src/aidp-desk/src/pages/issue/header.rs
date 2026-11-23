@@ -121,9 +121,14 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
             };
             // Not enough room left on the current row for the buttons: start a new row.
             if ui.available_size_before_wrap().x < theme::BP_COMPACT {
-                ui.end_row();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                    right,
+                );
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
         });
         wrapped_label(
             ui,
