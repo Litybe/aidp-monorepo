@@ -7,6 +7,10 @@ const EMPTY_FIXTURE: &str = include_str!("../fixtures/providers_config_empty.jso
 const UNKNOWN_DEFAULT_FIXTURE: &str =
     include_str!("../fixtures/providers_config_unknown_default.json");
 const WITH_FAKE_FIXTURE: &str = include_str!("../fixtures/providers_config_with_fake.json");
+const CLAUDE_ALIAS_FIXTURE: &str = include_str!("../fixtures/providers_config_claude_alias.json");
+const ALIAS_PROVIDER: &str = "free";
+const ALIAS_ENV_KEY: &str = "ANTHROPIC_BASE_URL";
+const ALIAS_ENV_VALUE: &str = "http://127.0.0.1:4000";
 const OTHER_PROVIDER: &str = "other";
 const OTHER_PROGRAM: &str = "other-cli";
 const ZETA_PROVIDER: &str = "zeta";
@@ -86,4 +90,32 @@ fn providers_to_probe_lists_claude_first_without_fake() {
 fn providers_to_probe_defaults_to_claude() {
     let expected = vec![(CLAUDE_PROVIDER.to_string(), CLAUDE_PROVIDER.to_string())];
     assert_eq!(config_from(EMPTY_FIXTURE).providers_to_probe(), expected);
+}
+
+/// Only `claude` and the entries declaring the claude runner run on Claude Code.
+#[test]
+fn claude_runner_marks_an_alias() {
+    let config = config_from(CLAUDE_ALIAS_FIXTURE);
+    assert!(config.runs_on_claude(CLAUDE_PROVIDER));
+    assert!(config.runs_on_claude(ALIAS_PROVIDER));
+    assert!(!config.runs_on_claude(OTHER_PROVIDER));
+    assert!(!config.runs_on_claude(UNKNOWN_PROVIDER));
+}
+
+/// An alias carries its environment and is probed as `claude`; other ids have no environment.
+#[test]
+fn alias_has_its_environment_and_the_claude_program() {
+    let config = config_from(CLAUDE_ALIAS_FIXTURE);
+    assert_eq!(
+        config
+            .env_for(ALIAS_PROVIDER)
+            .get(ALIAS_ENV_KEY)
+            .map(String::as_str),
+        Some(ALIAS_ENV_VALUE)
+    );
+    assert!(config.env_for(CLAUDE_PROVIDER).is_empty());
+    assert_eq!(
+        config.program_for(ALIAS_PROVIDER).as_deref(),
+        Some(CLAUDE_PROVIDER)
+    );
 }
