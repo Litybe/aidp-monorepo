@@ -8,7 +8,8 @@ use crate::models::constants::settings_memory::{
 };
 use crate::models::source_weights::SourceWeights;
 use crate::settings::{
-    ratio, BOUND_COUNT, BOUND_DAYS, BOUND_MILLIS, BOUND_MINUTES, BOUND_SIZE, BOUND_SIZE_OR_ZERO,
+    ratio, BOUND_BUSY_MILLIS, BOUND_CACHE_BYTES, BOUND_CHARS, BOUND_COUNT, BOUND_DAYS,
+    BOUND_FILE_BYTES, BOUND_MINUTES, BOUND_SIZE_OR_ZERO,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -35,7 +36,7 @@ pub struct MemorySettings {
 
 impl MemorySettings {
     pub fn markdown_max_chars(&self) -> usize {
-        BOUND_SIZE.clamp_usize(self.markdown_max_chars)
+        BOUND_CHARS.clamp_usize(self.markdown_max_chars)
     }
 
     /// Overlap kept strictly below the chunk size so chunking always advances.
@@ -46,11 +47,11 @@ impl MemorySettings {
     }
 
     pub fn code_max_chars(&self) -> usize {
-        BOUND_SIZE.clamp_usize(self.code_max_chars)
+        BOUND_CHARS.clamp_usize(self.code_max_chars)
     }
 
     pub fn max_file_bytes(&self) -> u64 {
-        BOUND_SIZE.clamp(self.max_file_bytes)
+        BOUND_FILE_BYTES.clamp(self.max_file_bytes)
     }
 
     pub fn stale_after_days(&self) -> i64 {
@@ -66,11 +67,11 @@ impl MemorySettings {
     }
 
     pub fn busy_timeout(&self) -> Duration {
-        Duration::from_millis(BOUND_MILLIS.clamp(self.busy_timeout_ms))
+        Duration::from_millis(BOUND_BUSY_MILLIS.clamp(self.busy_timeout_ms))
     }
 
     pub fn vector_cache_max_bytes(&self) -> usize {
-        BOUND_SIZE.clamp_usize(self.vector_cache_max_bytes)
+        BOUND_CACHE_BYTES.clamp_usize(self.vector_cache_max_bytes)
     }
 
     pub fn vector_cache_max_matrices(&self) -> usize {
@@ -86,7 +87,7 @@ impl MemorySettings {
     }
 
     pub fn hook_max_chars(&self) -> usize {
-        BOUND_SIZE.clamp_usize(self.hook_max_chars)
+        BOUND_CHARS.clamp_usize(self.hook_max_chars)
     }
 
     /// The weights bounded to their range; read these, not the field.

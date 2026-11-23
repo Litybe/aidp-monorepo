@@ -4,7 +4,7 @@ use crate::models::constants::settings_caches::{
     DEFAULT_SWR_MAX_ENTRIES, DEFAULT_TEMPLATE_CATALOG_REFRESH_MS, DEFAULT_TICKET_PR_TTL_SECONDS,
     DEFAULT_WORKTREES_TTL_SECONDS,
 };
-use crate::settings::{seconds, BOUND_COUNT, BOUND_MILLIS};
+use crate::settings::{seconds, BOUND_COUNT, BOUND_MILLIS, BOUND_SECONDS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -38,19 +38,19 @@ impl CacheSettings {
     }
 
     pub fn worktrees_ttl(&self) -> Duration {
-        seconds(self.worktrees_ttl_seconds)
+        seconds(BOUND_SECONDS, self.worktrees_ttl_seconds)
     }
 
     pub fn ticket_pr_ttl(&self) -> Duration {
-        seconds(self.ticket_pr_ttl_seconds)
+        seconds(BOUND_SECONDS, self.ticket_pr_ttl_seconds)
     }
 
     pub fn catalog_ttl(&self) -> Duration {
-        seconds(self.catalog_ttl_seconds)
+        seconds(BOUND_SECONDS, self.catalog_ttl_seconds)
     }
 
     pub fn memory_ttl(&self) -> Duration {
-        seconds(self.memory_ttl_seconds)
+        seconds(BOUND_SECONDS, self.memory_ttl_seconds)
     }
 
     pub fn swr_max_entries(&self) -> usize {

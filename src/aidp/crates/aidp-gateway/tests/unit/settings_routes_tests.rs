@@ -580,6 +580,70 @@ fn a_value_above_its_range_is_refused() {
     );
 }
 
+/// One below-minimum value per family is refused with its floor named and the file stays as it was; unchecked, the put stores 0, 1 or 2.
+#[test]
+fn a_value_below_its_minimum_is_refused() {
+    refused_system_put(
+        json!({
+            "gateway": { "max_live_sessions": 0, "action_timeout_seconds": 4 },
+            "memory": { "max_file_bytes": 2, "markdown_max_chars": 199, "busy_timeout_ms": 1, "vector_cache_max_bytes": 5 },
+            "network": { "connect_timeout_seconds": 1, "read_timeout_seconds": 1, "long_read_timeout_seconds": 29 },
+            "agents": { "distill_timeout_seconds": 1 },
+        }),
+        &[
+            ("gateway.max_live_sessions", "must be at least 1"),
+            ("gateway.action_timeout_seconds", "must be at least 5"),
+            ("memory.max_file_bytes", "must be at least 65536"),
+            ("memory.markdown_max_chars", "must be at least 200"),
+            ("memory.busy_timeout_ms", "must be at least 100"),
+            ("memory.vector_cache_max_bytes", "must be at least 1048576"),
+            ("network.connect_timeout_seconds", "must be at least 2"),
+            ("network.read_timeout_seconds", "must be at least 5"),
+            ("network.long_read_timeout_seconds", "must be at least 30"),
+            ("agents.distill_timeout_seconds", "must be at least 5"),
+        ],
+    );
+}
+
+/// An overlap that does not fit below the merged chunk size is refused; the file and the stored chunk size are untouched.
+#[test]
+fn an_overlap_not_below_the_chunk_size_is_refused() {
+    refused_system_put(
+        json!({ "memory": { "markdown_max_chars": 300, "markdown_overlap_chars": 300 } }),
+        &[(
+            "memory.markdown_overlap_chars",
+            "must be smaller than markdown_max_chars",
+        )],
+    );
+    refused_system_put(
+        json!({ "memory": { "markdown_overlap_chars": 1200 } }),
+        &[(
+            "memory.markdown_overlap_chars",
+            "must be smaller than markdown_max_chars",
+        )],
+    );
+}
+
+/// The reply shows what is in force: a stored 0 reads as 1, and a typo is listed under `unknown`.
+#[test]
+fn a_system_get_reports_the_effective_values_and_the_unknown_keys() {
+    let vault = vault_with(
+        Some("gateway:\n  max_live_sessions: 0\n  max_live_sesions: 5\nmemory:\n  max_file_bytes: 2\n"),
+        None,
+    );
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    assert_eq!(body["system"]["gateway"]["max_live_sessions"], 1);
+    assert_eq!(body["system"]["memory"]["max_file_bytes"], 65536);
+    assert_eq!(body["unknown"], json!(["gateway.max_live_sesions"]));
+    let clean = vault_with(None, None);
+    assert_eq!(
+        read(clean.path(), SettingsSection::System).unwrap()["unknown"],
+        json!([])
+    );
+}
+
 /// The reply lists the range of numeric settings, equal to what the accessors enforce.
 #[test]
 fn the_limits_object_matches_the_accessor_bounds() {
@@ -589,7 +653,7 @@ fn the_limits_object_matches_the_accessor_bounds() {
 
     assert_eq!(
         body["limits"]["gateway"]["action_timeout_seconds"],
-        json!({ "min": 1, "max": 604800 })
+        json!({ "min": 5, "max": 604800 })
     );
     assert_eq!(
         body["limits"]["agents"]["hook_deadline_seconds"],

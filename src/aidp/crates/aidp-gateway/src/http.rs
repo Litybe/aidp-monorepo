@@ -332,6 +332,36 @@ const SSE_STREAM_EVENTS: &str = "events";
 /// `stream` value of an overflow event raised by a session stream.
 const SSE_STREAM_SESSION: &str = "session";
 
+/// Keep-alive ping interval of an SSE stream while the open-stream count is below the pressure mark.
+const SSE_PING_INTERVAL: Duration = Duration::from_secs(25);
+
+/// Keep-alive ping interval once the open-stream count reaches the pressure mark, so a closed
+/// peer frees its slot quickly.
+const SSE_PING_INTERVAL_PRESSURED: Duration = Duration::from_secs(2);
+
+/// How often an idle SSE forwarder re-evaluates whether a ping is due.
+const SSE_PING_POLL: Duration = Duration::from_millis(500);
+
+/// Numerator and denominator of the open-stream fraction of the budget that switches to the
+/// pressured ping interval.
+const SSE_PRESSURE_FRACTION: (usize, usize) = (3, 4);
+
+/// Ping interval for `open` streams against a budget of `max`: pressured at or above 3/4 of it.
+pub fn stream_ping_interval(open: usize, max: usize) -> Duration {
+    let (num, den) = SSE_PRESSURE_FRACTION;
+    if open.saturating_mul(den) >= max.saturating_mul(num) {
+        SSE_PING_INTERVAL_PRESSURED
+    } else {
+        SSE_PING_INTERVAL
+    }
+}
+
+/// True when `idle` has outlasted the ping interval that the current stream pressure selects.
+fn ping_due(app: &App, idle: Duration) -> bool {
+    let max = aidp_core::settings::current().gateway.max_open_streams();
+    idle >= stream_ping_interval(app.open_streams.load(Ordering::SeqCst), max)
+}
+
 /// How often `serve()` checks for a stop signal or a finished accept thread.
 const SIGNAL_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -1046,8 +1076,6 @@ fn serve_locked(
         stopping: AtomicBool::new(false),
     });
     spawn_cache_invalidator(&app);
-    sessions.drain_queue();
-
     let server =
         Arc::new(Server::from_listener(listener, None).map_err(|e| anyhow!("from_listener: {e}"))?);
 
@@ -2178,12 +2206,19 @@ fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
                 return;
             }
         }
+        let mut last_write = Instant::now();
         loop {
-            let frame = match sub.recv_timeout(Duration::from_secs(25)) {
+            let frame = match sub.recv_timeout(SSE_PING_POLL) {
                 Ok(ev) => sse(&ev),
-                Err(RecvTimeoutError::Timeout) => sse_ping(),
+                Err(RecvTimeoutError::Timeout) => {
+                    if !ping_due(&app, last_write.elapsed()) {
+                        continue;
+                    }
+                    sse_ping()
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
+            last_write = Instant::now();
             if !forward(frame) {
                 return;
             }
@@ -2208,6 +2243,7 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
             return;
         }
         let mut cursor = crate::models::EventCursor::default();
+        let mut last_write = Instant::now();
         loop {
             let running = app
                 .sessions
@@ -2219,13 +2255,22 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
                     break;
                 }
                 for event in page {
+                    last_write = Instant::now();
                     if !forward(sse(&json!({ "type": "event", "event": event }))) {
                         return;
                     }
                 }
             }
             match running {
-                Some((true, _)) => thread::sleep(Duration::from_millis(250)),
+                Some((true, _)) => {
+                    thread::sleep(Duration::from_millis(250));
+                    if ping_due(&app, last_write.elapsed()) {
+                        last_write = Instant::now();
+                        if !forward(sse_ping()) {
+                            return;
+                        }
+                    }
+                }
                 Some((false, rec)) => {
                     forward(sse(
                         &json!({ "type": "done", "status": rec.status, "exitCode": rec.exit_code }),

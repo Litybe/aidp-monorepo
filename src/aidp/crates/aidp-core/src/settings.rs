@@ -1,10 +1,19 @@
 //! Process-wide user settings: the defaults until a loaded `config.yaml` installs its own.
 
+use crate::models::agents_settings::AgentsSettings;
+use crate::models::cache_settings::CacheSettings;
 use crate::models::constants::settings_limits::{
     MAX_COUNT, MAX_DAYS, MAX_HOOK_DEADLINE_SECONDS, MAX_MILLIS, MAX_MINUTES, MAX_RATIO,
-    MAX_SECONDS, MAX_SIZE, MAX_WEIGHT, MIN_WEIGHT, MIN_ZERO,
+    MAX_SECONDS, MAX_SIZE, MAX_WEIGHT, MIN_BUSY_MILLIS, MIN_CACHE_BYTES, MIN_CHARS,
+    MIN_CONNECT_SECONDS, MIN_FILE_BYTES, MIN_LONG_READ_SECONDS, MIN_TIMEOUT_SECONDS, MIN_WEIGHT,
+    MIN_ZERO, SECONDS_PER_MINUTE,
 };
 use crate::models::constants::settings_network::SETTINGS_MIN_VALUE;
+use crate::models::doctor_tuning::DoctorTuning;
+use crate::models::gateway_config::GatewayConfig;
+use crate::models::memory_settings::MemorySettings;
+use crate::models::network_settings::NetworkSettings;
+use crate::models::programs_settings::ProgramsSettings;
 use crate::models::system_settings::SystemSettings;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
@@ -101,8 +110,32 @@ pub const BOUND_COUNT_OR_ZERO: Whole = Whole {
     min: MIN_ZERO,
     max: MAX_COUNT,
 };
-pub const BOUND_SIZE: Whole = Whole {
-    min: SETTINGS_MIN_VALUE,
+pub const BOUND_CONNECT_SECONDS: Whole = Whole {
+    min: MIN_CONNECT_SECONDS,
+    max: MAX_SECONDS,
+};
+pub const BOUND_TIMEOUT_SECONDS: Whole = Whole {
+    min: MIN_TIMEOUT_SECONDS,
+    max: MAX_SECONDS,
+};
+pub const BOUND_LONG_READ_SECONDS: Whole = Whole {
+    min: MIN_LONG_READ_SECONDS,
+    max: MAX_SECONDS,
+};
+pub const BOUND_FILE_BYTES: Whole = Whole {
+    min: MIN_FILE_BYTES,
+    max: MAX_SIZE,
+};
+pub const BOUND_CHARS: Whole = Whole {
+    min: MIN_CHARS,
+    max: MAX_SIZE,
+};
+pub const BOUND_BUSY_MILLIS: Whole = Whole {
+    min: MIN_BUSY_MILLIS,
+    max: MAX_MILLIS,
+};
+pub const BOUND_CACHE_BYTES: Whole = Whole {
+    min: MIN_CACHE_BYTES,
     max: MAX_SIZE,
 };
 pub const BOUND_SIZE_OR_ZERO: Whole = Whole {
@@ -139,18 +172,36 @@ const fn weight_limit(path: &'static [&'static str]) -> SettingLimit {
 
 /// Every numeric setting with its range: the one table the accessors, the API validation and the API reply share.
 pub const LIMITS: &[SettingLimit] = &[
-    whole(&["network", "connect_timeout_seconds"], BOUND_SECONDS),
-    whole(&["network", "read_timeout_seconds"], BOUND_SECONDS),
-    whole(&["network", "write_timeout_seconds"], BOUND_SECONDS),
-    whole(&["network", "long_read_timeout_seconds"], BOUND_SECONDS),
+    whole(
+        &["network", "connect_timeout_seconds"],
+        BOUND_CONNECT_SECONDS,
+    ),
+    whole(&["network", "read_timeout_seconds"], BOUND_TIMEOUT_SECONDS),
+    whole(&["network", "write_timeout_seconds"], BOUND_TIMEOUT_SECONDS),
+    whole(
+        &["network", "long_read_timeout_seconds"],
+        BOUND_LONG_READ_SECONDS,
+    ),
     whole(&["gateway", "max_live_sessions"], BOUND_COUNT),
     whole(&["gateway", "read_only_sessions"], BOUND_COUNT),
     whole(&["gateway", "max_open_streams"], BOUND_COUNT),
     whole(&["gateway", "agent_job_timeout_minutes"], BOUND_MINUTES),
-    whole(&["gateway", "action_timeout_seconds"], BOUND_SECONDS),
-    whole(&["gateway", "git_push_timeout_seconds"], BOUND_SECONDS),
-    whole(&["gateway", "unity_refresh_timeout_seconds"], BOUND_SECONDS),
-    whole(&["agents", "distill_timeout_seconds"], BOUND_SECONDS),
+    whole(
+        &["gateway", "action_timeout_seconds"],
+        BOUND_TIMEOUT_SECONDS,
+    ),
+    whole(
+        &["gateway", "git_push_timeout_seconds"],
+        BOUND_TIMEOUT_SECONDS,
+    ),
+    whole(
+        &["gateway", "unity_refresh_timeout_seconds"],
+        BOUND_TIMEOUT_SECONDS,
+    ),
+    whole(
+        &["agents", "distill_timeout_seconds"],
+        BOUND_TIMEOUT_SECONDS,
+    ),
     whole(&["agents", "hook_deadline_seconds"], BOUND_HOOK_SECONDS),
     whole(
         &["doctor_tuning", "max_transient_retries"],
@@ -179,18 +230,18 @@ pub const LIMITS: &[SettingLimit] = &[
         &["doctor_tuning", "unity_heartbeat_stale_seconds"],
         BOUND_SECONDS,
     ),
-    whole(&["memory", "markdown_max_chars"], BOUND_SIZE),
+    whole(&["memory", "markdown_max_chars"], BOUND_CHARS),
     whole(&["memory", "markdown_overlap_chars"], BOUND_SIZE_OR_ZERO),
-    whole(&["memory", "code_max_chars"], BOUND_SIZE),
-    whole(&["memory", "max_file_bytes"], BOUND_SIZE),
+    whole(&["memory", "code_max_chars"], BOUND_CHARS),
+    whole(&["memory", "max_file_bytes"], BOUND_FILE_BYTES),
     whole(&["memory", "stale_after_days"], BOUND_DAYS),
     ratio_limit(&["memory", "mmr_lambda"]),
     ratio_limit(&["memory", "dedup_similarity"]),
-    whole(&["memory", "busy_timeout_ms"], BOUND_MILLIS),
-    whole(&["memory", "vector_cache_max_bytes"], BOUND_SIZE),
+    whole(&["memory", "busy_timeout_ms"], BOUND_BUSY_MILLIS),
+    whole(&["memory", "vector_cache_max_bytes"], BOUND_CACHE_BYTES),
     whole(&["memory", "vector_cache_max_matrices"], BOUND_COUNT),
     whole(&["memory", "vector_cache_idle_minutes"], BOUND_MINUTES),
-    whole(&["memory", "hook_max_chars"], BOUND_SIZE),
+    whole(&["memory", "hook_max_chars"], BOUND_CHARS),
     whole(&["memory", "hook_k"], BOUND_COUNT),
     weight_limit(&["memory", "source_weights", "memory"]),
     weight_limit(&["memory", "source_weights", "bible"]),
@@ -210,8 +261,87 @@ pub const LIMITS: &[SettingLimit] = &[
     whole(&["caches", "merge_probe_interval_ms"], BOUND_MILLIS),
 ];
 
-pub(crate) fn seconds(value: u64) -> Duration {
-    Duration::from_secs(BOUND_SECONDS.clamp(value))
+impl SystemSettings {
+    /// A copy with every field replaced by its accessor's value: what is in force once clamped.
+    pub fn effective(&self) -> SystemSettings {
+        let memory = &self.memory;
+        SystemSettings {
+            programs: ProgramsSettings {
+                git: self.programs.git().to_string(),
+                gh: self.programs.gh().to_string(),
+                powershell: self.programs.powershell().to_string(),
+            },
+            network: NetworkSettings {
+                connect_timeout_seconds: self.network.connect_timeout().as_secs(),
+                read_timeout_seconds: self.network.read_timeout().as_secs(),
+                write_timeout_seconds: self.network.write_timeout().as_secs(),
+                long_read_timeout_seconds: self.network.long_read_timeout().as_secs(),
+            },
+            gateway: GatewayConfig {
+                max_live_sessions: self.gateway.max_live_sessions(),
+                read_only_sessions: self.gateway.read_only_sessions(),
+                max_open_streams: self.gateway.max_open_streams(),
+                agent_job_timeout_minutes: self.gateway.agent_job_timeout_minutes(),
+                action_timeout_seconds: self.gateway.action_timeout().as_secs(),
+                git_push_timeout_seconds: self.gateway.git_push_timeout().as_secs(),
+                unity_refresh_timeout_seconds: self.gateway.unity_refresh_timeout().as_secs(),
+            },
+            agents: AgentsSettings {
+                pr_fix_model: self.agents.pr_fix_model().to_string(),
+                distill_model: self.agents.distill_model().to_string(),
+                distill_timeout_seconds: self.agents.distill_timeout().as_secs(),
+                hook_deadline_seconds: self.agents.hook_deadline().as_secs(),
+                embedding_model: self.agents.embedding_model().to_string(),
+            },
+            doctor_tuning: DoctorTuning {
+                max_transient_retries: self.doctor_tuning.max_transient_retries(),
+                max_transient_retries_per_ticket: self
+                    .doctor_tuning
+                    .max_transient_retries_per_ticket(),
+                retry_backoff_base_ms: self.doctor_tuning.retry_backoff_base_ms(),
+                investigation_retry_delay_ms: self.doctor_tuning.investigation_retry_delay_ms(),
+                max_investigation_failures: self.doctor_tuning.max_investigation_failures(),
+                tick_seconds: self.doctor_tuning.tick_interval().as_secs(),
+                waiting_external_minutes: self.doctor_tuning.waiting_external_minutes(),
+                min_confidence: self.doctor_tuning.min_confidence(),
+                unity_heartbeat_stale_seconds: self.doctor_tuning.unity_heartbeat_stale_seconds(),
+            },
+            memory: MemorySettings {
+                markdown_max_chars: memory.markdown_max_chars(),
+                markdown_overlap_chars: memory.markdown_overlap_chars(),
+                code_max_chars: memory.code_max_chars(),
+                max_file_bytes: memory.max_file_bytes(),
+                stale_after_days: memory.stale_after_days(),
+                mmr_lambda: memory.mmr_lambda(),
+                dedup_similarity: memory.dedup_similarity(),
+                busy_timeout_ms: u64::try_from(memory.busy_timeout().as_millis())
+                    .unwrap_or(u64::MAX),
+                vector_cache_max_bytes: memory.vector_cache_max_bytes(),
+                vector_cache_max_matrices: memory.vector_cache_max_matrices(),
+                vector_cache_idle_minutes: memory.vector_cache_idle().as_secs()
+                    / SECONDS_PER_MINUTE,
+                hook_max_chars: memory.hook_max_chars(),
+                hook_k: memory.hook_k(),
+                source_weights: memory.source_weights(),
+            },
+            caches: CacheSettings {
+                pr_status_ttl_ms: self.caches.pr_status_ttl_ms(),
+                pr_rules_ttl_ms: self.caches.pr_rules_ttl_ms(),
+                squad_ttl_ms: self.caches.squad_ttl_ms(),
+                worktrees_ttl_seconds: self.caches.worktrees_ttl().as_secs(),
+                ticket_pr_ttl_seconds: self.caches.ticket_pr_ttl().as_secs(),
+                catalog_ttl_seconds: self.caches.catalog_ttl().as_secs(),
+                memory_ttl_seconds: self.caches.memory_ttl().as_secs(),
+                swr_max_entries: self.caches.swr_max_entries(),
+                template_catalog_refresh_ms: self.caches.template_catalog_refresh_ms(),
+                merge_probe_interval_ms: self.caches.merge_probe_interval_ms(),
+            },
+        }
+    }
+}
+
+pub(crate) fn seconds(bound: Whole, value: u64) -> Duration {
+    Duration::from_secs(bound.clamp(value))
 }
 
 pub(crate) fn weight(value: f64) -> f64 {

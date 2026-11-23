@@ -1781,3 +1781,63 @@ fn a_tick_picks_up_a_hand_edited_config_yaml() {
     dispatcher.tick("after-second-edit");
     assert_eq!(aidp_core::settings::current().memory.hook_k(), 9);
 }
+
+const QUEUE_TEST_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+const QUEUE_TEST_PROVIDER: &str = "fake";
+const QUEUE_PAUSED_CEILING_ONE: &str =
+    "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 1\n";
+const QUEUE_PAUSED_CEILING_TWO: &str =
+    "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 2\n";
+const QUEUE_RUNNING_CEILING_TWO: &str =
+    "dispatcher:\n  paused: false\ngateway:\n  max_live_sessions: 2\n";
+
+/// Without the pause guard before the drain, the paused tick starts the queued launch; without the
+/// drain in the tick, the unpaused tick leaves it queued.
+#[test]
+fn a_paused_tick_keeps_a_queued_launch_waiting_and_the_next_unpaused_tick_starts_it() {
+    let previous = aidp_core::settings::current();
+    let (mut d, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("queue-pause", None);
+    let provider = Arc::new(aidp_testkit::fake_provider::FakeProvider::new(
+        aidp_testkit::fake_provider_script::FakeScript::new()
+            .delay(QUEUE_TEST_HOLD)
+            .exit_code(0),
+    ));
+    d.sessions = SessionManager::load(state_ws.path(), d.bus.clone(), d.projects.clone())
+        .with_provider(QUEUE_TEST_PROVIDER, provider)
+        .with_providers_config(aidp_agents::ProvidersConfig {
+            default: Some(QUEUE_TEST_PROVIDER.to_string()),
+            ..aidp_agents::ProvidersConfig::default()
+        });
+    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_ONE);
+    d.tick("install the ceiling");
+    let launch = |name: &str| {
+        let dir = vault_ws.child(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = d.projects.add(dir.to_str().unwrap());
+        d.sessions
+            .start(crate::sessions::StartRequest {
+                project_id: project.id,
+                engine: Some("prompt".to_string()),
+                prompt: Some("hello".to_string()),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    assert!(matches!(launch("one"), crate::sessions::Launch::Started(_)));
+    assert!(matches!(launch("two"), crate::sessions::Launch::Queued(_)));
+    assert_eq!(d.sessions.queue_depth(), 1);
+
+    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_TWO);
+    d.tick("paused");
+    d.tick("paused again");
+    assert_eq!(
+        d.sessions.queue_depth(),
+        1,
+        "a paused tick must not start it"
+    );
+
+    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_RUNNING_CEILING_TWO);
+    d.tick("unpaused");
+    assert_eq!(d.sessions.queue_depth(), 0, "an unpaused tick starts it");
+    aidp_core::settings::install((*previous).clone());
+}

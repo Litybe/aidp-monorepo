@@ -14,7 +14,9 @@ use crate::models::constants::github::{
     NEEDS_REFINE_REASON, NEEDS_ROUTING_REASON, REPO_SEPARATOR, SKIP_REASON,
     STATUS_REASON_SEPARATOR,
 };
-use crate::models::constants::state_keys::{CONFIG_FILE, ROUTING_FILE};
+use crate::models::constants::state_keys::{
+    CONFIG_FILE, CONFIG_HASH_MAX_BYTES, ROUTING_FILE, SETTING_PATH_SEPARATOR,
+};
 use crate::models::enums::dispatcher_launch::DispatcherLaunch;
 use crate::models::enums::state_label::StateLabel;
 use crate::models::enums::BudgetRoute;
@@ -23,7 +25,7 @@ use crate::models::track::Track;
 pub use crate::state_access::{config_file, routing_file};
 use crate::store::Stamp;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -678,18 +680,32 @@ fn load_file(file: &Path) -> Config {
     }
 }
 
-/// What the last [`apply_system_settings`] knew: parsed files by stamp, and the programs lock.
+/// A `config.yaml` as last applied: its stamp, its content hash when small, what it parsed to.
+struct Applied {
+    stamp: Stamp,
+    digest: Option<[u8; 32]>,
+    settings: SystemSettings,
+}
+
+/// What the last [`apply_system_settings`] knew: applied files, and the vanished ones already warned about.
 #[derive(Default)]
 struct ApplyState {
-    parsed: HashMap<PathBuf, (Stamp, SystemSettings)>,
-    programs_installed: bool,
-    programs_warned: bool,
+    parsed: HashMap<PathBuf, Applied>,
+    vanished: HashSet<PathBuf>,
 }
 
 static APPLY: Mutex<Option<ApplyState>> = Mutex::new(None);
 
+fn with_apply_state<R>(action: impl FnOnce(&mut ApplyState) -> R) -> R {
+    let mut guard = APPLY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    action(guard.get_or_insert_with(ApplyState::default))
+}
+
 static RESOLVED_DIRS: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
 
+/// The state directory of the vault; only an answer from a bound database is remembered.
 fn resolved_state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     let known = RESOLVED_DIRS
         .lock()
@@ -699,19 +715,22 @@ fn resolved_state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     if let Some(dir) = known {
         return Ok(dir);
     }
-    let dir = crate::state_access::state_dir_path(vault_root)?;
-    RESOLVED_DIRS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .insert(vault_root.to_path_buf(), dir.clone());
+    let (dir, bound) = crate::state_access::state_dir_path(vault_root)?;
+    if bound {
+        RESOLVED_DIRS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(vault_root.to_path_buf(), dir.clone());
+    }
     Ok(dir)
 }
 
 /// Installs the system settings of `vault_root`'s `config.yaml` without opening or creating
-/// anything; a missing file installs the defaults, an unresolvable state directory or an
-/// unreadable or invalid file keeps the installed ones. `programs` is installed by the first
-/// successful call of the process only. Returns whether settings were installed.
+/// anything; a process that never saw the file installs the defaults when it is missing, an
+/// unresolvable state directory or an unreadable or invalid file keeps the installed ones, and so
+/// does a file that vanished or was truncated after it had been applied. Returns whether settings
+/// were installed.
 pub fn apply_system_settings(vault_root: &Path) -> bool {
     match resolved_state_dir(vault_root) {
         Ok(dir) => apply_dir(&dir),
@@ -722,24 +741,57 @@ pub fn apply_system_settings(vault_root: &Path) -> bool {
     }
 }
 
+/// The SHA-256 of a small file; `None` for a large or unreadable one.
+fn small_file_digest(file: &Path, stamp: Stamp) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let (_, length) = stamp?;
+    if length > CONFIG_HASH_MAX_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    Some(Sha256::digest(bytes).into())
+}
+
 fn apply_dir(dir: &Path) -> bool {
     let file = dir.join(CONFIG_FILE);
     let stamp = crate::store::stamp_of(&file);
-    let mut guard = APPLY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let state = guard.get_or_insert_with(ApplyState::default);
-    let cached = state
-        .parsed
-        .get(&file)
-        .filter(|(known, _)| stamp.is_some() && *known == stamp)
-        .map(|(_, settings)| settings.clone());
-    let mut settings = match cached {
+    let blank = stamp.is_none_or(|(_, length)| length == 0);
+    let digest = small_file_digest(&file, stamp);
+    let (known, cached) = with_apply_state(|state| {
+        let entry = state.parsed.get(&file);
+        let cached = entry
+            .filter(|applied| stamp.is_some() && applied.stamp == stamp && applied.digest == digest)
+            .map(|applied| applied.settings.clone());
+        (entry.is_some(), cached)
+    });
+    if blank && known {
+        if with_apply_state(|state| state.vanished.insert(file.clone())) {
+            tracing::warn!(
+                "settings kept: {} is missing or empty after it was applied",
+                file.display()
+            );
+        }
+        return false;
+    }
+    let settings = match cached {
         Some(settings) => settings,
-        None => match parse_config_file(&file) {
-            Ok(config) => {
+        None => match parse_applied(&file) {
+            Ok((config, unknown)) => {
+                for key in &unknown {
+                    tracing::warn!("config.yaml: unknown setting {key} ignored");
+                }
                 let settings = config.system();
-                state.parsed.insert(file, (stamp, settings.clone()));
+                if !blank {
+                    let applied = Applied {
+                        stamp,
+                        digest,
+                        settings: settings.clone(),
+                    };
+                    with_apply_state(|state| {
+                        state.vanished.remove(&file);
+                        state.parsed.insert(file, applied);
+                    });
+                }
                 settings
             }
             Err(message) => {
@@ -748,17 +800,58 @@ fn apply_dir(dir: &Path) -> bool {
             }
         },
     };
-    if state.programs_installed {
-        let in_force = aidp_core::settings::current().programs.clone();
-        if settings.programs != in_force && !state.programs_warned {
-            state.programs_warned = true;
-            tracing::warn!("config.yaml changed programs: restart the daemon to apply programs");
-        }
-        settings.programs = in_force;
-    }
-    state.programs_installed = true;
     aidp_core::settings::install(settings);
     true
+}
+
+/// Dotted paths of the keys of a system section in `config.yaml` that no setting has.
+fn unknown_in_text(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let (Ok(document), Ok(known)) = (
+        serde_yaml::from_str::<serde_yaml::Value>(text),
+        serde_yaml::to_value(SystemSettings::default()),
+    ) else {
+        return found;
+    };
+    collect_unknown(&document, &known, "", &mut found);
+    found
+}
+
+fn collect_unknown(
+    document: &serde_yaml::Value,
+    known: &serde_yaml::Value,
+    path: &str,
+    found: &mut Vec<String>,
+) {
+    let (Some(document), Some(known)) = (document.as_mapping(), known.as_mapping()) else {
+        return;
+    };
+    for (key, child) in document {
+        let Some(name) = key.as_str() else {
+            continue;
+        };
+        let full = if path.is_empty() {
+            name.to_string()
+        } else {
+            format!("{path}{SETTING_PATH_SEPARATOR}{name}")
+        };
+        match known.get(name) {
+            Some(known_child) => collect_unknown(child, known_child, &full, found),
+            None if path.is_empty() => {}
+            None => found.push(full),
+        }
+    }
+}
+
+/// The unknown keys of the system sections of `vault_root`'s `config.yaml`, empty when none or unreadable.
+pub fn unknown_system_settings(vault_root: &Path) -> Vec<String> {
+    let Ok(file) = crate::state_access::config_file(vault_root) else {
+        return Vec::new();
+    };
+    match read_decoded(&file) {
+        Ok(Some(text)) => unknown_in_text(&text),
+        _ => Vec::new(),
+    }
 }
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.
@@ -768,6 +861,18 @@ fn read_decoded(file: &Path) -> Result<Option<String>, String> {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+    }
+}
+
+/// The configuration of `file` and its unknown system keys.
+fn parse_applied(file: &Path) -> Result<(Config, Vec<String>), String> {
+    match read_decoded(file)? {
+        None => Ok((Config::default(), Vec::new())),
+        Some(text) => {
+            let config = serde_yaml::from_str(&text)
+                .map_err(|error| format!("invalid {}: {error}", file.display()))?;
+            Ok((config, unknown_in_text(&text)))
+        }
     }
 }
 

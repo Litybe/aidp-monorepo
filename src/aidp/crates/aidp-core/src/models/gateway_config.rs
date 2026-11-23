@@ -3,7 +3,7 @@ use crate::models::constants::gateway::{
     DEFAULT_GIT_PUSH_TIMEOUT_SECONDS, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
     DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS,
 };
-use crate::settings::{seconds, BOUND_COUNT, BOUND_MINUTES};
+use crate::settings::{seconds, BOUND_COUNT, BOUND_MINUTES, BOUND_TIMEOUT_SECONDS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -75,15 +75,15 @@ impl GatewayConfig {
     }
 
     pub fn action_timeout(&self) -> Duration {
-        seconds(self.action_timeout_seconds)
+        seconds(BOUND_TIMEOUT_SECONDS, self.action_timeout_seconds)
     }
 
     pub fn git_push_timeout(&self) -> Duration {
-        seconds(self.git_push_timeout_seconds)
+        seconds(BOUND_TIMEOUT_SECONDS, self.git_push_timeout_seconds)
     }
 
     pub fn unity_refresh_timeout(&self) -> Duration {
-        seconds(self.unity_refresh_timeout_seconds)
+        seconds(BOUND_TIMEOUT_SECONDS, self.unity_refresh_timeout_seconds)
     }
 }
 

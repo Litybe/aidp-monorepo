@@ -47,8 +47,12 @@ const RATIO_KEYS: &[&str] = &[
     "memory.dedup_similarity",
 ];
 const RATIO_MAX: f64 = 1.0;
-const READ_ONLY_HINT: &str =
-    "modifiable uniquement dans config.yaml, appliqué au redémarrage du daemon";
+const READ_ONLY_HINT: &str = "modifiable uniquement dans config.yaml";
+const UNKNOWN_FIELD: &str = "unknown";
+const UNKNOWN_PREFIX: &str = "Clés inconnues dans config.yaml (ignorées) : ";
+const UNKNOWN_SEP: &str = ", ";
+const BELOW_MIN_PREFIX: &str = "inférieur au minimum (";
+const BELOW_MIN_SUFFIX: &str = ")";
 
 const RESTART_SECTION: &str = "network";
 const REINDEX_KEYS: &[&str] = &[
@@ -393,6 +397,83 @@ pub fn range_text(limits: &Value, path: &str) -> Option<String> {
     Some(format!("{RANGE_PREFIX}{lo}{RANGE_SEP}{hi}"))
 }
 
+/// The minimum of `path` when the in-force number is below it (an older file); `None` otherwise or without limits.
+pub fn below_min(limits: &Value, path: &str, current: &Value) -> Option<f64> {
+    let (lo, _) = limit_at(limits, path)?;
+    current.as_f64().filter(|v| *v < lo).map(|_| lo)
+}
+
+/// The error text shown next to a field whose value is under its minimum `min`.
+pub fn below_min_text(min: f64) -> String {
+    format!("{BELOW_MIN_PREFIX}{min}{BELOW_MIN_SUFFIX}")
+}
+
+/// The unknown `config.yaml` keys the daemon reported; empty when absent (older daemon).
+pub fn unknown_keys(data: &Value) -> Vec<String> {
+    data.get(UNKNOWN_FIELD)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The warning line for the unknown keys; `None` when there are none.
+pub fn unknown_line(keys: &[String]) -> Option<String> {
+    (!keys.is_empty()).then(|| format!("{UNKNOWN_PREFIX}{}", keys.join(UNKNOWN_SEP)))
+}
+
+/// What happened that matters for the restart notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadEvent {
+    /// A PUT reply, with its `reloadRequired`.
+    Saved { required: bool },
+    /// A refetch succeeded after a failed one: the daemon came back.
+    Reconnected,
+}
+
+/// The restart notice after `event`: raised by a reply that requires it, kept by a reply that does not, cleared on reconnection.
+pub fn next_reload(reload: bool, event: ReloadEvent) -> bool {
+    match event {
+        ReloadEvent::Saved { required } => reload || required,
+        ReloadEvent::Reconnected => false,
+    }
+}
+
+/// Whether "Enregistrer" is enabled: something to send, no save pending, last fetch healthy.
+pub fn save_enabled(has_changes: bool, pending: bool, fetch_failed: bool) -> bool {
+    has_changes && !pending && !fetch_failed
+}
+
+/// Whether "Annuler" is enabled: purely local, so only the unsaved edits matter.
+pub fn cancel_enabled(has_changes: bool) -> bool {
+    has_changes
+}
+
+/// Every non-object leaf path of `system`: the fields that get rendered.
+pub fn leaf_paths(system: &Value) -> BTreeSet<String> {
+    fn walk(prefix: &str, v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::Object(o) => o.iter().for_each(|(k, x)| walk(&join(prefix, k), x, out)),
+            _ if !prefix.is_empty() => {
+                out.insert(prefix.to_string());
+            }
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk("", system, &mut out);
+    out
+}
+
+/// Drops the entries of `map` whose path is not in `paths`.
+pub fn prune_to<V>(map: &mut std::collections::BTreeMap<String, V>, paths: &BTreeSet<String>) {
+    map.retain(|k, _| paths.contains(k));
+}
+
 /// Whether two leaves are the same value: strings trimmed, numbers compared as numbers.
 pub fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -488,6 +569,8 @@ pub struct SystemUi {
     touched: BTreeSet<String>,
     saved: String,
     reload: bool,
+    fetch_failed: bool,
+    unknown: Vec<String>,
     speeds: std::collections::BTreeMap<String, f64>,
     issues: std::collections::BTreeMap<String, String>,
 }
@@ -516,6 +599,21 @@ impl SystemUi {
         self.base = system.clone();
     }
 
+    /// Records the fetch outcome; a success after a failure means the daemon came back.
+    fn note_fetch(&mut self, failed: bool) {
+        if !failed && self.fetch_failed {
+            self.reload = next_reload(self.reload, ReloadEvent::Reconnected);
+        }
+        self.fetch_failed = failed;
+    }
+
+    /// Forgets per-field state of fields that no longer exist.
+    fn prune(&mut self) {
+        let paths = leaf_paths(&self.draft);
+        prune_to(&mut self.speeds, &paths);
+        prune_to(&mut self.issues, &paths);
+    }
+
     fn cancel(&mut self) {
         self.draft = self.base.clone();
         self.touched.clear();
@@ -534,9 +632,11 @@ impl SystemUi {
         }
         self.touched.clear();
         self.saved = saved_text(reply);
-        if reply.get("reloadRequired").and_then(Value::as_bool) == Some(true) {
-            self.reload = true;
+        if let Some(u) = reply.get(UNKNOWN_FIELD) {
+            self.unknown = unknown_keys(&serde_json::json!({ UNKNOWN_FIELD: u }));
         }
+        let required = reply.get("reloadRequired").and_then(Value::as_bool) == Some(true);
+        self.reload = next_reload(self.reload, ReloadEvent::Saved { required });
     }
 
     fn body(&self) -> Option<Value> {
@@ -658,6 +758,9 @@ fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Val
         if let Some(range) = range_text(&st.limits, path).filter(|_| !read_only) {
             ui::muted(ui, &range);
         }
+        if let Some(min) = below_min(&st.limits, path, current).filter(|_| !read_only) {
+            ui.colored_label(Tone::Danger.color(), below_min_text(min));
+        }
         if let (true, Some(d)) = (off_default, &default) {
             ui::muted(ui, &format!("{DEFAULT_PREFIX}{}", shown(d)));
             if ui::ghost_button(ui, RESET_LABEL).clicked() {
@@ -722,6 +825,8 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
         let limits = data.get(LIMITS_FIELD).cloned().unwrap_or(Value::Null);
         let st = slot.get_or_insert_with(|| SystemUi::new(&system, &defaults, &limits));
         st.refresh(&system, &defaults, &limits);
+        st.unknown = unknown_keys(data);
+        st.note_fetch(fetch_error.is_some());
         st.issues = match &state {
             ActionState::Failed(ApiError::Http { errors, .. }) => field_issues(errors),
             _ => Default::default(),
@@ -731,6 +836,12 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
                 st.apply_reply(&reply);
                 cx.invalidate(&keys::settings(SYSTEM_NAME));
             }
+        }
+        if fetch_error.is_none() {
+            st.prune();
+        }
+        if let Some(line) = unknown_line(&st.unknown) {
+            ui.colored_label(Tone::Warn.color(), line);
         }
         for (name, title) in SECTION_TITLES {
             if st.draft.get(name).is_none() {
@@ -747,16 +858,20 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
         }
         let body = st.body();
         ui.horizontal(|ui| {
-            let pending = state == ActionState::Pending || fetch_error.is_some();
+            let pending = state == ActionState::Pending;
+            let has_changes = body.is_some();
             if ui
-                .add_enabled(body.is_some() && !pending, egui::Button::new(SAVE_LABEL))
+                .add_enabled(
+                    save_enabled(has_changes, pending, fetch_error.is_some()),
+                    egui::Button::new(SAVE_LABEL),
+                )
                 .clicked()
             {
                 st.saved.clear();
                 cx.put(SYSTEM_ID, SYSTEM_PATH, body.clone(), None);
             }
             if ui
-                .add_enabled(body.is_some() && !pending, egui::Button::new(CANCEL_LABEL))
+                .add_enabled(cancel_enabled(has_changes), egui::Button::new(CANCEL_LABEL))
                 .clicked()
             {
                 st.cancel();
@@ -944,6 +1059,82 @@ mod tests {
             Some("plage : 1 – 10000")
         );
         assert_eq!(range_text(&Value::Null, "gateway.max_live_sessions"), None);
+    }
+
+    #[test]
+    fn reload_notice_transitions() {
+        let saved = |required| ReloadEvent::Saved { required };
+        assert!(next_reload(false, saved(true)));
+        assert!(next_reload(true, saved(false)));
+        assert!(!next_reload(false, saved(false)));
+        assert!(!next_reload(true, ReloadEvent::Reconnected));
+        let mut st = SystemUi {
+            reload: true,
+            ..Default::default()
+        };
+        st.note_fetch(false);
+        assert!(st.reload);
+        st.note_fetch(true);
+        assert!(st.reload);
+        st.note_fetch(false);
+        assert!(!st.reload);
+    }
+
+    #[test]
+    fn button_predicates() {
+        assert!(cancel_enabled(true) && !cancel_enabled(false));
+        assert!(save_enabled(true, false, false));
+        assert!(!save_enabled(true, false, true));
+        assert!(!save_enabled(true, true, false));
+        assert!(!save_enabled(false, false, false));
+    }
+
+    #[test]
+    fn unknown_keys_line() {
+        let data = json!({"unknown": ["gateway.max_live_sesions", "x.y"]});
+        assert_eq!(
+            unknown_line(&unknown_keys(&data)).as_deref(),
+            Some("Clés inconnues dans config.yaml (ignorées) : gateway.max_live_sesions, x.y")
+        );
+        assert_eq!(unknown_line(&unknown_keys(&json!({"unknown": []}))), None);
+        assert_eq!(unknown_line(&unknown_keys(&json!({}))), None);
+    }
+
+    #[test]
+    fn prune_drops_vanished_fields() {
+        let sys = json!({"gateway": {"a": 1}, "memory": {"w": {"x": 1.0}}});
+        let paths = leaf_paths(&sys);
+        assert_eq!(paths, touched(&["gateway.a", "memory.w.x"]));
+        let mut speeds = std::collections::BTreeMap::from([
+            ("gateway.a".to_string(), 1.0),
+            ("gateway.gone".to_string(), 2.0),
+        ]);
+        prune_to(&mut speeds, &paths);
+        assert_eq!(speeds.len(), 1);
+        let mut st = SystemUi::new(&sys, &sys, &Value::Null);
+        st.issues.insert("old.field".into(), "x".into());
+        st.speeds.insert("old.field".into(), 1.0);
+        st.prune();
+        assert!(st.issues.is_empty() && st.speeds.is_empty());
+    }
+
+    #[test]
+    fn below_min_detection_and_absent_limits() {
+        let limits = json!({"memory": {"max_file_bytes": {"min": 65536, "max": 1000000}}});
+        let p = "memory.max_file_bytes";
+        assert_eq!(below_min(&limits, p, &json!(100)), Some(65536.0));
+        assert_eq!(below_min(&limits, p, &json!(65536)), None);
+        assert_eq!(below_min(&limits, "memory.other", &json!(1)), None);
+        assert_eq!(below_min(&Value::Null, p, &json!(1)), None);
+        assert_eq!(below_min_text(65536.0), "inférieur au minimum (65536)");
+        assert_eq!(field_range(&Value::Null, p), (0.0, f64::MAX));
+        let sys = json!({"memory": {"max_file_bytes": 100}});
+        let mut draft = sys.clone();
+        set_at(&mut draft, p, json!(70000));
+        assert_eq!(
+            put_body(&sys, &draft),
+            Some(json!({"system": {"memory": {"max_file_bytes": 70000}}}))
+        );
     }
 
     #[test]

@@ -10,10 +10,11 @@ use crate::models::constants::settings::{
     CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
     EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
     KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
-    KEY_TRACK, MAX_PERCENT, MESSAGE_ABOVE_MAX, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
-    MESSAGE_NEGATIVE, MESSAGE_RATIO, MESSAGE_READ_ONLY, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS,
-    SECTION_AGENTS, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
-    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
+    KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
+    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
+    MESSAGE_NEGATIVE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY, REPO_KEYS, ROUTING_FILE,
+    ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS,
+    SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -94,7 +95,7 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
         }
         SettingsSection::System => {
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
-            system_reply(&config::load(vault).system())
+            system_reply(vault)
         }
         SettingsSection::Models => {
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
@@ -758,11 +759,13 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
     ))
 }
 
-fn system_reply(settings: &SystemSettings) -> Result<Value, SettingsFailure> {
+/// The settings in force (the file passed through the accessors), their defaults, ranges and unknown keys.
+fn system_reply(vault: &Path) -> Result<Value, SettingsFailure> {
     Ok(json!({
-        KEY_SYSTEM: to_json(settings)?,
+        KEY_SYSTEM: to_json(&config::load(vault).system().effective())?,
         KEY_DEFAULTS: to_json(&SystemSettings::default())?,
         KEY_LIMITS: limits_json(),
+        KEY_UNKNOWN: config::unknown_system_settings(vault),
     }))
 }
 
@@ -790,7 +793,7 @@ fn limits_json() -> Value {
     Value::Object(root)
 }
 
-/// Reports every number of `patch` above its range; ratios have their own check.
+/// Reports every number of `patch` outside its range; ratios have their own check.
 fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
     for entry in LIMITS {
         let path = entry.path.join(".");
@@ -813,6 +816,19 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
             ),
             Limit::Real { max, .. } => number.as_f64().is_some_and(|value| value > max),
         };
+        let below = match entry.limit {
+            Limit::Whole(bound) => number.as_u64().is_some_and(|value| value < bound.min),
+            Limit::Real { min, .. } => number
+                .as_f64()
+                .is_some_and(|value| value >= 0.0 && value < min),
+        };
+        if below {
+            let min = match entry.limit {
+                Limit::Whole(bound) => bound.min.to_string(),
+                Limit::Real { min, .. } => min.to_string(),
+            };
+            issues.push(issue(path.clone(), format!("{MESSAGE_BELOW_MIN} {min}")));
+        }
         if above {
             let max = match entry.limit {
                 Limit::Whole(bound) => bound.max.to_string(),
@@ -972,8 +988,21 @@ fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec
     }
     let mut merged = current.clone();
     merge_json(&mut merged, patch);
-    serde_json::from_value::<SystemSettings>(merged)
-        .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])
+    let settings = serde_json::from_value::<SystemSettings>(merged)
+        .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])?;
+    let touched = patch.get(SECTION_MEMORY).is_some_and(|memory| {
+        memory.get(MEMORY_CHUNK_FIELD).is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
+    });
+    if touched
+        && settings.memory.markdown_overlap_chars as u64
+            >= settings.memory.markdown_max_chars() as u64
+    {
+        return Err(vec![issue(
+            format!("{SECTION_MEMORY}.{MEMORY_OVERLAP_FIELD}"),
+            MESSAGE_OVERLAP,
+        )]);
+    }
+    Ok(settings)
 }
 
 fn write_system(vault: &Path, body: &Value) -> Outcome {
@@ -1000,7 +1029,7 @@ fn write_system(vault: &Path, body: &Value) -> Outcome {
         || before_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD)
             != after_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD);
     config::apply_system_settings(vault);
-    let mut reply = system_reply(&config::load(vault).system())?;
+    let mut reply = system_reply(vault)?;
     if let Some(object) = reply.as_object_mut() {
         object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(restart));
     }
