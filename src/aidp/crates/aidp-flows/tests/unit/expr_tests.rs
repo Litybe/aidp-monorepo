@@ -117,3 +117,36 @@ fn deeply_nested_parentheses_are_rejected() {
     let bangs = format!("{}true", "!".repeat(10_000));
     assert!(parse(&bangs).is_err());
 }
+
+const SMALL_STACK_BYTES: usize = 512 * 1024;
+const MAX_OPERATORS_FOR_TEST: usize = 256;
+
+fn on_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK_BYTES)
+        .spawn(work)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// Without the operator cap the over-the-limit chain parses and would overflow deeper stacks.
+#[test]
+fn an_expression_at_the_operator_cap_parses_and_evaluates_on_a_small_stack_and_one_above_errs() {
+    let source = format!("{}x", "x == true || ".repeat(MAX_OPERATORS_FOR_TEST / 2));
+    let at_cap = on_small_stack(move || {
+        let expr = parse(&source).expect("at the cap");
+        let value = expr.eval_bool(&context()).expect("eval");
+        let refs = expr.step_refs();
+        (value, refs)
+    });
+    assert_eq!(at_cap, (false, Vec::<String>::new()));
+
+    let too_many = format!(
+        "{}x",
+        "x == true || ".repeat(MAX_OPERATORS_FOR_TEST / 2 + 1)
+    );
+    assert!(matches!(parse(&too_many), Err(FlowError::Parse(m)) if m == TOO_MANY_OPERATORS));
+    let too_long = "x".repeat(MAX_SOURCE_BYTES + 1);
+    assert!(matches!(parse(&too_long), Err(FlowError::Parse(m)) if m == SOURCE_TOO_LONG));
+}

@@ -1426,8 +1426,6 @@ impl Dispatcher {
             return json!({ FIELD_MODE: DispatcherMode::NoVault.as_str(), FIELD_LAST_REASON: reason, FIELD_LAUNCHED: [], FIELD_SKIPPED: [] });
         }
 
-        self.sessions.drain_queue();
-
         let store = match TicketStore::open(&self.vault_root) {
             Ok(s) => s,
             Err(e) => {
@@ -1461,6 +1459,10 @@ impl Dispatcher {
 
         if let Some(report) = self.waiting_noop(&store, reason) {
             return report;
+        }
+
+        if !cfg.paused {
+            self.sessions.drain_queue();
         }
 
         // A paused dispatcher only stops claiming new tickets (the plan skips them as `paused`):

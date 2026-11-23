@@ -10,6 +10,12 @@ const STEPS_ROOT: &str = "steps";
 /// Deepest nesting of `!` and `(` the parser accepts.
 const MAX_NESTING_DEPTH: usize = 128;
 const NESTING_TOO_DEEP: &str = "expression nested too deeply";
+/// Longest expression source, in bytes, the parser accepts.
+const MAX_SOURCE_BYTES: usize = 16 * 1024;
+/// Most operators (`!` included) one expression may hold; bounds the depth of the tree.
+const MAX_OPERATORS: usize = 256;
+const SOURCE_TOO_LONG: &str = "expression too long";
+const TOO_MANY_OPERATORS: &str = "expression has too many operators";
 const KEYWORD_TRUE: &str = "true";
 const KEYWORD_FALSE: &str = "false";
 const KEYWORD_NULL: &str = "null";
@@ -239,9 +245,25 @@ fn ident_expr(name: &str) -> Result<Expr, FlowError> {
 
 /// Parses an expression. The whole input must be consumed.
 pub fn parse(source: &str) -> Result<Expr, FlowError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(FlowError::Parse(SOURCE_TOO_LONG.into()));
+    }
+    let tokens = tokenize(source)?;
+    let operators = tokens
+        .iter()
+        .filter(|token| {
+            !matches!(
+                token,
+                Token::Str(_) | Token::Num(_) | Token::Ident(_) | Token::LParen | Token::RParen
+            )
+        })
+        .count();
+    if operators > MAX_OPERATORS {
+        return Err(FlowError::Parse(TOO_MANY_OPERATORS.into()));
+    }
     let mut parser = Parser {
         depth: 0,
-        tokens: tokenize(source)?,
+        tokens,
         position: 0,
     };
     let expr = parser.parse_or()?;

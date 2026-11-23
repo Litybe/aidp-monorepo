@@ -2,7 +2,9 @@ use crate::models::constants::settings_network::{
     DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_LONG_READ_TIMEOUT_SECONDS,
     DEFAULT_READ_TIMEOUT_SECONDS, DEFAULT_WRITE_TIMEOUT_SECONDS,
 };
-use crate::settings::seconds;
+use crate::settings::{
+    seconds, BOUND_CONNECT_SECONDS, BOUND_LONG_READ_SECONDS, BOUND_TIMEOUT_SECONDS,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -18,19 +20,19 @@ pub struct NetworkSettings {
 
 impl NetworkSettings {
     pub fn connect_timeout(&self) -> Duration {
-        seconds(self.connect_timeout_seconds)
+        seconds(BOUND_CONNECT_SECONDS, self.connect_timeout_seconds)
     }
 
     pub fn read_timeout(&self) -> Duration {
-        seconds(self.read_timeout_seconds)
+        seconds(BOUND_TIMEOUT_SECONDS, self.read_timeout_seconds)
     }
 
     pub fn write_timeout(&self) -> Duration {
-        seconds(self.write_timeout_seconds)
+        seconds(BOUND_TIMEOUT_SECONDS, self.write_timeout_seconds)
     }
 
     pub fn long_read_timeout(&self) -> Duration {
-        seconds(self.long_read_timeout_seconds)
+        seconds(BOUND_LONG_READ_SECONDS, self.long_read_timeout_seconds)
     }
 }
 

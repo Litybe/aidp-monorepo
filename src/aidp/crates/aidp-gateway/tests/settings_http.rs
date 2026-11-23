@@ -408,6 +408,15 @@ fn system_get_put_round_trip_and_read_only_refusal() {
     assert_eq!(status, STATUS_BAD_REQUEST);
     assert_eq!(reply["errors"][0]["path"], "gateway.action_timeout_seconds");
     assert_eq!(daemon.text(CONFIG_FILE), text);
+    let (status, reply) = daemon.put(
+        SYSTEM_PATH,
+        json!({ "system": { "gateway": { "max_live_sessions": 0 } } }),
+    );
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(reply["errors"][0]["path"], "gateway.max_live_sessions");
+    assert_eq!(reply["errors"][0]["message"], "must be at least 1");
+    assert_eq!(before["unknown"], json!([]));
+    assert_eq!(daemon.text(CONFIG_FILE), text);
     daemon.handle.stop();
 
     let read_only = boot("settings-system-ro", true);

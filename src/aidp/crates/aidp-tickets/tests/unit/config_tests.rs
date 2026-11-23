@@ -251,7 +251,7 @@ fn gateway_defaults_match_the_historical_constants() {
     assert_eq!(gateway.agent_job_timeout_minutes(), 90);
 }
 
-/// A zero ceiling or timeout is clamped to 1.
+/// A zero ceiling is clamped to 1.
 #[test]
 fn gateway_zero_is_clamped_to_one() {
     let yaml = "gateway:\n  max_live_sessions: 0\n  read_only_sessions: 0\n  max_open_streams: 0\n  agent_job_timeout_minutes: 0\n";
@@ -420,9 +420,9 @@ fn an_unparsable_config_installs_nothing() {
     );
 }
 
-/// Programs come from the first apply only; without the lock the second apply would switch git to Y.
+/// Programs are installed on every apply like any other section; the old once-per-process lock kept git at X.
 #[test]
-fn programs_are_read_once_per_process() {
+fn programs_are_applied_on_every_call() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(CONFIG_FILE);
     fs::write(&file, "programs:\n  git: /opt/x/git\n").unwrap();
@@ -437,5 +437,105 @@ fn programs_are_read_once_per_process() {
     assert!(apply_dir(dir.path()));
     let current = aidp_core::settings::current();
     assert_eq!(current.gateway.max_live_sessions(), 6);
-    assert_eq!(current.programs.git(), "/opt/x/git");
+    assert_eq!(current.programs.git(), "/opt/y/git");
+}
+
+/// A file that vanishes or is truncated after it was applied keeps the installed settings; the old code installed the defaults.
+#[test]
+fn a_vanished_or_emptied_config_keeps_the_applied_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    fs::write(&file, "gateway:\n  max_live_sessions: 7\n").unwrap();
+    assert!(apply_dir(dir.path()));
+    fs::remove_file(&file).unwrap();
+    assert!(!apply_dir(dir.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
+    fs::write(&file, "").unwrap();
+    assert!(!apply_dir(dir.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        7
+    );
+    fs::write(&file, "gateway:\n  max_live_sessions: 8\n").unwrap();
+    assert!(apply_dir(dir.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        8
+    );
+}
+
+/// A typo in a system section is reported and the rest of the file is applied; the file stays valid.
+#[test]
+fn an_unknown_key_is_reported_and_the_rest_applied() {
+    let text = "gateway:\n  max_live_sesions: 5\n  max_open_streams: 9\nmemory:\n  source_weights:\n    docs: 2\ndispatcher:\n  slots: 2\nflavour: 1\n";
+    assert_eq!(
+        unknown_in_text(text),
+        vec!["gateway.max_live_sesions", "memory.source_weights.docs"]
+    );
+    let vault = tempfile::tempdir().unwrap();
+    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    fs::write(isolated.state_dir().join(CONFIG_FILE), text).unwrap();
+    assert!(apply_system_settings(vault.path()));
+    assert_eq!(aidp_core::settings::current().gateway.max_open_streams(), 9);
+    assert_eq!(
+        unknown_system_settings(vault.path()),
+        vec!["gateway.max_live_sesions", "memory.source_weights.docs"]
+    );
+}
+
+/// An edit that keeps the length and the modification time is still applied; the stamp alone missed it.
+#[test]
+fn an_equal_length_edit_with_the_same_mtime_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    fs::write(&file, "memory:\n  hook_k: 4\n").unwrap();
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    assert!(apply_dir(dir.path()));
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 4);
+    fs::write(&file, "memory:\n  hook_k: 5\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(apply_dir(dir.path()));
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 5);
+}
+
+/// A default-directory answer is not remembered: once a database is bound elsewhere its directory wins; the old cache stayed on the default.
+#[test]
+fn a_default_fallback_is_not_cached_once_a_database_is_bound() {
+    use aidp_state::models::constants::paths::{
+        ALLOW_DEFAULT_STATE_ENV, GATEWAY_DIR_ACK_ENV, GATEWAY_DIR_ENV,
+    };
+    let default_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        default_dir.path().join(CONFIG_FILE),
+        "gateway:\n  max_live_sessions: 11\n",
+    )
+    .unwrap();
+    std::env::set_var(ALLOW_DEFAULT_STATE_ENV, "1");
+    std::env::set_var(GATEWAY_DIR_ENV, default_dir.path());
+    std::env::set_var(GATEWAY_DIR_ACK_ENV, default_dir.path());
+    let vault = tempfile::tempdir().unwrap();
+    assert!(apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        11
+    );
+    let isolated = aidp_state::IsolatedState::bind(vault.path()).unwrap();
+    fs::write(
+        isolated.state_dir().join(CONFIG_FILE),
+        "gateway:\n  max_live_sessions: 12\n",
+    )
+    .unwrap();
+    assert!(apply_system_settings(vault.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        12
+    );
 }

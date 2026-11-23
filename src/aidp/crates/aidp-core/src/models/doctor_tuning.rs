@@ -47,7 +47,7 @@ impl DoctorTuning {
     }
 
     pub fn tick_interval(&self) -> Duration {
-        seconds(self.tick_seconds)
+        seconds(BOUND_SECONDS, self.tick_seconds)
     }
 
     pub fn waiting_external_minutes(&self) -> i64 {

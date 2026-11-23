@@ -209,6 +209,7 @@ fn index_source(
 ) -> Result<()> {
     let mut stored = load_files(transaction, &project.key, source)?;
     let mut seen: HashSet<String> = HashSet::new();
+    let mut oversized: HashSet<String> = HashSet::new();
     for target in targets {
         for (path, relative) in list_files(target) {
             let stored_path = join_prefix(&target.prefix, &relative);
@@ -221,7 +222,11 @@ fn index_source(
                 {
                     metadata
                 }
-                _ => continue,
+                Ok(_) => {
+                    oversized.insert(stored_path);
+                    continue;
+                }
+                Err(_) => continue,
             };
             let mtime = metadata
                 .modified()
@@ -275,7 +280,7 @@ fn index_source(
             }
         }
     }
-    for vanished in stored.keys() {
+    for vanished in stored.keys().filter(|path| !oversized.contains(*path)) {
         delete_chunks(transaction, &project.key, source, vanished)?;
         transaction
             .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?

@@ -23,6 +23,14 @@ pub const KEY_LIMITS: &str = "limits";
 pub const KEY_MIN: &str = "min";
 pub const KEY_MAX: &str = "max";
 pub const MESSAGE_ABOVE_MAX: &str = "must be at most";
+pub const MESSAGE_BELOW_MIN: &str = "must be at least";
+pub const MESSAGE_OVERLAP: &str = "must be smaller than markdown_max_chars";
+/// Reply key: settings keys of `config.yaml` that no setting has.
+pub const KEY_UNKNOWN: &str = "unknown";
+/// Section and fields of the chunk size and its overlap.
+pub const SECTION_MEMORY: &str = "memory";
+pub const MEMORY_CHUNK_FIELD: &str = "markdown_max_chars";
+pub const MEMORY_OVERLAP_FIELD: &str = "markdown_overlap_chars";
 /// Sections of a `system` body, each a top-level key of `config.yaml`.
 pub const SYSTEM_SECTIONS: [&str; 7] = [
     "programs",

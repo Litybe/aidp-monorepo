@@ -1391,3 +1391,13 @@ fn stream_slots_are_bounded_and_released_on_drop() {
     assert_eq!(counter.load(Ordering::SeqCst), 0);
     assert!(StreamSlot::try_acquire(&counter, 3).is_some());
 }
+
+#[test]
+fn it_stream_ping_interval_shortens_from_three_quarters_of_the_budget() {
+    assert_eq!(stream_ping_interval(0, 64), SSE_PING_INTERVAL);
+    assert_eq!(stream_ping_interval(47, 64), SSE_PING_INTERVAL);
+    assert_eq!(stream_ping_interval(48, 64), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(64, 64), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(3, 4), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(2, 4), SSE_PING_INTERVAL);
+}
