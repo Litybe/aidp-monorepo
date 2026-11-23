@@ -377,3 +377,65 @@ fn new_sections_parse_from_top_level_keys() {
     assert_eq!(system.programs.git(), "git");
     assert_eq!(config.dispatcher, DispatcherConfig::default());
 }
+
+/// Applying a state directory without a database or a config creates nothing; the old path opened the database and wrote a default file.
+#[test]
+fn apply_creates_nothing_for_a_missing_config() {
+    let root = tempfile::tempdir().unwrap();
+    let absent = root.path().join("absent");
+    assert!(apply_dir(&absent));
+    assert!(!absent.exists());
+    let empty = root.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    assert!(apply_dir(&empty));
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+}
+
+/// A broken routing.yaml beside a valid config.yaml no longer blocks it; the old path refused both.
+#[test]
+fn an_invalid_routing_file_does_not_block_the_config() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(ROUTING_FILE), "rules: [unclosed").unwrap();
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        "gateway:\n  max_live_sessions: 5\n",
+    )
+    .unwrap();
+    assert!(apply_dir(dir.path()));
+    assert_eq!(
+        aidp_core::settings::current().gateway.max_live_sessions(),
+        5
+    );
+}
+
+/// An unparsable config keeps the settings in force and reports false.
+#[test]
+fn an_unparsable_config_installs_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(CONFIG_FILE), "gateway: [unclosed").unwrap();
+    assert!(!apply_dir(dir.path()));
+    assert_eq!(
+        aidp_core::settings::current(),
+        std::sync::Arc::new(aidp_core::models::system_settings::SystemSettings::default())
+    );
+}
+
+/// Programs come from the first apply only; without the lock the second apply would switch git to Y.
+#[test]
+fn programs_are_read_once_per_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    fs::write(&file, "programs:\n  git: /opt/x/git\n").unwrap();
+    assert!(apply_dir(dir.path()));
+    assert_eq!(aidp_core::settings::current().programs.git(), "/opt/x/git");
+
+    fs::write(
+        &file,
+        "programs:\n  git: /opt/y/git\ngateway:\n  max_live_sessions: 6\n",
+    )
+    .unwrap();
+    assert!(apply_dir(dir.path()));
+    let current = aidp_core::settings::current();
+    assert_eq!(current.gateway.max_live_sessions(), 6);
+    assert_eq!(current.programs.git(), "/opt/x/git");
+}

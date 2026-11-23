@@ -22,11 +22,13 @@ aidp_install_binary() {
 }
 
 aidp_check_install_dir() {
+    # The dir is written single-quoted into rc files: only ' and a line break can escape that.
     local nl='
-'
+' cr
+    cr="$(printf '\r')"
     case "$1" in
-        *'"'* | *'$'* | *'`'* | *'\'* | *"$nl"*)
-            printf 'aidp install dir must not contain " $ ` \\ or a newline: %s\n' "$1" >&2
+        *"'"* | *"$nl"* | *"$cr"*)
+            printf "aidp install dir must not contain ' or a line break: %s\n" "$1" >&2
             return 1
             ;;
     esac
@@ -37,10 +39,22 @@ aidp_path_line() {
     local shell_name="$2"
     aidp_check_install_dir "$install_dir" || return 1
     if [ "$shell_name" = "fish" ]; then
-        printf 'set -gx PATH "%s" $PATH\n' "$install_dir"
+        # fish reads \\ and \' inside single quotes: double the backslashes.
+        printf "set -gx PATH '%s' \$PATH\n" "${install_dir//\\/\\\\}"
     else
-        printf 'export PATH="%s:$PATH"\n' "$install_dir"
+        printf "export PATH='%s':\"\$PATH\"\n" "$install_dir"
     fi
+}
+
+# Octal mode of a file: GNU/busybox `stat -c`, then BSD/macOS `stat -f`; 644 if neither answers sanely.
+aidp_file_mode() {
+    local mode
+    for mode in "$(stat -c '%a' "$1" 2>/dev/null)" "$(stat -f '%Lp' "$1" 2>/dev/null)"; do
+        case "$mode" in
+            [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) printf '%s\n' "$mode"; return 0 ;;
+        esac
+    done
+    printf '644\n'
 }
 
 aidp_migrate_rc() {
@@ -88,8 +102,7 @@ aidp_migrate_rc() {
     if [ "$created" = "1" ]; then
         chmod 644 "$tmp_file"
     else
-        chmod --reference="$rc_file" "$tmp_file" 2>/dev/null \
-            || chmod "$(stat -f '%Lp' "$rc_file" 2>/dev/null || printf 644)" "$tmp_file"
+        chmod --reference="$rc_file" "$tmp_file" 2>/dev/null || chmod "$(aidp_file_mode "$rc_file")" "$tmp_file"
     fi
     mv -f "$tmp_file" "$rc_file" || { rm -f "$tmp_file"; return 1; }
 

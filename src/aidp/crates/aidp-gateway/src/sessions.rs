@@ -2281,6 +2281,15 @@ impl SessionManager {
         }
     }
 
+    /// Starts queued launches the ceilings admit without a session having ended; a no-op when the
+    /// queue is empty or the manager is shutting down.
+    pub fn drain_queue(self: &Arc<Self>) {
+        if self.queue.depth() == 0 {
+            return;
+        }
+        self.dequeue_next("", "");
+    }
+
     /// Replays queued launches after a session ended, while the ceilings admit one; never panics.
     /// Entries without a workspace key wait on the project id.
     fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
@@ -2291,7 +2300,7 @@ impl SessionManager {
             let Some(entry) = self.take_admissible(workspace_key, project_id) else {
                 return;
             };
-            self.replay_queued(entry, project_id);
+            self.replay_queued(entry);
         }
     }
 
@@ -2334,7 +2343,8 @@ impl SessionManager {
     }
 
     /// Starts one taken queue entry and emits its `session.dequeued` outcome.
-    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch, project_id: &str) {
+    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch) {
+        let project_id = entry.project_id.clone();
         let req = match serde_json::from_value::<StartRequest>(entry.request.clone()) {
             Ok(r) => r,
             Err(e) => {

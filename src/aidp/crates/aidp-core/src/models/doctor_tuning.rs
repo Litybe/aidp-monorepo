@@ -4,7 +4,9 @@ use crate::models::constants::settings_doctor::{
     DEFAULT_MIN_CONFIDENCE, DEFAULT_RETRY_BACKOFF_BASE_MS, DEFAULT_TICK_SECONDS,
     DEFAULT_UNITY_HEARTBEAT_STALE_SECONDS, DEFAULT_WAITING_EXTERNAL_MINUTES,
 };
-use crate::settings::{ratio, seconds};
+use crate::settings::{
+    ratio, seconds, BOUND_COUNT, BOUND_COUNT_OR_ZERO, BOUND_MILLIS, BOUND_MINUTES, BOUND_SECONDS,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -24,16 +26,24 @@ pub struct DoctorTuning {
 }
 
 impl DoctorTuning {
+    pub fn max_transient_retries(&self) -> usize {
+        BOUND_COUNT_OR_ZERO.clamp_usize(self.max_transient_retries)
+    }
+
+    pub fn max_transient_retries_per_ticket(&self) -> usize {
+        BOUND_COUNT_OR_ZERO.clamp_usize(self.max_transient_retries_per_ticket)
+    }
+
     pub fn retry_backoff_base_ms(&self) -> i64 {
-        self.retry_backoff_base_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.retry_backoff_base_ms)
     }
 
     pub fn investigation_retry_delay_ms(&self) -> i64 {
-        self.investigation_retry_delay_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.investigation_retry_delay_ms)
     }
 
     pub fn max_investigation_failures(&self) -> u32 {
-        self.max_investigation_failures.max(1)
+        BOUND_COUNT.clamp_u32(self.max_investigation_failures)
     }
 
     pub fn tick_interval(&self) -> Duration {
@@ -41,7 +51,7 @@ impl DoctorTuning {
     }
 
     pub fn waiting_external_minutes(&self) -> i64 {
-        self.waiting_external_minutes.max(1)
+        BOUND_MINUTES.clamp_i64(self.waiting_external_minutes)
     }
 
     pub fn min_confidence(&self) -> f64 {
@@ -49,7 +59,7 @@ impl DoctorTuning {
     }
 
     pub fn unity_heartbeat_stale_seconds(&self) -> i64 {
-        self.unity_heartbeat_stale_seconds.max(1)
+        BOUND_SECONDS.clamp_i64(self.unity_heartbeat_stale_seconds)
     }
 }
 

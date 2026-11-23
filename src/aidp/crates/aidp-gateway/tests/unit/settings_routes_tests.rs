@@ -561,3 +561,72 @@ fn negative_numbers_and_bad_ratios_are_refused() {
         ],
     );
 }
+
+/// A value above its range is refused with the maximum named and the file is untouched; unchecked, the file would carry u64::MAX.
+#[test]
+fn a_value_above_its_range_is_refused() {
+    refused_system_put(
+        json!({
+            "gateway": { "action_timeout_seconds": u64::MAX },
+            "agents": { "hook_deadline_seconds": 86400 },
+            "memory": { "source_weights": { "code": 1001 }, "hook_k": 10001 },
+        }),
+        &[
+            ("gateway.action_timeout_seconds", "must be at most 604800"),
+            ("agents.hook_deadline_seconds", "must be at most 30"),
+            ("memory.source_weights.code", "must be at most 1000"),
+            ("memory.hook_k", "must be at most 10000"),
+        ],
+    );
+}
+
+/// The reply lists the range of numeric settings, equal to what the accessors enforce.
+#[test]
+fn the_limits_object_matches_the_accessor_bounds() {
+    let vault = vault_with(Some(CONFIG), None);
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    assert_eq!(
+        body["limits"]["gateway"]["action_timeout_seconds"],
+        json!({ "min": 1, "max": 604800 })
+    );
+    assert_eq!(
+        body["limits"]["agents"]["hook_deadline_seconds"],
+        json!({ "min": 1, "max": 30 })
+    );
+    assert_eq!(
+        body["limits"]["memory"]["source_weights"]["ticket"],
+        json!({ "min": 0.0, "max": 1000.0 })
+    );
+    assert!(body["limits"].get("programs").is_none());
+    assert!(body["limits"]["agents"].get("embedding_model").is_none());
+    let huge = SystemSettings {
+        gateway: aidp_core::models::gateway_config::GatewayConfig {
+            action_timeout_seconds: u64::MAX,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        huge.gateway.action_timeout().as_secs(),
+        body["limits"]["gateway"]["action_timeout_seconds"]["max"]
+            .as_u64()
+            .unwrap()
+    );
+}
+
+/// Changing the embedding model asks for a restart; without the check the reply says false.
+#[test]
+fn an_embedding_model_change_requires_a_reload() {
+    let vault = vault_with(Some(CONFIG), None);
+    let body = json!({ "system": { "agents": { "embedding_model": "other-model" } } });
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["reloadRequired"], true);
+    let body = json!({ "system": { "agents": { "distill_model": "opus" } } });
+    let (reply, _) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    assert_eq!(reply["reloadRequired"], false);
+}

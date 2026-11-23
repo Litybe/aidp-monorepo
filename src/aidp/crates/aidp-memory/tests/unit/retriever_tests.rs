@@ -169,3 +169,23 @@ fn a_changed_source_weight_changes_the_lookup() {
     };
     assert_eq!(source_weight(&hit), 3.0);
 }
+
+/// Reading the raw field would return the absurd weight unchanged.
+#[test]
+fn an_out_of_range_source_weight_is_bounded() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.source_weights.ticket = f64::MAX;
+    aidp_core::settings::install(settings);
+    let hit = Hit {
+        id: "t".to_string(),
+        source: Source::Ticket,
+        path: String::new(),
+        line_start: 1,
+        line_end: 1,
+        title: String::new(),
+        score: 1.0,
+        text: String::new(),
+        via: String::new(),
+    };
+    assert_eq!(source_weight(&hit), 1000.0);
+}

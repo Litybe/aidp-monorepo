@@ -164,3 +164,59 @@ fn unsafe_agent_names_fall_back_to_the_defaults() {
     agents.pr_fix_model = "opus".to_string();
     assert_eq!(agents.pr_fix_model(), "opus");
 }
+
+/// Settings with `field` of `section` set to `value`, as a file would carry them.
+fn with(section: &str, field: &str, value: &str) -> SystemSettings {
+    parse(&format!("{section}:\n  {field}: {value}\n"))
+}
+
+/// Each family of numeric accessors clamps to its exact upper bound; without the clamp these return the stored value.
+#[test]
+fn accessors_clamp_to_their_upper_bound() {
+    let huge = u64::MAX.to_string();
+    let seconds = with("gateway", "action_timeout_seconds", &huge);
+    assert_eq!(
+        seconds.gateway.action_timeout(),
+        Duration::from_secs(604_800)
+    );
+    let hook = with("agents", "hook_deadline_seconds", "86400");
+    assert_eq!(hook.agents.hook_deadline(), Duration::from_secs(30));
+    let millis = with("caches", "pr_status_ttl_ms", "9000000000000");
+    assert_eq!(millis.caches.pr_status_ttl_ms(), 604_800_000);
+    let minutes = with("memory", "vector_cache_idle_minutes", &huge);
+    assert_eq!(
+        minutes.memory.vector_cache_idle(),
+        Duration::from_secs(10_080 * 60)
+    );
+    let agent_job = with("gateway", "agent_job_timeout_minutes", "4000000000");
+    assert_eq!(agent_job.gateway.agent_job_timeout_minutes(), 10_080);
+    let days = with("memory", "stale_after_days", "9000000000");
+    assert_eq!(days.memory.stale_after_days(), 36_500);
+    let count = with("gateway", "max_live_sessions", "99999999");
+    assert_eq!(count.gateway.max_live_sessions(), 10_000);
+    let size = with("memory", "max_file_bytes", &huge);
+    assert_eq!(size.memory.max_file_bytes(), 1_099_511_627_776);
+    let retries = with("doctor_tuning", "max_transient_retries", "50000");
+    assert_eq!(retries.doctor_tuning.max_transient_retries(), 10_000);
+    let none = with("doctor_tuning", "max_transient_retries_per_ticket", "0");
+    assert_eq!(none.doctor_tuning.max_transient_retries_per_ticket(), 0);
+}
+
+/// A stored `u64::MAX` timeout can be added to an `Instant`; unclamped it panics on overflow.
+#[test]
+fn a_huge_stored_timeout_does_not_overflow_an_instant() {
+    let settings = with("gateway", "action_timeout_seconds", &u64::MAX.to_string());
+    install(settings);
+    let deadline = std::time::Instant::now() + current().gateway.action_timeout();
+    assert!(deadline > std::time::Instant::now());
+}
+
+/// Source weights are bounded to 0..=1000 through `clamped`.
+#[test]
+fn source_weights_are_clamped() {
+    let settings = parse("memory:\n  source_weights:\n    code: 5000\n    doc: -3\n");
+    let weights = settings.memory.source_weights();
+    assert_eq!(weights.code, 1000.0);
+    assert_eq!(weights.doc, 0.0);
+    assert_eq!(weights.memory, 1.5);
+}

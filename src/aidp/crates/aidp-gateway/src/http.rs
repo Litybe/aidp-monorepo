@@ -1046,6 +1046,7 @@ fn serve_locked(
         stopping: AtomicBool::new(false),
     });
     spawn_cache_invalidator(&app);
+    sessions.drain_queue();
 
     let server =
         Arc::new(Server::from_listener(listener, None).map_err(|e| anyhow!("from_listener: {e}"))?);
@@ -1279,7 +1280,6 @@ fn build_doctor(
             skill_root(),
         ),
         first_delay: FIRST_TICK_DELAY,
-        interval: aidp_core::settings::current().doctor_tuning.tick_interval(),
     })
 }
 
@@ -2071,7 +2071,7 @@ fn send_frame(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>) -> SendOutcome {
 /// [`send_frame`] with an explicit grace: a channel still full once `grace`
 /// has elapsed means a stalled client; a dropped receiver means a closed one.
 fn send_frame_with(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>, grace: Duration) -> SendOutcome {
-    let deadline = Instant::now() + grace;
+    let deadline = crate::swr_cache::deadline_after(grace);
     let mut pending = frame;
     loop {
         match tx.try_send(pending) {

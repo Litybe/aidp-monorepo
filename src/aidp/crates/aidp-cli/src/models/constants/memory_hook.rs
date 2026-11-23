@@ -8,6 +8,8 @@ pub const ENV_DISTILLING_VALUE: &str = "1";
 pub const DISTILL_POLL_MS: u64 = 500;
 /// Step of the hook deadline watcher.
 pub const DEADLINE_POLL_MS: u64 = 50;
+/// Hard upper bound of the hook deadline, whatever the settings say.
+pub const HOOK_DEADLINE_CAP: std::time::Duration = std::time::Duration::from_secs(30);
 /// Ledger of the prompt count already extracted per session, under the memory folder.
 pub const DISTILL_LEDGER_FILE: &str = "distilled.json";
 /// Outcome of each extraction, under the memory folder.

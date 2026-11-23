@@ -323,7 +323,7 @@ pub(super) fn retry_with_fallback(target: &ActionTarget<'_>) -> DoctorActionResu
         .count();
     let max_retries = aidp_core::settings::current()
         .doctor_tuning
-        .max_transient_retries;
+        .max_transient_retries();
     if retries < max_retries {
         return Refused(format!(
             "{retries} resumptions so far: the fallback comes after {max_retries}"

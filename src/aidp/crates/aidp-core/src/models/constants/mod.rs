@@ -22,6 +22,7 @@ pub mod scope;
 pub mod settings_agents;
 pub mod settings_caches;
 pub mod settings_doctor;
+pub mod settings_limits;
 pub mod settings_memory;
 pub mod settings_network;
 pub mod settings_programs;

@@ -394,3 +394,32 @@ fn raising_the_ceiling_then_ending_a_session_starts_every_admissible_queued_laun
     );
     wait_until(|| running_count(&manager) == 2, "two running sessions");
 }
+
+/// Without `drain_queue` nothing starts: no session ends, so no dequeue ever runs.
+#[test]
+fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_own_project() {
+    let _settings = SettingsGuard::set_ceiling(1);
+    let (manager, projects, _ws) = holding_manager("session_drain_queue");
+    started_id(launch(&manager, &projects[0]));
+    assert!(matches!(launch(&manager, &projects[1]), Launch::Queued(_)));
+    assert!(matches!(launch(&manager, &projects[2]), Launch::Queued(_)));
+    manager.drain_queue();
+    assert_eq!(manager.queue_depth(), 2);
+
+    let _raised = SettingsGuard::set_ceiling(3);
+    manager.drain_queue();
+
+    assert_eq!(manager.queue_depth(), 0);
+    wait_until(|| running_count(&manager) == 3, "three running sessions");
+    let mut started: Vec<String> = manager
+        .bus
+        .recent(100, 0)
+        .iter()
+        .filter(|event| event["type"] == "session.dequeued")
+        .map(|event| event["data"]["projectId"].as_str().unwrap().to_string())
+        .collect();
+    started.sort();
+    let mut expected = vec![projects[1].clone(), projects[2].clone()];
+    expected.sort();
+    assert_eq!(started, expected);
+}

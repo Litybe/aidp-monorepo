@@ -191,7 +191,7 @@ pub fn next_rung_with(
     if count(done, DoctorAction::RetryStep)
         < aidp_core::settings::current()
             .doctor_tuning
-            .max_transient_retries
+            .max_transient_retries()
     {
         return Some(DoctorAction::RetryStep);
     }

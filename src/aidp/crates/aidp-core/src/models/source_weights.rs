@@ -2,6 +2,7 @@ use crate::models::constants::settings_memory::{
     DEFAULT_WEIGHT_BIBLE, DEFAULT_WEIGHT_CODE, DEFAULT_WEIGHT_DOC, DEFAULT_WEIGHT_KNOWLEDGE,
     DEFAULT_WEIGHT_MEMORY, DEFAULT_WEIGHT_TICKET,
 };
+use crate::settings::weight;
 use serde::{Deserialize, Serialize};
 
 /// `memory.source_weights`: score multiplier per source of a memory hit.
@@ -14,6 +15,20 @@ pub struct SourceWeights {
     pub code: f64,
     pub knowledge: f64,
     pub ticket: f64,
+}
+
+impl SourceWeights {
+    /// A copy with every weight inside its range.
+    pub fn clamped(&self) -> SourceWeights {
+        SourceWeights {
+            memory: weight(self.memory),
+            bible: weight(self.bible),
+            doc: weight(self.doc),
+            code: weight(self.code),
+            knowledge: weight(self.knowledge),
+            ticket: weight(self.ticket),
+        }
+    }
 }
 
 impl Default for SourceWeights {

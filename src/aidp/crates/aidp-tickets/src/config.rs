@@ -678,22 +678,86 @@ fn load_file(file: &Path) -> Config {
     }
 }
 
-/// Installs the system settings of `vault_root`'s `config.yaml`; a missing file installs the
-/// defaults, an unresolvable state directory or an invalid file keeps the installed ones.
-/// Returns whether settings were installed.
+/// What the last [`apply_system_settings`] knew: parsed files by stamp, and the programs lock.
+#[derive(Default)]
+struct ApplyState {
+    parsed: HashMap<PathBuf, (Stamp, SystemSettings)>,
+    programs_installed: bool,
+    programs_warned: bool,
+}
+
+static APPLY: Mutex<Option<ApplyState>> = Mutex::new(None);
+
+static RESOLVED_DIRS: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
+
+fn resolved_state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
+    let known = RESOLVED_DIRS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|dirs| dirs.get(vault_root).cloned());
+    if let Some(dir) = known {
+        return Ok(dir);
+    }
+    let dir = crate::state_access::state_dir_path(vault_root)?;
+    RESOLVED_DIRS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(vault_root.to_path_buf(), dir.clone());
+    Ok(dir)
+}
+
+/// Installs the system settings of `vault_root`'s `config.yaml` without opening or creating
+/// anything; a missing file installs the defaults, an unresolvable state directory or an
+/// unreadable or invalid file keeps the installed ones. `programs` is installed by the first
+/// successful call of the process only. Returns whether settings were installed.
 pub fn apply_system_settings(vault_root: &Path) -> bool {
-    let dir = match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => dir,
+    match resolved_state_dir(vault_root) {
+        Ok(dir) => apply_dir(&dir),
         Err(error) => {
             tracing::warn!("settings kept: cannot resolve the state directory: {error}");
-            return false;
+            false
         }
-    };
-    if let Some(message) = config_error_dir(&dir) {
-        tracing::warn!("settings kept: {message}");
-        return false;
     }
-    aidp_core::settings::install(crate::store::cached_config(&dir).system());
+}
+
+fn apply_dir(dir: &Path) -> bool {
+    let file = dir.join(CONFIG_FILE);
+    let stamp = crate::store::stamp_of(&file);
+    let mut guard = APPLY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = guard.get_or_insert_with(ApplyState::default);
+    let cached = state
+        .parsed
+        .get(&file)
+        .filter(|(known, _)| stamp.is_some() && *known == stamp)
+        .map(|(_, settings)| settings.clone());
+    let mut settings = match cached {
+        Some(settings) => settings,
+        None => match parse_config_file(&file) {
+            Ok(config) => {
+                let settings = config.system();
+                state.parsed.insert(file, (stamp, settings.clone()));
+                settings
+            }
+            Err(message) => {
+                tracing::warn!("settings kept: {message}");
+                return false;
+            }
+        },
+    };
+    if state.programs_installed {
+        let in_force = aidp_core::settings::current().programs.clone();
+        if settings.programs != in_force && !state.programs_warned {
+            state.programs_warned = true;
+            tracing::warn!("config.yaml changed programs: restart the daemon to apply programs");
+        }
+        settings.programs = in_force;
+    }
+    state.programs_installed = true;
+    aidp_core::settings::install(settings);
     true
 }
 

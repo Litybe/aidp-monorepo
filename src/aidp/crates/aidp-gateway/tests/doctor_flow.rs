@@ -411,7 +411,6 @@ fn world_on(
         unity: None,
         unity_modals: Arc::new(NoUnityModals),
         first_delay: Duration::ZERO,
-        interval: Duration::from_secs(3600),
     });
     World {
         engine,

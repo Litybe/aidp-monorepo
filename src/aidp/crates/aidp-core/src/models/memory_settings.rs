@@ -1,3 +1,4 @@
+use crate::models::constants::settings_limits::SECONDS_PER_MINUTE;
 use crate::models::constants::settings_memory::{
     DEFAULT_BUSY_TIMEOUT_MS, DEFAULT_CODE_MAX_CHARS, DEFAULT_DEDUP_SIMILARITY, DEFAULT_HOOK_K,
     DEFAULT_HOOK_MAX_CHARS, DEFAULT_MARKDOWN_MAX_CHARS, DEFAULT_MARKDOWN_OVERLAP_CHARS,
@@ -6,11 +7,11 @@ use crate::models::constants::settings_memory::{
     DEFAULT_VECTOR_CACHE_MAX_MATRICES,
 };
 use crate::models::source_weights::SourceWeights;
-use crate::settings::ratio;
+use crate::settings::{
+    ratio, BOUND_COUNT, BOUND_DAYS, BOUND_MILLIS, BOUND_MINUTES, BOUND_SIZE, BOUND_SIZE_OR_ZERO,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-
-const SECONDS_PER_MINUTE: u64 = 60;
 
 /// `memory:` section: chunking, retrieval and cache limits; chunk sizes apply to files indexed afterwards.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,25 +35,26 @@ pub struct MemorySettings {
 
 impl MemorySettings {
     pub fn markdown_max_chars(&self) -> usize {
-        self.markdown_max_chars.max(1)
+        BOUND_SIZE.clamp_usize(self.markdown_max_chars)
     }
 
     /// Overlap kept strictly below the chunk size so chunking always advances.
     pub fn markdown_overlap_chars(&self) -> usize {
-        self.markdown_overlap_chars
+        BOUND_SIZE_OR_ZERO
+            .clamp_usize(self.markdown_overlap_chars)
             .min(self.markdown_max_chars().saturating_sub(1))
     }
 
     pub fn code_max_chars(&self) -> usize {
-        self.code_max_chars.max(1)
+        BOUND_SIZE.clamp_usize(self.code_max_chars)
     }
 
     pub fn max_file_bytes(&self) -> u64 {
-        self.max_file_bytes.max(1)
+        BOUND_SIZE.clamp(self.max_file_bytes)
     }
 
     pub fn stale_after_days(&self) -> i64 {
-        self.stale_after_days.max(1)
+        BOUND_DAYS.clamp_i64(self.stale_after_days)
     }
 
     pub fn mmr_lambda(&self) -> f64 {
@@ -64,27 +66,36 @@ impl MemorySettings {
     }
 
     pub fn busy_timeout(&self) -> Duration {
-        Duration::from_millis(self.busy_timeout_ms.max(1))
+        Duration::from_millis(BOUND_MILLIS.clamp(self.busy_timeout_ms))
     }
 
     pub fn vector_cache_max_bytes(&self) -> usize {
-        self.vector_cache_max_bytes.max(1)
+        BOUND_SIZE.clamp_usize(self.vector_cache_max_bytes)
     }
 
     pub fn vector_cache_max_matrices(&self) -> usize {
-        self.vector_cache_max_matrices.max(1)
+        BOUND_COUNT.clamp_usize(self.vector_cache_max_matrices)
     }
 
     pub fn vector_cache_idle(&self) -> Duration {
-        Duration::from_secs(self.vector_cache_idle_minutes.max(1) * SECONDS_PER_MINUTE)
+        Duration::from_secs(
+            BOUND_MINUTES
+                .clamp(self.vector_cache_idle_minutes)
+                .saturating_mul(SECONDS_PER_MINUTE),
+        )
     }
 
     pub fn hook_max_chars(&self) -> usize {
-        self.hook_max_chars.max(1)
+        BOUND_SIZE.clamp_usize(self.hook_max_chars)
+    }
+
+    /// The weights bounded to their range; read these, not the field.
+    pub fn source_weights(&self) -> SourceWeights {
+        self.source_weights.clamped()
     }
 
     pub fn hook_k(&self) -> usize {
-        self.hook_k.max(1)
+        BOUND_COUNT.clamp_usize(self.hook_k)
     }
 }
 

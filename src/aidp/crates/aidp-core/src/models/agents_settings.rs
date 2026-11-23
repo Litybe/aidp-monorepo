@@ -2,7 +2,7 @@ use crate::models::constants::settings_agents::{
     DEFAULT_DISTILL_MODEL, DEFAULT_DISTILL_TIMEOUT_SECONDS, DEFAULT_EMBEDDING_MODEL,
     DEFAULT_HOOK_DEADLINE_SECONDS, DEFAULT_PR_FIX_MODEL,
 };
-use crate::settings::{seconds, trimmed_or};
+use crate::settings::{seconds, trimmed_or, BOUND_HOOK_SECONDS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -53,7 +53,7 @@ impl AgentsSettings {
     }
 
     pub fn hook_deadline(&self) -> Duration {
-        seconds(self.hook_deadline_seconds)
+        Duration::from_secs(BOUND_HOOK_SECONDS.clamp(self.hook_deadline_seconds))
     }
 }
 

@@ -231,7 +231,7 @@ pub(crate) fn path_pattern(query: &SearchQuery) -> Result<Option<glob::Pattern>>
 
 /// How much a hit of this source and path counts against the others.
 pub(crate) fn source_weight(hit: &Hit) -> f64 {
-    let weights = &aidp_core::settings::current().memory.source_weights;
+    let weights = aidp_core::settings::current().memory.source_weights();
     match hit.source {
         Source::Memory => weights.memory,
         Source::Bible => weights.bible,

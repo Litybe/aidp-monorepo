@@ -116,6 +116,20 @@ impl Ctx {
         Some(vault)
     }
 
+    /// Installs the system settings of the vault named by `--vault`, `AIDP_VAULT` or `~/.aidp/config.json`, never autodetecting.
+    pub fn apply_early_settings(&self) {
+        if self.globals.no_vault {
+            return;
+        }
+        let root = match self.vault_flag() {
+            Some(flag) => Some(flag.to_path_buf()),
+            None => aidp_core::vault::resolve_global().map(|vault| vault.root),
+        };
+        if let Some(root) = root {
+            aidp_tickets::config::apply_system_settings(&root);
+        }
+    }
+
     /// The vault to read or write: `None` under `--no-vault`, else the resolved one.
     /// Pass `vault.as_ref()` to `run::load_in` and `run::run_dir_for_in`.
     pub fn vault_override(&self) -> Option<aidp_core::vault::Vault> {
