@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-22T10:29:44Z
-updated: 2026-11-22T10:29:44Z
+updated: 2026-11-22T20:02:39Z
 ---
 
 # Ne pas rebuilder le desk ni le daemon sans demande explicite

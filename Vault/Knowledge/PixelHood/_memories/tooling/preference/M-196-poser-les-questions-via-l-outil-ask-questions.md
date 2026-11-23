@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-22T17:27:25Z
-updated: 2026-11-22T17:27:25Z
+updated: 2026-11-22T19:11:29Z
 ---
 
 # Poser les questions via l'outil ask questions

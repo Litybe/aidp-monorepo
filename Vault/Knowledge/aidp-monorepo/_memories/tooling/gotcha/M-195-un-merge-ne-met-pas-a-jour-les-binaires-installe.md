@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-22T10:29:45Z
-updated: 2026-11-22T10:29:45Z
+updated: 2026-11-22T20:02:39Z
 ---
 
 # Un merge ne met pas à jour les binaires installés du desk
