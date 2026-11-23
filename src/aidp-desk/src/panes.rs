@@ -962,15 +962,14 @@ fn draw(node: &mut Node, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn narrow_root_stacks() {
-        use super::*;
         assert_eq!(split_dir(Dir::Right, Some(700.0)), Dir::Down);
         assert_eq!(split_dir(Dir::Right, Some(800.0)), Dir::Right);
         assert_eq!(split_dir(Dir::Right, None), Dir::Right);
     }
-
-    use super::*;
 
     fn leaves(n: &Node) -> Vec<u32> {
         let mut v = Vec::new();

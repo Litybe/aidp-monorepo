@@ -190,7 +190,12 @@ fn pipeline_view(
     let name = run.template_id.as_deref().unwrap_or(run_id);
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        row(ui, |ui, wide| {
+        let mut m = vec![dur(run.started_at.as_deref(), run.ended_at.as_deref(), now)];
+        if let Some(c) = run_cost(stages) {
+            m.push(usd(c));
+        }
+        m.push(format!("{settled}/{total} phases"));
+        row(ui, m, |ui| {
             status_dot(ui, run_icon(run.status.as_deref()));
             ui.label(
                 RichText::new("PIPELINE")
@@ -200,12 +205,6 @@ fn pipeline_view(
             );
             ui.label(RichText::new(name).monospace().strong());
             ui::muted(ui, run_label(run.status.as_deref().unwrap_or("")));
-            let mut m = vec![dur(run.started_at.as_deref(), run.ended_at.as_deref(), now)];
-            if let Some(c) = run_cost(stages) {
-                m.push(usd(c));
-            }
-            m.push(format!("{settled}/{total} phases"));
-            metrics(ui, wide, m);
         });
         if let Some(r) = &run.reason {
             lines_warn(ui, r, t.failure);
@@ -221,7 +220,11 @@ fn pipeline_view(
                 .copied()
                 .unwrap_or_else(|| stage_default_open(s, run.pending_gate.as_deref()));
             let icon = stage_icon(s, run.pending_gate.as_deref());
-            row(ui, |ui, wide| {
+            let mut m = vec![dur(s.started_at.as_deref(), s.finished_at.as_deref(), now)];
+            if let Some(c) = s.cost_usd {
+                m.push(usd(c));
+            }
+            row(ui, m, |ui| {
                 if s.name.contains('#') {
                     ui.add_space(16.0);
                 }
@@ -246,11 +249,6 @@ fn pipeline_view(
                     badge(ui, &format!("{} tentatives", s.attempts), Tone::Muted);
                 }
                 ui::muted(ui, icon.label());
-                let mut m = vec![dur(s.started_at.as_deref(), s.finished_at.as_deref(), now)];
-                if let Some(c) = s.cost_usd {
-                    m.push(usd(c));
-                }
-                metrics(ui, wide, m);
             });
             if open {
                 stage_detail(ui, cx, ast, s);
@@ -403,7 +401,16 @@ fn step_list(
                 .unwrap_or_else(|| default_open(step, current));
             let human = is_human_step(step) && !matches!(step.status, "done" | "skipped");
             let show_iter = step.iteration > 1 || (js.children > 0 && step.iteration > 0);
-            row(ui, |ui, wide| {
+            let s = step.state;
+            let mut m = vec![dur(
+                s.and_then(|s| s.started_at.as_deref()),
+                s.and_then(|s| s.finished_at.as_deref()),
+                now,
+            )];
+            if let Some(n) = step.tokens {
+                m.push(tokens(n));
+            }
+            row(ui, m, |ui| {
                 if js.parent.is_some() {
                     ui.add_space(16.0);
                 }
@@ -434,16 +441,6 @@ fn step_list(
                 if !matches!(step.status, "done" | "pending") {
                     ui::muted(ui, step_label(step.status));
                 }
-                let s = step.state;
-                let mut m = vec![dur(
-                    s.and_then(|s| s.started_at.as_deref()),
-                    s.and_then(|s| s.finished_at.as_deref()),
-                    now,
-                )];
-                if let Some(n) = step.tokens {
-                    m.push(tokens(n));
-                }
-                metrics(ui, wide, m);
             });
             if is_step_unblockable(&flow.status, Some(step.status)) {
                 ui.horizontal(|ui| {
@@ -461,33 +458,31 @@ fn step_list(
 }
 
 /// Width from which a row's metrics are right-aligned (`BP_COMPACT`); below it they wrap inline.
-fn row(ui: &mut Ui, f: impl FnOnce(&mut Ui, bool)) {
+/// `items` are given rightmost first. Wide: metrics are laid out first, then `left` takes the remaining space.
+fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
     if ui.available_width() >= theme::BP_COMPACT {
-        ui.horizontal(|ui| f(ui, true));
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                for m in &items {
+                    ui::muted(ui, m);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), left);
+            });
+        });
     } else {
-        ui.horizontal_wrapped(|ui| f(ui, false));
-    }
-}
-
-/// `items` are given rightmost first (right-to-left order).
-fn metrics(ui: &mut Ui, wide: bool, items: Vec<String>) {
-    if wide {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            for m in &items {
+        ui.horizontal_wrapped(|ui| {
+            left(ui);
+            for m in items.iter().rev() {
                 ui::muted(ui, m);
             }
         });
-    } else {
-        for m in items.iter().rev() {
-            ui::muted(ui, m);
-        }
     }
 }
 
 const SIDEBAR_W: f32 = 210.0;
-/// Below `BP_STACK` the summary sidebar stacks above the step list.
+/// Below `BP_COMPACT` the summary sidebar stacks above the step list.
 fn is_stacked(avail: f32) -> bool {
-    avail < theme::BP_STACK
+    avail < theme::BP_COMPACT
 }
 
 fn job_duration(job: &Job, now: f64) -> String {
@@ -746,8 +741,8 @@ mod tests {
 
     #[test]
     fn sidebar_stacks_when_narrow() {
-        assert!(is_stacked(theme::BP_STACK - 1.0));
-        assert!(!is_stacked(theme::BP_STACK));
+        assert!(is_stacked(theme::BP_COMPACT - 1.0));
+        assert!(!is_stacked(theme::BP_COMPACT));
     }
 
     #[test]

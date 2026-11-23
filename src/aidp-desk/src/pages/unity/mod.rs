@@ -67,7 +67,7 @@ impl UnityPage {
                         RichText::new(
                             "P7 : bibliothèque de scénarios, non-régression et enregistrement de repro.",
                         )
-                        .size(theme::SIZE_SMALL)
+                        .small()
                         .color(theme::get().ink_faint),
                     );
                 });
@@ -190,14 +190,10 @@ fn compile(ui: &mut Ui, c: Option<&CompileResult>) {
                             ui.label(
                                 RichText::new(format!("{}:{}", e.file, e.line))
                                     .monospace()
-                                    .size(theme::SIZE_SMALL)
+                                    .small()
                                     .color(ui::Tone::Danger.color()),
                             );
-                            ui.label(
-                                RichText::new(&e.message)
-                                    .monospace()
-                                    .size(theme::SIZE_SMALL),
-                            );
+                            ui.label(RichText::new(&e.message).monospace().small());
                         });
                     }
                 });
