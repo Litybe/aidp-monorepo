@@ -86,7 +86,6 @@ pub struct DoctorDeps {
     pub harness_repos: HarnessRepos,
     /// Pause before the first pass of the thread, so the daemon finishes starting.
     pub first_delay: Duration,
-    pub interval: Duration,
 }
 
 /// The doctor of one daemon.
@@ -550,7 +549,7 @@ impl Doctor {
         let next = if ticket_retries
             >= aidp_core::settings::current()
                 .doctor_tuning
-                .max_transient_retries_per_ticket
+                .max_transient_retries_per_ticket()
         {
             None
         } else {

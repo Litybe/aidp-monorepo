@@ -19,6 +19,12 @@ const FLOAT_SPEED: f64 = 0.01;
 const FLOAT_MIN_DECIMALS: usize = 2;
 const FLOAT_MAX_DECIMALS: usize = 4;
 const INT_SPEED_DIVISOR: u64 = 100;
+const LIMITS_FIELD: &str = "limits";
+const LIMIT_MIN: &str = "min";
+const LIMIT_MAX: &str = "max";
+const RANGE_SEP: &str = " – ";
+const RANGE_PREFIX: &str = "plage : ";
+const RESTART_KEY: &str = "agents.embedding_model";
 const ISSUE_SEP: &str = ": ";
 const INDENT_ID: &str = "settings-system";
 
@@ -34,14 +40,15 @@ const SECTION_TITLES: &[(&str, &str)] = &[
 
 /// Sections the daemon refuses to change over HTTP: shown, never edited nor sent.
 const READ_ONLY_SECTIONS: &[&str] = &["programs"];
-/// Keys the server accepts only within 0..=1.
+/// Fallback for a daemon without `limits`: keys the server accepts only within 0..=1.
 const RATIO_KEYS: &[&str] = &[
     "doctor_tuning.min_confidence",
     "memory.mmr_lambda",
     "memory.dedup_similarity",
 ];
 const RATIO_MAX: f64 = 1.0;
-const READ_ONLY_HINT: &str = "modifiable uniquement dans config.yaml";
+const READ_ONLY_HINT: &str =
+    "modifiable uniquement dans config.yaml, appliqué au redémarrage du daemon";
 
 const RESTART_SECTION: &str = "network";
 const REINDEX_KEYS: &[&str] = &[
@@ -57,7 +64,8 @@ const DEFAULT_PREFIX: &str = "défaut : ";
 const RESET_LABEL: &str = "Rétablir le défaut";
 const SAVE_LABEL: &str = "Enregistrer";
 const CANCEL_LABEL: &str = "Annuler";
-const RELOAD_NOTICE: &str = "Redémarrez le daemon pour appliquer les réglages réseau.";
+const RELOAD_NOTICE: &str =
+    "Redémarrez le daemon pour appliquer les réglages réseau ou le modèle d'embedding.";
 
 /// French help text per `section.field`; a key missing here is shown without description.
 const FIELD_DOCS: &[(&str, &str)] = &[
@@ -302,7 +310,7 @@ fn set_at(v: &mut Value, path: &str, new: Value) {
 /// Only the leaves of `draft` that differ from `base`, nested like the settings; `None` when nothing differs.
 pub fn diff_body(base: &Value, draft: &Value) -> Option<Value> {
     let Value::Object(fields) = draft else {
-        return (base != draft).then(|| draft.clone());
+        return (!same_value(base, draft)).then(|| draft.clone());
     };
     let mut out = Map::new();
     for (key, value) in fields {
@@ -339,8 +347,9 @@ fn merge_at(prefix: &str, draft: &Value, touched: &BTreeSet<String>, fresh: &Val
     Value::Object(out)
 }
 
-fn is_restart(path: &str) -> bool {
-    path.split(PATH_SEP).next() == Some(RESTART_SECTION)
+/// Whether a change at `path` only applies after a daemon restart.
+pub fn is_restart(path: &str) -> bool {
+    path == RESTART_KEY || path.split(PATH_SEP).next() == Some(RESTART_SECTION)
 }
 
 fn doc_of(path: &str) -> Option<&'static str> {
@@ -358,12 +367,47 @@ pub fn is_read_only(path: &str) -> bool {
         .is_some_and(|s| READ_ONLY_SECTIONS.contains(&s))
 }
 
-/// The range the server accepts for the number at `path`.
-pub fn float_range(path: &str) -> std::ops::RangeInclusive<f64> {
-    if RATIO_KEYS.contains(&path) {
-        0.0..=RATIO_MAX
+/// The `[min, max]` the server's `limits` object gives the number at `path`.
+pub fn limit_at(limits: &Value, path: &str) -> Option<(f64, f64)> {
+    let entry = value_at(limits, path)?;
+    Some((
+        entry.get(LIMIT_MIN)?.as_f64()?,
+        entry.get(LIMIT_MAX)?.as_f64()?,
+    ))
+}
+
+/// The range for the number at `path`: the server's limits; without a `limits` object the ratio table; a field absent from `limits` is `0..=f64::MAX`.
+pub fn field_range(limits: &Value, path: &str) -> (f64, f64) {
+    if limits.is_object() {
+        limit_at(limits, path).unwrap_or((0.0, f64::MAX))
+    } else if RATIO_KEYS.contains(&path) {
+        (0.0, RATIO_MAX)
     } else {
-        0.0..=f64::MAX
+        (0.0, f64::MAX)
+    }
+}
+
+/// "min – max" for a field that has a limits entry.
+pub fn range_text(limits: &Value, path: &str) -> Option<String> {
+    let (lo, hi) = limit_at(limits, path)?;
+    Some(format!("{RANGE_PREFIX}{lo}{RANGE_SEP}{hi}"))
+}
+
+/// Whether two leaves are the same value: strings trimmed, numbers compared as numbers.
+pub fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::String(x), Value::String(y)) => x.trim() == y.trim(),
+        _ => a == b,
+    }
+}
+
+/// Records an edit of `path`: it stays in `touched` only while the draft differs from the value in force.
+pub fn track_touch(touched: &mut BTreeSet<String>, base: &Value, path: &str, new: &Value) {
+    if value_at(base, path).is_some_and(|old| same_value(old, new)) {
+        touched.remove(path);
+    } else {
+        touched.insert(path.to_string());
     }
 }
 
@@ -391,6 +435,15 @@ pub fn uint_edit(prev: &Value, new: u64) -> Option<Value> {
 /// Drag speed proportional to the magnitude of the value.
 fn int_speed(n: u64) -> f64 {
     (n / INT_SPEED_DIVISOR).max(1) as f64
+}
+
+/// The speed of a drag: the one frozen when it started, else computed from the current value.
+pub fn drag_speed(frozen: Option<f64>, value: u64) -> f64 {
+    frozen.unwrap_or_else(|| int_speed(value))
+}
+
+fn u64_bound(v: f64) -> u64 {
+    v.max(0.0) as u64
 }
 
 fn trim_strings(v: &Value) -> Value {
@@ -429,17 +482,20 @@ pub fn field_issues(errors: &[String]) -> std::collections::BTreeMap<String, Str
 pub struct SystemUi {
     base: Value,
     defaults: Value,
+    limits: Value,
     draft: Value,
     seen: Value,
     touched: BTreeSet<String>,
     saved: String,
     reload: bool,
+    speeds: std::collections::BTreeMap<String, f64>,
     issues: std::collections::BTreeMap<String, String>,
 }
 
 impl SystemUi {
-    fn new(system: &Value, defaults: &Value) -> Self {
+    fn new(system: &Value, defaults: &Value, limits: &Value) -> Self {
         SystemUi {
+            limits: limits.clone(),
             base: system.clone(),
             defaults: defaults.clone(),
             draft: system.clone(),
@@ -449,8 +505,9 @@ impl SystemUi {
     }
 
     /// A refetched value in force: untouched fields follow it, edited ones are kept.
-    fn refresh(&mut self, system: &Value, defaults: &Value) {
+    fn refresh(&mut self, system: &Value, defaults: &Value, limits: &Value) {
         self.defaults = defaults.clone();
+        self.limits = limits.clone();
         if *system == self.seen {
             return;
         }
@@ -472,6 +529,9 @@ impl SystemUi {
         if let Some(defaults) = reply.get(DEFAULTS_FIELD) {
             self.defaults = defaults.clone();
         }
+        if let Some(limits) = reply.get(LIMITS_FIELD) {
+            self.limits = limits.clone();
+        }
         self.touched.clear();
         self.saved = saved_text(reply);
         if reply.get("reloadRequired").and_then(Value::as_bool) == Some(true) {
@@ -485,7 +545,13 @@ impl SystemUi {
 }
 
 /// One editable leaf; `Some` with the new value when the user changed it.
-fn edit_value(ui: &mut Ui, path: &str, current: &Value, kind: WidgetKind) -> Option<Value> {
+fn edit_value(
+    ui: &mut Ui,
+    st: &mut SystemUi,
+    path: &str,
+    current: &Value,
+    kind: WidgetKind,
+) -> Option<Value> {
     match kind {
         WidgetKind::Text => {
             let mut s = current.as_str().unwrap_or_default().to_string();
@@ -499,24 +565,30 @@ fn edit_value(ui: &mut Ui, path: &str, current: &Value, kind: WidgetKind) -> Opt
                 ui::muted(ui, &shown(current));
                 return None;
             };
-            let speed = int_speed(n);
-            let changed = ui
-                .add(
-                    egui::DragValue::new(&mut n)
-                        .speed(speed)
-                        .range(0..=u64::MAX)
-                        .clamp_existing_to_range(false),
-                )
-                .changed();
-            changed.then(|| uint_edit(current, n)).flatten()
+            let start = n;
+            let (lo, hi) = field_range(&st.limits, path);
+            let speed = drag_speed(st.speeds.get(path).copied(), n);
+            let resp = ui.add(
+                egui::DragValue::new(&mut n)
+                    .speed(speed)
+                    .range(u64_bound(lo)..=u64_bound(hi))
+                    .clamp_existing_to_range(false),
+            );
+            if resp.drag_started() {
+                st.speeds.insert(path.to_string(), int_speed(start));
+            } else if !resp.dragged() {
+                st.speeds.remove(path);
+            }
+            resp.changed().then(|| uint_edit(current, n)).flatten()
         }
         WidgetKind::Float => {
             let mut f = current.as_f64().unwrap_or_default();
+            let (lo, hi) = field_range(&st.limits, path);
             let changed = ui
                 .add(
                     egui::DragValue::new(&mut f)
                         .speed(FLOAT_SPEED)
-                        .range(float_range(path))
+                        .range(lo..=hi)
                         .clamp_existing_to_range(false)
                         .min_decimals(FLOAT_MIN_DECIMALS)
                         .max_decimals(FLOAT_MAX_DECIMALS),
@@ -576,18 +648,21 @@ fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Val
         ui.label(name);
         if read_only {
             ui.label(RichText::new(shown(current)).monospace());
-        } else if let Some(v) = edit_value(ui, path, current, kind) {
+        } else if let Some(v) = edit_value(ui, st, path, current, kind) {
+            track_touch(&mut st.touched, &st.base, path, &v);
             set_at(&mut st.draft, path, v);
-            st.touched.insert(path.to_string());
         }
         if modified {
             ui.label(RichText::new(MODIFIED_HINT).color(Tone::Accent.color()));
         }
+        if let Some(range) = range_text(&st.limits, path).filter(|_| !read_only) {
+            ui::muted(ui, &range);
+        }
         if let (true, Some(d)) = (off_default, &default) {
             ui::muted(ui, &format!("{DEFAULT_PREFIX}{}", shown(d)));
             if ui::ghost_button(ui, RESET_LABEL).clicked() {
+                track_touch(&mut st.touched, &st.base, path, d);
                 set_at(&mut st.draft, path, d.clone());
-                st.touched.insert(path.to_string());
             }
         }
     });
@@ -638,10 +713,15 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
             return;
         }
         let Some(data) = &q.data else { return };
+        let fetch_error = q.error.as_ref().map(ToString::to_string);
+        if let Some(e) = &fetch_error {
+            ui.colored_label(Tone::Danger.color(), e);
+        }
         let system = data.get(SYSTEM_FIELD).cloned().unwrap_or(Value::Null);
         let defaults = data.get(DEFAULTS_FIELD).cloned().unwrap_or(Value::Null);
-        let st = slot.get_or_insert_with(|| SystemUi::new(&system, &defaults));
-        st.refresh(&system, &defaults);
+        let limits = data.get(LIMITS_FIELD).cloned().unwrap_or(Value::Null);
+        let st = slot.get_or_insert_with(|| SystemUi::new(&system, &defaults, &limits));
+        st.refresh(&system, &defaults, &limits);
         st.issues = match &state {
             ActionState::Failed(ApiError::Http { errors, .. }) => field_issues(errors),
             _ => Default::default(),
@@ -667,7 +747,7 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
         }
         let body = st.body();
         ui.horizontal(|ui| {
-            let pending = state == ActionState::Pending;
+            let pending = state == ActionState::Pending || fetch_error.is_some();
             if ui
                 .add_enabled(body.is_some() && !pending, egui::Button::new(SAVE_LABEL))
                 .clicked()
@@ -751,10 +831,14 @@ mod tests {
     #[test]
     fn state_refresh_cancel_and_reply() {
         let sys = json!({"gateway": {"max_live_sessions": 32}});
-        let mut st = SystemUi::new(&sys, &sys);
+        let mut st = SystemUi::new(&sys, &sys, &Value::Null);
         set_at(&mut st.draft, "gateway.max_live_sessions", json!(4));
         st.touched.insert("gateway.max_live_sessions".into());
-        st.refresh(&json!({"gateway": {"max_live_sessions": 50}}), &sys);
+        st.refresh(
+            &json!({"gateway": {"max_live_sessions": 50}}),
+            &sys,
+            &Value::Null,
+        );
         assert_eq!(st.draft["gateway"]["max_live_sessions"], 4);
         assert_eq!(st.base["gateway"]["max_live_sessions"], 50);
         assert!(st.body().is_some());
@@ -770,7 +854,7 @@ mod tests {
     #[test]
     fn restart_and_docs() {
         assert!(is_restart("network.read_timeout_seconds"));
-        assert!(!is_restart("agents.embedding_model"));
+        assert!(is_restart("agents.embedding_model"));
         assert!(!is_restart("agents.pr_fix_model"));
         assert!(doc_of("memory.hook_k").is_some());
         assert!(doc_of("memory.nope").is_none());
@@ -838,11 +922,63 @@ mod tests {
     }
 
     #[test]
-    fn ratio_table_clamps() {
-        assert_eq!(float_range("memory.mmr_lambda"), 0.0..=1.0);
-        assert_eq!(float_range("doctor_tuning.min_confidence"), 0.0..=1.0);
-        assert_eq!(float_range("memory.dedup_similarity"), 0.0..=1.0);
-        assert_eq!(*float_range("memory.source_weights.code").end(), f64::MAX);
+    fn limits_lookup_and_fallback() {
+        let limits = json!({"gateway": {"max_live_sessions": {"min": 1, "max": 10000}},
+            "memory": {"source_weights": {"ticket": {"min": 0.0, "max": 1000.0}}}});
+        assert_eq!(
+            limit_at(&limits, "gateway.max_live_sessions"),
+            Some((1.0, 10000.0))
+        );
+        assert_eq!(
+            field_range(&limits, "memory.source_weights.ticket"),
+            (0.0, 1000.0)
+        );
+        assert_eq!(field_range(&limits, "caches.unknown"), (0.0, f64::MAX));
+        assert_eq!(field_range(&Value::Null, "memory.mmr_lambda"), (0.0, 1.0));
+        assert_eq!(
+            field_range(&Value::Null, "memory.source_weights.code").1,
+            f64::MAX
+        );
+        assert_eq!(
+            range_text(&limits, "gateway.max_live_sessions").as_deref(),
+            Some("plage : 1 – 10000")
+        );
+        assert_eq!(range_text(&Value::Null, "gateway.max_live_sessions"), None);
+    }
+
+    #[test]
+    fn drag_speed_is_frozen() {
+        let frozen = int_speed(1000);
+        let speeds: Vec<f64> = [1000u64, 1010, 5000, 90000]
+            .iter()
+            .map(|v| drag_speed(Some(frozen), *v))
+            .collect();
+        assert!(speeds.iter().all(|s| *s == frozen));
+        assert_eq!(drag_speed(None, 90000), 900.0);
+    }
+
+    #[test]
+    fn edit_put_back_leaves_touched() {
+        let base = json!({"gateway": {"max_live_sessions": 32}, "agents": {"m": "a"}});
+        let mut draft = base.clone();
+        let mut t = BTreeSet::new();
+        track_touch(&mut t, &base, "gateway.max_live_sessions", &json!(8));
+        set_at(&mut draft, "gateway.max_live_sessions", json!(8));
+        assert!(t.contains("gateway.max_live_sessions"));
+        track_touch(&mut t, &base, "gateway.max_live_sessions", &json!(32.0));
+        set_at(&mut draft, "gateway.max_live_sessions", json!(32.0));
+        track_touch(&mut t, &base, "agents.m", &json!(" a "));
+        assert!(t.is_empty());
+        assert_eq!(put_body(&base, &draft), None);
+    }
+
+    #[test]
+    fn at_most_issue_maps_to_field() {
+        let e = vec!["gateway.max_live_sessions: must be at most 10000".to_string()];
+        assert_eq!(
+            field_issues(&e)["gateway.max_live_sessions"],
+            "must be at most 10000"
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::models::constants::settings_caches::{
     DEFAULT_SWR_MAX_ENTRIES, DEFAULT_TEMPLATE_CATALOG_REFRESH_MS, DEFAULT_TICKET_PR_TTL_SECONDS,
     DEFAULT_WORKTREES_TTL_SECONDS,
 };
-use crate::settings::seconds;
+use crate::settings::{seconds, BOUND_COUNT, BOUND_MILLIS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -26,15 +26,15 @@ pub struct CacheSettings {
 
 impl CacheSettings {
     pub fn pr_status_ttl_ms(&self) -> i64 {
-        self.pr_status_ttl_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.pr_status_ttl_ms)
     }
 
     pub fn pr_rules_ttl_ms(&self) -> i64 {
-        self.pr_rules_ttl_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.pr_rules_ttl_ms)
     }
 
     pub fn squad_ttl_ms(&self) -> i64 {
-        self.squad_ttl_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.squad_ttl_ms)
     }
 
     pub fn worktrees_ttl(&self) -> Duration {
@@ -54,15 +54,15 @@ impl CacheSettings {
     }
 
     pub fn swr_max_entries(&self) -> usize {
-        self.swr_max_entries.max(1)
+        BOUND_COUNT.clamp_usize(self.swr_max_entries)
     }
 
     pub fn template_catalog_refresh_ms(&self) -> i64 {
-        self.template_catalog_refresh_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.template_catalog_refresh_ms)
     }
 
     pub fn merge_probe_interval_ms(&self) -> i64 {
-        self.merge_probe_interval_ms.max(1)
+        BOUND_MILLIS.clamp_i64(self.merge_probe_interval_ms)
     }
 }
 

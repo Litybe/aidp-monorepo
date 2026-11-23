@@ -112,11 +112,10 @@ namespace Aidp.Playtest.Editor
             string message = condition ?? string.Empty;
             if (message.Length > MaxErrorLength)
                 message = message.Substring(0, MaxErrorLength);
-            if (message == _lastErrorMessage)
-            {
-                _pendingErrorMessage = null;
+            // Une repetition du dernier message rafraichit son horodatage (au plus une ecriture par
+            // intervalle), mais ne doit pas ecraser un message different deja en attente.
+            if (message == _lastErrorMessage && _pendingErrorMessage != null)
                 return;
-            }
 
             double now = EditorApplication.timeSinceStartup;
             if (now < _nextErrorWriteAt)

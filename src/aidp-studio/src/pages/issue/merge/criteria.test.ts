@@ -11,7 +11,7 @@ import {
   resultsFromPlaytest,
   type CriterionResult,
 } from './criteria'
-import { initialOpen, isBinaryPath, isImagePath, parseDiff } from './diff'
+import { countDiffLines, initialOpen, isBinaryPath, isImagePath, parseDiff } from './diff'
 import { zoomFor } from './FinalResult'
 
 const BODY = `# GH-279 - feat(art): cadre
@@ -167,6 +167,28 @@ describe('diff helpers', () => {
     expect(isImagePath('a.aseprite')).toBe(false)
     expect(isBinaryPath('a.aseprite')).toBe(true)
     expect(isBinaryPath('Assets/Foo.cs')).toBe(false)
+  })
+
+  it('keeps no phantom line when a patch has limit - 1 lines and a final newline', () => {
+    expect(parseDiff('a\nb\n', 3).map((l) => l.text)).toEqual(['a', 'b'])
+    expect(parseDiff('a\nb\nc\n', 3)).toHaveLength(3)
+    expect(parseDiff('', 3)).toEqual([])
+  })
+
+  it('truncates like the unlimited parse, whatever the line ending', () => {
+    for (const eol of ['\n', '\r\n']) {
+      for (const n of [0, 1, 2, 3, 4, 5, 6]) {
+        for (const trailing of [false, true]) {
+          const body = Array.from({ length: n }, (_, i) => `+l${i}`).join(eol)
+          const patch = body + (trailing && n > 0 ? eol : '')
+          const all = parseDiff(patch)
+          expect(countDiffLines(patch)).toBe(all.length)
+          for (let limit = 1; limit <= 6; limit++) {
+            expect(parseDiff(patch, limit)).toEqual(all.slice(0, limit))
+          }
+        }
+      }
+    }
   })
 
   it('zooms by whole numbers to fit the box', () => {

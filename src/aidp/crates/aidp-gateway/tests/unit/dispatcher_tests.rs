@@ -1768,3 +1768,16 @@ fn an_idle_tick_over_a_realistic_backlog_runs_a_bounded_number_of_statements() {
         statements.len()
     );
 }
+
+#[test]
+fn a_tick_picks_up_a_hand_edited_config_yaml() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("edited-config", None);
+    dispatcher.tick("warm-up");
+    let file = vault_ws.state_dir().join("config.yaml");
+    std::fs::write(&file, "memory:\n  hook_k: 7\n").unwrap();
+    dispatcher.tick("after-edit");
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 7);
+    std::fs::write(&file, "memory:\n  hook_k: 9\n  max_file_bytes: 123456\n").unwrap();
+    dispatcher.tick("after-second-edit");
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 9);
+}

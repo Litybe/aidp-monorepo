@@ -50,4 +50,5 @@ mod it_tickets;
 mod it_typed_errors;
 mod it_vault_archive;
 mod it_vault_leak;
+mod it_vault_settings_global;
 mod it_workspace_root;

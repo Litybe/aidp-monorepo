@@ -403,3 +403,25 @@ fn the_idle_choice_in_the_settings_file_survives_an_autostart_change() {
         Some(Duration::from_secs(DEFAULT_IDLE_UNLOAD_MINUTES * 60))
     );
 }
+
+/// Without the retained name the status would answer the newly configured model while the old one runs.
+#[test]
+fn a_running_service_reports_the_model_it_loaded_not_the_configured_one() {
+    let previous = aidp_core::settings::current();
+    let gateway = TempWorkspace::new("model-loaded-name");
+    let mut settings = (*previous).clone();
+    settings.agents.embedding_model = "loaded-model".to_string();
+    aidp_core::settings::install(settings.clone());
+    let service =
+        ModelService::running(gateway.path(), Arc::new(Bus::new()), Arc::new(FakeEmbedder));
+    settings.agents.embedding_model = "other-model".to_string();
+    aidp_core::settings::install(settings);
+
+    let running = service.status().model;
+    service.stop();
+    let stopped = service.status().model;
+    aidp_core::settings::install((*previous).clone());
+
+    assert_eq!(running, "loaded-model");
+    assert_eq!(stopped, "other-model");
+}

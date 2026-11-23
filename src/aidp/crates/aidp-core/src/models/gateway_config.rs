@@ -1,13 +1,13 @@
 use crate::models::constants::gateway::{
     DEFAULT_ACTION_TIMEOUT_SECONDS, DEFAULT_AGENT_JOB_TIMEOUT_MINUTES,
     DEFAULT_GIT_PUSH_TIMEOUT_SECONDS, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
-    DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS, GATEWAY_MIN_VALUE,
+    DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS,
 };
-use crate::settings::seconds;
+use crate::settings::{seconds, BOUND_COUNT, BOUND_MINUTES};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// Gateway tunables; every accessor clamps to at least 1 so a `0` cannot stall the daemon.
+/// Gateway tunables; every accessor clamps into its range so a `0` cannot stall the daemon and a huge value cannot overflow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GatewayConfig {
@@ -59,19 +59,19 @@ impl GatewayConfig {
     }
 
     pub fn max_live_sessions(&self) -> usize {
-        self.max_live_sessions.max(GATEWAY_MIN_VALUE)
+        BOUND_COUNT.clamp_usize(self.max_live_sessions)
     }
 
     pub fn read_only_sessions(&self) -> usize {
-        self.read_only_sessions.max(GATEWAY_MIN_VALUE)
+        BOUND_COUNT.clamp_usize(self.read_only_sessions)
     }
 
     pub fn max_open_streams(&self) -> usize {
-        self.max_open_streams.max(GATEWAY_MIN_VALUE)
+        BOUND_COUNT.clamp_usize(self.max_open_streams)
     }
 
     pub fn agent_job_timeout_minutes(&self) -> u32 {
-        self.agent_job_timeout_minutes.max(1)
+        BOUND_MINUTES.clamp_u32(self.agent_job_timeout_minutes)
     }
 
     pub fn action_timeout(&self) -> Duration {

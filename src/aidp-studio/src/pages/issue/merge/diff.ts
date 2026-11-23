@@ -25,9 +25,10 @@ export function countDiffLines(patch: string): number {
 }
 
 export function parseDiff(patch: string, limit?: number): DiffLine[] {
-  const lines = patch.replace(/\r\n/g, '\n').split('\n', limit)
-  if (lines.at(-1) === '' && lines.length < (limit ?? Infinity)) lines.pop()
-  return lines.map((text): DiffLine => {
+  // One extra piece, so a trailing '' (final newline) can be told from a real line.
+  const lines = patch.replace(/\r\n/g, '\n').split('\n', limit === undefined ? undefined : limit + 1)
+  if (lines.at(-1) === '') lines.pop()
+  return lines.slice(0, limit).map((text): DiffLine => {
     if (text.startsWith('@@')) return { kind: 'hunk', text }
     if (text.startsWith('\\')) return { kind: 'note', text }
     if (text.startsWith('+')) return { kind: 'add', text }

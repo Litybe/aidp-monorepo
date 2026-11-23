@@ -2,7 +2,8 @@
 //! once it is older than its TTL. Only the first read of a key waits for the computation.
 
 use crate::models::constants::swr_cache::{
-    EVICT_AFTER_TTLS, EVICT_MIN_AGE, MAX_ENTRIES, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
+    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, MAX_ENTRIES, REFRESH_THREAD_NAME,
+    SWEEP_ABOVE_ENTRIES,
 };
 use crate::sync::lock;
 use aidp_core::settings::current;
@@ -11,6 +12,14 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The instant `wait` from now; a wait too large for an `Instant` gives a far-future one.
+pub fn deadline_after(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait)
+        .or_else(|| now.checked_add(FAR_FUTURE))
+        .unwrap_or(now)
+}
 
 struct Entry<V> {
     value: V,
@@ -64,7 +73,7 @@ where
         Self::with_limits(
             ttl,
             EvictionLimits {
-                evict_after: (ttl * EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                evict_after: ttl.saturating_mul(EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
                 sweep_above: SWEEP_ABOVE_ENTRIES,
                 max_entries: MAX_ENTRIES,
             },
@@ -87,7 +96,7 @@ where
     fn limits(&self) -> EvictionLimits {
         match self.shared.live_ttl {
             Some(ttl) => EvictionLimits {
-                evict_after: (ttl() * EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                evict_after: ttl().saturating_mul(EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
                 sweep_above: SWEEP_ABOVE_ENTRIES,
                 max_entries: current().caches.swr_max_entries(),
             },

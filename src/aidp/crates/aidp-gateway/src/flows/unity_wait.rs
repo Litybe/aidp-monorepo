@@ -51,7 +51,7 @@ impl FlowAction for UnityRefreshAction {
         let timeout = aidp_core::settings::current()
             .gateway
             .unity_refresh_timeout()
-            * multiplier;
+            .saturating_mul(multiplier);
         let gate = SubprocessAction::new(args).timeout(timeout);
         waiting_when_flagged(skipped_when_flagged(gate.run(context, with)))
     }

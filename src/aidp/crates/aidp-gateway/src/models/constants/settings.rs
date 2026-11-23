@@ -18,6 +18,11 @@ pub const TEMP_SUFFIX: &str = "settings-tmp";
 
 pub const KEY_MODELS: &str = "models";
 pub const KEY_SYSTEM: &str = "system";
+/// Reply key: the range of every numeric setting, shaped like `system`.
+pub const KEY_LIMITS: &str = "limits";
+pub const KEY_MIN: &str = "min";
+pub const KEY_MAX: &str = "max";
+pub const MESSAGE_ABOVE_MAX: &str = "must be at most";
 /// Sections of a `system` body, each a top-level key of `config.yaml`.
 pub const SYSTEM_SECTIONS: [&str; 7] = [
     "programs",
@@ -28,7 +33,7 @@ pub const SYSTEM_SECTIONS: [&str; 7] = [
     "memory",
     "caches",
 ];
-/// Section of a `system` update that the daemon reads only at start.
+/// Section of a `system` update that the daemon reads only at start; `agents.embedding_model` needs a restart too.
 pub const SYSTEM_RESTART_SECTION: &str = "network";
 /// Section of a `system` update that only `config.yaml` can change.
 pub const SYSTEM_READ_ONLY_SECTION: &str = "programs";

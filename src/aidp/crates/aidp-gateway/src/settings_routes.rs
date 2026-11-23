@@ -8,12 +8,12 @@ use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::settings::{
     AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
     CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
-    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH, KEY_MODELS, KEY_RELOAD_REQUIRED,
-    KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM, KEY_TRACK, MAX_PERCENT,
-    MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME, MESSAGE_NEGATIVE, MESSAGE_RATIO, MESSAGE_READ_ONLY,
-    REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SETTINGS_SEGMENT,
-    SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
-    TEMP_SUFFIX, TRACK_NAMES,
+    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
+    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
+    KEY_TRACK, MAX_PERCENT, MESSAGE_ABOVE_MAX, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
+    MESSAGE_NEGATIVE, MESSAGE_RATIO, MESSAGE_READ_ONLY, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS,
+    SECTION_AGENTS, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION,
+    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -23,6 +23,7 @@ use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
 use aidp_core::models::enums::ModelTier;
 use aidp_core::models::system_settings::SystemSettings;
+use aidp_core::settings::{Limit, LIMITS};
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::models::token_amount::TokenAmount;
@@ -761,7 +762,65 @@ fn system_reply(settings: &SystemSettings) -> Result<Value, SettingsFailure> {
     Ok(json!({
         KEY_SYSTEM: to_json(settings)?,
         KEY_DEFAULTS: to_json(&SystemSettings::default())?,
+        KEY_LIMITS: limits_json(),
     }))
+}
+
+/// The range of every numeric setting, nested like `system`.
+fn limits_json() -> Value {
+    let mut root = Map::new();
+    for entry in LIMITS {
+        let leaf = match entry.limit {
+            Limit::Whole(bound) => json!({ KEY_MIN: bound.min, KEY_MAX: bound.max }),
+            Limit::Real { min, max } => json!({ KEY_MIN: min, KEY_MAX: max }),
+        };
+        let Some((last, parents)) = entry.path.split_last() else {
+            continue;
+        };
+        let mut node = &mut root;
+        for key in parents {
+            node = node
+                .entry(*key)
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .expect("limits parents are objects");
+        }
+        node.insert((*last).to_string(), leaf);
+    }
+    Value::Object(root)
+}
+
+/// Reports every number of `patch` above its range; ratios have their own check.
+fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
+    for entry in LIMITS {
+        let path = entry.path.join(".");
+        if SYSTEM_RATIO_PATHS.contains(&path.as_str()) {
+            continue;
+        }
+        let Some(Value::Number(number)) =
+            entry.path.iter().try_fold(patch, |node, key| node.get(key))
+        else {
+            continue;
+        };
+        let above = match entry.limit {
+            Limit::Whole(bound) => number.as_u64().map_or_else(
+                || {
+                    number
+                        .as_f64()
+                        .is_some_and(|value| value > bound.max as f64)
+                },
+                |value| value > bound.max,
+            ),
+            Limit::Real { max, .. } => number.as_f64().is_some_and(|value| value > max),
+        };
+        if above {
+            let max = match entry.limit {
+                Limit::Whole(bound) => bound.max.to_string(),
+                Limit::Real { max, .. } => max.to_string(),
+            };
+            issues.push(issue(path, format!("{MESSAGE_ABOVE_MAX} {max}")));
+        }
+    }
 }
 
 /// Reports every key of `received` that `current` does not have; objects recurse.
@@ -849,6 +908,7 @@ fn validate_system_values(patch: &Value, current: &Value, issues: &mut Vec<Setti
         }
     }
     walk_numbers(&mut Vec::new(), patch, issues);
+    check_limits(patch, issues);
     for path in SYSTEM_RATIO_PATHS {
         let found = path
             .split('.')
@@ -936,7 +996,9 @@ fn write_system(vault: &Path, body: &Value) -> Outcome {
     if changed {
         rewrite_sections(&file, config::default_yaml(), &changes)?;
     }
-    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION);
+    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION)
+        || before_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD)
+            != after_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD);
     config::apply_system_settings(vault);
     let mut reply = system_reply(&config::load(vault).system())?;
     if let Some(object) = reply.as_object_mut() {

@@ -5,11 +5,23 @@
 param([switch]$LocalOnly)
 
 $root = if ($env:AIDP_ROOT) { $env:AIDP_ROOT } else { 'D:\AIDP' }
-if (-not $env:AIDP_GATEWAY_DIR) { $env:AIDP_GATEWAY_DIR = Join-Path $root 'gateway' }
-if (-not $env:AIDP_SKILL_ROOT) { $env:AIDP_SKILL_ROOT = Join-Path $root 'skill' }
-if (-not $env:AIDP_VAULT) { $env:AIDP_VAULT = Join-Path $root 'Vault' }
-if (-not $env:AIDP_SOURCE_ROOT) { $env:AIDP_SOURCE_ROOT = Join-Path $root 'src\aidp' }
-if (-not $env:AIDP_ALLOWED_ROOTS) { $env:AIDP_ALLOWED_ROOTS = "D:\CLAUDE_UNITY\mixandjam-celestemovement;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug" }
+# Une variable d'environnement déjà définie l'emporte sur la valeur par défaut ; chaque chemin effectif est affiché.
+function Set-Effective([string]$Name, [string]$Default) {
+    $source = '(env)'
+    if (-not [Environment]::GetEnvironmentVariable($Name)) {
+        [Environment]::SetEnvironmentVariable($Name, $Default)
+        $source = '(default)'
+    }
+    Write-Host "$Name = $([Environment]::GetEnvironmentVariable($Name)) $source"
+}
+Set-Effective 'AIDP_GATEWAY_DIR' (Join-Path $root 'gateway')
+Set-Effective 'AIDP_SKILL_ROOT' (Join-Path $root 'skill')
+Set-Effective 'AIDP_VAULT' (Join-Path $root 'Vault')
+Set-Effective 'AIDP_SOURCE_ROOT' (Join-Path $root 'src\aidp')
+Set-Effective 'AIDP_ALLOWED_ROOTS' "D:\CLAUDE_UNITY\mixandjam-celestemovement;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug"
+$binDir = if ($env:AIDP_INSTALL_DIR) { $env:AIDP_INSTALL_DIR } else { Join-Path $root 'bin' }
+$aidpExe = Join-Path $binDir 'aidp.exe'
+Write-Host "aidp.exe = $aidpExe $(if ($env:AIDP_INSTALL_DIR) { '(env)' } else { '(default)' })"
 
 $gatewayDir = $env:AIDP_GATEWAY_DIR
 $pidFile = Join-Path $gatewayDir 'daemon.pid'
@@ -29,7 +41,7 @@ if (-not $LocalOnly) {
     $serveArgs += @('--bind', '0.0.0.0')
 }
 
-$p = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $root 'bin\aidp.exe') -ArgumentList $serveArgs `
+$p = Start-Process -PassThru -WindowStyle Hidden -FilePath $aidpExe -ArgumentList $serveArgs `
   -RedirectStandardError (Join-Path $gatewayDir 'daemon.err.log') -RedirectStandardOutput (Join-Path $gatewayDir 'daemon.out.log')
 $p.Id | Out-File -Encoding ascii $pidFile
 "daemon lancé (PID $($p.Id)) : http://127.0.0.1:3001/"

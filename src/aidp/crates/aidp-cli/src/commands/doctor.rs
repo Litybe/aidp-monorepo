@@ -471,9 +471,17 @@ fn knowledge_size_check(knowledge_dir: &Path) -> DoctorCheck {
 fn external_binaries_check() -> DoctorCheck {
     let resolved: Vec<String> = EXTERNAL_BINARIES
         .iter()
-        .map(|name| match aidp_core::program::resolve_program(name) {
-            Some(p) => format!("{name} -> {}", p.display()),
-            None => format!("{name} -> NOT FOUND on PATH"),
+        .map(|name| {
+            let program = aidp_core::program::configured_now(name);
+            let found = if std::path::Path::new(&program).is_absolute() {
+                Some(std::path::PathBuf::from(&program)).filter(|path| path.is_file())
+            } else {
+                aidp_core::program::resolve_program(&program)
+            };
+            match found {
+                Some(p) => format!("{name} -> {}", p.display()),
+                None => format!("{name} -> NOT FOUND on PATH"),
+            }
         })
         .collect();
     DoctorCheck::new(

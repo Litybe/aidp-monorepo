@@ -140,7 +140,7 @@ pub struct TimerProbe;
 impl WaitProbe for TimerProbe {
     fn poll(&self, context: &ProbeContext, with: &BTreeMap<String, Value>) -> ProbeOutcome {
         let seconds = with.get(WITH_SECONDS).and_then(Value::as_i64).unwrap_or(0);
-        let elapsed = context.now_ms - context.started_ms >= seconds * 1000;
+        let elapsed = context.now_ms - context.started_ms >= seconds.saturating_mul(1000);
         if elapsed {
             ProbeOutcome::done(BTreeMap::new())
         } else {
@@ -258,7 +258,7 @@ impl FlowAction for SubprocessAction {
         let stdout_reader = child.take_stdout().map(drain);
         let stderr_reader = child.take_stderr().map(drain);
         let timeout = self.resolved_timeout();
-        let deadline = Instant::now() + timeout;
+        let deadline = crate::swr_cache::deadline_after(timeout);
         let code = loop {
             match child.try_wait() {
                 Ok(Some(code)) => break code,

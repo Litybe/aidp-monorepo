@@ -396,6 +396,18 @@ fn system_get_put_round_trip_and_read_only_refusal() {
         json!({ "system": { "caches": { "nope": 1 } } }),
     );
     assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(
+        before["limits"]["caches"]["swr_max_entries"],
+        json!({ "min": 1, "max": 10000 })
+    );
+    let text = daemon.text(CONFIG_FILE);
+    let (status, reply) = daemon.put(
+        SYSTEM_PATH,
+        json!({ "system": { "gateway": { "action_timeout_seconds": u64::MAX } } }),
+    );
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(reply["errors"][0]["path"], "gateway.action_timeout_seconds");
+    assert_eq!(daemon.text(CONFIG_FILE), text);
     daemon.handle.stop();
 
     let read_only = boot("settings-system-ro", true);

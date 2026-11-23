@@ -193,3 +193,10 @@ fn a_live_cache_reads_its_ttl_from_the_settings() {
         SwrCache::live(|| aidp_core::settings::current().caches.worktrees_ttl());
     assert_eq!(cache.ttl(), Duration::from_secs(600));
 }
+
+#[test]
+fn a_deadline_after_the_maximum_duration_does_not_panic() {
+    let before = Instant::now();
+    assert!(deadline_after(Duration::MAX) >= before);
+    assert!(deadline_after(Duration::from_secs(1)) > before);
+}

@@ -111,8 +111,10 @@ const BUS_EMITS: usize = 10_000;
 const SATURATION_CEILING: usize = 4;
 /// Above the size `tiny_http` buffers before it hands the request over.
 const STALLED_BODY_LENGTH: usize = 65_536;
-/// Time one health probe may take before it is retried on a new connection.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+/// Connection pairs of the thread-pool test, each keeping its first connection open.
+const POOL_BURSTS: usize = 20;
+/// Time the last connection of a burst has to get its answer.
+const POOL_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Interval between health probes while a saturated daemon settles.
 const HEALTH_POLL: Duration = Duration::from_millis(20);
 /// Open-stream budget installed for the stream-ceiling scenario.
@@ -667,33 +669,20 @@ fn open_stalled_request(port: u16) -> TcpStream {
 }
 
 /// Polls `/api/health` until it answers 503 or `CONNECT_DEADLINE` passes; returns the last reply.
-/// A probe unanswered within `PROBE_TIMEOUT` is retried on a fresh connection.
+/// Every probe must be answered: a transport error fails the test.
 fn health_until_refused(daemon: &Daemon) -> (u16, Value) {
     let end = Instant::now() + CONNECT_DEADLINE;
-    let probe = ureq::AgentBuilder::new().timeout(PROBE_TIMEOUT).build();
+    let probe = agent();
     loop {
-        let reply = probe
-            .get(&daemon.url("/api/health"))
-            .call()
-            .map(Some)
-            .or_else(|error| error.into_response().map(Some).ok_or(()))
-            .ok()
-            .flatten()
-            .map(|response| (response.status(), response));
-        let now = Instant::now();
-        match reply {
-            Some((SERVICE_UNAVAILABLE, response)) => {
-                return (
-                    SERVICE_UNAVAILABLE,
-                    response.into_json().unwrap_or(Value::Null),
-                )
-            }
-            Some((status, response)) if now >= end => {
-                return (status, response.into_json().unwrap_or(Value::Null))
-            }
-            None if now >= end => return (0, Value::Null),
-            _ => thread::sleep(HEALTH_POLL),
+        let (status, body) = match probe.get(&daemon.url("/api/health")).call() {
+            Ok(response) => (response.status(), response),
+            Err(ureq::Error::Status(status, response)) => (status, response),
+            Err(error) => panic!("health probe was not answered: {error}"),
+        };
+        if status == SERVICE_UNAVAILABLE || Instant::now() >= end {
+            return (status, body.into_json().unwrap_or(Value::Null));
         }
+        thread::sleep(HEALTH_POLL);
     }
 }
 
@@ -777,4 +766,33 @@ fn scenario_7c_streams_beyond_the_installed_budget_get_503() {
     assert_eq!(status, OK, "refused stream must not saturate: {body}");
     drop(open_streams);
     aidp_core::settings::install((*previous).clone());
+}
+
+#[test]
+fn scenario_8_back_to_back_connections_each_get_a_worker() {
+    let daemon = boot_daemon("gw-conc-pool", |_| {});
+    let mut held: Vec<TcpStream> = Vec::new();
+    for burst in 0..POOL_BURSTS {
+        held.push(TcpStream::connect((LOOPBACK, daemon.port)).expect("connect held"));
+        let mut last = TcpStream::connect((LOOPBACK, daemon.port)).expect("connect last");
+        last.set_read_timeout(Some(POOL_PROBE_TIMEOUT))
+            .expect("set read timeout");
+        write!(
+            last,
+            "GET /api/health HTTP/1.1\r\nHost: {LOOPBACK}:{}\r\nConnection: close\r\n\r\n",
+            daemon.port
+        )
+        .expect("write health request");
+        let mut reply = [0u8; RAW_READ_CHUNK];
+        let received = last.read(&mut reply).map_or_else(
+            |error| format!("read failed: {error}"),
+            |n| String::from_utf8_lossy(&reply[..n]).to_string(),
+        );
+        assert!(
+            received.starts_with(HTTP_OK_PREFIX),
+            "burst {burst}: connection got no worker thread: {received:?}"
+        );
+        drop(last);
+        thread::sleep(POLL_INTERVAL);
+    }
 }

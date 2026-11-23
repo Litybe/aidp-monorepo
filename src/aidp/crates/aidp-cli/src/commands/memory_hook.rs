@@ -10,7 +10,8 @@ use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
     DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
     DISTILL_SCRATCH_DIR, ENV_DISTILLING, ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN,
-    EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, TRANSCRIPT_CURSOR_DIR,
+    EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, HOOK_DEADLINE_CAP,
+    TRANSCRIPT_CURSOR_DIR,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -36,7 +37,7 @@ use std::time::{Duration, Instant};
 
 /// True once `elapsed` has reached `deadline`: a locked database must never hold a session.
 pub(super) fn deadline_passed(elapsed: Duration, deadline: Duration) -> bool {
-    elapsed >= deadline
+    elapsed >= deadline.min(HOOK_DEADLINE_CAP)
 }
 
 /// Answers one hook event; silent on any failure and inside pipelines.
