@@ -1173,9 +1173,9 @@ impl TerminalPage {
 /// Longest tab title before it is elided.
 const TAB_TITLE_MAX: f32 = 180.0;
 
-/// Below `BP_STACK` pane width the sessions panel starts hidden (the toolbar toggle still opens it).
+/// Below `BP_NARROW` pane width the sessions panel starts hidden (the toolbar toggle still opens it).
 fn side_default(width: f32) -> bool {
-    width >= theme::BP_STACK
+    width >= theme::BP_NARROW
 }
 
 #[cfg(test)]
@@ -1184,8 +1184,8 @@ mod tests {
 
     #[test]
     fn side_hidden_when_narrow() {
-        assert!(!side_default(theme::BP_STACK - 1.0));
-        assert!(side_default(theme::BP_STACK));
+        assert!(!side_default(theme::BP_NARROW - 1.0));
+        assert!(side_default(theme::BP_NARROW));
     }
 
     #[test]

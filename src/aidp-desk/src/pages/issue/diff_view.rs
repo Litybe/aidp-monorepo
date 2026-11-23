@@ -413,17 +413,6 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                                     );
                                     continue;
                                 }
-                                for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
-                                    if let Some(n) = n {
-                                        painter.text(
-                                            pos2(r.left() + x + num_w - 6.0, r.center().y),
-                                            Align2::RIGHT_CENTER,
-                                            n.to_string(),
-                                            mono.clone(),
-                                            t.ink_faint,
-                                        );
-                                    }
-                                }
                                 let sign = match row.kind {
                                     RowKind::Add => "+",
                                     RowKind::Del => "-",
@@ -439,14 +428,35 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                                         mono.clone(),
                                         ink,
                                     );
+                                // Gutter pinned to the visible left, drawn after the code so it covers it.
+                                let gx = r.left() + pin;
+                                let g_r = Rect::from_min_size(
+                                    pos2(gx, r.top()),
+                                    vec2(gutter, r.height()),
+                                );
+                                painter.rect_filled(g_r, 0.0, t.card);
+                                painter.rect_filled(g_r, 0.0, fill);
+                                if a.is_some_and(|a| in_span(a, live_span)) {
+                                    painter.rect_filled(g_r, 0.0, t.selected);
+                                }
+                                for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
+                                    if let Some(n) = n {
+                                        painter.text(
+                                            pos2(gx + x + num_w - 6.0, r.center().y),
+                                            Align2::RIGHT_CENTER,
+                                            n.to_string(),
+                                            mono.clone(),
+                                            t.ink_faint,
+                                        );
+                                    }
+                                }
                                 if let (Some(a), true) = (a, hot) {
                                     hover_now = Some(a);
                                     let plus = Rect::from_min_size(
-                                        pos2(r.left() + 2.0, r.top() + 1.0),
+                                        pos2(gx + 2.0, r.top() + 1.0),
                                         vec2(plus_w - 4.0, r.height() - 2.0),
                                     );
-                                    let in_gutter =
-                                        pointer.is_some_and(|p| p.x < r.left() + gutter);
+                                    let in_gutter = pointer.is_some_and(|p| p.x < gx + gutter);
                                     if in_gutter {
                                         painter.rect_filled(plus, 3.0, t.accent);
                                         painter.text(

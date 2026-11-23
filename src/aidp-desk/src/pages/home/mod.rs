@@ -195,9 +195,11 @@ impl HomePage {
 
     fn header(&self, ui: &mut Ui, cx: &mut Cx, subtitle: &str) {
         let budget = cx.get::<DispatcherBudget>(keys::DISPATCHER_BUDGET, "/dispatcher/budget");
+        // Reserve room for the right-side verdict block only when it is shown.
+        let reserve = if budget.data.is_some() { 360.0 } else { 0.0 };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 360.0).max(160.0));
+                ui.set_max_width((ui.available_width() - reserve).max(160.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new("Accueil").font(theme::bold(theme::SIZE_PAGE)));
                 ui.add(

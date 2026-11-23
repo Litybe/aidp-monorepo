@@ -578,7 +578,12 @@ fn thread_card(
                     egui::ScrollArea::horizontal()
                         .id_salt(("hunk-x", &th.thread_id))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(h).monospace().small().color(t.ink_soft));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(h).monospace().small().color(t.ink_soft),
+                                )
+                                .extend(),
+                            );
                         });
                 });
         }

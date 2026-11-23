@@ -35,10 +35,17 @@ const SOURCES: [&str; 8] = [
 const ROW_H: f32 = 44.0;
 const LIST_H: f32 = 448.0;
 const LIST_H_MIN: f32 = 220.0;
+const STACKED_LIST_H: f32 = 240.0;
 
 /// List height from the visible viewport: leaves room for the header and filters.
-fn list_height(viewport_h: f32) -> f32 {
-    (viewport_h - 200.0).clamp(LIST_H_MIN, LIST_H.max(viewport_h))
+fn list_height(viewport_h: f32, stacked: bool) -> f32 {
+    let h = (viewport_h - 200.0).clamp(LIST_H_MIN, LIST_H.max(viewport_h));
+    if stacked {
+        // Leave the detail visible under the list.
+        h.min(STACKED_LIST_H)
+    } else {
+        h
+    }
 }
 const TEXT_MAX: usize = 600;
 
@@ -319,7 +326,7 @@ impl MemoryPage {
                 .and_then(|id| items.iter().find(|m| &m.id == id));
             let sel_id = sel.map(|m| m.id.clone());
             if ui.available_width() < theme::BP_STACK {
-                self.list(ui, items);
+                self.list(ui, items, true);
                 ui.add_space(theme::GAP);
                 match sel {
                     Some(m) => self.detail(ui, cx, m),
@@ -327,7 +334,7 @@ impl MemoryPage {
                 }
             } else {
                 ui.columns(2, |cols| {
-                    self.list(&mut cols[0], items);
+                    self.list(&mut cols[0], items, false);
                     match sel {
                         Some(m) => self.detail(&mut cols[1], cx, m),
                         None => ui::muted(&mut cols[1], "Choisis une mémoire."),
@@ -343,14 +350,14 @@ impl MemoryPage {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, items: &[Memory]) {
+    fn list(&mut self, ui: &mut Ui, items: &[Memory], stacked: bool) {
         if items.is_empty() {
             ui::muted(ui, "aucune mémoire pour ce filtre");
             return;
         }
         let t = theme::get();
         let w = ui.available_width();
-        let list_h = list_height(ui.clip_rect().height());
+        let list_h = list_height(ui.clip_rect().height(), stacked);
         let mut picked: Option<String> = None;
         egui::Frame::new()
             .stroke(egui::Stroke::new(1.0, t.line))
@@ -748,9 +755,11 @@ mod tests {
 
     #[test]
     fn list_height_bounds() {
-        assert_eq!(list_height(300.0), LIST_H_MIN);
-        assert_eq!(list_height(700.0), 500.0);
-        assert_eq!(list_height(1400.0), 1200.0);
+        assert_eq!(list_height(300.0, false), LIST_H_MIN);
+        assert_eq!(list_height(700.0, false), 500.0);
+        assert_eq!(list_height(1400.0, false), 1200.0);
+        assert_eq!(list_height(1400.0, true), STACKED_LIST_H);
+        assert_eq!(list_height(300.0, true), LIST_H_MIN);
     }
 
     #[test]

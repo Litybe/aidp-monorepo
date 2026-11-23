@@ -265,6 +265,7 @@ fn journal_line(l: &JournalLine) -> String {
         l.step.as_deref().unwrap_or(""),
         l.from.as_deref().unwrap_or("")
     )
+    .replace('\n', " ")
 }
 
 /// The last `JOURNAL_MAX` lines (bounded view).
@@ -295,12 +296,22 @@ pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
         return ui::muted(ui, "Journal vide.");
     }
     let row_h = ui.text_style_height(&egui::TextStyle::Small);
+    // Stable horizontal extent: longest line (list bounded to JOURNAL_MAX, recomputed each frame).
+    let mut mono = egui::TextStyle::Monospace.resolve(ui.style());
+    mono.size = egui::TextStyle::Small.resolve(ui.style()).size;
+    let glyph_w = ui.fonts(|f| f.glyph_width(&mono, 'M'));
+    let longest = lines
+        .iter()
+        .map(|l| journal_line(l).chars().count())
+        .max()
+        .unwrap_or(0);
     egui::ScrollArea::both()
         .id_salt("journal-scroll")
         .max_height(JOURNAL_VIEW_H)
         .auto_shrink([false, true])
         .stick_to_bottom(true)
         .show_rows(ui, row_h, lines.len(), |ui, range| {
+            ui.set_min_width(longest as f32 * glyph_w);
             for l in &lines[range] {
                 let text = journal_line(l);
                 ui.add(
