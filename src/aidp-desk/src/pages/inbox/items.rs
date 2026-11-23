@@ -101,6 +101,7 @@ fn decision(ui: &mut Ui, cx: &mut Cx, d: &super::groups::FlowDecision, group: Gr
     item(ui, tone, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 200.0).max(120.0));
                 if ui
                     .link(
                         RichText::new(&d.entry.title)
@@ -139,6 +140,7 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
     item(ui, Tone::Warn, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 160.0).max(120.0));
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(ticket_number(t))
@@ -146,14 +148,17 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
                             .small()
                             .color(crate::theme::get().ink_faint),
                     );
-                    if ui
-                        .link(
-                            RichText::new(&t.summary)
-                                .family(crate::theme::bold_family())
-                                .color(crate::theme::get().ink),
-                        )
-                        .clicked()
-                    {
+                    let r = ui
+                        .scope(|ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                            ui.link(
+                                RichText::new(&t.summary)
+                                    .family(crate::theme::bold_family())
+                                    .color(crate::theme::get().ink),
+                            )
+                        })
+                        .inner;
+                    if r.on_hover_text(&t.summary).clicked() {
                         cx.open_issue(&t.key);
                     }
                 });

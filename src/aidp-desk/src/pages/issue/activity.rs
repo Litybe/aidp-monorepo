@@ -249,7 +249,7 @@ fn reply_box(ui: &mut Ui, cx: &mut Cx, st: &mut ActivityState, session: &str) {
             let edit = ui.add(
                 egui::TextEdit::singleline(text)
                     .hint_text("Réponse à l'agent")
-                    .desired_width(320.0),
+                    .desired_width(320.0_f32.min(ui.available_width() - 90.0).max(120.0)),
             );
             let pending = cx.action_state(&id) == crate::actions::ActionState::Pending;
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -311,7 +311,7 @@ fn session_card(
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&s.step).monospace().strong());
+            ui.add(egui::Label::new(RichText::new(&s.step).monospace().strong()).truncate());
             if s.iteration > 1 {
                 ui::muted(ui, &format!("itération {}", s.iteration));
             }
