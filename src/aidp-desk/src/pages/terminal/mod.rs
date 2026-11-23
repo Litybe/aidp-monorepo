@@ -225,6 +225,8 @@ pub struct TerminalPage {
     offer: bool,
     inited: bool,
     side: bool,
+    /// The side panel default (hidden on a narrow pane) is applied once.
+    side_sized: bool,
     src: Src,
     q: String,
     status: String,
@@ -252,6 +254,7 @@ impl TerminalPage {
             offer: false,
             inited: false,
             side: true,
+            side_sized: false,
             src: Src::Daemon,
             q: String::new(),
             status: String::new(),
@@ -626,7 +629,7 @@ impl TerminalPage {
         self.toolbar(ui);
         if self.offer {
             ui::card(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!(
                         "{} terminal(aux) de la dernière session.",
                         self.cfg.open.len()
@@ -644,6 +647,11 @@ impl TerminalPage {
                     }
                 });
             });
+        }
+        if !self.side_sized {
+            self.side_sized = true;
+            // Sous BP_NARROW le panneau des sessions démarre masqué (le bouton de la barre l'ouvre).
+            self.side = ui.available_width() >= theme::BP_NARROW;
         }
         if self.side {
             egui::SidePanel::left(ui.id().with("term_side"))
@@ -669,7 +677,7 @@ impl TerminalPage {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut self.side, "Sessions");
             for (l, label) in [
                 (Layout::One, "1"),
@@ -684,7 +692,7 @@ impl TerminalPage {
             ui.toggle_value(&mut self.settings, "Réglages");
         });
         if self.settings {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Commande Claude");
                 ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
                 ui.label("Arguments");
@@ -739,11 +747,16 @@ impl TerminalPage {
                         }
                         let selected = self.active == t.id;
                         let font = egui::FontId::proportional(theme::SIZE_BODY);
-                        let tw = ui
-                            .painter()
-                            .layout_no_wrap(t.saved.title.clone(), font.clone(), th.ink)
-                            .size()
-                            .x;
+                        let mut job = egui::text::LayoutJob::simple(
+                            t.saved.title.clone(),
+                            font.clone(),
+                            th.ink,
+                            TAB_TITLE_MAX,
+                        );
+                        job.wrap.max_rows = 1;
+                        job.wrap.break_anywhere = true;
+                        let tg = ui.fonts(|f| f.layout_job(job));
+                        let tw = tg.size().x;
                         let (rect, r) = ui
                             .allocate_exact_size(egui::vec2(tw + 56.0, 30.0), egui::Sense::click());
                         let fill = if selected {
@@ -766,11 +779,9 @@ impl TerminalPage {
                             3.0,
                             tone.color(),
                         );
-                        ui.painter().text(
-                            egui::pos2(rect.left() + 22.0, cy),
-                            egui::Align2::LEFT_CENTER,
-                            &t.saved.title,
-                            font,
+                        ui.painter().galley(
+                            egui::pos2(rect.left() + 22.0, cy - tg.size().y / 2.0),
+                            tg,
                             if selected { th.ink } else { th.ink_muted },
                         );
                         let xr = egui::Rect::from_center_size(
@@ -805,7 +816,10 @@ impl TerminalPage {
                         if r.double_clicked() {
                             self.rename = Some((t.id, t.saved.title.clone()));
                         }
-                        r.on_hover_text(format!("{}\nDouble-clic : renommer", t.saved.cwd));
+                        r.on_hover_text(format!(
+                            "{}\n{}\nDouble-clic : renommer",
+                            t.saved.title, t.saved.cwd
+                        ));
                     }
                     if ui::ghost_button(ui, "+")
                         .on_hover_text("Nouveau shell")
@@ -902,16 +916,36 @@ impl TerminalPage {
             let focused = t.id == self.active;
             let mut body = rect;
             if t.dead() {
-                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 26.0));
-                body.min.y += 26.0;
+                let err_msg = t.err.as_ref().map(|e| format!("Échec du lancement : {e}"));
+                let err_w = (rect.width() - 110.0).max(60.0);
+                let bar_h = err_msg.as_ref().map_or(26.0, |m| {
+                    let g = ui.fonts(|f| {
+                        f.layout(
+                            m.clone(),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            egui::Color32::WHITE,
+                            err_w,
+                        )
+                    });
+                    (g.size().y + 8.0).max(26.0)
+                });
+                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), bar_h));
+                body.min.y += bar_h;
                 let mut b = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(bar)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 match (&t.err, t.exit()) {
-                    (Some(e), _) => {
-                        b.colored_label(Tone::Danger.color(), format!("Échec du lancement : {e}"));
+                    (Some(_), _) => {
+                        let msg = err_msg.as_deref().unwrap_or_default();
+                        b.scope(|b| {
+                            b.set_max_width(err_w);
+                            b.add(
+                                egui::Label::new(RichText::new(msg).color(Tone::Danger.color()))
+                                    .wrap(),
+                            );
+                        });
                     }
                     (_, Some(c)) => {
                         let tone = if c == 0 { Tone::Muted } else { Tone::Danger };
@@ -978,7 +1012,7 @@ impl TerminalPage {
                 (Src::Trees, "Worktrees"),
             ],
         );
-        let w = ui.available_width() - 40.0;
+        let w = ui.available_width();
         ui::search_field(ui, &mut self.q, "Rechercher…", w);
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
@@ -988,7 +1022,7 @@ impl TerminalPage {
                 .find(|p| Some(&p.id) == id.as_ref())
                 .map_or("Tous les projets".to_string(), |p| p.name.clone())
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("term_proj")
                 .selected_text(pname(&self.project))
                 .show_ui(ui, |ui| {
@@ -1073,12 +1107,15 @@ impl TerminalPage {
                 }
             });
             if !r.sub.is_empty() {
-                ui::muted(ui, &r.sub);
+                ui.add(
+                    egui::Label::new(RichText::new(&r.sub).color(crate::theme::get().ink_muted))
+                        .wrap(),
+                );
             }
             if let Some(ms) = crate::format::parse_rfc3339(&r.when) {
                 ui::muted(ui, &crate::format::relative(ms, crate::format::now_ms()));
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if r.driven {
                     ui.colored_label(Tone::Warn.color(), "pilotée par le daemon");
                     if ui.button("Ouvrir le ticket").clicked() {
@@ -1129,8 +1166,11 @@ impl TerminalPage {
         for (title, sub, path) in targets {
             ui::card(ui, |ui| {
                 ui.label(RichText::new(&title).family(crate::theme::bold_family()));
-                ui::muted(ui, &sub);
-                ui.horizontal(|ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(&sub).color(crate::theme::get().ink_muted))
+                        .wrap(),
+                );
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Nouvelle session Claude").clicked() {
                         self.open_new(cx.ctx, &path, &title);
                     }
@@ -1142,6 +1182,9 @@ impl TerminalPage {
         }
     }
 }
+
+/// Longest tab title before it is elided.
+const TAB_TITLE_MAX: f32 = 180.0;
 
 #[cfg(test)]
 mod tests {

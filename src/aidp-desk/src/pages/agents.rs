@@ -194,7 +194,8 @@ fn compact_row(ui: &mut Ui, cx: &mut Cx, a: &Agent, key: Option<&str>, title: &s
                     cx.open_issue(k);
                 }
             }
-            ui.label(clip_chars(title, 60));
+            ui.add(egui::Label::new(clip_chars(title, 60)).truncate())
+                .on_hover_text(title);
             let stage = r.origin.as_ref().and_then(|o| o.label.as_deref());
             let info = format!(
                 "{} · {} · {}",
@@ -252,7 +253,8 @@ fn agent_card(
                     cx.open_issue(k);
                 }
             }
-            ui.label(RichText::new(clip_chars(title, 90)).strong());
+            ui.add(egui::Label::new(RichText::new(clip_chars(title, 90)).strong()).truncate())
+                .on_hover_text(title);
             ui::pill(ui, a.live.label(), session_tone(a.live));
         });
         ui.horizontal_wrapped(|ui| {
