@@ -141,6 +141,16 @@ pub fn status_dot(ui: &mut Ui, status: IconStatus) {
     }
 }
 
+/// Bar of a horizontal `ScrollArea`: hidden when the area starts below the visible region (egui would
+/// otherwise pull its bar into the clip rect and let it steal the viewport-bottom bar).
+pub fn hbar(ui: &Ui) -> egui::scroll_area::ScrollBarVisibility {
+    if ui.cursor().top() >= ui.clip_rect().bottom() {
+        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+    } else {
+        egui::scroll_area::ScrollBarVisibility::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -60,7 +60,16 @@ fn tile(ui: &mut Ui, label: &str, value: usize, tone: Tone, hint: &str) -> bool 
 fn card_head(ui: &mut Ui, title: &str, badge: Option<(&str, Tone)>, aside: &str) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).font(theme::bold(theme::SIZE_SECTION)));
+        let trailing = aside.chars().count() as f32 * 6.5
+            + 12.0
+            + badge.map_or(0.0, |(b, _)| b.chars().count() as f32 * 7.0 + 24.0);
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - trailing).max(60.0));
+            ui.add(
+                egui::Label::new(RichText::new(title).font(theme::bold(theme::SIZE_SECTION)))
+                    .truncate(),
+            );
+        });
         if let Some((text, tone)) = badge {
             ui::pill(ui, text, tone);
         }
@@ -128,56 +137,75 @@ impl HomePage {
                 self.tiles(ui, cx, &sum, inbox_count);
                 ui.add_space(theme::CARD_GAP);
                 let total = ui.available_width();
-                let right = (total * 0.32).clamp(280.0, 352.0);
-                let left = total - right - theme::CARD_GAP * 2.0;
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(left);
-                        ui::card(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let aside = if inbox_count > HOME_INBOX_MAX {
-                                format!("Tout voir ({inbox_count})")
-                            } else {
-                                "Inbox".into()
-                            };
-                            let count = inbox_count.to_string();
-                            let badge = (inbox_count > 0).then_some((count.as_str(), Tone::Human));
-                            if card_head(ui, "À décider", badge, &aside) {
-                                cx.go(Route::Inbox);
-                            }
-                            if inbox.data.is_none() {
-                                ui::muted(ui, "Chargement…");
-                            } else if inbox_count == 0 {
-                                ui::muted(ui, "Rien n'attend de décision.");
-                            }
-                            let n = rows.len().min(HOME_INBOX_MAX);
-                            for (i, row) in rows.iter().take(HOME_INBOX_MAX).enumerate() {
-                                draw_row(ui, cx, &mut self.drafts, row);
-                                if i + 1 < n {
-                                    ui.separator();
-                                }
-                            }
-                        });
-                        ui.add_space(theme::CARD_GAP);
-                        active_card(ui, cx, &list.0, &sum, tickets.data.is_none());
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(right);
+                let mut section = |ui: &mut Ui, is_right: bool| {
+                    if is_right {
                         budget_card(ui, cx);
                         ui.add_space(theme::CARD_GAP);
                         unity_card(ui, cx);
+                        return;
+                    }
+                    ui::card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let aside = if inbox_count > HOME_INBOX_MAX {
+                            format!("Tout voir ({inbox_count})")
+                        } else {
+                            "Inbox".into()
+                        };
+                        let count = inbox_count.to_string();
+                        let badge = (inbox_count > 0).then_some((count.as_str(), Tone::Human));
+                        if card_head(ui, "À décider", badge, &aside) {
+                            cx.go(Route::Inbox);
+                        }
+                        if inbox.data.is_none() {
+                            ui::muted(ui, "Chargement…");
+                        } else if inbox_count == 0 {
+                            ui::muted(ui, "Rien n'attend de décision.");
+                        }
+                        let n = rows.len().min(HOME_INBOX_MAX);
+                        for (i, row) in rows.iter().take(HOME_INBOX_MAX).enumerate() {
+                            draw_row(ui, cx, &mut self.drafts, row);
+                            if i + 1 < n {
+                                ui.separator();
+                            }
+                        }
                     });
-                });
+                    ui.add_space(theme::CARD_GAP);
+                    active_card(ui, cx, &list.0, &sum, tickets.data.is_none());
+                };
+                if total < theme::BP_STACK {
+                    section(ui, false);
+                    ui.add_space(theme::CARD_GAP);
+                    section(ui, true);
+                } else {
+                    let right = (total * 0.32).clamp(280.0, 352.0);
+                    let left = total - right - theme::CARD_GAP * 2.0;
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(left);
+                            section(ui, false);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(right);
+                            section(ui, true);
+                        });
+                    });
+                }
             });
     }
 
     fn header(&self, ui: &mut Ui, cx: &mut Cx, subtitle: &str) {
         let budget = cx.get::<DispatcherBudget>(keys::DISPATCHER_BUDGET, "/dispatcher/budget");
+        // Reserve room for the right-side verdict block only when it is shown.
+        let reserve = if budget.data.is_some() { 360.0 } else { 0.0 };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - reserve).max(160.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new("Accueil").font(theme::bold(theme::SIZE_PAGE)));
-                ui::muted(ui, subtitle);
+                ui.add(
+                    egui::Label::new(RichText::new(subtitle).color(theme::get().ink_muted))
+                        .truncate(),
+                );
             });
             let Some(b) = budget.data.as_deref() else {
                 return;
@@ -215,7 +243,7 @@ impl HomePage {
             "flows actifs".into()
         };
         let mut go = None;
-        ui.columns(5, |c| {
+        {
             let tiles: [(&str, usize, Tone, String, Route); 5] = [
                 (
                     "À décider",
@@ -253,12 +281,24 @@ impl HomePage {
                     Route::Board,
                 ),
             ];
-            for (ui, (label, v, tone, hint, route)) in c.iter_mut().zip(tiles) {
-                if tile(ui, label, v, tone, &hint) {
-                    go = Some(route);
-                }
+            let w = ui.available_width();
+            let per = if w < theme::BP_COMPACT {
+                2
+            } else if w < theme::BP_STACK {
+                3
+            } else {
+                5
+            };
+            for chunk in tiles.chunks(per) {
+                ui.columns(per, |c| {
+                    for (ui, (label, v, tone, hint, route)) in c.iter_mut().zip(chunk) {
+                        if tile(ui, label, *v, *tone, hint) {
+                            go = Some(route.clone());
+                        }
+                    }
+                });
             }
-        });
+        }
         if let Some(r) = go {
             cx.go(r);
         }

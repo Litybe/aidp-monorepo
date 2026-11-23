@@ -89,45 +89,50 @@ fn criteria_table(ui: &mut Ui, rows: &[CriterionRow]) {
         return ui::muted(ui, "Aucun critère d'acceptation trouvé dans l'issue.");
     }
     let t = theme::get();
-    egui::Grid::new("criteria")
-        .striped(true)
-        .num_columns(4)
-        .spacing([14.0, 8.0])
+    egui::ScrollArea::horizontal()
+        .scroll_bar_visibility(super::util::hbar(ui))
+        .id_salt("criteria_scroll")
         .show(ui, |ui| {
-            for h in ["Critère", "Libellé", "Résultat", "Preuve"] {
-                ui.label(
-                    RichText::new(h.to_uppercase())
-                        .small()
-                        .family(crate::theme::bold_family())
-                        .color(t.ink_faint),
-                );
-            }
-            ui.end_row();
-            for r in rows {
-                let id = RichText::new(&r.id).monospace().strong();
-                ui.label(if r.status == CriterionStatus::Fail {
-                    id.color(t.failure)
-                } else {
-                    id
-                });
-                ui.scope(|ui| {
-                    ui.set_max_width(320.0);
-                    if !r.label.is_empty() {
-                        ui.label(RichText::new(&r.label).color(t.ink_soft));
-                    } else if !r.listed {
-                        ui::muted(ui, "Vérification des stages, absente de l'issue.");
+            egui::Grid::new("criteria")
+                .striped(true)
+                .num_columns(4)
+                .spacing([14.0, 8.0])
+                .show(ui, |ui| {
+                    for h in ["Critère", "Libellé", "Résultat", "Preuve"] {
+                        ui.label(
+                            RichText::new(h.to_uppercase())
+                                .small()
+                                .family(crate::theme::bold_family())
+                                .color(t.ink_faint),
+                        );
+                    }
+                    ui.end_row();
+                    for r in rows {
+                        let id = RichText::new(&r.id).monospace().strong();
+                        ui.label(if r.status == CriterionStatus::Fail {
+                            id.color(t.failure)
+                        } else {
+                            id
+                        });
+                        ui.scope(|ui| {
+                            ui.set_max_width(320.0);
+                            if !r.label.is_empty() {
+                                ui.label(RichText::new(&r.label).color(t.ink_soft));
+                            } else if !r.listed {
+                                ui::muted(ui, "Vérification des stages, absente de l'issue.");
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            status_dot(ui, criterion_icon(r.status));
+                            ui.label(r.status.label());
+                        });
+                        ui.scope(|ui| {
+                            ui.set_max_width(380.0);
+                            proof(ui, r);
+                        });
+                        ui.end_row();
                     }
                 });
-                ui.horizontal(|ui| {
-                    status_dot(ui, criterion_icon(r.status));
-                    ui.label(r.status.label());
-                });
-                ui.scope(|ui| {
-                    ui.set_max_width(380.0);
-                    proof(ui, r);
-                });
-                ui.end_row();
-            }
         });
 }
 
@@ -472,30 +477,36 @@ fn navigator(ui: &mut Ui, st: &mut MergeState, files: &[PrFileEntry], shown: usi
                     let base = f.filename.rsplit('/').next().unwrap_or(&f.filename);
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
-                        let b = egui::Button::new(
-                            RichText::new(base).monospace().size(theme::SIZE_BODY),
-                        )
-                        .frame(false);
-                        if ui.add(b).clicked() {
-                            st.open.insert(format!("file:{}", f.filename), true);
-                            st.scroll_to = Some(f.filename.clone());
-                            if i >= shown {
-                                st.all_files = true;
-                            }
-                        }
-                        ui::muted(ui, status_word(&f.status));
-                        ui.label(
-                            RichText::new(format!("+{}", f.additions))
-                                .monospace()
-                                .size(theme::SIZE_BODY)
-                                .color(t.success),
-                        );
-                        ui.label(
-                            RichText::new(format!("−{}", f.deletions))
-                                .monospace()
-                                .size(theme::SIZE_BODY)
-                                .color(t.failure),
-                        );
+                        // Right-side items first so the truncated title only gets the remaining space.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("−{}", f.deletions))
+                                    .monospace()
+                                    .size(theme::SIZE_BODY)
+                                    .color(t.failure),
+                            );
+                            ui.label(
+                                RichText::new(format!("+{}", f.additions))
+                                    .monospace()
+                                    .size(theme::SIZE_BODY)
+                                    .color(t.success),
+                            );
+                            ui::muted(ui, status_word(&f.status));
+                            ui.horizontal_wrapped(|ui| {
+                                let b = egui::Button::new(
+                                    RichText::new(base).monospace().size(theme::SIZE_BODY),
+                                )
+                                .frame(false)
+                                .truncate();
+                                if ui.add(b).on_hover_text(&f.filename).clicked() {
+                                    st.open.insert(format!("file:{}", f.filename), true);
+                                    st.scroll_to = Some(f.filename.clone());
+                                    if i >= shown {
+                                        st.all_files = true;
+                                    }
+                                }
+                            });
+                        });
                     });
                 }
             }
@@ -545,9 +556,7 @@ fn file_card(
             let title = RichText::new(format!("{} {}", if open { "v" } else { ">" }, f.filename))
                 .monospace()
                 .size(theme::SIZE_BODY);
-            if ui.add(egui::Button::new(title).frame(false)).clicked() {
-                st.open.insert(key.clone(), !open);
-            }
+            // Right-side items first so the truncated title only gets the remaining space.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!("−{}", f.deletions))
@@ -562,6 +571,15 @@ fn file_card(
                         .color(t.success),
                 );
                 ui::muted(ui, status_word(&f.status));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(egui::Button::new(title).frame(false).truncate())
+                        .on_hover_text(&f.filename)
+                        .clicked()
+                    {
+                        st.open.insert(key.clone(), !open);
+                    }
+                });
             });
         });
         if let Some(p) = &f.previous_filename {
@@ -630,13 +648,15 @@ fn result_image(ui: &mut Ui, cx: &mut Cx, src: &str, path: &str, note: &str) {
             Some(tex) => {
                 let size = tex.size_vec2();
                 let scale = zoom_for(size.x, size.y, 480.0, 360.0);
+                let avail = (ui.available_width() - 16.0).max(1.0);
+                let fit = |v: egui::Vec2| v * (avail / v.x).min(1.0);
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(71, 85, 105))
                     .inner_margin(8)
                     .show(ui, |ui| {
                         ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
                             tex.id(),
-                            size * scale,
+                            fit(size * scale),
                         )));
                     });
                 ui.label(RichText::new(path).monospace().small().color(t.ink_soft));
@@ -656,7 +676,7 @@ fn result_image(ui: &mut Ui, cx: &mut Cx, src: &str, path: &str, note: &str) {
                 ui::muted(ui, "Taille réelle (1×)");
                 ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
                     tex.id(),
-                    size,
+                    fit(size),
                 )));
             }
             None if cx.images.failed(src) => ui::muted(ui, &format!("Image illisible : {path}")),
