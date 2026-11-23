@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
+use crate::models::enums::provider_runner::ProviderRunner;
 pub use crate::models::providers_config::ProvidersConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
@@ -57,13 +59,36 @@ impl ProvidersConfig {
         }
     }
 
-    /// Program a provider runs: its configured `program`, else its id; `None` for `fake`.
+    /// True for `claude` and for every entry declaring `runner: claude`.
+    pub fn runs_on_claude(&self, id: &str) -> bool {
+        id == CLAUDE_PROVIDER
+            || self
+                .entries
+                .get(id)
+                .is_some_and(|entry| entry.runner == Some(ProviderRunner::Claude))
+    }
+
+    /// Environment the sessions of a provider get on top of the daemon's; empty when none is set.
+    pub fn env_for(&self, id: &str) -> BTreeMap<String, String> {
+        self.entries
+            .get(id)
+            .map(|entry| entry.env.clone())
+            .unwrap_or_default()
+    }
+
+    /// Program a provider runs: its `program`, else `claude` for a claude alias, else its id;
+    /// `None` for `fake`.
     pub fn program_for(&self, id: &str) -> Option<String> {
         if id == FAKE_PROVIDER {
             return None;
         }
         let configured = self.entries.get(id).and_then(|entry| entry.program.clone());
-        Some(configured.unwrap_or_else(|| id.to_string()))
+        let fallback = if self.runs_on_claude(id) {
+            CLAUDE_PROVIDER
+        } else {
+            id
+        };
+        Some(configured.unwrap_or_else(|| fallback.to_string()))
     }
 
     /// Providers to probe: `claude` first, then every other configured one but `fake`.

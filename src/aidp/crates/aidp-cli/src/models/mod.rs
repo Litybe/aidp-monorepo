@@ -1,5 +1,6 @@
 pub mod approved_gates_args;
 pub mod constants;
+pub mod delegated_launch;
 pub mod embedded_command_result;
 pub mod envelopes;
 pub mod exec_request;

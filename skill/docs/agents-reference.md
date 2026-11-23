@@ -211,7 +211,8 @@ publishes a `session.workflow_progress` bus event per sub-agent start/finish/fai
 |---|---|---|
 | `aidp gateway serve` | Start the resident daemon (sessions, automations, HTTP API + SSE). | — |
 | `aidp gateway sessions` | List sessions the daemon is tracking. | session ids + status |
-| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json` (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp agents run --provider <id> [--agent <name>] [--model <tier>] (--prompt <text> \| --prompt-file <path>)` | Run one task on another provider, outside the daemon, and print the agent's final reply. See [Delegating to another provider](#delegating-to-another-provider). | the reply |
 | `aidp gateway presets list` | List saved session presets. | preset ids |
 | `aidp gateway presets add <file.json>` | Save a preset from a JSON file. | preset id |
 | `aidp gateway presets rm <id>` | Delete a saved preset. | — |
@@ -245,6 +246,21 @@ signals under `notifications.pr` in `~/.aidp/config.json`. See
 [PR attention — Lot 28a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#pr-attention--lot-28a).
 
 **Native runs.** The daemon executes a v7 run itself (`aidp-gateway/src/native_runs/`): one session per stage, started by `POST /api/runs` or `aidp run exec`, with gates in the inbox and bus events `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Workflow mode is unchanged. See `docs/native-execution.md` and `docs/gateway-api.md` ("Runs natifs").
+
+#### Delegating to another provider
+
+When `~/.aidp/config.json` declares a Claude alias on a cheaper endpoint (`free` in `docs/providers.md`),
+hand it the bounded work and keep the subscription for orchestration:
+
+1. Write the task to a file: the goal, the files, the constraints, what "done" means and the exact
+   reply you expect (the changed files, the command output). The agent sees none of your context.
+2. Run `aidp agents run --provider free --agent executor --prompt-file <file>`. A task that can
+   exceed the shell timeout runs in the background; read its output when it ends.
+3. Read the reply, then check the result yourself (diff, tests) before building on it. Redo the
+   task with a sharper brief, or do it yourself, when the check fails.
+
+Delegate mechanical edits, searches, summaries, test runs and first drafts. Keep the planning, the
+review and the final decision. Independent tasks can be delegated in parallel.
 
 **Free sessions.** `aidp gateway start --workspace project|ticket:<KEY>|scratch:<name>|path:<dir>` starts a
 session outside a pipeline run (also `workspace`, `external` resume and reply `attachments` on the HTTP API). `path:` workspaces must lie under

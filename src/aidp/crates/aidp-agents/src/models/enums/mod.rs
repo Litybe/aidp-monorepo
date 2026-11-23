@@ -6,3 +6,4 @@ pub mod exit_reason;
 pub mod mcp_transport;
 pub mod permission_policy;
 pub mod provider_origin;
+pub mod provider_runner;

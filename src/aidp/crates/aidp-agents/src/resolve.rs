@@ -20,7 +20,12 @@ pub fn resolve_provider(
         .tier
         .as_ref()
         .map(|tier| map_tier(config, &provider, tier));
-    Ok(Resolved { provider, model })
+    let env = config.env_for(&provider);
+    Ok(Resolved {
+        provider,
+        model,
+        env,
+    })
 }
 
 fn pick_provider(request: &ResolveRequest, config: &ProvidersConfig) -> (String, ProviderOrigin) {

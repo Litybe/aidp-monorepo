@@ -16,6 +16,7 @@ pub use models::enums::exit_reason::ExitReason;
 pub use models::enums::mcp_transport::McpTransport;
 pub use models::enums::permission_policy::PermissionPolicy;
 pub use models::enums::provider_origin::ProviderOrigin;
+pub use models::enums::provider_runner::ProviderRunner;
 pub use models::mcp_configuration::McpConfiguration;
 pub use models::mcp_server_config::McpServerConfig;
 pub use models::provider_entry::ProviderEntry;

@@ -41,7 +41,7 @@ use aidp_agents::config::CLAUDE_PROVIDER;
 use aidp_agents::PermissionPolicy;
 use aidp_agents::{
     resolve_provider, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
-    ProviderOrigin, ProvidersConfig, ResolveRequest,
+    ProviderOrigin, ProvidersConfig, ResolveRequest, Resolved,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -1277,27 +1277,41 @@ impl SessionManager {
         self
     }
 
-    /// The provider and concrete model a launch with model tier `tier` runs on.
+    /// The provider a launch with model tier `tier` runs on, beside its resolved id, model and
+    /// environment. A configured alias of the claude runner launches on the built-in provider.
     fn resolve_launch_provider(
         &self,
         tier: Option<&str>,
         provider_override: Option<&str>,
-    ) -> anyhow::Result<(Arc<dyn AgentProvider>, Option<String>)> {
+    ) -> anyhow::Result<(Arc<dyn AgentProvider>, Resolved)> {
         let request = ResolveRequest {
             role: AgentRole::Executor.as_str().to_string(),
             tier: tier.map(str::to_string),
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
-        let resolved = resolve_provider(&request, &lock(&self.providers_config))?;
-        let provider = lock(&self.providers)
-            .get(&resolved.provider)
-            .cloned()
-            .ok_or(AgentError::UnknownProvider {
-                name: resolved.provider,
-                origin: ProviderOrigin::ConfigDefault,
-            })?;
-        Ok((provider, resolved.model))
+        let (resolved, runs_on_claude) = {
+            let config = lock(&self.providers_config);
+            let resolved = resolve_provider(&request, &config)?;
+            let runs_on_claude = config.runs_on_claude(&resolved.provider);
+            (resolved, runs_on_claude)
+        };
+        let registered = lock(&self.providers).get(&resolved.provider).cloned();
+        let provider = match registered {
+            Some(provider) => provider,
+            None if runs_on_claude => {
+                let builtin: Arc<dyn AgentProvider> = self.claude_provider.clone();
+                builtin
+            }
+            None => {
+                return Err(AgentError::UnknownProvider {
+                    name: resolved.provider,
+                    origin: ProviderOrigin::ConfigDefault,
+                }
+                .into())
+            }
+        };
+        Ok((provider, resolved))
     }
 
     /// Starts `spec` on `provider`. The built-in provider returns its stdin so this manager
@@ -2546,10 +2560,13 @@ impl SessionManager {
             .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
         let auto_close = req.auto_close.unwrap_or(!origin.is(OriginKind::Ui));
 
-        let (provider, launch_model) = self.resolve_launch_provider(
+        let (provider, resolved_launch) = self.resolve_launch_provider(
             req.model.as_deref().filter(|m| !m.is_empty()),
             req.provider.as_deref().filter(|p| !p.is_empty()),
         )?;
+        let launch_model = resolved_launch.model;
+        let launch_provider_id = resolved_launch.provider;
+        let launch_provider_env = resolved_launch.env;
         let launch_tail = claude_launch_tail(
             &mode,
             launch_model.as_deref(),
@@ -2605,6 +2622,7 @@ impl SessionManager {
             extra_env.extend(crate::aidp_bin::child_env_from_process()?);
         }
         extra_env.extend(req.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        extra_env.extend(launch_provider_env);
         if let Some(environment) = lock(&self.runtime_environment).as_ref() {
             extra_env.extend(
                 environment
@@ -2685,7 +2703,7 @@ impl SessionManager {
         let mut rec = SessionRecord {
             mcp_config_id: req.mcp_config_id.clone(),
             id: id.clone(),
-            provider: Some(provider.id().to_string()),
+            provider: Some(launch_provider_id),
             provider_session_id: None,
             project_id: project.id.clone(),
             project_name: project.name.clone(),

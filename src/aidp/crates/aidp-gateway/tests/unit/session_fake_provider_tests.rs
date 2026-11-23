@@ -253,13 +253,14 @@ fn configured_tier_maps_to_the_configured_model() {
             .with_providers_config(tiered_config(Some(FAKE_PROVIDER_ID)))
     });
 
-    let (resolved, model) = tiered
+    let (provider, resolved) = tiered
         .manager
         .resolve_launch_provider(Some(TIER), None)
         .expect("tier resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(resolved.provider, FAKE_PROVIDER_ID);
+    assert_eq!(resolved.model.as_deref(), Some(CONFIGURED_MODEL));
 }
 
 /// The launch override selects the provider although the config default is another one.
@@ -272,11 +273,12 @@ fn launch_override_selects_the_provider() {
             .with_providers_config(tiered_config(None))
     });
 
-    let (resolved, model) = overridden
+    let (provider, resolved) = overridden
         .manager
         .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID))
         .expect("override resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(resolved.provider, FAKE_PROVIDER_ID);
+    assert_eq!(resolved.model.as_deref(), Some(CONFIGURED_MODEL));
 }
