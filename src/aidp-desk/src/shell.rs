@@ -231,6 +231,8 @@ pub struct Shell {
     login_remember: bool,
     /// Number of panes (the close button only shows with 2 or more).
     pub panes: usize,
+    /// A right split would stack (focused pane too narrow): the tooltip says so.
+    pub split_stacks: bool,
     /// Pane commands raised by shortcuts this frame.
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
     /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
@@ -656,7 +658,11 @@ impl Shell {
                             cx.pane(PaneCmd::Split(Dir::Down));
                         }
                         if ui::ghost_button(ui, egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL)
-                            .on_hover_text("Scinder à droite (Ctrl+\\)")
+                            .on_hover_text(if self.split_stacks {
+                                "Scinder en bas (Ctrl+\\)"
+                            } else {
+                                "Scinder à droite (Ctrl+\\)"
+                            })
                             .clicked()
                         {
                             cx.pane(PaneCmd::Split(Dir::Right));

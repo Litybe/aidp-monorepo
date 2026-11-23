@@ -556,16 +556,25 @@ impl Panes {
         src.fix_active(idx);
     }
 
-    /// New pane after the focused one, showing `route` (queued terminal request included), and focused.
-    pub fn open(&mut self, dir: Dir, route: Route, term: Option<TermRequest>, nav: &mut Nav) {
+    /// True when a right split would become a down split (focused pane too narrow).
+    pub fn split_right_stacks(&self) -> bool {
+        self.focused_width()
+            .is_some_and(|w| split_dir(Dir::Right, Some(w)) == Dir::Down)
+    }
+
+    fn focused_width(&self) -> Option<f32> {
         let mut rects = Vec::new();
         self.tree.rects(self.root, &mut rects);
-        let w = rects
+        rects
             .iter()
             .find(|(i, _)| *i == self.focus)
             .map(|(_, r)| r.width())
-            .filter(|w| w.is_finite());
-        let dir = split_dir(dir, w);
+            .filter(|w| w.is_finite())
+    }
+
+    /// New pane after the focused one, showing `route` (queued terminal request included), and focused.
+    pub fn open(&mut self, dir: Dir, route: Route, term: Option<TermRequest>, nav: &mut Nav) {
+        let dir = split_dir(dir, self.focused_width());
         let id = self.next;
         self.next += 1;
         if !self.tree.split(self.focus, dir, id) {
