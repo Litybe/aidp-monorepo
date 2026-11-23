@@ -205,8 +205,7 @@ impl HomePage {
                 ui.add(
                     egui::Label::new(RichText::new(subtitle).color(theme::get().ink_muted))
                         .truncate(),
-                )
-                .on_hover_text(subtitle);
+                );
             });
             let Some(b) = budget.data.as_deref() else {
                 return;

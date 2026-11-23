@@ -33,13 +33,12 @@ const SOURCES: [&str; 8] = [
     "memory",
 ];
 const ROW_H: f32 = 44.0;
-const LIST_H: f32 = 448.0;
 const LIST_H_MIN: f32 = 220.0;
 const STACKED_LIST_H: f32 = 240.0;
 
 /// List height from the visible viewport: leaves room for the header and filters.
 fn list_height(viewport_h: f32, stacked: bool) -> f32 {
-    let h = (viewport_h - 200.0).clamp(LIST_H_MIN, LIST_H.max(viewport_h));
+    let h = (viewport_h - 200.0).max(LIST_H_MIN);
     if stacked {
         // Leave the detail visible under the list.
         h.min(STACKED_LIST_H)
@@ -383,7 +382,6 @@ impl MemoryPage {
                         tj.wrap.max_width = inner.width();
                         tj.wrap.max_rows = 1;
                         tj.wrap.break_anywhere = true;
-                        tj.wrap.overflow_character = Some('…');
                         let title = p.layout_job(tj);
                         let elided = title.elided;
                         p.galley(inner.left_top(), title, t.ink);
@@ -760,6 +758,7 @@ mod tests {
         assert_eq!(list_height(1400.0, false), 1200.0);
         assert_eq!(list_height(1400.0, true), STACKED_LIST_H);
         assert_eq!(list_height(300.0, true), LIST_H_MIN);
+        assert_eq!(list_height(500.0, true), 240.0);
     }
 
     #[test]

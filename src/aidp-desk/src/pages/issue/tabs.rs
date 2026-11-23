@@ -96,19 +96,22 @@ pub fn artifacts_tab(
                     .as_deref()
                     .map_or(String::new(), |s| format!("{s}  "));
                 let title = format!("{} {stage}{}", if open { "v" } else { ">" }, f.path);
-                if ui
-                    .add(egui::Button::new(&title).frame(false).truncate())
-                    .on_hover_text(&f.path)
-                    .clicked()
-                {
-                    if open {
-                        st.open.remove(&key);
-                    } else {
-                        st.open.insert(key.clone());
-                    }
-                }
+                // Size first (right), so the truncated title only gets the remaining space.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(bytes(f.size)).small().color(t.ink_faint));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(egui::Button::new(&title).frame(false).truncate())
+                            .on_hover_text(&f.path)
+                            .clicked()
+                        {
+                            if open {
+                                st.open.remove(&key);
+                            } else {
+                                st.open.insert(key.clone());
+                            }
+                        }
+                    });
                 });
             });
             if open {
@@ -265,16 +268,12 @@ fn journal_line(l: &JournalLine) -> String {
         l.step.as_deref().unwrap_or(""),
         l.from.as_deref().unwrap_or("")
     )
-    .replace('\n', " ")
 }
 
 /// The last `JOURNAL_MAX` lines (bounded view).
 pub fn last_lines(lines: &[JournalLine]) -> &[JournalLine] {
     &lines[lines.len().saturating_sub(JOURNAL_MAX)..]
 }
-
-/// Visible height of the journal list; the rest scrolls.
-const JOURNAL_VIEW_H: f32 = 480.0;
 
 pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
     let q = cx.get::<Journal>(
@@ -295,36 +294,14 @@ pub fn journal_tab(ui: &mut Ui, cx: &mut Cx, flow_key: &str) {
     if lines.is_empty() {
         return ui::muted(ui, "Journal vide.");
     }
-    let row_h = ui.text_style_height(&egui::TextStyle::Small);
-    // Stable horizontal extent: longest line (list bounded to JOURNAL_MAX, recomputed each frame).
-    let mut mono = egui::TextStyle::Monospace.resolve(ui.style());
-    mono.size = egui::TextStyle::Small.resolve(ui.style()).size;
-    let glyph_w = ui.fonts(|f| f.glyph_width(&mono, 'M'));
-    let longest = lines
-        .iter()
-        .map(|l| journal_line(l).chars().count())
-        .max()
-        .unwrap_or(0);
-    egui::ScrollArea::both()
-        .id_salt("journal-scroll")
-        .max_height(JOURNAL_VIEW_H)
-        .auto_shrink([false, true])
-        .stick_to_bottom(true)
-        .show_rows(ui, row_h, lines.len(), |ui, range| {
-            ui.set_min_width(longest as f32 * glyph_w);
-            for l in &lines[range] {
-                let text = journal_line(l);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&text)
-                            .monospace()
-                            .small()
-                            .color(theme::get().ink_soft),
-                    )
-                    .extend(),
-                );
-            }
-        });
+    for l in lines {
+        ui.label(
+            RichText::new(journal_line(l))
+                .monospace()
+                .small()
+                .color(theme::get().ink_soft),
+        );
+    }
 }
 
 #[cfg(test)]

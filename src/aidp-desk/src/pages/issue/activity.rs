@@ -311,8 +311,7 @@ fn session_card(
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Label::new(RichText::new(&s.step).monospace().strong()).truncate())
-                .on_hover_text(&s.step);
+            ui.add(egui::Label::new(RichText::new(&s.step).monospace().strong()).truncate());
             if s.iteration > 1 {
                 ui::muted(ui, &format!("itération {}", s.iteration));
             }

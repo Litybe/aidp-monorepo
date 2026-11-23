@@ -63,7 +63,7 @@ impl Toasts {
                             ui.set_max_width(360.0_f32.min(ctx.screen_rect().width() - 32.0));
                             ui.horizontal_wrapped(|ui| {
                                 super::dot(ui, t.tone);
-                                ui.add(egui::Label::new(&t.text).wrap())
+                                ui.add(egui::Label::new(&t.text))
                             })
                             .inner
                         })
