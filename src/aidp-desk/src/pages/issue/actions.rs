@@ -157,7 +157,7 @@ fn manual_form(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, key: &str) {
         let name = ui.add(
             egui::TextEdit::singleline(&mut st.manual_name)
                 .hint_text("ex. fix-review")
-                .desired_width(180.0),
+                .desired_width(ui.available_width().min(180.0)),
         );
         let ready = !st.manual_name.trim().is_empty();
         let submit = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -257,7 +257,7 @@ pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
         .inner_margin(theme::PAD as i8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 super::util::status_dot(ui, super::flow::IconStatus::Human);
                 ui.label(
                     RichText::new("Validation requise : ").family(crate::theme::bold_family()),

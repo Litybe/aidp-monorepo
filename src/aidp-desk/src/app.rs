@@ -255,6 +255,7 @@ impl eframe::App for App {
         }
 
         self.shell.panes = self.panes.len();
+        self.shell.split_stacks = self.panes.split_right_stacks();
         let App {
             panes,
             store,
