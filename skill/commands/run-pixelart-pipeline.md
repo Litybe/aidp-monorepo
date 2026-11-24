@@ -21,6 +21,9 @@ driver: the five pixel agents (`pixel-art-director`, `pixel-artist`, `pixel-anim
 3. `rtk aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
 4. The MCP servers `pixellab` and `aseprite` must be connected (ToolSearch `pixellab` / `aseprite`).
    Missing → stop and say which one.
+   The plugin `pixellab-pip` must be installed and enabled (`claude plugin list`), with Auto on
+   (`python <pixellab-pip skill dir>/assets/bark.py status` shows "auto": true): pipeline stages cannot
+   answer its cost-approval card; spend is capped by the aidp gateway budget.
 
 ## 2. Read the issue
 `rtk proxy gh issue view <n> --json number,title,body,labels,url,state` (the only non-`aidp` Bash
@@ -86,7 +89,7 @@ object with every input, and keep `--target`). Then drive it to the end per `SKI
   queue asked for that line). The user reruns with a `budget:<n>` label.
 - Any other pause, `blocked` or `failed` → relay the envelope (stage, summary, follow-ups) and
   `rtk aidp run summary --run <run_id>`, then stop. A Pixellab « out of generations » block: say to
-  check `get_balance`, then the `pixellab` skill's `rotate_secret.py` and a Claude Code restart, then
+  check `get_balance`, then `D:/AIDP/skill/art/pixellab-aidp/scripts/rotate_secret.py` and a Claude Code restart, then
   `/pipeline-resume-v7 <run_id>`.
 
 ## 5. End
