@@ -1,7 +1,7 @@
 ---
 aidp: knowledge-index
 projects: 6
-updated: "2026-11-23T19:08:34"
+updated: "2026-11-23T22:41:18"
 tags: [aidp/knowledge-index]
 ---
 
