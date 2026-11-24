@@ -5,7 +5,7 @@ tags: [platforming, gaps, jump-metrics, difficulty, vertical-passage]
 agents: [planner, executor, reviewer, unity-playtester]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-room-design
 ---
 
@@ -19,9 +19,10 @@ On conçoit toujours **sous** le maximum physique du joueur, jamais au maximum. 
 
 | Zone | Fraction de la portée horizontale max D |
 |---|---|
-| Confortable | environ 50-65 % (au plus environ 53 % d'après la table projet) |
+| Confortable | jusqu'à 65 % |
+| Exigeant | 65-75 % |
 | Serré (défi) | 75-85 % |
-| Ambigu, à éviter | 85-100 % |
+| Ambigu, à éviter | 85-90 % |
 | Interdit | au-dessus de 90 % sans intention |
 
 Une marche montante : 70-80 % de H au plus. Plafond libre au-dessus d'un saut plein : H + 2 tuiles au moins, sinon le joueur se cogne. Passage libre d'au moins 4 de haut (serré 3) et 3 de large (serré 2).
@@ -40,7 +41,7 @@ La montée finit sur un rebord bas de la salle du haut, de part et d'autre du tr
 
 ## Puits verticaux
 
-Largeur 10-14 cellules (au moins 2 fois la largeur de saut, ou 6-10 tuiles pour un wall jump), paliers de repos toutes les 14-17 cellules, zigzag, entrées haute et basse décalées, danger visible en bas en cas de chute libre (sol sûr ou piques annoncés).
+Largeur 10-14 cellules (au moins 2 fois la largeur de saut, ou 6-10 tuiles pour un wall jump), paliers de repos toutes les 11 cellules au plus sans wall jump (limite du double saut) et toutes les 14-17 cellules seulement avec wall jump, zigzag, entrées haute et basse décalées, danger visible en bas en cas de chute libre (sol sûr ou piques annoncés).
 
 ## Accès au pied d'un verrou
 

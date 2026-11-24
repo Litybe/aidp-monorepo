@@ -5,7 +5,7 @@ tags: [vcontainer, lifetimescope, lifetime, di, registration]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -24,11 +24,17 @@ VContainer (package `jp.hadashikick.vcontainer`) organise l'injection de dépend
 ## Enregistrer
 
 ```csharp
+// RootLifetimeScope : repositories, settings globaux, services transverses
 protected override void Configure(IContainerBuilder builder)
 {
     builder.RegisterInstance<ILeaderboardSettings>(_leaderboardSettings);
     builder.Register<ILeaderboardRepository, FileLeaderboardRepository>(Lifetime.Singleton);
     builder.Register<LeaderboardService>(Lifetime.Singleton).As<ILeaderboardService, ILeaderboardReader>();
+}
+
+// GameLifetimeScope (scène) : views, presenters, entry points propres à la scène
+protected override void Configure(IContainerBuilder builder)
+{
     builder.RegisterComponent(_leaderboardView).As<ILeaderboardView>();
     builder.RegisterComponentInHierarchy<HudView>().As<IHudView>();
     builder.RegisterEntryPoint<LeaderboardPresenter>();

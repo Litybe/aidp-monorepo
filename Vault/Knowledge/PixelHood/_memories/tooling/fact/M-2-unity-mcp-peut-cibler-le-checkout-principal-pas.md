@@ -11,9 +11,9 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T20:05:04Z
-updated: 2026-11-10T07:34:46Z
+updated: 2026-11-24T12:00:00Z
 ---
 
 # Unity MCP peut cibler le checkout principal, pas le worktree
 
-Unity_ManageEditor GetProjectRoot renvoie D:/CLAUDE_UNITY/mixandjam-celestemovement (main) pendant les runs worktree : le compile gate C1 ne voit pas les edits du worktree. Vérifier GetProjectRoot avant de compter sur C1.
+Unity_ManageEditor GetProjectRoot renvoie C:/UNITY_PROJECT/PixelHood (main) pendant les runs worktree : le compile gate C1 ne voit pas les edits du worktree. Vérifier GetProjectRoot avant de compter sur C1.

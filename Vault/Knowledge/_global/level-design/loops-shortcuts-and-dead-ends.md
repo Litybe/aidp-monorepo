@@ -5,7 +5,7 @@ tags: [loops, shortcuts, dead-ends, hub, fast-travel]
 agents: [planner, executor, reviewer, analyzer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-world-design
 ---
 
@@ -25,7 +25,7 @@ Toute impasse (degré 1) contient une récompense : objet, amélioration, capaci
 
 ## Hubs
 
-Un hub central de degré 3-4 (3-5 branches radiales, une par biome) sert de retour rapide. Un hub de sauvegarde a deux sorties au moins, un sol plat de 12 cellules ou plus et un plafond haut. Les régions périphériques sont désenclavées par du voyage rapide (trams, téléporteurs) dès la 2e capacité, activé quand le monde atteint environ 60 % de sa taille.
+Un hub central de degré 3-4 (3-5 branches radiales, une par biome) sert de retour rapide. Un hub de sauvegarde a deux sorties au moins, un sol plat de 12 cellules ou plus et un plafond haut. Les régions périphériques sont désenclavées par du voyage rapide (trams, téléporteurs) par du fast travel entre salles de sauvegarde, disponible dès la 2e capacité et étendu à tout le réseau quand le monde atteint environ 60 % de sa taille.
 
 ## Chaînes et rythme de salles
 

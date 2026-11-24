@@ -5,7 +5,7 @@ tags: [mistakes, checklist, defects, review]
 agents: [pixel-reviewer, pixel-fixer, pixel-artist]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-art
 ---
 
@@ -13,7 +13,7 @@ source: skill:pixel-art
 
 ## Tableau des défauts fréquents
 
-Cette checklist liste les erreurs classiques d'un sprite pixel art avec leur symptôme visible et leur correction. Un reviewer la parcourt systématiquement ; un fixer corrige au plus trois défauts majeurs à la fois.
+Cette checklist liste les erreurs classiques d'un sprite pixel art avec leur symptôme visible et leur correction. Un reviewer la parcourt systématiquement ; la review ne corrige jamais automatiquement : elle demande l'approbation humaine avant tout fix (décision projet M-163/M-168). Après approbation, le fixer corrige tous les défauts majeurs en une seule passe, puis l'asset est re-revu.
 
 | Erreur | Symptôme | Correction |
 |---|---|---|
@@ -22,8 +22,8 @@ Cette checklist liste les erreurs classiques d'un sprite pixel art avec leur sym
 | Jaggies | marches irrégulières | segments réguliers |
 | Doubles | ligne 1 px qui grossit dans les coins | retirer le pixel d'angle |
 | Orphelins | pixels isolés | fusionner dans un cluster ou retirer |
-| Couleurs quasi identiques | écart de couleur (delta E) inférieur à 3 | fusionner (`lint similarColors`) |
-| Trop de couleurs | plus de 16 sur un perso | réduire les ramps |
+| Couleurs quasi identiques | écart de couleur (delta E) inférieur à 3 (défaut en review ; le seuil de fusion à la création de palette est 6) | fusionner (`lint similarColors`) |
+| Trop de couleurs | plus que le maximum de la taille (grille : 16 px au plus 8 ; 24-32 px 8-16 ; 48-64 px au plus 24) | réduire les ramps |
 | Alpha partiel / halo | bord semi-transparent | 0 ou 255 seulement |
 | Saturation partout | tout crie, rien ne ressort | désaturer le secondaire |
 | Silhouette molle | pose illisible en aplat | ouvrir les formes, exagérer |
@@ -41,7 +41,7 @@ Les sorties d'un générateur IA ajoutent des défauts récurrents : bruit de co
 - **Boil** : copier la frame précédente et ne modifier que ce qui bouge (`cel_copy`).
 - **Dérive d'identité** : recoller les zones fixes depuis la frame de référence.
 - **Anatomie fondue** : inpaint ciblé puis retouche manuelle.
-- **Échelle incohérente** : régénérer avec l'ancre de style, jamais rescaler.
+- **Échelle incohérente** : régénérer avec l'ancre de style, jamais rescaler. Si l'ancre ou la frame de départ a elle-même la mauvaise taille, régénérer reproduit l'écart : mesurer la bbox du corps et escalader (entier, nearest) avant de générer (voir PixelHood/notes/pixel-animation/canevas-pixellab-avant-animation.md).
 - **Glissement des pieds** : réaligner l'ancre (`anim_offset`, `cel_update`).
 
 ## Seuils d'acceptation
@@ -50,4 +50,4 @@ Pour qu'un asset soit livrable : 100 % des pixels opaques dans la palette projet
 
 ## Priorisation
 
-Corriger d'abord ce qui se voit à l'échelle réelle (silhouette, palette, pose), puis la propreté (jaggies, orphelins), enfin les détails. Si moyenne de notation inférieure à 4 ou un critère inférieur ou égal à 2, les corrections sont obligatoires.
+Une fois la correction approuvée, corriger d'abord ce qui se voit à l'échelle réelle (silhouette, palette, pose), puis la propreté (jaggies, orphelins), enfin les détails. Si moyenne de notation inférieure à 4 ou un critère inférieur ou égal à 2, les corrections sont obligatoires.

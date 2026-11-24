@@ -5,7 +5,7 @@ tags: [ldtk, cli, workflow, safety, intgrid]
 agents: [executor, planner, reviewer, analyzer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:ldtk
 ---
 
@@ -24,6 +24,7 @@ LDtk est un éditeur de niveaux 2D dont le fichier `.ldtk` est un JSON. Le skill
 | `render` | rendu PNG d'un level ou du monde pour contrôle visuel |
 | `paint` | peindre des rectangles, lignes, cellules d'IntGrid (valeur 0 = effacer) |
 | `new-room` | créer un level avec dimensions, champs et layers conformes aux autres |
+| `remove-room`, `rename-room` | supprimer (protocole `ldtk-delete` obligatoire) ou renommer un level ; renommer ou copier change les iid, donc les fileIDs Unity à remapper (cf. note PixelHood sur le déplacement de salle) |
 | `entity` | ajouter, déplacer, modifier ou supprimer une instance d'entité |
 | `enum`, `entity-def` | créer ou importer des enums, des définitions d'entité et leurs champs |
 | `validate` | cohérence structurelle (uid uniques, références, bornes) |

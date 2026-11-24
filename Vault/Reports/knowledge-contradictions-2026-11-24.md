@@ -138,3 +138,41 @@ Méthode : 5 audits thématiques en parallèle (pixel-art/animation, PixelLab/ar
 3. Chemin canonique du projet Unity, et exception pour C: (H5).
 4. Plafond de couleurs par personnage : 16 ou 24.
 5. Décision D4 : portée de saut de 11,4 ou canon 23. Elle conditionne la refonte des verrous (H10, H11, H14).
+
+---
+
+## 6. Résolution (2026-11-24)
+
+Décisions de l'utilisateur appliquées au vault :
+
+| # | Sujet | Décision |
+|---|---|---|
+| 1 | Description d'animation PixelLab | Courte et simple |
+| 2 | Terminal intégré | ConPTY + alacritty + egui (M-78) ; M-160 archivée |
+| 3 | Disques | Projets Unity sur `C:\UNITY_PROJECT\PixelHood` (+ `_lane_dev`, `_lane_bug`), exception assumée ; tout le reste sur D: |
+| 4 | Couleurs max | Par taille : 16 px ≤ 8 ; 24-32 px 8-16 ; 48-64 px ≤ 24 ; tileset ≤ 32 |
+| 5 | D4 portée de saut | 11,4 retenu ; verrous recalculés (double saut en hauteur 8,2-11 ; dash 14,7-16 ; mur franchissable ≤ 5) |
+| 6 | Sous-agents | Haiku low lit/cherche/git/surveille ; Sonnet écrit |
+| 7 | PR / merge | Créer la PR et merger quand tout est vert, sans redemander |
+| 8 | Après merge | Ni rebuild ni redémarrage sans demande ; le signaler |
+| 9 | `keep_first_frame` | false partout |
+| 10 | Tests Unity | Lane test = Editor ouvert + pont fichier ; lanes dev/bug = batchmode |
+| 11 | Conventions code PixelHood | `_global` prime ; singleton/arbo PixelHood = legacy à ne pas étendre ; exception Shader Graph conservée (M-85) |
+| 12 | `?.` sur objet Unity | Bloquant si destructible, majeur sinon |
+| 13 | Correction pixel-art | Après approbation humaine, tous les défauts majeurs en une passe |
+| 14 | Cadence capacités | Onboarding ≤ 5 min ; 1re majeure 15-30 min ; puis 1-2 h |
+| 15 | Passages | 4×3 confortable, 3×2 serré |
+| 16 | Torches | Feu 4-8 × 60-80 ms ; eau/lave 3-6 × 120-200 ms |
+| 17 | Agents Claude de dev | `~/.claude/agents` (hors repo) |
+| 18 | Smears | 1 arme légère, 2-3 arme lourde / chargée |
+| 19 | Palette ennemi | 3-4 teintes dominantes, total selon la grille |
+| 20 | Ennemis par salle | Plateforme 0-2 + hazards ; salle de capacité 0 |
+| 21 | Retour au boss | ≤ 30 s visé, 45 s max |
+| 22 | PPU PixelHood | 16 partout (caméra 60 × 33,75 cellules) |
+
+Plus les corrections factuelles (LDtk `px`, clés `ItemType`, `ParoiLisse`, ordre Ctrl+S, M-54, M-44…), les incohérences internes `_global`, et la fusion des doublons (mémoires archivées dans `_archive/` avec « remplacée par M-x »).
+
+Restent hors vault (code, non modifié) :
+- `skill/templates/art-produce.yaml:147` demande encore une description « cinematic » (contraire à la décision 1).
+- `skill/templates/dev-aidp.yaml:240` lance `refix` en Haiku (contraire à la décision 6).
+- Les index générés (`_*.md`, `__inbox.md`) ne seront à jour qu'au prochain run d'aidp ; leur contradiction interne « éditable / écrasée » est un défaut du générateur.

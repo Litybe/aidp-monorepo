@@ -5,7 +5,7 @@ tags: [fx, fire, smoke, explosion, particles]
 agents: [pixel-animator, pixel-art-director, pixel-reviewer]
 status: active
 importance: 0.6
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -24,11 +24,12 @@ Les FX ont plus de mouvement que de détail : silhouette forte, 3-4 couleurs, so
 | Explosion | 6-9 | 40-50 au début, 100 en fin | 1 frame flash blanc, boule de feu qui grossit (2 frames), fumée (3-4), débris ; premières frames rapides, fin lente |
 | Magie / étincelles | 4-8 | 60-80 | particules sur des arcs, scintillement 1 px, couleur accent saturée réservée |
 | Eau / éclaboussure | 4-6 | 60-80 | arc parabolique des gouttes, impact puis retombée |
-| Flash d'impact | 1-2 | 40-60 | étoile de 4-8 branches qui grossit puis se fragmente en 2-3 frames |
+| Flash d'impact | 1-2 | 40-80 | flash plein écran de sprite (1-2 frames) |
+| Étoile / particules d'impact | 2-3 | 40-80 | étoile de 4-8 branches qui grossit puis se fragmente |
 
 ## Poussière de réception et de dash
 
-3-4 frames de 60-80 ms, petits nuages gris-brun désaturés qui s'écartent du point d'impact, posés derrière le personnage et jamais sur la zone qui compte pour la lecture de la pose.
+4-6 frames de 60-100 ms (même recette que Fumée / poussière), petits nuages gris-brun désaturés qui s'écartent du point d'impact, posés derrière le personnage et jamais sur la zone qui compte pour la lecture de la pose.
 
 ## Couleurs de FX
 
@@ -40,4 +41,4 @@ Un outil dédié (vfx workbench de Pixellab) assemble des effets animés à part
 
 ## Intégration
 
-Un FX qui accompagne une attaque se synchronise sur la frame d'impact (frame clé), pas sur l'anticipation. Les FX d'impact durent 1-2 frames pour ne pas masquer le hit-stop. Les FX en boucle (torche, aura) respectent les mêmes règles de boucle que les animations : pas de duplicata début/fin.
+Un FX qui accompagne une attaque se synchronise sur la frame d'impact (frame clé), pas sur l'anticipation. Les FX d'impact durent 1-2 frames pour ne pas masquer le hit-stop. Les FX en boucle (torche : 4-8 frames de 60-80 ms ; aura) respectent les mêmes règles de boucle que les animations : pas de duplicata début/fin.

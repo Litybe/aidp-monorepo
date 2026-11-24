@@ -5,7 +5,7 @@ tags: [pixellab, prompt, constraints, palette, frames]
 agents: [pixel-art-director, pixel-artist, pixel-animator, pixel-reviewer]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixellab
 ---
 
@@ -28,17 +28,17 @@ Anglais, 1 à 3 phrases, une seule entité, formulations positives.
 
 ## Écrire l'action (animation)
 
-Animation (`action_description`) : description cinématique (geste et rythme, orientation caméra, mouvement centré, « Static camera, completely locked-off shot. », « Maintain the crisp 2D pixel art aesthetic, thick outlines, flat colors, and the strict original perspective throughout the entire fluid animation. »). Modèle complet validé : skill `pixellab`, `references/validated-workflow.md`.
+Animation (`action_description`) : description COURTE et simple (règle de l'utilisateur), une phrase anglaise avec l'orientation si utile, ex. « The character climb a ladder, back facing ». Pas de prompt cinématique ni de consigne de style (contour 1 px constant, palette et recadrage passent par les paramètres et le post-traitement).
 
 ## Table des contraintes
 
 | Contrainte | Ce qui la fait respecter | Ce qui ne marche pas |
 |---|---|---|
-| Nombre de couleurs, palette | `palette=[hex...]` + `max_colors` sur `create_character_pro_flash` (10 et 13 couleurs mesurées, 0 hors palette) | `create_character(mode="v3")` refuse palette et max_colors (39 couleurs mesurées) ; "16 colours" dans le texte |
+| Nombre de couleurs, palette | `reduce_colors` avec `palette_image_url` après génération (personnage v3 : la création refuse palette et max_colors, 39 couleurs mesurées) | "16 colours" dans le texte |
 | Palette après animation | `reduce_colors` de TOUTES les frames en un appel avec `palette_image_url` (0,1 gén.) | compter sur la palette du sprite source (la sortie v3 brute portait 20 et 26 couleurs dont 7 et 16 hors palette) |
 | Canevas exact | taille native à la création, puis recadrage fixe de l'animation (`anim_fit.py fit`) | "32x32" dans le texte ; un recadrage différent par frame |
-| Vue de profil | `view="side"` + "in side profile facing right" + rotation `east` | `view="side"` seul avec v3 (aspect 3/4) |
-| Proportions non chibi | `style_image` = sprite de référence aux bonnes proportions + `usage_description` | `proportions` (ignoré), adjectifs |
+| Vue de profil | `view="side"` + rotation `east` depuis une référence de face | `view="side"` seul sans référence (aspect 3/4) |
+| Proportions non chibi | `reference_image_url` = sprite de référence aux bonnes proportions | `proportions` (ignoré), adjectifs |
 | Nombre de frames | `frame_count` en `mode="v3"` + `keep_first_frame=false` | template `breathing-idle` (4 frames fixes) |
 | Pieds fixes | non garanti ("feet planted" a suffi dans 3 essais) : mesurer | |
 | Amplitude (1 px) | non contrôlable par texte ("by one pixel" a donné 1 px puis 4 px) : mesurer `top_dy_max` | |
@@ -46,7 +46,7 @@ Animation (`action_description`) : description cinématique (geste et rythme, or
 
 ## Recette personnage + animation sous contraintes
 
-1. `create_character_pro_flash` avec description profil, `width/height` natifs, `view="side"`, `palette` + `max_colors=16`, `seed` noté, `style_image` (si une référence existe) et `style_options.color_palette=false` quand la palette est imposée.
+1. `create_character(mode="v3", view="side", n_directions=4, reference_image_url=ref de face)` ; pas de palette, `max_colors` ni style en v3 (la palette est imposée à l'étape 3).
 2. `animate_character(mode="v3", directions=["east"], frame_count=N, keep_first_frame=false, animation_name=...)`.
 3. `reduce_colors` de toutes les frames en un seul appel.
 4. `anim_fit.py fit <frames> --size WxH --palette ... --max-colors 16 --max-dy 1 --ms 150` : recadre toutes les frames avec la même boîte (pieds sur la dernière ligne, centré) et rend des flags : `too_many_colors`, `off_palette`, `partial_alpha`, `frozen`, `over_amplitude`, `anchor_moves`, `duplicate_frames`, `touches_top`, `loop_jump`.
@@ -55,4 +55,4 @@ Aucun flag signifie que les contraintes de format sont tenues ; le regard sur le
 
 ## Résultats mesurés (benchmark)
 
-Un idle v3 de 6 frames avec palette imposée et `reduce_colors` donne 13 couleurs et aucun flag ; skeleton-v3 `idle` à 32 px donne une animation figée avec une tache parasite devant le visage. Avec une image de référence, regarder chaque frame : un bras tendu inventé et une tête déformée sont apparus.
+Un idle v3 de 6 frames avec palette imposée et `reduce_colors` donne 13 couleurs et aucun flag ; skeleton-v3 `idle` à 32 px (interdit pour les personnages) donnait une animation figée avec une tache parasite devant le visage. Avec une image de référence, regarder chaque frame : un bras tendu inventé et une tête déformée sont apparus.

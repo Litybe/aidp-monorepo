@@ -5,7 +5,7 @@ tags: [shader, urp, srp-batcher, hlsl, passes]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-shader-hlsl
 ---
 
@@ -13,7 +13,7 @@ source: skill:unity-shader-hlsl
 
 ## Avant d'écrire un shader
 
-Identifier le pipeline : le manifeste (`Packages/manifest.json`) contient `com.unity.render-pipelines.universal` (URP), `...high-definition` (HDRP) ou aucun des deux (Built-in). Un shader écrit pour un autre pipeline s'affiche en rose. Vérifier aussi la version d'Unity et du package (les includes changent entre versions majeures), les cibles (mobile ou WebGL imposent `half`, peu de variantes, peu de textures) et un shader voisin du projet dont les conventions gagnent. Si un Shader Graph existe pour un effet comparable, préférer un graphe avec un Custom Function node pour le HLSL.
+Identifier le pipeline : le manifeste (`Packages/manifest.json`) contient `com.unity.render-pipelines.universal` (URP), `...high-definition` (HDRP) ou aucun des deux (Built-in). Un shader écrit pour un autre pipeline s'affiche en rose. Vérifier aussi la version d'Unity et du package (les includes changent entre versions majeures), les cibles (mobile ou WebGL imposent `half`, peu de variantes, peu de textures) et un shader voisin du projet dont les conventions gagnent. Si un Shader Graph existe pour un effet comparable, préférer un graphe avec un Custom Function node pour le HLSL, sauf si le projet centralise ses shaders dans un gestionnaire dédié (ex. PixelHood : fxManager, M-85).
 
 ## Règles non négociables
 
@@ -39,6 +39,8 @@ Propriétés `_PascalCase` (`[MainTexture] _BaseMap`, `[MainColor] _BaseColor`),
 - `Shader.Find` interdit au runtime (le shader peut être retiré du build) : référence sérialisée.
 
 ## Shader Graph : Custom Function
+
+Sauf si le projet centralise ses shaders dans un gestionnaire dédié (ex. PixelHood : fxManager, M-85), auquel cas pas de Shader Graph.
 
 Mode File avec un `.hlsl`. La fonction se termine par `_float` ou `_half`, retourne `void`, sorties en paramètres `out`. Protéger le code absent du preview avec `#ifdef SHADERGRAPH_PREVIEW`.
 

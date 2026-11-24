@@ -5,7 +5,7 @@ tags: [combat, hitstop, knockback, i-frames, telegraph, juice]
 agents: [planner, analyzer, reviewer, unity-issue-implementer, unity-playtester]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 ---
 
@@ -13,7 +13,7 @@ source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 
 ## Impact et sécurité
 
-Le combat mêlée d'un platformer d'action repose sur des signaux d'impact (feedback) et des fenêtres de sécurité. Pratiques courantes (règle R-43 du recueil) : knockback pour le joueur et l'ennemi, **hit-stop** (gel de quelques frames) de 0,05-0,1 s, **i-frames** (frames d'invincibilité) du joueur d'environ 1 s après dégâts.
+Le combat mêlée d'un platformer d'action repose sur des signaux d'impact (feedback) et des fenêtres de sécurité. Pratiques courantes (règle R-43 du recueil) : knockback pour le joueur et l'ennemi, **hit-stop** (gel de quelques frames) de 0,05-0,1 s pour les coups normaux, jusqu'à 0,2 s pour les coups lourds, **i-frames** (frames d'invincibilité) du joueur d'environ 1 s après dégâts.
 
 | Mécanisme | Valeur de départ |
 |---|---|
@@ -22,7 +22,7 @@ Le combat mêlée d'un platformer d'action repose sur des signaux d'impact (feed
 | Hit-stop de boss ou finisher | jusqu'à 0,2 s |
 | I-frames du joueur après dégâts | environ 1 s, avec clignotement (alpha binaire) |
 | Knockback | impulsion courte (0,1-0,2 s), plus faible si le coup est léger |
-| Flash d'impact (sprite) | 1-2 frames de 40-80 ms |
+| Flash d'impact (sprite) | 1-2 frames, 40-80 ms au total |
 | Screenshake | amplitude faible (1-2 px), 0,1-0,2 s, décroissante |
 
 Le hit-stop et le screenshake sont des effets moteur ; le sprite fournit l'anticipation, le smear, l'impact tenu et le flash.

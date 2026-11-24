@@ -5,7 +5,7 @@ tags: [boss, phases, arena, telegraph, mirror-boss]
 agents: [planner, analyzer, reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 ---
 
@@ -36,7 +36,7 @@ Le boss est faisable avec les capacités du moment et idéalement force l'usage 
 | Murs | seulement si le wall-jump a été testé |
 | Entrée | porte qui se ferme avec feedback |
 | Sortie | se rouvre à la mort du boss avec la récompense |
-| Sauvegarde | à 1-2 salles au plus ; course de retour de 30 s au plus (30-45 s toléré) |
+| Sauvegarde | à 1-2 salles au plus ; course de retour de 30 s visée, 45 s maximum |
 
 Le boss est en impasse ou en fin de branche. Raccourci vers le boss après une défaite. Musique et ambiance dédiées ; silence et son d'avertissement avant le boss.
 
@@ -46,11 +46,11 @@ Retour au combat en 30 s ou moins, boss entièrement réinitialisé, pas de pert
 
 ## Mini-boss optionnel
 
-Condensé de la mécanique du biome ; donne un raccourci ou un upgrade, jamais une capacité obligatoire. Un mini-boss par biome au plus.
+Condensé de la mécanique du biome ; donne un raccourci ou un upgrade, jamais une capacité obligatoire. Au plus 1 mini-boss et 1 boss par biome.
 
 ## Briefs et animations
 
-Un boss est un multiple du format de personnage (2x ou 3x) avec la même densité de détail par pixel. Ses animations : intro, idle, une par attaque (anticipation tenue 0,5-1 s), hurt, transition de phase, mort. Le smear d'une attaque lourde peut faire 2-3 frames. Les timings d'attaque lourde suivent la table marteau : anticipation 250 ms, impact tenu 300 ms.
+Un boss est un multiple du format de personnage (2x ou 3x) avec la même densité de détail par pixel. Ses animations : intro, idle, une par attaque (anticipation tenue 0,5-1 s), hurt, transition de phase, mort. Le smear d'une attaque lourde peut faire 2-3 frames. L'impact est tenu 300 ms. (La table marteau, anticipation 250 ms, est celle du joueur et ne s'applique pas à l'anticipation d'un boss.)
 
 ## Vérification
 

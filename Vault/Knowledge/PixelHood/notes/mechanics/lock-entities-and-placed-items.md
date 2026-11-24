@@ -5,7 +5,7 @@ tags: [locks, entities, items, ldtk, worldflags]
 agents: []
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-create
 ---
 
@@ -19,7 +19,7 @@ Règle de placement : un verrou ferme un passage dont la capacité de contournem
 
 ## Objets placés (PlacedItem)
 
-L'entité `PlacedItem` est configurée par l'enum `ItemType` :
+L'entité `PlacedItem` est configurée par l'enum `ItemType`. Les clés réelles côté LDtk sont Dent, Coeur_de_galette et Bobinette (pas `Armor`, `Tooth`) ; une clé inconnue donne un effet `None` et l'objet est désactivé au `Start`. La table ci-dessous reprend les clés du guide d'import et est à confirmer contre l'enum réel :
 
 | ItemType | Effet |
 |---|---|
@@ -31,13 +31,13 @@ L'entité `PlacedItem` est configurée par l'enum `ItemType` :
 | Bow | 25 |
 | Meat | soin de 25 % |
 | Healing_potion | soin de 50 % |
-| Armor | +20 vie maximale |
+| Dent, Coeur_de_galette, Bobinette | clés LDtk réelles observées en run (M-22) ; effet à vérifier dans le code |
 | Fire_blade | +5 dégâts |
 | Vorpal_blade | +10 dégâts |
 | Spell | ramassage de DoubleJump |
 | Bonefire | feu de camp (point de sauvegarde) |
 
-Conséquences de conception : le `Spell` est une clé de progression, il se place sur le chemin critique avec un accès toujours possible ; `Armor` et lames sont des récompenses d'exploration (secrets ou salles latérales) ; les soins se placent avant les passages difficiles, pas dedans ; un `Bonefire` précède chaque combat de boss et ponctue les longs tronçons.
+Conséquences de conception : le `Spell` est une clé de progression, il se place sur le chemin critique avec un accès toujours possible ; les objets d'amélioration (Dent, Coeur_de_galette, Bobinette) et les lames sont des récompenses d'exploration (secrets ou salles latérales) ; les soins se placent avant les passages difficiles, pas dedans ; un `Bonefire` précède chaque combat de boss et ponctue les longs tronçons.
 
 ## Autres entités
 

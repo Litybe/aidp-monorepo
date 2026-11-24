@@ -5,7 +5,7 @@ tags: [architecture, conventions, fsm, tests, unity]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer, executor]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:CLAUDE.md
 ---
 
@@ -17,7 +17,9 @@ La FSM du joueur utilise Animancer et vit dans `Character/PlayerScript/Animencer
 
 ## Singletons et événements
 
-`GameManager.Instance` est initialisé avant tout le reste grâce à `[DefaultExecutionOrder(-10000)]`. Les événements statiques s'abonnent dans `OnEnable` et se désabonnent dans `OnDisable`, sans exception, pour éviter les fuites et les appels sur objets détruits.
+Legacy existant, ne pas étendre : le nouveau code suit _global (VContainer, découpage par couche, interface à côté de l'implémentation, pas de singleton statique ni de bus statique). Voir `_global/csharp/vcontainer-lifetime-scopes.md` et `_global/unity/lifecycle-and-update-loops.md`.
+
+Dette existante : `GameManager.Instance` est initialisé avant tout le reste grâce à `[DefaultExecutionOrder(-10000)]`. Les événements statiques existants s'abonnent dans `OnEnable` et se désabonnent dans `OnDisable`, sans exception, pour éviter les fuites et les appels sur objets détruits.
 
 ## Orthographe héritée
 
@@ -25,7 +27,7 @@ Garder les identifiants existants même fautifs (Enemie, Rigibody, StatControler
 
 ## Organisation des dossiers
 
-Par domaine, avec sous-dossiers `Models/` et `Interface/`. Pas d'enum imbriqué dans une classe : un enum par fichier dans `Models/`.
+Legacy existant, ne pas étendre : l'arborescence actuelle est par domaine, avec sous-dossiers `Models/` et `Interface/` sous `Assets/Scripts`. Le nouveau code suit _global (découpage par couche, interface à côté de l'implémentation, cf. `_global/unity/architecture-folders-and-dependencies.md`). Pas d'enum imbriqué dans une classe : un enum par fichier dans `Models/`.
 
 ## Physique et entrées
 
@@ -33,7 +35,7 @@ La physique s'exécute en `FixedUpdate`, la lecture des entrées en `Update`. Ne
 
 ## Tests
 
-Tests EditMode dans `Assets/Scripts/Tests/Editor`, namespace `Tests.Editor`.
+Legacy existant, ne pas étendre : les tests EditMode actuels sont dans `Assets/Scripts/Tests/Editor`, namespace `Tests.Editor`. Le nouveau code suit l'organisation des tests de _global (cf. `_global/unity/architecture-folders-and-dependencies.md` et `_global/csharp/unity-csharp-review-checklist.md`).
 
 ## Interdits
 

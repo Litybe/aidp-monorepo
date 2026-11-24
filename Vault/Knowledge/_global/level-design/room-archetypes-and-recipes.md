@@ -5,7 +5,7 @@ tags: [archetypes, recipes, combat-room, reward-room, shaft]
 agents: [planner, executor, reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-room-design
 ---
 
@@ -27,7 +27,7 @@ Une compétence testée, pas un gros gap. Recettes : A, escalier de sauts (march
 
 ## Puits vertical (1x2 à 1x3)
 
-Largeur 10-14, paliers de repos tous les 14-17 de haut, zigzag, entrée et sortie décalées horizontalement, danger visible en bas. Wall-jump seulement si les parois grimpables sont câblées ; sinon double saut (paroi de 8-11 entre paliers). Variation : puits qui s'élargit vers le haut en salle ouverte.
+Largeur 10-14, paliers de repos tous les 11 de haut au plus sans wall jump (14-17 seulement avec wall jump), zigzag, entrée et sortie décalées horizontalement, danger visible en bas. Wall-jump seulement si les parois grimpables sont câblées ; sinon double saut (paroi de 8-11 entre paliers). Variation : puits qui s'élargit vers le haut en salle ouverte.
 
 ## Salle de capacité (reward, 1x1)
 
