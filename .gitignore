@@ -26,3 +26,4 @@ Vault/Pipelines/
 
 # cargo binary sources are not build output
 !src/aidp/crates/*/src/bin/
+skill/art/pixellab-aidp/scripts/exhausted.json
