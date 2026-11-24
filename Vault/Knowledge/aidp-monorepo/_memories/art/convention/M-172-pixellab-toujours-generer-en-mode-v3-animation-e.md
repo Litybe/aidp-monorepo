@@ -11,11 +11,13 @@ tags:
 refs:
 - session:c9c29484-eb07-4303-9108-c6bde77282b3
 confidence: 0.9
-evidence: 1
+evidence: 4
 created: 2026-11-19T18:21:40Z
-updated: 2026-11-19T18:21:40Z
+updated: 2026-11-24T12:00:00Z
 ---
 
-# Pixellab : toujours générer en mode V3, animation en V3 standard et non skeleton
+# Pixellab : toujours générer les personnages et leurs animations en mode V3
 
-Pour la génération d'image et d'animation avec Pixellab, toujours utiliser les modes V3 : meilleur rendu et coût de génération plus bas. Pour les personnages, créer en V3 à partir de la référence. Pour les animations, utiliser V3 standard, pas V3 skeleton.
+Portée : les PERSONNAGES et leurs ANIMATIONS. Création : `create_character(mode="v3", view="side", n_directions=4, reference_image_url=ref du perso de face)`, sans concept/style/palette. Animation : `animate_character(mode="v3")` standard, `keep_first_frame=false`, description courte et simple (voir M-173). Jamais skeleton-v3, template ni pixminimax pour les personnages. Pourquoi : meilleur rendu et coût plus bas.
+
+Hors portée : tilesets, images libres, items et UI gardent leurs outils Pro (`create_image_pro`, `create_sidescroller_tileset(mode="pro")`, `create_object_pro_flash`...).

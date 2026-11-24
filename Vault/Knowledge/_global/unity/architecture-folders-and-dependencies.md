@@ -5,7 +5,7 @@ tags: [architecture, folders, layers, asmdef, namespaces]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer, planner]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -18,7 +18,7 @@ Le code du jeu vit sous `Assets/_Project/` (le "_" le garde en tête, séparé d
 | Je crée... | Dossier | Exemple |
 |---|---|---|
 | struct, enum, DTO, valeur métier | `Models/` | `ScoreEntry`, `EnemyType` |
-| constantes (clés, tags, chemins, formats) | `Models/` | `LeaderboardConstants`, `Tags` |
+| constantes (clés, tags, chemins, formats) | `Models/` | `LeaderboardConstants`, `TagConstants` |
 | ScriptableObject de réglages + interface | `Configs/` | `LeaderboardSettings` |
 | accès fichier / API / PlayerPrefs / event externe | `Repositories/` | `FileLeaderboardRepository` |
 | règle métier, calcul, état de jeu | `Services/` | `LeaderboardService` |

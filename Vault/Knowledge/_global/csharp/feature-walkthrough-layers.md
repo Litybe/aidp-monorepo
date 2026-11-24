@@ -5,7 +5,7 @@ tags: [feature, layers, presenter, repository, service, testing]
 agents: [unity-issue-implementer, unity-review-fixer, planner]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -23,7 +23,7 @@ Une feature Unity traverse toutes les couches et s'écrit dans l'ordre Model, Co
 | Services | `LeaderboardService` (C# pur, `sealed`, dépendances injectées par constructeur) : event `Changed`, propriété `TopEntries`, `LoadAsync`, `SubmitAsync` ; LINQ OK car appelé sur event, pas par frame |
 | Views | `ILeaderboardView` + `LeaderboardView : MonoBehaviour` : affiche (`Display`) et relaie l'input (`RefreshRequested`) ; listener ajouté dans `OnEnable`, retiré dans `OnDisable` |
 | Presenters | `LeaderboardPresenter : IAsyncStartable, IDisposable` : s'abonne dans `StartAsync`, se désabonne et annule dans `Dispose` ; fire-and-forget par `.Forget()` |
-| Scopes | `GameLifetimeScope` : `RegisterInstance<ILeaderboardSettings>`, `Register<..., Lifetime.Singleton>`, `RegisterComponent(view).As<ILeaderboardView>()`, `RegisterEntryPoint<LeaderboardPresenter>()` |
+| Scopes | Root scope (`RootLifetimeScope`) : `RegisterInstance<ILeaderboardSettings>` et `Register<ILeaderboardRepository, ...>(Lifetime.Singleton)` (repository et settings globaux), plus le service s'il est transverse. Scope de scène (`GameLifetimeScope`) : `RegisterComponent(view).As<ILeaderboardView>()` et `RegisterEntryPoint<LeaderboardPresenter>()` |
 
 ## Points d'attention de l'exemple
 

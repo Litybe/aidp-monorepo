@@ -5,7 +5,7 @@ tags: [aseprite, mcp, draw_grid, preview, pitfalls]
 agents: [pixel-artist, pixel-animator, pixel-fixer, pixel-reviewer]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-art
 ---
 
@@ -51,7 +51,7 @@ Tous les outils s'appellent `mcp__aseprite__<nom>`. Les frames sont numérotées
 
 ## Lire un aperçu
 
-Les images sont agrandies en nearest. Juger dans l'ordre : silhouette et pose, lumière cohérente, lignes (marches régulières, doubles), bruit (pixels isolés), animation (`strip` pour les poses, `onion` pour l'arc, `diff` pour détecter un pop). Formuler ensuite 3 défauts concrets avec coordonnées et les corriger un par un.
+Les images sont agrandies en nearest. Juger dans l'ordre : silhouette et pose, lumière cohérente, lignes (marches régulières, doubles), bruit (pixels isolés), animation (`strip` pour les poses, `onion` pour l'arc, `diff` pour détecter un pop). Formuler ensuite les défauts concrets avec coordonnées ; la review ne corrige jamais automatiquement : après approbation humaine, tous les défauts majeurs se corrigent en une seule passe, puis re-revue.
 
 ## Outil texte grid_tool
 

@@ -13,9 +13,9 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-13T22:14:16Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-11-24T12:00:00Z
 ---
 
 # Subagents Haiku low pour la lecture et la recherche
 
-Pour l'orchestration multi-agents, l'utilisateur veut des subagents Haiku low pour les tâches de lecture et de recherche de code. Les modèles plus lourds sont à réserver aux décisions de conception et à l'écriture.
+Pour l'orchestration multi-agents, l'utilisateur veut des subagents Haiku low pour les tâches de lecture et de recherche de code. L'écriture et la correction de code et de tests vont à des sous-agents Sonnet ; Opus est réservé aux décisions de conception et à la planification (cohérent avec aidp M-71).

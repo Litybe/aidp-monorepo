@@ -5,7 +5,7 @@ tags: [null, destroyed-objects, operators, pitfall]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -42,4 +42,4 @@ En EditMode, un objet Unity détruit avec `Object.DestroyImmediate` se vérifie 
 
 ## Revue
 
-Checklist : pas de `?.` ni `??` sur un `UnityEngine.Object`. En PR, un `Component?.` est un finding de gravité majeure car il masque un bug latent. La correction est mécanique : `if (component != null) component.Do();` ou `if (!component) return;`.
+Checklist : pas de `?.` ni `??` sur un `UnityEngine.Object`. En PR, un `?.`/`??` sur un `UnityEngine.Object` est BLOQUANT si l'objet peut être détruit, MAJEUR sinon, car il masque un bug latent. La correction est mécanique : `if (component != null) component.Do();` ou `if (!component) return;`.

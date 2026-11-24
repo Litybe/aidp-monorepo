@@ -5,7 +5,7 @@ tags: [ldtk, json, intgrid, autolayer, entities, format]
 agents: [executor, planner, reviewer, analyzer, unity-issue-implementer]
 status: active
 importance: 0.65
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:ldtk
 ---
 
@@ -37,7 +37,7 @@ Les règles (`autoRuleGroups`) lisent un IntGrid source et posent des tuiles. Un
 
 ## Entités
 
-Une instance porte `__identifier`, `px` (coin haut-gauche de la position en pixels du level), `width`, `height`, `__pivot` et `fieldInstances`. Position réelle du point d'ancrage = `px` + pivot x taille. Conversion en cellules : `px / gridSize`. Pivot courant : (0.5, 1) pour un personnage posé au sol, (0, 0) pour un bloc aligné sur la grille.
+Une instance porte `__identifier`, `px` (position en pixels du level du **point de pivot** de l'entité, pas du coin), `width`, `height`, `__pivot` et `fieldInstances`. Coin haut-gauche = `px` - pivot x taille : avec un pivot (0.5, 0.5), `px` est le centre ; avec (0.5, 1), `px` est le milieu du bas. Conversion en cellules : calculer d'abord le coin, puis diviser par `gridSize`. Pivot courant : (0.5, 1) pour un personnage posé au sol, (0, 0) pour un bloc aligné sur la grille (là seulement `px` est le coin). Une erreur sur ce point a produit un critère impossible sur la grille (PR 469, finding F-1 majeur : centre demandé en (440,252), coin à y=232 hors grille 16 px).
 
 ### Types de champs
 

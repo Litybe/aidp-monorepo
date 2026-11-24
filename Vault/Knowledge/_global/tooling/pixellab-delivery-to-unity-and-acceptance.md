@@ -5,7 +5,7 @@ tags: [pixellab, unity, delivery, acceptance, quality-gate]
 agents: [pixel-artist, pixel-reviewer, pixel-fixer, pixel-art-director]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixellab
 ---
 
@@ -13,7 +13,7 @@ source: skill:pixellab
 
 ## Ordre de travail pro
 
-brief (format, palette et ramps, lumière, plan d'animation) vers génération Pixellab (meilleur outil) vers verrouillage de palette vers import Aseprite vers revue chiffrée vers corrections manuelles (au plus 3 défauts majeurs à la fois) vers re-revue vers export Unity. Un asset ne part jamais sans revue.
+brief (format, palette et ramps, lumière, plan d'animation) vers génération Pixellab (meilleur outil) vers verrouillage de palette vers import Aseprite vers revue chiffrée vers revue d'art sans correction automatique : demande d'approbation humaine avant tout fix, puis corrections manuelles (TOUS les défauts majeurs en une seule passe, après approbation) vers re-revue vers export Unity. Un asset ne part jamais sans revue.
 
 ## Critères d'acceptation (tous obligatoires)
 
@@ -25,7 +25,7 @@ brief (format, palette et ramps, lumière, plan d'animation) vers génération P
 | Grille | 1 pixel logique = 1 pixel image ; aucun mixel ni redimensionnement non entier |
 | Lisibilité | identifiable à 1x sur le fond de jeu, silhouette lisible en aplat |
 | Lumière | source unique, haut-gauche par défaut, identique sur le set |
-| Contour | un style par set, épaisseur constante |
+| Contour | un style par set, 1 px constant |
 | Format | canevas, frames, durées, tags, pivot conformes au brief et au profil projet |
 | Animation | boucle invisible, ancre stable, aucun scintillement, identité constante ; `anim_fit.py` sans flag |
 

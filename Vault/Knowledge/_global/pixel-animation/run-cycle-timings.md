@@ -5,7 +5,7 @@ tags: [run-cycle, timing, flight-pose, climb]
 agents: [pixel-animator, pixel-art-director, pixel-reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -19,9 +19,8 @@ Un cycle de course boucle sur 6 frames de 70-90 ms (environ 480 ms). Variantes :
 |---|---|---|---|
 | 1 | Contact D | 0 | pied avant sous le genou, corps penché de 10-20 degrés |
 | 2 | Down D (absorption) | +1 à +2 | genou fléchi, point bas |
-| 3 | Push / Pass | -1 | jambe G passe, poussée |
-| 4 | Flight | -2 | deux pieds décollés, jambes étirées |
-| 5-6 | Contact G, Down G (ou symétrique de 1-3 pour 6 frames) | | |
+| 3 | Push / Flight D | -1 à -2 | jambe G passe, poussée, deux pieds décollés en fin de poussée |
+| 4-6 | Contact G, Down G, Push / Flight G | idem 1-3 | symétrique de 1-3, jambes et bras inversés (3+3 pour 6 frames) |
 
 ## Règles de la course
 
@@ -41,7 +40,7 @@ Un cycle de course boucle sur 6 frames de 70-90 ms (environ 480 ms). Variantes :
 
 ## Dash
 
-3-4 frames : anticipation compressée de 50 ms, puis étirement horizontal avec traînée (afterimage ou lignes de vitesse) sur 2 frames de 50 ms, puis freinage (corps penché en arrière, poussière) de 80-100 ms. Voir la note sur dash, dégât et mort pour les variantes.
+Voir dash-hurt-death-timings (séquence, durées et variantes).
 
 ## Objets et pickups
 

@@ -4,7 +4,7 @@ kind: decision
 status: active
 route: tooling
 paths:
-- bin/start-gateway-lan.ps1
+- src/aidp-launcher/src/config.rs
 tags:
 - gateway
 - lan
@@ -15,9 +15,9 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-11T21:15:28Z
-updated: 2026-11-11T21:15:28Z
+updated: 2026-11-24T12:00:00Z
 ---
 
 # Gateway limité à 127.0.0.1 sauf autorisation explicite pour le LAN
 
-Le gateway écoute sur 127.0.0.1 par défaut. Ne pas l'ouvrir au réseau local sans autorisation explicite de l'utilisateur. Si elle est donnée, lancer via bin/start-gateway-lan.ps1 (jeton AIDP_UI_TOKEN). Raison : l'utilisateur n'a pas autorisé l'exposition LAN.
+Le gateway écoute sur 127.0.0.1 par défaut. Ne pas l'ouvrir au réseau local sans autorisation explicite de l'utilisateur. Si elle est donnée, lancer le mode LAN via aidp-launcher (`--bind 0.0.0.0`) ; le token se lit dans `D:\AIDP\gateway\ui-token.txt` (cf. M-143). L'ancien script `bin/start-gateway-lan.ps1` n'existe plus. Raison : l'utilisateur n'a pas autorisé l'exposition LAN.

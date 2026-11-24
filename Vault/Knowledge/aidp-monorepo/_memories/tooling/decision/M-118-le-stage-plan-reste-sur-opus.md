@@ -13,11 +13,11 @@ tags:
 refs:
 - session:d02d894d-16ae-4695-8355-aae7b052a9d2
 confidence: 0.9
-evidence: 3
+evidence: 7
 created: 2026-11-16T16:45:03Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-11-24T12:00:00Z
 ---
 
 # Le stage plan reste sur Opus
 
-Le stage plan du flow reste sur Opus. C'est lui qui planifie la résolution pour que les agents d'implémentation suivent un plan clair. Ne pas le descendre sur un modèle plus léger pour gagner du temps ou de l'argent.
+Le stage plan du flow reste sur Opus. C'est lui qui planifie la résolution pour que les agents d'implémentation suivent un plan clair. Il planifie notamment la résolution d'un échec de test, pour que les agents suivent un plan précis sans re-dériver. La qualité du plan conditionne directement la qualité des fix. Ne pas le descendre sur un modèle plus léger pour gagner du temps ou de l'argent. Décision explicite de l'utilisateur.

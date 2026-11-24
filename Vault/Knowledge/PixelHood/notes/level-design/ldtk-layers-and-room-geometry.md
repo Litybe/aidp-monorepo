@@ -5,7 +5,7 @@ tags: [ldtk, grid, layers, module, intgrid]
 agents: []
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-create
 ---
 
@@ -13,7 +13,7 @@ source: skill:map-create
 
 ## Grille et module
 
-La carte PixelHood utilise des cellules IntGrid de 8 px. Un module de salle standard fait 512 x 300 px, soit 64 x 37.5 cellules : la dernière ligne (y = 37) est partielle et ne reçoit jamais de sol ni d'entité qui dépende d'elle. Les entités se placent sur une grille de 16 px. Côté Unity, le PPU de la map est 16. La caméra couvre environ 48 x 27 cellules (Pixel Perfect 480 x 270 à PPU 20, à confirmer) : une salle de 64 cellules de large dépasse donc l'écran et défile.
+La carte PixelHood utilise des cellules IntGrid de 8 px. Un module de salle standard fait 512 x 300 px, soit 64 x 37.5 cellules : la dernière ligne (y = 37) est partielle et ne reçoit jamais de sol ni d'entité qui dépende d'elle. Les entités se placent sur une grille de 16 px. Côté Unity, le PPU de la map est 16. Le PPU est 16 partout (map et Pixel Perfect Camera) : la caméra 480 x 270 px couvre 30 x 16,9 u, soit 60 x 33,75 cellules de 8 px. Une salle de 64 x 37,5 cellules dépasse donc très légèrement l'écran (64 > 60, 37,5 > 33,75) et ne défile que très peu.
 
 ## Layers du projet
 
@@ -36,4 +36,4 @@ Appliquées à l'import des salles : U1 sorting layer `GroundLevel` ; U2 physics
 
 ## Contrôles avant livraison
 
-Rendu PNG de la salle, mesure des gaps contre les métriques de saut, une seule entrée par porte nommée, `PlayerSpawn` unique par salle d'entrée, `BoundsCam` couvrant le level, fermeture de LDtk puis Ctrl+S pour régénérer les auto-layers.
+Rendu PNG de la salle, mesure des gaps contre les métriques de saut, une seule entrée par porte nommée, `PlayerSpawn` unique par salle d'entrée, `BoundsCam` couvrant le level, ouvrir LDtk, Ctrl+S, puis fermer pour régénérer les auto-layers.
