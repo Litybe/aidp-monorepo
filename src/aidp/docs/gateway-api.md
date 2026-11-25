@@ -1661,6 +1661,8 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `POST /api/flows/:key/external/:jobId/heartbeat` | `{claimToken}` | `200` `{leaseExpiresAt, cancelRequested}`. `404` and `409` as in [Agent jobs](#agent-jobs-run-by-a-host). |
 | `POST /api/flows/:key/manual` | `{action, with?}` or `{pipeline, with?, publish?}` | `200`. Runs one extra action or pipeline. `publish` defaults to `false`; non-booleans return `400`. A `done` pipeline with `publish: true` emits `git.push`. |
 
+Each open `inbox[]` item may carry `context?: { from_step, verdict?, spec_issues?, blocked_reason?, escalations?: [{id, decision, reason, stage?}], findings?, summary?, follow_ups? }`: the allow-listed outputs of the latest finished step that has any of them (`from_step` is its id), telling the user why the gate asks and what it fixes. Absent when no such step exists, on budget-held steps and on agent-question items.
+
 A rejected human gate remains current and escalated, including expanded block IDs. Retry creates a fresh inbox entry; Skip returns `409`.
 See [rejected gates](flows.md#rejected-gates).
 

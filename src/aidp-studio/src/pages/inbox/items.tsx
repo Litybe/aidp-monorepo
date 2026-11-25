@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { apiPost, gateDecision, routes, stepChoices, useApiAction } from '../../api/actions'
 import { useFlow, useSession } from '../../api/f1queries'
 import type { FlowDecision, InboxEntry, InboxGroups, Ticket } from '../../api/types'
+import { GateContext } from '../../components/GateContext'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import type { Tone } from '../../components/ui/classes'
 import { Icon, type IconName } from '../../components/ui/Icon'
@@ -45,7 +46,9 @@ export function Item({ tone, children }: { tone: Tone; children: ReactNode }) {
 
 export function DecisionItem({ decision, approve, reject, tone }: { decision: FlowDecision; approve: string; reject?: string; tone: Tone }) {
   // The inbox entry does not carry the step's choices: an ok / ko step (fix_approval) is read from the flow.
-  const choices = stepChoices(useFlow(decision.key).data?.inbox, decision.stepId)
+  const inbox = useFlow(decision.key).data?.inbox
+  const choices = stepChoices(inbox, decision.stepId)
+  const gate = [...(inbox ?? [])].reverse().find((item) => item.step === decision.stepId && !item.resolved_at)
   const post = useApiAction((verb: 'approve' | 'reject') => {
     const request = gateDecision(decision.key, decision.stepId, verb === 'approve', choices)
     return apiPost(request.path, request.body)
@@ -66,6 +69,7 @@ export function DecisionItem({ decision, approve, reject, tone }: { decision: Fl
           {reject ? <ActionButton label={reject} tone="danger" confirm={`${reject} ${decision.key} ?`} onRun={() => post.run('reject')} /> : null}
         </span>
       </div>
+      {gate ? <GateContext prompt={gate.prompt} context={gate.context} /> : null}
       <FeedbackLine feedback={post.feedback} />
     </Item>
   )
