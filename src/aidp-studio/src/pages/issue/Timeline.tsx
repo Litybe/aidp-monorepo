@@ -1,3 +1,4 @@
+import { GateContext } from '../../components/GateContext'
 import { memo, useCallback, useMemo, useState } from 'react'
 import type { FlowRun } from '../../api/types'
 import { StatusIcon } from '../../components/StatusIcon'
@@ -123,7 +124,7 @@ export function GateCard({ flow }: { flow: FlowRun }) {
           Validation requise : <span className="font-mono">{current}</span>
         </span>
       </p>
-      {item?.prompt ? <p className="text-ink-soft">{item.prompt}</p> : null}
+      <GateContext prompt={item?.prompt} context={item?.context} outputs={flow.steps[current]?.outputs} />
       <GateActions flow={flow} />
     </div>
   )
