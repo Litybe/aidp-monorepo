@@ -10,7 +10,7 @@ use crate::models::constants::settings::{
     DEFAULTS_KEYS, EVENT_SECTION_KEY, EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH,
     KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
     KEY_TRACK, MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT,
-    SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
+    SYSTEM_PROGRAMS_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -819,6 +819,13 @@ fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec
         .map(|key| issue(key.clone(), "unknown setting"))
         .collect();
     unknown_system_keys(&mut vec![], patch, current, &mut issues);
+    // The executables the daemon spawns are set in config.yaml only, never over HTTP.
+    if patch.get(SYSTEM_PROGRAMS_SECTION).is_some() {
+        issues.push(issue(
+            SYSTEM_PROGRAMS_SECTION,
+            "programs are set in config.yaml only",
+        ));
+    }
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -849,7 +856,7 @@ fn write_system(vault: &Path, body: &Value) -> Outcome {
         rewrite_sections(&file, config::default_yaml(), &changes)?;
     }
     let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION)
-        || before.agents.embedding_model != updated.agents.embedding_model;
+        || before.agents.embedding_model() != updated.agents.embedding_model();
     let mut reply = system_reply(&config::load(vault).system())?;
     if let Some(object) = reply.as_object_mut() {
         object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(restart));

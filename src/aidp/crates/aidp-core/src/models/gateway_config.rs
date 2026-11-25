@@ -3,7 +3,7 @@ use crate::models::constants::gateway::{
     DEFAULT_GIT_PUSH_TIMEOUT_SECONDS, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
     DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS, GATEWAY_MIN_VALUE,
 };
-use crate::settings::seconds;
+use crate::settings::{minutes, seconds};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ impl GatewayConfig {
     }
 
     pub fn agent_job_timeout_minutes(&self) -> u32 {
-        self.agent_job_timeout_minutes.max(1)
+        minutes(u64::from(self.agent_job_timeout_minutes)) as u32
     }
 
     pub fn action_timeout(&self) -> Duration {

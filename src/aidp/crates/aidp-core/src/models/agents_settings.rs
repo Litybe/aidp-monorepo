@@ -27,7 +27,13 @@ impl AgentsSettings {
     }
 
     pub fn embedding_model(&self) -> &str {
-        trimmed_or(&self.embedding_model, DEFAULT_EMBEDDING_MODEL)
+        // The name is a folder under `memory/models`: a path in it would leave that folder.
+        let name = trimmed_or(&self.embedding_model, DEFAULT_EMBEDDING_MODEL);
+        if name.contains(['/', '\\', ':']) || name.contains("..") {
+            DEFAULT_EMBEDDING_MODEL
+        } else {
+            name
+        }
     }
 
     pub fn distill_timeout(&self) -> Duration {

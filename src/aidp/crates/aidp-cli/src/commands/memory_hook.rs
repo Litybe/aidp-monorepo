@@ -42,16 +42,22 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     {
         return CommandOutput::empty();
     }
-    if let Some(vault) = ctx.vault_override() {
-        aidp_tickets::config::load(&vault.root);
-    }
-    let deadline = aidp_core::settings::current().agents.hook_deadline();
     // A locked or slow memory database must never hold a session: leave silent after the deadline.
+    // The watchdog starts on the default deadline before the config load, which opens the state
+    // database too, then switches to the configured deadline once it is known.
+    let started = Instant::now();
+    let fallback = aidp_core::settings::current().agents.hook_deadline();
+    let (configured, deadline) = std::sync::mpsc::channel::<Duration>();
     std::thread::spawn(move || {
-        std::thread::sleep(deadline);
+        let deadline = deadline.recv_timeout(fallback).unwrap_or(fallback);
+        std::thread::sleep(deadline.saturating_sub(started.elapsed()));
         tracing::warn!("memory hook deadline reached");
         std::process::exit(0);
     });
+    if let Some(vault) = ctx.vault_override() {
+        aidp_tickets::config::load(&vault.root);
+    }
+    let _ = configured.send(aidp_core::settings::current().agents.hook_deadline());
     match handle(ctx, event) {
         Ok(Some((name, context))) => match serde_json::to_value(HookReply::new(name, context)) {
             Ok(reply) => CommandOutput::json(Some(Format::JsonCompact), reply),

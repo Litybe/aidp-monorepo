@@ -658,16 +658,10 @@ impl Config {
 /// `aidp ticket` invocation.
 pub fn load(vault_root: &Path) -> Config {
     match crate::state_access::state_dir(vault_root) {
-        Ok(dir) => {
-            let config = crate::store::cached_config(&dir);
-            aidp_core::settings::install(config.system());
-            config
-        }
-        Err(_) => {
-            let config = Config::default();
-            aidp_core::settings::install(config.system());
-            config
-        }
+        // The settings in force are installed by `load_file` when a file parses; a failed or
+        // cached load leaves them as they are rather than resetting them to the defaults.
+        Ok(dir) => crate::store::cached_config(&dir),
+        Err(_) => Config::default(),
     }
 }
 
@@ -677,15 +671,16 @@ pub fn load_dir(config_dir: &Path) -> Config {
 }
 
 fn load_file(file: &Path) -> Config {
-    let config = match parse_config_file(file) {
-        Ok(config) => config,
+    match parse_config_file(file) {
+        Ok(config) => {
+            aidp_core::settings::install(config.system());
+            config
+        }
         Err(message) => {
             tracing::warn!("{message}; falling back to defaults");
             Config::default()
         }
-    };
-    aidp_core::settings::install(config.system());
-    config
+    }
 }
 
 /// The decoded text of a hand-edited file; `None` when it is missing or blank.

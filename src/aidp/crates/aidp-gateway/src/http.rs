@@ -1928,9 +1928,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
-            let stream_ceiling = aidp_tickets::config::load(&app.vault_root)
-                .gateway
-                .max_open_streams();
+            let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
             let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, stream_ceiling)
             else {
                 drop(reader);
