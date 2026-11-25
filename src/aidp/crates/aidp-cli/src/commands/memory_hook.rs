@@ -11,7 +11,7 @@ use crate::models::constants::memory_hook::{
     DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_MODEL, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
     DISTILL_SCRATCH_DIR, DISTILL_TIMEOUT_SECS, ENV_DISTILLING, ENV_DISTILLING_VALUE,
     ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR,
-    HOOK_DEADLINE_SECS, TRANSCRIPT_CURSOR_DIR,
+    HOOK_DEADLINE_SECS, POWERSHELL_PROGRAM, TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -158,9 +158,28 @@ fn record_session(
     write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
     if let Some(parent) = cursor_path.parent() {
         std::fs::create_dir_all(parent)?;
+        prune_stale_cursors(parent);
     }
     write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
     launch_distill_if_due(payload, journal, &target, trigger)
+}
+
+/// Deletes the transcript cursors untouched for [`TRANSCRIPT_CURSOR_MAX_AGE`]; errors are ignored.
+fn prune_stale_cursors(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > TRANSCRIPT_CURSOR_MAX_AGE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.

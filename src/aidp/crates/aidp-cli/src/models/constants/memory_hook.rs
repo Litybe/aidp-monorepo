@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 /// A stage agent of the daemon carries this variable: its session is not the user's.
 pub const ENV_PIPELINE_RUN: &str = "AIDP_RUN";
 /// Set on the extraction process so that its own session stays silent.
@@ -32,3 +34,5 @@ pub const POWERSHELL_PROGRAM: &str = "powershell";
 pub const HOOK_DEADLINE_SECS: u64 = 8;
 /// Read position of each transcript, under the memory folder.
 pub const TRANSCRIPT_CURSOR_DIR: &str = "transcript-cursors";
+/// Age past which an untouched transcript cursor is deleted: thirty days.
+pub const TRANSCRIPT_CURSOR_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

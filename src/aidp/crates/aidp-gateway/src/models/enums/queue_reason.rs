@@ -6,4 +6,6 @@ use serde::{Deserialize, Serialize};
 pub enum QueueReason {
     WorkspaceBusy,
     ReadOnlyCeiling,
+    /// Every one of the `MAX_LIVE_SESSIONS` slots is taken.
+    SessionCeiling,
 }

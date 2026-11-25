@@ -49,7 +49,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{
-    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError,
+    channel, sync_channel, Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TrySendError,
 };
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -300,6 +300,9 @@ const MAX_REFUSAL_THREADS: usize = 64;
 /// Name of a thread answering `503` to a saturated request that may carry an unread body.
 const REFUSAL_THREAD_NAME: &str = "aidp-refuse-saturated";
 
+/// Name of the thread refusing, in turn, the body-carrying requests past [`MAX_REFUSAL_THREADS`].
+const OVERFLOW_REFUSAL_THREAD_NAME: &str = "aidp-refuse-overflow";
+
 /// Request header announcing a chunked body.
 const HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
 
@@ -312,6 +315,9 @@ pub const MAX_OPEN_STREAMS: usize = 64;
 
 /// Error message of the `503` answered when every request slot is taken.
 pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
+
+/// Error message of the `503` answered when every stream slot is taken.
+pub const TOO_MANY_STREAMS_MESSAGE: &str = "too many open streams";
 
 /// HTTP status answered when every request slot is taken.
 const SERVICE_UNAVAILABLE: u16 = 503;
@@ -405,9 +411,25 @@ fn may_carry_unread_body(request: &Request) -> bool {
     }
 }
 
+/// Starts the thread that refuses, one after another, the body-carrying requests past the bound.
+fn spawn_overflow_refuser() -> Sender<Request> {
+    let (sender, receiver) = channel::<Request>();
+    let spawned = thread::Builder::new()
+        .name(OVERFLOW_REFUSAL_THREAD_NAME.to_string())
+        .spawn(move || receiver.into_iter().for_each(refuse_saturated));
+    if let Err(error) = spawned {
+        warn!(%error, "overflow refusal thread not started");
+    }
+    sender
+}
+
 /// Refuses on the accept thread; a request that may carry an unread body goes to a bounded
-/// refusal thread, since dropping it drains the body. At the bound it is refused inline.
-fn refuse_from_accept_thread(request: Request, refusals: &Arc<AtomicUsize>) {
+/// refusal thread, since dropping it drains the body. At the bound it waits for the overflow thread.
+fn refuse_from_accept_thread(
+    request: Request,
+    refusals: &Arc<AtomicUsize>,
+    overflow: &Sender<Request>,
+) {
     if !may_carry_unread_body(&request) {
         refuse_saturated(request);
         return;
@@ -418,7 +440,9 @@ fn refuse_from_accept_thread(request: Request, refusals: &Arc<AtomicUsize>) {
     };
     if previous >= MAX_REFUSAL_THREADS {
         drop(guard);
-        refuse_saturated(request);
+        if let Err(SendError(request)) = overflow.send(request) {
+            refuse_saturated(request);
+        }
         return;
     }
     let slot = Arc::new(Mutex::new(Some((request, guard))));
@@ -434,16 +458,23 @@ fn refuse_from_accept_thread(request: Request, refusals: &Arc<AtomicUsize>) {
     if spawned.is_err() {
         let taken = slot.lock().ok().and_then(|mut g| g.take());
         if let Some((request, _guard)) = taken {
-            refuse_saturated(request);
+            if let Err(SendError(request)) = overflow.send(request) {
+                refuse_saturated(request);
+            }
         }
     }
 }
 
 /// Answers `503` without spawning a request thread, when every slot is taken.
 fn refuse_saturated(request: Request) {
+    refuse_unavailable(request, TOO_MANY_REQUESTS_MESSAGE);
+}
+
+/// Answers `503` with `message` as the error.
+fn refuse_unavailable(request: Request, message: &str) {
     let logged_path = loggable_path(request.url());
-    warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: too many in flight");
-    let body = json!({ "error": TOO_MANY_REQUESTS_MESSAGE }).to_string();
+    warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: {message}");
+    let body = json!({ "error": message }).to_string();
     let mut response =
         Response::from_string(body).with_status_code(StatusCode(SERVICE_UNAVAILABLE));
     response.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
@@ -1067,10 +1098,11 @@ fn serve_locked(
     let services = Arc::clone(&app);
     let server_clone = Arc::clone(&server);
     let refusals = Arc::new(AtomicUsize::new(0));
+    let overflow = spawn_overflow_refuser();
     let accept_thread = std::thread::spawn(move || {
         for request in server_clone.incoming_requests() {
             if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
-                refuse_from_accept_thread(request, &refusals);
+                refuse_from_accept_thread(request, &refusals, &overflow);
                 continue;
             }
             let slot = InflightSlot::acquire(&app.inflight_requests);
@@ -1934,7 +1966,7 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
             else {
                 drop(reader);
                 drop(slot);
-                refuse_saturated(req);
+                refuse_unavailable(req, TOO_MANY_STREAMS_MESSAGE);
                 return;
             };
             drop(slot);
