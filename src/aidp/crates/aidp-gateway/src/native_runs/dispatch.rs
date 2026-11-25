@@ -8,7 +8,8 @@ use super::state::{RunControl, RunStore};
 use super::NativeDeps;
 use crate::models::awaited_session::AwaitedSession;
 use crate::models::constants::agent_jobs::{
-    ENV_RUN, ENV_STAGE, REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION,
+    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, ENV_RUN, ENV_STAGE, REPAIR_HEADING,
+    RESUME_HEADING, RESUME_INSTRUCTION,
 };
 use crate::models::constants::native_permissions::REFUSED_OVERRIDE;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -116,11 +117,16 @@ pub fn session_workspace<'a>(job: Option<&'a Path>, run: &'a Path) -> &'a Path {
     job.unwrap_or(run)
 }
 
-/// Environment of a stage session: its run and stage, plus the autonomous switch when the run is.
+/// Environment of a stage session: its run and stage, the advisor turned off, plus the autonomous
+/// switch when the run is.
 pub fn session_env(run_id: &str, stage: &str, autonomous: bool) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([
         (ENV_RUN.to_string(), run_id.to_string()),
         (ENV_STAGE.to_string(), stage.to_string()),
+        (
+            ENV_DISABLE_ADVISOR.to_string(),
+            ENV_DISABLE_ADVISOR_ENABLED.to_string(),
+        ),
     ]);
     if autonomous {
         env.extend(autonomous_env());
