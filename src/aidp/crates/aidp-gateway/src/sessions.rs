@@ -13,6 +13,7 @@ use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
 pub use crate::models::enums::OriginKind;
+use crate::models::enums::QueueReason;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
 use crate::models::enums::{
@@ -2283,52 +2284,59 @@ impl SessionManager {
 
     /// Replay the next queued launch for `workspace_key` after its session ended.
     /// Entries without a workspace key wait on the project id; never panics.
+    /// A replay that fails tries the next admissible entry, so a freed slot is never left unused.
     fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return;
+        for _ in 0..self.queue.depth() {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(entry) = self.take_admissible(workspace_key, project_id) else {
+                return;
+            };
+            if self.replay(entry) {
+                return;
+            }
         }
-        let entry = {
-            let gate = lock(&self.admission);
-            let (writer_keys, read_only_keys) = self.running_lane_keys();
-            let under_ceiling =
-                crate::queue::admit_global(lock(&self.live).len(), crate::queue::MAX_LIVE_SESSIONS)
-                    == Admission::Start;
-            let own = self.next_queued(workspace_key, project_id).filter(|c| {
-                under_ceiling
-                    && crate::queue::admit_lane(
-                        workspace_key,
+    }
+
+    /// Removes the launch to replay: one waiting on the freed workspace, else any admissible one.
+    fn take_admissible(&self, workspace_key: &str, project_id: &str) -> Option<QueuedLaunch> {
+        let _gate = lock(&self.admission);
+        let (writer_keys, read_only_keys) = self.running_lane_keys();
+        let under_ceiling =
+            crate::queue::admit_global(lock(&self.live).len(), crate::queue::MAX_LIVE_SESSIONS)
+                == Admission::Start;
+        if !under_ceiling {
+            return None;
+        }
+        let own = self.next_queued(workspace_key, project_id).filter(|c| {
+            crate::queue::admit_lane(
+                workspace_key,
+                queued_read_only(c),
+                queued_writer_group(c).as_deref(),
+                &writer_keys,
+                &read_only_keys,
+            ) == Admission::Start
+        });
+        let candidate = own.or_else(|| {
+            self.queue.list(None).into_iter().find(|c| {
+                c.workspace_key.as_deref().is_some_and(|key| {
+                    crate::queue::admit_lane(
+                        key,
                         queued_read_only(c),
                         queued_writer_group(c).as_deref(),
                         &writer_keys,
                         &read_only_keys,
                     ) == Admission::Start
-            });
-            let candidate = own.or_else(|| {
-                if !under_ceiling {
-                    return None;
-                }
-                self.queue.list(None).into_iter().find(|c| {
-                    c.workspace_key.as_deref().is_some_and(|key| {
-                        crate::queue::admit_lane(
-                            key,
-                            queued_read_only(c),
-                            queued_writer_group(c).as_deref(),
-                            &writer_keys,
-                            &read_only_keys,
-                        ) == Admission::Start
-                    })
                 })
-            });
-            let Some(candidate) = candidate else {
-                return;
-            };
-            let entry = self.queue.take_next(candidate.admission_key());
-            drop(gate);
-            entry
-        };
-        let Some(entry) = entry else {
-            return;
-        };
+            })
+        })?;
+        self.queue.take(&candidate.id)
+    }
+
+    /// Starts a dequeued launch and emits `session.dequeued`; true when it started.
+    fn replay(self: &Arc<Self>, entry: QueuedLaunch) -> bool {
+        let project_id = entry.project_id.as_str();
         let req = match serde_json::from_value::<StartRequest>(entry.request.clone()) {
             Ok(r) => r,
             Err(e) => {
@@ -2342,7 +2350,7 @@ impl SessionManager {
                         "error": e.to_string(),
                     }),
                 );
-                return;
+                return false;
             }
         };
         match self.start(req) {
@@ -2356,6 +2364,7 @@ impl SessionManager {
                         "sessionId": rec.id,
                     }),
                 );
+                true
             }
             Ok(Launch::Queued(_)) => {
                 warn!(
@@ -2371,6 +2380,7 @@ impl SessionManager {
                         "error": REQUEUED_ERROR,
                     }),
                 );
+                false
             }
             Err(e) => {
                 error!(
@@ -2386,6 +2396,7 @@ impl SessionManager {
                         "error": e.to_string(),
                     }),
                 );
+                false
             }
         }
     }
@@ -2657,16 +2668,16 @@ impl SessionManager {
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
         let live_sessions = lock(&self.live).len();
-        if crate::queue::admit_lane(
+        let lane_busy = crate::queue::admit_lane(
             &workspace_key,
             read_only,
             writer_group,
             &writer_keys,
             &read_only_keys,
-        ) == Admission::Queue
-            || crate::queue::admit_global(live_sessions, crate::queue::MAX_LIVE_SESSIONS)
-                == Admission::Queue
-        {
+        ) == Admission::Queue;
+        let at_ceiling = crate::queue::admit_global(live_sessions, crate::queue::MAX_LIVE_SESSIONS)
+            == Admission::Queue;
+        if lane_busy || at_ceiling {
             drop(one_session_per_project_gate);
             let entry = QueuedLaunch {
                 id: new_id(),
@@ -2680,7 +2691,11 @@ impl SessionManager {
                 queued_at: now_iso(),
                 origin,
                 workspace_key: Some(workspace_key),
-                reason: Some(crate::queue::queue_reason(read_only)),
+                reason: Some(if lane_busy {
+                    crate::queue::queue_reason(read_only)
+                } else {
+                    QueueReason::SessionCeiling
+                }),
                 request: serde_json::to_value(&req)?,
             };
             return Ok(Launch::Queued(Box::new(self.queue.enqueue(entry))));

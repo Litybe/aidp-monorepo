@@ -700,7 +700,8 @@ project's Claude transcripts (see `GET /api/projects/:id/claude-sessions`) and s
 **Read-only plan lane.** Sessions with `permissionMode: "plan"` are admitted on a separate lane that does
 not count against writers: up to 3 run at once (`read-only-ceiling`), even beside a writer on the same
 workspace. A writer launch on a busy workspace is queued with reason `workspace-busy`; a plan launch over
-the ceiling is queued with reason `read-only-ceiling`. The reason is the `reason` field of the queue entry.
+the ceiling is queued with reason `read-only-ceiling`. A launch queued because `MAX_LIVE_SESSIONS` sessions
+already run gets `session-ceiling`. The reason is the `reason` field of the queue entry.
 
 ### `PUT /api/projects/:id`
 

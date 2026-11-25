@@ -37,7 +37,7 @@ pub struct QueuedLaunch {
     /// Admission key of the workspace the launch waits for; `None` waits on the project id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_key: Option<String>,
-    /// Why the launch waits: `workspace-busy` or `read-only-ceiling`; absent on older entries.
+    /// Why the launch waits: `workspace-busy`, `read-only-ceiling` or `session-ceiling`; absent on older entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<QueueReason>,
     /// Raw start request replayed on dequeue; persisted, never exposed over HTTP.
@@ -257,6 +257,15 @@ impl Queue {
                 "reason": DEQUEUE_REASON_CANCELLED,
             }),
         );
+        Some(removed)
+    }
+
+    /// Removes and returns the entry `id`. Emits nothing; the caller emits `session.dequeued`.
+    pub fn take(&self, id: &str) -> Option<QueuedLaunch> {
+        let mut l = lock(&self.list);
+        let pos = l.iter().position(|e| e.id == id)?;
+        let removed = l.remove(pos);
+        self.save(&l);
         Some(removed)
     }
 
