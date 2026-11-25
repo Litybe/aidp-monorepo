@@ -8,13 +8,26 @@ use crate::models::constants::paths::MEMORY_DIR;
 use crate::models::model_status::ModelStatus;
 use crate::store::MemoryStore;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The embedding model of this process, read once: the embedder is loaded at start, so a later
+/// edit of `agents.embedding_model` only takes effect at the next start.
+fn model_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        aidp_core::settings::current()
+            .agents
+            .embedding_model()
+            .to_string()
+    })
+}
 
 /// Folder of the default model under a gateway directory.
 pub fn model_dir(gateway_dir: &Path) -> PathBuf {
     gateway_dir
         .join(MEMORY_DIR)
         .join(MODELS_DIR)
-        .join(aidp_core::settings::current().agents.embedding_model())
+        .join(model_name())
 }
 
 /// The model folder when it holds every model file, else `None`.
@@ -54,10 +67,7 @@ pub fn model_weights_bytes(gateway_dir: &Path) -> Option<u64> {
 
 /// Presence, size and coverage of the default model; the size comes from the stored vectors, never from loading the model here.
 pub fn model_status(store: &MemoryStore, gateway_dir: &Path) -> Result<ModelStatus> {
-    let model = aidp_core::settings::current()
-        .agents
-        .embedding_model()
-        .to_string();
+    let model = model_name().to_string();
     let path = model_dir(gateway_dir);
     let present = resolve_model(gateway_dir).is_some();
     let (embedded_chunks, stale_chunks, total_chunks, stored_dim) = store.read(|connection| {

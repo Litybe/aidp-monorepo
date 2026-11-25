@@ -30,6 +30,8 @@ const SECTION_TITLES: &[(&str, &str)] = &[
 ];
 
 const RESTART_SECTION: &str = "network";
+/// Single fields outside [`RESTART_SECTION`] that also apply only at the next daemon start.
+const RESTART_FIELDS: &[&str] = &["agents.embedding_model"];
 const REINDEX_KEYS: &[&str] = &[
     "memory.markdown_max_chars",
     "memory.markdown_overlap_chars",
@@ -43,7 +45,7 @@ const DEFAULT_PREFIX: &str = "défaut : ";
 const RESET_LABEL: &str = "Rétablir le défaut";
 const SAVE_LABEL: &str = "Enregistrer";
 const CANCEL_LABEL: &str = "Annuler";
-const RELOAD_NOTICE: &str = "Redémarrez le daemon pour appliquer les réglages réseau.";
+const RELOAD_NOTICE: &str = "Redémarrez le daemon pour appliquer les réglages marqués « redémarrage requis ».";
 
 /// French help text per `section.field`; a key missing here is shown without description.
 const FIELD_DOCS: &[(&str, &str)] = &[
@@ -326,7 +328,7 @@ fn merge_at(prefix: &str, draft: &Value, touched: &BTreeSet<String>, fresh: &Val
 }
 
 fn is_restart(path: &str) -> bool {
-    path.split(PATH_SEP).next() == Some(RESTART_SECTION)
+    path.split(PATH_SEP).next() == Some(RESTART_SECTION) || RESTART_FIELDS.contains(&path)
 }
 
 fn doc_of(path: &str) -> Option<&'static str> {
@@ -666,7 +668,7 @@ mod tests {
     #[test]
     fn restart_and_docs() {
         assert!(is_restart("network.read_timeout_seconds"));
-        assert!(!is_restart("agents.embedding_model"));
+        assert!(is_restart("agents.embedding_model"));
         assert!(!is_restart("agents.pr_fix_model"));
         assert!(doc_of("memory.hook_k").is_some());
         assert!(doc_of("memory.nope").is_none());

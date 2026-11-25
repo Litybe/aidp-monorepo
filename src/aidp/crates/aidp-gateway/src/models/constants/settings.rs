@@ -30,6 +30,8 @@ pub const SYSTEM_SECTIONS: [&str; 7] = [
 ];
 /// Section of a `system` update that the daemon reads only at start.
 pub const SYSTEM_RESTART_SECTION: &str = "network";
+/// System section the HTTP API never writes: it names the executables the daemon spawns.
+pub const SYSTEM_PROGRAMS_SECTION: &str = "programs";
 pub const KEY_DEFAULTS: &str = "defaults";
 pub const KEY_RULES: &str = "rules";
 pub const KEY_REPOS: &str = "repos";

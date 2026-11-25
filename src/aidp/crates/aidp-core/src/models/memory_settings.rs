@@ -5,12 +5,14 @@ use crate::models::constants::settings_memory::{
     DEFAULT_VECTOR_CACHE_IDLE_MINUTES, DEFAULT_VECTOR_CACHE_MAX_BYTES,
     DEFAULT_VECTOR_CACHE_MAX_MATRICES,
 };
+use crate::models::constants::settings_network::SETTINGS_MAX_SECONDS;
 use crate::models::source_weights::SourceWeights;
-use crate::settings::ratio;
+use crate::settings::{millis, minutes, ratio};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 const SECONDS_PER_MINUTE: u64 = 60;
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 /// `memory:` section: chunking, retrieval and cache limits; chunk sizes apply to files indexed afterwards.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +54,7 @@ impl MemorySettings {
     }
 
     pub fn stale_after_days(&self) -> i64 {
-        self.stale_after_days.max(1)
+        self.stale_after_days.clamp(1, (SETTINGS_MAX_SECONDS / SECONDS_PER_DAY) as i64)
     }
 
     pub fn mmr_lambda(&self) -> f64 {
@@ -64,7 +66,7 @@ impl MemorySettings {
     }
 
     pub fn busy_timeout(&self) -> Duration {
-        Duration::from_millis(self.busy_timeout_ms.max(1))
+        Duration::from_millis(millis(i64::try_from(self.busy_timeout_ms).unwrap_or(i64::MAX)) as u64)
     }
 
     pub fn vector_cache_max_bytes(&self) -> usize {
@@ -76,7 +78,7 @@ impl MemorySettings {
     }
 
     pub fn vector_cache_idle(&self) -> Duration {
-        Duration::from_secs(self.vector_cache_idle_minutes.max(1) * SECONDS_PER_MINUTE)
+        Duration::from_secs(minutes(self.vector_cache_idle_minutes) * SECONDS_PER_MINUTE)
     }
 
     pub fn hook_max_chars(&self) -> usize {

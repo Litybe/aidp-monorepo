@@ -4,7 +4,7 @@ use crate::models::constants::settings_doctor::{
     DEFAULT_MIN_CONFIDENCE, DEFAULT_RETRY_BACKOFF_BASE_MS, DEFAULT_TICK_SECONDS,
     DEFAULT_UNITY_HEARTBEAT_STALE_SECONDS, DEFAULT_WAITING_EXTERNAL_MINUTES,
 };
-use crate::settings::{ratio, seconds};
+use crate::settings::{millis, minutes, ratio, seconds};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -25,11 +25,11 @@ pub struct DoctorTuning {
 
 impl DoctorTuning {
     pub fn retry_backoff_base_ms(&self) -> i64 {
-        self.retry_backoff_base_ms.max(1)
+        millis(self.retry_backoff_base_ms)
     }
 
     pub fn investigation_retry_delay_ms(&self) -> i64 {
-        self.investigation_retry_delay_ms.max(1)
+        millis(self.investigation_retry_delay_ms)
     }
 
     pub fn max_investigation_failures(&self) -> u32 {
@@ -41,7 +41,7 @@ impl DoctorTuning {
     }
 
     pub fn waiting_external_minutes(&self) -> i64 {
-        self.waiting_external_minutes.max(1)
+        minutes(self.waiting_external_minutes.max(1) as u64) as i64
     }
 
     pub fn min_confidence(&self) -> f64 {
@@ -49,7 +49,7 @@ impl DoctorTuning {
     }
 
     pub fn unity_heartbeat_stale_seconds(&self) -> i64 {
-        self.unity_heartbeat_stale_seconds.max(1)
+        seconds(self.unity_heartbeat_stale_seconds.max(1) as u64).as_secs() as i64
     }
 }
 
