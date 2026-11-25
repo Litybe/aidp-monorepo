@@ -331,12 +331,10 @@ const OUTPUT_CAP_BYTES: u64 = 8 * 1024 * 1024;
 /// Reads a child's output to its end on a helper thread.
 fn drain(mut source: Box<dyn Read + Send>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = (&mut source)
-            .take(OUTPUT_CAP_BYTES)
-            .read_to_string(&mut text);
+        let mut bytes = Vec::new();
+        let _ = (&mut source).take(OUTPUT_CAP_BYTES).read_to_end(&mut bytes);
         let _ = std::io::copy(&mut source, &mut std::io::sink());
-        text
+        String::from_utf8_lossy(&bytes).into_owned()
     })
 }
 
