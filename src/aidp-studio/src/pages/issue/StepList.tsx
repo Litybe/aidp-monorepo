@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import type { FlowRun } from '../../api/types'
+import { GateContext } from '../../components/GateContext'
 import { StatusIcon } from '../../components/StatusIcon'
 import { formatDateTime, formatTokens } from '../../lib/format'
 import { STEP_LABEL, stepIconStatus } from '../../lib/status'
@@ -43,6 +44,7 @@ function Detail({ step, flow }: { step: JobStep; flow: FlowRun }) {
       {state?.detail ? (
         <pre className={`whitespace-pre-wrap ${failed ? 'text-st-failure' : 'text-ink-soft'}`}>{show(state.detail)}</pre>
       ) : null}
+      <GateContext outputs={state?.outputs} />
       {warnings.map((warning, index) => (
         <p key={index} className="text-st-running">
           ! {warning}
