@@ -55,11 +55,14 @@ export function AuthImage({ src, alt, ...rest }: Props) {
     if (!hasToken || !visible) return
     const controller = new AbortController()
     let url: string | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
     void (async () => {
       await acquire()
       try {
         if (controller.signal.aborted) return
-        const response = await authFetch(src, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]) })
+        // A timer, not AbortSignal.any/timeout: iOS Safari before 17.4 lacks AbortSignal.any.
+        timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
+        const response = await authFetch(src, { signal: controller.signal })
         if (!response.ok) return
         const blob = await response.blob()
         if (controller.signal.aborted) return
@@ -68,10 +71,12 @@ export function AuthImage({ src, alt, ...rest }: Props) {
       } catch {
         // Aborted or unreachable: the placeholder stays.
       } finally {
+        clearTimeout(timer)
         release()
       }
     })()
     return () => {
+      clearTimeout(timer)
       controller.abort()
       if (url) URL.revokeObjectURL(url)
       setBlobUrl(null)

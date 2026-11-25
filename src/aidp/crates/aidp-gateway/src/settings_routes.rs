@@ -11,7 +11,7 @@ use crate::models::constants::settings::{
     EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
     KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_STORED,
     KEY_SYSTEM, KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
-    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
+    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_NOT_WHOLE, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
     MESSAGE_NEGATIVE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY, REPO_KEYS, ROUTING_FILE,
     ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS,
     SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS, TEMP_SUFFIX, TRACK_NAMES,
@@ -75,6 +75,10 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
                     EVENT_SETTINGS_CHANGED,
                     json!({ EVENT_SECTION_KEY: section.as_str() }),
                 );
+                if section == SettingsSection::System {
+                    // A raised session ceiling starts the launches it now admits.
+                    app.sessions.drain_queue();
+                }
             }
             (STATUS_OK, value)
         }
@@ -807,6 +811,17 @@ fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
         else {
             continue;
         };
+        // Negative and above-max values get their own message below or in `walk_numbers`.
+        if let Limit::Whole(bound) = entry.limit {
+            let fraction = number.as_u64().is_none()
+                && number
+                    .as_f64()
+                    .is_some_and(|value| value >= 0.0 && value <= bound.max as f64);
+            if fraction {
+                issues.push(issue(path, MESSAGE_NOT_WHOLE));
+                continue;
+            }
+        }
         let above = match entry.limit {
             Limit::Whole(bound) => number.as_u64().map_or_else(
                 || {
