@@ -12,9 +12,9 @@ tags:
 refs:
 - session:1974d798-d218-42d9-86fd-c52d12f2f069
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-22T22:12:59Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Roadmap : l'utilisateur veut un gardien unique et des issues GitHub par phase

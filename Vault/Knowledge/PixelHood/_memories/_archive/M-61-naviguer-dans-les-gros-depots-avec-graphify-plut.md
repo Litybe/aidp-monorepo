@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-12T17:27:04Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Naviguer dans les gros dépôts avec graphify plutôt que grep

@@ -15,7 +15,7 @@ refs:
 confidence: 0.5
 evidence: 1
 created: 2026-11-19T19:16:51Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Run issue 528 bloquée au début : hook mémoire suspecté

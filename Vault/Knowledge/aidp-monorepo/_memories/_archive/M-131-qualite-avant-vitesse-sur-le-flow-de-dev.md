@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T23:47:48Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Qualité avant vitesse sur le flow de dev

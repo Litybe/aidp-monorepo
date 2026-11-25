@@ -12,9 +12,9 @@ tags:
 refs:
 - session:7a36ae5f-9303-48ac-8833-4666a43e3597
 confidence: 0.7
-evidence: 2
+evidence: 1
 created: 2026-11-17T00:31:37Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Tests EditMode verts ne suffisent pas pour valider du gameplay Unity

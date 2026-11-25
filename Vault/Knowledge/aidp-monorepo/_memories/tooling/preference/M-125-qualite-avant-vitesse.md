@@ -10,9 +10,9 @@ tags:
 refs:
 - session:d02d894d-16ae-4695-8355-aae7b052a9d2
 confidence: 0.9
-evidence: 9
+evidence: 1
 created: 2026-11-16T18:01:36Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Qualité avant vitesse

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 2
 created: 2026-11-20T15:28:05Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Logo d'AIDP Desk : petit robot orange de l'app

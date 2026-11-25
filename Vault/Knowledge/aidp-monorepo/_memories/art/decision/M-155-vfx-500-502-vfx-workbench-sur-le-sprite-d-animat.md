@@ -11,9 +11,9 @@ tags:
 refs:
 - session:c9c29484-eb07-4303-9108-c6bde77282b3
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-18T19:58:26Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # VFX 500-502 : vfx_workbench sur le sprite d'animation de base

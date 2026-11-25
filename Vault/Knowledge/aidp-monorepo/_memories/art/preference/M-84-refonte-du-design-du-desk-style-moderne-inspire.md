@@ -12,9 +12,9 @@ tags:
 refs:
 - session:054ead7a-484d-4c09-9d17-277a5b4a222b
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-13T23:52:15Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Refonte du design du desk : style moderne, inspiré d'Orca

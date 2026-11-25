@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-17T13:17:37Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Des tests EditMode verts ne valident pas le comportement en Play Mode

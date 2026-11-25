@@ -10,9 +10,9 @@ tags:
 refs:
 - session:a8a8a27d-1315-4323-bb07-128e6dd1c330
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-20T09:03:35Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Poser les questions à l'utilisateur via l'outil AskUserQuestion

@@ -11,9 +11,9 @@ tags:
 refs:
 - session:90f4613d-491a-424b-8865-c6071f738215
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-12T17:27:01Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Installer les outils uniquement sur D:, jamais sur C: (sauf les projets Unity)

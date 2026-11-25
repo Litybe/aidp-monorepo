@@ -12,9 +12,9 @@ tags:
 refs:
 - session:8e6acd14-37f3-4d80-b3a5-44104245d933
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-20T15:28:05Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Sessions de worktree .claude regroupées sous le projet repo racine dans AIDP Desk

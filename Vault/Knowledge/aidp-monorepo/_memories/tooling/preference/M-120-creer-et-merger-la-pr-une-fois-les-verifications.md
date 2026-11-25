@@ -12,9 +12,9 @@ tags:
 refs:
 - session:a9df54b8-1da6-45a1-84a6-d93d9206d708
 confidence: 0.9
-evidence: 3
+evidence: 1
 created: 2026-11-16T17:36:50Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Créer et merger la PR une fois les vérifications passées (AIDP)

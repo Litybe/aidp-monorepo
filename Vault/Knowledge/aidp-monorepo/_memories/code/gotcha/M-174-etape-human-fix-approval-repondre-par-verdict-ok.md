@@ -12,9 +12,9 @@ tags:
 refs:
 - session:c9c29484-eb07-4303-9108-c6bde77282b3
 confidence: 0.7
-evidence: 3
+evidence: 1
 created: 2026-11-19T18:21:41Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Étape human fix_approval : répondre par verdict ok/ko, pas par « reject »

@@ -10,9 +10,9 @@ tags:
 refs:
 - session:054ead7a-484d-4c09-9d17-277a5b4a222b
 confidence: 0.7
-evidence: 3
+evidence: 1
 created: 2026-11-13T23:14:24Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # La règle bin/ du .gitignore masque les sources d'aidp-testkit

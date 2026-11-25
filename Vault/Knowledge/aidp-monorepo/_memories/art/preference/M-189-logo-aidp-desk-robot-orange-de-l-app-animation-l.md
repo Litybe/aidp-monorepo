@@ -11,9 +11,9 @@ tags:
 refs:
 - session:8e6acd14-37f3-4d80-b3a5-44104245d933
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-20T13:16:21Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Logo AIDP Desk : robot orange de l'app, animation légère

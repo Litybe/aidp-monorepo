@@ -11,7 +11,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T20:05:04Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-11-24T18:40:46Z
 ---
 
 # Unity MCP peut cibler le checkout principal, pas le worktree
