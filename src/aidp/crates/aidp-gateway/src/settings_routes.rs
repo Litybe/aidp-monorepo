@@ -9,8 +9,8 @@ use crate::models::constants::settings::{
     AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
     CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
     EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_SYSTEM,
-    KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
+    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_STORED,
+    KEY_SYSTEM, KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
     MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
     MESSAGE_NEGATIVE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY, REPO_KEYS, ROUTING_FILE,
     ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT, SYSTEM_RATIO_PATHS,
@@ -759,10 +759,12 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
     ))
 }
 
-/// The settings in force (the file passed through the accessors), their defaults, ranges and unknown keys.
+/// The settings in force (the file passed through the accessors), as stored, their defaults, ranges and unknown keys.
 fn system_reply(vault: &Path) -> Result<Value, SettingsFailure> {
+    let stored = config::load(vault).system();
     Ok(json!({
-        KEY_SYSTEM: to_json(&config::load(vault).system().effective())?,
+        KEY_SYSTEM: to_json(&stored.effective())?,
+        KEY_STORED: to_json(&stored)?,
         KEY_DEFAULTS: to_json(&SystemSettings::default())?,
         KEY_LIMITS: limits_json(),
         KEY_UNKNOWN: config::unknown_system_settings(vault),
@@ -904,18 +906,25 @@ fn is_folder_name(name: &str) -> bool {
     is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
-/// Value rules of a `system` patch; `programs` may only be echoed unchanged.
-fn validate_system_values(patch: &Value, current: &Value, issues: &mut Vec<SettingIssue>) {
+/// Value rules of a `system` patch; `programs` may only be echoed unchanged, raw or effective.
+fn validate_system_values(
+    patch: &Value,
+    current: &Value,
+    effective: &Value,
+    issues: &mut Vec<SettingIssue>,
+) {
     if let Some(programs) = patch
         .get(SYSTEM_READ_ONLY_SECTION)
         .and_then(Value::as_object)
     {
         for (key, value) in programs {
-            if current
-                .get(SYSTEM_READ_ONLY_SECTION)
-                .and_then(|c| c.get(key))
-                != Some(value)
-            {
+            let echoed = |source: &Value| {
+                source
+                    .get(SYSTEM_READ_ONLY_SECTION)
+                    .and_then(|c| c.get(key))
+                    == Some(value)
+            };
+            if !echoed(current) && !echoed(effective) {
                 issues.push(issue(
                     format!("{SYSTEM_READ_ONLY_SECTION}.{key}"),
                     MESSAGE_READ_ONLY,
@@ -961,7 +970,11 @@ fn validate_system_values(patch: &Value, current: &Value, issues: &mut Vec<Setti
     }
 }
 
-fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec<SettingIssue>> {
+fn normalize_system(
+    body: &Value,
+    current: &Value,
+    effective: &Value,
+) -> Result<SystemSettings, Vec<SettingIssue>> {
     let Some(patch) = body
         .as_object()
         .and_then(|object| object.get(KEY_SYSTEM))
@@ -981,13 +994,17 @@ fn normalize_system(body: &Value, current: &Value) -> Result<SystemSettings, Vec
         .collect();
     unknown_system_keys(&mut vec![], patch, current, &mut issues);
     if issues.is_empty() {
-        validate_system_values(patch, current, &mut issues);
+        validate_system_values(patch, current, effective, &mut issues);
     }
     if !issues.is_empty() {
         return Err(issues);
     }
+    let mut writable = patch.clone();
+    if let Some(object) = writable.as_object_mut() {
+        object.remove(SYSTEM_READ_ONLY_SECTION);
+    }
     let mut merged = current.clone();
-    merge_json(&mut merged, patch);
+    merge_json(&mut merged, &writable);
     let settings = serde_json::from_value::<SystemSettings>(merged)
         .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])?;
     let touched = patch.get(SECTION_MEMORY).is_some_and(|memory| {
@@ -1011,7 +1028,9 @@ fn write_system(vault: &Path, body: &Value) -> Outcome {
     ensure_config_readable(&file)?;
     let before = config::load(vault).system();
     let before_json = to_json(&before)?;
-    let updated = normalize_system(body, &before_json).map_err(SettingsFailure::Issues)?;
+    let effective_json = to_json(&before.effective())?;
+    let updated =
+        normalize_system(body, &before_json, &effective_json).map_err(SettingsFailure::Issues)?;
     let after_json = to_json(&updated)?;
     let mut changes = Vec::new();
     for key in SYSTEM_SECTIONS {

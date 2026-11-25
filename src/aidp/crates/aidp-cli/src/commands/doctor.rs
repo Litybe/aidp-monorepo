@@ -473,12 +473,18 @@ fn external_binaries_check() -> DoctorCheck {
         .iter()
         .map(|name| {
             let program = aidp_core::program::configured_now(name);
-            let found = if std::path::Path::new(&program).is_absolute() {
-                Some(std::path::PathBuf::from(&program)).filter(|path| path.is_file())
-            } else {
-                aidp_core::program::resolve_program(&program)
-            };
-            match found {
+            let configured = std::path::Path::new(&program);
+            if configured.is_absolute() {
+                return if configured.is_file() {
+                    format!("{name} -> {}", configured.display())
+                } else {
+                    format!(
+                        "{name} -> configured path {} is missing or not a file",
+                        configured.display()
+                    )
+                };
+            }
+            match aidp_core::program::resolve_program(&program) {
                 Some(p) => format!("{name} -> {}", p.display()),
                 None => format!("{name} -> NOT FOUND on PATH"),
             }
