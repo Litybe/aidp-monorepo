@@ -792,8 +792,13 @@ impl MemoryHub {
             .unwrap_or_default()
     }
 
+    /// Merges this pass's signatures into the ledger on disk, re-read under the lock, so
+    /// concurrent passes never drop each other's entries.
     fn write_ledger(&self, ledger: &BTreeMap<String, bool>) {
         let _guard = lock(&self.ledger);
+        let mut merged = self.read_ledger();
+        merged.extend(ledger.iter().map(|(key, value)| (key.clone(), *value)));
+        let ledger = &merged;
         let path = self.ledger_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

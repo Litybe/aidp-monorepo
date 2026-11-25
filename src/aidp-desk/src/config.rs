@@ -76,7 +76,9 @@ impl Config {
             let _ = std::fs::create_dir_all(d);
         }
         if let Ok(s) = serde_json::to_string_pretty(&c) {
-            let _ = write_private(&p, &s);
+            if let Err(error) = write_private(&p, &s) {
+                eprintln!("desk config not saved to {}: {error}", p.display());
+            }
         }
     }
 }
@@ -112,12 +114,31 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, path)
+        rename_with_retry(&tmp, path)
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// Renames attempts made before giving up, and the pause between two attempts.
+const RENAME_ATTEMPTS: u32 = 5;
+const RENAME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `rename`, retried briefly: on Windows it fails while another process (an antivirus scan, a
+/// second desk) holds the target open without delete sharing.
+fn rename_with_retry(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let mut attempt = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(_) if attempt < RENAME_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(RENAME_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Typed-ish key/value section of the config for pages. `set` marks it dirty; the app saves it once,

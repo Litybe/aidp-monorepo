@@ -1461,9 +1461,8 @@ impl Dispatcher {
             return report;
         }
 
-        if !cfg.paused {
-            self.sessions.drain_queue();
-        }
+        // Queued launches were already asked for: a pause, which only stops new claims, keeps them.
+        self.sessions.drain_queue();
 
         // A paused dispatcher only stops claiming new tickets (the plan skips them as `paused`):
         // the sweeps, the probes and the lanes of the flows already started go on.
@@ -1933,6 +1932,21 @@ impl Dispatcher {
     }
 
     fn write_state(&self, store: &TicketStore, state: &DispatcherState) {
+        // A pause written after this tick read the config wins: re-read it under `pause_lock`.
+        let _pause_guard = lock(&self.pause_lock);
+        let mut state = state.clone();
+        let paused = aidp_tickets::config::load(&self.vault_root).dispatcher.paused;
+        if state.paused != paused {
+            state.paused = paused;
+            state.mode = if paused {
+                DispatcherMode::Paused
+            } else {
+                DispatcherMode::Normal
+            }
+            .as_str()
+            .to_string();
+        }
+        let state = &state;
         *lock(&self.state) = state.clone();
         let form = persisted_form(state);
         let mut last = lock(&self.last_written_state);
