@@ -1102,7 +1102,7 @@ impl Executor {
             created_at: self.now(),
             resolved_at: None,
             session_id: None,
-            context: inbox_context(state),
+            context: inbox_context(state, step),
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1689,20 +1689,28 @@ impl Executor {
     }
 }
 
-/// Allow-listed outputs of the latest finished step, tagged with that step's id.
-fn inbox_context(state: &FlowState) -> Option<Value> {
-    let (step_id, step) = state
-        .steps
-        .iter()
-        .filter(|(_, step)| step.status == StepStatus::Done && !step.outputs.is_empty())
-        .max_by(|(_, left), (_, right)| left.finished_at.cmp(&right.finished_at))?;
-    let mut context: serde_json::Map<String, Value> = CONTEXT_OUTPUT_KEYS
-        .iter()
-        .filter_map(|key| Some(((*key).to_string(), step.outputs.get(*key)?.clone())))
-        .collect();
-    if context.is_empty() {
+/// Allow-listed outputs of the latest finished step that has some, tagged with that step's id.
+/// None for a budget-held step: its prompt is the budget detail, not a previous step's verdict.
+fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
+    if state.steps.get(gate).and_then(|s| s.reason.as_deref())
+        == Some(StepReason::TicketBudget.as_str())
+    {
         return None;
     }
+    let (step_id, mut context) = state
+        .steps
+        .iter()
+        .filter(|(id, step)| id.as_str() != gate && step.status == StepStatus::Done)
+        .map(|(id, step)| {
+            let context: serde_json::Map<String, Value> = CONTEXT_OUTPUT_KEYS
+                .iter()
+                .filter_map(|key| Some(((*key).to_string(), step.outputs.get(*key)?.clone())))
+                .collect();
+            (id, step.finished_at.clone(), context)
+        })
+        .filter(|(_, _, context)| !context.is_empty())
+        .max_by(|left, right| left.1.cmp(&right.1))
+        .map(|(id, _, context)| (id, context))?;
     context.insert(
         CONTEXT_FROM_STEP.to_string(),
         Value::String(step_id.clone()),
