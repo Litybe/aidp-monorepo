@@ -25,7 +25,6 @@ namespace Aidp.Playtest.Editor
 
         private static double _nextAt;
         private static double _nextErrorWriteAt;
-        private static string _lastErrorMessage;
         private static string _pendingErrorMessage;
 
         static EditorHeartbeat()
@@ -55,7 +54,6 @@ namespace Aidp.Playtest.Editor
         private static void SaveError(string message, double now)
         {
             _pendingErrorMessage = null;
-            _lastErrorMessage = message;
             _nextErrorWriteAt = now + ErrorWriteIntervalSeconds;
             EditorSessionJson.Save(LastErrorKey, new LastError
             {
@@ -112,11 +110,6 @@ namespace Aidp.Playtest.Editor
             string message = condition ?? string.Empty;
             if (message.Length > MaxErrorLength)
                 message = message.Substring(0, MaxErrorLength);
-            if (message == _lastErrorMessage)
-            {
-                _pendingErrorMessage = null;
-                return;
-            }
 
             double now = EditorApplication.timeSinceStartup;
             if (now < _nextErrorWriteAt)
