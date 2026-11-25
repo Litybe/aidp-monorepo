@@ -192,6 +192,7 @@ pub fn context_lines(ctx: &Value) -> Vec<(&'static str, String)> {
     add("À corriger", "spec_issues", texts_of);
     add("Blocage", "blocked_reason", texts_of);
     add("Escalade", "escalations", escalation_text);
+    add("Constats", "findings", texts_of);
     add("Résumé", "summary", texts_of);
     add("Suivi", "follow_ups", texts_of);
     out

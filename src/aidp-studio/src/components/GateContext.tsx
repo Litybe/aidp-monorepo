@@ -12,9 +12,11 @@ const text = (value: unknown): string => {
   }
   return JSON.stringify(value);
 };
+const asArray = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : value == null ? [] : [value];
 const list = (value: unknown): string[] =>
-  (Array.isArray(value) ? value : value == null ? [] : [value])
-    .map(text)
+  asArray(value)
+    .map((v) => text(v).trim())
     .filter(Boolean);
 
 function Section({ label, children }: { label: string; children: ReactNode }) {
@@ -46,28 +48,35 @@ export function GateContext({
   outputs?: Record<string, unknown> | undefined;
 }) {
   const c = context ?? {};
-  const blocked = text(c.blocked_reason ?? outputs?.["blocked_reason"]);
-  const escalations = list(
-    (c.escalations ?? outputs?.["escalations"]) as unknown[] | undefined,
-  ).length
-    ? (((c.escalations ?? outputs?.["escalations"]) as unknown[]) ?? []).map(
-        (e) => {
-          const x = e as { decision?: string; reason?: string };
-          return x && typeof x === "object"
-            ? `${x.reason ?? text(e)}${x.decision ? ` (${x.decision})` : ""}`
-            : text(e);
-        },
-      )
+  const field = (v: unknown) => text(v).trim();
+  const blocked = field(c.blocked_reason ?? outputs?.["blocked_reason"]);
+  const verdict = field(c.verdict);
+  const summary = field(c.summary);
+  // « decision : reason (stage) », the same line as the desk.
+  const escalations = list(c.escalations ?? outputs?.["escalations"]).length
+    ? asArray(c.escalations ?? outputs?.["escalations"])
+        .map((e) => {
+          if (!e || typeof e !== "object") return field(e);
+          const x = e as Record<string, unknown>;
+          const str = (k: string) =>
+            typeof x[k] === "string" ? (x[k] as string).trim() : "";
+          const head = [str("decision"), str("reason")].filter(Boolean).join(" : ");
+          if (!head) return field(e);
+          return str("stage") ? `${head} (${str("stage")})` : head;
+        })
+        .filter(Boolean)
     : [];
   const issues = list(c.spec_issues);
+  const findings = list(c.findings);
   const followUps = list(c.follow_ups);
   if (
     !prompt &&
-    !c.verdict &&
+    !verdict &&
     !blocked &&
     !escalations.length &&
     !issues.length &&
-    !c.summary &&
+    !findings.length &&
+    !summary &&
     !followUps.length
   )
     return null;
@@ -78,9 +87,9 @@ export function GateContext({
           <p className="text-ink-soft">{prompt}</p>
         </Section>
       ) : null}
-      {c.verdict ? (
+      {verdict ? (
         <Section label="Verdict">
-          <Pill tone="warn">{c.verdict}</Pill>
+          <Pill tone="warn">{verdict}</Pill>
         </Section>
       ) : null}
       {blocked ? (
@@ -95,12 +104,17 @@ export function GateContext({
       ) : null}
       {escalations.length ? (
         <Section label="Escalade">
-          <Items items={escalations.map((e) => `Escalade: ${e}`)} />
+          <Items items={escalations} />
         </Section>
       ) : null}
-      {c.summary ? (
+      {findings.length ? (
+        <Section label="Constats">
+          <Items items={findings} />
+        </Section>
+      ) : null}
+      {summary ? (
         <Section label="Résumé">
-          <p className="text-ink-soft">{c.summary}</p>
+          <p className="text-ink-soft">{summary}</p>
         </Section>
       ) : null}
       {followUps.length ? (
