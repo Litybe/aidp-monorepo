@@ -1,9 +1,11 @@
 //! Port of `pages/inbox/items.tsx`: the rows of each group and their actions.
 use super::groups::{GroupId, InboxGroups, GROUPS};
 use crate::api::keys;
+use crate::api::types::issue::IssueFlow;
 use crate::api::types::{InboxEntry, SessionInfo, Ticket};
 use crate::cx::Cx;
 use crate::pages::home::columns::{blocked_reason, ticket_number};
+use crate::pages::issue::unblock::context_lines;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
 use serde_json::json;
@@ -118,6 +120,18 @@ fn decision(ui: &mut Ui, cx: &mut Cx, d: &super::groups::FlowDecision, group: Gr
                         .small()
                         .color(crate::theme::get().ink_faint),
                 );
+                let fq = cx.get::<IssueFlow>(
+                    &format!("flow/{}/i", d.key),
+                    &format!("/flows/{}", seg(&d.key)),
+                );
+                let lines = fq
+                    .data
+                    .as_deref()
+                    .and_then(|f| f.inbox.iter().rfind(|i| i.step == d.step_id))
+                    .and_then(|i| i.context.as_ref())
+                    .map(context_lines)
+                    .unwrap_or_default();
+                crate::pages::issue::actions::context_block(ui, &lines);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(label) = reject {
