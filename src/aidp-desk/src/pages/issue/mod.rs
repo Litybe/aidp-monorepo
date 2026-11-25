@@ -1,6 +1,6 @@
 //! Route `Issue(key)`: ticket page (header, gate, tabs). Port of `aidp-studio/src/pages/issue/**`.
 //! Pure logic lives in `liveness`, `flow`, `unblock`, `merge`, `pr`, `cost`, `ticket`, `util` (unit tested).
-mod actions;
+pub(crate) mod actions;
 mod activity;
 mod cost;
 mod diff_logic;
@@ -17,7 +17,7 @@ pub use pr_tab::board_attention;
 mod tabs;
 mod ticket;
 mod timeline;
-mod unblock;
+pub(crate) mod unblock;
 pub mod util;
 
 use crate::api::types::issue::{IssueFlow, TicketCostSummary, TicketPr};
@@ -393,7 +393,15 @@ impl IssuePage {
                 small(ui, s, false);
             }
         });
-        actions::unblock_block(ui, cx, &mut self.actions, ticket, facts.as_ref(), recovery);
+        actions::unblock_block(
+            ui,
+            cx,
+            &mut self.actions,
+            ticket,
+            facts.as_ref(),
+            flow,
+            recovery,
+        );
         actions::force_move(ui, cx, &mut self.actions, ticket);
         ui.add_space(theme::GAP);
         if let Some(f) = flow {

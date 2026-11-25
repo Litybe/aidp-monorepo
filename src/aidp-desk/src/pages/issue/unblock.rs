@@ -134,6 +134,69 @@ pub fn step_error_message(e: &ApiError) -> String {
     e.to_string()
 }
 
+/// One entry of a context field as text: a string, or an object's title / description / message / reason.
+fn texts_of(v: &Value) -> Vec<String> {
+    match v {
+        Value::Null => vec![],
+        Value::String(s) => Some(s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect(),
+        Value::Array(a) => a.iter().flat_map(texts_of).collect(),
+        Value::Object(o) => ["title", "description", "message", "reason"]
+            .iter()
+            .find_map(|k| {
+                o.get(*k)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .map_or_else(|| vec![v.to_string()], |s| vec![s.trim().to_string()]),
+        other => vec![other.to_string()],
+    }
+}
+
+/// « Escalade » line: `decision : reason (stage)`; falls back to the generic text.
+fn escalation_text(v: &Value) -> Vec<String> {
+    if let Some(a) = v.as_array() {
+        return a.iter().flat_map(escalation_text).collect();
+    }
+    let Some(o) = v.as_object() else {
+        return texts_of(v);
+    };
+    let get = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let mut s = match (get("decision"), get("reason")) {
+        (Some(d), Some(r)) => format!("{d} : {r}"),
+        (Some(x), None) | (None, Some(x)) => x.to_string(),
+        (None, None) => return texts_of(v),
+    };
+    if let Some(st) = get("stage") {
+        s.push_str(&format!(" ({st})"));
+    }
+    vec![s]
+}
+
+/// The labelled lines explaining why a step asks a human (inbox `context`, or a step's outputs).
+pub fn context_lines(ctx: &Value) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    let mut add = |label: &'static str, key: &str, f: fn(&Value) -> Vec<String>| {
+        if let Some(v) = ctx.get(key) {
+            out.extend(f(v).into_iter().map(|t| (label, t)));
+        }
+    };
+    add("Raison", "verdict", texts_of);
+    add("À corriger", "spec_issues", texts_of);
+    add("Blocage", "blocked_reason", texts_of);
+    add("Escalade", "escalations", escalation_text);
+    add("Résumé", "summary", texts_of);
+    add("Suivi", "follow_ups", texts_of);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +302,41 @@ mod tests {
             step_error_message(&ApiError::Unreachable),
             "daemon injoignable"
         );
+    }
+
+    #[test]
+    fn context_lines_handle_every_shape() {
+        let c = json!({
+            "verdict": "changes_requested",
+            "spec_issues": ["a", {"title": "b"}, {"x": 1}, ""],
+            "blocked_reason": "ci rouge",
+            "escalations": [{"id": "e1", "decision": "ask", "reason": "flou", "stage": "spec"}],
+            "summary": {"message": "ok"},
+            "follow_ups": "plus tard"
+        });
+        let l = context_lines(&c);
+        let labels: Vec<_> = l.iter().map(|x| x.0).collect();
+        assert_eq!(
+            labels,
+            [
+                "Raison",
+                "À corriger",
+                "À corriger",
+                "À corriger",
+                "Blocage",
+                "Escalade",
+                "Résumé",
+                "Suivi"
+            ]
+        );
+        assert_eq!(l[3].1, r#"{"x":1}"#);
+        assert_eq!(l[5].1, "ask : flou (spec)");
+        assert_eq!(l[6].1, "ok");
+        assert_eq!(
+            context_lines(&json!({"spec_issues": "seul"})),
+            [("À corriger", "seul".to_string())]
+        );
+        assert!(context_lines(&json!(null)).is_empty());
+        assert!(context_lines(&json!({"spec_issues": null, "other": 1})).is_empty());
     }
 }
