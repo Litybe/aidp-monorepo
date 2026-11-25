@@ -8,8 +8,17 @@ pub const ENV_RUN: &str = "AIDP_RUN";
 pub const ENV_STAGE: &str = "AIDP_STAGE";
 pub const ENV_HEADLESS: &str = HEADLESS_SESSION_ENV;
 pub const ENV_HEADLESS_ENABLED: &str = "1";
+/// Turns off Claude Code's advisor tool, which resends the whole transcript to a costlier model.
+pub const ENV_DISABLE_ADVISOR: &str = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL";
+pub const ENV_DISABLE_ADVISOR_ENABLED: &str = "1";
 /// The only variables a job may carry: tokens never travel in a job.
-pub const ENV_ALLOWLIST: [&str; 4] = [ENV_RUN, ENV_STAGE, AUTONOMOUS_ENV, ENV_HEADLESS];
+pub const ENV_ALLOWLIST: [&str; 5] = [
+    ENV_RUN,
+    ENV_STAGE,
+    AUTONOMOUS_ENV,
+    ENV_HEADLESS,
+    ENV_DISABLE_ADVISOR,
+];
 
 pub const AGENT_JOBS_DIR: &str = "agent-jobs";
 pub const JOB_FILE_EXTENSION: &str = "json";
