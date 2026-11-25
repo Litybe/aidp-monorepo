@@ -49,6 +49,8 @@ const RATIO_KEYS: &[&str] = &[
 const RATIO_MAX: f64 = 1.0;
 const READ_ONLY_HINT: &str = "modifiable uniquement dans config.yaml";
 const UNKNOWN_FIELD: &str = "unknown";
+/// Reply field: the `system` values as written in `config.yaml`, before clamping.
+const STORED_FIELD: &str = "stored";
 const UNKNOWN_PREFIX: &str = "Clés inconnues dans config.yaml (ignorées) : ";
 const UNKNOWN_SEP: &str = ", ";
 const BELOW_MIN_PREFIX: &str = "inférieur au minimum (";
@@ -564,6 +566,7 @@ pub struct SystemUi {
     base: Value,
     defaults: Value,
     limits: Value,
+    stored: Value,
     draft: Value,
     seen: Value,
     touched: BTreeSet<String>,
@@ -634,6 +637,9 @@ impl SystemUi {
         self.saved = saved_text(reply);
         if let Some(u) = reply.get(UNKNOWN_FIELD) {
             self.unknown = unknown_keys(&serde_json::json!({ UNKNOWN_FIELD: u }));
+        }
+        if let Some(stored) = reply.get(STORED_FIELD) {
+            self.stored = stored.clone();
         }
         let required = reply.get("reloadRequired").and_then(Value::as_bool) == Some(true);
         self.reload = next_reload(self.reload, ReloadEvent::Saved { required });
@@ -737,7 +743,8 @@ fn value_at_prefix<'a>(v: &'a Value, prefix: &str) -> Option<&'a Value> {
 fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Value) {
     let read_only = is_read_only(path);
     let kind = field_kind(path, current, &st.defaults);
-    let modified = !read_only && value_at(&st.base, path) != Some(&trim_strings(current));
+    let modified =
+        !read_only && !value_at(&st.base, path).is_some_and(|base| same_value(base, current));
     let default = value_at(&st.defaults, path).cloned();
     let off_default = !read_only && default.as_ref().is_some_and(|d| d != current);
     ui.horizontal_wrapped(|ui| {
@@ -758,7 +765,8 @@ fn field_ui(ui: &mut Ui, st: &mut SystemUi, path: &str, key: &str, current: &Val
         if let Some(range) = range_text(&st.limits, path).filter(|_| !read_only) {
             ui::muted(ui, &range);
         }
-        if let Some(min) = below_min(&st.limits, path, current).filter(|_| !read_only) {
+        let stored = value_at(&st.stored, path).unwrap_or(&Value::Null);
+        if let Some(min) = below_min(&st.limits, path, stored).filter(|_| !read_only) {
             ui.colored_label(Tone::Danger.color(), below_min_text(min));
         }
         if let (true, Some(d)) = (off_default, &default) {
@@ -826,6 +834,7 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
         let st = slot.get_or_insert_with(|| SystemUi::new(&system, &defaults, &limits));
         st.refresh(&system, &defaults, &limits);
         st.unknown = unknown_keys(data);
+        st.stored = data.get(STORED_FIELD).cloned().unwrap_or(Value::Null);
         st.note_fetch(fetch_error.is_some());
         st.issues = match &state {
             ActionState::Failed(ApiError::Http { errors, .. }) => field_issues(errors),
