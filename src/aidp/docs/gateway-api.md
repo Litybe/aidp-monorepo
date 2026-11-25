@@ -1646,6 +1646,8 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `GET /api/flows/:key` | none | `200` the run: frozen definition, steps with status, outputs, iterations, timestamps, phase, and the current step, plus `repo`, the open `inbox` entries, `sessions` (effect id `<step>:<iteration>:start_pipeline` → native run id or session id, live while the step runs) and `pr` (`{number, url, repository}` from the newest `pr.json` of the run, `null` before). `404` unknown key. |
 | `GET /api/flows/:key/journal` | none | `200` journal lines (step, from, to, reason, actor, time). `404` unknown key. |
 | `POST /api/flows` | `{ticket, flow?, settings?}` | `201` the new run. `409` when the ticket already has an active run (body carries the existing run). `404` unknown ticket or flow. |
+
+Each open `inbox[]` item may carry `context?: { from_step, verdict?, spec_issues?, blocked_reason?, escalations?: [{id, decision, reason, stage?}], findings?, summary?, follow_ups? }`: the allow-listed outputs of the latest finished step with outputs (`from_step` is its id), telling the user why the gate asks and what it fixes. Absent when no such step exists and on agent-question items.
 | `POST /api/flows/:key/pause` | none | `200`. The current step finishes, then the run stops. |
 | `POST /api/flows/:key/resume` | none | `200`. |
 | `POST /api/flows/:key/abort` | none | `200`. Cancels the running session; worktree and PR are kept. |

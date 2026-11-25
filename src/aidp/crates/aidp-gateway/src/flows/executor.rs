@@ -17,6 +17,7 @@ use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
 use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
@@ -1101,6 +1102,7 @@ impl Executor {
             created_at: self.now(),
             resolved_at: None,
             session_id: None,
+            context: inbox_context(state),
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1559,6 +1561,7 @@ impl Executor {
             created_at: self.now(),
             resolved_at: None,
             session_id: Some(question.session_id.clone()),
+            context: None,
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1684,6 +1687,27 @@ impl Executor {
         }
         Ok(())
     }
+}
+
+/// Allow-listed outputs of the latest finished step, tagged with that step's id.
+fn inbox_context(state: &FlowState) -> Option<Value> {
+    let (step_id, step) = state
+        .steps
+        .iter()
+        .filter(|(_, step)| step.status == StepStatus::Done && !step.outputs.is_empty())
+        .max_by(|(_, left), (_, right)| left.finished_at.cmp(&right.finished_at))?;
+    let mut context: serde_json::Map<String, Value> = CONTEXT_OUTPUT_KEYS
+        .iter()
+        .filter_map(|key| Some(((*key).to_string(), step.outputs.get(*key)?.clone())))
+        .collect();
+    if context.is_empty() {
+        return None;
+    }
+    context.insert(
+        CONTEXT_FROM_STEP.to_string(),
+        Value::String(step_id.clone()),
+    );
+    Some(Value::Object(context))
 }
 
 /// Whether a pull request status document reports the `merged` state.
