@@ -514,6 +514,7 @@ struct Harness {
     runs: Arc<AtomicUsize>,
     writes: Arc<AtomicUsize>,
     restore: Mutex<Option<Arc<dyn FlowAction>>>,
+    policy: Mutex<Option<Arc<dyn FlowAction>>>,
 }
 
 impl Harness {
@@ -540,6 +541,7 @@ impl Harness {
             runs: Arc::new(AtomicUsize::new(0)),
             writes: Arc::new(AtomicUsize::new(0)),
             restore: Mutex::new(None),
+            policy: Mutex::new(None),
         }
     }
 
@@ -566,6 +568,12 @@ impl Harness {
                 writes: true,
             }),
         );
+        if let Some(policy) = self.policy.lock().unwrap().clone() {
+            registry.register_action(
+                crate::models::constants::flow_actions::ACTION_APPROVALS_CHECK,
+                policy,
+            );
+        }
         if let Some(restore) = self.restore.lock().unwrap().clone() {
             registry.register_action(
                 crate::models::constants::flow_actions::ACTION_GIT_RESTORE,
@@ -1884,6 +1892,76 @@ fn it_a_merge_into_a_parent_branch_needs_no_approval_but_one_into_main_does() {
         .executor()
         .merge_refusal(&merge_job("LOC-84", "merge:0:run_action"))
         .is_some());
+}
+
+/// Answers `approvals.check` with a fixed decision on a fixed commit.
+struct ScriptedPolicy {
+    auto_merge: bool,
+}
+
+impl FlowAction for ScriptedPolicy {
+    fn run(&self, _context: &ActionContext<'_>, _with: &BTreeMap<String, Value>) -> ActionOutcome {
+        ActionOutcome::Ok(BTreeMap::from([
+            (POLICY_AUTO_MERGE.to_string(), json!(self.auto_merge)),
+            (POLICY_HEAD_SHA.to_string(), json!(POLICY_SHA)),
+        ]))
+    }
+}
+
+const POLICY_FLOW: &str = "policy-merge";
+const POLICY_AUTO_MERGE: &str = "auto_merge";
+const POLICY_HEAD_SHA: &str = "head_sha";
+const POLICY_SHA: &str = "abc123";
+const STALE_SHA: &str = "moved999";
+const SHA_PLACEHOLDER: &str = "sha";
+
+fn policy_harness(tag: &str, key: &str, auto_merge: bool) -> (Harness, crate::models::ActionJob) {
+    let harness = Harness::new(tag);
+    *harness.policy.lock().unwrap() = Some(Arc::new(ScriptedPolicy { auto_merge }));
+    let mut job = merge_job(key, "merge:0:run_action");
+    job.with
+        .insert(SHA_PLACEHOLDER.to_string(), json!(STALE_SHA));
+    (harness, job)
+}
+
+#[test]
+fn it_a_merge_the_policy_allows_is_authorized_and_pinned_to_the_commit_it_read() {
+    let (harness, job) = policy_harness("flows_merge_policy", "LOC-85", true);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-85"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-85", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    assert!(engine.executor().merge_refusal(&job).is_none());
+    let with = engine
+        .executor()
+        .with_facts(&job, vec![SHA_PLACEHOLDER.to_string()], false);
+    assert_eq!(with.get(SHA_PLACEHOLDER), Some(&json!(POLICY_SHA)));
+
+    engine.approve("LOC-85", STEP_APPROVE, ACTOR).unwrap();
+    let with = engine
+        .executor()
+        .with_facts(&job, vec![SHA_PLACEHOLDER.to_string()], false);
+    assert_eq!(with.get(SHA_PLACEHOLDER), Some(&json!(STALE_SHA)));
+}
+
+#[test]
+fn it_a_merge_the_policy_does_not_allow_still_needs_a_human() {
+    let (harness, job) = policy_harness("flows_merge_policy_no", "LOC-86", false);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-86"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-86", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    assert!(engine.executor().merge_refusal(&job).is_some());
+    engine.approve("LOC-86", STEP_APPROVE, ACTOR).unwrap();
+    assert!(engine.executor().merge_refusal(&job).is_none());
 }
 
 #[test]

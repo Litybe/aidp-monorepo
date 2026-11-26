@@ -4,7 +4,7 @@
 # review of the whole issue), fix-review-unity (fix the review comments, playtest again).
 # The human merges. Copy this file under another id to deliver another stack.
 id: perso-delivery
-version: 2
+version: 3
 inputs:
   ticket: { required: true }
 settings:
@@ -50,12 +50,20 @@ steps:
     kind: action
     use: gh.pr_ready
     phase: Merge
-  # 5. Wait for the human merge click; the daemon never merges alone.
+  # 5. Approvals policy of the repository (`.claude/approvals.yml` on its default branch). No review verdict is given: the
+  # fixes of step 3c are pushed after the review, so a policy that reads `claude/code_review` never approves here.
+  - id: policy
+    kind: action
+    use: approvals.check
+    phase: Merge
+    on_error: warn
+  # Wait for the human merge click, unless the policy allowed the merge (`gh.merge` is then pinned to the commit it read).
   - id: merge_approval
     kind: human
     phase: Merge
     prompt: Merge the pull request?
     choices: [approve]
+    when: "steps.policy.outputs.auto_merge != true"
   # 6. Squash merge pinned on the head sha.
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR

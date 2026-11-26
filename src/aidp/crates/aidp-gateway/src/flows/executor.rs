@@ -16,7 +16,7 @@ use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
 use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
-use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
@@ -600,6 +600,17 @@ impl Executor {
         })
     }
 
+    /// The commit a `gh.merge` of an automated step is pinned to when only the approvals policy
+    /// authorizes it: the one the policy read, so a branch that moved since is refused.
+    fn policy_merge_pin(&self, job: &ActionJob) -> Option<String> {
+        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
+        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+            return None;
+        }
+        let (_, state) = self.load(&job.key).ok()?;
+        aidp_flows::approval::policy_merge_pin(&state)
+    }
+
     /// Runs the action. `None` means the workspace stayed busy: the step
     /// stays running and the next reconcile launches the action again.
     fn execute_action(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -652,6 +663,9 @@ impl Executor {
         live: bool,
     ) -> BTreeMap<String, Value> {
         let mut with = job.with.clone();
+        if let Some(pinned) = self.policy_merge_pin(job) {
+            with.insert(FACT_SHA.to_string(), Value::String(pinned));
+        }
         let missing: Vec<String> = placeholders
             .into_iter()
             .filter(|name| !with.contains_key(name))

@@ -24,6 +24,7 @@ mod it_gh_pr_comment;
 mod it_gh_pr_comments;
 mod it_gh_pr_detail;
 mod it_gh_pr_fix;
+mod it_gh_pr_policy;
 mod it_gh_review_post;
 mod it_gh_squad;
 mod it_harness_gap_loop;

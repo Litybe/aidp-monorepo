@@ -673,3 +673,36 @@ fn issue_close_closes_the_issue_of_the_ticket() {
         strings(&[VERB_TICKET, VERB_TICKET_CLOSE, TICKET])[..]
     );
 }
+
+#[test]
+fn approvals_check_asks_the_policy_with_the_review_verdict_it_was_given() {
+    let cases = [
+        (Some("done"), Some("pass")),
+        (Some("pass"), Some("pass")),
+        (Some("need-fix"), Some("fail")),
+        (Some("fail"), Some("fail")),
+        (Some("blocked"), None),
+        (None, None),
+    ];
+    for (review, expected) in cases {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let mut with = BTreeMap::from([("pr".to_string(), json!(42))]);
+        if let Some(verdict) = review {
+            with.insert("review".to_string(), json!(verdict));
+        }
+        run_with(
+            registered(BuiltinAction::ApprovalsCheck).as_ref(),
+            &runner,
+            "GH-12",
+            with,
+        );
+        let args = runner.spawned_args();
+        assert!(
+            args.windows(3)
+                .any(|w| w == strings(&["gh", "pr-policy", "42"]).as_slice()),
+            "{review:?}"
+        );
+        let flag = args.iter().position(|argument| argument == "--code-review");
+        assert_eq!(flag.map(|at| args[at + 1].as_str()), expected, "{review:?}");
+    }
+}
