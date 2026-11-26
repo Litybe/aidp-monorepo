@@ -40,6 +40,11 @@ jobs:
         run: |
           npm run tauri -- icon src-tauri/icons/icon.png
           npm run tauri -- android init --ci
+      # Pads the webview clear of the system bars; the generated activity draws under them.
+      - name: MainActivity
+        run: |
+          test -f src-tauri/gen/android/app/src/main/java/dev/aidp/android/MainActivity.kt
+          cp android/MainActivity.kt src-tauri/gen/android/app/src/main/java/dev/aidp/android/MainActivity.kt
       # Same signing key on every run, so a new APK installs over the previous one.
       - name: Signing key
         run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
