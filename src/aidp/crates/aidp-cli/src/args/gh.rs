@@ -61,6 +61,9 @@ pub enum Op {
         /// instead of failing.
         #[arg(long)]
         report_conflict: bool,
+        /// Merge even when checks fail or still run; for a merge a person approved.
+        #[arg(long)]
+        ignore_checks: bool,
     },
     /// Migrate a repository's labels to the aidp vocabulary: create the missing
     /// labels, `aidp:need-fix` to `aidp:fixing`, `aidp:done` with an open PR to

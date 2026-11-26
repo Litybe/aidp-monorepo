@@ -249,6 +249,33 @@ fn merge_pins_the_head_sha() {
 }
 
 #[test]
+fn merge_adds_ignore_checks_only_when_with_says_true() {
+    let cases = [
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (None, false),
+    ];
+    for (value, expected) in cases {
+        let runner = RecordingRunner::new(EXIT_OK, r#"{"merged":true}"#);
+        let mut with = BTreeMap::from([
+            (WITH_PR.to_string(), json!(PR_NUMBER)),
+            (WITH_SHA.to_string(), json!(SHA)),
+        ]);
+        if let Some(value) = value {
+            with.insert(WITH_IGNORE_CHECKS.to_string(), value);
+        }
+        run_with(
+            registered(BuiltinAction::GhMerge).as_ref(),
+            &runner,
+            TICKET,
+            with,
+        );
+        let args = runner.spawned_args();
+        assert_eq!(args.contains(&FLAG_IGNORE_CHECKS.to_string()), expected);
+    }
+}
+
+#[test]
 fn merge_blocked_by_a_base_conflict_ends_the_step_with_the_conflict_output() {
     let runner = RecordingRunner::new(
         EXIT_OK,

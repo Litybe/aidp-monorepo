@@ -338,6 +338,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             repo,
             keep_branch,
             report_conflict,
+            ignore_checks,
         } => {
             let merge = if report_conflict {
                 pr_actions::pr_merge_reporting_conflict
@@ -349,6 +350,7 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
                 repo.as_deref(),
                 &expected_head_sha,
                 keep_branch,
+                ignore_checks,
             )?)?)
         }
         Op::LabelsMigrate {

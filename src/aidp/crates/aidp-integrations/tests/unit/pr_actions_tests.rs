@@ -270,7 +270,7 @@ fn merge_is_refused_with_the_gate_reason_when_the_gate_is_closed() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     let IntegrationError::Conflict(reason) = error else {
         panic!("expected a conflict");
     };
@@ -288,7 +288,7 @@ fn merge_stops_when_squash_is_disabled_and_tries_no_other_strategy() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert_eq!(error.to_string(), "squash disabled on this repository");
     assert!(!fake.called(NEEDLE_MERGE));
     assert!(!fake.called("--rebase"));
@@ -308,7 +308,7 @@ fn merge_on_a_behind_branch_rebases_then_really_merges_on_the_rebased_head() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap();
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
     assert!(outcome.merged);
     assert!(outcome.rebased);
     assert_eq!(outcome.sha.as_deref(), Some(REBASED_SHA));
@@ -357,7 +357,8 @@ fn merge_after_a_rebase_fails_when_github_never_computes_mergeable() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge_polling(PR_NUMBER, Some(REPO), HEAD_SHA, false, FAST_POLL).unwrap_err();
+    let error =
+        pr_merge_polling(PR_NUMBER, Some(REPO), HEAD_SHA, false, false, FAST_POLL).unwrap_err();
     assert!(error.to_string().contains("mergeable"), "{error}");
     assert!(fake.called(NEEDLE_UPDATE));
     assert!(!fake.called(NEEDLE_MERGE));
@@ -419,7 +420,7 @@ fn merge_reports_a_moved_head() {
         ),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert_eq!(error.to_string(), "the branch moved since you read it");
     assert!(!fake.called(NEEDLE_DELETE));
 }
@@ -427,7 +428,7 @@ fn merge_reports_a_moved_head() {
 #[test]
 fn merge_squashes_pins_the_head_and_deletes_through_the_api() {
     let fake = FakeGh::install(&happy_rules());
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap();
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
     assert!(outcome.merged);
     assert!(!outcome.rebased);
     assert!(outcome.branch_deleted);
@@ -449,7 +450,7 @@ fn merge_squashes_pins_the_head_and_deletes_through_the_api() {
 #[test]
 fn merge_keeps_the_branch_when_asked() {
     let fake = FakeGh::install(&happy_rules());
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, true).unwrap();
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, true, false).unwrap();
     assert!(outcome.merged);
     assert!(!outcome.branch_deleted);
     assert!(!fake.called(NEEDLE_DELETE));
@@ -464,7 +465,7 @@ fn merge_survives_a_refused_branch_deletion() {
         answer(NEEDLE_MERGE, ""),
         failure(NEEDLE_DELETE, "Reference cannot be deleted"),
     ));
-    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap();
+    let outcome = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
     assert!(outcome.merged);
     assert!(!outcome.branch_deleted);
     assert_eq!(outcome.detail.len(), 1);
@@ -507,7 +508,7 @@ fn a_gate_closed_by_a_conflict_alone_is_a_base_conflict() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert!(
         matches!(error, IntegrationError::BaseConflict(_)),
         "{error:?}"
@@ -524,7 +525,7 @@ fn a_gate_closed_by_a_conflict_and_red_checks_stays_a_plain_conflict() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert!(matches!(error, IntegrationError::Conflict(_)), "{error:?}");
     assert!(!fake.called(NEEDLE_MERGE));
 }
@@ -538,7 +539,8 @@ fn reporting_merge_turns_a_base_conflict_into_an_unmerged_outcome() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let outcome = pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap();
+    let outcome =
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap();
     assert!(!outcome.merged);
     assert!(outcome.conflict);
     assert_eq!(outcome.detail.len(), 1, "{outcome:?}");
@@ -554,7 +556,8 @@ fn reporting_merge_keeps_other_refusals_as_errors() {
         answer(NEEDLE_MERGE, ""),
         answer(NEEDLE_DELETE, ""),
     ));
-    let error = pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error =
+        pr_merge_reporting_conflict(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert!(matches!(error, IntegrationError::Conflict(_)), "{error:?}");
 }
 
@@ -572,10 +575,42 @@ fn a_behind_branch_whose_update_conflicts_is_a_base_conflict() {
         answer(NEEDLE_DELETE, ""),
     ));
     let fake = FakeGh::install(&rules);
-    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false).unwrap_err();
+    let error = pr_merge(PR_NUMBER, Some(REPO), HEAD_SHA, false, false).unwrap_err();
     assert!(
         matches!(error, IntegrationError::BaseConflict(_)),
         "{error:?}"
     );
     assert!(!fake.called(NEEDLE_MERGE));
+}
+
+fn gate_with(closed: &[GateItemId]) -> Gate {
+    let items = [GateItemId::Checks, GateItemId::NoConflict]
+        .into_iter()
+        .map(|id| crate::pr::GateItem {
+            id,
+            ok: !closed.contains(&id),
+            reason: None,
+        })
+        .collect::<Vec<_>>();
+    Gate {
+        ok: closed.is_empty(),
+        reason: None,
+        items,
+    }
+}
+
+#[test]
+fn closed_by_checks_only_is_true_for_checks_alone() {
+    assert!(closed_by_checks_only(&gate_with(&[GateItemId::Checks])));
+}
+
+#[test]
+fn closed_by_checks_only_is_false_with_another_closed_item() {
+    let closed = [GateItemId::Checks, GateItemId::NoConflict];
+    assert!(!closed_by_checks_only(&gate_with(&closed)));
+}
+
+#[test]
+fn closed_by_checks_only_is_false_when_the_gate_is_open() {
+    assert!(!closed_by_checks_only(&gate_with(&[])));
 }
