@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { apiBase, hasServerUrl, IS_ANDROID } from './base'
 
 const STORAGE_KEY = 'aidp-studio.token'
 
@@ -63,8 +64,15 @@ export function markUnauthorized(): void {
   emit(listeners)
 }
 
+/** Android: the daemon address changed; restart the stream and the cache (the token stays as is). */
+export function notifyServerChange(): void {
+  loginRequired = false
+  emit(listeners)
+  emit(tokenListeners)
+}
+
 export function isLoginRequired(): boolean {
-  return loginRequired
+  return loginRequired || (IS_ANDROID && !hasServerUrl())
 }
 
 /** Called when the token changes (login, logout): the stream and the cache restart. */
@@ -96,7 +104,7 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
 
 /** Single-use `?es=` token for the `EventSource` (`POST /api/events/token`); null when the route is absent. */
 export async function fetchEventToken(): Promise<string | null> {
-  const response = await authFetch('/api/events/token', { method: 'POST', headers: { Accept: 'application/json' } })
+  const response = await authFetch(`${apiBase()}/events/token`, { method: 'POST', headers: { Accept: 'application/json' } })
   if (response.status === 401) throw new Error('unauthorized')
   if (!response.ok) return null
   const body = (await response.json().catch(() => null)) as { token?: unknown } | null

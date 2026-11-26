@@ -1,0 +1,56 @@
+name: android
+
+# Only when a merged PR changes the Android app.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/aidp-android/**'
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/aidp-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/aidp-studio/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # The runner image ships the Android SDK and an NDK.
+      - name: NDK
+        run: |
+          test -d "$ANDROID_NDK_LATEST_HOME"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - run: npm ci
+        working-directory: src/aidp-studio
+      # Gradle calls back `npm run tauri`, so the CLI is a local dependency.
+      - run: npm ci
+      - name: Icons and Android project
+        run: |
+          npm run tauri -- icon src-tauri/icons/icon.png
+          npm run tauri -- android init --ci
+      # Same signing key on every run, so a new APK installs over the previous one.
+      - name: Signing key
+        run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
+      # Debug builds must allow cleartext HTTP (daemon on the LAN); fail loudly if the template ever stops doing it.
+      - name: Check cleartext
+        run: |
+          grep -q 'usesCleartextTraffic' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -q 'usesCleartextTraffic.*true' src-tauri/gen/android/app/build.gradle.kts
+      - run: npm run tauri -- android build --debug --apk --target aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aidp-debug-apk
+          path: src/aidp-android/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

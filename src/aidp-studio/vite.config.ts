@@ -49,18 +49,20 @@ const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
 
 /** The policy forbids Vite's inline HMR preamble and ws:, so it only lands in the built page. */
-function csp(): Plugin {
+function csp(mode: string): Plugin {
+  // The APK talks to a daemon on the LAN, whose address is typed by the user.
+  const policy = mode === 'android' ? CSP.replace('img-src \'self\'', 'img-src \'self\' http: https:').replace('connect-src \'self\'', 'connect-src \'self\' http: https:') : CSP
   return {
     name: 'aidp-csp',
     apply: 'build',
     transformIndexHtml: () => [
-      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' },
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: policy }, injectTo: 'head-prepend' },
     ],
   }
 }
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), csp(), precompress()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), tailwindcss(), csp(mode), precompress()],
   build: {
     target: 'es2022',
     sourcemap: false,
@@ -84,4 +86,4 @@ export default defineConfig({
     css: false,
     restoreMocks: true,
   },
-})
+}))

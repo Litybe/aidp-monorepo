@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { API_BASE } from '../../../api/client'
+import { apiBase } from '../../../api/base'
 import { runFileUrl } from '../../../api/actions'
 import type { PrFileEntry } from '../../../api/types'
 import { AuthImage } from '../../../components/AuthImage'
@@ -22,7 +22,7 @@ export function zoomFor(width: number, height: number, box = ZOOM_BOX_DESKTOP): 
 /** The file as it is at a commit of the repository, through the daemon (the repository is private). */
 export function headFileUrl(repo: string, sha: string, path: string): string {
   const raw = `https://raw.githubusercontent.com/${repo}/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`
-  return `${API_BASE}/github/asset?url=${encodeURIComponent(raw)}`
+  return `${apiBase()}/github/asset?url=${encodeURIComponent(raw)}`
 }
 
 const PIXELATED = { imageRendering: 'pixelated' } as const
