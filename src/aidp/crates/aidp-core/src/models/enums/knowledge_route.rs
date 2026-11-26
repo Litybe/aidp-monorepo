@@ -8,6 +8,7 @@ pub enum KnowledgeRoute {
     Art,
     Map,
     Doc,
+    Audio,
     Tooling,
 }
 
@@ -19,6 +20,7 @@ impl KnowledgeRoute {
             Self::Art => "art",
             Self::Map => "map",
             Self::Doc => "doc",
+            Self::Audio => "audio",
             Self::Tooling => "tooling",
         }
     }

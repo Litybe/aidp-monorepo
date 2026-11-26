@@ -72,6 +72,7 @@ export function isBug(ticket: Ticket): boolean {
 const ART = new Set(['pixelart', 'art', 'sprite'])
 const MAP = new Set(['map', 'ldtk', 'level', 'salle'])
 const DOC = new Set(['doc', 'bible', 'documentation'])
+const AUDIO = new Set(['audio', 'sfx', 'music'])
 
 /** The route of a ticket: the daemon's `route`, else the first matching label (§3.1), else code. */
 export function routeOf(ticket: Ticket): TicketRoute {
@@ -80,6 +81,7 @@ export function routeOf(ticket: Ticket): TicketRoute {
     if (ART.has(label) || label.startsWith('pixel:') || label.startsWith('asset:')) return 'art'
     if (MAP.has(label)) return 'map'
     if (DOC.has(label)) return 'doc'
+    if (AUDIO.has(label)) return 'audio'
   }
   return 'code'
 }
@@ -89,6 +91,7 @@ export const ROUTE_ICON: Record<TicketRoute, { icon: string; label: string }> = 
   art: { icon: '◐', label: 'Art' },
   map: { icon: '▦', label: 'Map' },
   doc: { icon: '≡', label: 'Doc' },
+  audio: { icon: '♪', label: 'Audio' },
 }
 
 /** `#n` of the card: the GitHub number, else the digits of the key (`GH-214`). */
