@@ -71,6 +71,7 @@ describe('routeOf and ticketNumber', () => {
     expect(routeOf(t({ labels: ['bug', 'pixel:ui'] }))).toBe('art')
     expect(routeOf(t({ labels: ['ldtk'] }))).toBe('map')
     expect(routeOf(t({ labels: ['bible'] }))).toBe('doc')
+    expect(routeOf(t({ labels: ['sfx'] }))).toBe('audio')
     expect(routeOf(t({ labels: ['feature'] }))).toBe('code')
   })
 

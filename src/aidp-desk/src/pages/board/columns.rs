@@ -14,11 +14,12 @@ pub fn is_bug(t: &Ticket) -> bool {
         || t.labels.iter().any(|l| l.eq_ignore_ascii_case("bug"))
 }
 
-pub const ROUTES: [(&str, &str); 4] = [
+pub const ROUTES: [(&str, &str); 5] = [
     ("code", "Code"),
     ("art", "Art"),
     ("map", "Map"),
     ("doc", "Doc"),
+    ("audio", "Audio"),
 ];
 
 /// Title without its `feat(art): ` prefix.

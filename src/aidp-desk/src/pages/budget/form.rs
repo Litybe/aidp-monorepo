@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-pub const CEILING_KEYS: [&str; 5] = ["code", "art", "map", "doc", "default"];
+pub const CEILING_KEYS: [&str; 6] = ["code", "art", "map", "audio", "doc", "default"];
 const NOT_A_NUMBER: &str = "nombre attendu";
 pub const SAVE_ID: &str = "budget:save";
 

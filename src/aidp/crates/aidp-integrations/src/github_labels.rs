@@ -27,10 +27,15 @@ const READ_LIMIT: &str = "500";
 
 /// Route and priority labels the plan's §3.1 routing rules look for, besides the state labels:
 /// `(name, colour, description)`.
-const ROUTE_LABELS: [(&str, &str, &str); 6] = [
+const ROUTE_LABELS: [(&str, &str, &str); 7] = [
     ("code", "1d76db", "aidp : route code"),
     ("art", "d876e3", "aidp : route art"),
     ("map", "0e8a16", "aidp : route map (LDtk)"),
+    (
+        "audio",
+        "5319e7",
+        "aidp : route audio (Pixellab musique/SFX)",
+    ),
     ("doc", "0075ca", "aidp : route doc (BIBLE, Docs)"),
     ("prio:high", "b60205", "aidp : passe devant dans la file"),
     ("prio:low", "c5def5", "aidp : passe derrière dans la file"),

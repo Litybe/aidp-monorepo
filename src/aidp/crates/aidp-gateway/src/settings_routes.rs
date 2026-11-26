@@ -561,7 +561,7 @@ fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> 
                 Some(route) => {
                     result.insert(key.clone(), json!(route.as_str()));
                 }
-                None => issues.push(issue(path, "must be code, art, map or doc")),
+                None => issues.push(issue(path, "must be code, art, map, doc or audio")),
             }
         } else if blank(child) {
             issues.push(issue(path, "must be a non-empty text"));
@@ -707,7 +707,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
         let Some(known) = BudgetRoute::parse(route) else {
             issues.push(issue(
                 route_path,
-                "unknown route, expected code, art, map or doc",
+                "unknown route, expected code, art, map, doc or audio",
             ));
             continue;
         };

@@ -1017,7 +1017,7 @@ The bucket `key` depends on `groupBy`:
 | `ticket` | the session's `origin.ref`, which is the ticket key (`GH-<n>`) for the sessions of a flow | The literal `"unknown"` for a session with no `origin.ref`. |
 | `model` | the session's `model` | The literal `"unknown"` when the session pinned none. |
 | `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from the `run_stages` rows of the runs of the ticket (`runs.feature`); a stage bucket counts stage rows, not sessions. |
-| `route` | the route of the ticket (`code`, `art`, `map`, `doc`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
+| `route` | the route of the ticket (`code`, `art`, `map`, `doc`, `audio`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
 
 Ordering: `day` buckets sort ascending by key; every other grouping sorts by `totalTokens`
 descending, then by key ascending. A session with no `usage` still counts as one session and still
@@ -1214,7 +1214,7 @@ models:
 (`model_policy.rs`): `aidp run start --stage-model STAGE=TIER` first, then the policy of the ticket's
 route, then the template's `model:`. The stage ids are `prepare`, `plan`, `implement`, `repro`,
 `review`, `verdict`, `fix`, `test`, `report`, `brief`, `generate`, `animate`, `import`, `graph`,
-`rooms`, `write`; the routes `code`, `art`, `map`, `doc`.
+`rooms`, `write`; the routes `code`, `art`, `map`, `doc`, `audio`.
 
 ## Queue endpoints — Lot 4a
 
@@ -1270,7 +1270,7 @@ Gains `sessions.queued` — the total queue depth across every project — along
 |---|---|
 | `GET /api/tickets?status=&service=&source=` | Bare array of public ticket frontmatter (no body), in dequeue order. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` carries `flowSummary` as in the list. |
-| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
+| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`, `audio`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` has the same fields as a list element. |
 | `POST /api/tickets/sync?source=github` | Mirrors the open issues of `github.repos` now: the work of `aidp ticket sync`. Optional `repo=owner/name`, `limit=N`, `dry_run=1`. `200` the report `{source, repos, created, updated, cancelled, unrouted, triaged, unchanged, labels_pushed, errors, labels_seen, dry_run, duration_ms}`; `400` an unknown `source` or no configured repository; `503` no vault. The daemon also runs it every `github.sync_minutes` and writes the state labels back after each dispatcher tick. |
 | `POST /api/tickets` | Create a local ticket — the body of `aidp ticket new`. |
@@ -2885,7 +2885,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 ```json
 {
   "models": { "code": { "report": "haiku", "review": "sonnet" }, "art": { "review": "sonnet" } },
-  "routes": ["code", "art", "map", "doc"],
+  "routes": ["code", "art", "map", "doc", "audio"],
   "stages": ["prepare", "plan", "implement", "repro", "review", "verdict", "fix", "test", "report", "brief", "generate", "animate", "import", "graph", "rooms", "write"],
   "tiers": ["haiku", "sonnet", "opus", "fable"]
 }
@@ -2997,7 +2997,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 }
 ```
 
-Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
+Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`, `audio`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
 
 ## Runtime MCP configurations
 

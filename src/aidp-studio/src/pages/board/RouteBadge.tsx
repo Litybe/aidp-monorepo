@@ -7,6 +7,7 @@ const ROUTE_STYLE: Record<TicketRoute, { icon: IconName; className: string }> = 
   art: { icon: 'art', className: 'bg-fuchsia-950/60 text-fuchsia-300' },
   map: { icon: 'map', className: 'bg-emerald-950/60 text-emerald-300' },
   doc: { icon: 'doc', className: 'bg-amber-950/60 text-amber-300' },
+  audio: { icon: 'audio', className: 'bg-violet-950/60 text-violet-300' },
 }
 
 /** The route of a ticket as a small tinted square with its icon; the label stays for readers. */
