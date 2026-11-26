@@ -1,12 +1,11 @@
 name: android
 
+# Only when a merged PR changes the Android app.
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - 'src/aidp-android/**'
-      - 'src/aidp-studio/**'
-      - '.github/workflows/android.yml'
 
 jobs:
   apk:
