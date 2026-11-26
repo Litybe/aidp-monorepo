@@ -1,0 +1,170 @@
+import { Link, useParams } from '@tanstack/react-router'
+import { memo, useEffect, useRef, useState } from 'react'
+import { apiPost, routes, useApiAction } from '../../api/actions'
+import { useSession } from '../../api/f1queries'
+import type { AskQuestion, StreamLine } from '../../api/types'
+import { FeedbackLine } from '../../components/ActionControls'
+import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Icon } from '../../components/ui/Icon'
+import { Markdown } from '../issue/markdown'
+import { QuestionForm } from '../issue/SessionPanel'
+import { useSessionStream } from '../issue/stream'
+import { SessionStatusPill } from './SessionStatus'
+
+/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`models/constants/claude_permissions.rs`). */
+const PERMISSION_QUESTION = 'Allow this Claude action?'
+const ALLOW = 'Allow'
+const DENY = 'Deny'
+/** The longest tool description (name and JSON input) shown in a permission prompt. */
+const PERMISSION_DETAIL_CHARS = 600
+
+/** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
+export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
+  const [only] = questions
+  if (questions.length !== 1 || only?.question !== PERMISSION_QUESTION) return null
+  const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
+  return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
+}
+
+function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
+  const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
+  return (
+    <section className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3" aria-label="Demande d'autorisation">
+      <p className="text-sm text-amber-200">Claude demande l'autorisation d'utiliser un outil.</p>
+      <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink-soft">{detail}</pre>
+      <div className="flex gap-2">
+        <button type="button" className={`${BUTTON_PRIMARY} min-h-11 flex-1`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
+          Autoriser
+        </button>
+        <button type="button" className={`${BUTTON_DANGER} min-h-11 flex-1`} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
+          Refuser
+        </button>
+      </div>
+      <FeedbackLine feedback={reply.feedback} />
+    </section>
+  )
+}
+
+const Message = memo(function Message({ line }: { line: StreamLine }) {
+  switch (line.kind) {
+    case 'user':
+      return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{line.text}</li>
+    case 'text':
+      return (
+        <li className="max-w-[95%] rounded-card border border-line bg-card px-3 py-2">
+          <Markdown source={line.text} />
+        </li>
+      )
+    case 'tool':
+      return <li className="truncate font-mono text-xs text-accent">{`› ${line.text}`}</li>
+    case 'question':
+      return <li className="text-xs text-amber-300">{`? ${line.text}`}</li>
+    default:
+      return <li className="text-center text-xs text-ink-faint">{line.text}</li>
+  }
+})
+
+function Composer({ sessionId, running, busy }: { sessionId: string; running: boolean; busy: boolean }) {
+  const [text, setText] = useState('')
+  const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
+  const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(sessionId)))
+  return (
+    <form
+      className="shrink-0 space-y-1"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (running && text.trim() !== '') {
+          reply.run({ text: text.trim() })
+          setText('')
+        }
+      }}
+    >
+      <div className="flex items-end gap-2">
+        <textarea
+          aria-label="Message à Claude"
+          className={`${INPUT} min-h-11 min-w-0 flex-1`}
+          rows={2}
+          disabled={!running}
+          placeholder={running ? 'Votre message…' : 'Session terminée'}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        {busy ? (
+          <button type="button" className={`${BUTTON} min-h-11`} disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
+            Interrompre
+          </button>
+        ) : null}
+        <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={!running || text.trim() === '' || reply.feedback.pending}>
+          Envoyer
+        </button>
+      </div>
+      <FeedbackLine feedback={reply.feedback} />
+      <FeedbackLine feedback={interrupt.feedback} />
+    </form>
+  )
+}
+
+/** How far from the bottom the list still follows new messages. */
+const FOLLOW_SLACK_PX = 80
+
+/** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
+export default function SessionPage() {
+  const { id = '' } = useParams({ strict: false })
+  const info = useSession(id)
+  const session = info.data
+  const stream = useSessionStream(id, session !== undefined)
+  const list = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  useEffect(() => {
+    const element = list.current
+    if (element && following.current) element.scrollTop = element.scrollHeight
+  }, [stream.lines])
+  if (info.isError) return <EmptyState icon="alert" title="Session introuvable." hint={info.error.message} />
+  if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
+  const questions = session.pendingQuestion?.questions
+  const permission = questions ? permissionOf(questions) : null
+  const running = session.status === 'running'
+  const lastKind = stream.lines.at(-1)?.kind
+  const busy = running && !questions && lastKind !== 'result' && lastKind !== 'done'
+  return (
+    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2">
+      <header className="flex shrink-0 items-center gap-2">
+        <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
+          <Icon name="chevronLeft" size={16} />
+        </Link>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
+        <SessionStatusPill status={session.status} />
+      </header>
+      <div
+        ref={list}
+        role="log"
+        aria-label="Conversation"
+        className="min-h-0 flex-1 overflow-auto"
+        onScroll={(event) => {
+          const element = event.currentTarget
+          following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX
+        }}
+      >
+        <ol className="flex flex-col gap-2">
+          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} /> : null}
+          {stream.lines.map((line) => (
+            <Message key={line.id} line={line} />
+          ))}
+        </ol>
+        {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
+        {busy ? (
+          <p className="mt-2 text-xs text-ink-faint" role="status">
+            Claude travaille…
+          </p>
+        ) : null}
+      </div>
+      {permission ? (
+        <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
+      ) : questions ? (
+        <QuestionForm sessionId={id} questions={questions} />
+      ) : null}
+      <Composer sessionId={id} running={running} busy={busy} />
+    </div>
+  )
+}

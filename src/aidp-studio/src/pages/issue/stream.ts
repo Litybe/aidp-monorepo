@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { authFetch } from '../../api/auth'
 import { apiBase } from '../../api/base'
 import type { StreamLine, StreamLineKind } from '../../api/types'
 import { Ring } from '../../lib/ring'
@@ -9,7 +10,10 @@ export const STREAM_CAPACITY = 300
 /** One line is cut past this size (a tool result can be huge). */
 export const LINE_MAX_CHARS = 600
 
-const clip = (text: string): string => (text.length > LINE_MAX_CHARS ? `${text.slice(0, LINE_MAX_CHARS)}…` : text)
+/** A chat message (the agent's answer, the user's message) keeps more than a feed line. */
+export const MESSAGE_MAX_CHARS = 4000
+
+const clip = (text: string, max = LINE_MAX_CHARS): string => (text.length > max ? `${text.slice(0, max)}…` : text)
 
 interface Block {
   type?: string
@@ -40,11 +44,41 @@ export function eventTime(data: unknown, fallback: number): number {
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
 
-/** Turns one session event (stream-json, as the daemon forwards it) into display lines. */
+const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** One event the daemon recorded (`GET /api/sessions/:id/stream` frame `{type: "event", event}`, `kind` is snake_case). */
+function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>[] {
+  const text = stringOf(event['text'])
+  switch (event['kind']) {
+    case 'text':
+      return text ? [{ kind: 'text', text: clip(text, MESSAGE_MAX_CHARS) }] : []
+    case 'user_message':
+      return text ? [{ kind: 'user', text: clip(text, MESSAGE_MAX_CHARS) }] : []
+    case 'tool_use':
+      return [{ kind: 'tool', text: summariseTool(stringOf(event['name']) || 'outil', event['input']) }]
+    case 'question': {
+      const questions = event['questions']
+      const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
+      return [{ kind: 'question', text: clip(first || 'question') }]
+    }
+    case 'turn_end':
+      return [{ kind: 'result', text: event['isError'] === true ? `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` : 'tour terminé' }]
+    case 'error':
+      return [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['message']))}` }]
+    default:
+      return []
+  }
+}
+
+/** Turns one stream frame (the daemon's recorded events, or stream-json as it forwards it) into display lines. */
 export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
   const event = asRecord(data)
   if (!event) return []
   const type = event['type']
+  if (type === 'event') {
+    const recorded = asRecord(event['event'])
+    return recorded ? linesOfRecorded(recorded) : []
+  }
   if (type === 'done') return [{ kind: 'done', text: `session terminée (${String(event['status'] ?? '?')})` }]
   if (type === 'result') {
     const result = typeof event['result'] === 'string' ? event['result'] : ''
@@ -85,6 +119,29 @@ export class StreamBuffer {
   }
 }
 
+/**
+ * Minimal SSE reader: `push` takes decoded chunks (cut anywhere, even mid-line) and returns the
+ * `data` of each completed event. Comments (`: ping`) and other fields are ignored: the daemon
+ * only sends `data: <json>` frames separated by a blank line.
+ */
+export class SseParser {
+  private pending = ''
+  push(chunk: string): string[] {
+    this.pending += chunk
+    const blocks = this.pending.split(/\r?\n\r?\n/)
+    this.pending = blocks.pop() ?? ''
+    const out: string[] = []
+    for (const block of blocks) {
+      const data = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(line.startsWith('data: ') ? 6 : 5))
+      if (data.length > 0) out.push(data.join('\n'))
+    }
+    return out
+  }
+}
+
 export interface StreamState {
   lines: StreamLine[]
   /** Epoch ms of the last event received (null before the first). */
@@ -97,7 +154,7 @@ export interface StreamState {
 const FLUSH_MS = 300
 
 /**
- * Follows `GET /api/sessions/:id/stream` (SSE). Lines go into a bounded ring and reach React at
+ * Follows `GET /api/sessions/:id/stream` (SSE read with an authenticated `fetch`). Lines go into a bounded ring and reach React at
  * most every 300 ms; a hidden tab closes the stream (no work in the background) and a visible
  * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
  */
@@ -106,7 +163,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
-    let source: EventSource | null = null
+    let controller: AbortController | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let status: StreamState['status'] = 'open'
     let buffer = new StreamBuffer()
@@ -121,43 +178,66 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       timer ??= setTimeout(publish, FLUSH_MS)
     }
     const close = () => {
-      source?.close()
-      source = null
+      controller?.abort()
+      controller = null
+    }
+    const handle = (raw: string) => {
+      try {
+        const data = JSON.parse(raw) as unknown
+        const at = eventTime(data, Date.now())
+        lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
+        const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
+        buffer.push(lines)
+        lastKind = lines.at(-1)?.kind ?? null
+        if (lines.some((line) => line.kind === 'done')) {
+          status = 'ended'
+          close()
+        }
+      } catch {
+        return
+      }
+      schedule()
+    }
+    // `fetch` rather than `EventSource`: only `fetch` can send the `Authorization` header (the token never goes in the URL).
+    const read = async (current: AbortController) => {
+      const fail = () => {
+        if (current.signal.aborted) return
+        status = buffer.total > 0 ? 'ended' : 'unavailable'
+        close()
+        schedule()
+      }
+      try {
+        const response = await authFetch(`${apiBase()}/sessions/${encodeURIComponent(sessionId)}/stream`, {
+          headers: { Accept: 'text/event-stream' },
+          signal: current.signal,
+        })
+        if (!response.ok || !response.body) return fail()
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        const parser = new SseParser()
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) return fail()
+          if (current.signal.aborted) return
+          for (const raw of parser.push(decoder.decode(value, { stream: true }))) handle(raw)
+        }
+      } catch {
+        fail()
+      }
     }
     const open = () => {
       buffer = new StreamBuffer()
       lastEventAt = null
       lastKind = null
       status = 'open'
-      source = new EventSource(`${apiBase()}/sessions/${encodeURIComponent(sessionId)}/stream`)
-      source.onmessage = (message: MessageEvent<string>) => {
-        try {
-          const data = JSON.parse(message.data) as unknown
-          const at = eventTime(data, Date.now())
-          lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
-          const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
-          buffer.push(lines)
-          lastKind = lines.at(-1)?.kind ?? null
-          if (lines.some((line) => line.kind === 'done')) {
-            status = 'ended'
-            close()
-          }
-        } catch {
-          return
-        }
-        schedule()
-      }
-      source.onerror = () => {
-        status = buffer.total > 0 ? 'ended' : 'unavailable'
-        close()
-        schedule()
-      }
+      controller = new AbortController()
+      void read(controller)
       schedule()
     }
     const onHidden = (hidden: boolean) => {
       if (hidden) {
         close()
-      } else if (source === null && status === 'open') {
+      } else if (controller === null && status === 'open') {
         open()
       }
     }

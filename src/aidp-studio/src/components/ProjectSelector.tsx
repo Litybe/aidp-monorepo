@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { useProjects } from '../api/queries'
 import { Icon } from './ui/Icon'
 
@@ -12,18 +12,37 @@ function readStored(): string | null {
   }
 }
 
+const listeners = new Set<() => void>()
+let memory: string | null = null
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 function writeStored(projectId: string): void {
+  memory = projectId
   try {
     localStorage.setItem(STORAGE_KEY, projectId)
   } catch {
     // Private mode or storage disabled: the choice lasts for this page only.
   }
+  for (const listener of listeners) listener()
+}
+
+const readSelected = () => memory ?? readStored()
+
+/** Id of the project picked in the selector (the first one by default); null while none is registered. */
+export function useCurrentProject(): string | null {
+  const selected = useSyncExternalStore(subscribe, readSelected, () => null)
+  const list = useProjects().data ?? []
+  return (list.find((project) => project.id === selected) ?? list[0])?.id ?? null
 }
 
 /** The registered repositories (`GET /api/projects`); a plain label when there is none. */
 export function ProjectSelector({ className = '' }: { className?: string }) {
   const projects = useProjects()
-  const [selected, setSelected] = useState<string | null>(readStored)
+  const selected = useSyncExternalStore(subscribe, readSelected, () => null)
   const list = projects.data ?? []
   if (list.length === 0) {
     return (
@@ -41,10 +60,7 @@ export function ProjectSelector({ className = '' }: { className?: string }) {
         aria-label="Projet"
         className="w-full cursor-pointer rounded-md border border-line bg-canvas py-1 pl-7 pr-7 text-xs font-medium text-ink hover:border-line-strong"
         value={current?.id ?? ''}
-        onChange={(event) => {
-          setSelected(event.target.value)
-          writeStored(event.target.value)
-        }}
+        onChange={(event) => writeStored(event.target.value)}
       >
         {list.map((project) => (
           <option key={project.id} value={project.id}>

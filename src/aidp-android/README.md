@@ -22,7 +22,7 @@ Au premier lancement, l'app demande l'adresse du daemon (ex. `http://192.168.1.1
 ## Récupérer l'APK
 
 Workflow GitHub `android` (`.github/workflows/android.yml`) : lancé au merge sur `main` d'une PR qui
-modifie `src/aidp-android/**`. L'artefact `aidp-debug-apk` contient un APK debug (aarch64),
+modifie `src/aidp-android/**` ou `src/aidp-studio/**` (le front est embarqué dans l'APK). L'artefact `aidp-debug-apk` contient un APK debug (aarch64),
 signé avec `debug.keystore` (versionné, même clé à chaque build : un nouvel APK s'installe par-dessus
 l'ancien sans perdre l'adresse ni le jeton), HTTP en clair autorisé. Mise à jour manuelle : télécharger
 l'artefact et installer l'APK.
