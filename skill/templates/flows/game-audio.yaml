@@ -1,0 +1,50 @@
+# Game audio development lane: audio asset issue (music, music loop, sound effect) to the `awaiting-merge` status ("A merge").
+# Claim, worktree and branch, audio-produce. No automatic review: agents cannot listen, the human validates by ear at the
+# merge approval. Then the PR is marked ready, the issue gets the `aidp:awaiting-merge` label and the human step
+# merge_approval waits (the board's merge button); approve runs `gh.merge` (merge-conflict fallback, `blocked` after
+# settings.max_merge_rounds), then the issue gets `aidp:done`, the worktree is removed and the flow ends `done`.
+# No Unity test lane. Workspace: the default one, a worktree per ticket (several dev flows run in parallel, up to `dispatcher.slots`).
+# Labels `aidp:*` are set by gh.issue_label. Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_merge_rounds.
+# Start with POST /api/tickets/:key/flow {"flow": "game-audio"}; routing: `pixelhood-audio: { route: audio, flow: game-audio }`.
+id: game-audio
+version: 1
+inputs:
+  ticket: { required: true }
+settings:
+  max_merge_rounds: 2
+# Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
+# assumes `outputs` for the skipped ones, so the conditions after it hold.
+entries:
+  merge: { step: ready, keep: [worktree, branch] }
+steps:
+  - { id: claim, kind: action, use: gh.issue_label, with: { state: in-progress }, phase: Préparation }
+  - { id: worktree, kind: action, use: git.worktree, phase: Préparation }
+  - { id: branch, kind: action, use: git.branch, phase: Préparation }
+  - id: produce
+    kind: pipeline
+    use: audio-produce
+    phase: Réalisation
+    pushes: true
+  - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before. No review step: nothing to pass.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Écouter l'audio (fichiers de la PR) puis merger la PR ?", choices: [approve], when: "steps.policy.outputs.auto_merge != true" }
+  # Merge with a conflict fallback, as in game-art: `gh.merge` reports `conflict: true` instead of failing; the next round
+  # runs `merge-conflict` and merges again. Still not merged after settings.max_merge_rounds: label `blocked`, run escalated.
+  # Loop `max` is a literal: keep it equal to settings.max_merge_rounds.
+  - id: merge_loop
+    kind: loop
+    phase: Merge
+    max: 2
+    until: "steps.merge.outputs.merged == true || !(steps.merge_loop.iteration < settings.max_merge_rounds)"
+    body:
+      - { id: merge_fix, kind: pipeline, use: merge-conflict, pushes: true, when: "steps.merge.outputs.conflict == true" }
+      - { id: merge, kind: action, use: gh.merge }
+  - { id: merge_blocked, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.merge.outputs.merged != true" }
+  - { id: merge_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "Conflit de merge non résolu : issue bloquée" }, when: "steps.merge.outputs.merged != true" }
+  - { id: done, kind: action, use: gh.issue_label, with: { state: done }, phase: Merge }
+  - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

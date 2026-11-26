@@ -179,6 +179,7 @@ et dit dans un commentaire d'issue) → `merge_approval` humain → `gh.merge` �
 |---|---|---|---|---|---|
 | `game-code` | `unity-implement` | `unity-review` ⇄ `unity-fix` | `to-test` | `game-test-code` | `unity-test` ⇄ `unity-fix` |
 | `game-art` | `art-produce` | `art-review` ⇄ `art-fix` | `to-test` | `game-test-art` | `art-headless` ⇄ `art-fix` (sans éditeur, `.meta` créés par `scripts/unity_meta.py` et commités) |
+| `game-audio` | `audio-produce` (`audio-director`, `audio-producer`; copier `agents/audio-*.md` dans `~/.claude/agents` comme les agents `pixel-*`) | aucune (l'humain écoute au merge) | merge | aucun | aucun |
 | `game-map` | `map-produce` | `map-review` ⇄ `map-fix` | `to-test` | `game-test-map` | `map-headless` ⇄ `map-fix` (sans éditeur) |
 | `game-doc` | `doc-write` | `doc-review` ⇄ `doc-fix` | merge | aucun | aucun |
 

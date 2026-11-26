@@ -169,6 +169,10 @@ pub const BUDGET_FIELDS: &[SettingField] = &[
         kind: FieldKind::Tokens,
     },
     SettingField {
+        path: &["budget", "per_ticket", "audio"],
+        kind: FieldKind::Tokens,
+    },
+    SettingField {
         path: &["budget", "per_ticket", "default"],
         kind: FieldKind::Tokens,
     },

@@ -472,7 +472,7 @@ neither flag is passed explicitly.
 | `template` | the pipeline a session runs |
 | `flow` | the delivery flow the dispatcher starts for the ticket instead of a session (`POST /api/tickets/:key/flow` starts the same one); a ticket with a `flow` needs no `template` |
 | `track` | the run depth: `quick`, `standard`, `deep`, or `bug` (the failing repro test first) |
-| `route` | the family the mirror shows (`code`, `art`, `map`, `doc`; the entry name when absent), carried by the API as `route` |
+| `route` | the family the mirror shows (`code`, `art`, `map`, `doc`, `audio`; the entry name when absent), carried by the API as `route` |
 
 In `rules:`, `route:` is a synonym of `service:`. For a GitHub mirror the rule names the route: the
 mirror stays filed under its repository's service. An issue with no label that matches any
@@ -586,7 +586,7 @@ Verbs for the flows (the actions `gh.issue_label` and `gh.issue_comment` call th
 
 `aidp gh labels-migrate --repo O/N [--apply]` (script `scripts/migrate-github-labels.ps1`) brings an
 existing repository to this vocabulary. It is a dry run unless `--apply`: it creates the missing
-labels (the eleven `aidp:*`, `code`, `art`, `map`, `doc`, `prio:high`, `prio:low`), turns
+labels (the eleven `aidp:*`, `code`, `art`, `map`, `doc`, `audio`, `audio`, `prio:high`, `prio:low`), turns
 `aidp:need-fix` into `aidp:fixing`, and `aidp:done` on an open issue closed by an open PR into
 `aidp:awaiting-merge`.
 

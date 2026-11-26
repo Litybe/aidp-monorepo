@@ -311,7 +311,10 @@ fn the_model_policy_is_read_replaced_and_dropped() {
     let vault = vault_with(Some(CONFIG), None);
     let read_back = read(vault.path(), SettingsSection::Models).unwrap();
     assert_eq!(read_back["models"], json!({}));
-    assert_eq!(read_back["routes"], json!(["code", "art", "map", "doc"]));
+    assert_eq!(
+        read_back["routes"],
+        json!(["code", "art", "map", "doc", "audio"])
+    );
     assert_eq!(
         read_back["tiers"],
         json!(["haiku", "sonnet", "opus", "fable"])
