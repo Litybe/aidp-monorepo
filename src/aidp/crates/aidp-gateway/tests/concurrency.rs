@@ -6,6 +6,7 @@
 use aidp_gateway::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
+    TOO_MANY_STREAMS_MESSAGE,
 };
 use aidp_testkit::{pid_alive, EnvGuard, FakeClaude, FakeClaudeConfig, TempWorkspace};
 use serde_json::{json, Value};
@@ -782,7 +783,7 @@ fn scenario_7c_streams_beyond_the_installed_budget_get_503() {
         daemon.port
     )
     .expect("write refused SSE request");
-    let received = read_until_marker(&mut refused, TOO_MANY_REQUESTS_MESSAGE);
+    let received = read_until_marker(&mut refused, TOO_MANY_STREAMS_MESSAGE);
     assert!(
         received.starts_with(HTTP_SERVICE_UNAVAILABLE_PREFIX),
         "third stream was not refused with 503: {received}"

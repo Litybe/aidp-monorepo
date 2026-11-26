@@ -1935,7 +1935,9 @@ impl Dispatcher {
         // A pause written after this tick read the config wins: re-read it under `pause_lock`.
         let _pause_guard = lock(&self.pause_lock);
         let mut state = state.clone();
-        let paused = aidp_tickets::config::load(&self.vault_root).dispatcher.paused;
+        let paused = aidp_tickets::config::load(&self.vault_root)
+            .dispatcher
+            .paused;
         if state.paused != paused {
             state.paused = paused;
             state.mode = if paused {
