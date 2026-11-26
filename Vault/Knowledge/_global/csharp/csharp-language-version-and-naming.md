@@ -5,7 +5,7 @@ tags: [csharp9, naming, immutability, sealed, methods]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -15,7 +15,7 @@ source: skill:unity-csharp-dev
 
 Unity 6 et antérieur compile en **C# 9**. Lire `ProjectSettings/ProjectVersion.txt` et `Assets/csc.rsp` avant d'écrire.
 
-- Autorisés : `switch` expression, pattern matching (`is not null`, `and`/`or`), `new()` target-typed, `using var`, static local functions, `init` (avec un shim `IsExternalInit`).
+- Autorisés : `switch` expression, pattern matching (`is not null` : types C# purs seulement, jamais sur un `UnityEngine.Object`, cf. null-checks-unity-objects ; `and`/`or`), `new()` target-typed, `using var`, static local functions, `init` (avec un shim `IsExternalInit`).
 - Interdits tant que `csc.rsp` ne monte pas la version : namespace file-scoped, primary constructor, collection expression `[]`, `required`, raw string literals.
 - `record` : à éviter, Unity ne le sérialise pas ; préférer `readonly struct` ou une classe `[Serializable]`.
 

@@ -53,6 +53,17 @@ describe('InboxPage', () => {
     expect(await screen.findByLabelText('Réponse : Quel style ?')).toBeInTheDocument()
   })
 
+  it('shows the gate context of a decision', async () => {
+    mockApi({
+      'GET /inbox': { body: [merge] },
+      'GET /tickets': { body: [] },
+      'GET /flows/GH-12': { body: { key: 'GH-12', status: 'waiting_human', steps: {}, def: { id: 'f', version: 1, steps: [] }, inbox: [{ id: 'i', step: 'merge_gate', iteration: 1, created_at: 'x', prompt: 'Merger', context: { from_step: 'spec', spec_issues: ['Cas limite manquant'] } }] } },
+    })
+    renderPage(InboxPage)
+    expect(await screen.findByText('Cas limite manquant')).toBeInTheDocument()
+    expect(screen.getByText('À corriger')).toBeInTheDocument()
+  })
+
   it('answers a session question with the answers body', async () => {
     const calls = mockApi({
       'GET /inbox': { body: [question] },

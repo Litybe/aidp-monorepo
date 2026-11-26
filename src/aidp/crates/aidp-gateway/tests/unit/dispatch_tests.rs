@@ -5,14 +5,18 @@ const STAGE_NAME: &str = "fix";
 const RUN_DIR: &str = "run-dir";
 const VAULT_ROOT: &str = "vault";
 
-/// A non-autonomous session carries only the run id and the stage name.
+/// A non-autonomous session carries the run id, the stage name and the advisor switch-off.
 #[test]
 fn session_env_exports_run_and_stage() {
     let env = session_env(RUN_ID, STAGE_NAME, false);
     assert_eq!(env.get(ENV_RUN).map(String::as_str), Some(RUN_ID));
     assert_eq!(env.get(ENV_STAGE).map(String::as_str), Some(STAGE_NAME));
+    assert_eq!(
+        env.get(ENV_DISABLE_ADVISOR).map(String::as_str),
+        Some(ENV_DISABLE_ADVISOR_ENABLED)
+    );
     assert_eq!(env.get(AUTONOMOUS_ENV), None);
-    assert_eq!(env.len(), 2);
+    assert_eq!(env.len(), 3);
 }
 
 /// An autonomous run exports the autonomous switch to its stage sessions.
@@ -24,7 +28,7 @@ fn session_env_exports_autonomous_switch_for_autonomous_run() {
         Some(AUTONOMOUS_ENABLED)
     );
     assert_eq!(env.get(ENV_RUN).map(String::as_str), Some(RUN_ID));
-    assert_eq!(env.len(), 3);
+    assert_eq!(env.len(), 4);
 }
 
 const DEFAULT_MODE: &str = "default";

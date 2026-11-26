@@ -3,7 +3,7 @@ use super::flow::is_active;
 use super::pr::PrFacts;
 use super::ticket::{column_of, FORCE_TARGETS};
 use super::unblock::{
-    can_abort, step_error_message, to_dev_body, to_test_body, FlowFacts, Recovery,
+    can_abort, context_lines, step_error_message, to_dev_body, to_test_body, FlowFacts, Recovery,
 };
 use super::util::enc;
 use crate::actions::ActionState;
@@ -157,7 +157,7 @@ fn manual_form(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, key: &str) {
         let name = ui.add(
             egui::TextEdit::singleline(&mut st.manual_name)
                 .hint_text("ex. fix-review")
-                .desired_width(180.0),
+                .desired_width(ui.available_width().min(180.0)),
         );
         let ready = !st.manual_name.trim().is_empty();
         let submit = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -236,6 +236,17 @@ pub fn gate_actions(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
     });
 }
 
+/// Labelled reasons (see `context_lines`), shown above the decision buttons.
+pub fn context_block(ui: &mut Ui, lines: &[(&str, String)]) {
+    let t = theme::get();
+    for (label, text) in lines {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("{label} :")).family(theme::bold_family()));
+            ui.label(RichText::new(text).color(t.ink_soft));
+        });
+    }
+}
+
 /// The decision a human step waits for: prompt, then the buttons. Nothing otherwise.
 pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
     let Some(current) = flow.current.as_deref() else {
@@ -244,11 +255,12 @@ pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
     if flow.steps.get(current).map(|s| s.status.as_str()) != Some("waiting_human") {
         return;
     }
-    let prompt = flow
-        .inbox
-        .iter()
-        .rfind(|i| i.step == current)
-        .and_then(|i| i.prompt.clone());
+    let item = flow.inbox.iter().rfind(|i| i.step == current);
+    let lines = item
+        .and_then(|i| i.context.as_ref())
+        .map(context_lines)
+        .unwrap_or_default();
+    let prompt = item.and_then(|i| i.prompt.clone());
     let t = theme::get();
     egui::Frame::new()
         .fill(Tone::Human.soft())
@@ -257,7 +269,7 @@ pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
         .inner_margin(theme::PAD as i8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 super::util::status_dot(ui, super::flow::IconStatus::Human);
                 ui.label(
                     RichText::new("Validation requise : ").family(crate::theme::bold_family()),
@@ -265,8 +277,10 @@ pub fn gate_card(ui: &mut Ui, cx: &mut Cx, flow: &IssueFlow) {
                 ui.label(RichText::new(current).monospace());
             });
             if let Some(p) = prompt {
+                ui.label(RichText::new("Action à approuver").family(theme::bold_family()));
                 ui.label(RichText::new(p).color(t.ink_soft));
             }
+            context_block(ui, &lines);
             gate_actions(ui, cx, flow);
         });
 }
@@ -390,6 +404,7 @@ pub fn unblock_block(
     st: &mut ActionsState,
     ticket: &Ticket,
     facts: Option<&FlowFacts>,
+    flow: Option<&IssueFlow>,
     r: &Recovery,
 ) {
     if !r.needed {
@@ -405,6 +420,17 @@ pub fn unblock_block(
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Débloquer").family(crate::theme::bold_family()));
             ui::muted(ui, "Un flow mort empêche le dispatcher de reprendre le ticket tant qu'il existe : annule-le, puis remets le ticket dans la bonne voie.");
+            if let Some(s) = flow
+                .and_then(|f| f.current.as_ref().and_then(|c| f.steps.get(c)))
+                .filter(|s| matches!(s.status.as_str(), "failed" | "escalated"))
+            {
+                let ctx: Value = ["escalations", "blocked_reason"]
+                    .iter()
+                    .filter_map(|k| Some((k.to_string(), s.outputs.get(*k)?.clone())))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+                context_block(ui, &context_lines(&ctx));
+            }
             recovery_buttons(ui, cx, st, ticket, facts, r);
         });
 }

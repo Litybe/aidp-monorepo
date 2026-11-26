@@ -20,6 +20,8 @@ const PREF_PREFIX: &str = "pr-annotations:";
 
 struct Parsed {
     hash: u64,
+    /// Longest row, in chars (tabs counted as 4): sizes the horizontal scroll extent.
+    longest: usize,
     rows: Vec<Row>,
     idx: HashMap<(Side, u32), usize>,
 }
@@ -147,7 +149,20 @@ impl ReviewState {
         }
         let rows = parse(patch);
         let idx = index(&rows);
-        self.parsed.insert(name.into(), Parsed { hash, rows, idx });
+        let longest = rows
+            .iter()
+            .map(|r| r.text.chars().count() + 3 * r.text.matches('\t').count())
+            .max()
+            .unwrap_or(0);
+        self.parsed.insert(
+            name.into(),
+            Parsed {
+                hash,
+                longest,
+                rows,
+                idx,
+            },
+        );
     }
 }
 
@@ -271,6 +286,9 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let mono = FontId::monospace(rs.size);
     let small = FontId::proportional(theme::SIZE_SMALL);
     let row_h = ui.fonts(|f| f.row_height(&mono)) + 3.0;
+    let char_w = ui.fonts(|f| f.glyph_width(&mono, 'M'));
+    let longest = parsed.longest;
+    let content_w = width.max(gutter + 3.0 * PAD_X + (longest + 2) as f32 * char_w);
     let lay = |ui: &Ui, text: String, color: Color32| {
         ui.painter().layout(text, small.clone(), color, text_w)
     };
@@ -329,33 +347,39 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
     let mut hover_now: Option<(Side, u32)> = None;
     let mut press_at: Option<(Side, u32)> = None;
 
-    {
-        // Natural height inside the page scroll: paint only the rows in the visible rect.
-        // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
-        let (area, _) = ui.allocate_exact_size(vec2(width, total), Sense::drag());
-        let vp = ui.clip_rect().translate(-area.min.to_vec2());
-        if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
-            // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
-            // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then
-            // consume it so one notch is one step.
-            let wheel = ui.input_mut(|i| {
-                let y = i.raw_scroll_delta.y;
-                i.raw_scroll_delta = Vec2::ZERO;
-                i.smooth_scroll_delta = Vec2::ZERO;
-                y
-            });
-            if wheel != 0.0 {
-                rs.size = step_diff_size(rs.size, wheel.signum());
+    egui::ScrollArea::horizontal()
+        .id_salt(("diff-x", name))
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(super::util::hbar(ui))
+        .show(ui, |ui| {
+            // Natural height inside the page scroll: paint only the rows in the visible rect.
+            // `Sense::drag` claims the drag so selecting a line range never drag-scrolls the page.
+            let (area, _) = ui.allocate_exact_size(vec2(content_w, total), Sense::drag());
+            let vp = ui.clip_rect().translate(-area.min.to_vec2());
+            // Boxes follow the horizontal scroll so they stay in the visible viewport.
+            let pin = (ui.clip_rect().left() - area.left()).max(0.0);
+            if ui.rect_contains_pointer(area) && ui.input(|i| i.modifiers.command) {
+                // egui 0.31 reports Ctrl+wheel once in `raw_scroll_delta` (page scroll uses the smooth delta,
+                // which excludes it) but spreads `zoom_delta` over several frames: use the raw one only, then
+                // consume it so one notch is one step.
+                let wheel = ui.input_mut(|i| {
+                    let y = i.raw_scroll_delta.y;
+                    i.raw_scroll_delta = Vec2::ZERO;
+                    i.smooth_scroll_delta = Vec2::ZERO;
+                    y
+                });
+                if wheel != 0.0 {
+                    rs.size = step_diff_size(rs.size, wheel.signum());
+                }
             }
-        }
-        {
             let first = ys.partition_point(|y| *y <= vp.min.y).saturating_sub(1);
             let painter = ui.painter().clone();
             for (k, (slot, h, galley)) in slots.iter().enumerate().skip(first) {
                 if ys[k] > vp.max.y {
                     break;
                 }
-                let r = Rect::from_min_size(pos2(area.left(), area.top() + ys[k]), vec2(width, *h));
+                let r =
+                    Rect::from_min_size(pos2(area.left(), area.top() + ys[k]), vec2(content_w, *h));
                 let body_x = r.left() + gutter + PAD_X;
                 match slot {
                     Slot::Row(i) => {
@@ -387,17 +411,6 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                             );
                             continue;
                         }
-                        for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
-                            if let Some(n) = n {
-                                painter.text(
-                                    pos2(r.left() + x + num_w - 6.0, r.center().y),
-                                    Align2::RIGHT_CENTER,
-                                    n.to_string(),
-                                    mono.clone(),
-                                    t.ink_faint,
-                                );
-                            }
-                        }
                         let sign = match row.kind {
                             RowKind::Add => "+",
                             RowKind::Del => "-",
@@ -413,13 +426,32 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                                 mono.clone(),
                                 ink,
                             );
+                        // Gutter pinned to the visible left, drawn after the code so it covers it.
+                        let gx = r.left() + pin;
+                        let g_r = Rect::from_min_size(pos2(gx, r.top()), vec2(gutter, r.height()));
+                        painter.rect_filled(g_r, 0.0, t.card);
+                        painter.rect_filled(g_r, 0.0, fill);
+                        if a.is_some_and(|a| in_span(a, live_span)) {
+                            painter.rect_filled(g_r, 0.0, t.selected);
+                        }
+                        for (n, x) in [(row.old, plus_w), (row.new, plus_w + num_w)] {
+                            if let Some(n) = n {
+                                painter.text(
+                                    pos2(gx + x + num_w - 6.0, r.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    n.to_string(),
+                                    mono.clone(),
+                                    t.ink_faint,
+                                );
+                            }
+                        }
                         if let (Some(a), true) = (a, hot) {
                             hover_now = Some(a);
                             let plus = Rect::from_min_size(
-                                pos2(r.left() + 2.0, r.top() + 1.0),
+                                pos2(gx + 2.0, r.top() + 1.0),
                                 vec2(plus_w - 4.0, r.height() - 2.0),
                             );
-                            let in_gutter = pointer.is_some_and(|p| p.x < r.left() + gutter);
+                            let in_gutter = pointer.is_some_and(|p| p.x < gx + gutter);
                             if in_gutter {
                                 painter.rect_filled(plus, 3.0, t.accent);
                                 painter.text(
@@ -440,7 +472,7 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                         painter.rect_filled(r, 0.0, t.raised);
                         let label = format!("{} lignes inchangées", b - a);
                         painter.text(
-                            pos2(body_x, r.center().y),
+                            pos2(body_x + pin, r.center().y),
                             Align2::LEFT_CENTER,
                             label,
                             small.clone(),
@@ -456,7 +488,7 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                     }
                     Slot::Gap(n) => {
                         painter.text(
-                            pos2(body_x, r.center().y),
+                            pos2(body_x + pin, r.center().y),
                             Align2::LEFT_CENTER,
                             format!("… {n} lignes non modifiées hors diff"),
                             small.clone(),
@@ -465,8 +497,8 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                     }
                     Slot::Thread => {
                         let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
+                            pos2(body_x + pin, r.top() + 3.0),
+                            pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
                         );
                         painter.rect_filled(box_r, 4.0, t.card);
                         painter.rect_stroke(
@@ -483,8 +515,8 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                         let a = &rs.anns[*ai];
                         let stale = rs.stale.contains(&a.id);
                         let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
+                            pos2(body_x + pin, r.top() + 3.0),
+                            pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
                         );
                         painter.rect_filled(box_r, 4.0, t.card);
                         painter.rect_stroke(
@@ -541,8 +573,8 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                     Slot::Editor => {
                         let Some(ed) = editor.as_mut() else { continue };
                         let box_r = Rect::from_min_max(
-                            pos2(body_x, r.top() + 3.0),
-                            pos2(r.right() - PAD_X, r.bottom() - 3.0),
+                            pos2(body_x + pin, r.top() + 3.0),
+                            pos2(area.left() + pin + width - PAD_X, r.bottom() - 3.0),
                         );
                         painter.rect_filled(box_r, 4.0, t.panel);
                         painter.rect_stroke(
@@ -585,8 +617,7 @@ pub fn show(ui: &mut Ui, rs: &mut ReviewState, name: &str, patch: &str, threads:
                     }
                 }
             }
-        }
-    }
+        });
 
     rs.editor = editor;
     rs.hover = hover_now.map(|a| (name.to_string(), a));

@@ -5,7 +5,7 @@ tags: [room-design, silhouette, variation-moves, elevation, brief]
 agents: [planner, executor, reviewer]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:map-room-design
 ---
 
@@ -19,7 +19,7 @@ Une salle n'existe que si elle a un nœud dans le graphe du monde et un **brief*
 
 | Mesure | Cible |
 |---|---|
-| Taille | au moins 2 modules sauf save, secret, transit ; varier les tailles (coefficient de variation 0,4 ou plus) |
+| Taille | selon l'archétype (cf. `room-archetypes-and-recipes`) : 1x1 pour plateforme, capacité, verrou, save, secret ; 2x1 ou plus pour combat, boss ; varier les tailles (coefficient de variation 0,4 ou plus) |
 | Niveaux d'élévation | au moins 3 surfaces praticables séparées de 4 cellules ou plus |
 | Coins concaves du vide | 6 ou plus |
 | Variation moves | au moins 2 |

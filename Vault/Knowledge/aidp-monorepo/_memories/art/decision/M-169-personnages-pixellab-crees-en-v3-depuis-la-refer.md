@@ -14,9 +14,10 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T17:23:16Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Personnages Pixellab créés en v3 depuis la référence
 
 Création en mode v3 (view side, 4 directions) à partir de la ref de face, sans concept, style ni palette, réservés au mode Pro. La palette Rosy 42 s'applique à l'animation. Coût : 1 génération contre 10 en Pro. Animation en v3 standard, pas en skeleton.
+Quand une référence existe déjà, réutiliser le character Pixellab existant (son id) au lieu de relancer une création. Description d'animation courte (M-173), `keep_first_frame=false`.

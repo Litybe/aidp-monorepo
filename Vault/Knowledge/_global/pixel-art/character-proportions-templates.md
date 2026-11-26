@@ -5,7 +5,7 @@ tags: [character, proportions, chibi, top-down, creature]
 agents: [pixel-art-director, pixel-artist, pixel-reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-character
 ---
 
@@ -20,8 +20,8 @@ Les hauteurs ci-dessous sont celles du personnage, pas du canevas : le canevas a
 | 16x16 | 12-15 | 2-2.5 | 6x6 | 3-4 | 3-4 | 3 | chibi rétro, yeux 1 px, pas de cou |
 | 24x24 | 18-21 | 2.5-3 | 7-8x7 | 5 | 5-6 | 5 | action rétro (16-bit léger) |
 | 32x32 | 24-28 | 3-3.5 | 8-9x8 | 7-8 | 8-9 | 7-8 | standard indé, yeux 1x2 ou 2x2 |
-| 48x48 | 36-42 | 4-5 | 10x9 | 11-12 | 14-16 | 12 | détaillé, doigts suggérés |
-| 64x64 | 50-58 | 5-6 | 11x10 | 16 | 22-24 | 18 | quasi réaliste, mains lisibles |
+| 48x48 | 36-42 | 3,6-4,2 | 10x9 | 11-12 | 14-16 | 12 | détaillé, doigts suggérés |
+| 64x64 | 50-58 | 4,5-5,3 | 11x10 | 16 | 22-24 | 18 | quasi réaliste, mains lisibles |
 
 ## Règles de proportion
 
@@ -30,7 +30,7 @@ Les hauteurs ci-dessous sont celles du personnage, pas du canevas : le canevas a
 - Entre-jambes (trou négatif) d'au moins 1 px dès 16 px en pose de garde.
 - Hanches à 50-55 % de la hauteur en réaliste, 35-40 % en chibi.
 - Ligne d'ancre : bas des pieds sur la dernière rangée utile ; centre de masse au centre horizontal du canevas (plus ou moins 1).
-- Choisir chibi 2-3 têtes pour 16-32 px, 3-4 têtes pour 32-48 px, 5-6 au-delà.
+- Choisir chibi 2-3 têtes pour 16-32 px, 3-4 têtes pour 32-48 px, 4-5 au-delà.
 
 ## Vue top-down (RPG 16x16 / 16x24)
 

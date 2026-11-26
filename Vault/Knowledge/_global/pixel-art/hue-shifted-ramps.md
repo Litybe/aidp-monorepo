@@ -5,7 +5,7 @@ tags: [palette, ramp, hue-shift, color]
 agents: [pixel-art-director, pixel-artist, pixel-reviewer]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-palette
 ---
 
@@ -28,12 +28,12 @@ Une palette pixel art n'est pas une liste de couleurs mais un ensemble de **ramp
 
 ## Créer une palette (méthode)
 
-Taille cible : 8-16 couleurs pour un personnage ou un petit jeu cohérent, 16-32 pour un jeu complet, 32-64 rarement utile. Moins de couleurs, plus de cohérence.
+Taille cible par sprite : selon la taille (grille : 16 px au plus 8 ; 24-32 px 8-16 ; 48-64 px au plus 24 ; tileset complet au plus 32) ; pour la palette du projet, 16-32 pour un jeu complet, 32-64 rarement utile. Moins de couleurs, plus de cohérence.
 
 1. Lister les matériaux du projet (peau, cheveux, végétation, pierre, métal, tissu principal, accent/danger, UI) : 4-8 teintes de base.
 2. Pour chaque base, choisir le milieu de ramp (vif, valeur moyenne).
-3. Générer les ramps (3 tons à 16 px, 4-5 à 32-64 px) avec hue shift, par exemple `palette_ramp {base, steps:5, hueShift:15, saturationShift:0.1}`.
-4. **Croiser les ramps** : partager des couleurs entre ramps (le sombre de la peau est un brun du bois ; le clair de l'herbe est un jaune de la lumière). Fusionner tout couple de delta E inférieur à 6.
+3. Générer les ramps (3 tons à 16 px, 3-4 à 32 px, 4-5 à 48-64 px ; minimum 3) avec hue shift, par exemple `palette_ramp {base, steps:5, hueShift:15, saturationShift:0.1}`.
+4. **Croiser les ramps** : partager des couleurs entre ramps (le sombre de la peau est un brun du bois ; le clair de l'herbe est un jaune de la lumière). Fusionner tout couple de delta E inférieur à 6 (seuil de fusion à la création de palette ; en review, le défaut « quasi-doublon » est delta E inférieur à 3).
 5. Ajouter un contour teinté, une ramp de gris teintés, un blanc cassé, 1-2 accents très saturés réservés au gameplay (rouge danger, cyan magie).
 6. Vérifier : aucun problème de ramp, contraste global L* d'au moins 70, au moins 6 niveaux de valeur.
 
@@ -47,4 +47,4 @@ Entités importantes plus saturées que le décor ; plans lointains désaturés 
 
 ## Interdits
 
-Couleurs hors palette, alpha partiel, dégradés lisses, `color_adjust` sur un sprite déjà palettisé sans re-quantifier, gris neutres partout, noir pur pour l'ombrage, deux couleurs quasi identiques (delta E inférieur à 3).
+Couleurs hors palette, alpha partiel, dégradés lisses, `color_adjust` sur un sprite déjà palettisé sans re-quantifier, gris neutres partout, noir pur pour l'ombrage, deux couleurs quasi identiques (delta E inférieur à 3 en review ; fusion dès 6 à la création de palette).

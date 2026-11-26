@@ -25,7 +25,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-const COL_W: f32 = 264.0;
+const COL_MIN: f32 = 220.0;
+const COL_MAX: f32 = 320.0;
+const COL_PREF: f32 = 264.0;
 const STRIP_W: f32 = 36.0;
 const ACTIVE_FLOW: [&str; 4] = ["running", "pausing", "waiting_human", "waiting_external"];
 
@@ -436,8 +438,28 @@ fn pick<'a>(
         });
 }
 
+/// Column width for `cols` columns, all counted at full width (stable when columns empty or fill):
+/// share the room when every column fits at `COL_MIN` or more, else a width that shows whole
+/// columns and scrolls for the rest.
+fn col_width(avail: f32, cols: usize) -> f32 {
+    let gap = theme::CARD_GAP;
+    if cols == 0 {
+        return COL_PREF;
+    }
+    let fixed = (cols - 1) as f32 * gap;
+    let shared = (avail - fixed) / cols as f32;
+    if shared >= COL_MIN {
+        return shared.floor().min(COL_MAX);
+    }
+    let n = ((avail + gap) / (COL_MIN + gap)).floor().max(1.0);
+    ((avail - (n - 1.0) * gap) / n)
+        .floor()
+        .clamp(COL_MIN, COL_MAX)
+}
+
 fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &mut Vec<Cmd>) {
     let h = ui.available_height().max(120.0);
+    let col_w = col_width(ui.available_width(), COLUMNS.len());
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -452,8 +474,8 @@ fn columns_ui(ui: &mut Ui, tickets: &[Ticket], cache: &Cache, env: &Env, out: &m
                             return;
                         }
                         let top_down = egui::Layout::top_down(egui::Align::Min);
-                        ui.allocate_ui_with_layout(egui::vec2(COL_W, h), top_down, |ui| {
-                            ui.set_width(COL_W);
+                        ui.allocate_ui_with_layout(egui::vec2(col_w, h), top_down, |ui| {
+                            ui.set_width(col_w);
                             ui.horizontal(|ui| {
                                 ui.add_space(4.0);
                                 let (r, _) = ui.allocate_exact_size(
@@ -501,4 +523,20 @@ fn strip(ui: &mut Ui, col: Col, label: &str, h: f32) {
             .with_angle(-std::f32::consts::FRAC_PI_2),
     );
     r.on_hover_text(label);
+}
+
+#[cfg(test)]
+mod col_tests {
+    use super::*;
+
+    #[test]
+    fn col_width_shares_or_scrolls() {
+        // Assez de place : on partage (cols = 3, gap 12) puis plafond COL_MAX.
+        assert_eq!(col_width(10_000.0, 3), COL_MAX);
+        assert_eq!(col_width(1148.0, 5), 220.0); // (1148 - 48) / 5 = 220 pile
+                                                 // Défilement : n = floor((avail + 12) / 232) colonnes entières.
+        assert_eq!(col_width(536.0, 5), 262.0); // n = 2, (536 - 12) / 2
+        assert_eq!(col_width(1104.0, 5), 267.0); // n = 4, (1104 - 36) / 4
+        assert_eq!(col_width(100.0, 5), COL_MIN); // n = 1, clampé
+    }
 }

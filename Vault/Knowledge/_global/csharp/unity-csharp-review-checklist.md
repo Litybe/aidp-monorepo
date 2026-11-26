@@ -5,7 +5,7 @@ tags: [review, checklist, audit, severity]
 agents: [unity-pr-reviewer, unity-review-fixer, unity-issue-implementer, reviewer]
 status: active
 importance: 0.85
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -57,4 +57,4 @@ Chaque service a des tests EditMode avec des fakes d'interface ; noms `Methode_C
 
 ## Gravités typiques
 
-Bloquant : erreur de compilation, `?.` sur objet Unity qui peut être détruit, fuite d'abonnement évidente, shader rose. Majeur : I/O hors repository, singleton statique, allocation par frame. Mineur : magic number évident, nommage. Suggestion : simplification de méthode longue.
+Bloquant : erreur de compilation, `?.`/`??` sur objet Unity qui peut être détruit (majeur si l'objet ne peut pas l'être), fuite d'abonnement évidente, shader rose. Majeur : I/O hors repository, singleton statique, allocation par frame. Mineur : magic number évident, nommage. Suggestion : simplification de méthode longue.

@@ -5,7 +5,7 @@ tags: [abilities, gating, progression, pixelhood]
 agents: []
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/MapDesign/research_notes/progression_pacing.md
 ---
 
@@ -17,9 +17,9 @@ Trois capacités de mouvement portent la progression : DoubleJump (obtenu par l'
 
 | Capacité | Ouvre |
 |---|---|
-| DoubleJump | gaps de 9 cellules, murs jusqu'à environ 12 |
-| Dash | gaps de 8 cellules sans appui, passages gardés par des obstacles à traverser en vitesse |
-| WallGrab | puits verticaux avec parois lisses sauf `ParoiLisse`, wall jump environ 9.6 |
+| DoubleJump | verrous en hauteur : parois et plateformes hautes de 8.2 à environ 11 cellules (pas de gap horizontal de 9) |
+| Dash | gaps de 14.7 à 16 cellules sans appui, passages gardés par des obstacles à traverser en vitesse (jamais un simple trou franchissable au saut) |
+| WallGrab | puits verticaux avec parois grimpables (sans `ParoiLisse`, qui bloque le grab), wall jump environ 9.6 |
 
 ## Ordre et rythme
 
