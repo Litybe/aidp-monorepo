@@ -94,21 +94,37 @@ pub fn merged_or_failed(outcome: ActionOutcome) -> ActionOutcome {
 }
 
 /// `gh.merge`: done when the PR really is merged, or when it conflicts with its base (`conflict`).
-pub struct MergeAction {
-    inner: SubprocessAction,
+/// `with.ignore_checks: true` (set by the daemon for a merge a human approved) adds the flag.
+pub struct MergeAction;
+
+impl MergeAction {
+    fn command(with: &BTreeMap<String, Value>) -> SubprocessAction {
+        let mut args = vec![
+            VERB_GH,
+            VERB_GH_PR_MERGE,
+            PLACEHOLDER_PR_ARG,
+            FLAG_EXPECTED_HEAD_SHA,
+            PLACEHOLDER_SHA_ARG,
+            FLAG_REPORT_CONFLICT,
+        ];
+        if with.get(WITH_IGNORE_CHECKS).and_then(Value::as_bool) == Some(true) {
+            args.push(FLAG_IGNORE_CHECKS);
+        }
+        SubprocessAction::new(args)
+    }
 }
 
 impl FlowAction for MergeAction {
     fn writes(&self) -> bool {
-        self.inner.writes()
+        Self::command(&BTreeMap::new()).writes()
     }
 
     fn placeholders(&self) -> Vec<String> {
-        self.inner.placeholders()
+        Self::command(&BTreeMap::new()).placeholders()
     }
 
     fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
-        merged_or_failed(self.inner.run(context, with))
+        merged_or_failed(Self::command(with).run(context, with))
     }
 }
 
@@ -457,19 +473,7 @@ pub fn register(registry: &mut Registry) {
         BuiltinAction::GhPrReady,
         SubprocessAction::new([VERB_GH, VERB_GH_PR_READY, PLACEHOLDER_PR_ARG]),
     );
-    registry.register_action(
-        BuiltinAction::GhMerge.as_str(),
-        Arc::new(MergeAction {
-            inner: SubprocessAction::new([
-                VERB_GH,
-                VERB_GH_PR_MERGE,
-                PLACEHOLDER_PR_ARG,
-                FLAG_EXPECTED_HEAD_SHA,
-                PLACEHOLDER_SHA_ARG,
-                FLAG_REPORT_CONFLICT,
-            ]),
-        }),
-    );
+    registry.register_action(BuiltinAction::GhMerge.as_str(), Arc::new(MergeAction));
     register_action(
         registry,
         BuiltinAction::GhIssueLabel,
