@@ -32,6 +32,7 @@ export const f1Keys = {
   runFile: (id: string, path: string) => [...queryKeys.runs, 'file', id, path] as const,
   run: (id: string) => [...queryKeys.runs, 'detail', id] as const,
   session: (id: string) => [...queryKeys.sessions, 'one', id] as const,
+  sessions: (projectId: string) => [...queryKeys.sessions, 'list', projectId] as const,
   capabilities: ['capabilities'] as const,
 }
 
@@ -110,6 +111,15 @@ export function useSession(id: string | null) {
     queryFn: ({ signal }) => apiGet<SessionInfo>(`/sessions/${encodeURIComponent(id ?? '')}`, signal),
     enabled: id !== null,
     ...NO_RETRY,
+  })
+}
+
+/** Sessions of one project, newest first (`session.*` events invalidate `['sessions']`). */
+export function useSessions(projectId: string | null) {
+  return useQuery({
+    queryKey: f1Keys.sessions(projectId ?? ''),
+    queryFn: ({ signal }) => apiGet<SessionInfo[]>(`/sessions?projectId=${encodeURIComponent(projectId ?? '')}&limit=50`, signal),
+    enabled: projectId !== null,
   })
 }
 
