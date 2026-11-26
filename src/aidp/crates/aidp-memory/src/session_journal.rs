@@ -121,10 +121,14 @@ pub fn read_transcript_from(
         if reader.read_until(b'\n', &mut raw)? == 0 {
             break;
         }
+        let complete = raw.ends_with(b"\n");
         let Ok(line) = std::str::from_utf8(&raw) else {
-            break;
+            if !complete {
+                break;
+            }
+            cursor.offset += raw.len() as u64;
+            continue;
         };
-        let complete = line.ends_with('\n');
         let applied = read_line(line.trim_end_matches(['\n', '\r']), &mut cursor.journal);
         if !complete && !applied {
             break;

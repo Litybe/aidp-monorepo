@@ -117,3 +117,16 @@ fn a_replaced_or_truncated_transcript_is_read_again_from_the_start() {
     let shorter = read_transcript_from(&path, Some(cursor)).unwrap();
     assert_eq!(shorter.journal, read_transcript(&path).unwrap());
 }
+
+#[test]
+fn a_complete_line_with_invalid_utf8_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let full = grown_transcript(usize::MAX);
+    let mut bytes = b"\xff\xfe\n".to_vec();
+    bytes.extend_from_slice(full.as_bytes());
+    std::fs::write(&path, &bytes).unwrap();
+    let cursor = read_transcript_from(&path, None).unwrap();
+    assert_eq!(cursor.offset, bytes.len() as u64);
+    assert_eq!(cursor.journal, journal());
+}
