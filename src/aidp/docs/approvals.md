@@ -14,7 +14,7 @@ Two parts:
 ## The decision
 
 ```bash
-aidp gh pr-policy <pr> [--repo owner/name] [--code-review pass|fail] [--classifier NAME=VALUE]...
+aidp gh pr-policy <pr> [--repo owner/name] [--code-review pass|fail] [--reviewed-sha SHA] [--classifier NAME=VALUE]...
 ```
 
 The command is a read. It exits 0 whatever the decision and prints:
@@ -71,7 +71,8 @@ team can fill stays empty.
 A classifier is an answer the caller gives; `aidp` runs none by itself.
 
 - `claude/code_review` is `pass` or `fail`, given with `--code-review`. In a flow it is the verdict
-  of the review step of the run: `done` is `pass`, `need-fix` is `fail`.
+  of the review step of the run: `done` is `pass`, `need-fix` is `fail`. With `--reviewed-sha`, the
+  answer counts only when that commit is the head of the pull request.
 - Any other name is given with `--classifier NAME=VALUE`. `claude/diff` is ordered
   (`trivial`, `same_intent`, `different`); a numeric answer compares as a number.
 

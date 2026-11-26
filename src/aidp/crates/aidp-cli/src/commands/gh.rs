@@ -250,11 +250,12 @@ fn review_submit_command(
 }
 
 /// Evaluates the policy of the default branch on the PR. A refused policy file is reported in
-/// `error` and decides nothing; a repository with no policy file reports `found: false`.
+/// `error`; a review of another commit than the head (`reviewed_sha`) gives no answer.
 fn pr_policy_command(
     pr: u64,
     repo: Option<&str>,
     code_review: Option<CodeReviewArg>,
+    reviewed_sha: Option<&str>,
     classifiers: &[String],
 ) -> anyhow::Result<CommandOutput> {
     let mut inputs = pr_policy::pr_policy_inputs(pr, repo)?;
@@ -271,7 +272,8 @@ fn pr_policy_command(
             .classifiers
             .insert(name.trim().to_string(), value.trim().to_string());
     }
-    if let Some(answer) = code_review {
+    let stale = reviewed_sha.is_some_and(|sha| !sha.trim().eq_ignore_ascii_case(&inputs.head_sha));
+    if let Some(answer) = code_review.filter(|_| !stale) {
         inputs.facts.classifiers.insert(
             CLASSIFIER_CODE_REVIEW.to_string(),
             answer.answer().to_string(),
@@ -427,8 +429,15 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             pr,
             repo,
             code_review,
+            reviewed_sha,
             classifiers,
-        } => pr_policy_command(pr, repo.as_deref(), code_review, &classifiers)?,
+        } => pr_policy_command(
+            pr,
+            repo.as_deref(),
+            code_review,
+            reviewed_sha.as_deref(),
+            &classifiers,
+        )?,
         Op::SquadRepos => squad_repos_command(ctx)?,
         Op::SquadPrs { repo, author, bots } => squad_prs_command(ctx, repo, author, bots.into())?,
         Op::PrReviewThreads { pr, repo, all } => {

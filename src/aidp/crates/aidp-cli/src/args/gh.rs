@@ -168,6 +168,9 @@ pub enum Op {
         /// Answer of the review of this PR, read by `claude/code_review`; no result when omitted.
         #[arg(long, value_enum)]
         code_review: Option<CodeReviewArg>,
+        /// Commit the review read; its answer is ignored when the PR head is another commit.
+        #[arg(long, value_name = "SHA")]
+        reviewed_sha: Option<String>,
         /// Answer of another classifier, as `name=value`; repeatable.
         #[arg(long = "classifier", value_name = "NAME=VALUE")]
         classifiers: Vec<String>,

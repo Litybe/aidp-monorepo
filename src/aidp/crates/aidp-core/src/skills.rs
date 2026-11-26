@@ -1,8 +1,8 @@
 //! Skill name -> SKILL.md path resolution. Port from v3 `aidp-resolve-skills`.
 
 use crate::models::constants::skills::{
-    GRAPHIFY_CONTEXT_SKILL, SKILL_DROPPED_WARNING_PREFIX, SKILL_DROPPED_WARNING_SEPARATOR,
-    SKILL_DROPPED_WARNING_STAGE_TEXT,
+    BUNDLED_SKILLS_DIR, GRAPHIFY_CONTEXT_SKILL, SKILL_DROPPED_WARNING_PREFIX,
+    SKILL_DROPPED_WARNING_SEPARATOR, SKILL_DROPPED_WARNING_STAGE_TEXT, USER_SKILLS_DIR,
 };
 use crate::pipeline::{Pipeline, Stage};
 use std::borrow::Cow;
@@ -18,12 +18,19 @@ pub fn resolve(name: &str, search_paths: &[&Path]) -> Option<PathBuf> {
     None
 }
 
+/// Where skills are looked up, first match wins: the user's own skills, then the ones shipped
+/// with the pipelines under the skill root, so a user's copy replaces a shipped one.
+pub fn search_paths(home: Option<&Path>, skill_root: Option<&Path>) -> Vec<PathBuf> {
+    let user = home.map(|home| home.join(USER_SKILLS_DIR));
+    let bundled = skill_root.map(|root| root.join(BUNDLED_SKILLS_DIR));
+    user.into_iter().chain(bundled).collect()
+}
+
 pub fn default_search_paths() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(home) = dirs_home() {
-        v.push(home.join(".claude/skills"));
-    }
-    v
+    let skill_root = std::env::var_os(crate::aidp_binary::SKILL_ROOT_ENV)
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from);
+    search_paths(dirs_home().as_deref(), skill_root.as_deref())
 }
 
 fn dirs_home() -> Option<PathBuf> {

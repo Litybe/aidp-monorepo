@@ -706,3 +706,36 @@ fn approvals_check_asks_the_policy_with_the_review_verdict_it_was_given() {
         assert_eq!(flag.map(|at| args[at + 1].as_str()), expected, "{review:?}");
     }
 }
+
+#[test]
+fn approvals_check_names_the_commit_the_review_read_when_it_is_given() {
+    for (reviewed, expected) in [
+        (Some("abc123"), Some("abc123")),
+        (Some("  "), None),
+        (None, None),
+    ] {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let mut with = BTreeMap::from([
+            ("pr".to_string(), json!(42)),
+            ("review".to_string(), json!("done")),
+        ]);
+        if let Some(sha) = reviewed {
+            with.insert("reviewed_sha".to_string(), json!(sha));
+        }
+        run_with(
+            registered(BuiltinAction::ApprovalsCheck).as_ref(),
+            &runner,
+            "GH-12",
+            with,
+        );
+        let args = runner.spawned_args();
+        let flag = args
+            .iter()
+            .position(|argument| argument == "--reviewed-sha");
+        assert_eq!(
+            flag.map(|at| args[at + 1].as_str()),
+            expected,
+            "{reviewed:?}"
+        );
+    }
+}

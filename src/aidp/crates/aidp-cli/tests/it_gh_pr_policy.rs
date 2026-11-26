@@ -18,6 +18,9 @@ const REPO_SLUG: &str = "owner/name";
 const PR_NUMBER: &str = "123";
 const CODE_REVIEW_FLAG: &str = "--code-review";
 const CLASSIFIER_FLAG: &str = "--classifier";
+const REVIEWED_SHA_FLAG: &str = "--reviewed-sha";
+const OTHER_SHA: &str = "moved999";
+const HEAD_SHA_UPPERCASE: &str = "ABC123";
 const PASS: &str = "pass";
 const FAIL: &str = "fail";
 const PULL_REQUEST: &str =
@@ -225,4 +228,18 @@ fn a_malformed_classifier_is_a_usage_fault() {
     let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
     let output = gh.run(&ws, &[CLASSIFIER_FLAG, "repo/change_risk"]);
     assert_eq!(output.status.code(), Some(USAGE_EXIT));
+}
+
+/// A review of another commit than the head is no answer; the same commit, in any case, counts.
+#[test]
+fn a_review_of_another_commit_than_the_head_gives_no_answer() {
+    let ws = workspace();
+    let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
+    let stale = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS, REVIEWED_SHA_FLAG, OTHER_SHA]);
+    assert_eq!(stale.status.code(), Some(0));
+    assert_eq!(stdout_json(&stale)[AUTO_MERGE_KEY], false);
+    for sha in [HEAD_SHA, HEAD_SHA_UPPERCASE] {
+        let current = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS, REVIEWED_SHA_FLAG, sha]);
+        assert_eq!(stdout_json(&current)[AUTO_MERGE_KEY], true, "{sha}");
+    }
 }
