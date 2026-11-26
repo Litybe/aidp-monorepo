@@ -65,10 +65,15 @@ impl ProcessRunner for FakeRunner {
             (None, Some(dir)) => (0, dir),
             (None, None) => (0, String::new()),
         };
+        let stderr = if code == 0 {
+            Vec::new()
+        } else {
+            stdout.clone().into_bytes()
+        };
         Ok(Output {
             status: status(code),
             stdout: stdout.into_bytes(),
-            stderr: Vec::new(),
+            stderr,
         })
     }
 
@@ -287,6 +292,19 @@ fn remove_retries_three_times_then_reports_locked() {
     assert_eq!(runner.count("worktree remove"), 3);
     assert_eq!(*sleeps.lock().unwrap(), 2);
     assert_eq!(runner.count("branch -D"), 0);
+}
+
+#[test]
+fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
+    let runner = FakeRunner::default()
+        .rule("status --porcelain", 0, "")
+        .rule("worktree remove", 128, "fatal: '/wt' is not a working tree");
+    let sleeps = Mutex::new(0);
+    let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
+    remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1").unwrap();
+    assert_eq!(runner.count("worktree remove"), 1);
+    assert_eq!(runner.count("worktree prune"), 1);
+    assert_eq!(*sleeps.lock().unwrap(), 0);
 }
 
 #[test]
