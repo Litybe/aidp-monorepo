@@ -10,8 +10,6 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    env:
-      TAURI_CLI: '@tauri-apps/cli@2.12.6'
     defaults:
       run:
         working-directory: src/aidp-android
@@ -36,16 +34,18 @@ jobs:
           targets: aarch64-linux-android
       - run: npm ci
         working-directory: src/aidp-studio
+      # Gradle calls back `npm run tauri`, so the CLI is a local dependency.
+      - run: npm ci
       - name: Icons and Android project
         run: |
-          npx --yes "$TAURI_CLI" icon src-tauri/icons/icon.png
-          npx --yes "$TAURI_CLI" android init --ci
+          npm run tauri -- icon src-tauri/icons/icon.png
+          npm run tauri -- android init --ci
       # Debug builds must allow cleartext HTTP (daemon on the LAN); fail loudly if the template ever stops doing it.
       - name: Check cleartext
         run: |
           grep -q 'usesCleartextTraffic' src-tauri/gen/android/app/src/main/AndroidManifest.xml
           grep -q 'usesCleartextTraffic.*true' src-tauri/gen/android/app/build.gradle.kts
-      - run: npx --yes "$TAURI_CLI" android build --debug --apk --target aarch64
+      - run: npm run tauri -- android build --debug --apk --target aarch64
       - uses: actions/upload-artifact@v4
         with:
           name: aidp-debug-apk

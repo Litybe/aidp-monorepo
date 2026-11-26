@@ -25,9 +25,10 @@ Prérequis : Node, JDK 17, Android SDK + NDK (`ANDROID_HOME`, `NDK_HOME`), Rust 
 
 ```bash
 cd src/aidp-studio && npm ci && cd ../aidp-android
-npx @tauri-apps/cli icon src-tauri/icons/icon.png
-npx @tauri-apps/cli android init
-npx @tauri-apps/cli android build --debug --apk --target aarch64
+npm ci
+npm run tauri -- icon src-tauri/icons/icon.png
+npm run tauri -- android init
+npm run tauri -- android build --debug --apk --target aarch64
 ```
 
 `src-tauri/gen/` est généré (non versionné).
