@@ -55,6 +55,8 @@ pub const FLAG_BODY_FILE: &str = "--body-file";
 pub const FLAG_EXPECTED_HEAD_SHA: &str = "--expected-head-sha";
 /// `aidp gh pr-merge` reports a conflict with the base as an output instead of failing.
 pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
+/// `aidp gh pr-merge` merges although the checks fail or still run.
+pub const FLAG_IGNORE_CHECKS: &str = "--ignore-checks";
 pub const FLAG_BRANCH: &str = "--branch";
 /// `aidp gh pr-policy` flag carrying the answer of the review, read by `claude/code_review`.
 pub const FLAG_CODE_REVIEW: &str = "--code-review";
@@ -84,6 +86,8 @@ pub const PLACEHOLDER_BODY_FILE_ARG: &str = "{body}";
 
 pub const WITH_TO: &str = "to";
 pub const WITH_STATUS: &str = "status";
+/// Set by the daemon on a `gh.merge` a human approved or asked by hand, never by a flow.
+pub const WITH_IGNORE_CHECKS: &str = "ignore_checks";
 pub const WITH_COST_FOOTER: &str = "cost_footer";
 pub const WITH_BODY: &str = "body";
 /// `approvals.check` key: the verdict of the review of the pull request.

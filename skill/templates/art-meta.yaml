@@ -1,0 +1,65 @@
+version: 5
+id: art-meta
+description: >
+  Gamedev route `art`, step before the PR is marked ready: creates the Unity `.meta` files
+  that the PR of an art ticket lacks, nothing else. The art route has no test lane
+  (`art-headless` runs in `game-test-art` only), so without this step an art PR reached the
+  merge with no `.meta` for its files nor its new folders. One stage, no test, no review, no
+  fidelity check; it never edits an asset nor an existing `.meta`.
+
+  No Unity: the missing `.meta` (PNG, .aseprite, new folders) are made by
+  scripts/unity_meta.py (copy of a real .meta of the base branch, new GUID, project import
+  settings), with the sprite mode, pivot and slice that the issue states (none stated: no
+  flag, the model's values stay). Only the created `.meta` files are committed, by name, and
+  pushed on the branch of the PR, as art-headless does. A .meta already there is left alone.
+
+  Outputs read by the flow (contract C9): result.json {created, pushed, errors, skipped}
+  in the stage dir, mirrored as signals. `errors` not empty: the stage still completes and
+  reports it, the flow decides.
+inputs:
+  issue: { required: false, kind: string, default: "", description: "GitHub issue number; its linked PR holds the asset." }
+  pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
+  base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
+  feature: { required: false, kind: string, description: "Ticket label; names the vault run folder." }
+settings:
+  knowledge:
+    enabled: true
+    route: art
+  max_stage_retries: 1
+  knowledge_graph:
+    enabled: false
+stages:
+  - name: meta
+    agent: executor
+    model: haiku
+    effort: low
+    scope: { mode: repo_wide }
+    policy:
+      - "No Unity, no Unity MCP, no computer use. Allowed writes: `git fetch`, the .meta files made by scripts/unity_meta.py, their commit and push, and the stage dir. No GitHub write."
+      - "Never edit a .png, an .aseprite or an existing .meta; never weaken or judge the art. Only the .meta files unity_meta.py created may be committed."
+      - "Commit and push only the created .meta files, by name (never `git add -A`), on the PR branch, never with force. A refused push is `failed`."
+      - "Tool outage (connection refused, timeout) is no verdict: reply failed with signals.tool_unavailable true. The engine resumes it."
+    inputs:
+      issue: "{{ inputs.issue }}"
+      pr: "{{ inputs.pr }}"
+      base_branch: "{{ inputs.base_branch }}"
+    with:
+      instructions: >
+        (1) The working directory is a worktree of the project (Assets/ present). Base branch:
+        the input `base_branch` when it is not empty, else the repository default branch
+        (`rtk gh repo view --json defaultBranchRef`); never the default one when `base_branch`
+        is set. `rtk git fetch origin <base>`. (2) From the issue (`rtk gh issue view <issue>`;
+        none: skip the flags) the import requirements: sprite mode, pivot, and a slice WxH
+        when it asks for a multiple-mode sheet. None stated: pass no flag, the model's values
+        stay. (3) From the worktree root run `python D:/AIDP/skill/scripts/unity_meta.py
+        --repo . --base origin/<base> [--sprite-mode <mode>] [--pivot <x,y>] [--slice WxH]`;
+        keep its JSON as meta.json. It creates the missing .meta (PNG, .aseprite, new
+        folders) and only checks the existing ones, which are never rewritten. (4) `rtk git
+        status --porcelain`: stage the created .meta files by name, commit them
+        (`chore(art): create the missing .meta without the editor (#<issue>)`), `rtk git push`.
+        Nothing created: no commit, no push. (5) Write result.json (contract C9, flat object):
+        {"created": <count>, "pushed": <true when a commit reached the remote, else false>,
+        "errors": <count of meta.json errors>, "skipped": [<paths of the files unity_meta.py
+        skipped>]} and mirror created, pushed, errors and skipped as signals of the reply
+        envelope. `errors` not empty: still status completed.
+    outputs: [result.json, meta.json]

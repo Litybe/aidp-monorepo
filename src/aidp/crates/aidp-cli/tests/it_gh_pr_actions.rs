@@ -29,6 +29,10 @@ const NEEDLE_COMPARE: &str = "compare";
 const NEEDLE_MERGE_CALL: &str = "pr merge";
 const COMPARE_UP_TO_DATE: &str = r#"{"ahead_by":1,"behind_by":0,"status":"ahead"}"#;
 const ROLLUP_CONTEXTS: &str = r#"[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"u","startedAt":"2026-09-28T09:00:00Z"}]"#;
+const ROLLUP_CONTEXTS_FAILING: &str = r#"[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"u","startedAt":"2026-09-28T09:00:00Z"}]"#;
+const REVIEW_DECISION_KEY: &str = "reviewDecision";
+const CHANGES_REQUESTED: &str = "CHANGES_REQUESTED";
+const IGNORE_CHECKS_FLAG: &str = "--ignore-checks";
 const RESOLVED_THREADS: &str = r#"[{"isResolved":true}]"#;
 const APPROVED_ITEM_ID: &str = "approved";
 const RULES_DEGRADED_ID: &str = "rules";
@@ -101,20 +105,31 @@ fn stdout_json(output: &Output) -> Value {
 }
 
 fn green_no_decision_payload() -> String {
+    payload_with(ROLLUP_CONTEXTS, None)
+}
+
+fn payload_with(contexts: &str, review_decision: Option<&str>) -> String {
     let mut payload: Value = serde_json::from_str(NO_DECISION_PAYLOAD).expect("fixture is JSON");
     let pull_request = &mut payload["repository"]["pullRequest"];
     pull_request["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] =
-        serde_json::from_str(ROLLUP_CONTEXTS).expect("contexts JSON");
+        serde_json::from_str(contexts).expect("contexts JSON");
+    if let Some(decision) = review_decision {
+        pull_request[REVIEW_DECISION_KEY] = Value::from(decision);
+    }
     pull_request["reviewThreads"]["nodes"] =
         serde_json::from_str(RESOLVED_THREADS).expect("threads JSON");
     serde_json::to_string(&GraphqlEnvelope { data: payload }).expect("envelope serializes")
 }
 
 fn gh_with_unreadable_rules(ws: &TempWorkspace) -> FakeGh {
+    gh_with_payload(ws, &green_no_decision_payload())
+}
+
+fn gh_with_payload(ws: &TempWorkspace, payload: &str) -> FakeGh {
     let mut gh = FakeGh::new(ws);
     gh.rule(NEEDLE_RULES, REFUSED_EXIT, "");
     gh.rule(NEEDLE_COMPARE, 0, COMPARE_UP_TO_DATE);
-    gh.rule(NEEDLE_GRAPHQL, 0, &green_no_decision_payload());
+    gh.rule(NEEDLE_GRAPHQL, 0, payload);
     gh.rule(NEEDLE_REPO, 0, REPO_SQUASH_ALLOWED);
     gh
 }
@@ -265,4 +280,45 @@ fn pr_merge_with_a_required_approval_missing_exits_four_without_merging() {
         "calls: {:?}",
         gh.calls()
     );
+}
+
+fn merge_was_called(gh: &FakeGh) -> bool {
+    gh.calls()
+        .iter()
+        .any(|call| call.contains(NEEDLE_MERGE_CALL))
+}
+
+/// Failing checks close the gate: exit 4 and no `gh pr merge` without the flag.
+#[test]
+fn pr_merge_with_failing_checks_exits_four_without_the_flag() {
+    let ws = workspace();
+    let gh = gh_with_payload(&ws, &payload_with(ROLLUP_CONTEXTS_FAILING, None));
+    let output = gh.run(&ws, &merge_args());
+    assert_eq!(output.status.code(), Some(GATE_CLOSED_EXIT));
+    assert!(!merge_was_called(&gh), "calls: {:?}", gh.calls());
+}
+
+/// `--ignore-checks` merges although the checks fail.
+#[test]
+fn pr_merge_with_failing_checks_and_the_flag_merges() {
+    let ws = workspace();
+    let gh = gh_with_payload(&ws, &payload_with(ROLLUP_CONTEXTS_FAILING, None));
+    let mut args = merge_args().to_vec();
+    args.push(IGNORE_CHECKS_FLAG);
+    let output = gh.run(&ws, &args);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(merge_was_called(&gh), "calls: {:?}", gh.calls());
+}
+
+/// `--ignore-checks` does not lift another closed item such as requested changes.
+#[test]
+fn pr_merge_with_the_flag_still_refuses_requested_changes() {
+    let ws = workspace();
+    let payload = payload_with(ROLLUP_CONTEXTS_FAILING, Some(CHANGES_REQUESTED));
+    let gh = gh_with_payload(&ws, &payload);
+    let mut args = merge_args().to_vec();
+    args.push(IGNORE_CHECKS_FLAG);
+    let output = gh.run(&ws, &args);
+    assert_eq!(output.status.code(), Some(GATE_CLOSED_EXIT));
+    assert!(!merge_was_called(&gh), "calls: {:?}", gh.calls());
 }

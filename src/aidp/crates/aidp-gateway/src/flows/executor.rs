@@ -15,7 +15,9 @@ use super::registry::{
 use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
-use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
+use crate::models::constants::flow_actions::{
+    ACTION_GH_MERGE, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
+};
 use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
 use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
@@ -611,6 +613,17 @@ impl Executor {
         aidp_flows::approval::policy_merge_pin(&state)
     }
 
+    /// True for a `gh.merge` a human asked by hand or approved: failing checks do not stop it.
+    fn merge_ignores_checks(&self, job: &ActionJob) -> bool {
+        if job.name != ACTION_GH_MERGE {
+            return false;
+        }
+        job.effect_id.starts_with(MANUAL_PREFIX)
+            || self
+                .load(&job.key)
+                .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state))
+    }
+
     /// Runs the action. `None` means the workspace stayed busy: the step
     /// stays running and the next reconcile launches the action again.
     fn execute_action(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -665,6 +678,11 @@ impl Executor {
         let mut with = job.with.clone();
         if let Some(pinned) = self.policy_merge_pin(job) {
             with.insert(FACT_SHA.to_string(), Value::String(pinned));
+        }
+        if self.merge_ignores_checks(job) {
+            with.insert(WITH_IGNORE_CHECKS.to_string(), Value::Bool(true));
+        } else {
+            with.remove(WITH_IGNORE_CHECKS);
         }
         let missing: Vec<String> = placeholders
             .into_iter()
