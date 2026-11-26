@@ -45,7 +45,7 @@ function Layout() {
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
-    <div className="flex h-dvh flex-col bg-canvas text-sm text-ink md:flex-row">
+    <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar onSearch={() => setPalette(true)} />
