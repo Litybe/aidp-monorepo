@@ -50,12 +50,20 @@ steps:
     kind: action
     use: gh.pr_ready
     phase: Merge
-  # 5. Approvals policy of the repository (`.claude/approvals.yml` on its default branch). No review verdict is given: the
-  # fixes of step 3c are pushed after the review, so a policy that reads `claude/code_review` never approves here.
+  # 5. Final review of the head commit, after the fixes of step 3c: its verdict is what the approvals policy reads as
+  # `claude/code_review`. Read only, nothing is fixed here: on `need-fix` or a failed review the human decides.
+  - id: merge_review
+    kind: pipeline
+    use: unity-review
+    phase: Merge
+    pushes: false
+    on_error: warn
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch).
   - id: policy
     kind: action
     use: approvals.check
     phase: Merge
+    with: { review: "{{ steps.merge_review.outputs.verdict }}" }
     on_error: warn
   # Wait for the human merge click, unless the policy allowed the merge (`gh.merge` is then pinned to the commit it read).
   - id: merge_approval

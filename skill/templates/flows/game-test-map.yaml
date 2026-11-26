@@ -70,14 +70,18 @@ steps:
   - { id: bug_capped_stop, kind: action, use: fail, phase: Bug, with: { kind: business, message: "Plafond de 3 bugs atteint : issue bloquée" }, when: "steps.bug.outputs.capped == true" }
   # The ticket waits for its bug in the `to-test` phase (open blocker).
   - { id: bug_wait, kind: action, use: ticket.to_test, phase: Bug, when: "steps.test.outputs.passed == false" }
-  # Passed test: ready PR, then the human merge.
+  # Passed test: final review, ready PR, then the merge (the approvals policy, else the human).
+  # Final review of the head commit, after the test and its fixes: its verdict is what the approvals policy reads as
+  # `claude/code_review`. Read only, one round, nothing is fixed here: on `need-fix`, or when the review itself fails
+  # (`on_error: warn`), the policy does not approve and the human decides with the review on the PR.
+  - { id: merge_review, kind: pipeline, use: map-review, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true", on_error: warn }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge, when: "steps.test.outputs.passed == true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true" }
   # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
   # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
   # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
   # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
-  - { id: policy, kind: action, use: approvals.check, phase: Merge, when: "steps.test.outputs.passed == true", on_error: warn }
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.merge_review.outputs.verdict }}" }, when: "steps.test.outputs.passed == true", on_error: warn }
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.test.outputs.passed == true && steps.policy.outputs.auto_merge != true" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
