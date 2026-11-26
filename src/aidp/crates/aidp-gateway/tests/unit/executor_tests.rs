@@ -1948,6 +1948,55 @@ fn it_a_merge_the_policy_allows_is_authorized_and_pinned_to_the_commit_it_read()
     assert_eq!(with.get(SHA_PLACEHOLDER), Some(&json!(STALE_SHA)));
 }
 
+fn ignore_checks_of(
+    engine: &FlowEngine,
+    job: &crate::models::ActionJob,
+) -> Option<serde_json::Value> {
+    engine
+        .executor()
+        .with_facts(job, vec![SHA_PLACEHOLDER.to_string()], false)
+        .get(crate::models::constants::flow_actions::WITH_IGNORE_CHECKS)
+        .cloned()
+}
+
+#[test]
+fn it_a_merge_ignores_checks_after_a_human_approval_but_not_on_the_policy_alone() {
+    let (harness, job) = policy_harness("flows_merge_ignore_checks", "LOC-87", true);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-87"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-87", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+    assert_eq!(ignore_checks_of(&engine, &job), None);
+
+    engine.approve("LOC-87", STEP_APPROVE, ACTOR).unwrap();
+    assert_eq!(ignore_checks_of(&engine, &job), Some(json!(true)));
+}
+
+#[test]
+fn it_a_merge_asked_by_hand_ignores_checks_and_a_flow_cannot_set_it() {
+    let harness = Harness::new("flows_merge_ignore_manual");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-88"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-88", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    let manual = merge_job("LOC-88", "manual-0:0:run_action");
+    assert_eq!(ignore_checks_of(&engine, &manual), Some(json!(true)));
+
+    let mut forged = merge_job("LOC-88", "merge:0:run_action");
+    forged.with.insert(
+        crate::models::constants::flow_actions::WITH_IGNORE_CHECKS.to_string(),
+        json!(true),
+    );
+    assert_eq!(ignore_checks_of(&engine, &forged), None);
+}
+
 #[test]
 fn it_a_merge_the_policy_does_not_allow_still_needs_a_human() {
     let (harness, job) = policy_harness("flows_merge_policy_no", "LOC-86", false);

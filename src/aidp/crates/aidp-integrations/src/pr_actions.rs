@@ -82,8 +82,9 @@ pub fn pr_merge_reporting_conflict(
     repo: Option<&str>,
     expected_head_sha: &str,
     keep_branch: bool,
+    ignore_checks: bool,
 ) -> Result<MergeOutcome, IntegrationError> {
-    match pr_merge(pr, repo, expected_head_sha, keep_branch) {
+    match pr_merge(pr, repo, expected_head_sha, keep_branch, ignore_checks) {
         Err(IntegrationError::BaseConflict(reason)) => Ok(MergeOutcome {
             conflict: true,
             detail: vec![reason],
@@ -181,6 +182,12 @@ pub(crate) fn wait_for_rebased_head(
     }
 }
 
+/// True when the gate is closed by its checks and by nothing else.
+fn closed_by_checks_only(gate: &Gate) -> bool {
+    let mut failing = gate.items.iter().filter(|item| !item.ok).peekable();
+    failing.peek().is_some() && failing.all(|item| item.id == GateItemId::Checks)
+}
+
 /// True when the gate is closed by a conflict with the base and by nothing else.
 fn closed_by_conflict_only(gate: &Gate) -> bool {
     let mut failing = gate.items.iter().filter(|item| !item.ok).peekable();
@@ -203,18 +210,21 @@ fn update_failure(error: IntegrationError) -> IntegrationError {
 /// A branch behind its base is rebased first; the merge then waits (bounded) for
 /// GitHub to recompute `mergeable` and is pinned to the rebased head. `Ok` always
 /// means merged: a merge that cannot happen is an error, [`IntegrationError::BaseConflict`] when
-/// only a conflict with the base stands in the way.
+/// only a conflict with the base stands in the way. `ignore_checks` lets the merge go on when
+/// only the checks close the gate.
 pub fn pr_merge(
     pr: u64,
     repo: Option<&str>,
     expected_head_sha: &str,
     keep_branch: bool,
+    ignore_checks: bool,
 ) -> Result<MergeOutcome, IntegrationError> {
     pr_merge_polling(
         pr,
         repo,
         expected_head_sha,
         keep_branch,
+        ignore_checks,
         MergeablePoll::default(),
     )
 }
@@ -224,6 +234,7 @@ pub fn pr_merge_polling(
     repo: Option<&str>,
     expected_head_sha: &str,
     keep_branch: bool,
+    ignore_checks: bool,
     poll: MergeablePoll,
 ) -> Result<MergeOutcome, IntegrationError> {
     let status = pr_status(repo, Some(pr), None)?;
@@ -233,7 +244,7 @@ pub fn pr_merge_polling(
             ..MergeOutcome::default()
         });
     }
-    if !status.gate.ok {
+    if !status.gate.ok && (!ignore_checks || !closed_by_checks_only(&status.gate)) {
         let reason = status.gate.reason.clone().unwrap_or_default();
         if closed_by_conflict_only(&status.gate) {
             return Err(IntegrationError::BaseConflict(reason));
