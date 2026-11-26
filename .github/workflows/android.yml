@@ -1,0 +1,54 @@
+name: android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/aidp-android/**'
+      - 'src/aidp-studio/**'
+      - '.github/workflows/android.yml'
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      TAURI_CLI: '@tauri-apps/cli@2.12.6'
+    defaults:
+      run:
+        working-directory: src/aidp-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/aidp-studio/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: NDK
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - run: npm ci
+        working-directory: src/aidp-studio
+      - name: Icons and Android project
+        run: |
+          npx --yes "$TAURI_CLI" icon src-tauri/icons/icon.png
+          npx --yes "$TAURI_CLI" android init --ci
+      # Debug builds must allow cleartext HTTP (daemon on the LAN); fail loudly if the template ever stops doing it.
+      - name: Check cleartext
+        run: |
+          grep -q 'usesCleartextTraffic' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -q 'usesCleartextTraffic.*true' src-tauri/gen/android/app/build.gradle.kts
+      - run: npx --yes "$TAURI_CLI" android build --debug --apk --target aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aidp-debug-apk
+          path: src/aidp-android/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

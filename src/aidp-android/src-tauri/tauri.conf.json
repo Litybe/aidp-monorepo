@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AIDP",
+  "version": "0.1.0",
+  "identifier": "dev.aidp.android",
+  "build": {
+    "frontendDist": "../../aidp-studio/dist",
+    "beforeBuildCommand": "npm --prefix ../aidp-studio run build -- --mode android"
+  },
+  "app": {
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png"]
+  }
+}
