@@ -1788,13 +1788,11 @@ const QUEUE_PAUSED_CEILING_ONE: &str =
     "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 1\n";
 const QUEUE_PAUSED_CEILING_TWO: &str =
     "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 2\n";
-const QUEUE_RUNNING_CEILING_TWO: &str =
-    "dispatcher:\n  paused: false\ngateway:\n  max_live_sessions: 2\n";
 
-/// Without the pause guard before the drain, the paused tick starts the queued launch; without the
-/// drain in the tick, the unpaused tick leaves it queued.
+/// A pause only stops new claims: a launch already queued starts on the first tick whose ceiling
+/// admits it. Without the drain in the tick it stays queued until a session ends.
 #[test]
-fn a_paused_tick_keeps_a_queued_launch_waiting_and_the_next_unpaused_tick_starts_it() {
+fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
     let previous = aidp_core::settings::current();
     let (mut d, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("queue-pause", None);
     let provider = Arc::new(aidp_testkit::fake_provider::FakeProvider::new(
@@ -1832,12 +1830,8 @@ fn a_paused_tick_keeps_a_queued_launch_waiting_and_the_next_unpaused_tick_starts
     d.tick("paused again");
     assert_eq!(
         d.sessions.queue_depth(),
-        1,
-        "a paused tick must not start it"
+        0,
+        "a paused tick starts a launch that was already queued"
     );
-
-    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_RUNNING_CEILING_TWO);
-    d.tick("unpaused");
-    assert_eq!(d.sessions.queue_depth(), 0, "an unpaused tick starts it");
     aidp_core::settings::install((*previous).clone());
 }
