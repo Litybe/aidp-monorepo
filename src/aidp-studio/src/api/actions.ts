@@ -1,6 +1,7 @@
 import { authFetch } from './auth'
 import { useMutation } from '@tanstack/react-query'
-import { API_BASE, ApiError } from './client'
+import { apiBase } from './base'
+import { ApiError } from './client'
 import type { ApiErrorBody } from './types'
 
 const JSON_TYPE = 'application/json'
@@ -31,7 +32,7 @@ async function toError(response: Response): Promise<ApiError> {
 export async function apiPost<T = unknown>(path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
-    response = await authFetch(`${API_BASE}${path}`, {
+    response = await authFetch(`${apiBase()}${path}`, {
       method: 'POST',
       headers: { Accept: JSON_TYPE, ...(body === undefined ? {} : { 'Content-Type': JSON_TYPE }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -54,7 +55,7 @@ export async function apiPost<T = unknown>(path: string, body?: unknown): Promis
 export async function apiGetText(path: string, signal?: AbortSignal): Promise<string> {
   let response: Response
   try {
-    response = await authFetch(`${API_BASE}${path}`, signal ? { signal } : {})
+    response = await authFetch(`${apiBase()}${path}`, signal ? { signal } : {})
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError('unreachable', 'daemon injoignable')
@@ -66,7 +67,7 @@ export async function apiGetText(path: string, signal?: AbortSignal): Promise<st
 /** URL of a file of a run, for `<img src>`. Each segment is encoded, the slashes stay. */
 export function runFileUrl(runId: string, path: string): string {
   const encoded = path.split('/').map(encodeURIComponent).join('/')
-  return `${API_BASE}/runs/${encodeURIComponent(runId)}/files/${encoded}`
+  return `${apiBase()}/runs/${encodeURIComponent(runId)}/files/${encoded}`
 }
 
 export interface ActionFeedback {

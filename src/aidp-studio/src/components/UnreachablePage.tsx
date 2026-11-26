@@ -1,6 +1,8 @@
+import { markUnauthorized } from '../api/auth'
+import { IS_ANDROID } from '../api/base'
 import { useConnection, useRealtime, useTicker } from '../realtime/context'
 import type { ConnectionState } from '../realtime/events'
-import { BUTTON_PRIMARY } from './ui/classes'
+import { BUTTON, BUTTON_PRIMARY } from './ui/classes'
 import { Icon } from './ui/Icon'
 
 const selectNextRetry = (state: ConnectionState) => state.nextRetryAt
@@ -33,6 +35,11 @@ export function UnreachablePage() {
         <Icon name="refresh" size={14} />
         Réessayer maintenant
       </button>
+      {IS_ANDROID ? (
+        <button type="button" className={`${BUTTON} ml-2 mt-4`} onClick={markUnauthorized}>
+          Changer l&apos;adresse du daemon
+        </button>
+      ) : null}
     </section>
   )
 }
