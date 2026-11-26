@@ -325,7 +325,8 @@ without `--flow`. The skill's `templates/flows/perso-delivery.yaml` holds it: wo
 
 A game ticket goes through two flows (decision of 2026-11-08, contract C13).
 
-- **Dev lane**: the flow of the route (`flow:` in `routing.yaml`: `game-code`, `game-art`, `game-map`). Default workspace
+- **game-audio flow** (`game-audio`): claim, worktree, branch, `audio-produce`, ready, await, merge approval, merge loop, done, clean; no review loop.
+- **Dev lane**: the flow of the route (`flow:` in `routing.yaml`: `game-code`, `game-art`, `game-map`, `game-audio`). Default workspace
   (a worktree per ticket), several runs in parallel up to `dispatcher.slots` (default 3). Its last steps are
   `ticket.to_test` then `worktree.remove`, and the run ends `done` with the ticket still `in-progress`: the issue
   carries the label `aidp:to-test` and the ticket the phase `to-test`. No Unity editor is open on a worktree: the

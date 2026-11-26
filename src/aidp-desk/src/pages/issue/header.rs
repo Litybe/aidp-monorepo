@@ -30,6 +30,7 @@ fn route_tone(r: Route) -> Tone {
         Route::Art => Tone::Human,
         Route::Map => Tone::Ok,
         Route::Doc => Tone::Warn,
+        Route::Audio => Tone::Accent,
     }
 }
 

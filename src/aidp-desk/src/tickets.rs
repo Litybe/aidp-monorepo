@@ -145,6 +145,7 @@ pub enum Route {
     Art,
     Map,
     Doc,
+    Audio,
 }
 
 impl Route {
@@ -154,6 +155,7 @@ impl Route {
             Route::Art => "art",
             Route::Map => "map",
             Route::Doc => "doc",
+            Route::Audio => "audio",
         }
     }
     pub fn label(self) -> &'static str {
@@ -162,6 +164,7 @@ impl Route {
             Route::Art => "Art",
             Route::Map => "Map",
             Route::Doc => "Doc",
+            Route::Audio => "Audio",
         }
     }
     pub fn glyph(self) -> &'static str {
@@ -170,6 +173,7 @@ impl Route {
             Route::Art => "Art",
             Route::Map => "Map",
             Route::Doc => "Doc",
+            Route::Audio => "Audio",
         }
     }
     pub fn visual(self) -> bool {
@@ -184,6 +188,7 @@ pub fn route_of(t: &Ticket) -> Route {
         Some("art") => return Route::Art,
         Some("map") => return Route::Map,
         Some("doc") => return Route::Doc,
+        Some("audio") => return Route::Audio,
         _ => {}
     }
     for l in &t.labels {
@@ -198,6 +203,9 @@ pub fn route_of(t: &Ticket) -> Route {
         }
         if matches!(l.as_str(), "doc" | "bible" | "documentation") {
             return Route::Doc;
+        }
+        if matches!(l.as_str(), "audio" | "sfx" | "music") {
+            return Route::Audio;
         }
     }
     Route::Code

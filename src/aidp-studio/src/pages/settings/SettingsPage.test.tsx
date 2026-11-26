@@ -19,7 +19,7 @@ const ROUTING = {
 
 const MODELS = {
   models: { code: { review: 'sonnet' }, doc: { custom_stage: 'haiku' } },
-  routes: ['code', 'art', 'map', 'doc'],
+  routes: ['code', 'art', 'map', 'doc', 'audio'],
   stages: ['prepare', 'plan', 'review', 'report'],
   tiers: ['haiku', 'sonnet', 'opus', 'fable'],
 }
@@ -153,4 +153,10 @@ describe('Réglages', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les modèles' }))
     expect(await screen.findByText('palier inconnu')).toBeInTheDocument()
   })
+})
+
+import { inferRoute } from './RoutingForm'
+
+it('infers the audio route from a game-audio flow', () => {
+  expect(inferRoute('game-audio')).toBe('audio')
 })

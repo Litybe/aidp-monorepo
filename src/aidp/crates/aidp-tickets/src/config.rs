@@ -212,6 +212,7 @@ pub struct PerTicketBudget {
     pub art: TokenAmount,
     pub map: TokenAmount,
     pub doc: TokenAmount,
+    pub audio: TokenAmount,
     /// Ceiling of a ticket whose route is unknown.
     pub default: TokenAmount,
 }
@@ -223,6 +224,7 @@ impl Default for PerTicketBudget {
             art: TokenAmount(1_500_000),
             map: TokenAmount(2_000_000),
             doc: TokenAmount(500_000),
+            audio: TokenAmount(1_000_000),
             default: TokenAmount(2_000_000),
         }
     }
@@ -236,6 +238,7 @@ impl PerTicketBudget {
             Some(BudgetRoute::Art) => self.art.0,
             Some(BudgetRoute::Map) => self.map.0,
             Some(BudgetRoute::Doc) => self.doc.0,
+            Some(BudgetRoute::Audio) => self.audio.0,
             None => self.default.0,
         }
     }
@@ -994,6 +997,7 @@ budget:
     art: 1.5M
     map: 2M
     doc: 0.5M
+    audio: 1M
     default: 2M
   pixellab:
     min_reserve: 0               # no art launch below this balance (0 = off)
@@ -1042,7 +1046,7 @@ doctor:                          # investigates a failed, escalated or stuck flo
 /// One entry of `routing.yaml`'s `repos:` table, named after a service (a local ticket) or
 /// a route target (a GitHub mirror): `template` is the pipeline a session runs, `flow` the
 /// delivery flow the dispatcher starts instead when set, `track` the run depth, and `route` the
-/// route family a mirror shows (`code`, `art`, `map`, `doc`; the entry name when absent).
+/// route family a mirror shows (`code`, `art`, `map`, `doc`, `audio`; the entry name when absent).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RepoRoute {
     #[serde(default)]
