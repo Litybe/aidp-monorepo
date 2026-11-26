@@ -192,8 +192,8 @@ impl FlowAction for PrCommentAction {
     }
 }
 
-/// `approvals.check`: what the approvals policy of the default branch decides on the run's pull
-/// request. `with.review` is the verdict of its review (`done` or `need-fix`, else no result).
+/// `approvals.check`: what the approvals policy decides on the run's pull request. `with.review`
+/// is the verdict of its review (`done` or `need-fix`), `with.reviewed_sha` the commit it read.
 pub struct ApprovalsCheckAction;
 
 impl ApprovalsCheckAction {
@@ -206,6 +206,14 @@ impl ApprovalsCheckAction {
         };
         if let Some(answer) = answer {
             args.extend([FLAG_CODE_REVIEW, answer]);
+        }
+        let reviewed = with
+            .get(WITH_REVIEWED_SHA)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|sha| !sha.is_empty());
+        if let Some(sha) = reviewed {
+            args.extend([FLAG_REVIEWED_SHA, sha]);
         }
         SubprocessAction::new(args)
     }

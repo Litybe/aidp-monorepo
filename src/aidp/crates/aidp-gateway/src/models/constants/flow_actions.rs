@@ -58,6 +58,8 @@ pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
 pub const FLAG_BRANCH: &str = "--branch";
 /// `aidp gh pr-policy` flag carrying the answer of the review, read by `claude/code_review`.
 pub const FLAG_CODE_REVIEW: &str = "--code-review";
+/// `aidp gh pr-policy` flag naming the commit the review read.
+pub const FLAG_REVIEWED_SHA: &str = "--reviewed-sha";
 pub const CODE_REVIEW_PASS: &str = "pass";
 pub const CODE_REVIEW_FAIL: &str = "fail";
 /// Verdicts of a review stage, as `steps.<review>.outputs.verdict` holds them.
@@ -86,6 +88,8 @@ pub const WITH_COST_FOOTER: &str = "cost_footer";
 pub const WITH_BODY: &str = "body";
 /// `approvals.check` key: the verdict of the review of the pull request.
 pub const WITH_REVIEW: &str = "review";
+/// `approvals.check` key: the commit that review read, when the review reports it.
+pub const WITH_REVIEWED_SHA: &str = "reviewed_sha";
 pub const WITH_REPORT: &str = "report";
 pub const WITH_SUMMARY: &str = "summary";
 pub const WITH_RUN_DIR: &str = "run_dir";

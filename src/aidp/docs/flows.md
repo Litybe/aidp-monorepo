@@ -278,7 +278,7 @@ An action's placeholders the step's `with` leaves out are filled from the run it
 | `gh.pr_create` | `flow pr-create KEY --branch BRANCH --body-file PATH --draft` | `pr`, `number`, `url`, `branch`, `changed` | reuses the open PR of the branch; writes `pr.json` next to the body file |
 | `gh.pr_ready` | `gh pr-ready N` | `changed` | |
 | `gh.merge` | `gh pr-merge N --sha SHA --report-conflict` | `merged`, `conflict` | behind the human gate or the approvals policy; red gate or moved head is escalated. A PR whose gate is closed by a conflict with its base alone (or whose update onto the base conflicts) ends the step `done` with `merged: false`, `conflict: true`: the flow resolves the conflict and merges again, see [Merge conflict fallback](#merge-conflict-fallback). The ticket moves to `done` only when `merged` is true |
-| `approvals.check` | `gh pr-policy N [--code-review pass\|fail]` | `auto_merge`, `claude_approves`, `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
+| `approvals.check` | `gh pr-policy N [--code-review pass\|fail] [--reviewed-sha SHA]` | `auto_merge`, `claude_approves`, `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review, reviewed_sha }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer) and, when the review reports it, the commit it read (the verdict is ignored when the head is another commit). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
 | `gh.issue_label` | `ticket label KEY STATE` | `key`, `label`, `changed`, `removed` | `with: { state }` (`in-progress`, `review`, `fixing`, `testing`, `awaiting-merge`, `done`...): replaces the single `aidp:*` state label of the ticket's issue; a no-op when it already shows it |
 | `gh.issue_comment` | `ticket comment KEY --body-file PATH [--cost-footer]` | `key`, `url`, `costFooter` | `with: { body }` (the report file of a step); `with: { cost_footer: true }` appends the ticket's cost line (contract C7) when the usage source is wired, see below |
 | `gh.pr_comment` | `gh pr-comment REPO N --body-file PATH` | `id`, `url` | `with: { body, body_dir }`: `body` is a report path, a file name looked up under `body_dir` (a stage run folder, e.g. `review.md` under `{{ steps.review.outputs.runDir }}`), or the text. `repo` and `pr` come from the run's pull request. A review posted this way is what the fix stage reads: the art, map and doc review flows post their `review.md` on the PR before the fix. |
@@ -499,8 +499,8 @@ A flow can let the approvals policy of the repository decide the merge ([approva
 - Observe mode, a repository with no policy file and a policy that does not approve all answer
   `auto_merge: false`: the human step runs as before. With `on_error: warn` a failed read does too.
 - `review` must be the verdict of a review of the head commit. A flow whose fixes are pushed after
-  its review runs one more review just before the merge and gives that verdict; without one, a
-  policy that reads `claude/code_review` never approves.
+  its review runs the `merge-review` pipeline just before the merge and gives its `verdict` and its
+  `head_sha` (`reviewed_sha`); without one, a policy that reads `claude/code_review` never approves.
 
 ## See also
 
