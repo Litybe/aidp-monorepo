@@ -168,9 +168,28 @@ fn record_session(
     write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
     if let Some(parent) = cursor_path.parent() {
         std::fs::create_dir_all(parent)?;
+        prune_stale_cursors(parent);
     }
     write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
     launch_distill_if_due(payload, journal, &target, trigger)
+}
+
+/// Deletes the transcript cursors untouched for [`TRANSCRIPT_CURSOR_MAX_AGE`]; errors are ignored.
+fn prune_stale_cursors(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > TRANSCRIPT_CURSOR_MAX_AGE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
