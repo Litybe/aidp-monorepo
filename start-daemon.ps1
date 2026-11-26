@@ -39,6 +39,8 @@ if (-not $LocalOnly) {
     }
     $env:AIDP_UI_TOKEN = (Get-Content $tokenFile -Raw).Trim()
     $serveArgs += @('--bind', '0.0.0.0')
+    # Origine de la WebView de l'app Android (src/aidp-android).
+    if (-not $env:AIDP_ALLOWED_ORIGINS) { $env:AIDP_ALLOWED_ORIGINS = 'http://tauri.localhost' }
 }
 
 $p = Start-Process -PassThru -WindowStyle Hidden -FilePath $aidpExe -ArgumentList $serveArgs `

@@ -51,7 +51,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
   }, [])
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/60 p-6" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/60 p-6 pt-[max(1.5rem,env(safe-area-inset-top))]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div
         ref={box}
         role="dialog"

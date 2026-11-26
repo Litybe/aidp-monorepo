@@ -55,6 +55,13 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         }
         args.push("--bind".into());
         args.push("0.0.0.0".into());
+        // Origin of the Android app's webview (src/aidp-android); an inherited value wins.
+        if std::env::var_os("AIDP_ALLOWED_ORIGINS").is_none() {
+            env.push((
+                "AIDP_ALLOWED_ORIGINS".into(),
+                "http://tauri.localhost".into(),
+            ));
+        }
     }
     let dir = Path::new(&cfg.gateway_dir);
     Spec {
@@ -569,6 +576,10 @@ mod tests {
             ]
         );
         assert_eq!(env_of(&s, "AIDP_UI_TOKEN"), Some("tok"));
+        assert_eq!(
+            env_of(&s, "AIDP_ALLOWED_ORIGINS"),
+            Some("http://tauri.localhost")
+        );
         assert_eq!(env_of(&s, "AIDP_GATEWAY_DIR"), Some("D:\\AIDP\\gateway"));
         assert_eq!(env_of(&s, "AIDP_SKILL_ROOT"), Some("D:\\AIDP\\skill"));
         assert_eq!(env_of(&s, "AIDP_VAULT"), Some("D:\\AIDP\\Vault"));
@@ -598,6 +609,7 @@ mod tests {
         let s = daemon_spec(&cfg, Some("tok"));
         assert_eq!(s.args, ["gateway", "serve", "--ui-dir", &cfg.ui_dir]);
         assert_eq!(env_of(&s, "AIDP_UI_TOKEN"), None);
+        assert_eq!(env_of(&s, "AIDP_ALLOWED_ORIGINS"), None);
     }
 
     #[test]
