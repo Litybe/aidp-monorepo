@@ -333,6 +333,9 @@ def run(repo, base, head, defaults, spec, dry_run, seed=None, all_mode=False):
             if parent not in targets:
                 targets.append(parent)
             parent = posixpath.dirname(parent)
+    if all_mode:  # dossier sans .meta dont tous les fichiers ont le leur
+        targets += sorted(d for d in base_dirs(tree) if d != "Assets" and not ignored(d) and d not in known_dirs
+                          and d not in targets)
     metas = [p for p in tree if p.endswith(".meta")]
     for target in targets:
         meta_path = target + ".meta"

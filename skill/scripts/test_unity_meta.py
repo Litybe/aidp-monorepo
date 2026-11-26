@@ -245,6 +245,8 @@ class MetaTests(unittest.TestCase):
         write(self.root, "Assets/Code/.hidden.cs")
         write(self.root, "Assets/Code/tmp~/Y.cs")
         write(self.root, "Assets/Code/notes.txt")
+        write(self.root, "Assets/Solo/Z.cs")
+        write(self.root, "Assets/Solo/Z.cs.meta", unity_meta.CS_META.format(guid="5" * 32))
         self.commit_changes()
         keep = self.read("Assets/Sprites/Near/keep.png.meta")
         summary = unity_meta.run(self.root, None, "HEAD", {"spriteMode": None, "pivot": None, "slice": None}, {}, False,
@@ -252,7 +254,7 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(summary["errors"], [])
         self.assertEqual(sorted(c["path"] for c in summary["created"]),
                          ["Assets/Code.meta", "Assets/Code/Deep.meta", "Assets/Code/Deep/X.cs.meta",
-                          "Assets/Sprites/Near/new.png.meta"])
+                          "Assets/Solo.meta", "Assets/Sprites/Near/new.png.meta"])
         self.assertEqual([s["path"] for s in summary["skipped"]], ["Assets/Code/notes.txt"])
         self.assertEqual(self.read("Assets/Sprites/Near/keep.png.meta"), keep)
         self.assertEqual(summary["checked"], [])
