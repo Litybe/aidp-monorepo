@@ -541,6 +541,9 @@ fn cache_is_fresh(
         .canonicalize()
         .unwrap_or_else(|_| workspace_root.to_path_buf());
 
+    let exclude_globs = compile_globs(excludes);
+    let include_globs = compile_globs(includes);
+
     let walker = walkdir::WalkDir::new(&ws_root)
         .into_iter()
         .filter_entry(|e| {
@@ -552,7 +555,7 @@ fn cache_is_fresh(
             }
             let rel_str = rel.to_string_lossy().replace('\\', "/");
             let is_dir = e.file_type().is_dir();
-            !path_is_excluded(&rel_str, is_dir, excludes)
+            !path_is_excluded(&rel_str, is_dir, excludes, &exclude_globs)
         });
 
     for entry in walker.flatten() {
@@ -563,7 +566,7 @@ fn cache_is_fresh(
             continue;
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if !includes.is_empty() && !matches_any(&rel_str, includes) {
+        if !includes.is_empty() && !matches_any(&rel_str, &include_globs) {
             continue;
         }
         // Under code_only, a non-code file (doc/data/asset) can't be in the
@@ -588,14 +591,19 @@ fn cache_is_fresh(
 /// Handles the common `base/**` form with a robust prefix check (so a `target`
 /// directory is pruned by `target/**`), and falls back to `glob::Pattern` for
 /// everything else — matching v4's scope-check conventions in `scope.rs`.
-fn path_is_excluded(rel: &str, is_dir: bool, patterns: &[String]) -> bool {
-    for p in patterns {
+fn path_is_excluded(
+    rel: &str,
+    is_dir: bool,
+    patterns: &[String],
+    compiled: &[Option<glob::Pattern>],
+) -> bool {
+    for (p, compiled_pattern) in patterns.iter().zip(compiled) {
         if let Some(base) = p.strip_suffix("/**") {
             if rel == base || rel.starts_with(&format!("{base}/")) {
                 return true;
             }
         }
-        if let Ok(pat) = glob::Pattern::new(p) {
+        if let Some(pat) = compiled_pattern {
             if pat.matches(rel) {
                 return true;
             }
@@ -607,12 +615,16 @@ fn path_is_excluded(rel: &str, is_dir: bool, patterns: &[String]) -> bool {
     false
 }
 
-fn matches_any(rel: &str, patterns: &[String]) -> bool {
-    patterns.iter().any(|p| {
-        glob::Pattern::new(p)
-            .map(|pat| pat.matches(rel))
-            .unwrap_or(false)
-    })
+/// Compiles each pattern once; an invalid pattern becomes `None` and never matches.
+fn compile_globs(patterns: &[String]) -> Vec<Option<glob::Pattern>> {
+    patterns
+        .iter()
+        .map(|p| glob::Pattern::new(p).ok())
+        .collect()
+}
+
+fn matches_any(rel: &str, compiled: &[Option<glob::Pattern>]) -> bool {
+    compiled.iter().flatten().any(|pat| pat.matches(rel))
 }
 
 fn opt_path(p: &Path) -> Option<String> {
@@ -944,18 +956,20 @@ mod tests {
     #[test]
     fn path_is_excluded_prunes_dirs_and_keeps_siblings() {
         let ex = default_exclude();
+        let globs = compile_globs(&ex);
         // Directories pruned via the `base/**` prefix rule.
-        assert!(path_is_excluded("node_modules", true, &ex));
-        assert!(path_is_excluded("target", true, &ex));
-        assert!(path_is_excluded(".aidp", true, &ex));
+        assert!(path_is_excluded("node_modules", true, &ex, &globs));
+        assert!(path_is_excluded("target", true, &ex, &globs));
+        assert!(path_is_excluded(".aidp", true, &ex, &globs));
         assert!(path_is_excluded(
             ".aidp/pipelines/run-state.json",
             false,
-            &ex
+            &ex,
+            &globs
         ));
         // Real source is kept.
-        assert!(!path_is_excluded("src", true, &ex));
-        assert!(!path_is_excluded("src/main.rs", false, &ex));
+        assert!(!path_is_excluded("src", true, &ex, &globs));
+        assert!(!path_is_excluded("src/main.rs", false, &ex, &globs));
     }
 
     #[test]

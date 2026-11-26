@@ -107,7 +107,7 @@ fn harness(name: &str, build: impl FnOnce(Arc<SessionManager>) -> Arc<SessionMan
     Harness {
         bus,
         manager,
-        project_id: project.id.clone(),
+        project_id: project.id,
         project_dir: project_dir.to_str().unwrap().to_string(),
         _ws: ws,
     }
@@ -279,4 +279,147 @@ fn launch_override_selects_the_provider() {
 
     assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
     assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+}
+
+const HOLD: Duration = Duration::from_secs(60);
+const PROJECT_COUNT: usize = 3;
+
+/// Puts the previous system settings back when dropped.
+struct SettingsGuard(Arc<aidp_core::models::system_settings::SystemSettings>);
+
+impl SettingsGuard {
+    fn set_ceiling(max_live_sessions: usize) -> Self {
+        let previous = aidp_core::settings::current();
+        let mut settings = (*previous).clone();
+        settings.gateway.max_live_sessions = max_live_sessions;
+        aidp_core::settings::install(settings);
+        SettingsGuard(previous)
+    }
+}
+
+impl Drop for SettingsGuard {
+    fn drop(&mut self) {
+        aidp_core::settings::install((*self.0).clone());
+    }
+}
+
+/// A manager whose sessions stay live until cancelled, with one project per workspace.
+fn holding_manager(name: &str) -> (Arc<SessionManager>, Vec<String>, TempWorkspace) {
+    let ws = TempWorkspace::new(name);
+    let state_dir = ws.child("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let projects = Arc::new(Projects::load(&state_dir));
+    let ids = (0..PROJECT_COUNT)
+        .map(|index| {
+            let dir = ws.child(&format!("project-{index}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            projects.add(dir.to_str().unwrap()).id
+        })
+        .collect();
+    let provider = Arc::new(FakeProvider::new(
+        FakeScript::new().delay(HOLD).exit_code(0),
+    ));
+    let config = ProvidersConfig {
+        default: Some(FAKE_PROVIDER_ID.to_string()),
+        ..ProvidersConfig::default()
+    };
+    let runner: Arc<dyn ProcessRunner> = Arc::new(ScriptedProcessRunner::new());
+    let manager =
+        SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, runner)
+            .with_provider(FAKE_PROVIDER_ID, provider)
+            .with_providers_config(config);
+    (manager, ids, ws)
+}
+
+fn launch(manager: &Arc<SessionManager>, project_id: &str) -> Launch {
+    manager
+        .start(start_request(project_id.to_string()))
+        .expect("start")
+}
+
+fn started_id(launch: Launch) -> String {
+    match launch {
+        Launch::Started(record) => record.id.clone(),
+        Launch::Queued(_) => panic!("expected an immediate launch"),
+    }
+}
+
+fn running_count(manager: &Arc<SessionManager>) -> usize {
+    manager
+        .list(Some(SessionStatus::Running), None, 100)
+        .iter()
+        .filter(|record| record.status == SessionStatus::Running)
+        .count()
+}
+
+/// Without the new reason the queued launch would carry `workspace-busy`; without the dequeue the
+/// queued launch would stay queued after a session ends.
+#[test]
+fn global_ceiling_queues_with_its_own_reason_and_admits_once_one_ends() {
+    let _settings = SettingsGuard::set_ceiling(2);
+    let (manager, projects, _ws) = holding_manager("session_global_ceiling");
+    let first = started_id(launch(&manager, &projects[0]));
+    started_id(launch(&manager, &projects[1]));
+
+    let Launch::Queued(queued) = launch(&manager, &projects[2]) else {
+        panic!("the third launch must queue at the ceiling");
+    };
+    assert_eq!(
+        serde_json::to_value(queued.reason).unwrap(),
+        "global-ceiling"
+    );
+    assert_eq!(manager.queue_depth(), 1);
+
+    manager.cancel(&first).expect("cancel");
+    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
+    wait_until(|| running_count(&manager) == 2, "two running sessions");
+}
+
+/// A single replay per ended session would leave one launch queued here.
+#[test]
+fn raising_the_ceiling_then_ending_a_session_starts_every_admissible_queued_launch() {
+    let _settings = SettingsGuard::set_ceiling(1);
+    let (manager, projects, _ws) = holding_manager("session_global_ceiling_loop");
+    let live = started_id(launch(&manager, &projects[0]));
+    assert!(matches!(launch(&manager, &projects[1]), Launch::Queued(_)));
+    assert!(matches!(launch(&manager, &projects[2]), Launch::Queued(_)));
+    assert_eq!(manager.queue_depth(), 2);
+
+    let _raised = SettingsGuard::set_ceiling(3);
+    manager.cancel(&live).expect("cancel");
+
+    wait_until(
+        || manager.queue_depth() == 0,
+        "both queued launches to start",
+    );
+    wait_until(|| running_count(&manager) == 2, "two running sessions");
+}
+
+/// Without `drain_queue` nothing starts: no session ends, so no dequeue ever runs.
+#[test]
+fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_own_project() {
+    let _settings = SettingsGuard::set_ceiling(1);
+    let (manager, projects, _ws) = holding_manager("session_drain_queue");
+    started_id(launch(&manager, &projects[0]));
+    assert!(matches!(launch(&manager, &projects[1]), Launch::Queued(_)));
+    assert!(matches!(launch(&manager, &projects[2]), Launch::Queued(_)));
+    manager.drain_queue();
+    assert_eq!(manager.queue_depth(), 2);
+
+    let _raised = SettingsGuard::set_ceiling(3);
+    manager.drain_queue();
+
+    assert_eq!(manager.queue_depth(), 0);
+    wait_until(|| running_count(&manager) == 3, "three running sessions");
+    let mut started: Vec<String> = manager
+        .bus
+        .recent(100, 0)
+        .iter()
+        .filter(|event| event["type"] == "session.dequeued")
+        .map(|event| event["data"]["projectId"].as_str().unwrap().to_string())
+        .collect();
+    started.sort();
+    let mut expected = vec![projects[1].clone(), projects[2].clone()];
+    expected.sort();
+    assert_eq!(started, expected);
 }

@@ -337,9 +337,76 @@ doctor:                          # the pipeline doctor, see doctor.md
   max_budget_raise: 0            # times the doctor may lift a ticket's token ceiling per 24 h (0: never)
   prune_worktree_hours: 24       # hours a terminal or blocked flow keeps its worktree once the cap is full
   # fallback_model: sonnet        # model a run resumes with after the provider stayed overloaded
+gateway:                         # ceilings of the daemon, read per operation (no restart); 0 counts as 1
+  max_live_sessions: 32          # sessions running at once; further starts are queued
+  read_only_sessions: 3          # plan-mode sessions running at once per workspace
+  max_open_streams: 64           # open SSE streams
+  agent_job_timeout_minutes: 90  # minutes a native agent job may run
+  action_timeout_seconds: 300    # seconds a flow action may run unless it has its own limit
+  git_push_timeout_seconds: 900  # seconds a git push flow action may run
+  unity_refresh_timeout_seconds: 660  # seconds a Unity refresh flow action may run
+programs:                        # executables launched by the tools; blank counts as the default; edit config.yaml only
+  git: git
+  gh: gh
+  powershell: powershell
+network:                         # timeouts of the gateway's outgoing HTTP calls (read at daemon start)
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 30
+  write_timeout_seconds: 30
+  long_read_timeout_seconds: 900 # long calls such as model downloads and streamed replies
+agents:                          # models and deadlines of helper agents
+  pr_fix_model: sonnet           # model of the PR fix sessions
+  distill_model: haiku           # model that distills transcripts into memories
+  distill_timeout_seconds: 180   # seconds a distillation may run
+  hook_deadline_seconds: 8       # seconds a memory hook may take before it gives up
+  embedding_model: potion-multilingual-128M  # embedding model of the memory (a folder name, read at each model resolution)
+doctor_tuning:                   # thresholds of the doctor's retries and verdicts
+  max_transient_retries: 2       # automatic retries of a transient failure per run
+  max_transient_retries_per_ticket: 6  # automatic retries per ticket
+  retry_backoff_base_ms: 120000  # base of the retry delay
+  investigation_retry_delay_ms: 900000  # wait before an investigation that failed is retried
+  max_investigation_failures: 2  # failed investigations before the doctor gives up on an incident
+  tick_seconds: 60               # seconds between doctor passes
+  waiting_external_minutes: 30   # minutes a flow may wait on an external party before it is stuck
+  min_confidence: 0.7            # lowest diagnosis confidence acted on (0 to 1)
+  unity_heartbeat_stale_seconds: 300  # age after which the Unity editor heartbeat is stale
+memory:                          # chunking, retrieval and cache limits of the memory
+  markdown_max_chars: 1200       # characters of a Markdown chunk
+  markdown_overlap_chars: 150    # overlap of two Markdown chunks (kept below the chunk size)
+  code_max_chars: 1800           # characters of a code chunk
+  max_file_bytes: 1000000        # larger files are not indexed
+  stale_after_days: 60           # days after which a memory is flagged stale
+  mmr_lambda: 0.7                # relevance against diversity of the results (0 to 1)
+  dedup_similarity: 0.55         # similarity above which two memories are duplicates (0 to 1)
+  busy_timeout_ms: 5000          # wait on a locked memory database
+  vector_cache_max_bytes: 268435456  # memory held by cached vector matrices
+  vector_cache_max_matrices: 4   # cached vector matrices
+  vector_cache_idle_minutes: 10  # idle minutes before a matrix is dropped
+  hook_max_chars: 9000           # characters a hook injects
+  hook_k: 12                     # results a hook injects
+  source_weights:                # score multiplier per source
+    memory: 1.5
+    bible: 1.2
+    doc: 1.0
+    code: 1.0
+    knowledge: 0.9
+    ticket: 0.7
+caches:                          # lifetimes of the gateway's caches
+  pr_status_ttl_ms: 20000        # PR status
+  pr_rules_ttl_ms: 3600000       # PR merge rules
+  squad_ttl_ms: 120000           # squad PR list
+  worktrees_ttl_seconds: 20
+  ticket_pr_ttl_seconds: 30
+  catalog_ttl_seconds: 30
+  memory_ttl_seconds: 10
+  swr_max_entries: 256           # entries kept per stale-while-revalidate cache
+  template_catalog_refresh_ms: 300000  # refresh of the template catalog
+  merge_probe_interval_ms: 600000      # interval of the merge-readiness probe
 ```
 
-`doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
+Every number is clamped to its range when read: counts, TTLs, `doctor_tuning.tick_seconds`, `agents.hook_deadline_seconds` and minutes count as 1 when set below it, except `doctor_tuning.max_transient_retries` and `max_transient_retries_per_ticket`, where 0 means never retry (ratios and weights are clamped to their 0..1 and 0..1000 ranges). Where 1 would be destructive the floor is higher: `memory.max_file_bytes` 65536; `memory.markdown_max_chars`, `code_max_chars` and `hook_max_chars` 200; `memory.busy_timeout_ms` 100; `memory.vector_cache_max_bytes` 1048576; `network.connect_timeout_seconds` 2, `read_timeout_seconds` and `write_timeout_seconds` 5, `long_read_timeout_seconds` 30; `gateway.action_timeout_seconds`, `git_push_timeout_seconds`, `unity_refresh_timeout_seconds` and `agents.distill_timeout_seconds` 5. `memory.markdown_overlap_chars` is also kept below `markdown_max_chars`. A missing key keeps the value shown. A key that no setting has in one of these sections (`gateway.max_live_sesions`) is ignored, logged once per edit of the file as a warning and listed in the `unknown` array of `GET /api/settings/system`; the file stays valid. **When settings are applied:** at daemon start, after a successful `PUT /api/settings/system`, and at the next dispatcher tick after a manual edit of `config.yaml`. An invalid or unreadable `config.yaml` (bad YAML, a wrong type) keeps the last valid system settings instead of resetting them, and so does a file that is missing or empty after it had been applied (an editor truncating before it writes); only a process that never saw the file installs the defaults, and loading a vault's config for another purpose never replaces the installed settings. `network.*` is read at daemon start and `agents.embedding_model` is held by the running embedding service: after changing either, restart the daemon (the settings route reports `reloadRequired` for exactly these; CLI commands pick up `agents.embedding_model` at once, so restart the daemon right after changing it). Everything else applies live: caches at the next freshness check, the doctor at the next tick, flow timeouts at the next action run, and `memory` chunk sizes (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) for files indexed afterwards (a full re-index applies them everywhere); a file above `max_file_bytes` is skipped and keeps its existing chunks. `programs.*` is applied like every other section, at the next apply; it is read-only over HTTP (`PUT /api/settings/system` refuses a changed `programs` value with `400`) and there is no integrity boundary against a process that can write the state directory: anything that can write `config.yaml` there, an agent session running with `bypassPermissions` included, changes which git, gh and powershell the daemon and the CLI run. Every numeric setting is bounded; a stored value outside its range is clamped by the accessor, and a `PUT` below its minimum (`must be at least <min>`) or above its maximum is refused: `*_seconds` 604800 (7 days) except `agents.hook_deadline_seconds` 30, `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500, counts (sessions, streams, cache entries, matrices, `hook_k`, retries, failures) 10000, `*_chars` / `*_bytes` 1099511627776, `memory.source_weights.*` 0..=1000. Applying settings only reads `config.yaml`: it never creates the state database or a default file, and an invalid `routing.yaml` no longer blocks the system settings. Every CLI command applies the settings early, from the vault named by `AIDP_VAULT` or the `~/.aidp/config.json` pointer; `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. A hand-edited `agents.embedding_model` that is a path (contains `/`, `\`, `:`, or is `.` / `..` or starts with `-`) and an `agents.pr_fix_model` / `distill_model` that starts with `-` or contains whitespace fall back to the default.
+
+`gateway` is read by the daemon at each session start, queue replay, SSE stream and native agent job. `doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
 resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is `budget`, to compute
 the token-budget verdict (see [Budget](#budget)). A leftover `jira:` section is ignored. The `github:` section is described in [GitHub issues as tickets](#github-issues-as-tickets). No secret
 lives in the vault.

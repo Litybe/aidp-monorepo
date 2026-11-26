@@ -23,8 +23,9 @@ use crate::models::session_run::SessionRun;
 use crate::models::WorkspaceRequest;
 use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
 use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest};
-use aidp_core::cost::{self, ModelTier, PriceTable};
+use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
+use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::models::prompt_form::PromptForm;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::prompt::build_prompt_text_with_form;
@@ -164,14 +165,14 @@ pub fn priced_usage(
     model: Option<&str>,
     reported_cost: Option<f64>,
 ) -> StageUsage {
-    let tier = model
-        .map(cost::tier)
-        .filter(|tier| *tier != ModelTier::Unknown);
     let prices = PriceTable::from_env_or_embedded();
+    let tier = model
+        .map(|id| prices.tier_key(id))
+        .filter(|tier| *tier != UNKNOWN_TIER);
     let gridded = tier.filter(|_| reported_cost.is_none());
     let cost_usd = match (reported_cost, gridded) {
         (Some(reported), _) => Some(reported),
-        (None, Some(tier)) => Some(prices.cost_usd(tier.as_str(), counted, None)),
+        (None, Some(tier)) => Some(prices.cost_usd(tier, counted, None)),
         (None, None) => None,
     };
     StageUsage {
@@ -245,7 +246,7 @@ impl Dispatcher {
             .iter()
             .find(|state| state.name == stage)
             .map(|state| state.stage_dir.clone())
-            .unwrap_or_else(|| self.store.view().run_dir.join(stage))
+            .unwrap_or_else(|| self.store.run_dir().join(stage))
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -393,7 +394,7 @@ impl Dispatcher {
         resume_from: Option<&str>,
         usage: &mut Option<StageUsage>,
     ) -> anyhow::Result<Option<AwaitedSession>> {
-        let request = self.store.view().request;
+        let request = self.store.request();
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);

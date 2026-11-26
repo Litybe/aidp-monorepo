@@ -44,6 +44,7 @@ use tracing::{info, warn};
 
 const MAX_PARALLEL_SETTING: &str = "max_parallel";
 const DEFAULT_MAX_PARALLEL: usize = 3;
+const MERGE_OUT_REJECTED: &str = "merge output must stay inside the stage directory";
 const GATE_POLL: Duration = Duration::from_millis(500);
 const MAX_COMPILE_PASSES: usize = 64;
 const WILDCARD_GATE: &str = "*";
@@ -113,14 +114,17 @@ pub fn when_skip_reason(expression: &str) -> String {
     format!("when `{expression}` is false")
 }
 
-/// Concurrency cap of parallel groups: `settings.max_parallel`, at least one, default three.
+/// Concurrency cap of parallel groups: `settings.max_parallel` (default three), bounded by
+/// `gateway.max_live_sessions`, at least one.
 pub fn max_parallel(settings: &Settings) -> usize {
+    let ceiling = aidp_core::settings::current().gateway.max_live_sessions();
     settings
         .extra
         .get(MAX_PARALLEL_SETTING)
         .and_then(|value| value.as_u64())
-        .map(|count| (count as usize).max(1))
-        .unwrap_or(DEFAULT_MAX_PARALLEL)
+        .map_or(DEFAULT_MAX_PARALLEL, |count| count as usize)
+        .min(ceiling)
+        .max(1)
 }
 
 /// Splits fan-out items into shards: at most `max` of them, the overflow folded into the last
@@ -828,7 +832,7 @@ impl RunExec {
             workspace: None,
         };
         let mut run = self.dispatcher.run_job(&job)?;
-        if self.store.view().autonomous {
+        if self.store.read_view(|view| view.autonomous) {
             if let Some(envelope) = blocked_reply(&run) {
                 let answers = auto_answers(&envelope.ask_user_questions);
                 job.prompt = format!("{}{}", job.prompt, retry_note(&answers));
@@ -926,6 +930,19 @@ impl RunExec {
             Ok(outcome) => outcome,
             Err(error) => return Ok(Some(format!("findings merge: {error}"))),
         };
+        let relative = Path::new(&merge.out);
+        if relative.is_absolute()
+            || relative.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Ok(Some(format!("findings merge: {MERGE_OUT_REJECTED}")));
+        }
         let out = self.dispatcher.stage_dir(&spec.name).join(&merge.out);
         std::fs::write(&out, serde_json::to_vec_pretty(&outcome.findings)?)?;
         self.store.set_signal(
@@ -1640,19 +1657,20 @@ impl RunExec {
 
     /// Publishes a run event; `stage` adds the row's status and reason.
     fn emit(&self, event: &str, stage: Option<&str>) {
-        let view = self.store.view();
-        let row = stage.and_then(|name| view.stage(name));
-        let payload = NativeRunEvent {
-            run_id: view.run_id.clone(),
-            ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
-            template_id: view.template_id.clone(),
-            status: view.status,
-            stage: stage.map(str::to_string),
-            stage_status: row.map(|found| found.status),
-            reason: row
-                .and_then(|found| found.reason.clone())
-                .or_else(|| view.reason.clone()),
-        };
+        let payload = self.store.read_view(|view| {
+            let row = stage.and_then(|name| view.stage(name));
+            NativeRunEvent {
+                run_id: view.run_id.clone(),
+                ticket_key: crate::runs::ticket_key_of_run_dir(&view.run_dir),
+                template_id: view.template_id.clone(),
+                status: view.status,
+                stage: stage.map(str::to_string),
+                stage_status: row.map(|found| found.status),
+                reason: row
+                    .and_then(|found| found.reason.clone())
+                    .or_else(|| view.reason.clone()),
+            }
+        });
         self.deps
             .bus
             .emit(event, serde_json::to_value(&payload).unwrap_or(Value::Null));

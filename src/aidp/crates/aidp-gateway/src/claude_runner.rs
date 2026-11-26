@@ -88,7 +88,7 @@ impl ProcessRunner for ClaudeProcessRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         if spec.program != crate::claude_provider::CLAUDE_PROGRAM {
-            let mut command = Command::new(&spec.program);
+            let mut command = Command::new(aidp_core::program::configured_now(&spec.program));
             command.args(&spec.args).envs(&spec.envs);
             if let Some(cwd) = &spec.cwd {
                 command.current_dir(cwd);

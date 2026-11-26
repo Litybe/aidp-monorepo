@@ -1,5 +1,5 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
-import { memo, useState } from 'react'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { memo, useCallback, useState } from 'react'
 import { AuthImage } from '../../components/AuthImage'
 import { apiGetText, isNotFound, runFileUrl } from '../../api/actions'
 import { apiGet } from '../../api/client'
@@ -13,7 +13,19 @@ const NO_RETRY = { retry: false } as const
 
 /** Files of every run of the ticket, tagged with their run. A run without the route yields nothing. */
 export function useAllRunFiles(runIds: readonly string[], enabled: boolean) {
-  const results = useQueries({
+  // `combine` is memoized by react-query: `files` keeps its identity until a result or `runIds` changes.
+  const combine = useCallback(
+    (results: UseQueryResult<RunFile[]>[]) => ({
+      files: results.flatMap((result, index) =>
+        (result.data ?? []).map((file) => ({ ...file, runId: runIds[index] ?? '' })),
+      ),
+      missing: results.length > 0 && results.every((result) => result.isError && isNotFound(result.error)),
+      pending: results.some((result) => result.isPending && enabled),
+    }),
+    [runIds, enabled],
+  )
+  return useQueries({
+    combine,
     queries: runIds.map((runId) => ({
       queryKey: f1Keys.runFiles(runId),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
@@ -22,14 +34,6 @@ export function useAllRunFiles(runIds: readonly string[], enabled: boolean) {
       ...NO_RETRY,
     })),
   })
-  const files = results.flatMap((result, index) =>
-    (result.data ?? []).map((file) => ({ ...file, runId: runIds[index] ?? '' })),
-  )
-  return {
-    files,
-    missing: results.length > 0 && results.every((result) => result.isError && isNotFound(result.error)),
-    pending: results.some((result) => result.isPending && enabled),
-  }
 }
 
 type RunFileRef = RunFile & { runId: string }

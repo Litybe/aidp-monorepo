@@ -17,7 +17,6 @@ use crate::projects::{Project, Projects};
 use crate::sync::lock;
 use crate::ticket_text_feed;
 use aidp_memory::embedding_index::{embed_projects, vector_counts};
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::knowledge_proposals::{
     KNOWLEDGE_PROPOSALS_FILE, RUN_SOURCE_PREFIX,
 };
@@ -227,9 +226,13 @@ impl MemoryHub {
                 return *chunks;
             }
         }
-        let counts = self.store().and_then(|store| {
-            store.read(|connection| vector_counts(connection, DEFAULT_MODEL_NAME))
-        });
+        let model = aidp_core::settings::current()
+            .agents
+            .embedding_model()
+            .to_string();
+        let counts = self
+            .store()
+            .and_then(|store| store.read(|connection| vector_counts(connection, &model)));
         let chunks = match counts {
             Ok((embedded, stale, total)) => ModelChunks {
                 total,
@@ -423,7 +426,16 @@ impl MemoryHub {
             if payload["ok"] == Value::Bool(false) {
                 tracing::warn!(project = %job.project.key, "memory re-index failed: {}", payload["error"]);
             }
+            let drained = {
+                let mut queue = lock(&self.queue);
+                let drained = queue.jobs.is_empty();
+                queue.running = !drained;
+                drained
+            };
             self.bus.emit(EVENT_RAG_REINDEXED, payload);
+            if drained {
+                return;
+            }
         }
     }
 
@@ -610,24 +622,38 @@ impl MemoryHub {
         let store = self.store()?;
         let manager = MemoryManager::new(&store);
         let mut total = IngestReport::default();
+        let mut ledger = self.read_ledger();
+        let mut dirty = false;
         for file in files_named(&facts.run_dir, PROPOSALS_FILE) {
             let Ok(bytes) = std::fs::read(&file) else {
                 continue;
             };
             let signature = signature_of(&file, &bytes);
-            if self.already_ingested(&signature) {
+            if ledger.contains_key(&signature) {
                 continue;
             }
             let repo = aidp_core::vault::repo_segment(&project.root);
-            let report = self.ingest_file(&manager, &repo, &project.key, &bytes, facts)?;
+            let report = match self.ingest_file(&manager, &repo, &project.key, &bytes, facts) {
+                Ok(report) => report,
+                Err(error) => {
+                    if dirty {
+                        self.write_ledger(&ledger);
+                    }
+                    return Err(error);
+                }
+            };
             if report.rejected.is_empty() {
-                self.mark_ingested(&signature);
+                ledger.insert(signature, true);
+                dirty = true;
             }
             total.files += report.files;
             total.created += report.created;
             total.deduplicated += report.deduplicated;
             total.activated += report.activated;
             total.rejected.extend(report.rejected);
+        }
+        if dirty {
+            self.write_ledger(&ledger);
         }
         if total.files > 0 {
             self.sync_notes(project);
@@ -675,17 +701,31 @@ impl MemoryHub {
             ingestor = ingestor.with_embedder(model);
         }
         let source = format!("{RUN_SOURCE_PREFIX}{}", facts.run_id);
+        let mut ledger = self.read_ledger();
+        let mut dirty = false;
         for file in files {
             let Ok(bytes) = std::fs::read(&file) else {
                 continue;
             };
             let signature = signature_of(&file, &bytes);
-            if self.already_ingested(&signature) {
+            if ledger.contains_key(&signature) {
                 continue;
             }
-            let report = ingestor.ingest_bytes(&file.display().to_string(), &bytes, &source)?;
-            self.mark_ingested(&signature);
+            let report = match ingestor.ingest_bytes(&file.display().to_string(), &bytes, &source) {
+                Ok(report) => report,
+                Err(error) => {
+                    if dirty {
+                        self.write_ledger(&ledger);
+                    }
+                    return Err(error);
+                }
+            };
+            ledger.insert(signature, true);
+            dirty = true;
             total.absorb(report);
+        }
+        if dirty {
+            self.write_ledger(&ledger);
         }
         for rejection in &total.rejected {
             tracing::warn!(file = %rejection.file, "knowledge proposals refused: {}", rejection.reason);
@@ -752,20 +792,18 @@ impl MemoryHub {
             .unwrap_or_default()
     }
 
-    fn already_ingested(&self, signature: &str) -> bool {
+    /// Merges this pass's signatures into the ledger on disk, re-read under the lock, so
+    /// concurrent passes never drop each other's entries.
+    fn write_ledger(&self, ledger: &BTreeMap<String, bool>) {
         let _guard = lock(&self.ledger);
-        self.read_ledger().contains_key(signature)
-    }
-
-    fn mark_ingested(&self, signature: &str) {
-        let _guard = lock(&self.ledger);
-        let mut ledger = self.read_ledger();
-        ledger.insert(signature.to_string(), true);
+        let mut merged = self.read_ledger();
+        merged.extend(ledger.iter().map(|(key, value)| (key.clone(), *value)));
+        let ledger = &merged;
         let path = self.ledger_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Err(error) = std::fs::write(&path, serde_json::to_vec(&ledger).unwrap_or_default()) {
+        if let Err(error) = std::fs::write(&path, serde_json::to_vec(ledger).unwrap_or_default()) {
             tracing::warn!(%error, "memory ingestion ledger not saved");
         }
     }

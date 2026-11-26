@@ -17,6 +17,53 @@ pub const EVENT_SECTION_KEY: &str = "section";
 pub const TEMP_SUFFIX: &str = "settings-tmp";
 
 pub const KEY_MODELS: &str = "models";
+pub const KEY_SYSTEM: &str = "system";
+/// Reply key: the range of every numeric setting, shaped like `system`.
+pub const KEY_LIMITS: &str = "limits";
+pub const KEY_MIN: &str = "min";
+pub const KEY_MAX: &str = "max";
+pub const MESSAGE_ABOVE_MAX: &str = "must be at most";
+pub const MESSAGE_BELOW_MIN: &str = "must be at least";
+pub const MESSAGE_NOT_WHOLE: &str = "must be a whole number";
+pub const MESSAGE_OVERLAP: &str = "must be smaller than markdown_max_chars";
+/// Reply key: settings keys of `config.yaml` that no setting has.
+pub const KEY_UNKNOWN: &str = "unknown";
+/// Reply key: the `system` values as written in `config.yaml`, before the accessors clamp them.
+pub const KEY_STORED: &str = "stored";
+/// Section and fields of the chunk size and its overlap.
+pub const SECTION_MEMORY: &str = "memory";
+pub const MEMORY_CHUNK_FIELD: &str = "markdown_max_chars";
+pub const MEMORY_OVERLAP_FIELD: &str = "markdown_overlap_chars";
+/// Sections of a `system` body, each a top-level key of `config.yaml`.
+pub const SYSTEM_SECTIONS: [&str; 7] = [
+    "programs",
+    "network",
+    "gateway",
+    "agents",
+    "doctor_tuning",
+    "memory",
+    "caches",
+];
+/// Section of a `system` update that the daemon reads only at start; `agents.embedding_model` needs a restart too.
+pub const SYSTEM_RESTART_SECTION: &str = "network";
+/// Section of a `system` update that only `config.yaml` can change.
+pub const SYSTEM_READ_ONLY_SECTION: &str = "programs";
+pub const MESSAGE_READ_ONLY: &str = "read-only over HTTP: edit config.yaml";
+pub const MESSAGE_NEGATIVE: &str = "must be a number >= 0";
+pub const MESSAGE_RATIO: &str = "must be between 0 and 1";
+pub const MESSAGE_MODEL_NAME: &str =
+    "must be a non-empty name without spaces, control characters or a leading -";
+pub const MESSAGE_FOLDER_NAME: &str = "must be a plain folder name: no / \\ : and not . or ..";
+/// Model-name fields of the `agents` section.
+pub const AGENT_MODEL_FIELDS: [&str; 2] = ["pr_fix_model", "distill_model"];
+pub const AGENT_EMBEDDING_FIELD: &str = "embedding_model";
+pub const SECTION_AGENTS: &str = "agents";
+/// Ratio fields of a `system` update, as paths.
+pub const SYSTEM_RATIO_PATHS: [&str; 3] = [
+    "doctor_tuning.min_confidence",
+    "memory.mmr_lambda",
+    "memory.dedup_similarity",
+];
 pub const KEY_DEFAULTS: &str = "defaults";
 pub const KEY_RULES: &str = "rules";
 pub const KEY_REPOS: &str = "repos";

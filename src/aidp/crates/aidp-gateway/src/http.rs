@@ -49,7 +49,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{
-    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError,
+    channel, sync_channel, Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TrySendError,
 };
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -238,6 +238,8 @@ pub struct App {
     pub inflight_requests: Arc<AtomicUsize>,
     /// Ceiling on [`App::inflight_requests`]; beyond it a request gets `503`.
     pub max_inflight_requests: usize,
+    /// SSE streams currently open, capped by `gateway.max_open_streams`; they hold no request slot.
+    pub open_streams: Arc<AtomicUsize>,
     /// The ticket flow engine; `None` when no vault is configured.
     pub flows: Option<Arc<crate::flows::FlowEngine>>,
     /// Executor of native runs served under `/api/runs`.
@@ -292,12 +294,27 @@ fn launched_reply(launched: crate::models::launched_run::LaunchedRun) -> Reply {
     }
 }
 
+/// Ceiling on concurrently running refusal threads; past it a body-carrying refusal runs inline.
+const MAX_REFUSAL_THREADS: usize = 64;
+
+/// Name of a thread answering `503` to a saturated request that may carry an unread body.
+const REFUSAL_THREAD_NAME: &str = "aidp-refuse-saturated";
+
+/// Name of the thread refusing, in turn, the body-carrying requests past [`MAX_REFUSAL_THREADS`].
+const OVERFLOW_REFUSAL_THREAD_NAME: &str = "aidp-refuse-overflow";
+
+/// Request header announcing a chunked body.
+const HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
+
 /// Default ceiling on concurrently running request threads (override:
 /// `AIDP_MAX_INFLIGHT_REQUESTS`, see [`parse_max_inflight_requests`]).
 pub const MAX_INFLIGHT_REQUESTS: usize = 256;
 
 /// Error message of the `503` answered when every request slot is taken.
 pub const TOO_MANY_REQUESTS_MESSAGE: &str = "too many requests in flight";
+
+/// Error message of the `503` answered when every stream slot is taken.
+pub const TOO_MANY_STREAMS_MESSAGE: &str = "too many open streams";
 
 /// HTTP status answered when every request slot is taken.
 const SERVICE_UNAVAILABLE: u16 = 503;
@@ -323,6 +340,36 @@ const SSE_STREAM_EVENTS: &str = "events";
 
 /// `stream` value of an overflow event raised by a session stream.
 const SSE_STREAM_SESSION: &str = "session";
+
+/// Keep-alive ping interval of an SSE stream while the open-stream count is below the pressure mark.
+const SSE_PING_INTERVAL: Duration = Duration::from_secs(25);
+
+/// Keep-alive ping interval once the open-stream count reaches the pressure mark, so a closed
+/// peer frees its slot quickly.
+const SSE_PING_INTERVAL_PRESSURED: Duration = Duration::from_secs(2);
+
+/// How often an idle SSE forwarder re-evaluates whether a ping is due.
+const SSE_PING_POLL: Duration = Duration::from_millis(500);
+
+/// Numerator and denominator of the open-stream fraction of the budget that switches to the
+/// pressured ping interval.
+const SSE_PRESSURE_FRACTION: (usize, usize) = (3, 4);
+
+/// Ping interval for `open` streams against a budget of `max`: pressured at or above 3/4 of it.
+pub fn stream_ping_interval(open: usize, max: usize) -> Duration {
+    let (num, den) = SSE_PRESSURE_FRACTION;
+    if open.saturating_mul(den) >= max.saturating_mul(num) {
+        SSE_PING_INTERVAL_PRESSURED
+    } else {
+        SSE_PING_INTERVAL
+    }
+}
+
+/// True when `idle` has outlasted the ping interval that the current stream pressure selects.
+fn ping_due(app: &App, idle: Duration) -> bool {
+    let max = aidp_core::settings::current().gateway.max_open_streams();
+    idle >= stream_ping_interval(app.open_streams.load(Ordering::SeqCst), max)
+}
 
 /// How often `serve()` checks for a stop signal or a finished accept thread.
 const SIGNAL_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -359,16 +406,115 @@ impl Drop for InflightSlot {
     }
 }
 
-/// Answers `503` on the accept thread, without spawning, when every slot is taken.
+/// One open stream slot; dropping it, panic included, releases the slot.
+struct StreamSlot {
+    counter: Arc<AtomicUsize>,
+}
+
+impl StreamSlot {
+    fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        let previous = counter.fetch_add(1, Ordering::SeqCst);
+        let slot = StreamSlot {
+            counter: Arc::clone(counter),
+        };
+        (previous < max).then_some(slot)
+    }
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// True when dropping `request` after its reply would read an announced body from the socket.
+fn may_carry_unread_body(request: &Request) -> bool {
+    match request.body_length() {
+        Some(len) => len > 0,
+        None => request
+            .headers()
+            .iter()
+            .any(|h| h.field.equiv(HEADER_TRANSFER_ENCODING)),
+    }
+}
+
+/// Starts the thread that refuses, one after another, the body-carrying requests past the bound.
+fn spawn_overflow_refuser() -> Sender<Request> {
+    let (sender, receiver) = channel::<Request>();
+    let spawned = thread::Builder::new()
+        .name(OVERFLOW_REFUSAL_THREAD_NAME.to_string())
+        .spawn(move || receiver.into_iter().for_each(refuse_saturated));
+    if let Err(error) = spawned {
+        warn!(%error, "overflow refusal thread not started");
+    }
+    sender
+}
+
+/// Refuses on the accept thread; a request that may carry an unread body goes to a bounded
+/// refusal thread, since dropping it drains the body. At the bound it waits for the overflow thread.
+fn refuse_from_accept_thread(
+    request: Request,
+    refusals: &Arc<AtomicUsize>,
+    overflow: &Sender<Request>,
+) {
+    if !may_carry_unread_body(&request) {
+        refuse_saturated(request);
+        return;
+    }
+    let previous = refusals.fetch_add(1, Ordering::SeqCst);
+    let guard = InflightSlot {
+        counter: Arc::clone(refusals),
+    };
+    if previous >= MAX_REFUSAL_THREADS {
+        drop(guard);
+        if let Err(SendError(request)) = overflow.send(request) {
+            refuse_saturated(request);
+        }
+        return;
+    }
+    let slot = Arc::new(Mutex::new(Some((request, guard))));
+    let thread_slot = Arc::clone(&slot);
+    let spawned = thread::Builder::new()
+        .name(REFUSAL_THREAD_NAME.to_string())
+        .spawn(move || {
+            let taken = thread_slot.lock().ok().and_then(|mut g| g.take());
+            if let Some((request, _guard)) = taken {
+                refuse_saturated(request);
+            }
+        });
+    if spawned.is_err() {
+        let taken = slot.lock().ok().and_then(|mut g| g.take());
+        if let Some((request, _guard)) = taken {
+            if let Err(SendError(request)) = overflow.send(request) {
+                refuse_saturated(request);
+            }
+        }
+    }
+}
+
+/// Answers `503` without spawning a request thread, when every slot is taken.
 fn refuse_saturated(request: Request) {
+    refuse_unavailable(request, TOO_MANY_REQUESTS_MESSAGE);
+}
+
+/// Answers `503` with `message` as the error.
+fn refuse_unavailable(request: Request, message: &str) {
     let logged_path = loggable_path(request.url());
-    warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: too many in flight");
-    let body = json!({ "error": TOO_MANY_REQUESTS_MESSAGE }).to_string();
+    warn!(method = %request.method(), path = %logged_path, status = SERVICE_UNAVAILABLE, "request refused: {message}");
+    let body = json!({ "error": message }).to_string();
     let mut response =
         Response::from_string(body).with_status_code(StatusCode(SERVICE_UNAVAILABLE));
     response.add_header(hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_JSON));
     let _ = request.respond(response);
 }
+
+/// Most live SSE tokens held at once; minting beyond it is refused with `503`.
+const MAX_SSE_TOKENS: usize = 1024;
+
+/// Host name of this machine, trusted for the loopback token exemption.
+const HOST_LOCALHOST: &str = "localhost";
+
+const HEADER_HOST: &str = "Host";
 
 /// Lifetime of an ephemeral SSE token.
 const SSE_TOKEN_TTL: Duration = Duration::from_secs(30);
@@ -808,8 +954,9 @@ fn serve_locked(
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
+        aidp_tickets::config::apply_system_settings(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
-        let backfill_database = database.clone();
+        let backfill_database = database;
         std::thread::spawn(move || {
             match crate::pixellab_usage::backfill_runs(&backfill_database) {
                 Ok(filled) if filled > 0 => {
@@ -960,6 +1107,7 @@ fn serve_locked(
         sse_tokens: Mutex::new(HashMap::new()),
         inflight_requests: Arc::new(AtomicUsize::new(0)),
         max_inflight_requests: max_inflight_requests_from_env(),
+        open_streams: Arc::new(AtomicUsize::new(0)),
         flows,
         native_runs,
         launcher,
@@ -971,23 +1119,23 @@ fn serve_locked(
         stopping: AtomicBool::new(false),
     });
     spawn_cache_invalidator(&app);
-
     let server =
         Arc::new(Server::from_listener(listener, None).map_err(|e| anyhow!("from_listener: {e}"))?);
 
     let services = Arc::clone(&app);
     let server_clone = Arc::clone(&server);
+    let refusals = Arc::new(AtomicUsize::new(0));
+    let overflow = spawn_overflow_refuser();
     let accept_thread = std::thread::spawn(move || {
         for request in server_clone.incoming_requests() {
             if app.inflight_requests.load(Ordering::SeqCst) >= app.max_inflight_requests {
-                refuse_saturated(request);
+                refuse_from_accept_thread(request, &refusals, &overflow);
                 continue;
             }
             let slot = InflightSlot::acquire(&app.inflight_requests);
             let app = app.clone();
             thread::spawn(move || {
-                let _slot = slot;
-                handle(app, request);
+                handle(app, request, slot);
             });
         }
     });
@@ -1179,7 +1327,7 @@ fn build_doctor(
     native_runs: &Arc<crate::native_runs::NativeRunManager>,
     projects: &Arc<Projects>,
 ) -> Arc<crate::doctor::Doctor> {
-    use crate::models::constants::doctor::{FIRST_TICK_DELAY, TICK_INTERVAL};
+    use crate::models::constants::doctor::FIRST_TICK_DELAY;
     let vault = config.vault_root.clone();
     let settings: crate::doctor::ports::DoctorSettings =
         Arc::new(move || aidp_tickets::config::load(&vault).doctor);
@@ -1205,7 +1353,6 @@ fn build_doctor(
             skill_root(),
         ),
         first_delay: FIRST_TICK_DELAY,
-        interval: TICK_INTERVAL,
     })
 }
 
@@ -1531,6 +1678,30 @@ fn drain_body(req: &mut Request) {
     let _ = std::io::copy(req.as_reader(), &mut std::io::sink());
 }
 
+/// Hostname of a `Host` header value or an origin: scheme, port and IPv6 brackets removed.
+fn hostname_of(value: &str) -> &str {
+    let rest = value.split_once("://").map_or(value, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => authority.split(':').next().unwrap_or(authority),
+    }
+}
+
+/// Whether a loopback peer may skip the token: its `Host` names this machine or an allowed
+/// origin, which a DNS-rebound page cannot forge. A missing `Host` is not exempt.
+fn loopback_host_trusted(host_header: &str, allowed: &[String]) -> bool {
+    let host = hostname_of(host_header.trim());
+    if host.is_empty() {
+        return false;
+    }
+    host.eq_ignore_ascii_case(HOST_LOCALHOST)
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || allowed
+            .iter()
+            .any(|o| hostname_of(o).eq_ignore_ascii_case(host))
+}
+
 fn too_large(max: usize) -> Reply {
     err(
         HTTP_PAYLOAD_TOO_LARGE,
@@ -1570,12 +1741,15 @@ fn read_body(req: &mut Request, method: &Method, max: usize) -> Result<(Value, V
 }
 
 /// Mint a single-use SSE token, evicting expired ones first.
-fn mint_sse_token(app: &App) -> String {
+fn mint_sse_token(app: &App) -> Option<String> {
     let t = crate::ids::new_id().replace('-', "");
     let mut m = crate::sync::lock(&app.sse_tokens);
     m.retain(|_, at| at.elapsed() <= SSE_TOKEN_TTL);
+    if m.len() >= MAX_SSE_TOKENS {
+        return None;
+    }
     m.insert(t.clone(), Instant::now());
-    t
+    Some(t)
 }
 
 /// Consume an SSE token: true when it existed and was still fresh. Always single use.
@@ -1607,7 +1781,7 @@ impl ReqAuth<'_> {
     }
 }
 
-fn handle(app: Arc<App>, mut req: Request) {
+fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
     let started = Instant::now();
     let method = req.method().clone();
     let url = req.url().to_string();
@@ -1637,10 +1811,12 @@ fn handle(app: Arc<App>, mut req: Request) {
     };
     let origin_allowed = origin.is_allowed();
 
+    let host_hdr = header_value(&req, HEADER_HOST);
     let is_loopback = req
         .remote_addr()
         .map(|a| a.ip().is_loopback() && !app.require_loopback_token)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        && loopback_host_trusted(&host_hdr, &app.allowed_origins);
     let p_for_gate = path.trim_start_matches("/api").trim_matches('/');
     let segs_for_gate: Vec<&str> = if p_for_gate.is_empty() {
         vec![]
@@ -1812,6 +1988,15 @@ fn handle(app: Arc<App>, mut req: Request) {
             let _ = req.respond(r);
         }
         Reply::Stream(reader) => {
+            let stream_ceiling = aidp_core::settings::current().gateway.max_open_streams();
+            let Some(_stream_slot) = StreamSlot::try_acquire(&app.open_streams, stream_ceiling)
+            else {
+                drop(reader);
+                drop(slot);
+                refuse_unavailable(req, TOO_MANY_STREAMS_MESSAGE);
+                return;
+            };
+            drop(slot);
             let mut headers = vec![
                 hdr(HEADER_CONTENT_TYPE, CONTENT_TYPE_EVENT_STREAM),
                 hdr(HEADER_CACHE_CONTROL, CACHE_NO_CACHE),
@@ -1959,7 +2144,7 @@ fn send_frame(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>) -> SendOutcome {
 /// [`send_frame`] with an explicit grace: a channel still full once `grace`
 /// has elapsed means a stalled client; a dropped receiver means a closed one.
 fn send_frame_with(tx: &SyncSender<Vec<u8>>, frame: Vec<u8>, grace: Duration) -> SendOutcome {
-    let deadline = Instant::now() + grace;
+    let deadline = crate::swr_cache::deadline_after(grace);
     let mut pending = frame;
     loop {
         match tx.try_send(pending) {
@@ -2066,12 +2251,19 @@ fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
                 return;
             }
         }
+        let mut last_write = Instant::now();
         loop {
-            let frame = match sub.recv_timeout(Duration::from_secs(25)) {
+            let frame = match sub.recv_timeout(SSE_PING_POLL) {
                 Ok(ev) => sse(&ev),
-                Err(RecvTimeoutError::Timeout) => sse_ping(),
+                Err(RecvTimeoutError::Timeout) => {
+                    if !ping_due(&app, last_write.elapsed()) {
+                        continue;
+                    }
+                    sse_ping()
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
+            last_write = Instant::now();
             if !forward(frame) {
                 return;
             }
@@ -2096,6 +2288,7 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
             return;
         }
         let mut cursor = crate::models::EventCursor::default();
+        let mut last_write = Instant::now();
         loop {
             let running = app
                 .sessions
@@ -2107,13 +2300,22 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
                     break;
                 }
                 for event in page {
+                    last_write = Instant::now();
                     if !forward(sse(&json!({ "type": "event", "event": event }))) {
                         return;
                     }
                 }
             }
             match running {
-                Some((true, _)) => thread::sleep(Duration::from_millis(250)),
+                Some((true, _)) => {
+                    thread::sleep(Duration::from_millis(250));
+                    if ping_due(&app, last_write.elapsed()) {
+                        last_write = Instant::now();
+                        if !forward(sse_ping()) {
+                            return;
+                        }
+                    }
+                }
                 Some((false, rec)) => {
                     forward(sse(
                         &json!({ "type": "done", "status": rec.status, "exitCode": rec.exit_code }),
@@ -2169,7 +2371,7 @@ fn resume(app: &Arc<App>, id: &str, body: &Value) -> Reply {
         ),
         model: parent.model.clone(),
         max_budget_usd: body["maxBudgetUsd"].as_f64().or(parent.max_budget_usd),
-        resume_from: Some(parent.id.clone()),
+        resume_from: Some(parent.id),
         origin: Some(origin),
         auto_close: Some(auto_close),
         ..Default::default()
@@ -2986,10 +3188,13 @@ fn route(
             Reply::Json(HTTP_OK, crate::health::cleanup_json(&ids, &sweep))
         }
 
-        (Method::Post, ["events", "token"]) => Reply::Json(
-            HTTP_OK,
-            json!({ "token": mint_sse_token(app), "expiresIn": SSE_TOKEN_TTL.as_secs() }),
-        ),
+        (Method::Post, ["events", "token"]) => match mint_sse_token(app) {
+            Some(token) => Reply::Json(
+                HTTP_OK,
+                json!({ "token": token, "expiresIn": SSE_TOKEN_TTL.as_secs() }),
+            ),
+            None => err(HTTP_SERVICE_UNAVAILABLE, TOO_MANY_REQUESTS_MESSAGE),
+        },
         (Method::Get, ["events"]) => {
             Reply::Stream(Box::new(event_stream(app, qn(QUERY_SINCE, 0) as u64)))
         }
@@ -3770,8 +3975,7 @@ fn route(
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
                 Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
             };
-            let request =
-                serde_json::from_value::<TicketFlowRequest>(body.clone()).unwrap_or_default();
+            let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
             Reply::Json(reply.status, reply.body)
         }
@@ -3819,7 +4023,7 @@ fn route(
         }
         (Method::Post, ["tickets", key, "adopt"]) => {
             let store = ticket_store_or_503!(app);
-            let Some(reference) = serde_json::from_value::<AdoptRequest>(body.clone())
+            let Some(reference) = serde_json::from_value::<AdoptRequest>(body)
                 .ok()
                 .and_then(|request| request.pr.gh_reference())
             else {

@@ -1,6 +1,6 @@
 use super::*;
-use crate::models::constants::doctor::WAITING_EXTERNAL_MINUTES;
 use crate::models::native_run_start::StartNativeRun;
+use aidp_core::models::constants::settings_doctor::DEFAULT_WAITING_EXTERNAL_MINUTES as WAITING_EXTERNAL_MINUTES;
 use aidp_flows::{FlowDef, FlowState, Frame, FrameKind};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

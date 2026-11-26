@@ -226,10 +226,33 @@ fn split_globals(cli: Cli) -> (GlobalFlags, Cmd) {
 }
 
 fn execute(ctx: &Ctx, cmd: Cmd) -> anyhow::Result<CommandOutput> {
+    if !is_memory_hook(&cmd) && !starts_daemon(&cmd) {
+        ctx.apply_early_settings();
+    }
     tracing::debug!(target: LOG_TARGET, "migrating legacy state");
     migrate_legacy_state(ctx);
     tracing::trace!(target: LOG_TARGET, "dispatching command");
     dispatch(ctx, cmd)
+}
+
+/// True for `gateway serve`, which applies its settings itself once it has bound its state directory.
+fn starts_daemon(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Gateway {
+            op: GatewayOp::Serve { .. }
+        }
+    )
+}
+
+/// True for `memory hook`, which arms its deadline watcher before touching any file.
+fn is_memory_hook(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Memory {
+            op: args::memory::MemoryOp::Hook { .. }
+        }
+    )
 }
 
 /// One-time legacy-state migration, best-effort: a repo's `.aidp/` marker files

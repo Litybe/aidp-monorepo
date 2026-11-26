@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/flow_actions_tests.rs"]
@@ -399,7 +398,7 @@ pub fn register(registry: &mut Registry) {
             FLAG_BRANCH,
             PLACEHOLDER_BRANCH_ARG,
         ])
-        .timeout(Duration::from_secs(GIT_PUSH_TIMEOUT_SECONDS))
+        .timeout_from(|| aidp_core::settings::current().gateway.git_push_timeout())
         .holding_workspace(),
     );
     register_action(

@@ -298,11 +298,16 @@ fn write_knowledge_features_note(
         b.push_str("## Historique — supersédées\n\n");
         b.push_str("Ces notes restent en place et lisibles à dessein : elles tracent comment la feature fonctionnait avant, ce qu'un agent doit connaître pour ne pas réintroduire l'ancien design. `resolve` ne les propose plus jamais comme cible de mise à jour.\n\n");
         b.push_str("| Feature | Statut | Domaine | Tickets | MAJ | Remplacée par |\n|---|---|---|---|---|---|\n");
+        let mut by_slug_index: std::collections::HashMap<&str, &crate::knowledge::FeatureNote> =
+            std::collections::HashMap::new();
+        for n in &features {
+            by_slug_index.entry(n.slug.as_str()).or_insert(n);
+        }
         for f in &history {
             let replacement = match &f.superseded_by {
                 Some(by) => {
                     let by_slug = crate::knowledge::slugify(by);
-                    match features.iter().find(|n| n.slug == by_slug) {
+                    match by_slug_index.get(by_slug.as_str()) {
                         Some(target) => {
                             link_or_text(vault_root, &target.path, &inline(&target.name))
                         }

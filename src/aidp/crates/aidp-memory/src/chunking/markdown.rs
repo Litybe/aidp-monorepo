@@ -1,7 +1,6 @@
 //! Markdown chunker: one section per heading, long sections cut with a light overlap.
 
 use super::pack_lines;
-use crate::models::constants::limits::{MARKDOWN_MAX_CHARS, MARKDOWN_OVERLAP_CHARS};
 use crate::models::raw_chunk::RawChunk;
 
 const FRONTMATTER_FENCE: &str = "---";
@@ -100,7 +99,12 @@ fn parse_heading(line: &str) -> Option<(usize, String)> {
 }
 
 fn flush_section(section: &[(usize, &str)], title: &str, chunks: &mut Vec<RawChunk>) {
-    for piece in pack_lines(section, MARKDOWN_MAX_CHARS, MARKDOWN_OVERLAP_CHARS) {
+    let memory = &aidp_core::settings::current().memory;
+    for piece in pack_lines(
+        section,
+        memory.markdown_max_chars(),
+        memory.markdown_overlap_chars(),
+    ) {
         let heading_only = piece
             .text
             .lines()

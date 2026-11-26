@@ -45,6 +45,7 @@ const DETACHED_FIELD: &str = "detached";
 const LOCKED_FIELD: &str = "locked";
 const PRUNABLE_FIELD: &str = "prunable";
 const HEADS_REF_PREFIX: &str = "refs/heads/";
+const BRANCH_DIR_COLLISION: &str = "worktree directory already holds another branch";
 const REMOTES_ORIGIN_PREFIX: &str = "refs/remotes/origin/";
 const ORIGIN_REMOTE: &str = "origin";
 const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
@@ -1201,10 +1202,17 @@ pub fn create_branch_worktree(
     let lock = project_lock(&project);
     let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let wanted = normalize_path(&path);
-    if all_entries(runner, &project)
+    if let Some(entry) = all_entries(runner, &project)
         .iter()
-        .any(|entry| normalize_path(&entry.path) == wanted)
+        .find(|entry| normalize_path(&entry.path) == wanted)
     {
+        let existing = entry
+            .branch
+            .as_deref()
+            .map(|b| b.trim_start_matches(HEADS_REF_PREFIX));
+        if existing.is_some_and(|existing| existing != branch) {
+            return Err(format!("{BRANCH_DIR_COLLISION}: {}", path.display()));
+        }
         return Ok(response);
     }
     std::fs::create_dir_all(path.parent().unwrap_or(&project)).map_err(|e| e.to_string())?;

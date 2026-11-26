@@ -3,14 +3,13 @@
 use super::actions::{skipped_when_flagged, waiting_when_flagged};
 use super::registry::{ActionContext, FlowAction, SubprocessAction};
 use crate::models::constants::flow_actions::{
-    FLAG_WAIT_MULTIPLIER, UNITY_REFRESH_TIMEOUT_SECONDS, VERB_FLOW, VERB_FLOW_UNITY_REFRESH,
+    FLAG_WAIT_MULTIPLIER, VERB_FLOW, VERB_FLOW_UNITY_REFRESH,
 };
 use crate::sync::lock;
 use aidp_flows::ActionOutcome;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
-use std::time::Duration;
 
 /// Multiplier of the compile gate wait, by flow key; a flow without an entry waits the default.
 #[derive(Default)]
@@ -49,7 +48,10 @@ impl FlowAction for UnityRefreshAction {
             args.push(FLAG_WAIT_MULTIPLIER.to_string());
             args.push(multiplier.to_string());
         }
-        let timeout = Duration::from_secs(UNITY_REFRESH_TIMEOUT_SECONDS * u64::from(multiplier));
+        let timeout = aidp_core::settings::current()
+            .gateway
+            .unity_refresh_timeout()
+            .saturating_mul(multiplier);
         let gate = SubprocessAction::new(args).timeout(timeout);
         waiting_when_flagged(skipped_when_flagged(gate.run(context, with)))
     }

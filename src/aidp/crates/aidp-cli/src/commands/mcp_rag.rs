@@ -18,7 +18,7 @@ use aidp_memory::models::constants::remote::{
 };
 use aidp_memory::{pack, SearchQuery, Source};
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::time::Duration;
 
 const AUTHORIZATION: &str = "Authorization";
@@ -57,11 +57,12 @@ impl RagBackend for DaemonBackend {
         if let Some(token) = &self.token {
             request = request.set(AUTHORIZATION, &format!("{BEARER_PREFIX}{token}"));
         }
-        request
+        let reader = request
             .call()
             .map_err(|error| error.to_string())?
-            .into_json()
-            .map_err(|error| error.to_string())
+            .into_reader()
+            .take(MAX_REPLY_BYTES);
+        serde_json::from_reader(reader).map_err(|error| error.to_string())
     }
 }
 
@@ -246,8 +247,28 @@ pub fn serve(
     mut output: impl Write,
     server: &McpRagServer,
 ) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
+    let mut input = input;
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        let read = input
+            .by_ref()
+            .take(MAX_LINE_BYTES + 1)
+            .read_until(b'\n', &mut buffer)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if buffer.len() as u64 > MAX_LINE_BYTES && buffer.last() != Some(&b'\n') {
+            skip_line(&mut input)?;
+            let response = JsonRpcResponse::error(Value::Null, CODE_INVALID_REQUEST, LINE_TOO_LONG);
+            if let Ok(text) = serde_json::to_string(&response) {
+                writeln!(output, "{text}")?;
+                output.flush()?;
+            }
+            continue;
+        }
+        let line = String::from_utf8(std::mem::take(&mut buffer))
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         if line.trim().is_empty() {
             continue;
         }
@@ -256,7 +277,25 @@ pub fn serve(
             output.flush()?;
         }
     }
-    Ok(())
+}
+
+fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
+    loop {
+        let chunk = input.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        match chunk.iter().position(|byte| *byte == b'\n') {
+            Some(index) => {
+                input.consume(index + 1);
+                return Ok(());
+            }
+            None => {
+                let len = chunk.len();
+                input.consume(len);
+            }
+        }
+    }
 }
 
 fn non_empty_env(name: &str) -> Option<String> {

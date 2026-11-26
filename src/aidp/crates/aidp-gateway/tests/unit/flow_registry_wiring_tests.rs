@@ -216,3 +216,24 @@ fn pipeline_start_request_references_the_ticket_key_in_the_origin() {
     assert_eq!(origin.r#ref.as_deref(), Some("GH-12"));
     assert_eq!(origin.label.as_deref(), Some(LAUNCH_STEP));
 }
+
+#[test]
+fn an_action_timeout_comes_from_the_settings_when_it_runs() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.gateway.action_timeout_seconds = 42;
+    aidp_core::settings::install(settings);
+    let action = SubprocessAction::new(["x"]);
+    assert_eq!(action.resolved_timeout(), Duration::from_secs(42));
+    assert_eq!(
+        action.timeout(Duration::from_secs(7)).resolved_timeout(),
+        Duration::from_secs(7)
+    );
+}
+
+/// Without the lossy read the cut inside a character left the whole text empty.
+#[test]
+fn read_capped_keeps_the_characters_before_a_mid_character_cut() {
+    let input = "é".repeat(4);
+    let text = read_capped(&mut input.as_bytes(), 5);
+    assert_eq!(text, "éé\u{FFFD}");
+}

@@ -14,7 +14,6 @@ const QUEUE_FILE: &str = "queue.json";
 const SESSION_QUEUED_EVENT: &str = "session.queued";
 const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
 const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
-pub const READ_ONLY_CEILING: usize = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +35,7 @@ pub struct QueuedLaunch {
     /// Admission key of the workspace the launch waits for; `None` waits on the project id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_key: Option<String>,
-    /// Why the launch waits: `workspace-busy` or `read-only-ceiling`; absent on older entries.
+    /// Why the launch waits: `workspace-busy`, `read-only-ceiling` or `global-ceiling`; absent on older entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<QueueReason>,
     /// Raw start request replayed on dequeue; persisted, never exposed over HTTP.
@@ -112,6 +111,7 @@ pub fn admit_lane(
     shared_writer_group: Option<&str>,
     writers: &[WriterLane],
     read_only_keys: &[String],
+    read_only_ceiling: usize,
 ) -> Admission {
     if !read_only {
         let writer_keys: Vec<String> = writers.iter().map(|(key, _)| key.clone()).collect();
@@ -126,10 +126,19 @@ pub fn admit_lane(
         .iter()
         .filter(|key| key.as_str() == workspace_key)
         .count();
-    if live < READ_ONLY_CEILING {
+    if live < read_only_ceiling {
         Admission::Start
     } else {
         Admission::Queue
+    }
+}
+
+/// Global gate: no new session starts while `live` sessions already run `ceiling` of them.
+pub fn admit_global(live: usize, ceiling: usize) -> Admission {
+    if live >= ceiling {
+        Admission::Queue
+    } else {
+        Admission::Start
     }
 }
 
@@ -186,10 +195,12 @@ impl Queue {
     }
 
     pub fn list(&self, project_id: Option<&str>) -> Vec<QueuedLaunch> {
-        let l = lock(&self.list).clone();
-        let filtered: Vec<QueuedLaunch> = match project_id {
-            Some(pid) => l.into_iter().filter(|e| e.project_id == pid).collect(),
-            None => l,
+        let filtered: Vec<QueuedLaunch> = {
+            let l = lock(&self.list);
+            match project_id {
+                Some(pid) => l.iter().filter(|e| e.project_id == pid).cloned().collect(),
+                None => l.clone(),
+            }
         };
         Self::sorted(filtered)
     }
@@ -245,6 +256,15 @@ impl Queue {
                 "reason": DEQUEUE_REASON_CANCELLED,
             }),
         );
+        Some(removed)
+    }
+
+    /// Removes and returns the entry with queue id `id`. Emits nothing.
+    pub fn take(&self, id: &str) -> Option<QueuedLaunch> {
+        let mut l = lock(&self.list);
+        let pos = l.iter().position(|e| e.id == id)?;
+        let removed = l.remove(pos);
+        self.save(&l);
         Some(removed)
     }
 

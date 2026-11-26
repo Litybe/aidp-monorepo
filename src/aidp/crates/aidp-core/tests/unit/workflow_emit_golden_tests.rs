@@ -363,7 +363,7 @@ fn run_task(task: &CaseTask, workspace: &Path, home: &Path) -> Option<GoldenCase
         CaseKind::Default => run_case(template, workspace, &base, &without_plan, None, false),
         CaseKind::Plan => run_case(template, workspace, &base, &with_plan, None, false),
         CaseKind::EnumValue { input, value, .. } => {
-            let mut inputs = base.clone();
+            let mut inputs = base;
             inputs.insert(input.to_string(), Value::from(value.clone()));
             run_case(template, workspace, &inputs, &with_plan, None, false)
         }

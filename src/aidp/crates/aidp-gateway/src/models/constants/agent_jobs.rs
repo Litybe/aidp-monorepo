@@ -28,7 +28,8 @@ pub const ID_SEPARATOR: &str = ":";
 pub const LEASE_SECONDS: u64 = 120;
 pub const WAKE_SLICE: Duration = Duration::from_secs(5);
 pub const CLAIM_TIMEOUT_MS: i64 = 30 * 60 * 1000;
-pub const JOB_TIMEOUT_MINUTES: u32 = 90;
+pub const JOB_TIMEOUT_MINUTES: u32 =
+    aidp_tickets::models::constants::gateway::DEFAULT_AGENT_JOB_TIMEOUT_MINUTES;
 pub const SESSION_GRACE_MS: i64 = 10 * 60 * 1000;
 pub const MILLIS_PER_MINUTE: i64 = 60 * 1000;
 pub const MILLIS_PER_SECOND: i64 = 1000;
