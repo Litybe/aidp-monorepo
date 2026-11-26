@@ -225,13 +225,9 @@ the release binary and installs it into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`).
 
 ## Agents, commands and skills: one source
 
-Agent personas and slash commands are read from Claude's own directories (`~/.claude/agents`,
-`~/.claude/commands`), never from the skill root.
-
-Skills are looked up in `~/.claude/skills` first, then in `<AIDP_SKILL_ROOT>/skills`
-(`aidp_core::skills::search_paths`). The second folder holds the skills that belong to one pipeline
-and ship with it (`merge-review`); a skill of the same name in `~/.claude/skills` replaces the
-shipped one. Every other skill a template names stays in `~/.claude/skills`.
+Agent personas, slash commands and skills are read from Claude's own directories
+(`~/.claude/agents`, `~/.claude/commands`, `~/.claude/skills`), never from the skill root.
+The skill root (`AIDP_SKILL_ROOT`) holds only the pipeline templates and flows.
 
 
 ## Testing on a copy of a vault

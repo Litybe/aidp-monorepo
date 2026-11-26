@@ -14,7 +14,3 @@ pub const SKILL_DROPPED_WARNING_PREFIX: &str = "skill dropped, no knowledge grap
 pub const SKILL_DROPPED_WARNING_SEPARATOR: &str = ": ";
 /// Text between the skill name and the stage name in the drop warning.
 pub const SKILL_DROPPED_WARNING_STAGE_TEXT: &str = " removed from stage ";
-/// Folder of the user's own skills, under the home directory.
-pub const USER_SKILLS_DIR: &str = ".claude/skills";
-/// Folder of the skills shipped with the pipelines, under the skill root.
-pub const BUNDLED_SKILLS_DIR: &str = "skills";
