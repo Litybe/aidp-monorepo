@@ -498,8 +498,9 @@ A flow can let the approvals policy of the repository decide the merge ([approva
   `merge-conflict` fix included, is refused and the step escalates. A human approval lifts the pin.
 - Observe mode, a repository with no policy file and a policy that does not approve all answer
   `auto_merge: false`: the human step runs as before. With `on_error: warn` a failed read does too.
-- A flow whose fixes are pushed after its review gives no `review`: a policy that reads
-  `claude/code_review` then never approves there.
+- `review` must be the verdict of a review of the head commit. A flow whose fixes are pushed after
+  its review runs one more review just before the merge and gives that verdict; without one, a
+  policy that reads `claude/code_review` never approves.
 
 ## See also
 
