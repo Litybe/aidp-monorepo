@@ -1,8 +1,7 @@
 import { authFetch } from './auth'
+import { apiBase } from './base'
 import type { ApiErrorBody } from './types'
 
-/** Every route goes through the same origin: the daemon itself, or the Vite proxy in dev. */
-export const API_BASE = '/api'
 
 /**
  * `unreachable`: no answer from the daemon (network error, or a non-JSON 5xx from the dev proxy).
@@ -38,7 +37,7 @@ function isJson(response: Response): boolean {
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
-    response = await authFetch(`${API_BASE}${path}`, {
+    response = await authFetch(`${apiBase()}${path}`, {
       headers: { Accept: JSON_TYPE },
       ...(signal ? { signal } : {}),
     })

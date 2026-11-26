@@ -1,3 +1,4 @@
+import { apiBase } from '../api/base'
 import type { BusEvent } from '../api/types'
 import { Ring } from '../lib/ring'
 import { Store } from '../lib/store'
@@ -35,7 +36,6 @@ export interface Backoff {
 }
 
 export const DEFAULT_BACKOFF: Backoff = { initialMs: 1000, maxMs: 30_000, factor: 2 }
-export const EVENTS_URL = '/api/events'
 /** Recent events kept for diagnostics; never more. */
 export const RECENT_CAPACITY = 50
 
@@ -94,13 +94,13 @@ export class EventStream {
   private readonly unsubscribeVisibility: () => void
   private readonly createSource: (url: string) => EventSourceLike
   private readonly backoff: Backoff
-  private readonly url: string
+  private readonly url: string | undefined
   private readonly clock: () => number
 
   constructor(private readonly options: EventStreamOptions) {
     this.createSource = options.createSource ?? ((url) => new EventSource(url) as unknown as EventSourceLike)
     this.backoff = options.backoff ?? DEFAULT_BACKOFF
-    this.url = options.url ?? EVENTS_URL
+    this.url = options.url
     this.clock = options.clock ?? Date.now
     this.bootedAt = this.clock()
     this.state = new Store<ConnectionState>({ phase: 'connecting', attempts: 0, nextRetryAt: null }, options.visibility)
@@ -167,7 +167,7 @@ export class EventStream {
       if (this.stopped) return
     }
     const query = `since=${this.lastId}${streamToken ? `&es=${encodeURIComponent(streamToken)}` : ''}`
-    const source = this.createSource(`${this.url}?${query}`)
+    const source = this.createSource(`${this.url ?? `${apiBase()}/events`}?${query}`)
     this.source = source
     this.awaitingFirstEvent = this.everOpened && !restarted
     source.onopen = () => {

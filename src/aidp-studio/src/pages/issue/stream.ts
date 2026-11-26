@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE } from '../../api/client'
+import { apiBase } from '../../api/base'
 import type { StreamLine, StreamLineKind } from '../../api/types'
 import { Ring } from '../../lib/ring'
 import { documentVisibility } from '../../lib/visibility'
@@ -129,7 +129,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       lastEventAt = null
       lastKind = null
       status = 'open'
-      source = new EventSource(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/stream`)
+      source = new EventSource(`${apiBase()}/sessions/${encodeURIComponent(sessionId)}/stream`)
       source.onmessage = (message: MessageEvent<string>) => {
         try {
           const data = JSON.parse(message.data) as unknown
