@@ -8,6 +8,7 @@
     "beforeBuildCommand": "npm --prefix ../aidp-studio run build -- --mode android"
   },
   "app": {
+    "windows": [{ "title": "AIDP" }],
     "security": {
       "csp": null
     }
