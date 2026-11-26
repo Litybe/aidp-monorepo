@@ -1,7 +1,7 @@
 import type { IconName } from './ui/Icon'
 
 export interface NavItem {
-  to: '/' | '/board' | '/inbox' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
+  to: '/' | '/board' | '/inbox' | '/sessions' | '/unity' | '/budget' | '/memory' | '/art' | '/settings'
   label: string
   icon: IconName
   /** Second key of the `g` chord (`g b` opens the board). */
@@ -23,6 +23,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/', label: 'Accueil', icon: 'home', key: 'h' },
       { to: '/board', label: 'Board', icon: 'board', key: 'b' },
       { to: '/inbox', label: 'Inbox', icon: 'inbox', key: 'i', badge: 'inbox' },
+      { to: '/sessions', label: 'Sessions', icon: 'sparkles', key: 'c' },
     ],
   },
   {
@@ -51,5 +52,6 @@ export const MORE_ITEMS = NAV_ITEMS.filter((item) => !TAB_ITEMS.includes(item))
 /** Title of the page at `pathname`, for the top bar and the document title. */
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith('/issue/')) return 'Issue'
+  if (pathname.startsWith('/sessions/')) return 'Session'
   return NAV_ITEMS.find((item) => item.to === pathname)?.label ?? 'aidp-studio'
 }
