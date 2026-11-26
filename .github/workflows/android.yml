@@ -1,11 +1,12 @@
 name: android
 
-# Only when a merged PR changes the Android app.
+# Only when a merged PR changes the Android app or the front it embeds.
 on:
   push:
     branches: [main]
     paths:
       - 'src/aidp-android/**'
+      - 'src/aidp-studio/**'
 
 jobs:
   apk:
