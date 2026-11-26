@@ -24,6 +24,7 @@ pub mod pr;
 pub mod pr_actions;
 pub mod pr_comments;
 pub mod pr_detail;
+pub mod pr_policy;
 pub mod pr_writes;
 pub mod review_post;
 pub mod squad;

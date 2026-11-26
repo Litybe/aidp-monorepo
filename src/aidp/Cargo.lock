@@ -150,6 +150,7 @@ name = "aidp-integrations"
 version = "7.14.0"
 dependencies = [
  "aidp-core",
+ "aidp-flows",
  "aidp-testkit",
  "aidp-tickets",
  "aidp-workspace-hack",

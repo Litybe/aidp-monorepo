@@ -14,6 +14,8 @@ pub const ACTION_GH_ISSUE_LABEL: &str = "gh.issue_label";
 pub const ACTION_GH_ISSUE_COMMENT: &str = "gh.issue_comment";
 /// Posts a report as a conversation comment on the ticket's pull request.
 pub const ACTION_GH_PR_COMMENT: &str = "gh.pr_comment";
+/// Asks the approvals policy of the repository whether the pull request may merge by itself.
+pub const ACTION_APPROVALS_CHECK: &str = "approvals.check";
 pub const ACTION_WORKTREE_REMOVE: &str = "worktree.remove";
 pub const ACTION_TICKET_TO_TEST: &str = "ticket.to_test";
 /// Raises the bug issue of a failed test, as a sub-issue of the ticket under test.
@@ -47,12 +49,22 @@ pub const VERB_GH: &str = "gh";
 pub const VERB_GH_PR_READY: &str = "pr-ready";
 pub const VERB_GH_PR_COMMENT: &str = "pr-comment";
 pub const VERB_GH_PR_MERGE: &str = "pr-merge";
+pub const VERB_GH_PR_POLICY: &str = "pr-policy";
 
 pub const FLAG_BODY_FILE: &str = "--body-file";
 pub const FLAG_EXPECTED_HEAD_SHA: &str = "--expected-head-sha";
 /// `aidp gh pr-merge` reports a conflict with the base as an output instead of failing.
 pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
 pub const FLAG_BRANCH: &str = "--branch";
+/// `aidp gh pr-policy` flag carrying the answer of the review, read by `claude/code_review`.
+pub const FLAG_CODE_REVIEW: &str = "--code-review";
+/// `aidp gh pr-policy` flag naming the commit the review read.
+pub const FLAG_REVIEWED_SHA: &str = "--reviewed-sha";
+pub const CODE_REVIEW_PASS: &str = "pass";
+pub const CODE_REVIEW_FAIL: &str = "fail";
+/// Verdicts of a review stage, as `steps.<review>.outputs.verdict` holds them.
+pub const REVIEW_VERDICT_DONE: &str = "done";
+pub const REVIEW_VERDICT_NEED_FIX: &str = "need-fix";
 /// `aidp flow unity-refresh` flag stretching the compile wait and the heartbeat tolerance.
 pub const FLAG_WAIT_MULTIPLIER: &str = "--wait-multiplier";
 pub const FLAG_DRAFT: &str = "--draft";
@@ -74,6 +86,10 @@ pub const WITH_TO: &str = "to";
 pub const WITH_STATUS: &str = "status";
 pub const WITH_COST_FOOTER: &str = "cost_footer";
 pub const WITH_BODY: &str = "body";
+/// `approvals.check` key: the verdict of the review of the pull request.
+pub const WITH_REVIEW: &str = "review";
+/// `approvals.check` key: the commit that review read, when the review reports it.
+pub const WITH_REVIEWED_SHA: &str = "reviewed_sha";
 pub const WITH_REPORT: &str = "report";
 pub const WITH_SUMMARY: &str = "summary";
 pub const WITH_RUN_DIR: &str = "run_dir";
@@ -88,9 +104,9 @@ pub const OUTPUT_WAITING_EXTERNAL: &str = "waiting_external";
 
 pub const LOCAL_KEY_SEPARATOR: &str = "-";
 
-/// Failure of a `gh.merge` step run before a human step of the run was approved.
+/// Failure of a `gh.merge` step run with neither a human approval nor the approvals policy.
 pub const MERGE_NOT_APPROVED_MESSAGE: &str =
-    "gh.merge refused: no human step of this run was approved before the merge";
+    "gh.merge refused: no human step of this run was approved and the approvals policy did not allow the merge";
 /// `gh.merge` output: the pull request is merged.
 pub const OUTPUT_MERGED: &str = "merged";
 /// `gh.merge` output: the pull request conflicts with its base and was not merged.

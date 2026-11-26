@@ -1,0 +1,13 @@
+version: 1
+rules:
+  - purpose: "A large change is blocked."
+    paths: ["**"]
+    if: "pr/files_changed > 2"
+    verdict: { claude: blocks }
+  - purpose: "A small change by the bot is approved."
+    paths: ["**"]
+    if: "ALL pr/authors = bot:dependabot AND pr/diff_lines <= 20"
+    verdict: { claude: approves, seats: 0 }
+  - purpose: "Anything else is commented."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 0 }

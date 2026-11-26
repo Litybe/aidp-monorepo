@@ -1,0 +1,13 @@
+id: policy-merge
+version: 1
+steps:
+  - id: policy
+    kind: action
+    use: approvals.check
+  - id: approval
+    kind: human
+    choices: [approve]
+    when: "steps.policy.outputs.auto_merge != true"
+  - id: merge
+    kind: action
+    use: gh.merge
