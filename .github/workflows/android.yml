@@ -40,6 +40,9 @@ jobs:
         run: |
           npm run tauri -- icon src-tauri/icons/icon.png
           npm run tauri -- android init --ci
+      # Same signing key on every run, so a new APK installs over the previous one.
+      - name: Signing key
+        run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
       # Debug builds must allow cleartext HTTP (daemon on the LAN); fail loudly if the template ever stops doing it.
       - name: Check cleartext
         run: |
