@@ -1275,7 +1275,7 @@ fn session_admission_waits_for_a_held_workspace() {
         SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, runner);
     let checkout = Workspace {
         kind: WorkspaceKind::Project,
-        path: project_dir.clone(),
+        path: project_dir,
         branch: None,
         name: None,
     }

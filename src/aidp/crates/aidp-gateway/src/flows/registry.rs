@@ -75,7 +75,6 @@ const RUN_STATUS_KEY: &str = "status";
 const TICKET_PROJECT: &str = "project";
 const TICKET_SERVICE: &str = "service";
 const PROCESS_POLL: Duration = Duration::from_millis(20);
-const DEFAULT_ACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const TIMEOUT_MESSAGE: &str = "timed out";
 const SPAWN_FAILED_MESSAGE: &str = "cannot start the process";
 const EXIT_CODES_BUSINESS: &[i32] = &[3, 4, 6];
@@ -141,7 +140,7 @@ pub struct TimerProbe;
 impl WaitProbe for TimerProbe {
     fn poll(&self, context: &ProbeContext, with: &BTreeMap<String, Value>) -> ProbeOutcome {
         let seconds = with.get(WITH_SECONDS).and_then(Value::as_i64).unwrap_or(0);
-        let elapsed = context.now_ms - context.started_ms >= seconds * 1000;
+        let elapsed = context.now_ms - context.started_ms >= seconds.saturating_mul(1000);
         if elapsed {
             ProbeOutcome::done(BTreeMap::new())
         } else {
@@ -153,9 +152,14 @@ impl WaitProbe for TimerProbe {
 /// An `aidp` subprocess with JSON output, run in the ticket workspace.
 pub struct SubprocessAction {
     args: Vec<String>,
-    timeout: Duration,
+    timeout: Option<Duration>,
+    timeout_source: fn() -> Duration,
     business_codes: Vec<i32>,
     writes: bool,
+}
+
+fn default_timeout() -> Duration {
+    aidp_core::settings::current().gateway.action_timeout()
 }
 
 impl SubprocessAction {
@@ -166,15 +170,26 @@ impl SubprocessAction {
     {
         SubprocessAction {
             args: args.into_iter().map(Into::into).collect(),
-            timeout: DEFAULT_ACTION_TIMEOUT,
+            timeout: None,
+            timeout_source: default_timeout,
             business_codes: EXIT_CODES_BUSINESS.to_vec(),
             writes: false,
         }
     }
 
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.timeout = Some(timeout);
         self
+    }
+
+    /// Reads the timeout from `source` each time the action runs.
+    pub fn timeout_from(mut self, source: fn() -> Duration) -> Self {
+        self.timeout_source = source;
+        self
+    }
+
+    fn resolved_timeout(&self) -> Duration {
+        self.timeout.unwrap_or_else(self.timeout_source)
     }
 
     /// Exit codes the action declares as business errors.
@@ -242,7 +257,8 @@ impl FlowAction for SubprocessAction {
         };
         let stdout_reader = child.take_stdout().map(drain);
         let stderr_reader = child.take_stderr().map(drain);
-        let deadline = Instant::now() + self.timeout;
+        let timeout = self.resolved_timeout();
+        let deadline = crate::swr_cache::deadline_after(timeout);
         let code = loop {
             match child.try_wait() {
                 Ok(Some(code)) => break code,
@@ -258,7 +274,7 @@ impl FlowAction for SubprocessAction {
                     }
                     return ActionOutcome::TechnicalError(format!(
                         "{TIMEOUT_MESSAGE} after {}s",
-                        self.timeout.as_secs()
+                        timeout.as_secs()
                     ));
                 }
                 Ok(None) => std::thread::sleep(PROCESS_POLL),
@@ -325,13 +341,23 @@ fn placeholder_value(
     }
 }
 
+/// Largest part of a child's output that is kept; the rest is drained and dropped.
+const OUTPUT_CAP_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Reads a child's output to its end on a helper thread.
 fn drain(mut source: Box<dyn Read + Send>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = source.read_to_string(&mut text);
+        let text = read_capped(&mut source, OUTPUT_CAP_BYTES);
+        let _ = std::io::copy(&mut source, &mut std::io::sink());
         text
     })
+}
+
+/// Up to `cap` bytes of `source` as lossy UTF-8, so a cut or invalid byte keeps the rest.
+pub(crate) fn read_capped(source: &mut impl Read, cap: u64) -> String {
+    let mut bytes = Vec::new();
+    let _ = source.take(cap).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Maps an exit code to an outcome: 0 is success, a declared business code is escalated, other is failed.

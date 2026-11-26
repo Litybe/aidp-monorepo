@@ -361,7 +361,7 @@ mod bash {
 
     fn block(install_dir: &Path) -> String {
         format!(
-            "{MARKER}\nexport PATH=\"{}:$PATH\"\n",
+            "{MARKER}\nexport PATH='{}':\"$PATH\"\n",
             install_dir.display()
         )
     }
@@ -428,7 +428,51 @@ mod bash {
             return skip_note();
         };
         assert!(output.status.success(), "{}", stderr_text(&output));
-        let expected = format!("set -gx PATH \"{}\" $PATH", install_dir.display());
+        let expected = format!("set -gx PATH '{}' $PATH", install_dir.display());
         assert_eq!(stdout_text(&output).trim(), expected);
+    }
+
+    #[test]
+    fn a_backslash_install_dir_is_accepted_and_written_literally() {
+        let temp = TempDir::new().unwrap();
+        let rc = temp.path().join("rc");
+        let dir = Path::new("D:\\AIDP\\bin");
+        let Some(verdict) = migrate(&rc, dir, POSIX_SHELL) else {
+            return skip_note();
+        };
+        assert_eq!(verdict, ADDED);
+        assert_eq!(
+            fs::read_to_string(&rc).unwrap(),
+            format!("\n{MARKER}\nexport PATH='D:\\AIDP\\bin':\"$PATH\"\n")
+        );
+        let fish_rc = temp.path().join("fish_rc");
+        migrate(&fish_rc, dir, FISH_SHELL).unwrap();
+        assert_eq!(
+            fs::read_to_string(&fish_rc).unwrap(),
+            format!("\n{MARKER}\nset -gx PATH 'D:\\\\AIDP\\\\bin' $PATH\n")
+        );
+    }
+
+    #[test]
+    fn a_command_substitution_install_dir_is_written_literally_and_never_runs() {
+        let temp = TempDir::new().unwrap();
+        let rc = temp.path().join("rc");
+        let pwned = temp.path().join("pwned");
+        let dir = format!("{}/$(touch {})", temp.path().display(), pwned.display());
+        let Some(verdict) = migrate(&rc, Path::new(&dir), POSIX_SHELL) else {
+            return skip_note();
+        };
+        assert_eq!(verdict, ADDED);
+        assert_eq!(
+            fs::read_to_string(&rc).unwrap(),
+            format!("\n{MARKER}\nexport PATH='{dir}':\"$PATH\"\n")
+        );
+        let sourced = Command::new("bash")
+            .args(["-c", ". \"$0\""])
+            .arg(&rc)
+            .status()
+            .unwrap();
+        assert!(sourced.success());
+        assert!(!pwned.exists());
     }
 }

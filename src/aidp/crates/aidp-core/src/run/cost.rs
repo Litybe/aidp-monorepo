@@ -100,11 +100,19 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
     let mut total_usd = 0.0f64;
     let mut any_cost = false;
 
+    let mut agents_by_stage: std::collections::HashMap<&str, Vec<&crate::tokens::AgentUsage>> =
+        std::collections::HashMap::new();
+    for a in &agents {
+        if let Some(stage_name) = a.stage.as_deref() {
+            agents_by_stage.entry(stage_name).or_default().push(a);
+        }
+    }
+
     for stage in state.stages.iter_mut() {
-        let matches: Vec<&crate::tokens::AgentUsage> = agents
-            .iter()
-            .filter(|a| a.stage.as_deref() == Some(stage.name.as_str()))
-            .collect();
+        let matches: Vec<&crate::tokens::AgentUsage> = agents_by_stage
+            .get(stage.name.as_str())
+            .cloned()
+            .unwrap_or_default();
         if matches.is_empty() {
             attach_budget_fallback(stage);
             continue;
@@ -130,11 +138,13 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
             if u.agent_type.is_none() {
                 u.agent_type = a.agent_type.clone();
             }
-            let tier = a
+            let tier_key = a
                 .model
                 .as_deref()
-                .map_or(crate::cost::ModelTier::Unknown, crate::cost::tier);
-            let cost_here = ports.prices.cost_usd(tier.as_str(), &a.usage, None);
+                .map_or(crate::cost::ModelTier::Unknown.as_str(), |model| {
+                    ports.prices.tier_key(model)
+                });
+            let cost_here = ports.prices.cost_usd(tier_key, &a.usage, None);
             stage_cost += cost_here;
 
             if let Some(ts) = &a.first_ts {

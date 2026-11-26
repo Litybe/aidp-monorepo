@@ -6,7 +6,9 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { configDefaults, defineConfig } from 'vitest/config'
 
-const DAEMON = 'http://127.0.0.1:3001'
+const DAEMON = process.env.AIDP_GATEWAY_URL || 'http://127.0.0.1:3001'
+const DEV_HOST = process.env.AIDP_STUDIO_HOST || '127.0.0.1'
+const DEV_PORT = Number(process.env.AIDP_STUDIO_PORT) || 5173
 const COMPRESSIBLE = /\.(js|css|html|svg|json|txt|webmanifest)$/
 const MIN_COMPRESS_BYTES = 1024
 
@@ -43,8 +45,22 @@ function precompress(): Plugin {
   }
 }
 
+const CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+
+/** The policy forbids Vite's inline HMR preamble and ws:, so it only lands in the built page. */
+function csp(): Plugin {
+  return {
+    name: 'aidp-csp',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' },
+    ],
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress()],
+  plugins: [react(), tailwindcss(), csp(), precompress()],
   build: {
     target: 'es2022',
     sourcemap: false,
@@ -52,8 +68,8 @@ export default defineConfig({
     reportCompressedSize: true,
   },
   server: {
-    host: '127.0.0.1',
-    port: 5173,
+    host: DEV_HOST,
+    port: DEV_PORT,
     strictPort: true,
     proxy: {
       '/api': { target: DAEMON, changeOrigin: false, ws: false },

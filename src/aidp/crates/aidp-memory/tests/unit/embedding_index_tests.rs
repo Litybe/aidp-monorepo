@@ -203,3 +203,44 @@ fn memory_chunks_without_a_vector_are_reported() {
     embed_pending(&store, &ReadsStore(&store), "p", Some(Source::Memory)).unwrap();
     assert!(!lacks_vectors(&store, "p", Source::Memory).unwrap());
 }
+
+struct InsertsBehindCursor<'a>(&'a MemoryStore, std::sync::atomic::AtomicBool);
+
+impl Embedder for InsertsBehindCursor<'_> {
+    fn model_id(&self) -> &str {
+        "behind"
+    }
+
+    fn dim(&self) -> usize {
+        1
+    }
+
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        if !self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.0.write(|transaction| {
+                transaction.execute(
+                    "INSERT INTO chunks (rowid, id, project, source, path, line_start, line_end, title, text, hash, mtime) \
+                     VALUES (2, 'p:late#0', 'p', 'doc', 'b.md', 1, 1, 't', 'y', 'h2', 0)",
+                    [],
+                )?;
+                Ok(())
+            })?;
+        }
+        Ok(texts.iter().map(|_| vec![1.0]).collect())
+    }
+}
+
+/// Without the extra sweep the chunk that became pending behind the cursor stays unembedded (result 1).
+#[test]
+fn a_chunk_that_becomes_pending_behind_the_cursor_is_embedded_in_the_same_pass() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    insert_chunk(&store, "doc");
+    store
+        .write(|transaction| {
+            transaction.execute("UPDATE chunks SET rowid = 5", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let embedder = InsertsBehindCursor(&store, std::sync::atomic::AtomicBool::new(false));
+    assert_eq!(embed_pending(&store, &embedder, "p", None).unwrap(), 2);
+}

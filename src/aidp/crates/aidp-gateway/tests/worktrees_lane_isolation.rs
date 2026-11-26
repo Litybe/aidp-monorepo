@@ -88,7 +88,7 @@ fn a_slow_fetch_of_one_ticket_does_not_block_another_ticket() {
 
     let (done_tx, done_rx) = channel();
     let other = {
-        let (runner, project, vault) = (runner.clone(), project.clone(), vault.clone());
+        let (runner, project, vault) = (runner, project, vault);
         std::thread::spawn(move || {
             let ok =
                 worktrees::ensure(runner.as_ref(), &project, &vault, REPO, "LOC-2", &[]).is_ok();

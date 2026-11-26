@@ -2,9 +2,7 @@
 
 use crate::error::Result;
 use crate::models::constants::embedding::{BYTES_PER_COMPONENT, MIN_COSINE, SCAN_PRUNE_FACTOR};
-use crate::models::constants::vector_cache::{
-    IDLE_TTL, MAX_CACHED_BYTES, MAX_CACHED_MATRICES, SWEEP_INTERVAL,
-};
+use crate::models::constants::vector_cache::SWEEP_INTERVAL;
 use crate::models::enums::Source;
 use crate::retriever::project_scope;
 use crate::store::MemoryStore;
@@ -37,10 +35,11 @@ pub struct CacheBounds {
 
 impl Default for CacheBounds {
     fn default() -> Self {
+        let memory = &aidp_core::settings::current().memory;
         Self {
-            idle_ttl: IDLE_TTL,
-            max_matrices: MAX_CACHED_MATRICES,
-            max_bytes: MAX_CACHED_BYTES,
+            idle_ttl: memory.vector_cache_idle(),
+            max_matrices: memory.vector_cache_max_matrices(),
+            max_bytes: memory.vector_cache_max_bytes(),
         }
     }
 }
@@ -48,12 +47,12 @@ impl Default for CacheBounds {
 /// Matrices keyed by database file, project, model and dimension, evicted when idle or over a bound.
 pub struct VectorCache {
     slots: Mutex<HashMap<CacheKey, Arc<Slot>>>,
-    bounds: CacheBounds,
+    bounds: Option<CacheBounds>,
     sweeper_running: AtomicBool,
     use_sequence: AtomicU64,
 }
 
-static GLOBAL: LazyLock<VectorCache> = LazyLock::new(|| VectorCache::new(CacheBounds::default()));
+static GLOBAL: LazyLock<VectorCache> = LazyLock::new(VectorCache::live);
 static ANCHOR: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn millis_at(instant: Instant) -> u64 {
@@ -181,10 +180,22 @@ impl VectorCache {
     pub fn new(bounds: CacheBounds) -> Self {
         Self {
             slots: Mutex::new(HashMap::new()),
-            bounds,
+            bounds: Some(bounds),
             sweeper_running: AtomicBool::new(false),
             use_sequence: AtomicU64::new(0),
         }
+    }
+
+    /// An empty cache whose bounds are read from the settings at each use.
+    fn live() -> Self {
+        Self {
+            bounds: None,
+            ..Self::new(CacheBounds::default())
+        }
+    }
+
+    fn bounds(&self) -> CacheBounds {
+        self.bounds.unwrap_or_default()
     }
 
     /// Marks `slot` as used now: wall time for the idle limit, a strictly increasing counter for LRU order.
@@ -266,13 +277,14 @@ impl VectorCache {
     /// Drops the least recently used slots while the cache holds too many matrices or bytes;
     /// `keep` (the matrix just used) stays.
     fn enforce_bounds(&self, keep: &Arc<Slot>) {
+        let bounds = self.bounds();
         let mut slots = self.slots();
         loop {
             let bytes: usize = slots
                 .values()
                 .map(|slot| slot.bytes.load(Ordering::Relaxed))
                 .sum();
-            if slots.len() <= self.bounds.max_matrices && bytes <= self.bounds.max_bytes {
+            if slots.len() <= bounds.max_matrices && bytes <= bounds.max_bytes {
                 return;
             }
             let victim = slots
@@ -291,7 +303,7 @@ impl VectorCache {
 
     /// Drops every matrix not used in the idle time to live before `now`; returns how many went.
     pub fn evict_idle_at(&self, now: Instant) -> usize {
-        let idle = u64::try_from(self.bounds.idle_ttl.as_millis()).unwrap_or(u64::MAX);
+        let idle = u64::try_from(self.bounds().idle_ttl.as_millis()).unwrap_or(u64::MAX);
         let now_ms = millis_at(now);
         let mut slots = self.slots();
         let before = slots.len();

@@ -109,3 +109,15 @@ fn a_diagnosis_written_with_a_byte_order_mark_is_read() {
 fn a_bundle_name_is_file_safe() {
     assert_eq!(bundle_name("GH-5/run:abc@1"), "GH-5_run_abc_1");
 }
+
+/// Only `owner/name` slugs without a leading dash are accepted as a `gh --repo` value.
+#[test]
+fn repo_slug_shape_is_enforced() {
+    use crate::doctor::actions::is_repo_slug;
+    assert!(is_repo_slug("acme/my-repo.rs_1"));
+    assert!(!is_repo_slug("--flag/x"));
+    assert!(!is_repo_slug("acme/-x"));
+    assert!(!is_repo_slug("acme"));
+    assert!(!is_repo_slug("a/b/c"));
+    assert!(!is_repo_slug("acme/re po"));
+}

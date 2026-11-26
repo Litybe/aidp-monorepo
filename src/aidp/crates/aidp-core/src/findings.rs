@@ -747,7 +747,7 @@ mod tests {
         std::fs::write(&bad, "{ not json").unwrap();
         let outcome = merge(&[MergeInput {
             label: "perf".into(),
-            path: bad.clone(),
+            path: bad,
         }])
         .expect("invalid JSON must degrade the axis, never fail the whole merge");
         assert_eq!(outcome.degraded_axes, vec!["perf".to_string()]);

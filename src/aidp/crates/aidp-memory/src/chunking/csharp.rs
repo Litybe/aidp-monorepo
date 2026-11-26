@@ -4,7 +4,6 @@
 //! "members" chunks, and a doc comment or attribute stays with its member.
 
 use super::pack_lines;
-use crate::models::constants::limits::CODE_MAX_CHARS;
 use crate::models::raw_chunk::RawChunk;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -82,7 +81,11 @@ pub fn chunk_csharp(source: &str, file_stem: &str) -> Vec<RawChunk> {
             .enumerate()
             .map(|(index, line)| (index + 1, *line))
             .collect();
-        for piece in pack_lines(&numbered, CODE_MAX_CHARS, 0) {
+        for piece in pack_lines(
+            &numbered,
+            aidp_core::settings::current().memory.code_max_chars(),
+            0,
+        ) {
             parser.chunks.push(RawChunk {
                 title: file_stem.to_string(),
                 text: piece.text,
@@ -312,7 +315,11 @@ impl Parser<'_> {
             return;
         }
         let numbered: Vec<(usize, &str)> = (start..=end).map(|n| (n, self.lines[n - 1])).collect();
-        for piece in pack_lines(&numbered, CODE_MAX_CHARS, 0) {
+        for piece in pack_lines(
+            &numbered,
+            aidp_core::settings::current().memory.code_max_chars(),
+            0,
+        ) {
             self.chunks.push(RawChunk {
                 title: title.to_string(),
                 text: piece.text,

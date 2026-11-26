@@ -378,10 +378,319 @@ fn a_missing_vault_is_a_configuration_error() {
 }
 
 #[test]
-fn only_the_three_sections_are_routed() {
+fn only_the_four_sections_are_routed() {
     assert_eq!(
         SettingsSection::parse("routing"),
         Some(SettingsSection::Routing)
     );
+    assert_eq!(
+        SettingsSection::parse("budget"),
+        Some(SettingsSection::Budget)
+    );
+    assert_eq!(
+        SettingsSection::parse("models"),
+        Some(SettingsSection::Models)
+    );
+    assert_eq!(
+        SettingsSection::parse("system"),
+        Some(SettingsSection::System)
+    );
     assert_eq!(SettingsSection::parse("unknown"), None);
+}
+
+#[test]
+fn a_system_get_on_a_fresh_vault_gives_the_defaults_twice() {
+    let vault = vault_with(None, None);
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    let defaults = serde_json::to_value(SystemSettings::default()).unwrap();
+    assert_eq!(body["system"], defaults);
+    assert_eq!(body["defaults"], defaults);
+}
+
+#[test]
+fn a_system_put_merges_two_sections_and_keeps_the_rest_of_the_file() {
+    let vault = vault_with(Some(CONFIG), None);
+    let budget_before = read(vault.path(), SettingsSection::Budget).unwrap();
+    let body = json!({ "system": {
+        "network": { "connect_timeout_seconds": 7 },
+        "memory": { "source_weights": { "code": 0.25 } },
+    }});
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["system"]["network"]["connect_timeout_seconds"], 7);
+    assert_eq!(reply["system"]["memory"]["source_weights"]["code"], 0.25);
+    assert_eq!(reply["reloadRequired"], true);
+    let defaults = serde_json::to_value(SystemSettings::default()).unwrap();
+    assert_eq!(reply["system"]["gateway"], defaults["gateway"]);
+    assert_eq!(
+        reply["system"]["memory"]["source_weights"]["doc"],
+        defaults["memory"]["source_weights"]["doc"]
+    );
+    assert_eq!(
+        read(vault.path(), SettingsSection::System).unwrap()["system"],
+        reply["system"]
+    );
+    assert_eq!(
+        read(vault.path(), SettingsSection::Budget).unwrap(),
+        budget_before
+    );
+    assert_eq!(
+        aidp_core::settings::current()
+            .network
+            .connect_timeout_seconds,
+        7
+    );
+}
+
+#[test]
+fn a_system_put_with_an_unknown_field_is_refused_and_writes_nothing() {
+    let vault = vault_with(Some(CONFIG), None);
+    let before = text_of(&vault, CONFIG_FILE);
+    let body = json!({ "system": { "network": { "nope": 1 }, "bogus": {} } });
+
+    let paths = paths_of(write(vault.path(), SettingsSection::System, &body));
+
+    assert_reported(&paths, &["network.nope", "bogus"]);
+    assert_eq!(text_of(&vault, CONFIG_FILE), before);
+}
+
+#[test]
+fn a_system_put_with_a_wrong_type_is_refused() {
+    let vault = vault_with(Some(CONFIG), None);
+    let body = json!({ "system": { "network": { "connect_timeout_seconds": "slow" } } });
+
+    assert_eq!(
+        paths_of(write(vault.path(), SettingsSection::System, &body)),
+        ["system"]
+    );
+}
+
+fn refused_system_put(system: Value, expected: &[(&str, &str)]) {
+    let vault = vault_with(Some(CONFIG), None);
+    let before = text_of(&vault, CONFIG_FILE);
+    let outcome = write(
+        vault.path(),
+        SettingsSection::System,
+        &json!({ "system": system }),
+    );
+    match outcome {
+        Err(SettingsFailure::Issues(issues)) => {
+            let found: Vec<(String, String)> =
+                issues.into_iter().map(|i| (i.path, i.message)).collect();
+            for (path, message) in expected {
+                assert!(
+                    found.iter().any(|(p, m)| p == path && m == message),
+                    "missing {path} in {found:?}"
+                );
+            }
+        }
+        other => panic!("expected issues, got {other:?}"),
+    }
+    assert_eq!(text_of(&vault, CONFIG_FILE), before);
+}
+
+/// Without the programs guard the put would be accepted and write `powershell` as git.
+#[test]
+fn a_changed_programs_value_is_read_only() {
+    refused_system_put(
+        json!({ "programs": { "git": "powershell", "gh": "gh" } }),
+        &[("programs.git", "read-only over HTTP: edit config.yaml")],
+    );
+}
+
+/// Echoing the current programs object is accepted.
+#[test]
+fn an_unchanged_programs_object_is_accepted() {
+    let vault = vault_with(Some(CONFIG), None);
+    let current = read(vault.path(), SettingsSection::System).unwrap();
+    let body = json!({ "system": {
+        "programs": current["system"]["programs"],
+        "network": { "connect_timeout_seconds": 5 },
+    }});
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["system"]["programs"], current["system"]["programs"]);
+}
+
+/// Model names must not be usable as options; without the check `-x` reaches argv.
+#[test]
+fn agent_model_names_are_checked() {
+    for bad in ["", "  ", "-x", "a b", "a\u{7}b"] {
+        refused_system_put(
+            json!({ "agents": { "pr_fix_model": bad, "distill_model": bad } }),
+            &[
+                ("agents.pr_fix_model", MESSAGE_MODEL_NAME),
+                ("agents.distill_model", MESSAGE_MODEL_NAME),
+            ],
+        );
+    }
+}
+
+/// The embedding model is a folder name.
+#[test]
+fn the_embedding_model_must_be_a_folder_name() {
+    for bad in ["../x", "a/b", "a\\b", "c:x", ".", "..", "-m"] {
+        refused_system_put(
+            json!({ "agents": { "embedding_model": bad } }),
+            &[("agents.embedding_model", MESSAGE_FOLDER_NAME)],
+        );
+    }
+}
+
+/// Negative numbers and out-of-range ratios are refused.
+#[test]
+fn negative_numbers_and_bad_ratios_are_refused() {
+    refused_system_put(
+        json!({
+            "network": { "connect_timeout_seconds": -1 },
+            "memory": { "source_weights": { "code": -0.5 }, "mmr_lambda": 1.5, "dedup_similarity": -0.1 },
+            "doctor_tuning": { "min_confidence": 2 },
+        }),
+        &[
+            ("network.connect_timeout_seconds", MESSAGE_NEGATIVE),
+            ("memory.source_weights.code", MESSAGE_NEGATIVE),
+            ("memory.mmr_lambda", MESSAGE_RATIO),
+            ("memory.dedup_similarity", MESSAGE_NEGATIVE),
+            ("doctor_tuning.min_confidence", MESSAGE_RATIO),
+        ],
+    );
+}
+
+/// A value above its range is refused with the maximum named and the file is untouched; unchecked, the file would carry u64::MAX.
+#[test]
+fn a_value_above_its_range_is_refused() {
+    refused_system_put(
+        json!({
+            "gateway": { "action_timeout_seconds": u64::MAX },
+            "agents": { "hook_deadline_seconds": 86400 },
+            "memory": { "source_weights": { "code": 1001 }, "hook_k": 10001 },
+        }),
+        &[
+            ("gateway.action_timeout_seconds", "must be at most 604800"),
+            ("agents.hook_deadline_seconds", "must be at most 30"),
+            ("memory.source_weights.code", "must be at most 1000"),
+            ("memory.hook_k", "must be at most 10000"),
+        ],
+    );
+}
+
+/// One below-minimum value per family is refused with its floor named and the file stays as it was; unchecked, the put stores 0, 1 or 2.
+#[test]
+fn a_value_below_its_minimum_is_refused() {
+    refused_system_put(
+        json!({
+            "gateway": { "max_live_sessions": 0, "action_timeout_seconds": 4 },
+            "memory": { "max_file_bytes": 2, "markdown_max_chars": 199, "busy_timeout_ms": 1, "vector_cache_max_bytes": 5 },
+            "network": { "connect_timeout_seconds": 1, "read_timeout_seconds": 1, "long_read_timeout_seconds": 29 },
+            "agents": { "distill_timeout_seconds": 1 },
+        }),
+        &[
+            ("gateway.max_live_sessions", "must be at least 1"),
+            ("gateway.action_timeout_seconds", "must be at least 5"),
+            ("memory.max_file_bytes", "must be at least 65536"),
+            ("memory.markdown_max_chars", "must be at least 200"),
+            ("memory.busy_timeout_ms", "must be at least 100"),
+            ("memory.vector_cache_max_bytes", "must be at least 1048576"),
+            ("network.connect_timeout_seconds", "must be at least 2"),
+            ("network.read_timeout_seconds", "must be at least 5"),
+            ("network.long_read_timeout_seconds", "must be at least 30"),
+            ("agents.distill_timeout_seconds", "must be at least 5"),
+        ],
+    );
+}
+
+/// An overlap that does not fit below the merged chunk size is refused; the file and the stored chunk size are untouched.
+#[test]
+fn an_overlap_not_below_the_chunk_size_is_refused() {
+    refused_system_put(
+        json!({ "memory": { "markdown_max_chars": 300, "markdown_overlap_chars": 300 } }),
+        &[(
+            "memory.markdown_overlap_chars",
+            "must be smaller than markdown_max_chars",
+        )],
+    );
+    refused_system_put(
+        json!({ "memory": { "markdown_overlap_chars": 1200 } }),
+        &[(
+            "memory.markdown_overlap_chars",
+            "must be smaller than markdown_max_chars",
+        )],
+    );
+}
+
+/// The reply shows what is in force: a stored 0 reads as 1, and a typo is listed under `unknown`.
+#[test]
+fn a_system_get_reports_the_effective_values_and_the_unknown_keys() {
+    let vault = vault_with(
+        Some("gateway:\n  max_live_sessions: 0\n  max_live_sesions: 5\nmemory:\n  max_file_bytes: 2\n"),
+        None,
+    );
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    assert_eq!(body["system"]["gateway"]["max_live_sessions"], 1);
+    assert_eq!(body["system"]["memory"]["max_file_bytes"], 65536);
+    assert_eq!(body["unknown"], json!(["gateway.max_live_sesions"]));
+    let clean = vault_with(None, None);
+    assert_eq!(
+        read(clean.path(), SettingsSection::System).unwrap()["unknown"],
+        json!([])
+    );
+}
+
+/// The reply lists the range of numeric settings, equal to what the accessors enforce.
+#[test]
+fn the_limits_object_matches_the_accessor_bounds() {
+    let vault = vault_with(Some(CONFIG), None);
+
+    let body = read(vault.path(), SettingsSection::System).unwrap();
+
+    assert_eq!(
+        body["limits"]["gateway"]["action_timeout_seconds"],
+        json!({ "min": 5, "max": 604800 })
+    );
+    assert_eq!(
+        body["limits"]["agents"]["hook_deadline_seconds"],
+        json!({ "min": 1, "max": 30 })
+    );
+    assert_eq!(
+        body["limits"]["memory"]["source_weights"]["ticket"],
+        json!({ "min": 0.0, "max": 1000.0 })
+    );
+    assert!(body["limits"].get("programs").is_none());
+    assert!(body["limits"]["agents"].get("embedding_model").is_none());
+    let huge = SystemSettings {
+        gateway: aidp_core::models::gateway_config::GatewayConfig {
+            action_timeout_seconds: u64::MAX,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        huge.gateway.action_timeout().as_secs(),
+        body["limits"]["gateway"]["action_timeout_seconds"]["max"]
+            .as_u64()
+            .unwrap()
+    );
+}
+
+/// Changing the embedding model asks for a restart; without the check the reply says false.
+#[test]
+fn an_embedding_model_change_requires_a_reload() {
+    let vault = vault_with(Some(CONFIG), None);
+    let body = json!({ "system": { "agents": { "embedding_model": "other-model" } } });
+
+    let (reply, changed) = write(vault.path(), SettingsSection::System, &body).unwrap();
+
+    assert!(changed);
+    assert_eq!(reply["reloadRequired"], true);
+    let body = json!({ "system": { "agents": { "distill_model": "opus" } } });
+    let (reply, _) = write(vault.path(), SettingsSection::System, &body).unwrap();
+    assert_eq!(reply["reloadRequired"], false);
 }

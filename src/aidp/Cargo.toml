@@ -14,8 +14,11 @@ members = [
   "crates/aidp-workspace-hack",
 ]
 
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
 [workspace.package]
-version = "7.13.1"
+version = "7.14.0"
 edition = "2021"
 license = "MIT"
 authors = ["aidp v4"]

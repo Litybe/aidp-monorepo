@@ -61,7 +61,7 @@ fn graph_expansion_adds_called_neighbours_with_damped_score() {
     let (store, project) = indexed_store(dir.path());
     let without = search(&store, None, "jumpHeight Jump");
     assert!(without.iter().all(|h| h.via == "bm25"));
-    let with = search(&store, Some(project.root.clone()), "Jump");
+    let with = search(&store, Some(project.root), "Jump");
     let neighbour = with
         .iter()
         .find(|h| h.title == "Health.ApplyDamage")
@@ -149,4 +149,43 @@ fn scoped_candidates_match_the_filter_after_match_query() {
     assert!(hits
         .iter()
         .all(|hit| !hit.id.starts_with(OTHER_PROJECT) && !hit.id.contains("doc:3#")));
+}
+
+#[test]
+fn a_changed_source_weight_changes_the_lookup() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.source_weights.ticket = 3.0;
+    aidp_core::settings::install(settings);
+    let hit = Hit {
+        id: "t".to_string(),
+        source: Source::Ticket,
+        path: String::new(),
+        line_start: 1,
+        line_end: 1,
+        title: String::new(),
+        score: 1.0,
+        text: String::new(),
+        via: String::new(),
+    };
+    assert_eq!(source_weight(&hit), 3.0);
+}
+
+/// Reading the raw field would return the absurd weight unchanged.
+#[test]
+fn an_out_of_range_source_weight_is_bounded() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.source_weights.ticket = f64::MAX;
+    aidp_core::settings::install(settings);
+    let hit = Hit {
+        id: "t".to_string(),
+        source: Source::Ticket,
+        path: String::new(),
+        line_start: 1,
+        line_end: 1,
+        title: String::new(),
+        score: 1.0,
+        text: String::new(),
+        via: String::new(),
+    };
+    assert_eq!(source_weight(&hit), 1000.0);
 }

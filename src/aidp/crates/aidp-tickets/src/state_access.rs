@@ -174,6 +174,39 @@ pub fn routing_file(vault_root: &Path) -> anyhow::Result<PathBuf> {
     state_dir(vault_root).map(|dir| dir.join(ROUTING_FILE))
 }
 
+/// The directory the vault's state database lives in, found without opening or creating anything:
+/// the directory of the database bound to the vault, else the process default. The flag is true
+/// when a bound database gave the answer, false for the default fallback.
+pub fn state_dir_path(vault_root: &Path) -> anyhow::Result<(PathBuf, bool)> {
+    let bound: Vec<(Arc<StateDb>, PathBuf)> = aidp_state::vault_binding::bound_databases()
+        .into_iter()
+        .filter_map(|database| {
+            let dir = database.file_path()?.parent()?.to_path_buf();
+            Some((database, dir))
+        })
+        .collect();
+    if let [(_, dir)] = bound.as_slice() {
+        return Ok((dir.clone(), true));
+    }
+    let vault = aidp_state::vault_binding::normalize(vault_root);
+    let owner = bound
+        .iter()
+        .filter_map(|(database, dir)| {
+            let recorded = database
+                .read(|connection| Ok(meta_get(connection, META_VAULT_ROOT)?))
+                .ok()??;
+            let root = aidp_state::vault_binding::normalize(Path::new(&recorded));
+            vault
+                .starts_with(&root)
+                .then(|| (root.components().count(), dir.clone()))
+        })
+        .max_by_key(|(depth, _)| *depth);
+    match owner {
+        Some((_, dir)) => Ok((dir, true)),
+        None => aidp_state::paths::default_state_dir().map(|dir| (dir, false)),
+    }
+}
+
 /// The directory of the vault's state database: config files, `dispatcher.json`, launch inputs.
 pub fn state_dir(vault_root: &Path) -> anyhow::Result<PathBuf> {
     ready(vault_root)?

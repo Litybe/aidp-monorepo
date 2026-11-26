@@ -157,3 +157,26 @@ fn serve_answers_each_line_and_stays_silent_on_notifications() {
     assert_eq!(lines[1]["error"]["code"], -32700);
     assert_eq!(lines[2]["id"], 2);
 }
+
+#[test]
+fn serve_answers_an_oversized_line_with_invalid_request_and_goes_on() {
+    let backend = fake(vec![], false);
+    let server = McpRagServer {
+        backend: &backend,
+        project: None,
+    };
+    let input = format!(
+        "{}\n{TOOLS_LIST}\n",
+        "a".repeat(MAX_LINE_BYTES as usize + 10)
+    );
+    let mut output = Vec::new();
+    serve(input.as_bytes(), &mut output, &server).unwrap();
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["error"]["code"], CODE_INVALID_REQUEST);
+    assert_eq!(lines[1]["id"], 2);
+}

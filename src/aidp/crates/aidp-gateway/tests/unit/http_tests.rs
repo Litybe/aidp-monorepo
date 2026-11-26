@@ -1359,3 +1359,45 @@ fn the_startup_import_has_finished_before_the_first_read_of_the_runs() {
     aidp_state::unbind_vault(&vault);
     assert!(found.is_some());
 }
+
+#[test]
+fn loopback_host_trusted_accepts_only_local_and_allowed_hosts() {
+    let allowed = vec!["https://ui.example:8443".to_string()];
+    assert!(loopback_host_trusted("localhost:3001", &allowed));
+    assert!(loopback_host_trusted("127.0.0.1:3001", &allowed));
+    assert!(loopback_host_trusted("[::1]:3001", &allowed));
+    assert!(loopback_host_trusted("ui.example:3001", &allowed));
+    assert!(!loopback_host_trusted("evil.example:3001", &allowed));
+    assert!(!loopback_host_trusted("", &allowed));
+}
+
+#[test]
+fn hostname_of_strips_scheme_port_and_brackets() {
+    assert_eq!(hostname_of("http://a.b:80/x"), "a.b");
+    assert_eq!(hostname_of("[::1]:3001"), "::1");
+    assert_eq!(hostname_of("localhost"), "localhost");
+}
+
+#[test]
+fn stream_slots_are_bounded_and_released_on_drop() {
+    let counter = Arc::new(AtomicUsize::new(0));
+    let held: Vec<StreamSlot> = (0..3)
+        .map(|_| StreamSlot::try_acquire(&counter, 3).expect("within the limit"))
+        .collect();
+    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    assert!(StreamSlot::try_acquire(&counter, 3).is_none());
+    assert_eq!(counter.load(Ordering::SeqCst), 3);
+    drop(held);
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert!(StreamSlot::try_acquire(&counter, 3).is_some());
+}
+
+#[test]
+fn it_stream_ping_interval_shortens_from_three_quarters_of_the_budget() {
+    assert_eq!(stream_ping_interval(0, 64), SSE_PING_INTERVAL);
+    assert_eq!(stream_ping_interval(47, 64), SSE_PING_INTERVAL);
+    assert_eq!(stream_ping_interval(48, 64), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(64, 64), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(3, 4), SSE_PING_INTERVAL_PRESSURED);
+    assert_eq!(stream_ping_interval(2, 4), SSE_PING_INTERVAL);
+}

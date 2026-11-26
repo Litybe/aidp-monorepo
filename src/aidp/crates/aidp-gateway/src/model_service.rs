@@ -10,7 +10,6 @@ use crate::models::constants::model_service::{
 };
 use crate::models::model_settings_file::ModelSettingsFile;
 use crate::sync::lock;
-use aidp_memory::models::constants::embedding::DEFAULT_MODEL_NAME;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, MODEL_SETTINGS_FILE};
 use aidp_memory::models::enums::model_state::ModelState;
 use aidp_memory::models::model_chunks::ModelChunks;
@@ -70,9 +69,18 @@ struct Inner {
     loaded_at: Option<String>,
     error: Option<String>,
     dim: Option<usize>,
+    /// The configured model name at the time of the last start; what the service really runs.
+    model: Option<String>,
     generation: u64,
     last_used: Instant,
     idle_unloaded: bool,
+}
+
+fn configured_model() -> String {
+    aidp_core::settings::current()
+        .agents
+        .embedding_model()
+        .to_string()
 }
 
 /// How long a running model may stay unused, and how often that is checked.
@@ -120,6 +128,7 @@ impl ModelService {
                 loaded_at: None,
                 error: None,
                 dim: None,
+                model: None,
                 generation: 0,
                 last_used: Instant::now(),
                 idle_unloaded: false,
@@ -136,6 +145,7 @@ impl ModelService {
             let mut inner = lock(&service.inner);
             inner.state = ModelState::Running;
             inner.dim = Some(embedder.dim());
+            inner.model = Some(configured_model());
             inner.loaded_at = Some(chrono::Utc::now().to_rfc3339());
             inner.embedder = Some(embedder);
         }
@@ -206,7 +216,7 @@ impl ModelService {
     /// [`ModelService::embedder`], waiting up to `wait` for a model that is loading or reloading
     /// after an idle unload; for background jobs. A model stopped on purpose is `None` at once.
     pub fn embedder_waiting(&self, wait: Duration) -> Option<Arc<dyn Embedder>> {
-        let deadline = Instant::now() + wait;
+        let deadline = crate::swr_cache::deadline_after(wait);
         loop {
             if let Some(embedder) = self.embedder() {
                 return Some(embedder);
@@ -232,7 +242,7 @@ impl ModelService {
             .and_then(|settings| settings.idle_unload_minutes)
             .unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES);
         (minutes > 0).then(|| IdlePolicy {
-            idle: Duration::from_secs(minutes * 60),
+            idle: Duration::from_secs(minutes.saturating_mul(60)),
             check: Duration::from_secs(IDLE_CHECK_SECS),
         })
     }
@@ -281,6 +291,7 @@ impl ModelService {
                 return false;
             }
             inner.state = ModelState::Loading;
+            inner.model = Some(configured_model());
             inner.error = None;
             inner.idle_unloaded = false;
             inner.generation += 1;
@@ -340,6 +351,7 @@ impl ModelService {
             inner.generation += 1;
             inner.state = ModelState::Stopped;
             inner.loaded_at = None;
+            inner.model = None;
             inner.error = None;
             inner.idle_unloaded = false;
             inner.embedder.take()
@@ -379,13 +391,14 @@ impl ModelService {
 
     /// The status body of `GET /api/memory/model`.
     pub fn status(&self) -> ModelStatusBody {
-        let (state, loaded_at, error, dim) = {
+        let (state, loaded_at, error, dim, loaded_model) = {
             let inner = lock(&self.inner);
             (
                 inner.state,
                 inner.loaded_at.clone(),
                 inner.error.clone(),
                 inner.dim,
+                inner.model.clone(),
             )
         };
         self.refresh_coverage_in_background();
@@ -394,7 +407,9 @@ impl ModelService {
             .then(|| self.loader.weights_bytes(&self.gateway_dir))
             .flatten();
         ModelStatusBody {
-            model: DEFAULT_MODEL_NAME.to_string(),
+            model: loaded_model
+                .filter(|_| matches!(state, ModelState::Loading | ModelState::Running))
+                .unwrap_or_else(configured_model),
             installed: self.loader.installed(&self.gateway_dir),
             state,
             autostart: self.autostart(),

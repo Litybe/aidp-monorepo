@@ -64,13 +64,21 @@ fn apply_working_dir(command: &mut Command) {
     });
 }
 
+/// The `programs.*` setting for `logical`, used as is when absolute, else resolved on `PATH`.
+fn resolve_configured(logical: &str) -> Option<PathBuf> {
+    let configured = aidp_core::program::configured_now(logical);
+    if Path::new(&configured).is_absolute() {
+        return Some(PathBuf::from(configured));
+    }
+    crate::resolve_program(&configured)
+}
+
 /// A `Command` for `gh`, resolved via [`crate::resolve_program`] and scoped to
 /// the active [`in_dir`] override. Every `gh` spawn in this module goes
 /// through this, so none of them can fall back to a shell.
 fn gh_command() -> anyhow::Result<Command> {
     aidp_core::offline::ensure_online()?;
-    let program =
-        crate::resolve_program(GH_PROGRAM).ok_or_else(|| anyhow::anyhow!(GH_NOT_FOUND))?;
+    let program = resolve_configured(GH_PROGRAM).ok_or_else(|| anyhow::anyhow!(GH_NOT_FOUND))?;
     let mut command = Command::new(program);
     apply_working_dir(&mut command);
     Ok(command)
@@ -79,8 +87,7 @@ fn gh_command() -> anyhow::Result<Command> {
 /// A `Command` for `git`, resolved via [`crate::resolve_program`] and scoped
 /// to the active [`in_dir`] override.
 fn git_command() -> anyhow::Result<Command> {
-    let program =
-        crate::resolve_program(GIT_PROGRAM).ok_or_else(|| anyhow::anyhow!(GIT_NOT_FOUND))?;
+    let program = resolve_configured(GIT_PROGRAM).ok_or_else(|| anyhow::anyhow!(GIT_NOT_FOUND))?;
     let mut command = Command::new(program);
     apply_working_dir(&mut command);
     Ok(command)

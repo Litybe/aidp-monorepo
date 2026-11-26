@@ -159,7 +159,7 @@ impl Executor {
                             name,
                             attempt: iteration,
                             manual: false,
-                            with: step.with.clone(),
+                            with: step.with,
                             created_at,
                             started_ms: None,
                             state: None,

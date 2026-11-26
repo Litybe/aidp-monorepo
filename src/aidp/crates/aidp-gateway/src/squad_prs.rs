@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
-pub const SQUAD_TTL_MS: i64 = 120_000;
+pub const SQUAD_TTL_MS: i64 = aidp_core::models::constants::settings_caches::DEFAULT_SQUAD_TTL_MS;
 /// Storage instant of an invalidated entry: older than any TTL, newer than no request.
 const INVALIDATED_AT: i64 = i64::MIN;
 pub const INBOX_CHANGED_EVENT: &str = "pr.inbox_changed";
@@ -138,7 +138,7 @@ impl SquadFetcher for GhSquadFetcher {
     }
 }
 
-/// One cache of the full squad fetch, valid [`SQUAD_TTL_MS`]. One fetch runs at a time:
+/// One cache of the full squad fetch, valid `caches.squad_ttl_ms`. One fetch runs at a time:
 /// callers that wait for it reuse its result instead of reading GitHub again.
 pub struct SquadPrsCache {
     clock: Box<dyn Clock>,
@@ -192,10 +192,11 @@ impl SquadPrsCache {
     }
 
     fn is_fresh(&self, stored_at: i64) -> bool {
-        self.clock.now_ms().saturating_sub(stored_at) < SQUAD_TTL_MS
+        self.clock.now_ms().saturating_sub(stored_at)
+            < aidp_core::settings::current().caches.squad_ttl_ms()
     }
 
-    /// True when a fetch is cached but older than [`SQUAD_TTL_MS`] or invalidated.
+    /// True when a fetch is cached but older than `caches.squad_ttl_ms` or invalidated.
     pub fn is_stale(&self) -> bool {
         lock(&self.entry)
             .as_ref()
@@ -331,11 +332,16 @@ fn matches_query(row: &SquadPrRow, query: &SquadPrsQuery, config: &SquadConfig) 
     repo_ok && author_ok && text_ok && accepts_bots(row, query.bots, config)
 }
 
-fn lane_id(lane: Lane) -> String {
-    serde_json::to_value(lane)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_default()
+fn lane_id(lane: Lane) -> &'static str {
+    match lane {
+        Lane::NeedsAction => "needs_action",
+        Lane::ReReview => "re_review",
+        Lane::FirstReview => "first_review",
+        Lane::Discussion => "discussion",
+        Lane::Reviewed => "reviewed",
+        Lane::Drafts => "drafts",
+        Lane::Mine => "mine",
+    }
 }
 
 /// Rows of the cached fetch with lanes and marks; an ignored pull request has no lane and is dropped.
@@ -371,7 +377,7 @@ pub fn build_response(
     let mut lanes: BTreeMap<String, usize> = BTreeMap::new();
     for row in &candidates {
         for lane in &row.lanes {
-            *lanes.entry(lane_id(*lane)).or_default() += 1;
+            *lanes.entry(lane_id(*lane).to_string()).or_default() += 1;
         }
     }
     let prs = candidates

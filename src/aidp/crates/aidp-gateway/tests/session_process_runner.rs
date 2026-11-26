@@ -66,7 +66,7 @@ fn start_replays_a_scripted_claude_session_with_path_emptied() {
     let manager = SessionManager::load_with_runner(&state_dir, bus.clone(), projects, runner);
 
     let launch = manager
-        .start(start_request(project.id.clone()))
+        .start(start_request(project.id))
         .expect("start must succeed with no claude on PATH");
     let session_id = match launch {
         Launch::Started(rec) => rec.id.clone(),

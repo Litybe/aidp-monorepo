@@ -281,7 +281,7 @@ fn parse_call(prompt: &str) -> Call {
     let task = text_between(prompt, TASK_MARKER, BACKTICK).filter(|_| sub_session);
     let label = match task {
         Some(id) => format!("{stage}{TASK_SEPARATOR}{id}"),
-        None => stage.clone(),
+        None => stage,
     };
     let reply_path = reply_path_of(prompt);
     Call {

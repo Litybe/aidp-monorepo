@@ -6,6 +6,7 @@
 use aidp_gateway::bus::{Bus, SUBSCRIBER_CAPACITY};
 use aidp_gateway::http::{
     serve_on, HttpConfig, ServeHandle, SSE_OVERFLOW_EVENT, TOO_MANY_REQUESTS_MESSAGE,
+    TOO_MANY_STREAMS_MESSAGE,
 };
 use aidp_testkit::{pid_alive, EnvGuard, FakeClaude, FakeClaudeConfig, TempWorkspace};
 use serde_json::{json, Value};
@@ -52,6 +53,8 @@ const SSE_CONNECTED_MARKER: &str = ": connected";
 const SSE_DATA_PREFIX: &str = "data: ";
 /// Status line prefix of a successful raw HTTP response.
 const HTTP_OK_PREFIX: &str = "HTTP/1.1 200";
+/// Status line start of a refused request.
+const HTTP_SERVICE_UNAVAILABLE_PREFIX: &str = "HTTP/1.1 503";
 /// Last bytes of a chunked body.
 const CHUNKED_TERMINATOR: &[u8] = b"0\r\n\r\n";
 
@@ -107,6 +110,22 @@ const BUS_EMITS: usize = 10_000;
 
 /// In-flight ceiling of the saturation test.
 const SATURATION_CEILING: usize = 4;
+/// Above the size `tiny_http` buffers before it hands the request over.
+const STALLED_BODY_LENGTH: usize = 65_536;
+/// Connection pairs of the thread-pool test, each keeping its first connection open.
+const POOL_BURSTS: usize = 20;
+/// Time the last connection of a burst has to get its answer.
+const POOL_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a stalled request stays unanswered before it counts as holding a slot.
+const HELD_PROBE_TIMEOUT: Duration = Duration::from_millis(150);
+/// Most stalled requests opened while looking for `SATURATION_CEILING` held ones.
+const MAX_SATURATION_ATTEMPTS: usize = 64;
+/// Time the slots of closed streams have to be free again under pressure.
+const STREAM_RECOVERY_BOUND: Duration = Duration::from_secs(6);
+/// Open-stream budget installed for the stream-ceiling scenario.
+const STREAM_BUDGET: usize = 2;
+/// Stalled refused requests opened one after the other in scenario 7b.
+const EXTRA_REFUSED: usize = 3;
 /// Status code of a request refused at the ceiling.
 const SERVICE_UNAVAILABLE: u16 = 503;
 /// Status code of a successful request.
@@ -643,6 +662,69 @@ fn scenario_6_clean_shutdown() {
     }
 }
 
+/// Opens a request whose announced body never arrives: it holds one request slot.
+fn open_stalled_request(port: u16) -> TcpStream {
+    let mut stream = TcpStream::connect((LOOPBACK, port)).expect("connect stalled request");
+    write!(
+        stream,
+        "POST /api/sessions HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\nContent-Length: {STALLED_BODY_LENGTH}\r\n\r\n"
+    )
+    .expect("write stalled request");
+    stream
+}
+
+/// One health probe, answered with its status and JSON body; a transport error fails the test.
+fn health_once(daemon: &Daemon) -> (u16, Value) {
+    let (status, body) = match agent().get(&daemon.url("/api/health")).call() {
+        Ok(response) => (response.status(), response),
+        Err(ureq::Error::Status(status, response)) => (status, response),
+        Err(error) => panic!("health probe was not answered: {error}"),
+    };
+    (status, body.into_json().unwrap_or(Value::Null))
+}
+
+/// Opens stalled requests until `SATURATION_CEILING` of them verifiably hold a slot: a refused one
+/// is answered with 503 at once and is replaced, a held one stays silent.
+fn saturate(port: u16) -> Vec<TcpStream> {
+    let mut held: Vec<TcpStream> = Vec::new();
+    for _ in 0..MAX_SATURATION_ATTEMPTS {
+        if held.len() == SATURATION_CEILING {
+            return held;
+        }
+        let mut stream = open_stalled_request(port);
+        stream
+            .set_read_timeout(Some(HELD_PROBE_TIMEOUT))
+            .expect("set read timeout");
+        let mut reply = [0u8; RAW_READ_CHUNK];
+        match stream.read(&mut reply) {
+            Ok(n) if reply[..n].starts_with(HTTP_SERVICE_UNAVAILABLE_PREFIX.as_bytes()) => {}
+            Ok(n) => panic!(
+                "stalled request answered unexpectedly: {}",
+                String::from_utf8_lossy(&reply[..n])
+            ),
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                held.push(stream);
+            }
+            Err(error) => panic!("stalled request read failed: {error}"),
+        }
+    }
+    assert_eq!(
+        held.len(),
+        SATURATION_CEILING,
+        "could not hold {SATURATION_CEILING} slots in {MAX_SATURATION_ATTEMPTS} attempts"
+    );
+    held
+}
+
+fn assert_health_refused(daemon: &Daemon) {
+    let (status, body) = health_once(daemon);
+    assert_eq!(
+        status, SERVICE_UNAVAILABLE,
+        "expected 503, got {status}: {body}"
+    );
+    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+}
+
 #[test]
 fn scenario_7_request_beyond_ceiling_gets_503() {
     let ceiling = SATURATION_CEILING.to_string();
@@ -652,12 +734,131 @@ fn scenario_7_request_beyond_ceiling_gets_503() {
     let open_streams: Vec<TcpStream> = (0..SATURATION_CEILING)
         .map(|_| open_raw_event_stream(daemon.port))
         .collect();
-
     let (status, body) = get_json(&daemon, "/api/health");
-    assert_eq!(
-        status, SERVICE_UNAVAILABLE,
-        "expected 503, got {status}: {body}"
-    );
-    assert_eq!(body["error"].as_str(), Some(TOO_MANY_REQUESTS_MESSAGE));
+    assert_eq!(status, 200, "open streams hold no request slot: {body}");
+
+    let stalled = saturate(daemon.port);
+    assert_health_refused(&daemon);
+    drop(stalled);
     drop(open_streams);
+}
+
+#[test]
+fn scenario_7b_refusing_an_unfinished_body_keeps_the_accept_thread_free() {
+    let ceiling = SATURATION_CEILING.to_string();
+    let _env = EnvGuard::set(MAX_INFLIGHT_ENV, &ceiling);
+    let daemon = boot_daemon("gw-conc-refuse-body", |_| {});
+
+    let stalled = saturate(daemon.port);
+    assert_health_refused(&daemon);
+    let refused: Vec<TcpStream> = (0..=EXTRA_REFUSED)
+        .map(|_| {
+            let stream = open_stalled_request(daemon.port);
+            assert_health_refused(&daemon);
+            stream
+        })
+        .collect();
+    drop(refused);
+    drop(stalled);
+}
+
+#[test]
+fn scenario_7c_streams_beyond_the_installed_budget_get_503() {
+    let previous = aidp_core::settings::current();
+    let mut settings = (*previous).clone();
+    settings.gateway.max_open_streams = STREAM_BUDGET;
+    aidp_core::settings::install(settings);
+    let daemon = boot_daemon("gw-conc-stream-budget", |_| {});
+
+    let open_streams: Vec<TcpStream> = (0..STREAM_BUDGET)
+        .map(|_| open_raw_event_stream(daemon.port))
+        .collect();
+    let mut refused = TcpStream::connect((LOOPBACK, daemon.port)).expect("connect refused SSE");
+    refused
+        .set_read_timeout(Some(RAW_READ_TIMEOUT))
+        .expect("set read timeout");
+    write!(
+        refused,
+        "GET /api/events HTTP/1.1\r\nHost: {LOOPBACK}:{}\r\nConnection: close\r\n\r\n",
+        daemon.port
+    )
+    .expect("write refused SSE request");
+    let received = read_until_marker(&mut refused, TOO_MANY_STREAMS_MESSAGE);
+    assert!(
+        received.starts_with(HTTP_SERVICE_UNAVAILABLE_PREFIX),
+        "third stream was not refused with 503: {received}"
+    );
+    let (status, body) = get_json(&daemon, "/api/health");
+    assert_eq!(status, OK, "refused stream must not saturate: {body}");
+    drop(open_streams);
+    aidp_core::settings::install((*previous).clone());
+}
+
+/// Without the shorter ping under pressure a closed stream frees its slot only at the 25 s ping.
+#[test]
+fn scenario_7d_closed_streams_free_their_slots_within_seconds() {
+    let previous = aidp_core::settings::current();
+    let mut settings = (*previous).clone();
+    settings.gateway.max_open_streams = STREAM_BUDGET;
+    aidp_core::settings::install(settings);
+    let daemon = boot_daemon("gw-conc-stream-recover", |_| {});
+
+    let open_streams: Vec<TcpStream> = (0..STREAM_BUDGET)
+        .map(|_| open_raw_event_stream(daemon.port))
+        .collect();
+    drop(open_streams);
+    let started = Instant::now();
+    loop {
+        let mut probe = TcpStream::connect((LOOPBACK, daemon.port)).expect("connect probe SSE");
+        probe
+            .set_read_timeout(Some(RAW_READ_TIMEOUT))
+            .expect("set read timeout");
+        write!(
+            probe,
+            "GET /api/events HTTP/1.1\r\nHost: {LOOPBACK}:{}\r\nConnection: close\r\n\r\n",
+            daemon.port
+        )
+        .expect("write probe SSE request");
+        let mut reply = [0u8; RAW_READ_CHUNK];
+        let n = probe.read(&mut reply).expect("read probe SSE reply");
+        if reply[..n].starts_with(HTTP_OK_PREFIX.as_bytes()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < STREAM_RECOVERY_BOUND,
+            "slots of closed streams were not freed in {:?}",
+            started.elapsed()
+        );
+        thread::sleep(POLL_INTERVAL);
+    }
+    aidp_core::settings::install((*previous).clone());
+}
+
+#[test]
+fn scenario_8_back_to_back_connections_each_get_a_worker() {
+    let daemon = boot_daemon("gw-conc-pool", |_| {});
+    let mut held: Vec<TcpStream> = Vec::new();
+    for burst in 0..POOL_BURSTS {
+        held.push(TcpStream::connect((LOOPBACK, daemon.port)).expect("connect held"));
+        let mut last = TcpStream::connect((LOOPBACK, daemon.port)).expect("connect last");
+        last.set_read_timeout(Some(POOL_PROBE_TIMEOUT))
+            .expect("set read timeout");
+        write!(
+            last,
+            "GET /api/health HTTP/1.1\r\nHost: {LOOPBACK}:{}\r\nConnection: close\r\n\r\n",
+            daemon.port
+        )
+        .expect("write health request");
+        let mut reply = [0u8; RAW_READ_CHUNK];
+        let received = last.read(&mut reply).map_or_else(
+            |error| format!("read failed: {error}"),
+            |n| String::from_utf8_lossy(&reply[..n]).to_string(),
+        );
+        assert!(
+            received.starts_with(HTTP_OK_PREFIX),
+            "burst {burst}: connection got no worker thread: {received:?}"
+        );
+        drop(last);
+        thread::sleep(POLL_INTERVAL);
+    }
 }

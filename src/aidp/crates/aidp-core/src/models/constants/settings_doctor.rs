@@ -1,0 +1,11 @@
+//! Defaults of the `doctor_tuning:` section of `config.yaml`.
+
+pub const DEFAULT_MAX_TRANSIENT_RETRIES: usize = 2;
+pub const DEFAULT_MAX_TRANSIENT_RETRIES_PER_TICKET: usize = 6;
+pub const DEFAULT_RETRY_BACKOFF_BASE_MS: i64 = 2 * 60 * 1000;
+pub const DEFAULT_INVESTIGATION_RETRY_DELAY_MS: i64 = 15 * 60 * 1000;
+pub const DEFAULT_MAX_INVESTIGATION_FAILURES: u32 = 2;
+pub const DEFAULT_TICK_SECONDS: u64 = 60;
+pub const DEFAULT_WAITING_EXTERNAL_MINUTES: i64 = 30;
+pub const DEFAULT_MIN_CONFIDENCE: f64 = 0.7;
+pub const DEFAULT_UNITY_HEARTBEAT_STALE_SECONDS: i64 = 300;
