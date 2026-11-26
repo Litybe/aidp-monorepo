@@ -1024,6 +1024,9 @@ pub fn salvage(
     Ok(Some(reference))
 }
 
+/// Git's message for a path it has no worktree registered for; retrying cannot help.
+const NOT_A_WORKTREE: &str = "is not a working tree";
+
 /// Delete the worktree at `path` with retries, then its `branch` and any stale registration.
 fn delete_worktree(
     runner: &dyn ProcessRunner,
@@ -1047,6 +1050,9 @@ fn delete_worktree(
             Ok(_) => {
                 deleted = true;
                 break;
+            }
+            Err(detail) if detail.contains(NOT_A_WORKTREE) => {
+                return remove_stale(runner, project, path);
             }
             Err(detail) => last_detail = detail,
         }
