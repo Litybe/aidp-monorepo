@@ -1,0 +1,9 @@
+version: 1
+rules:
+  - purpose: "A change takes one person who isn't an author."
+    paths: ["**"]
+    nested: inherit
+    verdict:
+      claude: comments
+      seats: [{ count: 1, from: [humans, "!pr/authors"] }]
+    advisory: [claude/code_review]

@@ -14,7 +14,7 @@
 # Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_review_rounds. The step ids `ready` and `merge` move
 # the ticket status to in-review and done.
 id: game-bug-map
-version: 4
+version: 5
 inputs:
   ticket: { required: true }
 settings:
@@ -64,7 +64,12 @@ steps:
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue non validée : bug bloqué, rien n'est mergé" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans la branche par défaut ? (validation humaine obligatoire)", choices: [approve], when: "!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master'" }
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans la branche par défaut ? (validation humaine obligatoire)", choices: [approve], when: "steps.policy.outputs.auto_merge != true && (!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master')" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
   # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,

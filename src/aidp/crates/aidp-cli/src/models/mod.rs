@@ -16,6 +16,7 @@ pub mod model_status_fallback;
 pub mod pipeline_validation_failure;
 pub mod plan_status_envelope;
 pub mod plan_task_status_count;
+pub mod pr_policy_report;
 pub mod project_stack;
 pub mod rag_search_arguments;
 pub mod rag_search_reply;

@@ -192,6 +192,35 @@ impl FlowAction for PrCommentAction {
     }
 }
 
+/// `approvals.check`: what the approvals policy of the default branch decides on the run's pull
+/// request. `with.review` is the verdict of its review (`done` or `need-fix`, else no result).
+pub struct ApprovalsCheckAction;
+
+impl ApprovalsCheckAction {
+    fn command(with: &BTreeMap<String, Value>) -> SubprocessAction {
+        let mut args = vec![VERB_GH, VERB_GH_PR_POLICY, PLACEHOLDER_PR_ARG];
+        let answer = match with.get(WITH_REVIEW).and_then(Value::as_str) {
+            Some(REVIEW_VERDICT_DONE | CODE_REVIEW_PASS) => Some(CODE_REVIEW_PASS),
+            Some(REVIEW_VERDICT_NEED_FIX | CODE_REVIEW_FAIL) => Some(CODE_REVIEW_FAIL),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            args.extend([FLAG_CODE_REVIEW, answer]);
+        }
+        SubprocessAction::new(args)
+    }
+}
+
+impl FlowAction for ApprovalsCheckAction {
+    fn placeholders(&self) -> Vec<String> {
+        Self::command(&BTreeMap::new()).placeholders()
+    }
+
+    fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
+        Self::command(with).run(context, with)
+    }
+}
+
 /// `--body-file` reads a file, but `with.body` is the comment text of a template (a report file
 /// path stays as it is): text that is no existing file goes to a temporary file whose path
 /// replaces it. Returns that file, to delete after the call.
@@ -461,6 +490,10 @@ pub fn register(registry: &mut Registry) {
     registry.register_action(
         BuiltinAction::GhPrComment.as_str(),
         Arc::new(PrCommentAction),
+    );
+    registry.register_action(
+        BuiltinAction::ApprovalsCheck.as_str(),
+        Arc::new(ApprovalsCheckAction),
     );
     registry.register_action(BuiltinAction::BugCreate.as_str(), Arc::new(BugCreateAction));
     // A bug merged into its parent's branch does not close its issue by itself.

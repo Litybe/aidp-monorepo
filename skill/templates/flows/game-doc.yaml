@@ -7,7 +7,7 @@
 # `max` alone escalates the run at once, nothing after it runs).
 # Start with POST /api/tickets/:key/flow {"flow": "game-doc"}.
 id: game-doc
-version: 3
+version: 4
 inputs:
   ticket: { required: true }
 settings:
@@ -52,7 +52,12 @@ steps:
   - { id: review_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue épuisée : issue bloquée" }, when: "steps.review.outputs.verdict != 'done'" }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve] }
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.policy.outputs.auto_merge != true" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
   # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,

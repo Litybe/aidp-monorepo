@@ -1,0 +1,11 @@
+version: 1
+rules:
+  - purpose: "Claude approves when its review passes."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 1 }
+    override:
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 1 } }
+  - purpose: "Rules, CI and dependencies stay a human decision."
+    paths: [".claude/**", "!.claude/BIBLE/**", ".github/**", "CLAUDE.md", "Packages/**"]
+    nested: inherit
+    verdict: { claude: comments, seats: 1 }

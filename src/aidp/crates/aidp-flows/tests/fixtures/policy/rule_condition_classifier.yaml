@@ -1,0 +1,6 @@
+version: 1
+rules:
+  - purpose: "A passing review is approved."
+    paths: ["**"]
+    if: "claude/code_review = pass"
+    verdict: { claude: approves, seats: 0 }

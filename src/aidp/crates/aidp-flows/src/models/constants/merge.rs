@@ -16,3 +16,9 @@ pub const TICKET_GITHUB: &str = "github";
 pub const GITHUB_BASE_BRANCH: &str = "base_branch";
 /// Branch names a merge into which always needs a human approval.
 pub const DEFAULT_BRANCH_NAMES: [&str; 2] = ["main", "master"];
+/// Name of the flow action that asks the approvals policy about the pull request.
+pub const POLICY_ACTION: &str = "approvals.check";
+/// `approvals.check` output: the policy allows the merge without a person.
+pub const OUTPUT_AUTO_MERGE: &str = "auto_merge";
+/// `approvals.check` output: the head commit the policy read.
+pub const OUTPUT_HEAD_SHA: &str = "head_sha";

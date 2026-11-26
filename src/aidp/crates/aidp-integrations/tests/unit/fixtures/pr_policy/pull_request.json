@@ -1,0 +1,24 @@
+{
+  "baseRefName": "main",
+  "headRefOid": "abc123",
+  "additions": 30,
+  "deletions": 12,
+  "author": { "__typename": "User", "login": "ana-acme" },
+  "commits": {
+    "totalCount": 3,
+    "nodes": [
+      { "commit": { "authors": { "nodes": [{ "user": { "__typename": "User", "login": "ana-acme" } }] } } },
+      { "commit": { "authors": { "nodes": [{ "user": { "__typename": "Bot", "login": "dependabot" } }, { "user": null }] } } },
+      { "commit": { "authors": { "nodes": [{ "user": { "__typename": "User", "login": "Ana-Acme" } }] } } }
+    ]
+  },
+  "latestOpinionatedReviews": {
+    "nodes": [
+      { "state": "APPROVED", "authorCanPushToRepository": true, "author": { "__typename": "User", "login": "ben-acme" }, "commit": { "oid": "abc123" } },
+      { "state": "APPROVED", "authorCanPushToRepository": true, "author": { "__typename": "User", "login": "stale-acme" }, "commit": { "oid": "old999" } },
+      { "state": "APPROVED", "authorCanPushToRepository": false, "author": { "__typename": "User", "login": "reader-acme" }, "commit": { "oid": "abc123" } },
+      { "state": "CHANGES_REQUESTED", "authorCanPushToRepository": true, "author": { "__typename": "User", "login": "cy-acme" }, "commit": { "oid": "abc123" } },
+      { "state": "APPROVED", "authorCanPushToRepository": true, "author": { "__typename": "Bot", "login": "claude" }, "commit": { "oid": "abc123" } }
+    ]
+  }
+}

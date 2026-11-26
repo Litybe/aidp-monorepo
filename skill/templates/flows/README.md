@@ -27,6 +27,8 @@ Workspace of `game-test-art` and `game-test-map` (headless): a worktree per tick
 - `.meta`: `scripts/unity_meta.py` creates the missing `.meta` of the files added by the PR (`.png`, `.aseprite`, new folders) from a real `.meta` of the base branch, with a new GUID and the project import settings; an existing `.meta` is only checked. The test commits and pushes them on the PR branch.
 - `worktree.remove` (`on_error: warn`) ends the flow, as in the dev lane.
 
+Automatic merge: every flow that merges runs `approvals.check` (step `policy`) before its human `merge_approval`. It asks the approvals policy of the repository (`.claude/approvals.yml` on the default branch, the Claude Approvals format, evaluated by `aidp gh pr-policy`). When the policy answers `auto_merge: true` the human step is skipped and `gh.merge` is pinned to the commit the policy read; in every other case (observe mode, no policy file, a policy that does not approve, a failed read) the human approves as before. `game-art`, `game-doc` and the `game-bug-*` flows give the verdict of their `review` step as `claude/code_review`; the `game-test-*` flows and `perso-delivery` give none, because their fixes are pushed after the review, so a policy that reads `claude/code_review` never approves there. Needs `aidp` 7.14.0 (`approvals.check`).
+
 Daemon facts the flows rely on:
 
 
