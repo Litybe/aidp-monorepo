@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { setToken } from '../api/auth'
+import { notifyServerChange, setToken } from '../api/auth'
 import { getServerUrl, IS_ANDROID, normalizeServerUrl, setServerUrl } from '../api/base'
 
 /** Shown after a `401`: the daemon wants `AIDP_UI_TOKEN` (any access off the PC itself). */
@@ -17,6 +17,7 @@ export function LoginPage() {
       setServerUrl(url)
     }
     if (value.trim() !== '') setToken(value, remember)
+    else if (IS_ANDROID) notifyServerChange()
   }
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas p-4 text-sm text-ink">

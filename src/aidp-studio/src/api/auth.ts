@@ -64,6 +64,13 @@ export function markUnauthorized(): void {
   emit(listeners)
 }
 
+/** Android: the daemon address changed; restart the stream and the cache (the token stays as is). */
+export function notifyServerChange(): void {
+  loginRequired = false
+  emit(listeners)
+  emit(tokenListeners)
+}
+
 export function isLoginRequired(): boolean {
   return loginRequired || (IS_ANDROID && !hasServerUrl())
 }
