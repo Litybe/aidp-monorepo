@@ -1,0 +1,14 @@
+# Skills of the pipelines
+
+Source of the skills that belong to one pipeline of this repository.
+
+`aidp` and Claude read skills from `~/.claude/skills` only, never from this folder. After a change
+here, copy the skill folder there:
+
+```powershell
+Copy-Item -Recurse -Force D:\AIDP\skill\skills\merge-review $env:USERPROFILE\.claude\skills\
+```
+
+| Skill | Used by |
+|---|---|
+| `merge-review` | `templates/merge-review.yaml`, stage `review` (agent `merge-reviewer`) |

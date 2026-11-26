@@ -1,10 +1,17 @@
 use super::CommandOutput;
 use crate::args::gh::Op;
 use crate::ctx::Ctx;
+use crate::models::enums::code_review_arg::CodeReviewArg;
+use crate::models::pr_policy_report::PrPolicyReport;
 use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
 use aidp_core::{ExitStatus, Format, TypedExit};
+use aidp_flows::models::constants::policy::{
+    CLASSIFIER_CODE_REVIEW, TITLE_NO_POLICY, TITLE_POLICY_REFUSED,
+};
+use aidp_flows::models::enums::PolicyCheck;
+use aidp_flows::models::PolicyDecision;
 use aidp_gateway::models::enums::api_status::ApiStatus;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
@@ -18,8 +25,8 @@ use aidp_integrations::models::squad_config::SquadConfig;
 use aidp_integrations::models::squad_degraded::SquadDegraded;
 use aidp_integrations::models::thread_result::ThreadResult;
 use aidp_integrations::{
-    gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_writes, review_post, squad,
-    IntegrationError,
+    gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_writes, review_post,
+    squad, IntegrationError,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -32,6 +39,8 @@ const REPO_KEY: &str = "repo";
 const HEAD_SHA_KEY: &str = "head_sha";
 const NO_HEAD_SHA: &str = "head commit of the pull request";
 const NO_FALLBACK_REPOS: &[String] = &[];
+const CLASSIFIER_SEPARATOR: char = '=';
+const BAD_CLASSIFIER: &str = "--classifier takes NAME=VALUE, got";
 
 /// Maps a daemon failure to its exit status: 403 and 409 are policy refusals.
 pub(super) fn daemon_failure(error: anyhow::Error) -> anyhow::Error {
@@ -240,6 +249,60 @@ fn review_submit_command(
     Ok(compact(serde_json::to_value(outcome)?))
 }
 
+/// Evaluates the policy of the default branch on the PR. A refused policy file is reported in
+/// `error`; a review of another commit than the head (`reviewed_sha`) gives no answer.
+fn pr_policy_command(
+    pr: u64,
+    repo: Option<&str>,
+    code_review: Option<CodeReviewArg>,
+    reviewed_sha: Option<&str>,
+    classifiers: &[String],
+) -> anyhow::Result<CommandOutput> {
+    let mut inputs = pr_policy::pr_policy_inputs(pr, repo)?;
+    for entry in classifiers {
+        let (name, value) = entry
+            .split_once(CLASSIFIER_SEPARATOR)
+            .filter(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty())
+            .ok_or_else(|| TypedExit {
+                status: ExitStatus::Usage,
+                message: format!("{BAD_CLASSIFIER} `{entry}`"),
+            })?;
+        inputs
+            .facts
+            .classifiers
+            .insert(name.trim().to_string(), value.trim().to_string());
+    }
+    let stale = reviewed_sha.is_some_and(|sha| !sha.trim().eq_ignore_ascii_case(&inputs.head_sha));
+    if let Some(answer) = code_review.filter(|_| !stale) {
+        inputs.facts.classifiers.insert(
+            CLASSIFIER_CODE_REVIEW.to_string(),
+            answer.answer().to_string(),
+        );
+    }
+    let parsed = inputs
+        .policy
+        .as_deref()
+        .map(aidp_flows::policy::parse_policy);
+    let (decision, error) = match parsed {
+        None => (
+            PolicyDecision::undecided(PolicyCheck::Pass, TITLE_NO_POLICY),
+            None,
+        ),
+        Some(Ok(policy)) => (aidp_flows::policy::evaluate(&policy, &inputs.facts), None),
+        Some(Err(refusal)) => (
+            PolicyDecision::undecided(PolicyCheck::Fail, TITLE_POLICY_REFUSED),
+            Some(refusal.to_string()),
+        ),
+    };
+    Ok(compact(serde_json::to_value(PrPolicyReport {
+        found: inputs.policy.is_some(),
+        path: inputs.policy_path,
+        head_sha: inputs.head_sha,
+        error,
+        decision,
+    })?))
+}
+
 fn compact(value: Value) -> CommandOutput {
     CommandOutput::json(Some(Format::JsonCompact), value)
 }
@@ -362,6 +425,19 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             number,
             None,
         )?)?),
+        Op::PrPolicy {
+            pr,
+            repo,
+            code_review,
+            reviewed_sha,
+            classifiers,
+        } => pr_policy_command(
+            pr,
+            repo.as_deref(),
+            code_review,
+            reviewed_sha.as_deref(),
+            &classifiers,
+        )?,
         Op::SquadRepos => squad_repos_command(ctx)?,
         Op::SquadPrs { repo, author, bots } => squad_prs_command(ctx, repo, author, bots.into())?,
         Op::PrReviewThreads { pr, repo, all } => {

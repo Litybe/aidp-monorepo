@@ -1,0 +1,5 @@
+{"path":"src/a.rs","status":"modified","previous":null}
+{"path":"src/new.rs","status":"added","previous":null}
+{"path":"docs/old.md","status":"removed","previous":null}
+{"path":"docs/moved.md","status":"renamed","previous":".github/moved.md"}
+{"path":"src/copy.rs","status":"copied","previous":"src/a.rs"}

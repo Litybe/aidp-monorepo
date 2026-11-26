@@ -1,8 +1,8 @@
 use crate::models::constants::flow_actions::{
-    ACTION_BUG_CREATE, ACTION_FAIL, ACTION_GH_ISSUE_CLOSE, ACTION_GH_ISSUE_COMMENT,
-    ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT, ACTION_GH_PR_CREATE,
-    ACTION_GH_PR_READY, ACTION_GIT_BRANCH, ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH,
-    ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP, ACTION_TICKET_TO_TEST,
+    ACTION_APPROVALS_CHECK, ACTION_BUG_CREATE, ACTION_FAIL, ACTION_GH_ISSUE_CLOSE,
+    ACTION_GH_ISSUE_COMMENT, ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT,
+    ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GIT_BRANCH, ACTION_GIT_CHECKOUT,
+    ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP, ACTION_TICKET_TO_TEST,
     ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
 };
 
@@ -32,11 +32,13 @@ pub enum BuiltinAction {
     BugCreate,
     /// Closes the ticket's issue (a bug merged into its parent branch).
     GhIssueClose,
+    /// Asks the approvals policy whether the pull request may merge without a person.
+    ApprovalsCheck,
 }
 
 impl BuiltinAction {
     /// Every action the registry registers by name.
-    pub const ALL: [BuiltinAction; 18] = [
+    pub const ALL: [BuiltinAction; 19] = [
         BuiltinAction::Noop,
         BuiltinAction::Fail,
         BuiltinAction::GitWorktree,
@@ -55,6 +57,7 @@ impl BuiltinAction {
         BuiltinAction::UnityRefresh,
         BuiltinAction::BugCreate,
         BuiltinAction::GhIssueClose,
+        BuiltinAction::ApprovalsCheck,
     ];
 
     /// The registry name of the action.
@@ -78,6 +81,7 @@ impl BuiltinAction {
             BuiltinAction::UnityRefresh => ACTION_UNITY_REFRESH,
             BuiltinAction::BugCreate => ACTION_BUG_CREATE,
             BuiltinAction::GhIssueClose => ACTION_GH_ISSUE_CLOSE,
+            BuiltinAction::ApprovalsCheck => ACTION_APPROVALS_CHECK,
         }
     }
 }

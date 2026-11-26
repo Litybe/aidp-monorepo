@@ -1,5 +1,6 @@
 pub mod bots_arg;
 mod branch_kind;
+pub mod code_review_arg;
 pub mod diff_side_arg;
 pub mod engine_arg;
 pub mod memory_hook_event;
