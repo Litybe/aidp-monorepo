@@ -1,5 +1,5 @@
 //! Cost: pure helpers (header label, run / stage sums) and the « Coûts » tab.
-use super::util::plural;
+use super::util::{hbar, plural};
 use crate::api::types::issue::{CostAmount, IssueCost, TicketCostSummary};
 use crate::api::types::RunStage;
 use crate::cx::Cx;
@@ -78,15 +78,20 @@ fn group_table(
             .small()
             .family(crate::theme::bold_family()),
     );
-    egui::Grid::new(("cost", title))
-        .striped(true)
+    egui::ScrollArea::horizontal()
+        .scroll_bar_visibility(hbar(ui))
+        .id_salt(("cost-scroll", title))
         .show(ui, |ui| {
-            head(ui, first);
-            for r in rows {
-                ui.label(RichText::new(&r.key).monospace());
-                counters(ui, &r.amount);
-                ui.end_row();
-            }
+            egui::Grid::new(("cost", title))
+                .striped(true)
+                .show(ui, |ui| {
+                    head(ui, first);
+                    for r in rows {
+                        ui.label(RichText::new(&r.key).monospace());
+                        counters(ui, &r.amount);
+                        ui.end_row();
+                    }
+                });
         });
 }
 
@@ -118,12 +123,17 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
             ui::muted(ui, "Aucun coût enregistré pour cette issue.");
             return;
         }
-        egui::Grid::new("cost-total").striped(true).show(ui, |ui| {
-            head(ui, "Total des runs");
-            ui.label(format!("{} run{}", c.runs.len(), plural(c.runs.len())));
-            counters(ui, &c.totals);
-            ui.end_row();
-        });
+        egui::ScrollArea::horizontal()
+            .scroll_bar_visibility(hbar(ui))
+            .id_salt("cost-total-scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("cost-total").striped(true).show(ui, |ui| {
+                    head(ui, "Total des runs");
+                    ui.label(format!("{} run{}", c.runs.len(), plural(c.runs.len())));
+                    counters(ui, &c.totals);
+                    ui.end_row();
+                });
+            });
         if let Some(p) = &c.pixellab {
             let credits = p
                 .credits
@@ -169,21 +179,27 @@ pub fn cost_tab(ui: &mut Ui, cx: &mut Cx, key: &str) {
                             ui::muted(ui, "Aucun usage enregistré pour ce run.");
                             return;
                         }
-                        egui::Grid::new(("cost-stages", &r.run_id))
-                            .striped(true)
+                        egui::ScrollArea::horizontal()
+                            .scroll_bar_visibility(hbar(ui))
+                            .id_salt(("cost-stages-scroll", &r.run_id))
                             .show(ui, |ui| {
-                                head(ui, "Étape (agent)");
-                                for s in &r.stages {
-                                    let agent = s
-                                        .agent
-                                        .as_deref()
-                                        .map_or(String::new(), |a| format!(" ({a})"));
-                                    ui.label(
-                                        RichText::new(format!("{}{agent}", s.stage)).monospace(),
-                                    );
-                                    counters(ui, &s.amount);
-                                    ui.end_row();
-                                }
+                                egui::Grid::new(("cost-stages", &r.run_id))
+                                    .striped(true)
+                                    .show(ui, |ui| {
+                                        head(ui, "Étape (agent)");
+                                        for s in &r.stages {
+                                            let agent = s
+                                                .agent
+                                                .as_deref()
+                                                .map_or(String::new(), |a| format!(" ({a})"));
+                                            ui.label(
+                                                RichText::new(format!("{}{agent}", s.stage))
+                                                    .monospace(),
+                                            );
+                                            counters(ui, &s.amount);
+                                            ui.end_row();
+                                        }
+                                    });
                             });
                     });
             }

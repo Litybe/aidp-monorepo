@@ -399,6 +399,7 @@ struct FakeSessions {
     launches: Mutex<Vec<PipelineLaunch>>,
     paused: Mutex<Vec<String>>,
     question: Mutex<Option<PendingAgentQuestion>>,
+    outputs: Mutex<BTreeMap<String, Value>>,
 }
 
 impl FakeSessions {
@@ -475,7 +476,7 @@ impl SessionPort for FakeSessions {
             Some(FakeSession::Running) => SessionState::Running,
             Some(FakeSession::Ended(run_status)) => SessionState::Ended {
                 run_status,
-                outputs: BTreeMap::new(),
+                outputs: self.outputs.lock().unwrap().clone(),
             },
             Some(FakeSession::Gone) | None => SessionState::Gone,
         }
@@ -529,6 +530,7 @@ impl Harness {
                 launches: Mutex::new(Vec::new()),
                 paused: Mutex::new(Vec::new()),
                 question: Mutex::new(None),
+                outputs: Mutex::new(BTreeMap::new()),
             }),
             workspace,
             clock: Arc::new(ManualClock(AtomicI64::new(START_EPOCH_MS))),
@@ -886,6 +888,33 @@ fn it_restart_during_a_human_step_keeps_the_inbox_entry() {
         run_status(&second, "LOC-7") == FlowStatus::Done
     });
     assert_eq!(harness.runs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_human_step_inbox_item_carries_the_context_of_the_step_before() {
+    let harness = Harness::new("flows_inbox_context");
+    *harness.sessions.outputs.lock().unwrap() = BTreeMap::from([
+        ("verdict".to_string(), json!("done")),
+        ("spec_issues".to_string(), json!(["unclear goal"])),
+        ("internal".to_string(), json!("hidden")),
+    ]);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-40"), Some("test-flow"), None)
+        .unwrap();
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    harness
+        .sessions
+        .finish(&harness.sessions.session_of(0), RUN_DONE);
+    tick(&engine);
+    wait_step(&engine, "LOC-40", STEP_APPROVE, StepStatus::WaitingHuman);
+    wait_effect(&engine, "LOC-40", "approve:0:create_inbox");
+
+    let view = engine.view("LOC-40").unwrap();
+    assert_eq!(
+        view["inbox"][0]["context"],
+        json!({"from_step": STEP_DEVELOP, "verdict": "done", "spec_issues": ["unclear goal"]})
+    );
 }
 
 #[test]
@@ -2118,6 +2147,9 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     assert_eq!(inbox[0].kind, "gate");
     assert_eq!(inbox[0].action, "reply");
     assert_eq!(inbox[0].session_id.as_deref(), Some(QUESTION_SESSION));
+    assert!(engine.view("LOC-30").unwrap()["inbox"][0]
+        .get("context")
+        .is_none());
     assert_eq!(inbox[0].title, QUESTION_TEXT);
     assert_eq!(inbox[0].detail.as_deref(), Some("LOC-30 / develop"));
 

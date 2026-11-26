@@ -141,13 +141,13 @@ impl ModelState {
 
 fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.label(RichText::new(label).color(theme::get().ink_faint));
-    ui.horizontal(|ui| add(ui));
+    ui.horizontal_wrapped(|ui| add(ui));
     ui.end_row();
 }
 
 fn body(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
     let t = theme::get();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(&m.model).monospace());
         ui::pill(ui, state_label(&m.state), state_tone(&m.state));
     });
@@ -156,7 +156,7 @@ fn body(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
             "Le modèle n'est pas installé. Tant qu'il manque, la recherche se rabat sur BM25 et le glossaire.",
         );
         let cmd = install_command(&m.path);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&cmd).monospace());
             if ui
                 .button(if st.copied { "Copié" } else { "Copier" })
@@ -195,7 +195,7 @@ fn body(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
             );
         });
         row(ui, "Chemin", |ui| {
-            ui.label(RichText::new(&m.path).monospace());
+            ui.add(egui::Label::new(RichText::new(&m.path).monospace()));
         });
         if let Some(l) = m.loaded_at.as_deref() {
             row(ui, "Chargé le", |ui| {
@@ -214,7 +214,7 @@ fn controls(ui: &mut Ui, cx: &mut Cx, st: &mut ModelState, m: &MemoryModel) {
     let loading = m.state == "loading" || pending(cx, START_ID);
     let running = m.state == "running";
     let waiting = m.chunks.total.saturating_sub(m.chunks.embedded);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let can_start = !running && !loading && m.installed;
         if ui
             .add_enabled(can_start, egui::Button::new("Démarrer"))
