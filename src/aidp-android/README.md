@@ -5,11 +5,17 @@ au daemon aidp sur le LAN en HTTP avec le jeton Bearer. Aucune commande Rust, au
 
 ## Côté daemon
 
+`start-daemon.ps1` (sans `-LocalOnly`) fait le nécessaire : écoute LAN, jeton dans
+`gateway\ui-token.txt`, et `AIDP_ALLOWED_ORIGINS=http://tauri.localhost` (origine de la WebView Android)
+si la variable n'est pas déjà définie. À la main :
+
 ```powershell
-$env:AIDP_UI_TOKEN = "<jeton d'au moins 16 caractères>"
-$env:AIDP_ALLOWED_ORIGINS = "http://tauri.localhost"   # origine de la WebView Android
-aidp gateway serve --bind 0.0.0.0                       # écoute sur le LAN (le jeton est alors obligatoire)
+$env:AIDP_UI_TOKEN = "<jeton d'au moins 32 caractères>"
+$env:AIDP_ALLOWED_ORIGINS = "http://tauri.localhost"
+aidp gateway serve --bind 0.0.0.0
 ```
+
+Sans cette origine, l'app affiche « Daemon injoignable » alors que le daemon répond.
 
 Au premier lancement, l'app demande l'adresse du daemon (ex. `http://192.168.1.10:3001`) et le jeton.
 
