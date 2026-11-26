@@ -254,7 +254,7 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(summary["errors"], [])
         self.assertEqual(sorted(c["path"] for c in summary["created"]),
                          ["Assets/Code.meta", "Assets/Code/Deep.meta", "Assets/Code/Deep/X.cs.meta",
-                          "Assets/Solo.meta", "Assets/Sprites/Near/new.png.meta"])
+                          "Assets/Other.meta", "Assets/Solo.meta", "Assets/Sprites/Near/new.png.meta"])
         self.assertEqual([s["path"] for s in summary["skipped"]], ["Assets/Code/notes.txt"])
         self.assertEqual(self.read("Assets/Sprites/Near/keep.png.meta"), keep)
         self.assertEqual(summary["checked"], [])
