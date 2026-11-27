@@ -94,6 +94,11 @@ export const ROUTE_ICON: Record<TicketRoute, { icon: string; label: string }> = 
   audio: { icon: '♪', label: 'Audio' },
 }
 
+/** Icon and label of a route; a route this front does not know (newer daemon) falls back to its raw name. */
+export function routeInfo(route: string): { icon: string; label: string } {
+  return (ROUTE_ICON as Record<string, { icon: string; label: string }>)[route] ?? { icon: '?', label: route }
+}
+
 /** `#n` of the card: the GitHub number, else the digits of the key (`GH-214`). */
 export function ticketNumber(ticket: Ticket): string {
   if (ticket.githubNumber) return `#${ticket.githubNumber}`
