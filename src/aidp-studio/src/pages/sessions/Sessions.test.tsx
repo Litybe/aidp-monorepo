@@ -1,9 +1,9 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
 import { linesOfEvent } from '../issue/stream'
-import NewSessionDialog, { startBody } from './NewSessionDialog'
 import SessionPage, { permissionOf } from './SessionPage'
 import SessionsPage from './SessionsPage'
 
@@ -37,42 +37,80 @@ describe('permissionOf', () => {
   })
 })
 
-describe('startBody', () => {
-  it('sends the project, the trimmed prompt and a ui origin, nothing else', () => {
-    expect(startBody('p1', '  Bonjour  ')).toEqual({ projectId: 'p1', prompt: 'Bonjour', origin: { kind: 'ui' } })
-  })
-})
-
 const project = { id: 'p1', name: 'Pixelhood', path: 'C:/p', runsCount: 0 }
 const session = (over: Partial<SessionInfo>): SessionInfo => ({ id: 's1', status: 'running', title: 'Première', startedAt: '2026-11-06T10:00:00Z', ...over })
+const remote = (over: Partial<RemoteSession>): RemoteSession => ({ id: 'r1', projectId: 'p1', projectName: 'Pixelhood', cwd: 'C:/p', name: 'Alpha', status: 'running', url: 'https://claude.ai/code/x', ...over })
 
 describe('SessionsPage', () => {
-  it('lists the sessions of the project and starts one, showing a refusal', async () => {
+  it('groups remote sessions by project, links only those with a url, and stops one', async () => {
     const calls = mockApi({
-      'GET /projects': { body: [project] },
-      'GET /sessions?projectId=p1&limit=50': { body: [session({}), session({ id: 's2', title: 'Seconde', status: 'done' })] },
-      'POST /sessions': { status: 404, body: { error: 'project not found' } },
+      'GET /remote-sessions': {
+        body: [
+          remote({ id: 'r1', name: 'Alpha' }),
+          { ...remote({ id: 'r2', name: 'Beta', projectId: 'p2', projectName: 'Autre', status: 'failed', error: 'boom' }), url: undefined },
+          remote({ id: 'r3', name: 'Gamma' }),
+        ],
+      },
+      'DELETE /remote-sessions/r1': { body: {} },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    expect(await screen.findByRole('link', { name: /Première/ })).toHaveAttribute('href', '/sessions/s1')
-    expect(screen.getByRole('link', { name: /Seconde/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Nouvelle session' }))
-    const send = await screen.findByRole('button', { name: 'Démarrer' })
-    expect(send).toBeDisabled()
-    fireEvent.change(await screen.findByLabelText('Message'), { target: { value: 'Salut' } })
-    fireEvent.click(send)
-    expect(await screen.findByRole('alert')).toHaveTextContent('project not found')
-    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ projectId: 'p1', prompt: 'Salut', origin: { kind: 'ui' } })
+    const first = await screen.findByRole('region', { name: 'Pixelhood' })
+    expect(within(first).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringContaining('Alpha'), expect.stringContaining('Gamma')])
+    expect(within(first).getAllByRole('link', { name: 'Ouvrir' })[0]).toHaveAttribute('href', 'https://claude.ai/code/x')
+    const other = screen.getByRole('region', { name: 'Autre' })
+    expect(within(other).queryByRole('link', { name: 'Ouvrir' })).toBeNull()
+    expect(within(other).getByText('boom')).toBeInTheDocument()
+    fireEvent.click(within(first).getAllByRole('button', { name: 'Arrêter' })[0] as HTMLElement)
+    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE' && call.path === '/remote-sessions/r1')).toBe(true))
+  })
+
+  it('shows the empty state', async () => {
+    mockApi({ 'GET /remote-sessions': { body: [] } })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('Aucune session Remote Control.')).toBeInTheDocument()
   })
 })
 
 describe('NewSessionDialog', () => {
-  it('opens the session it started', async () => {
-    mockApi({ 'POST /sessions': { body: { id: 's9', status: 'running' } } })
-    renderPage(() => <NewSessionDialog projectId="p1" projectName="Pixelhood" onClose={() => {}} />)
-    fireEvent.change(await screen.findByLabelText('Message'), { target: { value: 'Salut' } })
+  const repos = [
+    { nameWithOwner: 'me/pixelhood', name: 'pixelhood', isPrivate: false, updatedAt: '', projectId: 'p1' },
+    { nameWithOwner: 'me/secret', name: 'secret', isPrivate: true, updatedAt: '' },
+  ]
+  it('starts a session on a local project with its id only', async () => {
+    const calls = mockApi({
+      'GET /projects': { body: [project] },
+      'GET /github/repos': { status: 500, body: { error: 'gh down' } },
+      'GET /remote-sessions': { body: [] },
+      'POST /remote-sessions': { body: remote({}) },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    expect(await screen.findByText(/GitHub indisponible/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Pixelhood/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
-    expect(await screen.findByText('/sessions/$id')).toBeInTheDocument()
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/remote-sessions')).toBe(true))
+    expect(calls.find((call) => call.path === '/remote-sessions' && call.method === 'POST')?.body).toEqual({ projectId: 'p1' })
+  })
+
+  it('clones a GitHub-only repo, then starts the session with the optional name', async () => {
+    const calls = mockApi({
+      'GET /projects': { body: [project] },
+      'GET /github/repos': { body: repos },
+      'GET /remote-sessions': { body: [] },
+      'POST /projects/clone': { body: { id: 'p9', name: 'secret', path: 'C:/s', runsCount: 0 } },
+      'POST /remote-sessions': { body: remote({ projectId: 'p9' }) },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle session' }))
+    expect(screen.queryByRole('button', { name: /me\/pixelhood/ })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: /me\/secret.*privé/ }))
+    fireEvent.change(screen.getByLabelText('Nom de la session (facultatif)'), { target: { value: 'Ma session' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/remote-sessions' && call.method === 'POST')).toBe(true))
+    const posts = calls.filter((call) => call.method === 'POST')
+    expect(posts.map((call) => call.path)).toEqual(['/projects/clone', '/remote-sessions'])
+    expect(posts[0]?.body).toEqual({ repo: 'me/secret' })
+    expect(posts[1]?.body).toEqual({ projectId: 'p9', name: 'Ma session' })
   })
 })
 

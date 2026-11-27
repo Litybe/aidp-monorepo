@@ -19,3 +19,20 @@ export function SessionStatusPill({ status }: { status: string }) {
     </Pill>
   )
 }
+
+const REMOTE_STATUS: Record<string, { label: string; tone: Tone }> = {
+  starting: { label: 'démarrage', tone: 'warn' },
+  running: { label: 'en ligne', tone: 'ok' },
+  exited: { label: 'arrêtée', tone: 'muted' },
+  failed: { label: 'échec', tone: 'danger' },
+}
+
+/** Remote Control session status (`starting` | `running` | `exited` | `failed`) as a pill. */
+export function RemoteStatusPill({ status }: { status: string }) {
+  const known = REMOTE_STATUS[status]
+  return (
+    <Pill tone={known?.tone ?? 'muted'} dot>
+      {known?.label ?? status}
+    </Pill>
+  )
+}
