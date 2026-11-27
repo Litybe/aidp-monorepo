@@ -10,6 +10,7 @@ import { formatDateTime } from '../../lib/format'
 import { sinceDate, USAGE_DAYS, useUsage } from '../budget/queries'
 import { ModelsForm } from './ModelsForm'
 import { useCatalogFlows, useCatalogTemplates, useModels, useRouting, useSlots } from './queries'
+import { ProvidersCard } from './ProvidersCard'
 import { RoutingForm } from './RoutingForm'
 
 
@@ -159,6 +160,7 @@ export default function SettingsPage() {
       <PageHeader title="Réglages" />
       <RoutingCard />
       <ModelsCard from={from} />
+      <ProvidersCard />
       <SlotsCard />
       <ProjectCard />
       <CatalogCard />

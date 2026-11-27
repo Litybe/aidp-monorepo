@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiGet } from '../../api/client'
+import { ApiError, apiGet } from '../../api/client'
 import { f2Keys } from '../../api/f2Keys'
 import { apiSend, retryOptional, withoutSaveFlags } from '../../api/send'
+import type { ProviderSettings, ProviderSettingsPut, RoutePreview, RoutePreviewRequest } from '../../api/types/providers'
 import type { SaveFlags } from '../../api/types/budget'
 import type { CatalogFlow, CatalogTemplate, DispatcherSlots, ModelPolicy, ModelsSettings, RoutingSettings } from '../../api/types/settings'
 import { asList } from '../../lib/format'
@@ -53,5 +54,43 @@ export function useSlots() {
     queryFn: ({ signal }) => apiGet<{ slots?: DispatcherSlots }>('/dispatcher', signal),
     select: (body) => body.slots ?? null,
     retry: retryOptional,
+  })
+}
+
+/** A `409` (config file unreadable) will not change by retrying; a `404` is an older daemon. */
+const retryProviders = (failures: number, error: unknown): boolean =>
+  !(error instanceof ApiError && error.status === 409) && retryOptional(failures, error)
+
+/** `GET /api/settings/providers`: providers, routing matrix and the default provider. */
+export function useProviders() {
+  return useQuery({
+    queryKey: f2Keys.settings('providers'),
+    queryFn: ({ signal }) => apiGet<ProviderSettings>('/settings/providers', signal),
+    retry: retryProviders,
+  })
+}
+
+/** `PUT /api/settings/providers` (full replacement); the cache takes the reply. */
+export function useSaveProviders() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: ProviderSettingsPut) => apiSend<ProviderSettings>('PUT', '/settings/providers', body),
+    onSuccess: (saved) => client.setQueryData(f2Keys.settings('providers'), saved),
+  })
+}
+
+/** `DELETE /api/settings/providers/<id>/cooldown`: lifts the pause of a provider. */
+export function useClearCooldown() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => apiSend<ProviderSettings>('DELETE', `/settings/providers/${encodeURIComponent(id)}/cooldown`),
+    onSuccess: (saved) => client.setQueryData(f2Keys.settings('providers'), saved),
+  })
+}
+
+/** `POST /api/settings/providers/route-preview`: evaluates the daemon's saved configuration. */
+export function useRoutePreview() {
+  return useMutation({
+    mutationFn: (body: RoutePreviewRequest) => apiSend<RoutePreview>('POST', '/settings/providers/route-preview', body),
   })
 }
