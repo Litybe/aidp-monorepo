@@ -17,7 +17,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { Pill } from '../../components/ui/Pill'
 import { gaugeInputs } from '../../lib/gauge'
 import { formatDateTime } from '../../lib/format'
-import { COLUMN_TONE, ROUTE_ICON, routeOf, ticketNumber } from '../board/columns'
+import { COLUMN_TONE, routeInfo, routeOf, ticketNumber } from '../board/columns'
 import { ElapsedLabel } from '../board/TicketCard'
 import { groupInbox, inboxTotal } from '../inbox/groups'
 import { groupRows, GROUPS } from '../inbox/items'
@@ -106,7 +106,7 @@ const ActiveRow = memo(function ActiveRow({ ticket }: { ticket: Ticket }) {
   const flow = ticket.flowSummary
   const pause = useApiAction(() => (flow ? apiPost(routes.flowPause(flow.flowKey)) : Promise.resolve()))
   if (!flow) return null
-  const route = ROUTE_ICON[routeOf(ticket)]
+  const route = routeInfo(routeOf(ticket))
   const status = FLOW_STATUS[flow.status] ?? { label: flow.status, tone: 'muted' as Tone }
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
