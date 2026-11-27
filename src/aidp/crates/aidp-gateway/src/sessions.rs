@@ -20,6 +20,7 @@ use crate::models::enums::{
     MessageRole, PermissionMode, SessionEventKind, SessionKind, SessionStatus, StreamMessageType,
     TextBlockType,
 };
+use crate::models::routing_state::RoutingState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
@@ -39,10 +40,12 @@ use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::PermissionPolicy;
 use aidp_agents::{
-    resolve_provider, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
-    ProviderOrigin, ProvidersConfig, ResolveRequest, Resolved,
+    is_quota_error, resolve_routed, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
+    ProviderOrigin, ProvidersConfig, ResolveRequest, Resolved, RouteKind, RouteRequest,
+    RoutingDecision,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -128,6 +131,7 @@ const EVENT_CHANGES: &str = "session.changes";
 pub const EVENT_SESSION_ENDED: &str = "session.ended";
 const EVENT_DEQUEUED: &str = "session.dequeued";
 const EVENT_STARTED: &str = "session.started";
+const EVENT_ROUTING_DECIDED: &str = crate::models::constants::routing::EVENT_ROUTING_DECIDED;
 const EVENT_UPDATED: &str = "session.updated";
 const EVENT_ANSWERED: &str = "session.answered";
 const EVENT_PURGED: &str = "sessions.purged";
@@ -419,6 +423,12 @@ pub struct StartRequest {
     /// Agent provider id overriding every other provider choice for this launch.
     #[serde(default)]
     pub provider: Option<String>,
+    /// Role the routing matrix sees when `provider` is `auto`; a free session is an executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_role: Option<String>,
+    /// Stage the routing matrix sees when `provider` is `auto`; its presence makes the launch a stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_stage: Option<String>,
     pub max_budget_usd: Option<f64>,
     pub origin: Option<Origin>,
     pub automation_id: Option<String>,
@@ -535,6 +545,8 @@ pub struct SessionManager {
     providers: Mutex<BTreeMap<String, Arc<dyn AgentProvider>>>,
     /// Provider defaults and tier-to-model mapping; empty unless injected.
     providers_config: Mutex<ProvidersConfig>,
+    /// Cooldowns and auto-routed sessions, see `routing.rs`.
+    routing: Mutex<RoutingState>,
     runtime_environment: Mutex<Option<BTreeMap<String, String>>>,
     mcp_configurations: Arc<crate::models::mcp_configuration_registry::McpConfigurationRegistry>,
 }
@@ -1215,6 +1227,10 @@ impl SessionManager {
             claude_provider,
             providers: Mutex::new(providers),
             providers_config: Mutex::new(ProvidersConfig::default()),
+            routing: Mutex::new(RoutingState {
+                cooldowns: crate::routing::load_cooldowns(state_dir, now_ms()),
+                ..RoutingState::default()
+            }),
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
         }))
@@ -1280,20 +1296,23 @@ impl SessionManager {
 
     /// The provider a launch with model tier `tier` runs on, beside its resolved id, model and
     /// environment. A configured alias of the claude runner launches on the built-in provider.
+    /// `auto` is resolved by the routing matrix, whose decision comes back with the provider.
     fn resolve_launch_provider(
         &self,
         tier: Option<&str>,
         provider_override: Option<&str>,
-    ) -> anyhow::Result<(Arc<dyn AgentProvider>, Resolved)> {
+        route: &RouteRequest,
+    ) -> anyhow::Result<(Arc<dyn AgentProvider>, Resolved, Option<RoutingDecision>)> {
         let request = ResolveRequest {
-            role: AgentRole::Executor.as_str().to_string(),
+            role: route.role.clone(),
             tier: tier.map(str::to_string),
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
-        let (resolved, runs_on_claude, gemini) = {
+        let (resolved, decision, runs_on_claude, gemini) = {
             let config = lock(&self.providers_config);
-            let resolved = resolve_provider(&request, &config)?;
+            let (resolved, decision) =
+                resolve_routed(&request, route, &config, &self.routing_signals())?;
             let runs_on_claude = config.runs_on_claude(&resolved.provider);
             let gemini = config.runs_on_gemini(&resolved.provider).then(|| {
                 let fixed_args = config
@@ -1303,7 +1322,7 @@ impl SessionManager {
                     .unwrap_or_default();
                 (config.program_for(&resolved.provider), fixed_args)
             });
-            (resolved, runs_on_claude, gemini)
+            (resolved, decision, runs_on_claude, gemini)
         };
         let registered = lock(&self.providers).get(&resolved.provider).cloned();
         let provider = match (registered, gemini) {
@@ -1326,7 +1345,96 @@ impl SessionManager {
                 .into())
             }
         };
-        Ok((provider, resolved))
+        Ok((provider, resolved, decision))
+    }
+
+    /// The quota signals now: the live subscription windows and the running cooldowns.
+    fn routing_signals(&self) -> aidp_agents::ProviderSignals {
+        let now = now_ms();
+        crate::routing::signals(
+            lock(&self.rate_limit).as_ref(),
+            &lock(&self.routing).cooldowns,
+            now,
+        )
+    }
+
+    /// Routes `request` now and logs the decision; for a caller that launches the agent itself.
+    pub fn route(&self, request: &RouteRequest, run_id: Option<&str>) -> RoutingDecision {
+        let decision = aidp_agents::route(
+            request,
+            &lock(&self.providers_config),
+            &self.routing_signals(),
+        );
+        let decision_id = new_id();
+        self.record_decision(&decision_id, request, &decision, None, run_id);
+        decision
+    }
+
+    fn record_decision(
+        &self,
+        decision_id: &str,
+        request: &RouteRequest,
+        decision: &RoutingDecision,
+        session_id: Option<&str>,
+        run_id: Option<&str>,
+    ) {
+        let record =
+            crate::routing::decision_record(decision_id, request, decision, session_id, run_id);
+        crate::routing::append_record(&self.state_dir, &record);
+        self.bus.emit(
+            EVENT_ROUTING_DECIDED,
+            serde_json::to_value(&record).unwrap_or(Value::Null),
+        );
+    }
+
+    /// Puts `provider` out of the auto-routing chains for the configured cooldown.
+    fn start_cooldown(&self, provider: &str) {
+        let minutes = lock(&self.providers_config).routing.cooldown_minutes;
+        let until = crate::routing::cooldown_end(now_ms(), minutes);
+        let mut routing = lock(&self.routing);
+        routing.cooldowns.insert(provider.to_string(), until);
+        crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
+    }
+
+    /// True once when the auto-routed session `id` ended on a quota error; its provider is cooling down.
+    pub fn take_quota_failure(&self, id: &str) -> bool {
+        lock(&self.routing).quota_failed.remove(id)
+    }
+
+    /// Notes how a session ended: a quota error starts its provider's cooldown, and an auto-routed
+    /// session gets its outcome line. Runs before the status turns final, so a waiter sees the cooldown.
+    fn note_session_end(&self, id: &str, code: Option<i32>, failed_turn: bool) -> bool {
+        let Some(record) = self
+            .snapshot(id)
+            .filter(|r| r.status == SessionStatus::Running)
+        else {
+            return false;
+        };
+        let quota_error = (code != Some(0) || failed_turn)
+            && record.last_text.as_deref().is_some_and(is_quota_error);
+        if let (true, Some(provider)) = (quota_error, record.provider.as_deref()) {
+            self.start_cooldown(provider);
+        }
+        let mut routing = lock(&self.routing);
+        if quota_error && routing.routed.contains(id) {
+            routing.quota_failed.insert(id.to_string());
+        }
+        quota_error
+    }
+
+    /// Appends the outcome line of an auto-routed session that ended.
+    fn record_outcome(&self, record: &SessionRecord, quota_error: bool) {
+        if !lock(&self.routing).routed.remove(&record.id) {
+            return;
+        }
+        let line = crate::routing::outcome_record(
+            &record.id,
+            record.provider.as_deref().unwrap_or_default(),
+            record.status,
+            quota_error,
+            record.exit_code,
+        );
+        crate::routing::append_record(&self.state_dir, &line);
     }
 
     /// Starts `spec` on `provider`. The built-in provider returns its stdin so this manager
@@ -2250,6 +2358,7 @@ impl SessionManager {
     fn finish(self: &Arc<Self>, id: &str, live: &Live, code: Option<i32>) {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
+        let quota_error = self.note_session_end(id, code, err);
         let rec = self.update(id, |r| {
             if r.status == SessionStatus::Running {
                 r.status = if code == Some(0) && !err {
@@ -2267,6 +2376,7 @@ impl SessionManager {
         lock(&self.session_writer_groups).remove(id);
         self.evict_if_idle(id);
         if let Some(rec) = rec {
+            self.record_outcome(&rec, quota_error);
             let mut d = Self::summary(&rec);
             d["exitCode"] = json!(code);
             d["costUsd"] = json!(rec.cost_usd);
@@ -2451,11 +2561,9 @@ impl SessionManager {
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
                 let parent_provider = parent.provider.as_deref().unwrap_or(CLAUDE_PROVIDER);
-                if req
-                    .provider
-                    .as_deref()
-                    .is_some_and(|provider| provider != parent_provider)
-                {
+                if req.provider.as_deref().is_some_and(|provider| {
+                    provider != parent_provider && provider != AUTO_PROVIDER
+                }) {
                     bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
                 }
                 req.provider = Some(parent_provider.to_string());
@@ -2588,9 +2696,26 @@ impl SessionManager {
             .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
         let auto_close = req.auto_close.unwrap_or(!origin.is(OriginKind::Ui));
 
-        let (provider, resolved_launch) = self.resolve_launch_provider(
+        let route_request = RouteRequest {
+            role: req
+                .route_role
+                .clone()
+                .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
+            tier: req.model.clone().filter(|model| !model.is_empty()),
+            kind: if req.route_stage.is_some() {
+                RouteKind::Stage
+            } else {
+                RouteKind::Session
+            },
+            template: req.template_id.clone(),
+            stage: req.route_stage.clone(),
+            prompt_chars: req.prompt.as_deref().unwrap_or(&prompt).chars().count(),
+            text: req.prompt.clone().unwrap_or_else(|| prompt.clone()),
+        };
+        let (provider, resolved_launch, decision) = self.resolve_launch_provider(
             req.model.as_deref().filter(|m| !m.is_empty()),
             req.provider.as_deref().filter(|p| !p.is_empty()),
+            &route_request,
         )?;
         let launch_model = resolved_launch.model;
         let launch_provider_id = resolved_launch.provider;
@@ -2728,7 +2853,34 @@ impl SessionManager {
             ask_questions,
             ..AgentSpec::default()
         };
-        let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
+        if let Some(decision) = &decision {
+            let run_id = req.env.get(crate::models::constants::agent_jobs::ENV_RUN);
+            self.record_decision(
+                &id,
+                &route_request,
+                decision,
+                Some(&id),
+                run_id.map(String::as_str),
+            );
+            lock(&self.routing).routed.insert(id.clone());
+        }
+        let (handle, stdin) = match self.launch_agent(&provider, agent_spec) {
+            Ok(launched) => launched,
+            Err(error) => {
+                if decision.is_some() {
+                    lock(&self.routing).routed.remove(&id);
+                    let line = crate::routing::outcome_record(
+                        &id,
+                        &launch_provider_id,
+                        SessionStatus::Failed,
+                        false,
+                        None,
+                    );
+                    crate::routing::append_record(&self.state_dir, &line);
+                }
+                return Err(error);
+            }
+        };
 
         let mut rec = SessionRecord {
             mcp_config_id: req.mcp_config_id.clone(),

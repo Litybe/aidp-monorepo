@@ -70,6 +70,7 @@ pub mod queue;
 mod rag_mcp;
 pub mod route_caches;
 pub mod routes;
+pub mod routing;
 pub mod run_costs;
 pub mod run_files;
 pub mod runs;

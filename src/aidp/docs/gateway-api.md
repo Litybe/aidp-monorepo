@@ -1413,7 +1413,7 @@ Pure liveness probe, answered from memory: no disk access, no subprocess, no loc
 Same auth rules as every other route.
 
 ```json
-{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.15.0" }
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.16.0" }
 ```
 
 ### `GET /api/diagnostics`

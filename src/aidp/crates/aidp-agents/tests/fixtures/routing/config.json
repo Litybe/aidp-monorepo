@@ -1,0 +1,24 @@
+{
+  "providers": {
+    "default": "auto",
+    "free": {
+      "runner": "claude",
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "models": { "haiku": "auto:fast" }
+    },
+    "gemini": { "runner": "gemini", "models": { "opus": "pro" } }
+  },
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "claude_max_utilization": 0.9,
+    "cooldown_minutes": 10,
+    "rules": [
+      { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "gemini", "free"] },
+      { "name": "heavy", "when": { "tiers": ["opus", "fable"], "kinds": ["stage"] }, "use": ["claude", "gemini", "free"] },
+      { "name": "mechanical", "when": { "tiers": ["haiku"] }, "use": ["free", "gemini", "claude"] },
+      { "name": "big-input", "when": { "min_prompt_chars": 60000 }, "use": ["gemini", "claude", "free"] },
+      { "name": "small", "when": { "max_prompt_chars": 20, "keywords": ["Typo", "rename"] }, "use": ["free"] },
+      { "name": "scoped", "when": { "templates": ["dev"], "stages": ["build"] }, "use": ["gemini"] }
+    ]
+  }
+}
