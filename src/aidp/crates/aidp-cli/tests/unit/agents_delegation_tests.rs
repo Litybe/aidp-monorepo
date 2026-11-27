@@ -1,6 +1,7 @@
 use aidp_agents::{ProviderRunner, ProvidersConfig};
 
-use super::{delegated_launch, persona_body};
+use super::{delegated_launch, output_tail, persona_body};
+use crate::models::constants::agent_delegation::FAILURE_TAIL_CHARS;
 
 const PROVIDERS: &str = include_str!("../fixtures/agent_delegation/providers.json");
 const WORKER: &str = include_str!("../fixtures/agent_delegation/worker.md");
@@ -152,4 +153,24 @@ fn claude_launch_keeps_its_program_and_runner() {
     let launch = delegated_launch(&config(), ALIAS_PROVIDER, TIER, PERMISSION_MODE, None).unwrap();
     assert_eq!(launch.runner, ProviderRunner::Claude);
     assert_eq!(launch.program, "claude");
+}
+
+#[test]
+fn output_tail_keeps_the_end_and_trims() {
+    let long = format!(
+        "{}END
+",
+        "x".repeat(FAILURE_TAIL_CHARS * 2)
+    );
+    let tail = output_tail(&long);
+    assert_eq!(tail.chars().count(), FAILURE_TAIL_CHARS);
+    assert!(tail.ends_with("END"));
+    assert_eq!(
+        output_tail(
+            "  short error 
+"
+        ),
+        "short error"
+    );
+    assert_eq!(output_tail(""), "");
 }

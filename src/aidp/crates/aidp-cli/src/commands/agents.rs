@@ -15,9 +15,9 @@ use super::CommandOutput;
 use crate::args::AgentsOp;
 use crate::ctx::{claude_agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
-    AGENT_EXTENSION, APPROVAL_MODE_FLAG, DEFAULT_ROLE, FRONT_MATTER_FENCE, MODEL_FLAG,
-    OUTPUT_FORMAT_FLAG, OUTPUT_FORMAT_TEXT, PERMISSION_MODE_FLAG, PERSONA_FLAG, PERSONA_SEPARATOR,
-    POLL_MS, PRINT_FLAG, REPLY_FILE_PREFIX,
+    AGENT_EXTENSION, APPROVAL_MODE_FLAG, DEFAULT_ROLE, FAILURE_TAIL_CHARS, FRONT_MATTER_FENCE,
+    MODEL_FLAG, OUTPUT_FORMAT_FLAG, OUTPUT_FORMAT_TEXT, PERMISSION_MODE_FLAG, PERSONA_FLAG,
+    PERSONA_SEPARATOR, POLL_MS, PRINT_FLAG, REPLY_FILE_PREFIX,
 };
 use crate::models::delegated_launch::DelegatedLaunch;
 use aidp_gateway::models::constants::gemini::{AUTHENTICATION_MESSAGE, EXIT_AUTHENTICATION};
@@ -340,11 +340,30 @@ fn reply_path() -> PathBuf {
     ))
 }
 
-fn exit_error(launch: &DelegatedLaunch, status: std::process::ExitStatus) -> anyhow::Error {
+/// The last `FAILURE_TAIL_CHARS` characters of what the agent wrote, trimmed.
+pub(crate) fn output_tail(output: &str) -> &str {
+    let trimmed = output.trim();
+    let start = trimmed
+        .char_indices()
+        .rev()
+        .nth(FAILURE_TAIL_CHARS - 1)
+        .map_or(0, |(index, _)| index);
+    &trimmed[start..]
+}
+
+fn exit_error(
+    launch: &DelegatedLaunch,
+    status: std::process::ExitStatus,
+    output: &str,
+) -> anyhow::Error {
     if launch.runner == ProviderRunner::Gemini && status.code() == Some(EXIT_AUTHENTICATION) {
         return anyhow::anyhow!(AUTHENTICATION_MESSAGE);
     }
-    anyhow::anyhow!("{} exited with {status}", launch.program)
+    let tail = output_tail(output);
+    if tail.is_empty() {
+        return anyhow::anyhow!("{} exited with {status}", launch.program);
+    }
+    anyhow::anyhow!("{} exited with {status}: {tail}", launch.program)
 }
 
 /// Runs the task to its end and returns the agent's final reply; stderr passes through.
@@ -388,7 +407,11 @@ fn run_delegated(
             break if status.success() {
                 Ok(std::fs::read_to_string(&reply_path)?)
             } else {
-                Err(exit_error(launch, status))
+                Err(exit_error(
+                    launch,
+                    status,
+                    &std::fs::read_to_string(&reply_path).unwrap_or_default(),
+                ))
             };
         }
         if Instant::now() >= deadline {

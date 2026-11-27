@@ -1800,3 +1800,47 @@ fn tail_keeps_the_last_chars_on_char_boundaries() {
     assert_eq!(tail("abc", 0), "");
     assert_eq!(tail("abc", 3), "abc");
 }
+
+fn command_env(cmd: &Command, name: &str) -> Option<Option<String>> {
+    cmd.get_envs()
+        .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+        .map(|(_, value)| value.map(|v| v.to_string_lossy().to_string()))
+}
+
+#[test]
+fn claude_command_keeps_provider_credentials_and_drops_host_auth() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
+        (ALLOW_API_KEY_ENV, None),
+    ]);
+    let provider_env = [(
+        ANTHROPIC_AUTH_TOKEN_ENV.to_string(),
+        "provider-token".to_string(),
+    )];
+    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &provider_env).unwrap();
+    assert_eq!(
+        command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV),
+        Some(Some("provider-token".to_string()))
+    );
+    for host_var in HOST_AUTH_ENV {
+        assert_eq!(command_env(&cmd, host_var), Some(None), "{host_var}");
+    }
+}
+
+#[test]
+fn claude_command_without_provider_credentials_strips_inherited_keys_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
+        (ALLOW_API_KEY_ENV, None),
+    ]);
+    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &[]).unwrap();
+    assert_eq!(command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV), Some(None));
+    assert_eq!(command_env(&cmd, ANTHROPIC_API_KEY_ENV), Some(None));
+    assert_eq!(command_env(&cmd, HOST_AUTH_ENV[0]), None);
+}

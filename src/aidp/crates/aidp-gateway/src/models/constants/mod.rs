@@ -20,6 +20,7 @@ pub mod flow_shutdown;
 pub mod flow_sql;
 pub mod gateway_stop;
 pub mod gemini;
+pub mod host_auth;
 pub mod launch_policy;
 pub mod legacy_archive;
 pub mod native_permissions;
