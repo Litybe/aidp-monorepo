@@ -589,3 +589,26 @@ mod gh_tests;
 #[cfg(test)]
 #[path = "../tests/unit/review_threads_tests.rs"]
 mod review_threads_tests;
+
+const REPO_LIST_FIELDS: &str = "nameWithOwner,name,description,isPrivate,updatedAt";
+const REPO_LIST_LIMIT: &str = "200";
+
+/// `gh repo list --limit 200 --json ...` of the authenticated account: the raw JSON array.
+pub fn repo_list_json() -> anyhow::Result<String> {
+    gh(
+        &[
+            "repo",
+            "list",
+            "--limit",
+            REPO_LIST_LIMIT,
+            "--json",
+            REPO_LIST_FIELDS,
+        ],
+        None,
+    )
+}
+
+/// `gh repo clone <repo> <dest>`, synchronously.
+pub fn repo_clone(repo: &str, dest: &Path) -> anyhow::Result<()> {
+    gh(&["repo", "clone", repo, &dest.to_string_lossy()], None).map(|_| ())
+}
