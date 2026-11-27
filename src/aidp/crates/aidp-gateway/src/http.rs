@@ -205,6 +205,8 @@ const READ_ONLY_TRUE_VALUES: &[&str] = &["1", "true", "yes", "on"];
 pub struct App {
     pub bus: Arc<Bus>,
     pub projects: Arc<Projects>,
+    /// The `claude remote-control` servers this daemon spawned.
+    pub remote_sessions: crate::remote_sessions::RemoteSessions,
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
     pub presets: Arc<Presets>,
@@ -595,6 +597,7 @@ impl ServeHandle {
     /// Retains the handle on failure so embedded hosts keep their ownership lock.
     pub fn try_stop(&mut self) -> anyhow::Result<()> {
         self.shutdown.set();
+        self.app.remote_sessions.stop_all();
         self.server.unblock();
         if let Some(t) = self.accept_thread.take() {
             let _ = t.join();
@@ -1076,6 +1079,7 @@ fn serve_locked(
     memory.spawn_listener(native_runs.clone(), projects.clone());
     memory.spawn_catch_up(projects.clone());
     let app = Arc::new(App {
+        remote_sessions: crate::remote_sessions::RemoteSessions::production(),
         bus,
         projects,
         sessions: sessions.clone(),
@@ -3454,6 +3458,56 @@ fn route(
             let vault =
                 (!app.vault_root.as_os_str().is_empty()).then_some(app.vault_root.as_path());
             Reply::Json(HTTP_OK, json!(app.projects.discover(&roots, vault)))
+        }
+        (Method::Post, ["projects", "clone"]) => {
+            let request: crate::models::clone_request::CloneRequest = serde_json::from_value(body)
+                .unwrap_or(crate::models::clone_request::CloneRequest {
+                    repo: String::new(),
+                });
+            let repo = request.repo.trim();
+            let name = match crate::github_repos::validate_repo(repo) {
+                Ok(name) => name,
+                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+            };
+            let plan = match crate::github_repos::plan_clone(&app.projects.parent_roots(), name) {
+                Ok(plan) => plan,
+                Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
+            };
+            if !plan.already_cloned {
+                crate::github_repos::clone_repo(repo, &plan.dest)?;
+            }
+            Reply::Json(
+                HTTP_OK,
+                json!(app.projects.add(&plan.dest.to_string_lossy())),
+            )
+        }
+        (Method::Get, ["github", "repos"]) => Reply::Json(
+            HTTP_OK,
+            json!(crate::github_repos::list_repos(&app.projects.list())?),
+        ),
+        (Method::Get, ["remote-sessions"]) => {
+            Reply::Json(HTTP_OK, json!(app.remote_sessions.list()))
+        }
+        (Method::Post, ["remote-sessions"]) => {
+            let request: crate::models::remote_session_request::RemoteSessionRequest =
+                serde_json::from_value(body)?;
+            match app.projects.get(&request.project_id) {
+                Some(project) => Reply::Json(
+                    HTTP_OK,
+                    json!(app.remote_sessions.start(&project, request.name.as_deref())),
+                ),
+                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+            }
+        }
+        (Method::Delete, ["remote-sessions", id]) => {
+            if app.remote_sessions.stop(id) {
+                ok()
+            } else {
+                err(
+                    HTTP_NOT_FOUND,
+                    crate::models::constants::remote_sessions::REMOTE_SESSION_NOT_FOUND,
+                )
+            }
         }
         (Method::Post, ["projects", "import"]) => {
             let list: Vec<Project> =
