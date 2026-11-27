@@ -35,7 +35,7 @@ description: >
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number describing the audio; the PR will close it (`Closes #n`)." }
   prompt: { required: false, kind: string, default: "", description: "What to produce: mood, instruments, use in game, length. Empty: taken from the issue body." }
-  audio_kind: { required: false, kind: enum, values: [music, music_loop, sfx], default: "", description: "Need to cover. Empty: the brief decides from the issue." }
+  audio_kind: { required: false, kind: enum, values: ["", music, music_loop, sfx], default: "", description: "Need to cover. Empty (the default): the brief decides from the issue." }
   style: { required: false, kind: string, default: "", description: "Musical style / sound design direction (1-2 sentences, each instrument a role). Empty: taken from the issue." }
   bpm: { required: false, kind: int, default: 0, description: "Tempo 60-180 for music. 0: the brief decides." }
   length_s: { required: false, kind: int, default: 0, description: "Music length in seconds, 10-360. 0: the brief decides." }
