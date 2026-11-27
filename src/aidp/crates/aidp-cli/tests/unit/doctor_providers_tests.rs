@@ -1,4 +1,4 @@
-use super::{providers_check_from, DoctorCheckName};
+use super::{provider_executable, providers_check_from, DoctorCheckName};
 use aidp_agents::{AgentError, ProviderEntry, ProvidersConfig};
 
 const CUSTOM_PROVIDER: &str = "custom";
@@ -53,4 +53,25 @@ fn invalid_config_fails_with_the_error_message() {
     let check = providers_check_from(Err(error), &|_| None);
     assert!(!check.ok);
     assert_eq!(check.detail, message);
+}
+
+#[cfg(windows)]
+#[test]
+fn gemini_npm_shim_resolves_like_the_launch_path() {
+    let shims = tempfile::tempdir().unwrap();
+    std::fs::write(
+        shims.path().join("gemini.cmd"),
+        "@echo off
+",
+    )
+    .unwrap();
+    let _env = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_GEMINI_BIN", None),
+        ("PATH", Some(shims.path().to_str().unwrap())),
+    ]);
+    let executable = provider_executable("gemini").unwrap();
+    assert!(executable
+        .to_string_lossy()
+        .to_lowercase()
+        .ends_with("gemini.cmd"));
 }
