@@ -9,6 +9,7 @@ use crate::claude_runner::ClaudeProcessRunner;
 use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
+use crate::models::constants::host_auth::HOST_AUTH_ENV;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::process::CLAUDE_BIN_ENV;
 use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
@@ -1049,7 +1050,7 @@ pub fn validate_claude_session_id(v: &str) -> anyhow::Result<()> {
 }
 
 /// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
-/// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
+/// Inherited API-key vars are stripped unless `AIDP_ALLOW_API_KEY=1`; a provider's `extra_env` wins.
 pub fn claude_command(
     args: &[String],
     cwd: &str,
@@ -1080,12 +1081,20 @@ pub fn claude_command(
     if let Some(root) = skill_root() {
         cmd.env(SKILL_ROOT_ENV, root);
     }
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
     if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
         cmd.env_remove(ANTHROPIC_API_KEY_ENV);
         cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
+    }
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    if extra_env
+        .iter()
+        .any(|(k, _)| k == ANTHROPIC_API_KEY_ENV || k == ANTHROPIC_AUTH_TOKEN_ENV)
+    {
+        for host_var in HOST_AUTH_ENV {
+            cmd.env_remove(host_var);
+        }
     }
     #[cfg(windows)]
     {
