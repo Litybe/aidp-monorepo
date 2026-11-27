@@ -199,7 +199,7 @@ impl Routing {
             .collect()
     }
 
-    /// One target per flow (named after it) and, when the flow implies a route, the `aidp:<route>` rule.
+    /// One target per flow (named after it) and, when the flow implies a route, the bare route label rule (`aidp:*` are state labels).
     pub fn add_flows(&mut self, ids: &[String]) {
         for id in ids {
             if self.repos.contains_key(id) {
@@ -210,7 +210,7 @@ impl Routing {
             if let Some(route) = infer_route(id) {
                 repo.insert("route".into(), json!(route));
                 self.rules.push(RuleDraft {
-                    labels: format!("aidp:{route}"),
+                    labels: route.to_string(),
                     service: id.clone(),
                     ..Default::default()
                 });
@@ -489,8 +489,8 @@ mod tests {
         assert_eq!(r.repos["game-audio"]["route"], "audio");
         assert!(!r.repos["custom"].contains_key("route"));
         assert_eq!(r.rules.len(), 2);
-        assert_eq!(r.rules[0].labels, "aidp:art");
-        assert_eq!(r.rules[1].labels, "aidp:audio");
+        assert_eq!(r.rules[0].labels, "art");
+        assert_eq!(r.rules[1].labels, "audio");
         r.add_flows(&["game-art".into()]);
         assert_eq!(r.rules.len(), 2, "no duplicate");
         assert_eq!(r.missing_flows(&["game-art".into(), "x".into()]), vec!["x"]);
