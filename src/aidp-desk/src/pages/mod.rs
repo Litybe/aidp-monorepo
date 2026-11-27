@@ -9,6 +9,7 @@ pub mod issue;
 pub mod memory;
 pub mod sessions;
 pub mod settings;
+mod settings_providers;
 pub mod terminal;
 pub mod unity;
 
