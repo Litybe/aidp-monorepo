@@ -21,7 +21,8 @@ use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
 use crate::models::WorkspaceRequest;
 use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
-use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest};
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
+use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest};
 use aidp_core::cost::{self, ModelTier, PriceTable};
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
 use aidp_core::models::prompt_form::PromptForm;
@@ -273,7 +274,7 @@ impl Dispatcher {
     /// Hands the session to a host as an agent job and waits for its verdict.
     fn run_external(&self, job: &SessionJob) -> anyhow::Result<SessionRun> {
         let view = self.store.view();
-        let provider = self.provider_for(&job.stage, &view)?;
+        let provider = self.external_provider(job, &view)?;
         let skill_roots = aidp_core::skills::default_search_paths();
         let template = build_agent_job(
             job,
@@ -306,9 +307,25 @@ impl Dispatcher {
             usage,
             duration_ms: 0,
         };
+        let mut fell_back = false;
         for repairing in [false, true] {
             let resumed = repair.take();
-            let Some(awaited) = self.run_attempt(job, &prompt, resumed, &mut usage)? else {
+            let mut attempted = self.run_attempt(job, &prompt, resumed, &mut usage)?;
+            if let Some(exhausted) = attempted.as_ref().filter(|awaited| {
+                !fell_back
+                    && awaited.record.status == SessionStatus::Failed
+                    && self.deps.sessions.take_quota_failure(&awaited.record.id)
+            }) {
+                warn!(
+                    session = exhausted.record.id,
+                    provider = exhausted.record.provider.as_deref().unwrap_or_default(),
+                    "stage session ended on a quota error; relaunching on the next provider of its chain"
+                );
+                fell_back = true;
+                usage = add_usage(usage.take(), usage_of(&exhausted.record));
+                attempted = self.run_session(job, &prompt, None, &mut usage)?;
+            }
+            let Some(awaited) = attempted else {
                 return Ok(finish(SessionOutcome::Cancelled, usage));
             };
             let record = &awaited.record;
@@ -516,6 +533,8 @@ impl Dispatcher {
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
             provider: Some(provider.to_string()),
+            route_role: Some(job.stage.agent.as_str().to_string()),
+            route_stage: Some(job.stage.name.clone()),
             origin: Some(Origin {
                 kind: OriginKind::Run.as_str().to_string(),
                 r#ref: Some(view.run_id.clone()),
@@ -569,6 +588,28 @@ impl Dispatcher {
             .map(|home| ProvidersConfig::load(&home).unwrap_or_default())
             .unwrap_or_default();
         Ok(resolve_provider(&request, &config)?.provider)
+    }
+
+    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`.
+    fn external_provider(&self, job: &SessionJob, view: &NativeRunView) -> anyhow::Result<String> {
+        let provider = self.provider_for(&job.stage, view)?;
+        if provider != AUTO_PROVIDER {
+            return Ok(provider);
+        }
+        let request = RouteRequest {
+            role: job.stage.agent.as_str().to_string(),
+            tier: Some(job.stage.model.as_str().to_string()),
+            kind: RouteKind::Stage,
+            template: Some(view.template_id.clone()),
+            stage: Some(job.stage.name.clone()),
+            prompt_chars: job.prompt.chars().count(),
+            text: job.prompt.clone(),
+        };
+        Ok(self
+            .deps
+            .sessions
+            .route(&request, Some(&view.run_id))
+            .chosen)
     }
 
     /// Waits for the session to leave `running`. A cancelled run stops the session once, and so does a

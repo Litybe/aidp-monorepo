@@ -1,0 +1,11 @@
+version: 5
+id: routing-auto
+kind: pipeline
+description: One analyzer stage whose provider the routing matrix chooses.
+inputs:
+  feature: { required: false, kind: string, default: routing-auto }
+stages:
+  - name: draft
+    description: Write the draft.
+    agent: analyzer
+    provider: auto

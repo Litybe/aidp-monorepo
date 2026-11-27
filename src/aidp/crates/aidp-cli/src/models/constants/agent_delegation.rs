@@ -1,5 +1,7 @@
 /// Model tier a delegated agent runs on when none is named.
 pub const DEFAULT_TIER: &str = "sonnet";
+/// Agent role of a delegated task or a routing preview when none is named.
+pub const DEFAULT_ROLE: &str = "executor";
 /// Permission mode of a delegated agent when none is named.
 pub const DEFAULT_PERMISSION_MODE: &str = "acceptEdits";
 /// Longest delegated task, in seconds, when no timeout is named.

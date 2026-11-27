@@ -60,6 +60,7 @@ pub mod mcp_configuration;
 pub mod model_service;
 
 pub mod flow_manual;
+pub mod routing;
 pub mod run_event;
 pub mod settings;
 pub mod swr_cache;

@@ -205,6 +205,119 @@ unless it is a [Claude alias](#claude-aliases) or a [Gemini entry](#gemini-runne
 
 Both template fields are optional and declared in `schema/pipeline.schema.json`. No shipped template uses them.
 
+`auto` is accepted wherever an id is: at any step above it hands the choice to the
+[routing matrix](#automatic-routing). An explicit id keeps its behaviour exactly.
+
+## Automatic routing
+
+The reserved id `auto` lets aidp choose the provider of a launch from a decision matrix, in Rust, with
+no network call. It is accepted as a stage `provider:`, in `settings.providers.<role>`, as a launch or
+`providerByRole` override, as `providers.default`, with `aidp gateway start --provider auto`, in the
+`provider` field of `POST /api/sessions` and with `aidp agents run --provider auto`. It is not a
+provider: `providers.auto` and `auto` inside a chain are refused. With no `auto` anywhere and no
+`routing` key, nothing changes.
+
+### Config
+
+A top-level `routing` key of `~/.aidp/config.json`, read and validated with `providers`:
+
+```json
+{
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "claude_max_utilization": 0.95,
+    "cooldown_minutes": 30,
+    "rules": [
+      { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "gemini", "free"] },
+      { "name": "heavy", "when": { "tiers": ["opus", "fable"] }, "use": ["claude", "gemini", "free"] },
+      { "name": "mechanical", "when": { "tiers": ["haiku"] }, "use": ["free", "gemini", "claude"] },
+      { "name": "big-input", "when": { "min_prompt_chars": 60000 }, "use": ["gemini", "claude", "free"] }
+    ]
+  }
+}
+```
+
+- `default` is the chain used when no rule matches. Left out, it is the single provider
+  `providers.default` (`claude` when that is `auto` or absent).
+- `rules` are evaluated in order; the first rule whose every stated condition holds wins, else `default`.
+  `use` is a preference chain, never empty.
+- A chain naming a provider the config does not know is refused at load, with the ids; so is `auto`
+  in a chain, an unknown key, and a `claude_max_utilization` outside (0, 1].
+- Conditions are all optional and AND-ed; each list matches on any of its items, ignoring case:
+
+| Condition | Matches |
+|---|---|
+| `roles` | the agent role: `analyzer`, `planner`, `executor`, `reviewer` or a custom agent name |
+| `tiers` | the model of the launch (`fable`, `opus`, `sonnet`, `haiku`; an explicit model id matches no tier) |
+| `kinds` | `stage` (a stage of a native run), `session` (a free session), `delegation` (`aidp agents run`) |
+| `templates`, `stages` | the pipeline or template id, the stage name |
+| `min_prompt_chars`, `max_prompt_chars` | the length of the prompt or task text, inclusive |
+| `keywords` | any case-insensitive substring of the prompt or task text |
+
+A free session is an `executor` of kind `session`. The text scanned is the prompt of the launch (for a
+stage, the stage prompt, which carries its description).
+
+### Availability and fallback
+
+The first available provider of the chain is chosen. A provider is skipped when:
+
+- it runs on the Claude subscription (`claude`, or a Claude alias with none of `ANTHROPIC_BASE_URL`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` in its `env`) and a rate-limit window the gateway tracks
+  (`five_hour`, `seven_day`) is at or above `claude_max_utilization` (default 0.95) and not yet reset;
+- it is in cooldown: one of its sessions ended failed with a quota or rate-limit message (a Claude
+  usage limit, `RESOURCE_EXHAUSTED`, "quota", "too many requests", status 429) and fewer than
+  `cooldown_minutes` (default 30) have passed. Cooldowns are kept in memory and in
+  `<state dir>/provider-cooldowns.json`, so a daemon restart keeps them.
+
+When every provider of the chain is skipped, the first one is chosen anyway and the decision says so.
+
+A native stage routed by `auto` whose session ends on a quota error is relaunched once, fresh, on the
+next available provider of its chain (its cooldown is already set). Any other failure, a stage not
+routed by `auto`, and a second quota error fail the stage as before. A stage handed to an external
+host (agent jobs) is routed once and is not relaunched.
+
+`aidp agents run --provider auto` has no daemon: it reads the newest rate-limit snapshot and the
+cooldown file of the gateway state dir when that dir resolves, else it applies the matrix to an empty
+state. It never starts a cooldown: only the daemon sees how a session ended.
+
+### Decision log
+
+Every `auto` resolution appends a line to `<state dir>/routing-decisions.jsonl` (also for
+`aidp agents run`), and a session also publishes the bus event `routing.decided` with the same body.
+When the session ends, a second line closes it. Fields are flat, camelCase and always present
+(`null` when unknown):
+
+```json
+{"event":"decision","decisionId":"7c1f…","at":"2026-11-27T10:00:00.000Z","kind":"stage","role":"planner","tier":"opus","template":"dev","stage":"plan","promptChars":4210,"rule":"decisions","chain":["claude","gemini","free"],"skipped":[{"provider":"claude","available":false,"reason":"subscription window five_hour at 97%"}],"chosen":"gemini","noneAvailable":false,"sessionId":"7c1f…","runId":"run-42"}
+{"event":"outcome","decisionId":"7c1f…","at":"2026-11-27T10:03:12.000Z","sessionId":"7c1f…","provider":"gemini","outcome":"done","quotaError":false,"exitCode":0}
+```
+
+`decisionId` is the session id for a session; the outcome line carries the same id. `outcome` is the
+final session status (`done`, `failed`, `cancelled`, `orphaned`). A delegation or an external-host stage
+has a random `decisionId` and no `sessionId`, and no outcome line. The session record's `provider` is
+the chosen id, never `auto`.
+
+### Preview
+
+```
+aidp agents route --role planner --model opus --kind stage --template dev --stage plan --prompt-file task.md
+```
+
+prints the matched rule, the chain, the availability of each provider and the one that would be
+chosen, as JSON; nothing is started or logged. `--kind` defaults to `delegation`, `--role` to
+`executor`, `--model` to `sonnet`.
+
+### Limits
+
+- Matching sees the launch, not the work: it knows the prompt length and words, not the difficulty.
+- Quota detection reads the last 400 characters of the failed session's result: a failure unrelated to
+  the quota that mentions a marker word starts a cooldown. A provider that fails without a message is
+  not detected.
+- Only the Claude subscription windows are known; the quota of a Gemini account or an alias endpoint
+  is learned from its first quota failure.
+- A resume stays on the provider of the resumed session. A stage that names an explicit model id
+  rather than a tier matches no `tiers` condition.
+
 ## Autonomous profile
 
 Sessions of an autonomous native run use the `autonomous` profile: `AskUserQuestion` is not available, the permission policy is `allow` with a deny list, and the session never asks. Free autonomous sessions share the profile. See [native-execution.md](native-execution.md).

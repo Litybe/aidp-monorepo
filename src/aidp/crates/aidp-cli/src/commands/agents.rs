@@ -4,8 +4,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
-    resolve_provider, GeminiApprovalMode, ProviderRunner, ProvidersConfig, ResolveRequest,
+    resolve_provider, GeminiApprovalMode, ProviderRunner, ProviderSignals, ProvidersConfig,
+    ResolveRequest, RouteKind, RouteRequest, RoutingDecision,
 };
 use anyhow::{bail, Context};
 
@@ -13,9 +15,9 @@ use super::CommandOutput;
 use crate::args::AgentsOp;
 use crate::ctx::{claude_agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
-    AGENT_EXTENSION, APPROVAL_MODE_FLAG, FRONT_MATTER_FENCE, MODEL_FLAG, OUTPUT_FORMAT_FLAG,
-    OUTPUT_FORMAT_TEXT, PERMISSION_MODE_FLAG, PERSONA_FLAG, PERSONA_SEPARATOR, POLL_MS, PRINT_FLAG,
-    REPLY_FILE_PREFIX,
+    AGENT_EXTENSION, APPROVAL_MODE_FLAG, DEFAULT_ROLE, FRONT_MATTER_FENCE, MODEL_FLAG,
+    OUTPUT_FORMAT_FLAG, OUTPUT_FORMAT_TEXT, PERMISSION_MODE_FLAG, PERSONA_FLAG, PERSONA_SEPARATOR,
+    POLL_MS, PRINT_FLAG, REPLY_FILE_PREFIX,
 };
 use crate::models::delegated_launch::DelegatedLaunch;
 use aidp_gateway::models::constants::gemini::{AUTHENTICATION_MESSAGE, EXIT_AUTHENTICATION};
@@ -42,17 +44,146 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
                 .as_deref()
                 .map(|name| read_persona(ctx, name))
                 .transpose()?;
-            let launch = delegated_launch(
-                &config,
-                &provider,
-                &model,
-                &permission_mode,
-                persona.as_deref(),
-            )?;
+            let explicit = (provider != AUTO_PROVIDER)
+                .then(|| {
+                    delegated_launch(
+                        &config,
+                        &provider,
+                        &model,
+                        &permission_mode,
+                        persona.as_deref(),
+                    )
+                })
+                .transpose()?;
             let task = read_task(prompt, prompt_file.as_deref())?;
+            let launch = match explicit {
+                Some(launch) => launch,
+                None => {
+                    let request = route_request(
+                        agent.as_deref().unwrap_or(DEFAULT_ROLE),
+                        &model,
+                        RouteKind::Delegation,
+                        None,
+                        None,
+                        &task,
+                    );
+                    let decision = route_delegation(&config, &request, ctx.clock.now_ms());
+                    tracing::info!(
+                        rule = decision.rule,
+                        provider = decision.chosen,
+                        "auto provider chosen"
+                    );
+                    delegated_launch(
+                        &config,
+                        &decision.chosen,
+                        &model,
+                        &permission_mode,
+                        persona.as_deref(),
+                    )?
+                }
+            };
             let reply = run_delegated(&launch, &task, &ctx.cwd, timeout_secs)?;
             Ok(CommandOutput::text(reply.trim_end().to_string()))
         }
+        AgentsOp::Route {
+            role,
+            model,
+            kind,
+            template,
+            stage,
+            prompt,
+            prompt_file,
+        } => {
+            let config = match &ctx.home {
+                Some(home) => ProvidersConfig::load(home)?,
+                None => ProvidersConfig::default(),
+            };
+            let text = match (prompt, prompt_file.as_deref()) {
+                (Some(text), _) => text,
+                (None, Some(path)) => std::fs::read_to_string(path)
+                    .with_context(|| format!("prompt file not readable: {}", path.display()))?,
+                (None, None) => String::new(),
+            };
+            let request = route_request(
+                &role,
+                &model,
+                kind.into_kind(),
+                template.as_deref(),
+                stage.as_deref(),
+                &text,
+            );
+            let decision = preview_route(
+                &config,
+                &request,
+                gateway_state_dir().as_deref(),
+                ctx.clock.now_ms(),
+            );
+            Ok(CommandOutput::text(serde_json::to_string_pretty(
+                &decision,
+            )?))
+        }
+    }
+}
+
+/// The state dir of the gateway, when this machine has one.
+fn gateway_state_dir() -> Option<PathBuf> {
+    aidp_gateway::paths::state_dir().ok()
+}
+
+/// The matrix input of a launch described by its role, tier, kind, scope and text.
+pub(crate) fn route_request(
+    role: &str,
+    tier: &str,
+    kind: RouteKind,
+    template: Option<&str>,
+    stage: Option<&str>,
+    text: &str,
+) -> RouteRequest {
+    RouteRequest {
+        role: role.to_string(),
+        tier: Some(tier.to_string()),
+        kind,
+        template: template.map(str::to_string),
+        stage: stage.map(str::to_string),
+        prompt_chars: text.chars().count(),
+        text: text.to_string(),
+    }
+}
+
+/// The decision the matrix takes for `request`, from the persisted quota state of `state_dir`
+/// when there is one, else from an empty one. Nothing is written.
+pub(crate) fn preview_route(
+    config: &ProvidersConfig,
+    request: &RouteRequest,
+    state_dir: Option<&Path>,
+    now_ms: i64,
+) -> RoutingDecision {
+    let signals = match state_dir {
+        Some(directory) => aidp_gateway::routing::signals_from_state_dir(directory, now_ms),
+        None => ProviderSignals {
+            now_ms,
+            ..ProviderSignals::default()
+        },
+    };
+    aidp_agents::route(request, config, &signals)
+}
+
+/// The decision for a delegated task: as the preview, and appended to the decision log of the
+/// gateway state dir when this machine has one.
+fn route_delegation(
+    config: &ProvidersConfig,
+    request: &RouteRequest,
+    now_ms: i64,
+) -> RoutingDecision {
+    match gateway_state_dir() {
+        Some(directory) => aidp_gateway::routing::route_and_record(
+            &directory,
+            config,
+            request,
+            &aidp_gateway::ids::new_id(),
+            now_ms,
+        ),
+        None => preview_route(config, request, None, now_ms),
     }
 }
 
@@ -275,3 +406,7 @@ fn run_delegated(
 #[cfg(test)]
 #[path = "../../tests/unit/agents_delegation_tests.rs"]
 mod agents_delegation_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/agents_routing_tests.rs"]
+mod agents_routing_tests;

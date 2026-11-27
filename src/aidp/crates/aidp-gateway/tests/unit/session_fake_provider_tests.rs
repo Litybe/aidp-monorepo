@@ -6,7 +6,7 @@ use crate::bus::Bus;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentEvent, ProviderEntry, ProvidersConfig, TokenUsage};
+use aidp_agents::{AgentEvent, ProviderEntry, ProvidersConfig, RouteRequest, TokenUsage};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
@@ -253,9 +253,9 @@ fn configured_tier_maps_to_the_configured_model() {
             .with_providers_config(tiered_config(Some(FAKE_PROVIDER_ID)))
     });
 
-    let (provider, resolved) = tiered
+    let (provider, resolved, _) = tiered
         .manager
-        .resolve_launch_provider(Some(TIER), None)
+        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default())
         .expect("tier resolves");
 
     assert_eq!(provider.id(), FAKE_PROVIDER_ID);
@@ -273,9 +273,9 @@ fn launch_override_selects_the_provider() {
             .with_providers_config(tiered_config(None))
     });
 
-    let (provider, resolved) = overridden
+    let (provider, resolved, _) = overridden
         .manager
-        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID))
+        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID), &RouteRequest::default())
         .expect("override resolves");
 
     assert_eq!(provider.id(), FAKE_PROVIDER_ID);
