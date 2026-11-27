@@ -20,3 +20,7 @@ pub const AGENT_EXTENSION: &str = "md";
 pub const FRONT_MATTER_FENCE: &str = "---";
 /// Prefix of the file the reply of a delegated agent is collected in.
 pub const REPLY_FILE_PREFIX: &str = "aidp-agent-reply";
+/// Approval-mode flag of the gemini CLI.
+pub const APPROVAL_MODE_FLAG: &str = "--approval-mode";
+/// Separator between the persona and the task of a gemini agent, which has no system-prompt flag.
+pub const PERSONA_SEPARATOR: &str = "\n\n";

@@ -211,7 +211,7 @@ publishes a `session.workflow_progress` bus event per sub-agent start/finish/fai
 |---|---|---|
 | `aidp gateway serve` | Start the resident daemon (sessions, automations, HTTP API + SSE). | — |
 | `aidp gateway sessions` | List sessions the daemon is tracking. | session ids + status |
-| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json` (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json`, a Claude alias or a Gemini entry (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
 | `aidp agents run --provider <id> [--agent <name>] [--model <tier>] (--prompt <text> \| --prompt-file <path>)` | Run one task on another provider, outside the daemon, and print the agent's final reply. See [Delegating to another provider](#delegating-to-another-provider). | the reply |
 | `aidp gateway presets list` | List saved session presets. | preset ids |
 | `aidp gateway presets add <file.json>` | Save a preset from a JSON file. | preset id |
@@ -249,8 +249,9 @@ signals under `notifications.pr` in `~/.aidp/config.json`. See
 
 #### Delegating to another provider
 
-When `~/.aidp/config.json` declares a Claude alias on a cheaper endpoint (`free` in `docs/providers.md`),
-hand it the bounded work and keep the subscription for orchestration:
+When `~/.aidp/config.json` declares a Claude alias on a cheaper endpoint (`free` in `docs/providers.md`)
+or a Gemini entry (`runner: gemini`), hand it the bounded work and keep the subscription for
+orchestration:
 
 1. Write the task to a file: the goal, the files, the constraints, what "done" means and the exact
    reply you expect (the changed files, the command output). The agent sees none of your context.
@@ -261,6 +262,12 @@ hand it the bounded work and keep the subscription for orchestration:
 
 Delegate mechanical edits, searches, summaries, test runs and first drafts. Keep the planning, the
 review and the final decision. Independent tasks can be delegated in parallel.
+
+On a Gemini provider the persona of `--agent` is placed in front of the task, `--permission-mode`
+becomes `--approval-mode` (`acceptEdits` is `auto_edit`, `bypassPermissions` is `yolo`; the mapping is in
+`docs/providers.md`), and a Gemini sign-in that is missing fails the task with a clear message. A
+Gemini session started with `aidp gateway start --provider <id>` is one turn: it takes no follow-up
+message, but a new session can resume it.
 
 **Free sessions.** `aidp gateway start --workspace project|ticket:<KEY>|scratch:<name>|path:<dir>` starts a
 session outside a pipeline run (also `workspace`, `external` resume and reply `attachments` on the HTTP API). `path:` workspaces must lie under

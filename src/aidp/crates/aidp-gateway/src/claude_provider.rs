@@ -298,7 +298,7 @@ fn permission_response_line(id: &str, allow: bool, input: Value) -> ControlRespo
     }
 }
 
-fn exit_reason(code: Option<i32>, cancelled: bool) -> ExitReason {
+pub(crate) fn exit_reason(code: Option<i32>, cancelled: bool) -> ExitReason {
     if cancelled {
         ExitReason::Cancelled
     } else if code == Some(0) {
@@ -420,19 +420,19 @@ fn events_for_line(line: &str) -> Vec<AgentEvent> {
 }
 
 impl ExitSignal {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             reason: Mutex::new(None),
             ended: Condvar::new(),
         }
     }
 
-    fn set(&self, reason: ExitReason) {
+    pub(crate) fn set(&self, reason: ExitReason) {
         *lock(&self.reason) = Some(reason);
         self.ended.notify_all();
     }
 
-    fn wait(&self) -> ExitReason {
+    pub(crate) fn wait(&self) -> ExitReason {
         let mut guard = lock(&self.reason);
         loop {
             if let Some(reason) = *guard {

@@ -2,9 +2,10 @@
 
 ## Overview
 
-A provider runs agent conversations and streams their events. Claude Code is the only provider built
-in; `fake`, from `aidp-testkit`, replays scripted events in tests. The native Rust executor and the
-legacy Workflow execution both run on Claude Code.
+A provider runs agent conversations and streams their events. Claude Code is the provider built in;
+the Google Gemini CLI is the second runner, enabled by an entry of the config (see
+[Gemini runner](#gemini-runner)); `fake`, from `aidp-testkit`, replays scripted events in tests. The
+legacy Workflow execution runs on Claude Code only.
 
 A configured id can be an alias of the Claude Code runner with its own environment and model mapping:
 this is how sessions are sent to another Anthropic-compatible endpoint, such as a router of free
@@ -30,7 +31,7 @@ trait AgentProvider {
 - the resolved model id and the effort.
 - allowed and denied tools, taken from `toolset.rs`.
 - environment: `AIDP_RUN`, `AIDP_STAGE`, `AIDP_BIN`.
-- the permission policy, a timeout and a budget.
+- the permission policy, the aidp permission mode, the extra directories, a timeout and a budget.
 
 `AgentHandle` is a synchronous event stream with session controls:
 
@@ -44,6 +45,7 @@ trait AgentProvider {
 Implementations:
 
 - `ClaudeCodeProvider` in `aidp-gateway` wraps the existing `ClaudeProcessRunner` and `ProcessRunner`. The `claude` argv it builds is pinned by a golden test and is unchanged.
+- `GeminiProvider` in `aidp-gateway` runs `gemini` over the same `ProcessRunner` and translates its events (see [Gemini runner](#gemini-runner)).
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
 ## Config
@@ -66,7 +68,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 - `default` names the provider used when nothing else selects one.
 - `program` and `args` give the executable and its extra arguments.
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
-- `runner: "claude"` makes the id an alias of the Claude Code runner (see below).
+- `runner: "claude"` makes the id an alias of the Claude Code runner (see below); `runner: "gemini"` runs it on the Gemini CLI (see [Gemini runner](#gemini-runner)).
 - `env` is added to the environment of every session of the id.
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape.
@@ -117,14 +119,73 @@ gives bounded work to an alias and reads only the reply:
 aidp agents run --provider free --agent executor --prompt-file task.md
 ```
 
-- `--provider` must run on Claude Code (`claude` or an alias). `--model` is a tier or an id, mapped
-  through the provider's `models` (default `sonnet`).
-- `--agent <name>` appends the body of `~/.claude/agents/<name>.md` as the system prompt.
+- `--provider` must run on Claude Code (`claude` or an alias) or on the Gemini CLI (`runner: gemini`).
+  `--model` is a tier or an id, mapped through the provider's `models` (default `sonnet`).
+- `--agent <name>` appends the body of `~/.claude/agents/<name>.md` as the system prompt; on Gemini,
+  which has no such flag, the body is placed in front of the task.
 - The task is `--prompt`, `--prompt-file`, else stdin. The agent runs in the current directory with
   `--permission-mode` (default `acceptEdits`) and is stopped after `--timeout-secs` (default 1800).
 - Stdout is the reply alone; the agent's stderr passes through. A failed or timed-out agent exits
   non-zero.
 - The task does not go through the daemon: no session record, no queue, no cost line.
+
+## Gemini runner
+
+An entry with `runner: "gemini"` launches sessions on the Google Gemini CLI (`gemini`), selected like
+any provider (stage `provider:`, `settings.providers.<role>`, native-run overrides,
+`aidp gateway start --provider`, the `provider` field of `POST /api/sessions`, `aidp agents run`):
+
+```json
+{
+  "providers": {
+    "default": "claude",
+    "gemini": {
+      "runner": "gemini",
+      "env": { "GOOGLE_GENAI_USE_GCA": "true" },
+      "models": { "fable": "pro", "opus": "pro", "sonnet": "pro", "haiku": "flash" }
+    }
+  }
+}
+```
+
+- The program is `gemini` unless the entry names one; `AIDP_GEMINI_BIN` (an absolute path) overrides
+  the `PATH` lookup, which finds `gemini.cmd` on Windows. The entry's `args` are appended to the command.
+- Authentication is the user's: sign in once with `gemini`, then give the cached Google login to the
+  sessions with `GOOGLE_GENAI_USE_GCA=true` in `env`. There is no API-key path. With no
+  authentication the CLI exits 41 and the session ends failed with "Gemini CLI is not authenticated".
+- `models` maps a tier to a Gemini model name or alias (`auto`, `pro`, `flash`, `flash-lite`); a tier
+  with no mapping is passed unchanged, so map every tier a pipeline uses.
+- One run is `gemini --output-format stream-json --approval-mode <mode> [--model m] [--resume id]
+  [--include-directories dirs]` with the prompt on stdin, in the working directory of the session
+  and with the entry's `env`.
+- The events are translated into the stream-json shape of the Claude sessions, so a Gemini session
+  shows its text, tools, usage and turn end like any session. A `result` with `status: "error"`, or any
+  non-zero exit, ends the session failed with the CLI's message (the end of stderr for an exit that
+  names none).
+- The record carries the provider id and `providerSessionId`, the id of `init`. A session started
+  with `resumeFrom` that session resumes it through `gemini --resume <id>`.
+
+Permission modes become approval modes. In headless mode an action that needs approval is denied, so
+a stage that must edit files and run commands needs `yolo`:
+
+| aidp permission mode | `--approval-mode` |
+|---|---|
+| `default`, `dontAsk` | `default` |
+| `acceptEdits` | `auto_edit` |
+| `bypassPermissions`, `auto` | `yolo` |
+| `plan` | `plan` |
+
+The autonomous native stages ask for `bypassPermissions` first, hence `yolo`: they edit and run
+commands unattended. `yolo` takes no deny rule, so the autonomous deny list is not applied on Gemini.
+
+Capabilities declared: structured output and resume. No native skills, no hooks, no permission host
+(an agent cannot ask the owner a question or have a permission request answered, and a session takes no
+follow-up message: it is one turn, resumed by a new session), and no cost (tokens are counted, the cost
+stays empty). The effort and `--max-budget-usd` of a launch are ignored.
+
+A launch that carries MCP definitions (`mcpConfigId`, `mcpServers`, `strictMcpConfig`) or deny rules
+(`deniedShellCommands`, `deniedMcpTools`) is refused on a Gemini provider rather than run without
+them. The system prompt cannot be appended, so a persona is placed in front of the prompt.
 
 ## Resolution
 
@@ -136,11 +197,11 @@ The provider for a stage is the first of:
 4. `providers.default`,
 5. `claude`.
 
-Only `claude` is built in (and `fake`, registered by tests). Any other id, `codex` and `copilot`
-included, is refused with a message that names it: by the config loader for `providers.default`,
+Only `claude` is built in (and `fake`, registered by tests); a configured id runs on the Gemini CLI with
+`runner: gemini`. Any other id, `codex` and `copilot` included, is refused with a message that names it: by the config loader for `providers.default`,
 by `aidp validate` for the template fields, and at launch for a stage, a session or a native run.
 An id declared under `providers` without an implementation passes validation and is refused at launch,
-unless it is a [Claude alias](#claude-aliases).
+unless it is a [Claude alias](#claude-aliases) or a [Gemini entry](#gemini-runner).
 
 Both template fields are optional and declared in `schema/pipeline.schema.json`. No shipped template uses them.
 

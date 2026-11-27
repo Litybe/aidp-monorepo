@@ -8,6 +8,12 @@ const UNKNOWN_DEFAULT_FIXTURE: &str =
     include_str!("../fixtures/providers_config_unknown_default.json");
 const WITH_FAKE_FIXTURE: &str = include_str!("../fixtures/providers_config_with_fake.json");
 const CLAUDE_ALIAS_FIXTURE: &str = include_str!("../fixtures/providers_config_claude_alias.json");
+const GEMINI_FIXTURE: &str = include_str!("../fixtures/providers_config_gemini.json");
+const GEMINI_PROVIDER: &str = "gemini";
+const GEMINI_CUSTOM_PROVIDER: &str = "pro-router";
+const GEMINI_CUSTOM_PROGRAM: &str = "gemini-nightly";
+const GEMINI_ENV_KEY: &str = "GOOGLE_GENAI_USE_GCA";
+const GEMINI_ENV_VALUE: &str = "true";
 const ALIAS_PROVIDER: &str = "free";
 const ALIAS_ENV_KEY: &str = "ANTHROPIC_BASE_URL";
 const ALIAS_ENV_VALUE: &str = "http://127.0.0.1:4000";
@@ -118,4 +124,39 @@ fn alias_has_its_environment_and_the_claude_program() {
         config.program_for(ALIAS_PROVIDER).as_deref(),
         Some(CLAUDE_PROVIDER)
     );
+}
+
+/// Only the entries declaring the gemini runner run on the Gemini CLI.
+#[test]
+fn gemini_runner_marks_its_entries_only() {
+    let config = config_from(GEMINI_FIXTURE);
+    assert!(config.runs_on_gemini(GEMINI_PROVIDER));
+    assert!(config.runs_on_gemini(GEMINI_CUSTOM_PROVIDER));
+    assert!(!config.runs_on_gemini(OTHER_PROVIDER));
+    assert!(!config.runs_on_gemini(CLAUDE_PROVIDER));
+    assert!(!config.runs_on_claude(GEMINI_PROVIDER));
+}
+
+/// A gemini entry runs `gemini` unless it names a program, carries its environment and is probed.
+#[test]
+fn gemini_entry_has_its_program_environment_and_probe() {
+    let config = config_from(GEMINI_FIXTURE);
+    assert_eq!(
+        config.program_for(GEMINI_PROVIDER).as_deref(),
+        Some(GEMINI_PROVIDER)
+    );
+    assert_eq!(
+        config.program_for(GEMINI_CUSTOM_PROVIDER).as_deref(),
+        Some(GEMINI_CUSTOM_PROGRAM)
+    );
+    assert_eq!(
+        config
+            .env_for(GEMINI_PROVIDER)
+            .get(GEMINI_ENV_KEY)
+            .map(String::as_str),
+        Some(GEMINI_ENV_VALUE)
+    );
+    assert!(config
+        .providers_to_probe()
+        .contains(&(GEMINI_PROVIDER.to_string(), GEMINI_PROVIDER.to_string())));
 }

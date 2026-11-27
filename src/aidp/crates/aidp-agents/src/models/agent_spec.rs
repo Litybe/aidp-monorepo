@@ -24,6 +24,10 @@ pub struct AgentSpec {
     /// Reserved: no provider reads this field yet.
     pub budget_tokens: Option<u64>,
     pub extra_args: Vec<String>,
+    /// Aidp permission mode the agent runs in; providers that do not read `extra_args` map it.
+    pub permission_mode: Option<String>,
+    /// Directories the agent may use besides `work_dir`.
+    pub add_dirs: Vec<PathBuf>,
     pub session_id: Option<String>,
     pub strict_mcp_config: Option<bool>,
     pub mcp_servers: Option<Vec<serde_json::Value>>,

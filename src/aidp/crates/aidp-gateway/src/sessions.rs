@@ -6,6 +6,7 @@ use crate::claude_provider::{
     claude_launch_tail, user_message_line, ClaudeCodeProvider, CLAUDE_PROGRAM,
 };
 use crate::claude_runner::ClaudeProcessRunner;
+use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
@@ -37,7 +38,7 @@ use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
-use aidp_agents::config::CLAUDE_PROVIDER;
+use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
 use aidp_agents::PermissionPolicy;
 use aidp_agents::{
     resolve_provider, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
@@ -1290,20 +1291,34 @@ impl SessionManager {
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
-        let (resolved, runs_on_claude) = {
+        let (resolved, runs_on_claude, gemini) = {
             let config = lock(&self.providers_config);
             let resolved = resolve_provider(&request, &config)?;
             let runs_on_claude = config.runs_on_claude(&resolved.provider);
-            (resolved, runs_on_claude)
+            let gemini = config.runs_on_gemini(&resolved.provider).then(|| {
+                let fixed_args = config
+                    .entries
+                    .get(&resolved.provider)
+                    .map(|entry| entry.args.clone())
+                    .unwrap_or_default();
+                (config.program_for(&resolved.provider), fixed_args)
+            });
+            (resolved, runs_on_claude, gemini)
         };
         let registered = lock(&self.providers).get(&resolved.provider).cloned();
-        let provider = match registered {
-            Some(provider) => provider,
-            None if runs_on_claude => {
+        let provider = match (registered, gemini) {
+            (Some(provider), _) => provider,
+            (None, Some((program, fixed_args))) => Arc::new(GeminiProvider::new(
+                self.runner.clone(),
+                &resolved.provider,
+                &program.unwrap_or_else(|| GEMINI_PROGRAM.to_string()),
+                fixed_args,
+            )),
+            (None, None) if runs_on_claude => {
                 let builtin: Arc<dyn AgentProvider> = self.claude_provider.clone();
                 builtin
             }
-            None => {
+            (None, None) => {
                 return Err(AgentError::UnknownProvider {
                     name: resolved.provider,
                     origin: ProviderOrigin::ConfigDefault,
@@ -1675,6 +1690,14 @@ impl SessionManager {
         }
     }
 
+    /// True when the session of `id` runs on Claude Code: `claude`, an alias of it, or no provider.
+    fn record_runs_on_claude(&self, id: &str) -> bool {
+        let provider = self.snapshot(id).and_then(|record| record.provider);
+        provider
+            .as_deref()
+            .is_none_or(|provider| lock(&self.providers_config).runs_on_claude(provider))
+    }
+
     fn handle_message(self: &Arc<Self>, id: &str, live: &Arc<Live>, msg: Value) {
         match msg["type"].as_str().unwrap_or("") {
             MSG_SYSTEM => {
@@ -1683,8 +1706,13 @@ impl SessionManager {
                     self.update(id, |r| r.effective_permission_mode = mode);
                     if let Some(sid) = msg["session_id"].as_str() {
                         let model = msg["model"].as_str().map(|s| s.to_string());
+                        let on_claude = self.record_runs_on_claude(id);
                         self.update(id, |r| {
-                            r.claude_session_id = Some(sid.to_string());
+                            if on_claude {
+                                r.claude_session_id = Some(sid.to_string());
+                            } else {
+                                r.provider_session_id = Some(sid.to_string());
+                            }
                             if r.model.is_none() {
                                 r.model = model;
                             }
@@ -2689,6 +2717,8 @@ impl SessionManager {
             effort: req.effort.clone(),
             env: extra_env.iter().cloned().collect(),
             extra_args: launch_tail,
+            permission_mode: Some(mode.clone()),
+            add_dirs: req.add_dirs.clone(),
             session_id: resume_claude_id,
             strict_mcp_config: req.strict_mcp_config,
             mcp_servers: req.mcp_servers.clone(),

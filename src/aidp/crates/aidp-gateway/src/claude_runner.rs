@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
+use aidp_agents::config::GEMINI_PROGRAM;
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
 use anyhow::anyhow;
 
@@ -88,7 +89,14 @@ impl ProcessRunner for ClaudeProcessRunner {
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
         if spec.program != crate::claude_provider::CLAUDE_PROGRAM {
-            let mut command = Command::new(&spec.program);
+            let program = if spec.program == GEMINI_PROGRAM {
+                crate::gemini_provider::resolve_gemini_program()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?
+                    .into_os_string()
+            } else {
+                spec.program.clone().into()
+            };
+            let mut command = Command::new(program);
             command.args(&spec.args).envs(&spec.envs);
             if let Some(cwd) = &spec.cwd {
                 command.current_dir(cwd);

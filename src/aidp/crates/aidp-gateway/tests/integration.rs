@@ -14,6 +14,7 @@ mod fake_git;
 mod flow_shutdown;
 mod game_code_flow;
 mod gateway_shutdown;
+mod gemini_provider_launch;
 mod http_contract;
 mod http_hardening;
 mod manual_run_http;

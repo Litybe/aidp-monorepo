@@ -3,17 +3,22 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest};
+use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
+use aidp_agents::{
+    resolve_provider, GeminiApprovalMode, ProviderRunner, ProvidersConfig, ResolveRequest,
+};
 use anyhow::{bail, Context};
 
 use super::CommandOutput;
 use crate::args::AgentsOp;
 use crate::ctx::{claude_agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
-    AGENT_EXTENSION, FRONT_MATTER_FENCE, MODEL_FLAG, OUTPUT_FORMAT_FLAG, OUTPUT_FORMAT_TEXT,
-    PERMISSION_MODE_FLAG, PERSONA_FLAG, POLL_MS, PRINT_FLAG, REPLY_FILE_PREFIX,
+    AGENT_EXTENSION, APPROVAL_MODE_FLAG, FRONT_MATTER_FENCE, MODEL_FLAG, OUTPUT_FORMAT_FLAG,
+    OUTPUT_FORMAT_TEXT, PERMISSION_MODE_FLAG, PERSONA_FLAG, PERSONA_SEPARATOR, POLL_MS, PRINT_FLAG,
+    REPLY_FILE_PREFIX,
 };
 use crate::models::delegated_launch::DelegatedLaunch;
+use aidp_gateway::models::constants::gemini::{AUTHENTICATION_MESSAGE, EXIT_AUTHENTICATION};
 
 const MARKDOWN_EXTENSION: &str = "md";
 
@@ -79,8 +84,8 @@ fn list_agents(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
     ))
 }
 
-/// The claude launch of a task on `provider`: its mapped model, its environment, the persona.
-/// Refuses an unknown provider and one that does not run on Claude Code.
+/// The launch of a task on `provider`: its mapped model, its environment, the persona.
+/// Refuses an unknown provider and one that runs on neither Claude Code nor the Gemini CLI.
 pub(crate) fn delegated_launch(
     config: &ProvidersConfig,
     provider: &str,
@@ -94,28 +99,58 @@ pub(crate) fn delegated_launch(
         ..ResolveRequest::default()
     };
     let resolved = resolve_provider(&request, config)?;
+    let persona = persona.filter(|text| !text.trim().is_empty());
+    let model = resolved.model.unwrap_or_else(|| tier.to_string());
+    let environment: Vec<(String, String)> = resolved.env.into_iter().collect();
+    if config.runs_on_gemini(&resolved.provider) {
+        let mut arguments = vec![
+            OUTPUT_FORMAT_FLAG.to_string(),
+            OUTPUT_FORMAT_TEXT.to_string(),
+            MODEL_FLAG.to_string(),
+            model,
+            APPROVAL_MODE_FLAG.to_string(),
+            GeminiApprovalMode::for_permission_mode(permission_mode)
+                .as_str()
+                .to_string(),
+        ];
+        if let Some(entry) = config.entries.get(&resolved.provider) {
+            arguments.extend(entry.args.iter().cloned());
+        }
+        return Ok(DelegatedLaunch {
+            runner: ProviderRunner::Gemini,
+            program: config
+                .program_for(&resolved.provider)
+                .unwrap_or_else(|| GEMINI_PROGRAM.to_string()),
+            arguments,
+            environment,
+            persona_prefix: persona.map(str::to_string),
+        });
+    }
     if !config.runs_on_claude(&resolved.provider) {
         bail!(
-            "provider `{}` does not run on Claude Code: declare `\"runner\": \"claude\"` in its entry",
+            "provider `{}` does not run on Claude Code or the Gemini CLI: declare `\"runner\": \"claude\"` or `\"runner\": \"gemini\"` in its entry",
             resolved.provider
         );
     }
     let mut arguments = vec![
         PRINT_FLAG.to_string(),
         MODEL_FLAG.to_string(),
-        resolved.model.unwrap_or_else(|| tier.to_string()),
+        model,
         PERMISSION_MODE_FLAG.to_string(),
         permission_mode.to_string(),
         OUTPUT_FORMAT_FLAG.to_string(),
         OUTPUT_FORMAT_TEXT.to_string(),
     ];
-    if let Some(persona) = persona.filter(|text| !text.trim().is_empty()) {
+    if let Some(persona) = persona {
         arguments.push(PERSONA_FLAG.to_string());
         arguments.push(persona.to_string());
     }
     Ok(DelegatedLaunch {
+        runner: ProviderRunner::Claude,
+        program: CLAUDE_PROVIDER.to_string(),
         arguments,
-        environment: resolved.env.into_iter().collect(),
+        environment,
+        persona_prefix: None,
     })
 }
 
@@ -174,6 +209,13 @@ fn reply_path() -> PathBuf {
     ))
 }
 
+fn exit_error(launch: &DelegatedLaunch, status: std::process::ExitStatus) -> anyhow::Error {
+    if launch.runner == ProviderRunner::Gemini && status.code() == Some(EXIT_AUTHENTICATION) {
+        return anyhow::anyhow!(AUTHENTICATION_MESSAGE);
+    }
+    anyhow::anyhow!("{} exited with {status}", launch.program)
+}
+
 /// Runs the task to its end and returns the agent's final reply; stderr passes through.
 fn run_delegated(
     launch: &DelegatedLaunch,
@@ -182,17 +224,32 @@ fn run_delegated(
     timeout_secs: u64,
 ) -> anyhow::Result<String> {
     let reply_path = reply_path();
-    let mut command = aidp_gateway::sessions::claude_command(
-        &launch.arguments,
-        &cwd.to_string_lossy(),
-        &launch.environment,
-    )?;
+    let mut command = match launch.runner {
+        ProviderRunner::Claude => aidp_gateway::sessions::claude_command(
+            &launch.arguments,
+            &cwd.to_string_lossy(),
+            &launch.environment,
+        )?,
+        ProviderRunner::Gemini => aidp_gateway::gemini_provider::gemini_command(
+            &launch.program,
+            &launch.arguments,
+            cwd,
+            &launch.environment,
+        )?,
+    };
     command
         .stdout(Stdio::from(std::fs::File::create(&reply_path)?))
         .stderr(Stdio::inherit());
-    let mut child = command.spawn().context("claude not started")?;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("{} not started", launch.program))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(task.as_bytes())?;
+        match &launch.persona_prefix {
+            Some(persona) => {
+                stdin.write_all(format!("{persona}{PERSONA_SEPARATOR}{task}").as_bytes())?
+            }
+            None => stdin.write_all(task.as_bytes())?,
+        }
     }
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let outcome = loop {
@@ -200,7 +257,7 @@ fn run_delegated(
             break if status.success() {
                 Ok(std::fs::read_to_string(&reply_path)?)
             } else {
-                Err(anyhow::anyhow!("claude exited with {status}"))
+                Err(exit_error(launch, status))
             };
         }
         if Instant::now() >= deadline {
