@@ -466,7 +466,10 @@ pub(super) fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
                 for m in &items {
                     ui::muted(ui, m);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), left);
+                ui.with_layout(
+                    Layout::left_to_right(Align::Center).with_main_wrap(true),
+                    left,
+                );
             });
         });
     } else {
