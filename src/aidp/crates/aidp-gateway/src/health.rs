@@ -453,6 +453,16 @@ fn probe_provider_version(program: &str) -> Option<String> {
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
 }
 
+/// Forgets the cached provider report, so the next read probes the config as it now is.
+pub fn invalidate_provider_probe() {
+    *lock(&providers_slot().value) = None;
+}
+
+/// The provider report as rows, from the cache when it is still fresh.
+pub fn cached_provider_health() -> Vec<ProviderHealth> {
+    serde_json::from_value(cached_providers_json()).unwrap_or_default()
+}
+
 /// The provider report read from the user config, reused for `PROBE_CACHE_TTL`.
 fn cached_providers_json() -> Value {
     cached(providers_slot(), PROBE_CACHE_TTL, || {

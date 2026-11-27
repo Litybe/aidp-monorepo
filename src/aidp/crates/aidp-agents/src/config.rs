@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::models::constants::routing::{AUTO_PROVIDER, ENDPOINT_ENV_KEYS, ROUTING_KEY};
 use crate::models::enums::agent_error::AgentError;
@@ -34,9 +34,14 @@ impl ProvidersConfig {
         Ok(parsed)
     }
 
+    /// The user config file of a home directory.
+    pub fn config_path(home: &Path) -> PathBuf {
+        home.join(AIDP_DIR).join(CONFIG_FILE)
+    }
+
     /// Loads `<home>/.aidp/config.json`; a missing file means the default config.
     pub fn load(home: &Path) -> Result<Self, AgentError> {
-        let path = home.join(AIDP_DIR).join(CONFIG_FILE);
+        let path = Self::config_path(home);
         if !path.exists() {
             return Ok(Self::default());
         }

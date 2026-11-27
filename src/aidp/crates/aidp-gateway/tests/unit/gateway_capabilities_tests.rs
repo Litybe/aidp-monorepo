@@ -24,3 +24,10 @@ fn current_gateway_advertises_external_agents() {
     let value = serde_json::to_value(GatewayCapabilities::CURRENT).unwrap();
     assert_eq!(value["externalAgents"], true);
 }
+
+/// The running gateway advertises the provider settings routes with their stable wire name.
+#[test]
+fn current_gateway_advertises_provider_settings() {
+    let value = serde_json::to_value(GatewayCapabilities::CURRENT).unwrap();
+    assert_eq!(value["providerSettings"], true);
+}

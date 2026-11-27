@@ -167,7 +167,7 @@ fn todo_file(vault: &Path, name: &str) -> PathBuf {
         .join(name)
 }
 
-fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
+pub(crate) fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
     match aidp_state::read_text_file(file) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),
@@ -200,7 +200,7 @@ fn parse_document(file: &Path, text: &str) -> Result<serde_yaml::Value, Settings
     }
 }
 
-fn persist(file: &Path, text: &str) -> Result<(), SettingsFailure> {
+pub(crate) fn persist(file: &Path, text: &str) -> Result<(), SettingsFailure> {
     let io = |error: std::io::Error| failure(ApiStatus::Io, error);
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;

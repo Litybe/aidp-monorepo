@@ -1479,6 +1479,14 @@ enum Gate {
     ForbiddenOrigin,
 }
 
+/// Routes that mutate nothing and stay open on a read-only daemon: the embed and the routing preview.
+fn is_read_only_exempt(segs: &[&str]) -> bool {
+    use crate::models::constants::provider_settings::{SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW};
+    use crate::models::constants::settings::SETTINGS_SEGMENT;
+    segs == [crate::models::constants::model_service::SEGMENT_EMBED]
+        || segs == [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn gate(
     origin: OriginCheck<'_>,
@@ -1495,10 +1503,7 @@ fn gate(
     if segs.first() == Some(&SEGMENT_HOOKS) {
         return Gate::Allow;
     }
-    if read_only
-        && is_mutating(m)
-        && segs != [crate::models::constants::model_service::SEGMENT_EMBED]
-    {
+    if read_only && is_mutating(m) && !is_read_only_exempt(segs) {
         return Gate::ReadOnly;
     }
     if is_mutating(m) && !origin.origin.is_empty() && !origin.is_allowed() {
@@ -1595,6 +1600,8 @@ struct ReqAuth<'a> {
     raw_body: &'a [u8],
     /// `Accept-Encoding`, for the precompressed files of the web UI.
     accept_encoding: &'a str,
+    /// The address of the peer, `None` when the transport gives none.
+    peer: Option<std::net::IpAddr>,
 }
 
 impl ReqAuth<'_> {
@@ -1740,6 +1747,7 @@ fn handle(app: Arc<App>, mut req: Request) {
                         github_event: &github_event,
                         raw_body: &raw,
                         accept_encoding: &accept_encoding,
+                        peer: req.remote_addr().map(|peer| peer.ip()),
                     };
                     match route(&app, &method, &path, &query, body_json, &creds) {
                         Ok(r) => r,
@@ -2930,6 +2938,10 @@ fn route(
         }
     }
 
+    if let Some((status, reply)) = crate::provider_settings::handle(app, m, path, &body, creds.peer)
+    {
+        return Ok(Reply::Json(status, reply));
+    }
     if let Some((status, reply)) = crate::settings_routes::handle(app, m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }
