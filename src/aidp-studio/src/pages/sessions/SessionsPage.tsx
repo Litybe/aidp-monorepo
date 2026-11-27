@@ -1,65 +1,90 @@
-import { Link } from '@tanstack/react-router'
-import { lazy, memo, Suspense, useState } from 'react'
-import { useSessions } from '../../api/f1queries'
-import { useProjects } from '../../api/queries'
-import type { SessionInfo } from '../../api/types'
-import { useCurrentProject } from '../../components/ProjectSelector'
-import { BUTTON_PRIMARY } from '../../components/ui/classes'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { lazy, memo, Suspense, useMemo, useState } from 'react'
+import { f1Keys, type RemoteSession, useRemoteSessions } from '../../api/f1queries'
+import { apiSend } from '../../api/send'
+import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { formatDateTime } from '../../lib/format'
-import { SessionStatusPill } from './SessionStatus'
+import { RemoteStatusPill } from './SessionStatus'
 
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 
-const Row = memo(function Row({ session }: { session: SessionInfo }) {
+const Row = memo(function Row({ session }: { session: RemoteSession }) {
+  const queryClient = useQueryClient()
+  const stop = useMutation({
+    retry: false,
+    mutationFn: () => apiSend('DELETE', `/remote-sessions/${encodeURIComponent(session.id)}`),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: f1Keys.remoteSessions }),
+  })
   return (
-    <li>
-      <Link
-        to="/sessions/$id"
-        params={{ id: session.id }}
-        className="flex min-h-14 flex-col justify-center gap-0.5 rounded-card border border-line bg-card px-3 py-2 hover:border-line-strong"
-      >
-        <span className="flex items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate font-medium text-ink">{session.title || session.lastText || session.id}</span>
-          <SessionStatusPill status={session.status} />
+    <li className="flex flex-col gap-1 rounded-card border border-line bg-card px-3 py-2">
+      <span className="flex items-center justify-between gap-2">
+        <span className="min-w-0 flex-1 truncate font-medium text-ink">{session.name}</span>
+        <RemoteStatusPill status={session.status} />
+      </span>
+      {session.startedAt ? <span className="text-xs text-ink-faint">{formatDateTime(session.startedAt)}</span> : null}
+      {session.status === 'failed' && session.error ? <span className="text-xs text-rose-400">{session.error}</span> : null}
+      {stop.error ? (
+        <span className="text-xs text-rose-400" role="alert">
+          {stop.error.message}
         </span>
-        <span className="text-xs text-ink-faint">{formatDateTime(session.startedAt)}</span>
-      </Link>
+      ) : null}
+      <span className="flex justify-end gap-2">
+        {session.url ? (
+          <a href={session.url} target="_blank" rel="noreferrer" className={`${BUTTON_PRIMARY} inline-flex min-h-11 items-center`}>
+            Ouvrir
+          </a>
+        ) : null}
+        <button type="button" className={`${BUTTON} min-h-11`} disabled={stop.isPending} onClick={() => stop.mutate()}>
+          {stop.isPending ? 'Arrêt…' : 'Arrêter'}
+        </button>
+      </span>
     </li>
   )
 })
 
-/** Free Claude sessions of the current project, newest first; each opens its conversation. */
+/** Groups newest-first sessions by project; projects ordered by their most recent session. */
+function groupByProject(sessions: RemoteSession[]) {
+  const groups = new Map<string, { id: string; name: string; sessions: RemoteSession[] }>()
+  for (const session of sessions) {
+    const group = groups.get(session.projectId) ?? { id: session.projectId, name: session.projectName, sessions: [] }
+    group.sessions.push(session)
+    groups.set(session.projectId, group)
+  }
+  return [...groups.values()]
+}
+
+/** Claude Code Remote Control sessions of all projects, grouped by project. */
 export default function SessionsPage() {
-  const projectId = useCurrentProject()
-  const projects = useProjects()
-  const sessions = useSessions(projectId)
+  const sessions = useRemoteSessions()
   const [creating, setCreating] = useState(false)
-  const project = projects.data?.find((entry) => entry.id === projectId)
+  const groups = useMemo(() => groupByProject(sessions.data ?? []), [sessions.data])
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <PageHeader title="Sessions" subtitle={project ? `Conversations avec Claude sur ${project.name}.` : 'Conversations avec Claude.'}>
-        <button type="button" className={`${BUTTON_PRIMARY} min-h-11`} disabled={!project} onClick={() => setCreating(true)}>
+      <PageHeader title="Sessions" subtitle="Sessions Claude Code Remote Control, par projet.">
+        <button type="button" className={`${BUTTON_PRIMARY} min-h-11`} onClick={() => setCreating(true)}>
           <Icon name="plus" size={14} />
           Nouvelle session
         </button>
       </PageHeader>
       {sessions.isError ? <p className="text-rose-400">Sessions illisibles : {sessions.error.message}</p> : null}
-      {sessions.data?.length === 0 ? <EmptyState icon="sparkles" title="Aucune session sur ce projet." hint="Démarrez-en une pour discuter avec Claude." /> : null}
-      {sessions.data ? (
-        <ul className="space-y-2" aria-label="Sessions">
-          {sessions.data.map((session) => (
-            <Row key={session.id} session={session} />
-          ))}
-        </ul>
-      ) : sessions.isPending && projectId !== null ? (
-        <p className="text-ink-faint">Chargement…</p>
-      ) : null}
-      {creating && project ? (
+      {sessions.data?.length === 0 ? <EmptyState icon="sparkles" title="Aucune session Remote Control." hint="Démarrez-en une avec « Nouvelle session »." /> : null}
+      {sessions.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {groups.map((group) => (
+        <section key={group.id} aria-label={group.name} className="space-y-2">
+          <h2 className="text-sm font-semibold text-ink">{group.name}</h2>
+          <ul className="space-y-2">
+            {group.sessions.map((session) => (
+              <Row key={session.id} session={session} />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {creating ? (
         <Suspense fallback={null}>
-          <NewSessionDialog projectId={project.id} projectName={project.name} onClose={() => setCreating(false)} />
+          <NewSessionDialog onClose={() => setCreating(false)} />
         </Suspense>
       ) : null}
     </div>

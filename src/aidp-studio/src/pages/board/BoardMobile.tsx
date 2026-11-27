@@ -19,6 +19,7 @@ import {
   kindCounts,
   NO_FILTERS,
   ROUTE_ICON,
+  routeInfo,
   routeOf,
   STATES,
   type Filters,
@@ -75,7 +76,7 @@ function PrimaryAction({ ticket }: { ticket: Ticket }) {
 }
 
 const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket; onMenu: (ticket: Ticket) => void }) {
-  const route = ROUTE_ICON[routeOf(ticket)]
+  const route = routeInfo(routeOf(ticket))
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null
