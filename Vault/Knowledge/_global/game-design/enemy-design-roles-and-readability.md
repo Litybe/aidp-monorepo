@@ -5,7 +5,7 @@ tags: [enemies, roles, readability, variants, telegraph]
 agents: [planner, analyzer, reviewer, pixel-art-director]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 ---
 
@@ -31,11 +31,11 @@ Chaque ennemi a un seul comportement qui se résume en une phrase (Crawlid, Veng
 
 ## Lisibilité pixel art des ennemis
 
-Silhouette unique contrastée avec le décor, palette de 3-4 couleurs, forme reconnaissable à 16-32 px, peu de détails animés, la zone qui blesse est la plus claire. Une couleur de danger saturée (orange ou rouge) est réservée et jamais utilisée pour le décor ou les pickups. Deux ennemis ne partagent pas la même silhouette. Le joueur se distingue des ennemis par teinte et saturation.
+Silhouette unique contrastée avec le décor, 3-4 teintes dominantes (le nombre total de couleurs suit la grille par taille : 24-32 px, 8-16 couleurs), forme reconnaissable à 16-32 px, peu de détails animés, la zone qui blesse est la plus claire. Une couleur de danger saturée (orange ou rouge) est réservée et jamais utilisée pour le décor ou les pickups. Deux ennemis ne partagent pas la même silhouette. Le joueur se distingue des ennemis par teinte et saturation.
 
 ## Densité et rencontres
 
-1-3 ennemis par salle standard, 3-6 en arène, 0 dans les salles de plateforme pures ; rencontres composées de rôles complémentaires (tank + flyer, ranged + fodder). Introduction en 3 temps : seul, combiné, en nombre. Les ennemis du biome suivant exigent ou récompensent fortement la capacité récemment acquise (flyer qui exige un pogo, ennemi de plafond qui exige un double saut).
+1-3 ennemis par salle standard, 3-6 en arène, 0-2 dans les salles de plateforme / précision (plus des hazards), 0 dans les salles de capacité et de sauvegarde ; rencontres composées de rôles complémentaires (tank + flyer, ranged + fodder). Introduction en 3 temps : seul, combiné, en nombre. Les ennemis du biome suivant exigent ou récompensent fortement la capacité récemment acquise (flyer qui exige un pogo, ennemi de plafond qui exige un double saut).
 
 ## Placement
 
@@ -43,7 +43,7 @@ Pas d'ennemi sur un saut précis à l'entrée ; point sûr à l'arrivée ; pas d
 
 ## Élites et mini-boss
 
-Un mini-boss par biome, nom visible, pattern propre, drop notable (upgrade ou raccourci), jamais une capacité obligatoire quand il est optionnel. Il condense la mécanique du biome. Le mini-boss peut garder une salle de capacité.
+Au plus 1 mini-boss et 1 boss par biome ; mini-boss à nom visible, pattern propre, drop notable (upgrade ou raccourci), jamais une capacité obligatoire quand il est optionnel. Il condense la mécanique du biome. Le mini-boss peut garder une salle de capacité.
 
 ## Télégraphe
 
@@ -55,4 +55,4 @@ Monnaie et soin mineurs ; un soin garanti toutes les 3 rencontres environ sans r
 
 ## Briefs pour l'art
 
-Un brief d'ennemi précise : rôle, silhouette en 3 mots, trait signature, palette (3-4 couleurs), animations nécessaires (idle, move, antic, attack, hurt, death) avec timings, taille de canevas, direction de base.
+Un brief d'ennemi précise : rôle, silhouette en 3 mots, trait signature, palette (3-4 teintes dominantes ; nombre total de couleurs selon la grille par taille), animations nécessaires (idle, move, antic, attack, hurt, death) avec timings, taille de canevas, direction de base.

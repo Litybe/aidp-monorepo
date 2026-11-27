@@ -11,20 +11,31 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// The retired label `aidp:fixing` replaces.
 pub const NEED_FIX_LABEL: &str = "aidp:need-fix";
+
+/// Closing keywords followed by an issue number in a PR body.
+static CLOSING_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")
+        .expect("closing reference pattern is valid")
+});
 
 /// Most labels, issues and pull requests read per call.
 const READ_LIMIT: &str = "500";
 
 /// Route and priority labels the plan's §3.1 routing rules look for, besides the state labels:
 /// `(name, colour, description)`.
-const ROUTE_LABELS: [(&str, &str, &str); 6] = [
+const ROUTE_LABELS: [(&str, &str, &str); 7] = [
     ("code", "1d76db", "aidp : route code"),
     ("art", "d876e3", "aidp : route art"),
     ("map", "0e8a16", "aidp : route map (LDtk)"),
+    (
+        "audio",
+        "5319e7",
+        "aidp : route audio (Pixellab musique/SFX)",
+    ),
     ("doc", "0075ca", "aidp : route doc (BIBLE, Docs)"),
     ("prio:high", "b60205", "aidp : passe devant dans la file"),
     ("prio:low", "c5def5", "aidp : passe derrière dans la file"),
@@ -142,7 +153,6 @@ fn issues_with_open_pr(runner: &dyn ProcessRunner, repo: &str) -> anyhow::Result
             "number,body,closingIssuesReferences",
         ]),
     )?;
-    let closing = Regex::new(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")?;
     let prs: Vec<Value> = serde_json::from_str(&json)?;
     let mut out = HashSet::new();
     for pr in &prs {
@@ -153,7 +163,7 @@ fn issues_with_open_pr(runner: &dyn ProcessRunner, repo: &str) -> anyhow::Result
             );
         }
         let body = pr.get("body").and_then(Value::as_str).unwrap_or_default();
-        for capture in closing.captures_iter(body) {
+        for capture in CLOSING_REFERENCE.captures_iter(body) {
             if let Ok(number) = capture[1].parse::<u64>() {
                 out.insert(number);
             }

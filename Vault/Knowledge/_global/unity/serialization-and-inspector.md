@@ -5,7 +5,7 @@ tags: [serialization, inspector, serializefield, references]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -36,14 +36,14 @@ Interdits : `GameObject.Find`, `FindObjectOfType`, `FindObjectsByType`, `transfo
 Les paramètres d'Animator et de shader se référencent par hash mis en cache :
 
 ```csharp
-public static class AnimatorParams
+public static class AnimatorParamConstants
 {
     public static readonly int Speed = Animator.StringToHash("Speed");
 }
-_animator.SetFloat(AnimatorParams.Speed, velocity);
+_animator.SetFloat(AnimatorParamConstants.Speed, velocity);
 ```
 
-Même chose avec `Shader.PropertyToID` pour `Material.SetFloat`. Ces classes de constantes vivent dans `Models/` (`Tags`, `Layers`, `AnimatorParams`, `ShaderProps`, `SceneNames`, `SaveKeys`).
+Même chose avec `Shader.PropertyToID` pour `Material.SetFloat`. Ces classes de constantes vivent dans `Models/` (`TagConstants`, `LayerConstants`, `AnimatorParamConstants`, `ShaderPropConstants`, `SceneNameConstants`, `SaveKeyConstants`).
 
 ## Prefabs
 

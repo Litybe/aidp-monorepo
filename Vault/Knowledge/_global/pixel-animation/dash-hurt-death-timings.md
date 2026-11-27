@@ -5,7 +5,7 @@ tags: [dash, hurt, death, flash, one-shot]
 agents: [pixel-animator, pixel-art-director, pixel-reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -31,9 +31,9 @@ Le flash est un signal de gameplay (i-frames, impact) : il utilise des couleurs 
 
 Séquence : impact (flash) puis recul / torsion, chute (2-3 frames, l'accélération se traduit par des frames de plus en plus courtes), rebond au sol (1 frame, -1 px), position au sol tenue (dernière frame de 500 ms ou plus, ou tenue par le jeu), puis éventuellement dissolution (pixels qui disparaissent par dithering ou particules, 3-4 frames de 80 ms). Tag en `repeat:1`.
 
-## Correspondances de templates IA
+## Génération IA (Pixellab)
 
-Pour les animations générées par template (Pixellab) : hurt / hit correspond à `taking-punch`, death à `falling-back-death`, dash / dodge à `running-slide`, cast à `fireball`. Les noms `hurt`, `dashing`, `casting`, `shooting` n'existent pas comme templates.
+Pour les personnages, ne pas utiliser de template, de skeleton ni de pixminimax : règle utilisateur, génération v3 standard avec une description courte. Hurt, mort, dash et cast se décrivent donc en texte court et se retouchent à la main selon les séquences ci-dessus.
 
 ## Frames "dégât" pour les ennemis
 

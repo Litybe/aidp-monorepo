@@ -5,7 +5,7 @@ tags: [loop, anchor, audit, constraints, unity]
 agents: [pixel-animator, pixel-reviewer, pixel-fixer]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -47,6 +47,8 @@ Les pieds sont sur la même ligne dans toutes les frames (sauf saut), sans gliss
 | 3 | neutre / bas / mi | contact D / pass / contact G | stride D / pass / stride G | antic / smear / impact |
 | 4 | table idle | contact-pass-contact-pass | idem | antic / smear / impact / recover |
 | 6 | + 2 intermédiaires | sans "Up" | table course | table Slynyrd |
+
+Exception explicite : à 2 frames, la marche perd Pass (contact D / contact G) ; dès 3 frames, Contact et Pass ne s'enlèvent jamais.
 
 ## Défauts
 

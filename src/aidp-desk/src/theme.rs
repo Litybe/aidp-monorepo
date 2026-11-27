@@ -51,6 +51,13 @@ pub const SIZE_LABEL: f32 = 11.0;
 pub const SIZE_MONO: f32 = 12.0;
 pub const SIZE_PAGE: f32 = 20.0;
 
+/// Width breakpoints (available width, px): rows switch from right-aligned to inline / icon-only.
+pub const BP_COMPACT: f32 = 520.0;
+/// Small stacks (header actions, short card rows).
+pub const BP_NARROW: f32 = 600.0;
+/// Multi-column pages stack into one column.
+pub const BP_STACK: f32 = 720.0;
+
 pub const BOLD: &str = "bold";
 pub const MEDIUM: &str = "medium";
 

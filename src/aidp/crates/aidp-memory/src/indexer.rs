@@ -6,7 +6,6 @@ use crate::embedding_index::embed_pending;
 use crate::error::{MemoryError, Result};
 use crate::knowledge_note::parse_knowledge;
 use crate::models::chunk_meta::ChunkMeta;
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::paths::{
     BACKSLASH, BIBLE_DIR, CODE_DIR, CSHARP_EXT, DOC_DIR, EXCLUDED_DIRS, MARKDOWN_EXT, README_FILE,
     SEPARATOR,
@@ -210,6 +209,7 @@ fn index_source(
 ) -> Result<()> {
     let mut stored = load_files(transaction, &project.key, source)?;
     let mut seen: HashSet<String> = HashSet::new();
+    let mut oversized: HashSet<String> = HashSet::new();
     for target in targets {
         for (path, relative) in list_files(target) {
             let stored_path = join_prefix(&target.prefix, &relative);
@@ -217,8 +217,16 @@ fn index_source(
                 continue;
             }
             let metadata = match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.len() <= MAX_FILE_BYTES => metadata,
-                _ => continue,
+                Ok(metadata)
+                    if metadata.len() <= aidp_core::settings::current().memory.max_file_bytes() =>
+                {
+                    metadata
+                }
+                Ok(_) => {
+                    oversized.insert(stored_path);
+                    continue;
+                }
+                Err(_) => continue,
             };
             let mtime = metadata
                 .modified()
@@ -240,10 +248,11 @@ fn index_source(
             let hash = short_hash(&content);
             if let Some(previous) = &previous {
                 if !full && previous.hash == hash {
-                    transaction.execute(
-                        "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
-                        params![mtime, size, project.key, source.as_str(), stored_path],
-                    )?;
+                    transaction
+                        .prepare_cached(
+                            "UPDATE files SET mtime = ?1, size = ?2 WHERE project = ?3 AND source = ?4 AND path = ?5",
+                        )?
+                        .execute(params![mtime, size, project.key, source.as_str(), stored_path])?;
                     report.unchanged += 1;
                     continue;
                 }
@@ -259,10 +268,11 @@ fn index_source(
                 &raw,
                 note.as_ref(),
             )?;
-            transaction.execute(
-                "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![project.key, source.as_str(), stored_path, hash, mtime, size],
-            )?;
+            transaction
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO files (project, source, path, hash, mtime, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![project.key, source.as_str(), stored_path, hash, mtime, size])?;
             if previous.is_some() {
                 report.updated += 1;
             } else {
@@ -270,12 +280,11 @@ fn index_source(
             }
         }
     }
-    for vanished in stored.keys() {
+    for vanished in stored.keys().filter(|path| !oversized.contains(*path)) {
         delete_chunks(transaction, &project.key, source, vanished)?;
-        transaction.execute(
-            "DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3",
-            params![project.key, source.as_str(), vanished],
-        )?;
+        transaction
+            .prepare_cached("DELETE FROM files WHERE project = ?1 AND source = ?2 AND path = ?3")?
+            .execute(params![project.key, source.as_str(), vanished])?;
         report.removed += 1;
     }
     Ok(())
@@ -405,10 +414,9 @@ pub(crate) fn delete_chunks(
     source: Source,
     path: &str,
 ) -> Result<()> {
-    transaction.execute(
-        "DELETE FROM chunks WHERE project = ?1 AND source = ?2 AND path = ?3",
-        params![project, source.as_str(), path],
-    )?;
+    transaction
+        .prepare_cached("DELETE FROM chunks WHERE project = ?1 AND source = ?2 AND path = ?3")?
+        .execute(params![project, source.as_str(), path])?;
     Ok(())
 }
 

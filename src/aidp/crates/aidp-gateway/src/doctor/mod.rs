@@ -29,8 +29,7 @@ use crate::models::constants::doctor::{
     AIDP_COMMENT, AIDP_TICKET, ATTEMPT_WINDOW_MS, BODY_FILE_FLAG, BUG_HISTORY_FILE, COMMENT_FILE,
     DIAGNOSIS_FILE, DOCTOR_ACTOR, DOCTOR_DIR, DOCTOR_LOOP, DOCTOR_TEMPLATE, EVENT_DOCTOR_INCIDENT,
     EVIDENCE_DIR, FRESH_RUN_MS, INPUT_BUNDLE, INPUT_FEATURE, INPUT_INCIDENT,
-    INVESTIGATION_RETRY_DELAY_MS, INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT,
-    MAX_INVESTIGATION_FAILURES, MAX_TRANSIENT_RETRIES_PER_TICKET, OBSOLETE_NOTE, PARAM_PATTERN,
+    INVESTIGATION_SKIPPED_OFFLINE, MAX_ACTIONS_PER_INCIDENT, OBSOLETE_NOTE, PARAM_PATTERN,
     PR_LAG_FILE, REPORT_FILE, REPORT_MAX_BYTES, SHARED_PATTERNS_FILE, SLICE, START_PIPELINE_SUFFIX,
     TEST_INFRA_FILE, TEST_TEMPLATE_FRAGMENT,
 };
@@ -87,7 +86,6 @@ pub struct DoctorDeps {
     pub harness_repos: HarnessRepos,
     /// Pause before the first pass of the thread, so the daemon finishes starting.
     pub first_delay: Duration,
-    pub interval: Duration,
 }
 
 /// The doctor of one daemon.
@@ -158,7 +156,7 @@ impl Doctor {
                     continue;
                 }
                 elapsed = Duration::ZERO;
-                wait = doctor.deps.interval;
+                wait = aidp_core::settings::current().doctor_tuning.tick_interval();
                 crate::threads::guarded(DOCTOR_LOOP, || doctor.tick());
             }
         })
@@ -200,9 +198,12 @@ impl Doctor {
     /// failure is still live; a second failure stays final. The cap per ticket still applies.
     fn reopen_failed_investigations(&self, candidates: &[DoctorCandidate]) {
         let now_ms = self.now_ms();
+        let max_failures = aidp_core::settings::current()
+            .doctor_tuning
+            .max_investigation_failures();
         for incident in self.store.all() {
             let retry_due = incident.status == DoctorIncidentStatus::InvestigationFailed
-                && incident.investigation_failures < MAX_INVESTIGATION_FAILURES
+                && incident.investigation_failures < max_failures
                 && incident
                     .next_attempt_ms
                     .is_some_and(|not_before| now_ms >= not_before);
@@ -545,7 +546,11 @@ impl Doctor {
         }
         let test_lane = self.test_lane(&incident.candidate);
         let ticket_retries = self.store.retries(&incident.candidate.ticket, now_ms);
-        let next = if ticket_retries >= MAX_TRANSIENT_RETRIES_PER_TICKET {
+        let next = if ticket_retries
+            >= aidp_core::settings::current()
+                .doctor_tuning
+                .max_transient_retries_per_ticket()
+        {
             None
         } else {
             policy::next_rung_with(
@@ -1147,8 +1152,10 @@ impl Doctor {
             row.note = Some(note.clone());
             if status == DoctorIncidentStatus::InvestigationFailed {
                 row.investigation_failures += 1;
-                row.next_attempt_ms = (row.investigation_failures < MAX_INVESTIGATION_FAILURES)
-                    .then_some(now_ms + INVESTIGATION_RETRY_DELAY_MS);
+                let tuning = &aidp_core::settings::current().doctor_tuning;
+                row.next_attempt_ms = (row.investigation_failures
+                    < tuning.max_investigation_failures())
+                .then_some(now_ms + tuning.investigation_retry_delay_ms());
             }
         }) else {
             return;

@@ -136,6 +136,20 @@ impl PriceTable {
             .unwrap_or(UNKNOWN_PRICING_VERSION)
     }
 
+    /// Tier key of the loaded grid that `model_id` contains, longest key first
+    /// and case-insensitive; [`UNKNOWN_TIER`] when none matches or the grid is unloaded.
+    pub fn tier_key(&self, model_id: &str) -> &str {
+        let Ok(file) = &self.result else {
+            return UNKNOWN_TIER;
+        };
+        let lower = model_id.to_ascii_lowercase();
+        file.tiers
+            .keys()
+            .filter(|key| key.as_str() != UNKNOWN_TIER && lower.contains(&key.to_ascii_lowercase()))
+            .max_by_key(|key| key.len())
+            .map_or(UNKNOWN_TIER, String::as_str)
+    }
+
     /// Per-million-token prices for a tier; an unknown tier or an unloaded
     /// grid yields all-zero, so check [`Self::load_error`] first.
     pub fn price(&self, tier: &str) -> Price {

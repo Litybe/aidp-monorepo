@@ -170,3 +170,16 @@ fn the_new_actions_have_the_confidence_bar_of_their_reach() {
         assert_eq!(DoctorAction::parse(action.as_str()), Some(action));
     }
 }
+
+#[test]
+fn the_resumption_cap_follows_the_setting() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.doctor_tuning.max_transient_retries = 3;
+    aidp_core::settings::install(settings);
+    let category = DoctorCategory::Other;
+    let spent = [DoctorAction::RetryStep, DoctorAction::RetryStep];
+    assert_eq!(
+        next_rung(&done(&spent), category, false),
+        Some(DoctorAction::RetryStep)
+    );
+}

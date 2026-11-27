@@ -13,7 +13,7 @@ use crate::sessions::{OriginKind, RateLimitInfo, RateLimitWindow, SessionRecord,
 use crate::usage::{in_range, UsageBucket, UsageReport};
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::reprice_counters;
-use aidp_core::cost::{tier, PriceTable};
+use aidp_core::cost::PriceTable;
 use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -251,7 +251,7 @@ fn session_cost_usd(
         return Some(cost);
     }
     let model = record.model.as_deref()?;
-    let price = table.price(tier(model).as_str());
+    let price = table.price(table.tier_key(model));
     Some(reprice_counters(
         tokens.input,
         tokens.output,

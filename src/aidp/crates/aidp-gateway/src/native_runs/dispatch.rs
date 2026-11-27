@@ -8,7 +8,8 @@ use super::state::{RunControl, RunStore};
 use super::NativeDeps;
 use crate::models::awaited_session::AwaitedSession;
 use crate::models::constants::agent_jobs::{
-    ENV_RUN, ENV_STAGE, REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION,
+    ENV_DISABLE_ADVISOR, ENV_DISABLE_ADVISOR_ENABLED, ENV_RUN, ENV_STAGE, REPAIR_HEADING,
+    RESUME_HEADING, RESUME_INSTRUCTION,
 };
 use crate::models::constants::native_permissions::REFUSED_OVERRIDE;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
@@ -23,8 +24,9 @@ use crate::models::WorkspaceRequest;
 use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest};
-use aidp_core::cost::{self, ModelTier, PriceTable};
+use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
+use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::models::prompt_form::PromptForm;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::prompt::build_prompt_text_with_form;
@@ -117,11 +119,16 @@ pub fn session_workspace<'a>(job: Option<&'a Path>, run: &'a Path) -> &'a Path {
     job.unwrap_or(run)
 }
 
-/// Environment of a stage session: its run and stage, plus the autonomous switch when the run is.
+/// Environment of a stage session: its run and stage, the advisor turned off, plus the autonomous
+/// switch when the run is.
 pub fn session_env(run_id: &str, stage: &str, autonomous: bool) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([
         (ENV_RUN.to_string(), run_id.to_string()),
         (ENV_STAGE.to_string(), stage.to_string()),
+        (
+            ENV_DISABLE_ADVISOR.to_string(),
+            ENV_DISABLE_ADVISOR_ENABLED.to_string(),
+        ),
     ]);
     if autonomous {
         env.extend(autonomous_env());
@@ -159,14 +166,14 @@ pub fn priced_usage(
     model: Option<&str>,
     reported_cost: Option<f64>,
 ) -> StageUsage {
-    let tier = model
-        .map(cost::tier)
-        .filter(|tier| *tier != ModelTier::Unknown);
     let prices = PriceTable::from_env_or_embedded();
+    let tier = model
+        .map(|id| prices.tier_key(id))
+        .filter(|tier| *tier != UNKNOWN_TIER);
     let gridded = tier.filter(|_| reported_cost.is_none());
     let cost_usd = match (reported_cost, gridded) {
         (Some(reported), _) => Some(reported),
-        (None, Some(tier)) => Some(prices.cost_usd(tier.as_str(), counted, None)),
+        (None, Some(tier)) => Some(prices.cost_usd(tier, counted, None)),
         (None, None) => None,
     };
     StageUsage {
@@ -240,7 +247,7 @@ impl Dispatcher {
             .iter()
             .find(|state| state.name == stage)
             .map(|state| state.stage_dir.clone())
-            .unwrap_or_else(|| self.store.view().run_dir.join(stage))
+            .unwrap_or_else(|| self.store.run_dir().join(stage))
     }
 
     /// Runs the job: launch, wait, validate the reply, relaunch once to repair it, check the scope.
@@ -404,7 +411,7 @@ impl Dispatcher {
         resume_from: Option<&str>,
         usage: &mut Option<StageUsage>,
     ) -> anyhow::Result<Option<AwaitedSession>> {
-        let request = self.store.view().request;
+        let request = self.store.request();
         let requested = requested_stage_mode(request.permission_mode.as_deref(), request.headless)?;
         loop {
             let mode = self.control.permission_mode(requested);

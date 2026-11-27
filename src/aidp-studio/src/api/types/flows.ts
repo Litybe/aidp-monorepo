@@ -49,6 +49,21 @@ export interface FlowInboxItem {
   prompt?: string | null
   choices?: string[]
   created_at: string
+  resolved_at?: string | null
+  session_id?: string | null
+  context?: GateContextData | null
+}
+
+/** Why a gate waits and what it fixes; every field is optional and may be a string, a list or objects. */
+export interface GateContextData {
+  from_step?: string
+  verdict?: string
+  spec_issues?: unknown
+  blocked_reason?: string | null
+  escalations?: { id?: string; decision?: string; reason?: string; stage?: string }[]
+  findings?: unknown
+  summary?: string | null
+  follow_ups?: unknown
 }
 
 export interface FlowRun {

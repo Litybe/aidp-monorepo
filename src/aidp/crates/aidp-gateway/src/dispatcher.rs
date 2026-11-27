@@ -255,13 +255,6 @@ fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: StdDuration
     true
 }
 
-/// Gap between two merge probes of the in-review tickets.
-const MERGE_PROBE_INTERVAL_MS: i64 = 10 * 60_000;
-
-/// How long `Dispatcher::catalog()` may serve a cached `TemplateCatalog`.
-/// Templates change far less often than tickets, so five minutes is accepted.
-const TEMPLATE_CATALOG_REFRESH_MS: i64 = 300_000;
-
 /// The `mode` a tick reports when another tick already holds the tick lock:
 /// it returns at once, touching neither the store nor the persisted state.
 const BUSY_MODE: &str = DispatcherMode::Busy.as_str();
@@ -536,6 +529,8 @@ fn final_pr_state(view: &Value) -> Option<lifecycle::PrState> {
 pub struct Dispatcher {
     /// The persisted form of the last state written, so an unchanged state is not written again.
     last_written_state: Mutex<Option<String>>,
+    /// Serializes `set_paused` so its config write never holds the `state` mutex the HTTP readers take.
+    pause_lock: Mutex<()>,
     /// Vault root from `aidp_core::vault::resolve_global`; empty when no vault is configured.
     /// Every tick then no-ops after a one-time warning.
     vault_root: PathBuf,
@@ -554,7 +549,7 @@ pub struct Dispatcher {
     /// the first one this process has run.
     last_sync: Mutex<Option<i64>>,
     /// `(built_at_ms, catalog)`, refreshed at most every
-    /// [`TEMPLATE_CATALOG_REFRESH_MS`] — see [`Dispatcher::catalog`].
+    /// `caches.template_catalog_refresh_ms` — see [`Dispatcher::catalog`].
     catalog_cache: Mutex<Option<(i64, plan::TemplateCatalog)>>,
     /// Serializes `tick_inner`: the timer thread, the bus subscriber and any
     /// HTTP thread may all tick, but only one may run the body at a time.
@@ -1047,6 +1042,7 @@ impl Dispatcher {
             bus,
             state: Mutex::new(initial_state),
             last_written_state: Mutex::new(written),
+            pause_lock: Mutex::new(()),
             skill_root,
             last_sync: Mutex::new(None),
             catalog_cache: Mutex::new(None),
@@ -1083,7 +1079,7 @@ impl Dispatcher {
         }
         {
             let me = self.clone();
-            let shutdown_bus = shutdown.clone();
+            let shutdown_bus = shutdown;
             let rx = self.bus.subscribe();
             thread::spawn(move || {
                 let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_BUS);
@@ -1134,7 +1130,11 @@ impl Dispatcher {
         {
             let cache = lock(&self.catalog_cache);
             if let Some((built_at, cached)) = cache.as_ref() {
-                if now - built_at < TEMPLATE_CATALOG_REFRESH_MS {
+                if now - built_at
+                    < aidp_core::settings::current()
+                        .caches
+                        .template_catalog_refresh_ms()
+                {
                     return cached.clone();
                 }
             }
@@ -1219,7 +1219,8 @@ impl Dispatcher {
                 .collect(),
             None => Vec::new(),
         };
-        candidates.retain(|t| !flow_owned.contains(&t.key));
+        let flow_owned_keys: HashSet<&str> = flow_owned.iter().map(String::as_str).collect();
+        candidates.retain(|t| !flow_owned_keys.contains(t.key.as_str()));
         let plan_updated_at: HashMap<String, DateTime<Utc>> = candidates
             .iter()
             .map(|t| (t.key.clone(), t.updated))
@@ -1268,7 +1269,8 @@ impl Dispatcher {
             store.config().dispatcher.max_worktrees_per_project,
             &bug_keys,
         );
-        let (dev_flows, bug_flows, test_flows) = lock(&self.flows)
+        let flows_engine = lock(&self.flows).clone();
+        let (dev_flows, bug_flows, test_flows) = flows_engine
             .as_ref()
             .map(|engine| engine.lane_load_with_bugs(&|| store.bug_keys()))
             .unwrap_or_default();
@@ -1434,6 +1436,7 @@ impl Dispatcher {
                 return json!({ FIELD_ERROR: e.to_string() });
             }
         };
+        aidp_tickets::config::apply_system_settings(&self.vault_root);
 
         if let Some(error) = self.refresh_config_error() {
             return invalid_config_report(reason, &error);
@@ -1458,6 +1461,9 @@ impl Dispatcher {
             return report;
         }
 
+        // Queued launches were already asked for: a pause, which only stops new claims, keeps them.
+        self.sessions.drain_queue();
+
         // A paused dispatcher only stops claiming new tickets (the plan skips them as `paused`):
         // the sweeps, the probes and the lanes of the flows already started go on.
         if self.first_tick.swap(false, Ordering::SeqCst) {
@@ -1465,7 +1471,8 @@ impl Dispatcher {
         }
 
         // A test flow that ended with a failed checkout restore blocks the test lane until redone.
-        if let Some(engine) = lock(&self.flows).as_ref() {
+        let flows_engine = lock(&self.flows).clone();
+        if let Some(engine) = flows_engine.as_ref() {
             engine.retry_failed_restores();
         }
 
@@ -1474,7 +1481,12 @@ impl Dispatcher {
         if run_housekeeping {
             let due = match *lock(&self.last_sync) {
                 None => true,
-                Some(ts) => now_ms() - ts >= MERGE_PROBE_INTERVAL_MS,
+                Some(ts) => {
+                    now_ms() - ts
+                        >= aidp_core::settings::current()
+                            .caches
+                            .merge_probe_interval_ms()
+                }
             };
             if due {
                 self.probe_reviews(&store);
@@ -1687,7 +1699,7 @@ impl Dispatcher {
             LaunchAttemptOutcome::Launched(session_id) => Some(LaunchedSession {
                 key: key.to_string(),
                 session_id: session_id.clone(),
-                service: launch.service.clone(),
+                service: launch.service,
             }),
             LaunchAttemptOutcome::Skipped { .. } => None,
         };
@@ -1718,7 +1730,7 @@ impl Dispatcher {
             slots: prev.slots.clone(),
             running: prev.running.clone(),
             last_plan: prev.last_plan.clone(),
-            budget: prev.budget.clone(),
+            budget: prev.budget,
         };
         self.write_state(store, &state);
         let report = json!({
@@ -1788,7 +1800,7 @@ impl Dispatcher {
                 launched: launched.clone(),
                 skipped: skipped.clone(),
             },
-            budget: prev.budget.clone(),
+            budget: prev.budget,
         };
         self.write_state(store, &state);
         let report = with_warnings(
@@ -1920,6 +1932,23 @@ impl Dispatcher {
     }
 
     fn write_state(&self, store: &TicketStore, state: &DispatcherState) {
+        // A pause written after this tick read the config wins: re-read it under `pause_lock`.
+        let _pause_guard = lock(&self.pause_lock);
+        let mut state = state.clone();
+        let paused = aidp_tickets::config::load(&self.vault_root)
+            .dispatcher
+            .paused;
+        if state.paused != paused {
+            state.paused = paused;
+            state.mode = if paused {
+                DispatcherMode::Paused
+            } else {
+                DispatcherMode::Normal
+            }
+            .as_str()
+            .to_string();
+        }
+        let state = &state;
         *lock(&self.state) = state.clone();
         let form = persisted_form(state);
         let mut last = lock(&self.last_written_state);
@@ -2007,7 +2036,7 @@ impl Dispatcher {
             }
             .into());
         }
-        let mut state = lock(&self.state);
+        let _pause_guard = lock(&self.pause_lock);
         let mut cfg = aidp_tickets::config::load(&self.vault_root);
         if cfg.dispatcher.paused == paused {
             return Ok(paused);
@@ -2019,14 +2048,17 @@ impl Dispatcher {
             None => serde_yaml::to_string(&cfg)?,
         };
         write_text_atomic(&path, &text)?;
-        state.paused = paused;
-        state.mode = if paused {
-            DispatcherMode::Paused
-        } else {
-            DispatcherMode::Normal
+        {
+            let mut state = lock(&self.state);
+            state.paused = paused;
+            state.mode = if paused {
+                DispatcherMode::Paused
+            } else {
+                DispatcherMode::Normal
+            }
+            .as_str()
+            .to_string();
         }
-        .as_str()
-        .to_string();
         let event = DispatcherPausedChangedEvent {
             paused,
             actor: actor.to_string(),
@@ -2468,7 +2500,7 @@ impl Dispatcher {
         if let Err(e) = self.announce_adoption(&ticket, &event) {
             error!("cannot announce the adoption of {key}: {e}");
         }
-        let reason = event.reason.clone().unwrap_or_default();
+        let reason = event.reason.unwrap_or_default();
         Some(skipped_with_detail(reason, candidate.adopted.pr.url))
     }
 
@@ -2555,7 +2587,7 @@ impl Dispatcher {
             let Ok((ticket, _, _)) = store.get(&candidate.key) else {
                 continue;
             };
-            let cwd = self.projects.get(&ticket.service).map(|p| p.path.clone());
+            let cwd = self.projects.get(&ticket.service).map(|p| p.path);
             let workflow_run_id = self
                 .sessions
                 .get(&session_id)

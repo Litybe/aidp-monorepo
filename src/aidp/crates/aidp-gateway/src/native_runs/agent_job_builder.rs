@@ -12,8 +12,8 @@ use crate::models::agent_job_skill::AgentJobSkill;
 use crate::models::agent_job_tools::AgentJobTools;
 use crate::models::agent_job_workspace::AgentJobWorkspace;
 use crate::models::constants::agent_jobs::{
-    ENV_ALLOWLIST, ENV_HEADLESS, ENV_HEADLESS_ENABLED, INPUT_VALUE_CAP, JOB_TIMEOUT_MINUTES,
-    REPLY_LOCATION_FILE, REPLY_SCHEMA_NAME,
+    ENV_ALLOWLIST, ENV_HEADLESS, ENV_HEADLESS_ENABLED, INPUT_VALUE_CAP, REPLY_LOCATION_FILE,
+    REPLY_SCHEMA_NAME,
 };
 use crate::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
 use crate::models::enums::agent_job_kind::AgentJobKind;
@@ -182,7 +182,12 @@ pub fn build_agent_job(
             reviewer_signals: stage.agent == AgentRole::Reviewer,
         },
         env: env_of(view, &stage.name),
-        timeout_minutes: JOB_TIMEOUT_MINUTES,
+        timeout_minutes: state
+            .vault_root
+            .as_deref()
+            .map(|root| aidp_tickets::config::load(root).gateway)
+            .unwrap_or_default()
+            .agent_job_timeout_minutes(),
         resume_session_id: None,
     }
 }

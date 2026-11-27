@@ -43,7 +43,7 @@ fn a_wrong_vault_path_records_nothing_and_a_later_real_vault_still_imports() {
         assert_eq!(found, None, "{key}");
     }
     let real = vault(&workspace);
-    let store = TicketStore::open_with(&real, database.clone()).unwrap();
+    let store = TicketStore::open_with(&real, database).unwrap();
     assert_eq!(store.get("GH-378").unwrap().0.status, Status::Done);
 }
 

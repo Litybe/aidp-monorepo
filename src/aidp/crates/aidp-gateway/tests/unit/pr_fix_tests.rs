@@ -519,7 +519,10 @@ fn pr_fix_starts_an_autonomous_prompt_session_limited_to_the_head_branch() {
     run(&harness, &FakeGithub::new(pull(TICKET_BRANCH)), &host, body);
     let start = host.only_start();
     assert_eq!(start.engine.as_deref(), Some(Engine::Prompt.as_str()));
-    assert_eq!(start.model.as_deref(), Some(PR_FIX_DEFAULT_MODEL));
+    assert_eq!(
+        start.model.as_deref(),
+        Some(aidp_core::models::constants::settings_agents::DEFAULT_PR_FIX_MODEL)
+    );
     assert_eq!(start.effort.as_deref(), Some(EFFORT));
     assert_eq!(start.auto_close, Some(true));
     assert_eq!(
@@ -900,4 +903,21 @@ fn pr_fix_purges_a_vault_holder_whose_run_is_dead_and_proceeds() {
     );
     assert!(pr_workspace_holder::read(&harness.vault, REPO_DIR, NUMBER).is_none());
     assert_eq!(host.started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_pr_fix_model_comes_from_the_settings() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.agents.pr_fix_model = "opus".to_string();
+    aidp_core::settings::install(settings);
+    let harness = harness();
+    ticket_worktree(&harness);
+    let host = FakeHost::default();
+    run(
+        &harness,
+        &FakeGithub::new(pull(TICKET_BRANCH)),
+        &host,
+        request(&[OPEN_ONE]),
+    );
+    assert_eq!(host.only_start().model.as_deref(), Some("opus"));
 }

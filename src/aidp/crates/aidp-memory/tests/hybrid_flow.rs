@@ -119,7 +119,7 @@ fn hybrid_search_keeps_the_lexical_answer_on_top_for_a_literal_query() {
         .unwrap();
     let hybrid = HybridRetriever::new(
         &store,
-        Some(project.root.clone()),
+        Some(project.root),
         Box::new(HashEmbedder { id: MODEL }),
     );
     let hits = hybrid

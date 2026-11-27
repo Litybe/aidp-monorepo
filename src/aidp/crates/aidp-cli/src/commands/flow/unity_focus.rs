@@ -5,6 +5,7 @@
 use super::CommandOutput;
 use crate::models::constants::flow_unity::*;
 use crate::models::unity_focus_report::UnityFocusReport;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(super) fn unity_focus(workspace: &Path) -> anyhow::Result<CommandOutput> {
@@ -25,17 +26,33 @@ pub(super) fn focus_editor(workspace: &Path) -> UnityFocusReport {
 }
 
 fn run_script(workspace: &Path) -> std::io::Result<String> {
-    let script = std::env::temp_dir().join(FOCUS_SCRIPT_FILE);
-    std::fs::write(&script, FOCUS_SCRIPT)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let script = std::env::temp_dir().join(format!(
+        "{FOCUS_SCRIPT_PREFIX}-{}-{nanos}.{FOCUS_SCRIPT_EXTENSION}",
+        std::process::id()
+    ));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&script)?
+        .write_all(FOCUS_SCRIPT.as_bytes())?;
+    let result = run_file(&script, workspace);
+    let _ = std::fs::remove_file(&script);
+    result
+}
+
+fn run_file(script: &Path, workspace: &Path) -> std::io::Result<String> {
     let log = FOCUS_LOG
         .iter()
         .fold(workspace.to_path_buf(), |path: PathBuf, part| {
             path.join(part)
         });
-    let output = std::process::Command::new(POWERSHELL_PROGRAM)
+    let output = std::process::Command::new(aidp_core::program::configured_now(POWERSHELL_PROGRAM))
         .args(POWERSHELL_ARGS)
         .arg(POWERSHELL_FILE_FLAG)
-        .arg(&script)
+        .arg(script)
         .arg(POWERSHELL_PROJECT_FLAG)
         .arg(workspace)
         .arg(POWERSHELL_LOG_FLAG)

@@ -7,7 +7,6 @@ use crate::flows::pipeline_inputs::ticket_key;
 use crate::models::constants::doctor::{
     BUG_CAPPED_STEP, CAP_INCIDENT_SEPARATOR, DOCTOR_TEMPLATE, EFFECT_SEPARATOR, FRESH_RUN_HOURS,
     INCIDENT_SEPARATOR, RUN_CAUSE_PREFIX, RUN_ENDED_GRACE_MINUTES, START_PIPELINE_SUFFIX,
-    WAITING_EXTERNAL_MINUTES,
 };
 use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::{DoctorLiveRun, DoctorTrigger};
@@ -284,7 +283,10 @@ fn live_step_candidate(
             })
         }
         (StepStatus::WaitingExternal, kind) if !(snapshot.external && kind == StepKind::Action) => {
-            let limit = WAITING_EXTERNAL_MINUTES * MILLIS_PER_MINUTE;
+            let waiting_minutes = aidp_core::settings::current()
+                .doctor_tuning
+                .waiting_external_minutes();
+            let limit = waiting_minutes * MILLIS_PER_MINUTE;
             (elapsed(row.started_at.as_deref()) > limit).then(|| {
                 candidate(
                     snapshot,
@@ -292,7 +294,7 @@ fn live_step_candidate(
                     step,
                     row,
                     format!(
-                        "{step} waiting_external ({}) for over {WAITING_EXTERNAL_MINUTES} min",
+                        "{step} waiting_external ({}) for over {waiting_minutes} min",
                         row.reason.as_deref().unwrap_or("-")
                     ),
                 )

@@ -5,7 +5,7 @@ tags: [silhouette, readability, value-contrast, focal-point]
 agents: [pixel-art-director, pixel-artist, pixel-reviewer]
 status: active
 importance: 0.7
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-art
 ---
 
@@ -41,4 +41,4 @@ Un portrait de face part de la symétrie puis la casse (lumière, mèche, access
 
 ## Contrôles de revue
 
-Critère "Lisibilité" vaut 5 quand l'entité est identifiable instantanément à 1-2x : silhouette en aplat, trous négatifs, point focal. Critère "Couleur" : palette respectée, valeurs séparées, au plus 16 couleurs, pas de quasi-doublons.
+Critère "Lisibilité" vaut 5 quand l'entité est identifiable instantanément à 1-2x : silhouette en aplat, trous négatifs, point focal. Critère "Couleur" : palette respectée, valeurs séparées, nombre de couleurs dans la plage de la taille (16 px au plus 8 ; 24-32 px 8-16 ; 48-64 px au plus 24), pas de quasi-doublons.

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { FlowRun, Ticket } from '../../../api/types'
 import { useTicketPr } from '../../../api/f1queries'
-import { ROUTE_ICON, routeOf } from '../../board/columns'
+import { routeInfo, routeOf } from '../../board/columns'
 import { runIdsOf } from '../flowTimeline'
 import { CodeChanges } from './CodeChanges'
 import { buildRows, parseCriteria } from './criteria'
@@ -60,7 +60,7 @@ export function MergeOverview({ ticket, flow, body }: Props) {
   return (
     <div className="space-y-5" data-testid="merge-overview">
       <p className="rounded-md border border-line bg-card px-3 py-2 text-sm">
-        <span className="mr-3 font-medium text-ink-soft">{ROUTE_ICON[route].label}</span>
+        <span className="mr-3 font-medium text-ink-soft">{routeInfo(route).label}</span>
         <CriteriaSummary rows={rows} />
       </p>
       <Section

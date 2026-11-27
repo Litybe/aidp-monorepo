@@ -51,7 +51,7 @@ const describeOthers = (others: RuleMatch): string =>
     .map(([key, value]) => `${key}: ${String(value)}`)
     .join(' · ')
 
-const FLOW_ROUTE = /-(code|art|map|doc)$/
+const FLOW_ROUTE = /-(code|art|map|doc|audio)$/
 
 /** Route a flow id suggests (`game-art` gives `art`), when it ends with a known route. */
 export function inferRoute(flowId: string): Route | undefined {

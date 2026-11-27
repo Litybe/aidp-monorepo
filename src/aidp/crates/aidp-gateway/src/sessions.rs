@@ -10,6 +10,7 @@ use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
+use crate::models::constants::process::CLAUDE_BIN_ENV;
 use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
@@ -95,14 +96,13 @@ const EFFORT_HIGH: &str = "high";
 const EFFORT_XHIGH: &str = "xhigh";
 const EFFORT_MAX: &str = "max";
 const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
-const CLAUDE_BIN_ENV: &str = "AIDP_CLAUDE_BIN";
 const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
 const ALLOW_API_KEY_ENABLED: &str = "1";
 const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
-const AGENT_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
 const MSG_SYSTEM: &str = "system";
@@ -633,9 +633,14 @@ impl Launch {
 }
 
 fn tail(s: &str, n: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let start = chars.len().saturating_sub(n);
-    chars[start..].iter().collect()
+    match n
+        .checked_sub(1)
+        .and_then(|skip| s.char_indices().rev().nth(skip))
+    {
+        Some((start, _)) => s[start..].to_string(),
+        None if n == 0 => String::new(),
+        None => s.to_string(),
+    }
 }
 
 /// Case-insensitive `GET /api/sessions?q=` match on title, template, target and project name.
@@ -1072,15 +1077,15 @@ pub fn claude_command(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
-        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
-        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
-    }
     if let Some(root) = skill_root() {
         cmd.env(SKILL_ROOT_ENV, root);
     }
     for (k, v) in extra_env {
         cmd.env(k, v);
+    }
+    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
+        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
+        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
     }
     #[cfg(windows)]
     {
@@ -1480,11 +1485,15 @@ impl SessionManager {
 
     /// Feeds agent events into the session until it exits; returns the exit code.
     fn pump_agent_events(self: &Arc<Self>, id: &str, live: &Arc<Live>) -> Option<i32> {
+        let events = match lock(&live.handle).as_mut() {
+            Some(handle) => handle.take_events(),
+            None => return None,
+        };
         loop {
-            let received = match lock(&live.handle).as_ref() {
-                Some(handle) => handle.events().try_recv(),
-                None => return None,
-            };
+            if lock(&live.handle).is_none() {
+                return None;
+            }
+            let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
             match received {
                 Ok(AgentEvent::Raw(Value::String(text))) => {
                     let event = LogSessionEvent {
@@ -1504,10 +1513,8 @@ impl SessionManager {
                     input,
                 }) => self.queue_permission_request(id, live, request_id, tool, input),
                 Ok(_) => {}
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    thread::sleep(AGENT_EVENT_POLL_INTERVAL)
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     lock(&live.handle).take();
                     return None;
                 }
@@ -2076,7 +2083,7 @@ impl SessionManager {
                     d["usage"] = json!(rec.usage);
                     self.bus.emit(EVENT_TURN_END, d);
 
-                    let (bus, sid, cwd) = (self.bus.clone(), rec.id.clone(), rec.cwd.clone());
+                    let (bus, sid, cwd) = (self.bus.clone(), rec.id.clone(), rec.cwd);
                     std::thread::spawn(move || {
                         let count = crate::changes::changed_count(Path::new(&cwd));
                         bus.emit(
@@ -2450,35 +2457,70 @@ impl SessionManager {
         }
     }
 
-    /// Replay the next queued launch for `workspace_key` after its session ended.
-    /// Entries without a workspace key wait on the project id; never panics.
-    fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
-        if self.shutting_down.load(Ordering::SeqCst) {
+    /// Starts queued launches the ceilings admit without a session having ended; a no-op when the
+    /// queue is empty or the manager is shutting down.
+    pub fn drain_queue(self: &Arc<Self>) {
+        if self.queue.depth() == 0 {
             return;
         }
-        let entry = {
-            let gate = lock(&self.admission);
-            let Some(candidate) = self.next_queued(workspace_key, project_id) else {
-                return;
-            };
-            let (writer_keys, read_only_keys) = self.running_lane_keys();
-            if crate::queue::admit_lane(
-                workspace_key,
-                queued_read_only(&candidate),
-                queued_writer_group(&candidate).as_deref(),
-                &writer_keys,
-                &read_only_keys,
-            ) == Admission::Queue
-            {
+        self.dequeue_next("", "");
+    }
+
+    /// Replays queued launches after a session ended, while the ceilings admit one; never panics.
+    /// Entries without a workspace key wait on the project id.
+    fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
+        for _ in 0..self.queue.depth() {
+            if self.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            let entry = self.queue.take_next(candidate.admission_key());
-            drop(gate);
-            entry
+            let Some(entry) = self.take_admissible(workspace_key, project_id) else {
+                return;
+            };
+            self.replay_queued(entry);
+        }
+    }
+
+    /// Removes the next queued launch the lane and global ceilings admit, by its own queue id.
+    fn take_admissible(&self, workspace_key: &str, project_id: &str) -> Option<QueuedLaunch> {
+        let gate = lock(&self.admission);
+        let (writer_keys, read_only_keys) = self.running_lane_keys();
+        let gateway = aidp_core::settings::current().gateway.clone();
+        if crate::queue::admit_global(lock(&self.live).len(), gateway.max_live_sessions())
+            == Admission::Queue
+        {
+            return None;
+        }
+        let lane_admits = |key: &str, c: &QueuedLaunch| {
+            crate::queue::admit_lane(
+                key,
+                queued_read_only(c),
+                queued_writer_group(c).as_deref(),
+                &writer_keys,
+                &read_only_keys,
+                gateway.read_only_sessions(),
+            ) == Admission::Start
         };
-        let Some(entry) = entry else {
-            return;
-        };
+        let own = self
+            .next_queued(workspace_key, project_id)
+            .filter(|c| lane_admits(workspace_key, c));
+        let candidate = own.or_else(|| {
+            self.queue.list(None).into_iter().find(|c| {
+                let key = c.workspace_key.clone().or_else(|| {
+                    self.projects
+                        .get(&c.project_id)
+                        .map(|project| project_workspace(&project.path).key())
+                });
+                key.is_some_and(|key| lane_admits(&key, c))
+            })
+        })?;
+        let entry = self.queue.take(&candidate.id);
+        drop(gate);
+        entry
+    }
+
+    /// Starts one taken queue entry and emits its `session.dequeued` outcome.
+    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch) {
+        let project_id = entry.project_id.clone();
         let req = match serde_json::from_value::<StartRequest>(entry.request.clone()) {
             Ok(r) => r,
             Err(e) => {
@@ -2825,28 +2867,38 @@ impl SessionManager {
         let read_only = mode == PERMISSION_MODE_PLAN;
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
-        if crate::queue::admit_lane(
+        let live_sessions = lock(&self.live).len();
+        let gateway = aidp_core::settings::current().gateway.clone();
+        let lane_busy = crate::queue::admit_lane(
             &workspace_key,
             read_only,
             writer_group,
             &writer_keys,
             &read_only_keys,
-        ) == Admission::Queue
+            gateway.read_only_sessions(),
+        ) == Admission::Queue;
+        if lane_busy
+            || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
+                == Admission::Queue
         {
             drop(one_session_per_project_gate);
             let entry = QueuedLaunch {
                 id: new_id(),
                 project_id: project.id.clone(),
-                project_name: project.name.clone(),
+                project_name: project.name,
                 template_id: req.template_id.clone(),
                 target: req.target.clone(),
-                engine: engine.clone(),
+                engine,
                 priority: req.priority.unwrap_or(0),
                 status: SessionStatus::Queued.as_str().to_string(),
                 queued_at: now_iso(),
-                origin: origin.clone(),
+                origin,
                 workspace_key: Some(workspace_key),
-                reason: Some(crate::queue::queue_reason(read_only)),
+                reason: Some(if lane_busy {
+                    crate::queue::queue_reason(read_only)
+                } else {
+                    crate::models::enums::queue_reason::QueueReason::GlobalCeiling
+                }),
                 request: serde_json::to_value(&req)?,
             };
             return Ok(Launch::Queued(Box::new(self.queue.enqueue(entry))));
@@ -2912,9 +2964,9 @@ impl SessionManager {
             provider: Some(launch_provider_id),
             provider_session_id: None,
             project_id: project.id.clone(),
-            project_name: project.name.clone(),
+            project_name: project.name,
             cwd: workspace.path.to_string_lossy().to_string(),
-            engine: engine.clone(),
+            engine,
             template_id: req.template_id.clone(),
             target: req.target.clone(),
             inputs: req.inputs.clone(),

@@ -15,8 +15,11 @@ use super::registry::{
 use super::store::{FlowStore, InboxItem, JournalLine, Runtime, WaitRecord};
 use super::FlowEngineError;
 use crate::models::action_job::ID_SEPARATOR;
-use crate::models::constants::flow_actions::{OUTPUT_CONFLICT, OUTPUT_MERGED};
-use crate::models::constants::flow_facts::LIVE_STATUS_TIMEOUT;
+use crate::models::constants::flow_actions::{
+    ACTION_GH_MERGE, OUTPUT_CONFLICT, OUTPUT_MERGED, WITH_IGNORE_CHECKS,
+};
+use crate::models::constants::flow_facts::{FACT_SHA, LIVE_STATUS_TIMEOUT};
+use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OUTPUT_KEYS};
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
@@ -599,6 +602,28 @@ impl Executor {
         })
     }
 
+    /// The commit a `gh.merge` of an automated step is pinned to when only the approvals policy
+    /// authorizes it: the one the policy read, so a branch that moved since is refused.
+    fn policy_merge_pin(&self, job: &ActionJob) -> Option<String> {
+        let is_merge = job.name == crate::models::constants::flow_actions::ACTION_GH_MERGE;
+        if !is_merge || job.effect_id.starts_with(MANUAL_PREFIX) {
+            return None;
+        }
+        let (_, state) = self.load(&job.key).ok()?;
+        aidp_flows::approval::policy_merge_pin(&state)
+    }
+
+    /// True for a `gh.merge` a human asked by hand or approved: failing checks do not stop it.
+    fn merge_ignores_checks(&self, job: &ActionJob) -> bool {
+        if job.name != ACTION_GH_MERGE {
+            return false;
+        }
+        job.effect_id.starts_with(MANUAL_PREFIX)
+            || self
+                .load(&job.key)
+                .is_ok_and(|(_, state)| aidp_flows::approval::holds_human_approval(&state))
+    }
+
     /// Runs the action. `None` means the workspace stayed busy: the step
     /// stays running and the next reconcile launches the action again.
     fn execute_action(&self, job: &ActionJob) -> Option<ActionOutcome> {
@@ -651,6 +676,14 @@ impl Executor {
         live: bool,
     ) -> BTreeMap<String, Value> {
         let mut with = job.with.clone();
+        if let Some(pinned) = self.policy_merge_pin(job) {
+            with.insert(FACT_SHA.to_string(), Value::String(pinned));
+        }
+        if self.merge_ignores_checks(job) {
+            with.insert(WITH_IGNORE_CHECKS.to_string(), Value::Bool(true));
+        } else {
+            with.remove(WITH_IGNORE_CHECKS);
+        }
         let missing: Vec<String> = placeholders
             .into_iter()
             .filter(|name| !with.contains_key(name))
@@ -1101,6 +1134,7 @@ impl Executor {
             created_at: self.now(),
             resolved_at: None,
             session_id: None,
+            context: inbox_context(state, step),
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1433,17 +1467,13 @@ impl Executor {
                     repo,
                     effect_id: effect,
                     name: step.use_.clone().unwrap_or_default(),
-                    with: step.with.clone(),
+                    with: step.with,
                 });
                 Ok(())
             }
-            (StepKind::Human, StepStatus::WaitingHuman) => self.create_inbox(
-                &repo,
-                &state,
-                &step_id,
-                step.prompt.clone(),
-                step.choices.clone(),
-            ),
+            (StepKind::Human, StepStatus::WaitingHuman) => {
+                self.create_inbox(&repo, &state, &step_id, step.prompt.clone(), step.choices)
+            }
             (StepKind::Wait, StepStatus::WaitingExternal) => {
                 self.reconcile_wait(&repo, &state, &step_id, iteration, &step)
             }
@@ -1559,6 +1589,7 @@ impl Executor {
             created_at: self.now(),
             resolved_at: None,
             session_id: Some(question.session_id.clone()),
+            context: None,
         });
         self.store.save_runtime(repo, &state.key, &runtime)
     }
@@ -1684,6 +1715,35 @@ impl Executor {
         }
         Ok(())
     }
+}
+
+/// Allow-listed outputs of the latest finished step that has some, tagged with that step's id.
+/// None for a budget-held step: its prompt is the budget detail, not a previous step's verdict.
+fn inbox_context(state: &FlowState, gate: &str) -> Option<Value> {
+    if state.steps.get(gate).and_then(|s| s.reason.as_deref())
+        == Some(StepReason::TicketBudget.as_str())
+    {
+        return None;
+    }
+    let (step_id, mut context) = state
+        .steps
+        .iter()
+        .filter(|(id, step)| id.as_str() != gate && step.status == StepStatus::Done)
+        .map(|(id, step)| {
+            let context: serde_json::Map<String, Value> = CONTEXT_OUTPUT_KEYS
+                .iter()
+                .filter_map(|key| Some(((*key).to_string(), step.outputs.get(*key)?.clone())))
+                .collect();
+            (id, step.finished_at.clone(), context)
+        })
+        .filter(|(_, _, context)| !context.is_empty())
+        .max_by(|left, right| left.1.cmp(&right.1))
+        .map(|(id, _, context)| (id, context))?;
+    context.insert(
+        CONTEXT_FROM_STEP.to_string(),
+        Value::String(step_id.clone()),
+    );
+    Some(Value::Object(context))
 }
 
 /// Whether a pull request status document reports the `merged` state.

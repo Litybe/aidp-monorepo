@@ -170,3 +170,44 @@ fn missing_project_directory_is_not_found() {
         .unwrap_err();
     assert!(matches!(error, MemoryError::NotFound(_)));
 }
+
+const OVERSIZED_PATH: &str = "Docs/GameDesign/huge.md";
+const OVERSIZED_LINES: usize = 3000;
+
+fn chunk_count(store: &MemoryStore, pattern: &str) -> i64 {
+    store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM chunks WHERE path LIKE ?1",
+                [pattern],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+}
+
+/// Without the oversized set the vanished pass deletes the chunks and reports one removal.
+#[test]
+fn a_file_over_the_size_cap_keeps_its_indexed_chunks_and_is_not_counted_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = fixture_project(dir.path());
+    write(
+        dir.path(),
+        OVERSIZED_PATH,
+        &"# Huge\nA line of design text that fills the file.\n".repeat(OVERSIZED_LINES),
+    );
+    let store = MemoryStore::open_in_memory().unwrap();
+    run(&store, &project, false);
+    let before = chunk_count(&store, "%huge.md");
+    assert!(before > 0);
+
+    let previous = aidp_core::settings::current();
+    let mut lowered = (*previous).clone();
+    lowered.memory.max_file_bytes = aidp_core::models::constants::settings_limits::MIN_FILE_BYTES;
+    aidp_core::settings::install(lowered);
+    let report = run(&store, &project, false);
+    aidp_core::settings::install((*previous).clone());
+
+    assert_eq!(report.removed, 0);
+    assert_eq!(chunk_count(&store, "%huge.md"), before);
+}

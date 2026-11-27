@@ -5,7 +5,7 @@ tags: [biome, identity, npc, quests, economy, merchant]
 agents: [planner, analyzer, reviewer]
 status: active
 importance: 0.6
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 ---
 
@@ -17,11 +17,11 @@ Visuelle (palette de 3-4 teintes, matériau du sol), mécanique (hazard ou règl
 
 ## Contenu minimum d'un biome
 
-1 sauvegarde, 1 raccourci, 1 salle "vista", 2-3 secrets, 1 mini-boss et/ou 1 boss. Salle de transition à palette mixte à l'entrée et à la sortie, jamais de coupure sèche. Pas plus de 2 salles de même silhouette de suite. Le premier biome est tolérant et enseigne tout le vocabulaire en 30 min au plus (Forgotten Crossroads, Sunken Glades).
+1 sauvegarde, 1 raccourci, 1 salle "vista", 2-3 secrets, au plus 1 mini-boss et 1 boss. Salle de transition à palette mixte à l'entrée et à la sortie, jamais de coupure sèche. Pas plus de 2 salles de même silhouette de suite. Le premier biome est tolérant et enseigne tout le vocabulaire en 30 min au plus (Forgotten Crossroads, Sunken Glades).
 
 ## Tailles indicatives
 
-Avec l'écran 16:9 comme unité : couloir 1x1, standard 2x1 à 2x2, arène 2x2 à 3x2, puits 1x3. Caméra cadrée par salle.
+Avec l'écran 16:9 comme unité : transit 2x1 à 3x1, plateforme, capacité, verrou, save et secret 1x1, combat 2x1 à 2x2, puits 1x2 à 1x3, boss 2 modules de large au moins (cf. `level-design/room-archetypes-and-recipes`). Caméra cadrée par salle.
 
 ## PNJ
 

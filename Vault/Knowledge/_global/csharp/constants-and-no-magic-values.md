@@ -5,7 +5,7 @@ tags: [constants, magic-numbers, const, static-readonly, config]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer, executor, reviewer]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -25,7 +25,7 @@ Une valeur réglable n'est **pas** une constante : elle va dans la configuration
 
 ## Organisation des constantes
 
-Les constantes se groupent par domaine dans `Models/` : `Tags`, `Layers`, `AnimatorParams`, `ShaderProps`, `SceneNames`, `SaveKeys`, `LeaderboardConstants`. Pas de `Constants.cs` géant. Elles se déclarent en tête de fichier. `nameof(...)` remplace un nom de membre écrit en string.
+Les constantes se groupent par domaine dans `Models/` : `TagConstants`, `LayerConstants`, `AnimatorParamConstants`, `ShaderPropConstants`, `SceneNameConstants`, `SaveKeyConstants`, `LeaderboardConstants` (fichiers `*Constants.cs`). Pas de `Constants.cs` géant. Elles se déclarent en tête de fichier. `nameof(...)` remplace un nom de membre écrit en string.
 
 ## Exceptions tolérées
 
@@ -42,9 +42,9 @@ Rechercher dans le code métier : littéraux string de tags/layers/scènes/clés
 ## Cas pratiques
 
 - Tag/layer : `other.CompareTag(Tags.Player)`, `LayerMask.NameToLayer(Layers.Ground)` stocké en `static readonly int`.
-- Paramètre d'Animator : classe `AnimatorParams` avec hash en cache.
-- Clé de sauvegarde : `SaveKeys.PlayerHealth`.
-- Propriété de shader : `ShaderProps.BaseColor = Shader.PropertyToID("_BaseColor")`.
+- Paramètre d'Animator : classe `AnimatorParamConstants` avec hash en cache.
+- Clé de sauvegarde : `SaveKeyConstants.PlayerHealth`.
+- Propriété de shader : `ShaderPropConstants.BaseColor = Shader.PropertyToID("_BaseColor")`.
 - Valeur de gameplay (saut, dash) : ScriptableObject `MovementSettings` exposé par interface, jamais une `const` modifiée à la main dans le code.
 
 ## Pourquoi

@@ -5,7 +5,7 @@ tags: [outline, selout, contour, readability]
 agents: [pixel-art-director, pixel-artist, pixel-fixer, pixel-reviewer]
 status: active
 importance: 0.65
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-art
 ---
 
@@ -17,8 +17,8 @@ Le choix du style de contour (outline) se fait une fois dans le brief et s'appli
 
 | Style | Description | Quand |
 |---|---|---|
-| Noir / très sombre pur | contour uniforme, lisible, look rétro | petits sprites, fonds chargés |
-| Sélectif (sel-out, selective outline) | contour = ton le plus sombre de la ramp du matériau voisin ; plus clair côté lumière, voire absent sur le haut éclairé | rendu plus doux et "pro", sprites 32 px et plus |
+| Sombre uniforme (teinté ; noir pur seulement en style 1-bit/NES) | contour uniforme, lisible, look rétro | petits sprites, fonds chargés |
+| Sélectif (sel-out, selective outline) | contour = ton le plus sombre de la ramp du matériau voisin ; plus clair côté lumière ; exception propre au sel-out : le contour peut être absent sur le haut éclairé, partout ailleurs il reste à 1 px | rendu plus doux et "pro", sprites 32 px et plus |
 | Aucun | séparation par la valeur seulement | décor, fond, tuiles |
 
 Au-dessous de 24 px, un contour plein est conseillé pour la lisibilité. Le noir pur est évité comme couleur d'ombrage (trou visuel) : la couleur de contour d'une palette est un sombre teinté, sauf style 1-bit ou NES.

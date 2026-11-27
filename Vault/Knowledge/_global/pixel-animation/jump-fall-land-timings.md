@@ -5,7 +5,7 @@ tags: [jump, fall, land, squash-stretch, timing]
 agents: [pixel-animator, pixel-art-director, pixel-reviewer]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -17,11 +17,11 @@ Le saut se décompose en tags distincts, chacun avec sa durée ; les tags en bou
 
 | Tag | Frames | ms | Pose |
 |---|---|---|---|
-| `jump_start` | 1-2 | 60-80 | anticipation : squash (-2 en hauteur, +1 en largeur), genoux fléchis, bras en arrière |
-| `jump_up` (boucle) | 1-2 | 100 | stretch (+1-2 en hauteur, -1 en largeur), bras levés, jambes tendues |
-| `jump_apex` | 1-2 | 80-120 | corps compact, jambes repliées, transition (hold) |
+| `jump_start` | 1-2 | 60-80 | anticipation : squash (-2 en hauteur, +2 en largeur), genoux fléchis, bras en arrière |
+| `jump_up` (boucle) | 1-2 | 100 | stretch (+1-2 en hauteur, -1-2 en largeur), bras levés, jambes tendues |
+| `jump_apex` | 1-2 | 100-150 | corps compact, jambes repliées, transition (hold) |
 | `fall` (boucle) | 2 | 100 | bras levés, cheveux/cape vers le haut, 2 frames qui alternent légèrement |
-| `land` | 2-3 | 60 / 80 / 100 | squash fort à l'impact (-2/-3 en hauteur, +1/+2 en largeur) puis retour neutre ; poussière en FX |
+| `land` | 2-3 | 60 / 80 / 100 | squash fort à l'impact (-2 en hauteur, +2 en largeur au plus) puis retour neutre ; poussière en FX |
 
 ## Saut en un seul tag
 
@@ -29,11 +29,11 @@ Si un seul tag `jump` est imposé : anticipation 80 ms, impulsion 60, montée 10
 
 ## Volume conservé
 
-Le squash & stretch conserve le volume : +1 de largeur correspond à -1 de hauteur. Il vaut pour le personnage souple ; une armure ou une caisse (objet rigide) ne se déforme pas, on joue alors sur la pose et la poussière.
+Le squash & stretch conserve le volume : +1 de largeur correspond à -1 de hauteur, dans la plage de ±1-2 px de twelve-principles-in-pixels (jamais plus de 2 px de déformation). Il vaut pour le personnage souple ; une armure ou une caisse (objet rigide) ne se déforme pas, on joue alors sur la pose et la poussière.
 
 ## Ancre et contrôle
 
-L'ancre des pieds est libre pendant le vol : relever `anchorTolerance` pour `anim_audit` sur un saut. À la réception, les pieds reviennent exactement sur la ligne d'ancre et le corps descend de 2-3 px avant de remonter à la pose neutre. Le moteur décide du moment de passage `jump_up` vers `fall` (changement de signe de la vitesse verticale) ; l'animation ne doit pas dépendre d'un temps fixe.
+L'ancre des pieds est libre pendant le vol : relever `anchorTolerance` pour `anim_audit` sur un saut. À la réception, les pieds reviennent exactement sur la ligne d'ancre et le corps descend de 2 px au plus avant de remonter à la pose neutre. Le moteur décide du moment de passage `jump_up` vers `fall` (changement de signe de la vitesse verticale) ; l'animation ne doit pas dépendre d'un temps fixe.
 
 ## Lien gameplay
 

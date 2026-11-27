@@ -6,9 +6,9 @@ paths: []
 tags: []
 refs: []
 confidence: 0.7
-evidence: 1
+evidence: 2
 created: 2026-11-09T22:21:16Z
-updated: 2026-11-09T22:21:16Z
+updated: 2026-11-24T12:00:00Z
 ---
 
 # On a large codebase (aidp: ~100k lines Rust), build a graphify graph first and navigate with graphify query/path/expl...

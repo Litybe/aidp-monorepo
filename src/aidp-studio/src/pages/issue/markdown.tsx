@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type ReactNode, useMemo } from 'react'
 
 /** Artefacts above this size are shown as plain text: a light renderer is for notes, not megabytes. */
 export const MARKDOWN_MAX_CHARS = 200_000
@@ -101,12 +101,14 @@ export function parseMarkdown(source: string): Block[] {
 const HEADING = ['text-lg', 'text-base', 'text-sm', 'text-sm', 'text-xs', 'text-xs']
 
 export function Markdown({ source }: { source: string }) {
+  const tooLarge = source.length > MARKDOWN_MAX_CHARS
+  const blocks = useMemo(() => (tooLarge ? [] : parseMarkdown(source)), [source, tooLarge])
   if (source.length > MARKDOWN_MAX_CHARS) {
     return <pre className="overflow-auto whitespace-pre-wrap text-xs text-ink-soft">{source.slice(0, MARKDOWN_MAX_CHARS)}</pre>
   }
   return (
     <div className="space-y-2 text-sm text-ink-soft">
-      {parseMarkdown(source).map((block, index) => {
+      {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading':
             return (

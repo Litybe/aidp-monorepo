@@ -13,9 +13,9 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T18:21:41Z
-updated: 2026-11-19T18:21:41Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Descriptions d'animation Pixellab : courtes et simples
 
-Garder les descriptions d'animation Pixellab courtes et simples, par exemple « The character climb a ladder, back facing ». Des descriptions détaillées dégradent le rendu des sprites.
+Une phrase anglaise simple par animation, par exemple « The character climb a ladder, back facing ». Pas de description détaillée : elle dégrade le rendu des sprites. Préférence explicite de l'utilisateur, à appliquer à chaque tag d'animation.

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T18:21:41Z
-updated: 2026-11-19T18:21:41Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Pipeline art : pas de tests Unity

@@ -17,6 +17,8 @@ const CONDITION_TEXT: &str = "stages.collect.outputs.report.ok";
 const EMPTY_SETTINGS_YAML: &str = "max_correction_iterations: 2";
 const PARALLEL_SETTINGS_YAML: &str = "max_parallel: 5";
 const ZERO_PARALLEL_SETTINGS_YAML: &str = "max_parallel: 0";
+const HUGE_PARALLEL_SETTINGS_YAML: &str = "max_parallel: 500";
+const LIVE_SESSIONS_CEILING: usize = 4;
 
 fn gates(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| name.to_string()).collect()
@@ -131,6 +133,18 @@ fn shards_drop_the_overflow_when_not_folding() {
 fn few_items_make_one_shard_each() {
     assert_eq!(shard_labels(items(2), 4, true).len(), 2);
     assert!(shard_labels(Vec::new(), 4, true).is_empty());
+}
+
+#[test]
+fn parallel_cap_is_bounded_by_max_live_sessions() {
+    let mut installed = aidp_core::models::system_settings::SystemSettings::default();
+    installed.gateway.max_live_sessions = LIVE_SESSIONS_CEILING;
+    aidp_core::settings::install(installed);
+    assert_eq!(
+        max_parallel(&settings(HUGE_PARALLEL_SETTINGS_YAML)),
+        LIVE_SESSIONS_CEILING
+    );
+    assert_eq!(max_parallel(&settings(PARALLEL_SETTINGS_YAML)), 4);
 }
 
 #[test]

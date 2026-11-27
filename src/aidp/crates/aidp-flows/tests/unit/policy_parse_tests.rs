@@ -1,0 +1,158 @@
+use super::*;
+
+const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
+const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
+const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
+const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
+const HEADER: &str = "version: 1\nrules:\n";
+
+fn refused(rules: &str) -> PolicyError {
+    parse_policy(&format!("{HEADER}{rules}")).expect_err("policy is refused")
+}
+
+#[test]
+fn reads_the_starter_policy() {
+    let policy = parse_policy(STARTER).expect("starter parses");
+    assert_eq!(policy.mode, PolicyMode::Observe);
+    assert_eq!(policy.rules.len(), 2);
+    let first = &policy.rules[0];
+    assert_eq!(first.paths, vec!["**".to_string()]);
+    assert_eq!(first.mode, PolicyMode::Observe);
+    assert_eq!(first.condition, PolicyCondition::Literal(true));
+    let verdict = first.verdict.as_ref().expect("verdict");
+    assert_eq!(verdict.claude, ClaudeVerdict::Comments);
+    assert_eq!(
+        verdict.seats,
+        vec![SeatSet {
+            count: 2,
+            from: vec![PEOPLE_HUMANS.to_string()]
+        }]
+    );
+    let overridden = first.overrides[0]
+        .verdict
+        .as_ref()
+        .expect("override verdict");
+    assert_eq!(overridden.claude, ClaudeVerdict::Approves);
+    assert_eq!(overridden.seats[0].count, 1);
+}
+
+#[test]
+fn resolves_locals_and_use() {
+    let policy = parse_policy(LOCALS).expect("locals parse");
+    let verdict = policy.rules[0]
+        .verdict
+        .as_ref()
+        .expect("verdict copied by use");
+    assert_eq!(verdict.seats.len(), 2);
+    assert_eq!(
+        verdict.seats[0],
+        SeatSet {
+            count: 2,
+            from: vec![PEOPLE_HUMANS.to_string()]
+        }
+    );
+    assert_eq!(
+        verdict.seats[1],
+        SeatSet {
+            count: 1,
+            from: vec!["acme/payments".to_string(), "!pr/authors".to_string()]
+        }
+    );
+}
+
+#[test]
+fn reads_seat_sets_advisory_and_a_rule_mode() {
+    let outsider = parse_policy(OUTSIDER).expect("outsider parses");
+    assert_eq!(outsider.mode, PolicyMode::Enforce);
+    let seats = &outsider.rules[0].verdict.as_ref().expect("verdict").seats;
+    assert_eq!(
+        seats[0].from,
+        vec![PEOPLE_HUMANS.to_string(), "!pr/authors".to_string()]
+    );
+    let observed = parse_policy(RULE_OBSERVE).expect("rule mode parses");
+    assert_eq!(observed.mode, PolicyMode::Enforce);
+    assert_eq!(observed.rules[0].mode, PolicyMode::Observe);
+    assert_eq!(observed.rules[1].mode, PolicyMode::Enforce);
+}
+
+#[test]
+fn zero_seats_is_an_empty_list() {
+    let policy = parse_policy(&format!(
+        "{HEADER}  - {{ purpose: \"p\", paths: [\"**\"], verdict: {{ claude: approves, seats: 0 }} }}\n"
+    ))
+    .expect("parses");
+    assert!(policy.rules[0]
+        .verdict
+        .as_ref()
+        .expect("verdict")
+        .seats
+        .is_empty());
+}
+
+#[test]
+fn refuses_an_unknown_key_anywhere() {
+    assert_eq!(
+        parse_policy("version: 1\nrules: []\nmodes: observe\n"),
+        Err(PolicyError::UnknownKey {
+            at: "policy".to_string(),
+            key: "modes".to_string()
+        })
+    );
+    assert!(matches!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, when: \"true\" }\n"),
+        PolicyError::UnknownKey { key, .. } if key == "when"
+    ));
+    assert!(matches!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments, seat: 1 } }\n"),
+        PolicyError::UnknownKey { key, .. } if key == "seat"
+    ));
+}
+
+#[test]
+fn refuses_bad_values() {
+    let cases = [
+        "  - { paths: [\"**\"], verdict: { claude: comments } }\n",
+        "  - { purpose: \"p\", verdict: { claude: comments } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"] }\n",
+        "  - { purpose: \"p\", paths: [\"!docs/**\"], verdict: { claude: comments } }\n",
+        "  - { purpose: \"p\", paths: [\"infra/\"], verdict: { claude: comments } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: merges } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: blocks, seats: 1 } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments, seats: 17 } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments, seats: [{ count: 0, from: humans }] } }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, mode: watch }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, nested: merge }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, if: \"pr/base <\" }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, override: [{ verdict: { claude: approves } }] }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: comments }, override: [{ if: \"true\" }] }\n",
+        "  - { purpose: \"p\", paths: [\"**\"], use: [\"@missing\"] }\n",
+    ];
+    for rules in cases {
+        assert!(
+            parse_policy(&format!("{HEADER}{rules}")).is_err(),
+            "{rules}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_wrong_version_no_rule_and_a_second_document() {
+    assert!(parse_policy("version: 2\nrules: []\n").is_err());
+    assert!(matches!(
+        parse_policy("version: 1\nrules: []\n"),
+        Err(PolicyError::Missing { key, .. }) if key == KEY_RULES
+    ));
+    assert!(matches!(
+        parse_policy(&format!("{STARTER}---\n{STARTER}")),
+        Err(PolicyError::Yaml(_))
+    ));
+}
+
+#[test]
+fn refuses_locals_that_refer_to_each_other() {
+    let policy = "version: 1\nlocals: { a: \"@b\", b: \"@a\" }\nrules:\n  - { purpose: \"p\", paths: [\"**\"], verdict: \"@a\" }\n";
+    assert!(matches!(
+        parse_policy(policy),
+        Err(PolicyError::Invalid { .. })
+    ));
+}

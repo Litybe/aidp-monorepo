@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Crée sans éditeur Unity les .meta manquants des fichiers ajoutés par une PR sous Assets/.
+"""Crée sans éditeur Unity les .meta manquants des fichiers ajoutés par une PR sous Assets/, ou de tout l'arbre (--all).
 
-Usage : unity_meta.py --repo <checkout> --base <ref de base> [--head HEAD] [--sprite-mode single|multiple]
+Usage : unity_meta.py --repo <checkout> (--base <ref de base> | --all) [--head HEAD] [--sprite-mode single|multiple]
                       [--pivot X,Y] [--slice WxH] [--ppu 16] [--spec spec.json] [--dry-run]
 Sortie : JSON {created, checked, skipped, errors}. Code 0 sans erreur, 2 sur erreur (dépôt illisible, aucun modèle).
 
 Règles :
-- Fichiers ajoutés = `git diff --diff-filter=A <base>...<head>` sous Assets/. Traités : .png, .aseprite, dossiers nouveaux
-  (absents de la base). Les autres extensions sont listées dans `skipped`.
-- Le .meta est une copie d'un .meta réel de la branche de base, même type, dossier le plus proche, avec un nouveau GUID.
+- Fichiers ajoutés = `git diff --diff-filter=A <base>...<head>` sous Assets/. Traités : .png, .aseprite, .cs, .json, dossiers
+  nouveaux (absents de la base). Les autres extensions sont listées dans `skipped`.
+- `--all` : à la place des fichiers ajoutés, tout fichier et dossier suivi sous Assets/ à <head> sans .meta suivi (les noms
+  commençant par `.` ou finissant par `~` sont ignorés, comme par Unity). Les modèles viennent alors de <head> ; --base inutile.
+- Le .meta est une copie d'un .meta réel de la branche de base (de <head> avec --all), même type, dossier le plus proche, avec
+  un nouveau GUID. Le GUID est unique parmi tous ceux de l'arbre et ceux créés pendant l'exécution.
+- .cs : bloc MonoImporter neutre (ordre d'exécution 0, ni icône ni références par défaut). .json : bloc TextScriptImporter.
+  Gabarits fixes, identiques aux .meta réels du projet (Unity 6000.6) hors GUID.
   Un .meta déjà présent n'est jamais réécrit : il est seulement contrôlé (`checked`, avec ses écarts).
 - PNG : réglages du projet imposés (16 pixels par unité, filtre Point, pas de mipmap, textureCompression 0 sur toutes les
   plateformes, bordure nulle, textureType 8), spriteMode et pivot selon la demande ou, à défaut, ceux du modèle.
@@ -22,6 +27,7 @@ Sans dépendance : texte pur, git en sous-processus.
 import argparse
 import fnmatch
 import json
+import os
 import posixpath
 import random
 import re
@@ -36,8 +42,14 @@ SPRITE_MODES = {"single": 1, "multiple": 2}
 ALIGNMENTS = {(0.5, 0.5): 0, (0.0, 1.0): 1, (0.5, 1.0): 2, (1.0, 1.0): 3, (0.0, 0.5): 4, (1.0, 0.5): 5,
               (0.0, 0.0): 6, (0.5, 0.0): 7, (1.0, 0.0): 8}
 CUSTOM_ALIGNMENT = 9
-GENERATED_EXTENSIONS = (".png", ".aseprite")
+GENERATED_EXTENSIONS = (".png", ".aseprite", ".cs", ".json")
 FOLDER_META = "fileFormatVersion: 2\nguid: {guid}\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {{}}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n"
+CS_META = ("fileFormatVersion: 2\nguid: {guid}\nMonoImporter:\n  externalObjects: {{}}\n  serializedVersion: 2\n"
+           "  defaultReferences: []\n  executionOrder: 0\n  icon: {{instanceID: 0}}\n  userData: \n  assetBundleName: \n"
+           "  assetBundleVariant: \n")
+JSON_META = ("fileFormatVersion: 2\nguid: {guid}\nTextScriptImporter:\n  externalObjects: {{}}\n  userData: \n"
+             "  assetBundleName: \n  assetBundleVariant: \n")
+TEXT_METAS = {".cs": CS_META, ".json": JSON_META}
 ASEPRITE_BLANKED = {"animatedSpriteImportData": "[]", "asepriteLayers": "[]", "spriteSheetImportData": "[]"}
 
 
@@ -55,6 +67,24 @@ def git(repo, *args):
 def added_paths(repo, base, head):
     out = git(repo, "diff", "--name-only", "--diff-filter=A", "%s...%s" % (base, head), "--", "Assets")
     return sorted(line.strip() for line in out.splitlines() if line.strip())
+
+
+def ignored(path):
+    """Unity ignore les noms commençant par '.' ou finissant par '~'."""
+    return any(part.startswith(".") or part.endswith("~") for part in path.split("/"))
+
+
+def existing_guids(repo):
+    """Tous les GUID des .meta présents sur disque sous Assets/ (suivis ou non)."""
+    found = set()
+    for folder, _, names in os.walk(posixpath.join(repo, "Assets")):
+        for name in names:
+            if name.endswith(".meta"):
+                with open(posixpath.join(folder, name), encoding="utf-8", errors="replace") as handle:
+                    match = re.search(r"(?m)^guid: ([0-9a-f]+)", handle.read())
+                if match:
+                    found.add(match.group(1))
+    return found
 
 
 def base_tree(repo, base):
@@ -279,24 +309,33 @@ def settings_for(path, defaults, spec):
     return result
 
 
-def run(repo, base, head, defaults, spec, dry_run, seed=None):
+def run(repo, base, head, defaults, spec, dry_run, seed=None, all_mode=False):
     rng = random.Random(seed)
     summary = {"created": [], "checked": [], "skipped": [], "errors": []}
-    added = [p for p in added_paths(repo, base, head) if not p.endswith(".meta")]
-    tree = base_tree(repo, base)
-    known_dirs = base_dirs(tree)
-    used_guids = set()
+    ref = head if all_mode else base
+    tree = base_tree(repo, ref)
+    if all_mode:
+        tracked = set(tree)
+        added = sorted(p for p in tree if not p.endswith(".meta") and not ignored(p) and p + ".meta" not in tracked)
+        known_dirs = {d for d in base_dirs(tree) if d + ".meta" in tracked}
+    else:
+        added = [p for p in added_paths(repo, base, head) if not p.endswith(".meta")]
+        known_dirs = base_dirs(tree)
+    used_guids = existing_guids(repo)
     targets = []
     for path in added:
         if path.endswith(GENERATED_EXTENSIONS):
             targets.append(path)
         else:
-            summary["skipped"].append({"path": path, "reason": "type sans règle (ni .png ni .aseprite)"})
+            summary["skipped"].append({"path": path, "reason": "type sans règle (ni .png, .aseprite, .cs ni .json)"})
         parent = posixpath.dirname(path)
         while parent and parent != "Assets" and parent not in known_dirs:
             if parent not in targets:
                 targets.append(parent)
             parent = posixpath.dirname(parent)
+    if all_mode:  # dossier sans .meta dont tous les fichiers ont le leur
+        targets += sorted(d for d in base_dirs(tree) if d != "Assets" and not ignored(d) and d not in known_dirs
+                          and d not in targets)
     metas = [p for p in tree if p.endswith(".meta")]
     for target in targets:
         meta_path = target + ".meta"
@@ -307,6 +346,7 @@ def run(repo, base, head, defaults, spec, dry_run, seed=None):
         except FileNotFoundError:
             existing = None
         is_png = target.endswith(".png")
+        ext = posixpath.splitext(target)[1]
         cfg = settings_for(target, defaults, spec)
         mode = SPRITE_MODES[cfg["spriteMode"]] if cfg.get("spriteMode") else None
         if existing is not None:
@@ -316,17 +356,22 @@ def run(repo, base, head, defaults, spec, dry_run, seed=None):
         try:
             if is_png:
                 candidates = [m for m in metas if m.endswith(".png.meta")]
-                model_path, model = pick_model(repo, base, target, candidates,
+                model_path, model = pick_model(repo, ref, target, candidates,
                                                lambda t: "TextureImporter:" in t and re.search(r"(?m)^  textureType: 8$", t))
             elif target.endswith(".aseprite"):
                 candidates = [m for m in metas if m.endswith(".aseprite.meta")]
-                model_path, model = pick_model(repo, base, target, candidates, lambda t: "ScriptedImporter:" in t)
+                model_path, model = pick_model(repo, ref, target, candidates, lambda t: "ScriptedImporter:" in t)
+            elif ext in TEXT_METAS:
+                model_path = model = None
             else:
                 candidates = [m for m in metas if m[:-5] in known_dirs]
-                model_path, model = pick_model(repo, base, target, candidates, lambda t: "folderAsset: yes" in t)
+                model_path, model = pick_model(repo, ref, target, candidates, lambda t: "folderAsset: yes" in t)
             # Un dossier neuf peut naitre dans plusieurs PR : le meme GUID evite un conflit add/add.
-            is_asset = is_png or target.endswith(".aseprite")
-            guid = new_guid(used_guids) if is_asset else hashlib.md5(target.encode("utf-8")).hexdigest()
+            if is_png or ext in (".aseprite",) + tuple(TEXT_METAS):
+                guid = new_guid(used_guids)
+            else:
+                guid = hashlib.md5(target.encode("utf-8")).hexdigest()
+                used_guids.add(guid)
             if is_png:
                 if model is None:
                     raise MetaError("aucun .png.meta de sprite dans la base pour %s" % target)
@@ -340,6 +385,8 @@ def run(repo, base, head, defaults, spec, dry_run, seed=None):
                 if model is None:
                     raise MetaError("aucun .aseprite.meta dans la base pour %s" % target)
                 text = aseprite_meta(model, guid)
+            elif ext in TEXT_METAS:
+                text = TEXT_METAS[ext].format(guid=guid)
             else:
                 text = set_guid(model, guid) if model else FOLDER_META.format(guid=guid)
             if model and "\r\n" in model:
@@ -356,7 +403,8 @@ def run(repo, base, head, defaults, spec, dry_run, seed=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default=".")
-    parser.add_argument("--base", required=True)
+    parser.add_argument("--base")
+    parser.add_argument("--all", action="store_true")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--sprite-mode", choices=sorted(SPRITE_MODES))
     parser.add_argument("--pivot")
@@ -365,11 +413,13 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
+        if not args.all and not args.base:
+            raise MetaError("--base requis sans --all")
         defaults = {"spriteMode": args.sprite_mode,
                     "pivot": parse_pair(args.pivot, "pivot") if args.pivot else None,
                     "slice": [int(v) for v in parse_pair(args.slice, "slice")] if args.slice else None}
         spec = json.load(open(args.spec, encoding="utf-8")) if args.spec else {}
-        summary = run(args.repo, args.base, args.head, defaults, spec, args.dry_run)
+        summary = run(args.repo, args.base, args.head, defaults, spec, args.dry_run, all_mode=args.all)
     except (MetaError, OSError, ValueError) as error:
         print(json.dumps({"errors": [{"error": str(error)}]}))
         return 2

@@ -1,0 +1,9 @@
+version: 1
+rules:
+  - purpose: "Docs are approved, still being observed."
+    paths: ["docs/**"]
+    mode: observe
+    verdict: { claude: approves, seats: 0 }
+  - purpose: "Code is approved."
+    paths: ["src/**"]
+    verdict: { claude: approves, seats: 0 }

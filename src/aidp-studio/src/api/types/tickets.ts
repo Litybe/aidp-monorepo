@@ -1,7 +1,7 @@
 // Tickets as `GET /api/tickets` serves them (frontmatter of the ticket note, snake_case where the
 // Rust struct has no rename) plus the C11 fields (camelCase) added by P2 / F1-daemon / P5.
 
-export type TicketRoute = 'code' | 'art' | 'map' | 'doc'
+export type TicketRoute = 'code' | 'art' | 'map' | 'doc' | 'audio'
 
 /** C11: `flowSummary`, null without an active flow. */
 export interface FlowSummary {

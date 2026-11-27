@@ -19,6 +19,7 @@ import {
   kindCounts,
   NO_FILTERS,
   ROUTE_ICON,
+  routeInfo,
   routeOf,
   STATES,
   type Filters,
@@ -36,7 +37,7 @@ const OVERSCAN = 8
 const PILL = 'inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border px-3 text-sm whitespace-nowrap'
 const PILL_OFF = 'border-line-strong text-ink-soft'
 const PILL_ON = 'border-accent bg-accent-soft text-ink'
-const ROUTES: readonly (TicketRoute | '')[] = ['', 'code', 'art', 'map', 'doc']
+const ROUTES: readonly (TicketRoute | '')[] = ['', 'code', 'art', 'map', 'doc', 'audio']
 const TOUCH = 'inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded px-2 text-sm'
 const PRIMARY = `${TOUCH} border border-sky-700 bg-sky-900/40 text-sky-200`
 
@@ -75,7 +76,7 @@ function PrimaryAction({ ticket }: { ticket: Ticket }) {
 }
 
 const MobileCard = memo(function MobileCard({ ticket, onMenu }: { ticket: Ticket; onMenu: (ticket: Ticket) => void }) {
-  const route = ROUTE_ICON[routeOf(ticket)]
+  const route = routeInfo(routeOf(ticket))
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
   const step = flow?.stepId ?? flow?.phase ?? null

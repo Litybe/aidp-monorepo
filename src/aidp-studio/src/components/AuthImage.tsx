@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react'
 import { authFetch, useHasToken } from '../api/auth'
 
 const MAX_CONCURRENT = 3
+const DOWNLOAD_TIMEOUT_MS = 30_000
 let active = 0
 const waiting: Array<() => void> = []
 
@@ -54,10 +55,13 @@ export function AuthImage({ src, alt, ...rest }: Props) {
     if (!hasToken || !visible) return
     const controller = new AbortController()
     let url: string | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
     void (async () => {
       await acquire()
       try {
         if (controller.signal.aborted) return
+        // A timer, not AbortSignal.any/timeout: iOS Safari before 17.4 lacks AbortSignal.any.
+        timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
         const response = await authFetch(src, { signal: controller.signal })
         if (!response.ok) return
         const blob = await response.blob()
@@ -67,10 +71,12 @@ export function AuthImage({ src, alt, ...rest }: Props) {
       } catch {
         // Aborted or unreachable: the placeholder stays.
       } finally {
+        clearTimeout(timer)
         release()
       }
     })()
     return () => {
+      clearTimeout(timer)
       controller.abort()
       if (url) URL.revokeObjectURL(url)
       setBlobUrl(null)

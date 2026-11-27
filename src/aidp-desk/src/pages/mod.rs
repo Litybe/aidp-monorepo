@@ -10,6 +10,7 @@ pub mod memory;
 pub mod sessions;
 pub mod settings;
 mod settings_providers;
+pub mod settings_system;
 pub mod terminal;
 pub mod unity;
 

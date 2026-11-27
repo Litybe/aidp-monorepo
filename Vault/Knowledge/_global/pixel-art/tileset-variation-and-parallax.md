@@ -5,7 +5,7 @@ tags: [tileset, parallax, props, variation, seamless]
 agents: [pixel-art-director, pixel-artist, pixel-reviewer]
 status: active
 importance: 0.65
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-tileset
 ---
 
@@ -41,7 +41,7 @@ Les props (caisses, tonneaux, plantes, lampes) sont des sprites séparés ou des
 
 ## Tuiles animées
 
-Eau, lave, torches : 3-6 frames de 120-200 ms en boucle. L'eau ondule par déplacement de reflets de 1 px, pas par redessin complet. Un défilement torique (décalage qui boucle sur la tuile) garde chaque frame parfaitement raccordée ; le nombre de frames idéal est la taille de tuile divisée par le décalage par frame. Un cycle de palette convient à la lave. Pour un tileset Wang entier, animer seulement la tuile pleine et laisser les transitions fixes, ou superposer une couche d'écume animée.
+Eau et lave : 3-6 frames de 120-200 ms en boucle. L'eau ondule par déplacement de reflets de 1 px, pas par redessin complet. Un défilement torique (décalage qui boucle sur la tuile) garde chaque frame parfaitement raccordée ; le nombre de frames idéal est la taille de tuile divisée par le décalage par frame. Un cycle de palette convient à la lave. Feu, torches et flammes ne sont pas des tuiles d'eau/lave : 4-8 frames de 60-80 ms, voir fx-animation-recipes. Pour un tileset Wang entier, animer seulement la tuile pleine et laisser les transitions fixes, ou superposer une couche d'écume animée.
 
 ## Export
 
