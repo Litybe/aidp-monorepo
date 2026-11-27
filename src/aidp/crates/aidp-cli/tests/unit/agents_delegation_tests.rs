@@ -1,10 +1,14 @@
-use aidp_agents::ProvidersConfig;
+use aidp_agents::{ProviderRunner, ProvidersConfig};
 
 use super::{delegated_launch, persona_body};
 
 const PROVIDERS: &str = include_str!("../fixtures/agent_delegation/providers.json");
 const WORKER: &str = include_str!("../fixtures/agent_delegation/worker.md");
 const ALIAS_PROVIDER: &str = "free";
+const GEMINI_PROVIDER: &str = "gemini";
+const GEMINI_ENV_KEY: &str = "GOOGLE_GENAI_USE_GCA";
+const GEMINI_ENV_VALUE: &str = "true";
+const GEMINI_MODEL: &str = "pro";
 const UNIMPLEMENTED_PROVIDER: &str = "other";
 const UNKNOWN_PROVIDER: &str = "ghost";
 const TIER: &str = "sonnet";
@@ -85,4 +89,67 @@ fn provider_without_the_claude_runner_is_refused() {
 fn persona_body_drops_the_front_matter() {
     assert_eq!(persona_body(WORKER), PERSONA);
     assert_eq!(persona_body(PLAIN_PERSONA), PLAIN_PERSONA);
+}
+
+/// A gemini provider runs the gemini CLI: text output, mapped model, approval mode, its arguments.
+#[test]
+fn gemini_launch_carries_the_model_the_approval_mode_and_the_environment() {
+    let launch = delegated_launch(&config(), GEMINI_PROVIDER, TIER, PERMISSION_MODE, None).unwrap();
+    assert_eq!(launch.runner, ProviderRunner::Gemini);
+    assert_eq!(launch.program, GEMINI_PROVIDER);
+    assert_eq!(
+        launch.arguments,
+        [
+            "--output-format",
+            "text",
+            "--model",
+            GEMINI_MODEL,
+            "--approval-mode",
+            "auto_edit",
+            "--debug"
+        ]
+    );
+    assert_eq!(
+        launch.environment,
+        vec![(GEMINI_ENV_KEY.to_string(), GEMINI_ENV_VALUE.to_string())]
+    );
+    assert_eq!(launch.persona_prefix, None);
+}
+
+/// The permission mode of the task becomes the approval mode through the shared mapping.
+#[test]
+fn gemini_approval_mode_follows_the_permission_mode() {
+    let expected = [
+        ("bypassPermissions", "yolo"),
+        ("plan", "plan"),
+        ("default", "default"),
+        ("dontAsk", "default"),
+    ];
+    for (mode, approval) in expected {
+        let launch = delegated_launch(&config(), GEMINI_PROVIDER, TIER, mode, None).unwrap();
+        assert_eq!(launch.arguments[5], approval, "{mode}");
+    }
+}
+
+/// Gemini has no system-prompt flag: the persona travels in front of the task.
+#[test]
+fn gemini_persona_is_kept_for_the_task_text() {
+    let launch = delegated_launch(
+        &config(),
+        GEMINI_PROVIDER,
+        TIER,
+        PERMISSION_MODE,
+        Some(PERSONA),
+    )
+    .unwrap();
+    assert_eq!(launch.persona_prefix.as_deref(), Some(PERSONA));
+    assert!(!launch.arguments.iter().any(|argument| argument == PERSONA));
+}
+
+/// The claude path still names its own program and keeps the persona in the arguments.
+#[test]
+fn claude_launch_keeps_its_program_and_runner() {
+    let launch = delegated_launch(&config(), ALIAS_PROVIDER, TIER, PERMISSION_MODE, None).unwrap();
+    assert_eq!(launch.runner, ProviderRunner::Claude);
+    assert_eq!(launch.program, "claude");
 }

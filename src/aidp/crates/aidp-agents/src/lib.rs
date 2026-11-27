@@ -13,6 +13,7 @@ pub use models::capabilities::Capabilities;
 pub use models::enums::agent_error::AgentError;
 pub use models::enums::agent_event::AgentEvent;
 pub use models::enums::exit_reason::ExitReason;
+pub use models::enums::gemini_approval_mode::GeminiApprovalMode;
 pub use models::enums::mcp_transport::McpTransport;
 pub use models::enums::permission_policy::PermissionPolicy;
 pub use models::enums::provider_origin::ProviderOrigin;

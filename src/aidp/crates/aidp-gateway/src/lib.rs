@@ -28,6 +28,8 @@ pub mod daemon_lock;
 pub mod dispatcher;
 pub mod doctor;
 pub mod flows;
+pub mod gemini_events;
+pub mod gemini_provider;
 pub mod github_rate_limit;
 pub mod health;
 pub mod http;

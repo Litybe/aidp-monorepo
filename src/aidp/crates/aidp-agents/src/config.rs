@@ -7,6 +7,7 @@ use crate::models::enums::provider_runner::ProviderRunner;
 pub use crate::models::providers_config::ProvidersConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
+pub const GEMINI_PROGRAM: &str = "gemini";
 pub const FAKE_PROVIDER: &str = "fake";
 pub const BUILTIN_PROVIDERS: &[&str] = &[CLAUDE_PROVIDER, FAKE_PROVIDER];
 pub const PROVIDERS_KEY: &str = "providers";
@@ -68,6 +69,13 @@ impl ProvidersConfig {
                 .is_some_and(|entry| entry.runner == Some(ProviderRunner::Claude))
     }
 
+    /// True for every entry declaring `runner: gemini`.
+    pub fn runs_on_gemini(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.runner == Some(ProviderRunner::Gemini))
+    }
+
     /// Environment the sessions of a provider get on top of the daemon's; empty when none is set.
     pub fn env_for(&self, id: &str) -> BTreeMap<String, String> {
         self.entries
@@ -76,8 +84,8 @@ impl ProvidersConfig {
             .unwrap_or_default()
     }
 
-    /// Program a provider runs: its `program`, else `claude` for a claude alias, else its id;
-    /// `None` for `fake`.
+    /// Program a provider runs: its `program`, else `claude` for a claude alias, `gemini` for a
+    /// gemini one, else its id; `None` for `fake`.
     pub fn program_for(&self, id: &str) -> Option<String> {
         if id == FAKE_PROVIDER {
             return None;
@@ -85,6 +93,8 @@ impl ProvidersConfig {
         let configured = self.entries.get(id).and_then(|entry| entry.program.clone());
         let fallback = if self.runs_on_claude(id) {
             CLAUDE_PROVIDER
+        } else if self.runs_on_gemini(id) {
+            GEMINI_PROGRAM
         } else {
             id
         };

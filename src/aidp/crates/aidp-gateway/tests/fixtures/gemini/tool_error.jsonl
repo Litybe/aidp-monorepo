@@ -1,0 +1,2 @@
+{"type":"tool_use","timestamp":"2026-11-27T10:00:02.000Z","tool_name":"run_shell_command","tool_id":"tool-9","parameters":{"command":"false"}}
+{"type":"tool_result","timestamp":"2026-11-27T10:00:02.500Z","tool_id":"tool-9","status":"error","output":"ignored","error":{"type":"execution_failed","message":"Command failed"}}

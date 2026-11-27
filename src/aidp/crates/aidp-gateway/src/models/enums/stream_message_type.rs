@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamMessageType {
+    /// A message of the session itself, such as its `init`.
+    System,
     /// A message originating from the user (a prompt, a reply, an answer).
     User,
     /// A message produced by the assistant.
@@ -20,6 +22,7 @@ impl StreamMessageType {
     /// The wire value serde writes for this variant.
     pub const fn as_str(self) -> &'static str {
         match self {
+            StreamMessageType::System => "system",
             StreamMessageType::User => "user",
             StreamMessageType::Assistant => "assistant",
             StreamMessageType::Result => "result",

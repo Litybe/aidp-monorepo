@@ -801,7 +801,7 @@ pub enum AgentsOp {
     /// Run one task on a provider and print the agent's final reply: how a session hands work
     /// to an agent of another provider. The task is `--prompt`, `--prompt-file`, else stdin.
     Run {
-        /// Provider id of `~/.aidp/config.json`; it must run on Claude Code.
+        /// Provider id of `~/.aidp/config.json`; it must run on Claude Code or the Gemini CLI.
         #[arg(long)]
         provider: String,
         /// Registered agent whose persona the task runs under.

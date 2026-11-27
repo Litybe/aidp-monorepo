@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "default": "claude",
+    "gemini": {
+      "runner": "gemini",
+      "env": { "GOOGLE_GENAI_USE_GCA": "true" },
+      "models": { "fable": "pro", "opus": "pro", "sonnet": "pro", "haiku": "flash" }
+    },
+    "pro-router": { "runner": "gemini", "program": "gemini-nightly" },
+    "other": { "program": "other-cli" }
+  }
+}
