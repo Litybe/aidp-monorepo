@@ -1,4 +1,5 @@
 //! Page « Réglages »: routage, modèles, slots, projet, catalogues, connexion (port of `pages/settings`).
+use super::settings_providers::ProvidersUi;
 use crate::actions::ActionState;
 use crate::api::{
     keys,
@@ -80,6 +81,7 @@ pub struct SettingsPage {
     last_frame: u64,
     routing: Option<RoutingUi>,
     models: Option<ModelsUi>,
+    providers: ProvidersUi,
     from: String,
     url: String,
     token: String,
@@ -87,7 +89,7 @@ pub struct SettingsPage {
 }
 
 /// A select over `ids` (+ the current value when the catalog does not know it). `Some` when changed.
-fn pick(
+pub(super) fn pick(
     ui: &mut Ui,
     salt: impl std::hash::Hash,
     current: &str,
@@ -112,12 +114,12 @@ fn pick(
     out
 }
 
-fn strs(a: &[&str]) -> Vec<String> {
+pub(super) fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
 /// Save outcome line: error (with the daemon's validation messages), or what was saved.
-fn status_ui(ui: &mut Ui, state: &ActionState, saved: &str) {
+pub(super) fn status_ui(ui: &mut Ui, state: &ActionState, saved: &str) {
     match state {
         ActionState::Failed(e) => {
             ui.colored_label(Tone::Danger.color(), e.to_string());
@@ -140,7 +142,7 @@ fn saved_text(reply: &Value) -> String {
     }
 }
 
-fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(title).family(crate::theme::bold_family()));
@@ -187,6 +189,7 @@ impl SettingsPage {
             .show(ui, |ui| {
                 self.routing_card(ui, cx);
                 self.models_card(ui, cx);
+                self.providers.card(ui, cx);
                 slots_card(ui, cx);
                 project_card(ui, cx);
                 catalog_card(ui, cx);
