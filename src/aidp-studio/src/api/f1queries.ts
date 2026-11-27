@@ -32,6 +32,8 @@ export const f1Keys = {
   runFile: (id: string, path: string) => [...queryKeys.runs, 'file', id, path] as const,
   run: (id: string) => [...queryKeys.runs, 'detail', id] as const,
   session: (id: string) => [...queryKeys.sessions, 'one', id] as const,
+  remoteSessions: ['remote-sessions'] as const,
+  githubRepos: ['github', 'repos'] as const,
   capabilities: ['capabilities'] as const,
 }
 
@@ -109,6 +111,47 @@ export function useSession(id: string | null) {
     queryKey: f1Keys.session(id ?? ''),
     queryFn: ({ signal }) => apiGet<SessionInfo>(`/sessions/${encodeURIComponent(id ?? '')}`, signal),
     enabled: id !== null,
+    ...NO_RETRY,
+  })
+}
+
+export interface RemoteSession {
+  id: string
+  projectId: string
+  projectName: string
+  cwd: string
+  name: string
+  status: 'starting' | 'running' | 'exited' | 'failed'
+  url?: string
+  startedAt?: string
+  endedAt?: string
+  error?: string
+}
+
+export interface GithubRepo {
+  nameWithOwner: string
+  name: string
+  description?: string
+  isPrivate: boolean
+  updatedAt: string
+  projectId?: string
+}
+
+/** Claude Code Remote Control sessions of every project, newest first; no push event, so it polls. */
+export function useRemoteSessions() {
+  return useQuery({
+    queryKey: f1Keys.remoteSessions,
+    queryFn: ({ signal }) => apiGet<RemoteSession[]>('/remote-sessions', signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon has no remote-session SSE event yet
+    refetchInterval: (query) => (query.state.data?.some((entry) => entry.status === 'starting') ? 3000 : 15000),
+  })
+}
+
+/** Repos of the GitHub account (`projectId` set when already a registered project). */
+export function useGithubRepos() {
+  return useQuery({
+    queryKey: f1Keys.githubRepos,
+    queryFn: ({ signal }) => apiGet<GithubRepo[]>('/github/repos', signal),
     ...NO_RETRY,
   })
 }

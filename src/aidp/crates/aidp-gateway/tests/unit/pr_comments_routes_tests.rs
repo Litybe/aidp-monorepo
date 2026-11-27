@@ -46,7 +46,7 @@ fn boot_daemon(vault_root: PathBuf) -> Daemon {
     let listener = TcpListener::bind((LOOPBACK, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = HttpConfig {
-        state_dir: state_dir.clone(),
+        state_dir,
         vault_root,
         hook_token: "hook-secret".to_string(),
         ui_token: "ui-secret".to_string(),

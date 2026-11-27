@@ -47,7 +47,7 @@ pub trait Git: SharedPort {
 /// any failure or empty output. Trims only the trailing newline: a porcelain
 /// status line may start with a significant space.
 pub(crate) fn run_git_capture(workspace: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new(GIT_PROGRAM)
+    let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
         .args(args)
         .current_dir(workspace)
         .output()
@@ -87,7 +87,7 @@ impl Git for GitCli {
         if let Some(s) = since {
             args.push(format!("--since={s}"));
         }
-        let output = Command::new(GIT_PROGRAM)
+        let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
             .args(&args)
             .current_dir(workspace)
             .output()
@@ -112,7 +112,7 @@ impl Git for GitCli {
     }
 
     fn last_commit_date(&self, workspace: &Path, file: &str) -> Option<String> {
-        let output = Command::new(GIT_PROGRAM)
+        let output = Command::new(crate::program::configured_now(GIT_PROGRAM))
             .arg(GIT_DIR_FLAG)
             .arg(workspace)
             .arg(LOG)
@@ -130,7 +130,7 @@ impl Git for GitCli {
     }
 
     fn is_usable(&self, workspace: &Path) -> bool {
-        Command::new(GIT_PROGRAM)
+        Command::new(crate::program::configured_now(GIT_PROGRAM))
             .arg(GIT_DIR_FLAG)
             .arg(workspace)
             .arg(REV_PARSE)
@@ -141,7 +141,7 @@ impl Git for GitCli {
     }
 
     fn worktree_list(&self, workspace: &Path) -> Vec<PathBuf> {
-        let output = match Command::new(GIT_PROGRAM)
+        let output = match Command::new(crate::program::configured_now(GIT_PROGRAM))
             .args([WORKTREE, LIST, PORCELAIN_FLAG])
             .current_dir(workspace)
             .output()

@@ -60,6 +60,15 @@ const PROVIDER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Program run to probe the Claude login.
 const CLAUDE_PROGRAM: &str = "claude";
 
+/// The `claude` program to probe: a non-blank `AIDP_CLAUDE_BIN` value, else `claude`.
+fn claude_program(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(CLAUDE_PROGRAM)
+        .to_string()
+}
+
 /// Arguments of the Claude login probe.
 const CLAUDE_AUTH_STATUS_ARGS: [&str; 2] = ["auth", "status"];
 
@@ -485,7 +494,8 @@ fn cached_login_probe() -> ProbeOutcome {
 
 /// Run `claude auth status`, bounded by `PROBE_TIMEOUT`.
 fn probe_claude_login() -> ProbeOutcome {
-    let mut cmd = Command::new(CLAUDE_PROGRAM);
+    let configured = std::env::var(crate::models::constants::process::CLAUDE_BIN_ENV).ok();
+    let mut cmd = Command::new(claude_program(configured.as_deref()));
     cmd.args(CLAUDE_AUTH_STATUS_ARGS);
     run_bounded_with(cmd, PROBE_TIMEOUT)
 }

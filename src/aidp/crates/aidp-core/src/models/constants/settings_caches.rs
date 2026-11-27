@@ -1,0 +1,12 @@
+//! Defaults of the `caches:` section of `config.yaml`.
+
+pub const DEFAULT_PR_STATUS_TTL_MS: i64 = 20_000;
+pub const DEFAULT_PR_RULES_TTL_MS: i64 = 3_600_000;
+pub const DEFAULT_SQUAD_TTL_MS: i64 = 120_000;
+pub const DEFAULT_WORKTREES_TTL_SECONDS: u64 = 20;
+pub const DEFAULT_TICKET_PR_TTL_SECONDS: u64 = 30;
+pub const DEFAULT_CATALOG_TTL_SECONDS: u64 = 30;
+pub const DEFAULT_MEMORY_TTL_SECONDS: u64 = 10;
+pub const DEFAULT_SWR_MAX_ENTRIES: usize = 256;
+pub const DEFAULT_TEMPLATE_CATALOG_REFRESH_MS: i64 = 300_000;
+pub const DEFAULT_MERGE_PROBE_INTERVAL_MS: i64 = 600_000;

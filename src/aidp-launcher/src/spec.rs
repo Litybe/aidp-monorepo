@@ -55,6 +55,13 @@ pub fn daemon_spec(cfg: &Config, token: Option<&str>) -> Spec {
         }
         args.push("--bind".into());
         args.push("0.0.0.0".into());
+        // Origin of the Android app's webview (src/aidp-android); an inherited value wins.
+        if std::env::var_os("AIDP_ALLOWED_ORIGINS").is_none() {
+            env.push((
+                "AIDP_ALLOWED_ORIGINS".into(),
+                "http://tauri.localhost".into(),
+            ));
+        }
     }
     let dir = Path::new(&cfg.gateway_dir);
     Spec {
@@ -423,8 +430,47 @@ pub fn ensure_token(path: &Path) -> std::io::Result<String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, &t)?;
+    write_private(path, &t)?;
     Ok(t)
+}
+
+/// Mode of the token file on unix: owner read/write only.
+#[cfg(unix)]
+const TOKEN_FILE_MODE: u32 = 0o600;
+
+/// Writes `text` to `path` atomically on every platform: a sibling temp file with a unique name is
+/// written, then renamed over the target, so a failed write leaves the previous content intact.
+/// On unix the temp file is created with mode 0600. On Windows no ACL is changed: the file
+/// inherits the ACL of its directory (the per-user profile or install directory).
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(TOKEN_FILE_MODE);
+    }
+    let result = opts.open(&tmp).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 impl Spec {
@@ -530,6 +576,10 @@ mod tests {
             ]
         );
         assert_eq!(env_of(&s, "AIDP_UI_TOKEN"), Some("tok"));
+        assert_eq!(
+            env_of(&s, "AIDP_ALLOWED_ORIGINS"),
+            Some("http://tauri.localhost")
+        );
         assert_eq!(env_of(&s, "AIDP_GATEWAY_DIR"), Some("D:\\AIDP\\gateway"));
         assert_eq!(env_of(&s, "AIDP_SKILL_ROOT"), Some("D:\\AIDP\\skill"));
         assert_eq!(env_of(&s, "AIDP_VAULT"), Some("D:\\AIDP\\Vault"));
@@ -559,6 +609,7 @@ mod tests {
         let s = daemon_spec(&cfg, Some("tok"));
         assert_eq!(s.args, ["gateway", "serve", "--ui-dir", &cfg.ui_dir]);
         assert_eq!(env_of(&s, "AIDP_UI_TOKEN"), None);
+        assert_eq!(env_of(&s, "AIDP_ALLOWED_ORIGINS"), None);
     }
 
     #[test]
@@ -666,6 +717,44 @@ mod tests {
         assert_eq!(ensure_token(&p).unwrap(), t);
         std::fs::write(&p, "abc\n").unwrap();
         assert_eq!(ensure_token(&p).unwrap(), "abc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("aidp-launcher-mode-{}", std::process::id()));
+        let p = d.join("ui-token.txt");
+        let _ = std::fs::remove_dir_all(&d);
+        ensure_token(&p).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&p), 0o600);
+        std::fs::write(&p, "").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        ensure_token(&p).unwrap();
+        assert_eq!(mode(&p), 0o600);
+    }
+
+    #[test]
+    fn failed_write_creates_nothing() {
+        let d = std::env::temp_dir().join(format!("aidp-launcher-wp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = d.join("missing").join("f.json");
+        assert!(write_private(&p, "x").is_err());
+        assert!(!d.exists());
+    }
+
+    #[test]
+    fn write_replaces_content_without_leftovers() {
+        let d = std::env::temp_dir().join(format!("aidp-launcher-wp-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("f.json");
+        write_private(&p, "old").unwrap();
+        write_private(&p, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn tmpdir(name: &str) -> PathBuf {

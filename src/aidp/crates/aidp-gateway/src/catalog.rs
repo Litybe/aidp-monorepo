@@ -6,13 +6,13 @@ use crate::models::catalog_template::CatalogTemplate;
 use crate::models::catalog_validation::CatalogValidation;
 use crate::models::catalog_write_request::CatalogWriteRequest;
 use crate::models::constants::catalog::*;
-use crate::models::constants::swr_cache::CATALOG_TTL;
 use crate::models::native_error_body::NativeErrorBody;
 pub use crate::models::pipeline_catalog::PipelineCatalog;
 use crate::models::{ApiError, FlowReply};
 use crate::session_error::SessionError;
 use crate::swr_cache::SwrCache;
 use aidp_core::pipeline::{self, Pipeline, MAX_PIPELINE_BYTES};
+use aidp_core::settings::current;
 use aidp_flows::FlowDef;
 use serde::Serialize;
 use serde_json::Value;
@@ -29,7 +29,7 @@ type ReadKey = (PathBuf, String);
 /// The answers of the catalogue reads, refreshed in the background once stale.
 fn read_cache() -> &'static SwrCache<ReadKey, FlowReply> {
     static CACHE: OnceLock<SwrCache<ReadKey, FlowReply>> = OnceLock::new();
-    CACHE.get_or_init(|| SwrCache::new(CATALOG_TTL))
+    CACHE.get_or_init(|| SwrCache::live(|| current().caches.catalog_ttl()))
 }
 
 impl PipelineCatalog {

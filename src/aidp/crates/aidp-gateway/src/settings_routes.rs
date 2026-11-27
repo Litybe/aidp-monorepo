@@ -6,11 +6,16 @@
 use crate::http::App;
 use crate::models::budget_settings::BudgetSettings;
 use crate::models::constants::settings::{
-    BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS, CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS,
-    DEFAULTS_KEYS, EVENT_SECTION_KEY, EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_MATCH,
-    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_TRACK,
-    MAX_PERCENT, REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SETTINGS_SEGMENT, TEMP_SUFFIX,
-    TRACK_NAMES,
+    AGENT_EMBEDDING_FIELD, AGENT_MODEL_FIELDS, BUDGET_FIELDS, CONFIG_FILE, CRITERIA_LIST_KEYS,
+    CRITERIA_REGEX_KEY, CRITERIA_TEXT_KEYS, DEFAULTS_KEYS, EVENT_SECTION_KEY,
+    EVENT_SETTINGS_CHANGED, KEY_CHANGED, KEY_DEFAULTS, KEY_LIMITS, KEY_MATCH, KEY_MAX, KEY_MIN,
+    KEY_MODELS, KEY_RELOAD_REQUIRED, KEY_REPOS, KEY_ROUTE, KEY_RULES, KEY_SERVICE, KEY_STORED,
+    KEY_SYSTEM, KEY_TRACK, KEY_UNKNOWN, MAX_PERCENT, MEMORY_CHUNK_FIELD, MEMORY_OVERLAP_FIELD,
+    MESSAGE_ABOVE_MAX, MESSAGE_BELOW_MIN, MESSAGE_FOLDER_NAME, MESSAGE_MODEL_NAME,
+    MESSAGE_NEGATIVE, MESSAGE_NOT_WHOLE, MESSAGE_OVERLAP, MESSAGE_RATIO, MESSAGE_READ_ONLY,
+    REPO_KEYS, ROUTING_FILE, ROUTING_SECTIONS, SECTION_AGENTS, SECTION_MEMORY, SETTINGS_SEGMENT,
+    SYSTEM_RATIO_PATHS, SYSTEM_READ_ONLY_SECTION, SYSTEM_RESTART_SECTION, SYSTEM_SECTIONS,
+    TEMP_SUFFIX, TRACK_NAMES,
 };
 use crate::models::enums::{ApiStatus, FieldKind, SettingsFailure, SettingsSection};
 use crate::models::models_settings::ModelsSettings;
@@ -19,6 +24,8 @@ use crate::settings_yaml::{apply_to_value, patch_leaves, replace_section, LeafEd
 use crate::sync::lock;
 use aidp_core::model_policy::{load_policy, ModelPolicy};
 use aidp_core::models::enums::ModelTier;
+use aidp_core::models::system_settings::SystemSettings;
+use aidp_core::settings::{Limit, LIMITS};
 use aidp_tickets::config::{self, Config, RepoRoute, Routing};
 use aidp_tickets::models::enums::BudgetRoute;
 use aidp_tickets::models::token_amount::TokenAmount;
@@ -69,6 +76,10 @@ pub fn handle(app: &App, method: &Method, path: &str, body: &Value) -> Option<(u
                     EVENT_SETTINGS_CHANGED,
                     json!({ EVENT_SECTION_KEY: section.as_str() }),
                 );
+                if section == SettingsSection::System {
+                    // A raised session ceiling starts the launches it now admits.
+                    app.sessions.drain_queue();
+                }
             }
             (STATUS_OK, value)
         }
@@ -86,6 +97,10 @@ fn read(vault: &Path, section: SettingsSection) -> Result<Value, SettingsFailure
         SettingsSection::Budget => {
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
             to_json(&BudgetSettings::from(&config::load(vault)))
+        }
+        SettingsSection::System => {
+            ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
+            system_reply(vault)
         }
         SettingsSection::Models => {
             ensure_config_readable(&todo_file(vault, CONFIG_FILE))?;
@@ -122,9 +137,12 @@ fn write(vault: &Path, section: SettingsSection, body: &Value) -> Outcome {
         SettingsSection::Routing => write_routing(vault, body)?,
         SettingsSection::Budget => write_budget(vault, body)?,
         SettingsSection::Models => write_models(vault, body)?,
+        SettingsSection::System => write_system(vault, body)?,
     };
     if let Some(object) = reply.as_object_mut() {
-        object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(false));
+        object
+            .entry(KEY_RELOAD_REQUIRED.to_string())
+            .or_insert(Value::Bool(false));
         object.insert(KEY_CHANGED.to_string(), Value::Bool(changed));
     }
     Ok((reply, changed))
@@ -543,7 +561,7 @@ fn normalize_repo(name: &str, entry: &Value, issues: &mut Vec<SettingIssue>) -> 
                 Some(route) => {
                     result.insert(key.clone(), json!(route.as_str()));
                 }
-                None => issues.push(issue(path, "must be code, art, map or doc")),
+                None => issues.push(issue(path, "must be code, art, map, doc or audio")),
             }
         } else if blank(child) {
             issues.push(issue(path, "must be a non-empty text"));
@@ -689,7 +707,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
         let Some(known) = BudgetRoute::parse(route) else {
             issues.push(issue(
                 route_path,
-                "unknown route, expected code, art, map or doc",
+                "unknown route, expected code, art, map, doc or audio",
             ));
             continue;
         };
@@ -744,6 +762,313 @@ fn write_models(vault: &Path, body: &Value) -> Outcome {
         ))))?,
         changed,
     ))
+}
+
+/// The settings in force (the file passed through the accessors), as stored, their defaults, ranges and unknown keys.
+fn system_reply(vault: &Path) -> Result<Value, SettingsFailure> {
+    let stored = config::load(vault).system();
+    Ok(json!({
+        KEY_SYSTEM: to_json(&stored.effective())?,
+        KEY_STORED: to_json(&stored)?,
+        KEY_DEFAULTS: to_json(&SystemSettings::default())?,
+        KEY_LIMITS: limits_json(),
+        KEY_UNKNOWN: config::unknown_system_settings(vault),
+    }))
+}
+
+/// The range of every numeric setting, nested like `system`.
+fn limits_json() -> Value {
+    let mut root = Map::new();
+    for entry in LIMITS {
+        let leaf = match entry.limit {
+            Limit::Whole(bound) => json!({ KEY_MIN: bound.min, KEY_MAX: bound.max }),
+            Limit::Real { min, max } => json!({ KEY_MIN: min, KEY_MAX: max }),
+        };
+        let Some((last, parents)) = entry.path.split_last() else {
+            continue;
+        };
+        let mut node = &mut root;
+        for key in parents {
+            node = node
+                .entry(*key)
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .expect("limits parents are objects");
+        }
+        node.insert((*last).to_string(), leaf);
+    }
+    Value::Object(root)
+}
+
+/// Reports every number of `patch` outside its range; ratios have their own check.
+fn check_limits(patch: &Value, issues: &mut Vec<SettingIssue>) {
+    for entry in LIMITS {
+        let path = entry.path.join(".");
+        if SYSTEM_RATIO_PATHS.contains(&path.as_str()) {
+            continue;
+        }
+        let Some(Value::Number(number)) =
+            entry.path.iter().try_fold(patch, |node, key| node.get(key))
+        else {
+            continue;
+        };
+        // Negative and above-max values get their own message below or in `walk_numbers`.
+        if let Limit::Whole(bound) = entry.limit {
+            let fraction = number.as_u64().is_none()
+                && number
+                    .as_f64()
+                    .is_some_and(|value| value >= 0.0 && value <= bound.max as f64);
+            if fraction {
+                issues.push(issue(path, MESSAGE_NOT_WHOLE));
+                continue;
+            }
+        }
+        let above = match entry.limit {
+            Limit::Whole(bound) => number.as_u64().map_or_else(
+                || {
+                    number
+                        .as_f64()
+                        .is_some_and(|value| value > bound.max as f64)
+                },
+                |value| value > bound.max,
+            ),
+            Limit::Real { max, .. } => number.as_f64().is_some_and(|value| value > max),
+        };
+        let below = match entry.limit {
+            Limit::Whole(bound) => number.as_u64().is_some_and(|value| value < bound.min),
+            Limit::Real { min, .. } => number
+                .as_f64()
+                .is_some_and(|value| value >= 0.0 && value < min),
+        };
+        if below {
+            let min = match entry.limit {
+                Limit::Whole(bound) => bound.min.to_string(),
+                Limit::Real { min, .. } => min.to_string(),
+            };
+            issues.push(issue(path.clone(), format!("{MESSAGE_BELOW_MIN} {min}")));
+        }
+        if above {
+            let max = match entry.limit {
+                Limit::Whole(bound) => bound.max.to_string(),
+                Limit::Real { max, .. } => max.to_string(),
+            };
+            issues.push(issue(path, format!("{MESSAGE_ABOVE_MAX} {max}")));
+        }
+    }
+}
+
+/// Reports every key of `received` that `current` does not have; objects recurse.
+fn unknown_system_keys(
+    prefix: &mut Vec<String>,
+    received: &Value,
+    current: &Value,
+    issues: &mut Vec<SettingIssue>,
+) {
+    let (Some(received), Some(current)) = (received.as_object(), current.as_object()) else {
+        return;
+    };
+    for (key, child) in received {
+        prefix.push(key.clone());
+        match current.get(key) {
+            None => issues.push(issue(prefix.join("."), "unknown setting")),
+            Some(known) if known.is_object() && !child.is_object() => {
+                issues.push(issue(prefix.join("."), "must be an object"));
+            }
+            Some(known) => unknown_system_keys(prefix, child, known, issues),
+        }
+        prefix.pop();
+    }
+}
+
+fn merge_json(target: &mut Value, patch: &Value) {
+    match (target, patch) {
+        (Value::Object(target), Value::Object(patch)) => {
+            for (key, child) in patch {
+                match target.get_mut(key) {
+                    Some(slot) => merge_json(slot, child),
+                    None => {
+                        target.insert(key.clone(), child.clone());
+                    }
+                }
+            }
+        }
+        (slot, patch) => *slot = patch.clone(),
+    }
+}
+
+fn walk_numbers(prefix: &mut Vec<String>, value: &Value, issues: &mut Vec<SettingIssue>) {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                prefix.push(key.clone());
+                walk_numbers(prefix, child, issues);
+                prefix.pop();
+            }
+        }
+        Value::Number(number) if number.as_f64().is_none_or(|n| !n.is_finite() || n < 0.0) => {
+            issues.push(issue(prefix.join("."), MESSAGE_NEGATIVE));
+        }
+        _ => {}
+    }
+}
+
+fn is_model_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn is_folder_name(name: &str) -> bool {
+    is_model_name(name) && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+}
+
+/// Value rules of a `system` patch; `programs` may only be echoed unchanged, raw or effective.
+fn validate_system_values(
+    patch: &Value,
+    current: &Value,
+    effective: &Value,
+    issues: &mut Vec<SettingIssue>,
+) {
+    if let Some(programs) = patch
+        .get(SYSTEM_READ_ONLY_SECTION)
+        .and_then(Value::as_object)
+    {
+        for (key, value) in programs {
+            let echoed = |source: &Value| {
+                source
+                    .get(SYSTEM_READ_ONLY_SECTION)
+                    .and_then(|c| c.get(key))
+                    == Some(value)
+            };
+            if !echoed(current) && !echoed(effective) {
+                issues.push(issue(
+                    format!("{SYSTEM_READ_ONLY_SECTION}.{key}"),
+                    MESSAGE_READ_ONLY,
+                ));
+            }
+        }
+    }
+    walk_numbers(&mut Vec::new(), patch, issues);
+    check_limits(patch, issues);
+    for path in SYSTEM_RATIO_PATHS {
+        let found = path
+            .split('.')
+            .try_fold(patch, |node, key| node.get(key))
+            .and_then(Value::as_f64);
+        if found.is_some_and(|ratio| !(0.0..=1.0).contains(&ratio)) {
+            issues.push(issue(path, MESSAGE_RATIO));
+        }
+    }
+    let Some(agents) = patch.get(SECTION_AGENTS) else {
+        return;
+    };
+    for field in AGENT_MODEL_FIELDS {
+        if agents
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|name| !is_model_name(name))
+        {
+            issues.push(issue(
+                format!("{SECTION_AGENTS}.{field}"),
+                MESSAGE_MODEL_NAME,
+            ));
+        }
+    }
+    if agents
+        .get(AGENT_EMBEDDING_FIELD)
+        .and_then(Value::as_str)
+        .is_some_and(|name| !is_folder_name(name))
+    {
+        issues.push(issue(
+            format!("{SECTION_AGENTS}.{AGENT_EMBEDDING_FIELD}"),
+            MESSAGE_FOLDER_NAME,
+        ));
+    }
+}
+
+fn normalize_system(
+    body: &Value,
+    current: &Value,
+    effective: &Value,
+) -> Result<SystemSettings, Vec<SettingIssue>> {
+    let Some(patch) = body
+        .as_object()
+        .and_then(|object| object.get(KEY_SYSTEM))
+        .filter(|patch| patch.is_object())
+    else {
+        return Err(vec![issue(
+            KEY_SYSTEM,
+            "the body must be an object with a system object",
+        )]);
+    };
+    let mut issues: Vec<SettingIssue> = body
+        .as_object()
+        .into_iter()
+        .flat_map(|object| object.keys())
+        .filter(|key| key.as_str() != KEY_SYSTEM)
+        .map(|key| issue(key.clone(), "unknown setting"))
+        .collect();
+    unknown_system_keys(&mut vec![], patch, current, &mut issues);
+    if issues.is_empty() {
+        validate_system_values(patch, current, effective, &mut issues);
+    }
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+    let mut writable = patch.clone();
+    if let Some(object) = writable.as_object_mut() {
+        object.remove(SYSTEM_READ_ONLY_SECTION);
+    }
+    let mut merged = current.clone();
+    merge_json(&mut merged, &writable);
+    let settings = serde_json::from_value::<SystemSettings>(merged)
+        .map_err(|error| vec![issue(KEY_SYSTEM, error.to_string())])?;
+    let touched = patch.get(SECTION_MEMORY).is_some_and(|memory| {
+        memory.get(MEMORY_CHUNK_FIELD).is_some() || memory.get(MEMORY_OVERLAP_FIELD).is_some()
+    });
+    if touched
+        && settings.memory.markdown_overlap_chars as u64
+            >= settings.memory.markdown_max_chars() as u64
+    {
+        return Err(vec![issue(
+            format!("{SECTION_MEMORY}.{MEMORY_OVERLAP_FIELD}"),
+            MESSAGE_OVERLAP,
+        )]);
+    }
+    Ok(settings)
+}
+
+fn write_system(vault: &Path, body: &Value) -> Outcome {
+    let file = todo_file(vault, CONFIG_FILE);
+    let _guard = lock(&WRITE_LOCK);
+    ensure_config_readable(&file)?;
+    let before = config::load(vault).system();
+    let before_json = to_json(&before)?;
+    let effective_json = to_json(&before.effective())?;
+    let updated =
+        normalize_system(body, &before_json, &effective_json).map_err(SettingsFailure::Issues)?;
+    let after_json = to_json(&updated)?;
+    let mut changes = Vec::new();
+    for key in SYSTEM_SECTIONS {
+        if before_json.get(key) != after_json.get(key) {
+            let value = serde_yaml::to_value(&after_json[key])
+                .map_err(|error| failure(ApiStatus::Internal, error))?;
+            changes.push((key, Some(value)));
+        }
+    }
+    let changed = !changes.is_empty();
+    if changed {
+        rewrite_sections(&file, config::default_yaml(), &changes)?;
+    }
+    let restart = before_json.get(SYSTEM_RESTART_SECTION) != after_json.get(SYSTEM_RESTART_SECTION)
+        || before_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD)
+            != after_json[SECTION_AGENTS].get(AGENT_EMBEDDING_FIELD);
+    config::apply_system_settings(vault);
+    let mut reply = system_reply(vault)?;
+    if let Some(object) = reply.as_object_mut() {
+        object.insert(KEY_RELOAD_REQUIRED.to_string(), Value::Bool(restart));
+    }
+    Ok((reply, changed))
 }
 
 #[cfg(test)]

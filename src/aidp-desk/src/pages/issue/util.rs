@@ -75,7 +75,15 @@ pub fn wrapped_label(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32
 pub fn markdown(ui: &mut Ui, cache: &mut CommonMarkCache, src: &str) {
     match md_mode(src) {
         MdMode::Rich(s) => {
-            CommonMarkViewer::new().show(ui, cache, s);
+            // Text wraps at card width (`set_max_width`); wide tables/code overflow into a horizontal scroll.
+            let w = ui.available_width();
+            egui::ScrollArea::horizontal()
+                .id_salt("md-scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_max_width(w);
+                    CommonMarkViewer::new().show(ui, cache, s);
+                });
         }
         MdMode::Plain(s) => {
             let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -138,6 +146,16 @@ pub fn status_dot(ui: &mut Ui, status: IconStatus) {
                 );
             }
         }
+    }
+}
+
+/// Bar of a horizontal `ScrollArea`: hidden when the area starts below the visible region (egui would
+/// otherwise pull its bar into the clip rect and let it steal the viewport-bottom bar).
+pub fn hbar(ui: &Ui) -> egui::scroll_area::ScrollBarVisibility {
+    if ui.cursor().top() >= ui.clip_rect().bottom() {
+        egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+    } else {
+        egui::scroll_area::ScrollBarVisibility::default()
     }
 }
 

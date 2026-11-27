@@ -201,6 +201,12 @@ fn fetch_detail_data(
     let mut pages = 1;
     while let Some(after) = cursor {
         if pages >= MAX_COMMENT_PAGES {
+            tracing::warn!(
+                repo,
+                number,
+                pages,
+                "pull request comments truncated at the page cap"
+            );
             break;
         }
         let page = graphql_page(runner, repo, number, Some(&after))?;

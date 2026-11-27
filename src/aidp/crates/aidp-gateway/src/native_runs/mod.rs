@@ -144,12 +144,12 @@ impl HolderWatch {
             .spawn(move || {
                 let mut recorded: Option<String> = None;
                 while !flag.load(Ordering::SeqCst) {
-                    let view = watched.view();
-                    let stage = current_stage(&view);
+                    let (stage, run_id) =
+                        watched.read_view(|view| (current_stage(view), view.run_id.clone()));
                     if recorded.as_deref() != Some(stage.as_str()) {
                         let holder = PrWorkspaceHolder {
                             stage: stage.clone(),
-                            run_id: Some(view.run_id.clone()),
+                            run_id: Some(run_id.clone()),
                             session_id: None,
                             acquired_at: crate::time::now_iso(),
                         };
@@ -258,12 +258,13 @@ struct LiveRun {
 
 impl LiveRun {
     fn uses_external_agents(&self) -> bool {
-        self.store.view().request.agent_executor == AgentExecutor::External
+        self.store
+            .read_view(|view| view.request.agent_executor == AgentExecutor::External)
     }
 
     /// The agent board of the run, loaded from its directory on first use.
     fn open_board(&self) -> anyhow::Result<&agent_board::AgentBoard> {
-        self.control.board.ensure_open(&self.store.view().run_dir)?;
+        self.control.board.ensure_open(&self.store.run_dir())?;
         Ok(&self.control.board)
     }
 
@@ -942,7 +943,7 @@ impl NativeRunManager {
                     automation_id: None,
                     project_id: Some(view.request.project_id.clone()),
                     project_name: None,
-                    at: view.started_at.clone(),
+                    at: view.started_at,
                     urgency: 0,
                 })
             })

@@ -58,7 +58,7 @@ pub trait ProcessRunner: SharedPort {
 }
 
 fn build_command(spec: &ProcessSpec) -> Command {
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = Command::new(crate::program::configured_now(&spec.program));
     #[cfg(windows)]
     if spec.owned_process_group {
         use std::os::windows::process::CommandExt;
@@ -195,7 +195,7 @@ fn terminate_owned_tree(process_id: u32) -> std::io::Result<()> {
         if status.success() {
             return Ok(());
         }
-        let status = Command::new(POWERSHELL)
+        let status = Command::new(crate::program::configured_now(POWERSHELL))
             .args(POWERSHELL_FLAGS)
             .arg(format!("{WINDOWS_DESCENDANTS}{process_id}"))
             .stdout(Stdio::null())

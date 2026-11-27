@@ -159,3 +159,24 @@ stages:
         "the schema must be compiled at most once per process"
     );
 }
+
+/// A default outside its input's `values` would fail every run that omits the input, so `parse` refuses it.
+#[test]
+fn parse_refuses_a_default_outside_the_allowed_values() {
+    let yaml = |values: &str| {
+        format!(
+            "version: 5
+id: enum-default
+inputs:
+  kind: {{ required: false, kind: enum, values: {values}, default: \"\" }}
+stages:
+  - name: a
+    agent: analyzer
+"
+        )
+    };
+    let err =
+        parse(&yaml("[music, sfx]")).expect_err("an empty default outside the values must fail");
+    assert!(err.to_string().contains("input 'kind' default ''"), "{err}");
+    parse(&yaml("[\"\", music, sfx]")).expect("a default listed in the values must load");
+}

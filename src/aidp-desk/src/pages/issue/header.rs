@@ -30,6 +30,7 @@ fn route_tone(r: Route) -> Tone {
         Route::Art => Tone::Human,
         Route::Map => Tone::Ok,
         Route::Doc => Tone::Warn,
+        Route::Audio => Tone::Accent,
     }
 }
 
@@ -70,7 +71,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                         .on_hover_text("La branche de base a avancé depuis la création de la PR");
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let right = |ui: &mut Ui| {
                 if !h.cost.is_empty() {
                     ui.label(
                         RichText::new(format!("$ {}", h.cost))
@@ -118,12 +119,22 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 if !flow_active && ui.button("▶ Lancer un run…").clicked() {
                     cx.open_ticket_run_dialog(&ticket.key);
                 }
-            });
+            };
+            // Not enough room left on the current row for the buttons: start a new row.
+            if ui.available_size_before_wrap().x < theme::BP_COMPACT {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                    right,
+                );
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+            }
         });
         wrapped_label(
             ui,
             &ticket.summary,
-            egui::FontId::new(20.0, crate::theme::bold_family()),
+            egui::FontId::new(crate::theme::SIZE_PAGE, crate::theme::bold_family()),
             ui.visuals().text_color(),
         );
         if let Some(f) = h.flow {

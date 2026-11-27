@@ -31,7 +31,8 @@ pub const BLOCKED_UNITY_EDITOR: &str = "blocked: unity-editor";
 
 /// The PowerShell script that brings the editor to the foreground, embedded in the binary.
 pub const FOCUS_SCRIPT: &str = include_str!("../../../assets/unity-focus.ps1");
-pub const FOCUS_SCRIPT_FILE: &str = "aidp-unity-focus.ps1";
+pub const FOCUS_SCRIPT_PREFIX: &str = "aidp-unity-focus";
+pub const FOCUS_SCRIPT_EXTENSION: &str = "ps1";
 pub const FOCUS_LOG: [&str; 3] = [".aidp", "editor", "focus.log"];
 pub const POWERSHELL_PROGRAM: &str = "powershell.exe";
 pub const POWERSHELL_ARGS: [&str; 4] = [

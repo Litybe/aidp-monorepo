@@ -32,6 +32,7 @@ use aidp_integrations::pr_detail::{line_in_diff, pr_detail, pr_file_diff, pr_fil
 use aidp_integrations::{pr_writes, IntegrationError};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 const FIRST_PAGE: u32 = 1;
 const FILES_PER_PAGE: u32 = 100;
@@ -122,6 +123,7 @@ fn find_file(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ensure_in_diff(
     ctx: &PrDetailContext<'_>,
     repo: &str,
@@ -130,9 +132,12 @@ fn ensure_in_diff(
     line: u32,
     side: DiffSide,
     start_line: Option<u32>,
+    found: &mut HashMap<String, PrFile>,
 ) -> Result<(), PrRouteError> {
-    let file = find_file(ctx, repo, number, path)?;
-    let patch = match file.patch {
+    if !found.contains_key(path) {
+        found.insert(path.to_string(), find_file(ctx, repo, number, path)?);
+    }
+    let patch = match found[path].patch.clone() {
         Some(patch) => patch,
         None => pr_file_diff(ctx.runner, repo, number, path).map_err(integration)?,
     };
@@ -152,9 +157,10 @@ fn ensure_draft_in_diff(
     repo: &str,
     number: u64,
     draft: &ReviewDraft,
+    found: &mut HashMap<String, PrFile>,
 ) -> Result<(), PrRouteError> {
     let (path, line, side) = (&draft.path, draft.line, draft.side);
-    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line)
+    ensure_in_diff(ctx, repo, number, path, line, side, draft.start_line, found)
 }
 
 fn ensure_own_comment(
@@ -205,10 +211,9 @@ pub fn handle_files(
             })
         })
         .collect();
-    let since_last_review = ctx
+    let (states, since_last_review) = ctx
         .viewed
-        .since_last_review(&query.repo, query.number, &now);
-    let states = ctx.viewed.viewed_state(&query.repo, query.number, &now);
+        .state_and_changes(&query.repo, query.number, &now);
     let files = listed
         .files
         .into_iter()
@@ -367,6 +372,7 @@ fn review_comment_create_with_state(
         request.line,
         request.side,
         request.start_line,
+        &mut HashMap::new(),
     )?;
     let draft = ReviewDraft {
         id: format!("{}:{}", request.path, request.line),
@@ -458,8 +464,9 @@ fn review_submit_with_state(
 ) -> Result<Value, PrRouteError> {
     let drafts = ctx.drafts.get(&request.repo, request.number);
     ensure_review_allowed(state, &request, drafts.len())?;
+    let mut found = HashMap::new();
     for draft in &drafts {
-        ensure_draft_in_diff(ctx, &request.repo, request.number, draft)?;
+        ensure_draft_in_diff(ctx, &request.repo, request.number, draft, &mut found)?;
     }
     let outcome = pr_writes::review_submit(
         ctx.runner,

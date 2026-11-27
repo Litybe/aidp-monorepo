@@ -90,7 +90,7 @@ fn queued(id: &str) -> QueuedLaunch {
 #[test]
 fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
     let entry = queued("q-1");
-    let launch = Launch::Queued(Box::new(entry.clone()));
+    let launch = Launch::Queued(Box::new(entry));
 
     let mut cancelled_ids: Vec<String> = Vec::new();
     let outcome = reconcile_launch(&launch, |id| cancelled_ids.push(id.to_string()));
@@ -107,7 +107,7 @@ fn queued_launch_is_cancelled_and_nothing_is_left_in_the_queue() {
 
     // Started never calls the closure.
     let rec = sample_session_record("s-1", Origin::new("dispatcher"));
-    let started = Launch::Started(Box::new(rec.clone()));
+    let started = Launch::Started(Box::new(rec));
     let mut calls = 0usize;
     let outcome2 = reconcile_launch(&started, |_id| calls += 1);
     assert_eq!(calls, 0, "Started must never call the cancel closure");
@@ -140,6 +140,7 @@ fn test_dispatcher(skill_root: PathBuf) -> (Dispatcher, TempWorkspace, TempWorks
         bus,
         state: Mutex::new(DispatcherState::default()),
         last_written_state: Mutex::new(None),
+        pause_lock: Mutex::new(()),
         skill_root: Some(skill_root),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -434,6 +435,7 @@ fn dispatcher_with_snapshot(
         bus: bus.clone(),
         state: Mutex::new(DispatcherState::default()),
         last_written_state: Mutex::new(None),
+        pause_lock: Mutex::new(()),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -868,6 +870,7 @@ fn dispatcher_waiting_with_template(
         bus: bus.clone(),
         state: Mutex::new(state),
         last_written_state: Mutex::new(None),
+        pause_lock: Mutex::new(()),
         skill_root: Some(skill_root.to_path_buf()),
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),
@@ -1764,4 +1767,71 @@ fn an_idle_tick_over_a_realistic_backlog_runs_a_bounded_number_of_statements() {
         "{} statements in one idle tick: {statements:#?}",
         statements.len()
     );
+}
+
+#[test]
+fn a_tick_picks_up_a_hand_edited_config_yaml() {
+    let (dispatcher, _bus, vault_ws, _state_ws) = dispatcher_with_snapshot("edited-config", None);
+    dispatcher.tick("warm-up");
+    let file = vault_ws.state_dir().join("config.yaml");
+    std::fs::write(&file, "memory:\n  hook_k: 7\n").unwrap();
+    dispatcher.tick("after-edit");
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 7);
+    std::fs::write(&file, "memory:\n  hook_k: 9\n  max_file_bytes: 123456\n").unwrap();
+    dispatcher.tick("after-second-edit");
+    assert_eq!(aidp_core::settings::current().memory.hook_k(), 9);
+}
+
+const QUEUE_TEST_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+const QUEUE_TEST_PROVIDER: &str = "fake";
+const QUEUE_PAUSED_CEILING_ONE: &str =
+    "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 1\n";
+const QUEUE_PAUSED_CEILING_TWO: &str =
+    "dispatcher:\n  paused: true\ngateway:\n  max_live_sessions: 2\n";
+
+/// A pause only stops new claims: a launch already queued starts on the first tick whose ceiling
+/// admits it. Without the drain in the tick it stays queued until a session ends.
+#[test]
+fn a_tick_starts_a_queued_launch_once_the_ceiling_admits_it_even_when_paused() {
+    let previous = aidp_core::settings::current();
+    let (mut d, _bus, vault_ws, state_ws) = dispatcher_with_snapshot("queue-pause", None);
+    let provider = Arc::new(aidp_testkit::fake_provider::FakeProvider::new(
+        aidp_testkit::fake_provider_script::FakeScript::new()
+            .delay(QUEUE_TEST_HOLD)
+            .exit_code(0),
+    ));
+    d.sessions = SessionManager::load(state_ws.path(), d.bus.clone(), d.projects.clone())
+        .with_provider(QUEUE_TEST_PROVIDER, provider)
+        .with_providers_config(aidp_agents::ProvidersConfig {
+            default: Some(QUEUE_TEST_PROVIDER.to_string()),
+            ..aidp_agents::ProvidersConfig::default()
+        });
+    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_ONE);
+    d.tick("install the ceiling");
+    let launch = |name: &str| {
+        let dir = vault_ws.child(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = d.projects.add(dir.to_str().unwrap());
+        d.sessions
+            .start(crate::sessions::StartRequest {
+                project_id: project.id,
+                engine: Some("prompt".to_string()),
+                prompt: Some("hello".to_string()),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    assert!(matches!(launch("one"), crate::sessions::Launch::Started(_)));
+    assert!(matches!(launch("two"), crate::sessions::Launch::Queued(_)));
+    assert_eq!(d.sessions.queue_depth(), 1);
+
+    aidp_tickets::testing::write_config(vault_ws.path(), QUEUE_PAUSED_CEILING_TWO);
+    d.tick("paused");
+    d.tick("paused again");
+    assert_eq!(
+        d.sessions.queue_depth(),
+        0,
+        "a paused tick starts a launch that was already queued"
+    );
+    aidp_core::settings::install((*previous).clone());
 }

@@ -257,6 +257,14 @@ impl Pane {
     }
 }
 
+/// Side-by-side needs room for two panes; a known-narrow pane stacks instead.
+fn split_dir(dir: Dir, pane_w: Option<f32>) -> Dir {
+    match pane_w {
+        Some(w) if dir == Dir::Right && w > 0.0 && w < 2.0 * MIN_PANE_W => Dir::Down,
+        _ => dir,
+    }
+}
+
 /// Pane ids and slot ids come from the same counter (an old layout has pane id == slot id).
 /// The active slot of the focused pane has its `Nav` in `App::nav`.
 pub struct Panes {
@@ -548,8 +556,25 @@ impl Panes {
         src.fix_active(idx);
     }
 
+    /// True when a right split would become a down split (focused pane too narrow).
+    pub fn split_right_stacks(&self) -> bool {
+        self.focused_width()
+            .is_some_and(|w| split_dir(Dir::Right, Some(w)) == Dir::Down)
+    }
+
+    fn focused_width(&self) -> Option<f32> {
+        let mut rects = Vec::new();
+        self.tree.rects(self.root, &mut rects);
+        rects
+            .iter()
+            .find(|(i, _)| *i == self.focus)
+            .map(|(_, r)| r.width())
+            .filter(|w| w.is_finite())
+    }
+
     /// New pane after the focused one, showing `route` (queued terminal request included), and focused.
     pub fn open(&mut self, dir: Dir, route: Route, term: Option<TermRequest>, nav: &mut Nav) {
+        let dir = split_dir(dir, self.focused_width());
         let id = self.next;
         self.next += 1;
         if !self.tree.split(self.focus, dir, id) {
@@ -789,18 +814,20 @@ fn header(id: u32, head: Rect, ui: &mut Ui, cx: &Cx, v: &mut View) {
         };
         ui.painter().rect_filled(r, 4.0, bg);
         let clip = Rect::from_min_max(r.min, pos2(cross.left(), r.bottom()));
-        ui.painter().with_clip_rect(clip).text(
-            pos2(r.left() + 8.0, r.center().y),
-            egui::Align2::LEFT_CENTER,
-            title,
-            font.clone(),
-            if active { t.ink } else { t.ink_muted },
+        let col = if active { t.ink } else { t.ink_muted };
+        let mut job = egui::text::LayoutJob::simple_singleline(title, font.clone(), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((clip.width() - 12.0).max(0.0));
+        let g = ui.painter().layout_job(job);
+        ui.painter().with_clip_rect(clip).galley(
+            pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0),
+            g,
+            col,
         );
         ui.painter().text(
             cross.center(),
             egui::Align2::CENTER_CENTER,
             "\u{2715}",
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(theme::SIZE_BODY),
             if cresp.hovered() {
                 t.failure
             } else {
@@ -832,7 +859,8 @@ fn leaf(id: u32, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
     let Some(sl) = v.slots.get_mut(&slot_id) else {
         return;
     };
-    let inner = body.shrink2(vec2(theme::PAGE_MARGIN as f32, theme::PAD));
+    let margin = theme::PAGE_MARGIN as f32;
+    let inner = body.shrink2(vec2(margin, theme::PAD));
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(inner)
@@ -940,6 +968,13 @@ fn draw(node: &mut Node, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_root_stacks() {
+        assert_eq!(split_dir(Dir::Right, Some(700.0)), Dir::Down);
+        assert_eq!(split_dir(Dir::Right, Some(800.0)), Dir::Right);
+        assert_eq!(split_dir(Dir::Right, None), Dir::Right);
+    }
 
     fn leaves(n: &Node) -> Vec<u32> {
         let mut v = Vec::new();

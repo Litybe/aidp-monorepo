@@ -8,15 +8,17 @@ pub enum BudgetRoute {
     Art,
     Map,
     Doc,
+    Audio,
 }
 
 impl BudgetRoute {
     /// Every route, in config order.
-    pub const ALL: [BudgetRoute; 4] = [
+    pub const ALL: [BudgetRoute; 5] = [
         BudgetRoute::Code,
         BudgetRoute::Art,
         BudgetRoute::Map,
         BudgetRoute::Doc,
+        BudgetRoute::Audio,
     ];
 
     /// The wire and config spelling of the route.
@@ -26,6 +28,7 @@ impl BudgetRoute {
             BudgetRoute::Art => "art",
             BudgetRoute::Map => "map",
             BudgetRoute::Doc => "doc",
+            BudgetRoute::Audio => "audio",
         }
     }
 

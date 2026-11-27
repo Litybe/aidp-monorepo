@@ -277,7 +277,8 @@ An action's placeholders the step's `with` leaves out are filled from the run it
 | `git.push` | `flow git-push --branch BRANCH` | `branch`, `sha`, `changed` | holds the workspace; one signed commit through the GitHub API, never `git push`; refusals are escalated, see [Host publishing](#host-publishing) |
 | `gh.pr_create` | `flow pr-create KEY --branch BRANCH --body-file PATH --draft` | `pr`, `number`, `url`, `branch`, `changed` | reuses the open PR of the branch; writes `pr.json` next to the body file |
 | `gh.pr_ready` | `gh pr-ready N` | `changed` | |
-| `gh.merge` | `gh pr-merge N --sha SHA --report-conflict` | `merged`, `conflict` | behind the human gate; red gate or moved head is escalated. A PR whose gate is closed by a conflict with its base alone (or whose update onto the base conflicts) ends the step `done` with `merged: false`, `conflict: true`: the flow resolves the conflict and merges again, see [Merge conflict fallback](#merge-conflict-fallback). The ticket moves to `done` only when `merged` is true |
+| `gh.merge` | `gh pr-merge N --sha SHA --report-conflict` | `merged`, `conflict` | behind the human gate or the approvals policy; red gate or moved head is escalated. A PR whose gate is closed by a conflict with its base alone (or whose update onto the base conflicts) ends the step `done` with `merged: false`, `conflict: true`: the flow resolves the conflict and merges again, see [Merge conflict fallback](#merge-conflict-fallback). The ticket moves to `done` only when `merged` is true. A merge a human approved (or asked by hand) ignores failing or running checks (`--ignore-checks`); a merge the policy alone authorizes still needs green checks |
+| `approvals.check` | `gh pr-policy N [--code-review pass\|fail] [--reviewed-sha SHA]` | `auto_merge`, `claude_approves`, `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review, reviewed_sha }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer) and, when the review reports it, the commit it read (the verdict is ignored when the head is another commit). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
 | `gh.issue_label` | `ticket label KEY STATE` | `key`, `label`, `changed`, `removed` | `with: { state }` (`in-progress`, `review`, `fixing`, `testing`, `awaiting-merge`, `done`...): replaces the single `aidp:*` state label of the ticket's issue; a no-op when it already shows it |
 | `gh.issue_comment` | `ticket comment KEY --body-file PATH [--cost-footer]` | `key`, `url`, `costFooter` | `with: { body }` (the report file of a step); `with: { cost_footer: true }` appends the ticket's cost line (contract C7) when the usage source is wired, see below |
 | `gh.pr_comment` | `gh pr-comment REPO N --body-file PATH` | `id`, `url` | `with: { body, body_dir }`: `body` is a report path, a file name looked up under `body_dir` (a stage run folder, e.g. `review.md` under `{{ steps.review.outputs.runDir }}`), or the text. `repo` and `pr` come from the run's pull request. A review posted this way is what the fix stage reads: the art, map and doc review flows post their `review.md` on the PR before the fix. |
@@ -324,7 +325,8 @@ without `--flow`. The skill's `templates/flows/perso-delivery.yaml` holds it: wo
 
 A game ticket goes through two flows (decision of 2026-11-08, contract C13).
 
-- **Dev lane**: the flow of the route (`flow:` in `routing.yaml`: `game-code`, `game-art`, `game-map`). Default workspace
+- **game-audio flow** (`game-audio`): claim, worktree, branch, `audio-produce`, ready, await, merge approval, merge loop, done, clean; no review loop.
+- **Dev lane**: the flow of the route (`flow:` in `routing.yaml`: `game-code`, `game-art`, `game-map`, `game-audio`). Default workspace
   (a worktree per ticket), several runs in parallel up to `dispatcher.slots` (default 3). Its last steps are
   `ticket.to_test` then `worktree.remove`, and the run ends `done` with the ticket still `in-progress`: the issue
   carries the label `aidp:to-test` and the ticket the phase `to-test`. No Unity editor is open on a worktree: the
@@ -476,7 +478,35 @@ checkout. The next `gh.merge` pins the new live head. A conflict still standing 
 The step id stays `merge`, so the ticket status and the `flow.merged` event follow it; both ignore a
 `merge` step that ended on a conflict.
 
+## Approvals policy
+
+A flow can let the approvals policy of the repository decide the merge ([approvals.md](approvals.md)):
+
+```yaml
+- { id: policy, kind: action, use: approvals.check, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+- { id: merge_approval, kind: human, choices: [approve], when: "steps.policy.outputs.auto_merge != true" }
+- { id: merge, kind: action, use: gh.merge }
+```
+
+- The daemon refuses `gh.merge` into the default branch unless a `human` step of the run was
+  approved or the policy allowed the merge (`aidp_flows::approval::merge_is_authorized`). The
+  `when` of the human step only decides who is asked; it authorizes nothing by itself.
+- The policy allows the merge when every `approvals.check` step that ended `done` answered
+  `auto_merge: true` on the same commit. A skipped step, a step forced by an entry, an answer with
+  no `head_sha` or two answers on different commits authorize nothing.
+- A merge authorized by the policy alone is pinned to the commit the policy read: `gh.merge` gets
+  that commit as its expected head, whatever the step's `with` says. A branch that moved since, a
+  `merge-conflict` fix included, is refused and the step escalates. A human approval lifts the pin.
+- A merge a human approved (or asked by hand) ignores failing or running checks; a merge the policy alone authorizes still needs green checks.
+- Observe mode, a repository with no policy file and a policy that does not approve all answer
+  `auto_merge: false`: the human step runs as before. With `on_error: warn` a failed read does too.
+- `review` must be the verdict of a review of the head commit. A flow whose fixes are pushed after
+  its review runs the `merge-review` pipeline just before the merge and gives its `verdict` and its
+  `head_sha` (`reviewed_sha`); without one, a policy that reads `claude/code_review` never approves.
+
 ## See also
+
+- [approvals.md](approvals.md) for the policy file and the decision
 
 - [gateway-api.md](gateway-api.md) for routes
 - [adr/loc-73-flow-engine.md](adr/loc-73-flow-engine.md) for the design decision
@@ -519,7 +549,7 @@ These rules also apply to frozen definitions and expanded block step IDs. A `ko`
 - The flows run the read-only pipeline `bug-write` (`on_error: warn`) before `bug.create`: it reads the parent issue, its PR, the test report and the project memory, then writes `bug.md` and the one-line title. If it fails, `bug.create` still raises the bug with the report alone. The bug flows (`game-bug-*`) read these sections, and their CA-n are the criteria of the review.
 - The bug takes the route of the parent through the label `bug:code|art|map` (`routing.yaml`, flows `game-bug-code|art|map`). Its branch `fix/GH-<bug>` starts from `origin/feat/GH-<parent>`; the pipelines receive the input `base_branch`, and `flow git-branch`, `git-push` and `pr-create` use it. The PR targets the parent branch, never `main`.
 - `flow git-branch` fetches `origin/<parent branch>` and the default branch before creating `fix/GH-<bug>` (an error when the parent branch cannot be fetched and is unknown locally). The test checkout of the parent then pulls the latest `feat/GH-<parent>` (see Test checkout), so the retest runs on the merged fixes.
-- The bug flows merge on their own once the review verdict is `done` (`gh.pr_ready`, `gh.merge`, `gh.issue_close`). Human approval is required only for a merge into the default branch: the `merge_approval` step of the bug flows carries `when: ticket.github.base_branch` is absent, `main` or `master`, and the daemon refuses `gh.merge` without an approved human step only under the same condition (`aidp_flows::approval::merge_is_authorized`). Without a `done` verdict the bug is labelled `blocked` and nothing is merged.
+- The bug flows merge on their own once the review verdict is `done` (`gh.pr_ready`, `gh.merge`, `gh.issue_close`). Human approval is required only for a merge into the default branch: the `merge_approval` step of the bug flows carries `when: ticket.github.base_branch` is absent, `main` or `master`, and the daemon refuses `gh.merge` without an approved human step or an approving policy only under the same condition (`aidp_flows::approval::merge_is_authorized`). Without a `done` verdict the bug is labelled `blocked` and nothing is merged.
 - When the bug closes, the sync (or `ticket close`, which also marks the blocker closed on the parent mirror) frees the parent, and the dispatcher starts the test flow again.
 - Cap: 3 bugs per parent. Past it the parent is labelled `blocked`, commented, and the run ends `escalated`.
 - The final PR of the parent toward `main` stays a human decision.

@@ -30,18 +30,10 @@ pub const LOG_TAIL_LINES: usize = 200;
 pub const LOG_LEVELS: [&str; 2] = ["ERROR", "WARN"];
 /// Bus event published on every change of an incident.
 pub const EVENT_DOCTOR_INCIDENT: &str = "doctor.incident";
-/// Below this confidence an action that is not reversible goes to a human and does not run.
-pub const MIN_CONFIDENCE: f64 = 0.7;
 /// Below this confidence a reversible action (`retry_step`, a requeue) goes to a human.
 pub const MIN_CONFIDENCE_REVERSIBLE: f64 = 0.5;
 /// Actions the doctor takes on one incident, at most, whoever proposed them.
 pub const MAX_ACTIONS_PER_INCIDENT: usize = 3;
-/// Deterministic resumptions of one incident, at most (they count in the actions above).
-pub const MAX_TRANSIENT_RETRIES: usize = 2;
-/// Deterministic resumptions of one ticket over the sliding 24 hours, across its incidents.
-pub const MAX_TRANSIENT_RETRIES_PER_TICKET: usize = 6;
-/// Wait before the second resumption; it doubles at each further one.
-pub const RETRY_BACKOFF_BASE_MS: i64 = 2 * 60 * 1000;
 /// Minutes the doctor waits after a run ended before a step still `running` is stuck, so the
 /// flow engine has time to reconcile.
 pub const RUN_ENDED_GRACE_MINUTES: i64 = 3;
@@ -96,12 +88,8 @@ pub const HARNESS_AUTHOR: [&str; 4] = [
 pub const FORBIDDEN_BRANCH_PREFIX: &str = "gamedev/";
 /// Parameter of `create_bug_ticket` carrying a one-line summary.
 pub const PARAM_SUMMARY: &str = "summary";
-/// Minutes a step may wait for something external before it is an incident.
-pub const WAITING_EXTERNAL_MINUTES: i64 = 30;
 /// Window over which the per-ticket investigation cap counts.
 pub const ATTEMPT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
-/// Interval between two passes of the doctor's thread.
-pub const TICK_INTERVAL: Duration = Duration::from_secs(60);
 /// Delay before the first pass, so the daemon finishes starting first.
 pub const FIRST_TICK_DELAY: Duration = Duration::from_secs(30);
 /// Sleep slice of the doctor's thread, so a shutdown is seen quickly.
@@ -215,8 +203,6 @@ pub const SAME_CAUSE_PERCENT: usize = 50;
 pub const UNKNOWN_FIELD: &str = "inconnu";
 /// Times the Unity compile gate wait and its heartbeat tolerance are multiplied by after `extend_unity_wait`.
 pub const UNITY_WAIT_MULTIPLIER: u32 = 3;
-/// Heartbeat silence, in seconds, past which a Unity editor counts as blocked when its status gives no limit.
-pub const UNITY_HEARTBEAT_STALE_SECONDS: i64 = 300;
 /// Key of the editor object in the Unity status document.
 pub const UNITY_KEY_EDITOR: &str = "editor";
 /// Key of the running flag in the editor object.
@@ -250,10 +236,6 @@ pub const META_MERGE_COMMIT_PREFIX: &str =
     "fix(doctor): fusionne origin/main, .meta de main gardes";
 /// Milliseconds in an hour.
 pub const MILLIS_PER_HOUR: i64 = 60 * 60 * 1000;
-/// Wait before the second investigation of an incident whose first one failed.
-pub const INVESTIGATION_RETRY_DELAY_MS: i64 = 15 * 60 * 1000;
-/// Investigations that may fail for one incident before it is final.
-pub const MAX_INVESTIGATION_FAILURES: u32 = 2;
 /// Status code letter of a path both sides added, in `git status --porcelain`.
 pub const GIT_UNMERGED_BOTH_ADDED: &str = "AA";
 /// Prefix of a `git status --porcelain` line for any unmerged path.

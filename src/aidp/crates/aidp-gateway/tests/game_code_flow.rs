@@ -267,7 +267,7 @@ impl FakeAidp {
                     .push(format!("pr-ready:{number}"));
                 (0, json!({ "changed": true }))
             }
-            ["gh", "pr-merge", number, "--expected-head-sha", sha, "--report-conflict"] => {
+            ["gh", "pr-merge", number, "--expected-head-sha", sha, "--report-conflict", ..] => {
                 self.verbs
                     .lock()
                     .unwrap()
@@ -460,7 +460,7 @@ fn world(tag: &str, script: Script, tickets: &[&str]) -> World {
     let root_vault = vault.clone();
     let ports = Ports {
         sessions: Arc::new(
-            ManagerSessions::new(sessions.clone(), projects.clone(), launcher)
+            ManagerSessions::new(sessions.clone(), projects, launcher)
                 .with_vault_root(vault.clone()),
         ),
         budget: Arc::new(AlwaysAllow),

@@ -202,7 +202,7 @@ impl Palette {
         let resp = egui::Modal::new(egui::Id::new("palette"))
             .frame(crate::ui::modal_frame(ctx).inner_margin(0))
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(560.0_f32.min(ctx.screen_rect().width() - 32.0));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(16, 0))
@@ -216,7 +216,7 @@ impl Palette {
                             let edit = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
                                     .frame(false)
-                                    .font(egui::FontId::proportional(14.0))
+                                    .font(egui::FontId::proportional(theme::SIZE_SECTION))
                                     .hint_text("Page, #issue, action…")
                                     .desired_width(ui.available_width() - 56.0),
                             );
@@ -269,17 +269,37 @@ impl Palette {
                                 ui.painter().rect_filled(rect, 7, t.raised);
                             }
                             let fg = if selected { t.ink } else { t.ink_soft };
-                            ui.painter().text(
-                                rect.left_center() + egui::vec2(10.0, 0.0),
-                                egui::Align2::LEFT_CENTER,
-                                &it.label,
+                            let hint_w = if it.hint.is_empty() {
+                                0.0
+                            } else {
+                                ui.painter()
+                                    .layout_no_wrap(
+                                        it.hint.clone(),
+                                        egui::FontId::monospace(theme::SIZE_LABEL),
+                                        t.ink_soft,
+                                    )
+                                    .size()
+                                    .x
+                                    + 30.0
+                            };
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                it.label.clone(),
                                 egui::FontId::proportional(theme::SIZE_BODY),
+                                fg,
+                            );
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(
+                                (rect.width() - 20.0 - hint_w).max(0.0),
+                            );
+                            let lg = ui.painter().layout_job(job);
+                            ui.painter().galley(
+                                rect.left_center() + egui::vec2(10.0, -lg.size().y / 2.0),
+                                lg,
                                 fg,
                             );
                             if !it.hint.is_empty() {
                                 let g = ui.painter().layout_no_wrap(
                                     it.hint.clone(),
-                                    egui::FontId::monospace(10.5),
+                                    egui::FontId::monospace(theme::SIZE_LABEL),
                                     t.ink_soft,
                                 );
                                 let chip = egui::Rect::from_center_size(
@@ -310,13 +330,16 @@ impl Palette {
                 );
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.label(
-                    RichText::new(
-                        "Haut/Bas naviguer · Entrée ouvrir · Échap fermer · g puis b/i/h… pages",
-                    )
-                    .size(theme::SIZE_SMALL)
-                    .color(t.ink_muted),
-                );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Haut/Bas naviguer · Entrée ouvrir · Échap fermer · g puis b/i/h… pages",
+                            )
+                            .size(theme::SIZE_SMALL)
+                            .color(t.ink_muted),
+                        )
+                        .wrap(),
+                    );
                 });
                 ui.add_space(9.0);
             });
@@ -362,7 +385,12 @@ fn kbd(ui: &mut egui::Ui, text: &str) {
         .corner_radius(4)
         .inner_margin(egui::Margin::symmetric(5, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).monospace().size(10.5).color(t.ink_soft))
+            ui.label(
+                RichText::new(text)
+                    .monospace()
+                    .size(theme::SIZE_LABEL)
+                    .color(t.ink_soft),
+            )
         });
 }
 

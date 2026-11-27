@@ -100,3 +100,17 @@ fn pr_create_passes_body_file_not_body_arg() {
         "temp body file did not match the supplied body byte for byte"
     );
 }
+
+/// Without the fix `gh_command` ignores `programs.gh` and targets the `gh` found on `PATH`.
+#[test]
+fn gh_command_targets_the_configured_program() {
+    let workspace = TempWorkspace::new("ghcfg");
+    let fake = workspace.path().join("my-gh");
+    std::fs::write(&fake, "").unwrap();
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.programs.gh = fake.to_string_lossy().to_string();
+    aidp_core::settings::install(settings);
+    let command = gh_command().unwrap();
+    aidp_core::settings::install(Default::default());
+    assert_eq!(command.get_program(), fake.as_os_str());
+}

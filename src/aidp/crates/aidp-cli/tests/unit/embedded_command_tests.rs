@@ -72,3 +72,12 @@ fn captured_output_keeps_diagnostics_failure_and_child_exit_semantics() {
     );
     assert!(result.stdout.is_empty());
 }
+
+/// Without the exemption `gateway serve` would apply the settings of the wrong state directory.
+#[test]
+fn only_gateway_serve_skips_the_early_settings_apply() {
+    let (serve, _) = parse_cli_from(["aidp", GATEWAY, SERVE, "--state-dir", "x"]).unwrap();
+    assert!(starts_daemon(&serve.cmd));
+    let (status, _) = parse_cli_from(["aidp", GATEWAY, "status"]).unwrap();
+    assert!(!starts_daemon(&status.cmd));
+}

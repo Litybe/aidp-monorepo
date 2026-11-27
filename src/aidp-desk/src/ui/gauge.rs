@@ -195,7 +195,7 @@ pub fn gauge_large(ui: &mut Ui, label: &str, source: Source, input: &GaugeInput,
     let color = tone(m.level).color();
     let resp = ui
         .vertical(|ui| {
-            ui.set_min_width(220.0);
+            ui.set_min_width(220.0_f32.min(ui.available_width()));
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("Fenêtre {label}"))
@@ -294,7 +294,7 @@ pub fn gauge_mini(ui: &mut Ui, label: &str, input: &GaugeInput, source: Source, 
                     .size(theme::SIZE_SMALL)
                     .color(t.ink_muted),
             );
-            if input.resets_at_ms.is_some() && !expired {
+            if input.resets_at_ms.is_some() && !expired && ui.available_width() > 60.0 {
                 ui.label(
                     RichText::new(reset_label(input.resets_at_ms, now_ms))
                         .small()

@@ -61,10 +61,11 @@ stages:
   - name: plan
     agent: planner
     model: opus
-    skills: [pixel-review, pixel-art, pixel-palette, pixellab]
+    skills: [pixel-review, pixel-art, pixel-palette]
     needs: [prepare]
     scope: { mode: stage_dir_only }
     policy:
+      - "Rédiger les champs description/action destinés à PixelLab directement en anglais exact (ils seront envoyés tels quels)."
       - "Read only: no file edit outside the stage dir, no git that writes (commit, push, checkout, reset), no GitHub write (comment, review, label), no Pixellab or Unity call that changes anything."
       - "Every blocking or major item of `context.items` gets at least one step (finding_ids, exact file, symbol or asset, precise change, how to verify). An item not to fix (false positive, out of scope) is listed in `out_of_scope` with its reason."
       - "Round 2 and later (`context.fix_round` > 1): read `context.previous_fix`, say why the last fix left items open, and change the approach. Never repeat a step that failed the same way."
@@ -89,7 +90,7 @@ stages:
   - name: fix
     agent: pixel-fixer
     model: sonnet
-    skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset, pixellab]
+    skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     needs: [prepare, plan]
     scope: { mode: repo_wide }
     policy:
@@ -107,6 +108,7 @@ stages:
       context: "{{ stages.prepare.outputs.context }}"
       plan: "{{ stages.plan.outputs.fix-plan }}"
       task: >
+        Charger le skill `pixellab-pip:pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage.
         `context.has_open_items` false: nothing to fix. Write fix.json with
         pushed false, commits [], items [], write result.json with the pr,
         branch, a summary « rien à corriger » and pushed false, post nothing

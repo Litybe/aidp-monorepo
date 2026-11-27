@@ -262,6 +262,9 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
     if number.parse::<u64>().is_err() {
         return Refused(format!("`{number}` is not a pull request number"));
     }
+    if !is_repo_slug(&repo) {
+        return Refused(format!("`{repo}` is not an owner/name repository"));
+    }
     let mut spec = ProcessSpec::new(GH_PROGRAM)
         .args(GH_UPDATE_BRANCH.iter().map(|part| part.to_string()))
         .args([number.clone(), GH_REPO_FLAG.to_string(), repo.clone()]);
@@ -272,6 +275,21 @@ fn update_pr_branch(target: &ActionTarget<'_>) -> DoctorActionResult {
         Ok(code) => Failed(format!("gh pr update-branch exited {code}")),
         Err(error) => Failed(format!("gh pr update-branch failed: {error}")),
     }
+}
+
+/// Whether `value` is `owner/name` with only `[A-Za-z0-9._-]` and no leading `-`.
+pub(crate) fn is_repo_slug(value: &str) -> bool {
+    let mut parts = value.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    [owner, name].iter().all(|part| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    })
 }
 
 fn run_command(target: &ActionTarget<'_>, spec: &ProcessSpec) -> std::io::Result<i32> {

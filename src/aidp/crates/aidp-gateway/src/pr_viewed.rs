@@ -69,25 +69,32 @@ impl PrViewed {
         number: u64,
         files: &[FileBlob],
     ) -> Vec<ViewedFileState> {
+        self.state_and_changes(repo, number, files).0
+    }
+
+    /// Paths the viewer marked whose current blob differs from the one marked.
+    pub fn since_last_review(&self, repo: &str, number: u64, now: &[FileBlob]) -> Vec<String> {
+        self.state_and_changes(repo, number, now).1
+    }
+
+    /// Both answers from one read of the viewed-state file.
+    pub fn state_and_changes(
+        &self,
+        repo: &str,
+        number: u64,
+        now: &[FileBlob],
+    ) -> (Vec<ViewedFileState>, Vec<String>) {
         let stored = read_viewed(&self.file)
             .0
             .remove(&draft_key(repo, number))
             .unwrap_or_default();
-        files
+        let states = now
             .iter()
             .map(|blob| ViewedFileState {
                 path: blob.path.clone(),
                 viewed: stored.get(&blob.path) == Some(&blob.sha),
             })
-            .collect()
-    }
-
-    /// Paths the viewer marked whose current blob differs from the one marked.
-    pub fn since_last_review(&self, repo: &str, number: u64, now: &[FileBlob]) -> Vec<String> {
-        let stored = read_viewed(&self.file)
-            .0
-            .remove(&draft_key(repo, number))
-            .unwrap_or_default();
+            .collect();
         let at_review: Vec<FileBlob> = stored
             .into_iter()
             .map(|(path, sha)| FileBlob { path, sha })
@@ -97,7 +104,7 @@ impl PrViewed {
             .filter(|blob| at_review.iter().any(|seen| seen.path == blob.path))
             .cloned()
             .collect();
-        changed_since(&at_review, &marked_now)
+        (states, changed_since(&at_review, &marked_now))
     }
 
     fn change(

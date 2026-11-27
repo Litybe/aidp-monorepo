@@ -2,7 +2,6 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
-use crate::models::constants::swr_cache::TICKET_PR_TTL;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
@@ -10,6 +9,7 @@ use crate::swr_cache::SwrCache;
 use crate::sync::lock;
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
+use aidp_core::settings::current;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
 use aidp_integrations::pr::{fetch_branch_rules, pr_status_with_rules, BranchRules};
@@ -20,8 +20,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const STATUS_TTL_MS: i64 = 20_000;
-pub const RULES_TTL_MS: i64 = 3_600_000;
 pub const PR_STATUS_EVENT: &str = "pr.status";
 pub const NO_PR_REASON_PREFIX: &str = "no pull request for ";
 pub const TICKET_BRANCH_PREFIX: &str = FEATURE_BRANCH_PREFIX;
@@ -99,7 +97,7 @@ impl PrStatusCache {
             clock,
             statuses: Mutex::new(HashMap::new()),
             rules: Mutex::new(HashMap::new()),
-            ticket_prs: SwrCache::new(TICKET_PR_TTL),
+            ticket_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
         }
     }
 
@@ -116,7 +114,7 @@ impl PrStatusCache {
         if !refresh {
             let cached = lock(&self.statuses).get(&key).cloned();
             if let Some((value, stored_at)) = cached {
-                if now - stored_at < STATUS_TTL_MS {
+                if now - stored_at < current().caches.pr_status_ttl_ms() {
                     return Ok(value);
                 }
             }
@@ -137,7 +135,7 @@ impl PrStatusCache {
         let now = self.clock.now_ms();
         let cached = lock(&self.rules).get(&key).copied();
         if let Some((rules, stored_at)) = cached {
-            if now - stored_at < RULES_TTL_MS {
+            if now - stored_at < current().caches.pr_rules_ttl_ms() {
                 return rules;
             }
         }

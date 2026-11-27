@@ -369,7 +369,7 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
         });
         for r in &s.checks.runs {
             let k = check_kind(r);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui::dot(ui, check_tone(k));
                 ui.label(&r.name);
                 ui.label(
@@ -381,7 +381,7 @@ fn checks(ui: &mut Ui, cx: &mut Cx, s: &PrStatus, repo: &str, number: u64, can_f
                             .to_lowercase(),
                     )
                     .monospace()
-                    .size(11.0)
+                    .size(theme::SIZE_LABEL)
                     .color(theme::get().ink_muted),
                 );
                 if let Some(u) = r.url.as_deref().filter(|u| !u.is_empty()) {
@@ -554,7 +554,10 @@ fn thread_card(
                 (Some(p), None) => p.clone(),
                 _ => "Fil général".into(),
             };
-            ui.label(RichText::new(place).monospace().small().color(t.ink_soft));
+            ui.add(
+                egui::Label::new(RichText::new(&place).monospace().small().color(t.ink_soft))
+                    .truncate(),
+            );
             if th.is_resolved {
                 ui::pill(ui, "Résolu", Tone::Ok);
             }
@@ -571,7 +574,17 @@ fn thread_card(
             egui::CollapsingHeader::new(RichText::new("Extrait du diff").small())
                 .id_salt(("hunk", &th.thread_id))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(h).monospace().small().color(t.ink_soft));
+                    egui::ScrollArea::horizontal()
+                        .scroll_bar_visibility(super::util::hbar(ui))
+                        .id_salt(("hunk-x", &th.thread_id))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(h).monospace().small().color(t.ink_soft),
+                                )
+                                .extend(),
+                            );
+                        });
                 });
         }
         for (i, c) in th.comments.iter().enumerate() {
@@ -585,7 +598,7 @@ fn thread_card(
                 ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .hint_text("Répondre…")
-                        .desired_width(260.0),
+                        .desired_width(260.0_f32.min(ui.available_width())),
                 );
                 let id = format!("pr-reply:{}", th.thread_id);
                 let body =

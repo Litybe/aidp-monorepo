@@ -2,6 +2,7 @@
 //! the data models.
 
 pub mod cli;
+pub mod gateway;
 pub mod github;
 pub mod lane;
 pub mod messages;

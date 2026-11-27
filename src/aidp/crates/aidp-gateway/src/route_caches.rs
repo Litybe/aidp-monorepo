@@ -1,7 +1,7 @@
 //! The stale-while-revalidate caches of the slow read routes, held by the `App`.
 
-use crate::models::constants::swr_cache::{MEMORY_TTL, WORKTREES_TTL};
 use crate::swr_cache::SwrCache;
+use aidp_core::settings::current;
 use serde_json::Value;
 
 /// A status and a JSON body, as the memory routes answer.
@@ -16,8 +16,8 @@ pub struct RouteCaches {
 impl Default for RouteCaches {
     fn default() -> Self {
         RouteCaches {
-            worktrees: SwrCache::new(WORKTREES_TTL),
-            memory: SwrCache::new(MEMORY_TTL),
+            worktrees: SwrCache::live(|| current().caches.worktrees_ttl()),
+            memory: SwrCache::live(|| current().caches.memory_ttl()),
         }
     }
 }
