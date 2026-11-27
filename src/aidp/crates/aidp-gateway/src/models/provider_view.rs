@@ -1,0 +1,24 @@
+use std::collections::BTreeMap;
+
+use aidp_agents::ProviderRunner;
+use serde::Serialize;
+
+use super::provider_env_view::ProviderEnvView;
+
+/// One provider of the settings page: its entry, its probe and its availability for routing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderView {
+    pub id: String,
+    pub builtin: bool,
+    pub runner: Option<ProviderRunner>,
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub models: BTreeMap<String, String>,
+    pub env: Vec<ProviderEnvView>,
+    pub on_subscription: bool,
+    pub found: bool,
+    pub version: Option<String>,
+    pub cooldown_until: Option<String>,
+    pub unavailable_reason: Option<String>,
+}

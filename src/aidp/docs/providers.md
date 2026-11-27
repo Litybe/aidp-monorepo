@@ -71,7 +71,9 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 - `runner: "claude"` makes the id an alias of the Claude Code runner (see below); `runner: "gemini"` runs it on the Gemini CLI (see [Gemini runner](#gemini-runner)).
 - `env` is added to the environment of every session of the id.
 
-Check `crates/aidp-agents/src/config.rs` for the exact shape.
+Check `crates/aidp-agents/src/config.rs` for the exact shape. A running daemon reads and rewrites the
+`providers` and `routing` keys through [`/api/settings/providers`](gateway-api.md#provider-settings--apisettingsproviders),
+with no restart.
 
 ## Claude aliases
 

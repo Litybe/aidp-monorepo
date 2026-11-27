@@ -1,0 +1,21 @@
+{
+  "default": "claude",
+  "providers": [
+    {
+      "id": "free", "runner": "claude", "program": "aidp-no-such-program", "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [
+        { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+        { "name": "ANTHROPIC_AUTH_TOKEN", "value": "sk-first-secret" }
+      ]
+    },
+    { "id": "gemini", "runner": "gemini", "program": null, "args": [], "models": {}, "env": [] }
+  ],
+  "routing": {
+    "default": ["free", "claude"],
+    "rules": [
+      { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "free", "gemini"] },
+      { "name": "mechanical", "when": { "tiers": ["haiku"] }, "use": ["free", "claude"] }
+    ]
+  }
+}

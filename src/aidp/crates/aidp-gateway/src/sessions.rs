@@ -1348,8 +1348,32 @@ impl SessionManager {
         Ok((provider, resolved, decision))
     }
 
+    /// Replaces the provider config launches resolve against, with no restart.
+    pub fn set_providers_config(&self, config: ProvidersConfig) {
+        *lock(&self.providers_config) = config;
+    }
+
+    /// The matrix applied to `request` against the live state; nothing is started or logged.
+    pub fn preview_route(&self, request: &RouteRequest) -> RoutingDecision {
+        aidp_agents::route(
+            request,
+            &lock(&self.providers_config),
+            &self.routing_signals(),
+        )
+    }
+
+    /// Ends the cooldown of `provider`, in memory and in the state dir; false when it had none.
+    pub fn clear_cooldown(&self, provider: &str) -> bool {
+        let mut routing = lock(&self.routing);
+        let removed = routing.cooldowns.remove(provider).is_some();
+        if removed {
+            crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
+        }
+        removed
+    }
+
     /// The quota signals now: the live subscription windows and the running cooldowns.
-    fn routing_signals(&self) -> aidp_agents::ProviderSignals {
+    pub fn routing_signals(&self) -> aidp_agents::ProviderSignals {
         let now = now_ms();
         crate::routing::signals(
             lock(&self.rate_limit).as_ref(),

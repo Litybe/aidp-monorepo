@@ -1249,6 +1249,7 @@ Drops the entry. Returns `{"ok": true}`. Same `404` (`"queue entry not found"`) 
 `capabilities.safeHumanRejection` certifies that rejection stops progression, Retry asks again and Skip cannot bypass the rejection.
 `capabilities.externalActions` certifies the [external executor](#external-executor): `GET /api/flows/:key/external` and `POST /api/flows/:key/external/:jobId/result`.
 `capabilities.externalAgents` certifies the [agent jobs](#agent-jobs-run-by-a-host): `policy.externalAgents`, the `agent` items of the external listing, and the claim, heartbeat and result routes for them.
+`capabilities.providerSettings` certifies the [provider settings routes](#provider-settings--apisettingsproviders), `true` from runtime `7.17.0`.
 The first two are `true` from runtime `7.5.11`, `externalActions` from runtime `7.5.12`, `externalAgents` from runtime `7.5.16`. Hosts must check the actual pinned gateway; missing flags are unsupported.
 
 
@@ -1413,7 +1414,7 @@ Pure liveness probe, answered from memory: no disk access, no subprocess, no loc
 Same auth rules as every other route.
 
 ```json
-{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.16.0" }
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.17.0" }
 ```
 
 ### `GET /api/diagnostics`
@@ -2899,6 +2900,102 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 ```
 
 Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
+
+## Provider settings — `/api/settings/providers`
+
+These routes read and write the `providers` and `routing` keys of `~/.aidp/config.json` (see [providers.md](providers.md)): the agent providers and the automatic routing matrix. They are not the ticket `routing` section above. `GET /api/gateway/status` advertises them as `capabilities.providerSettings`. Bodies are camelCase, except the rule conditions in `routing.rules[].when`, which keep the snake_case keys of the config file (`roles`, `tiers`, `kinds`, `templates`, `stages`, `min_prompt_chars`, `max_prompt_chars`, `keywords`); an absent condition is omitted.
+
+- `claude` is always the first provider, with `builtin: true`, even with no entry. The other providers follow sorted by id. `fake`, the test provider, is never listed.
+- A variable is a secret when its name contains `TOKEN`, `KEY`, `SECRET` or `PASSWORD` (any case). A secret is returned as `{ "set": true, "value": null }`: its value never leaves the daemon, neither in a reply, an event nor a log.
+- A secret value is accepted from a loopback peer only (`secretsWritable`). The daemon speaks plain HTTP, so from any other address a `PUT` carrying a `value` for a secret variable answers `403 { "code": "secret_from_remote" }` and writes nothing; `keep: true` is accepted from anywhere.
+- The guards of the other routes apply: read-only mode (`403`), the Origin check and the UI token. The routing preview is the one exception to read-only mode, as it writes nothing.
+- A `config.json` that is not valid JSON, or whose `providers` or `routing` the daemon refuses, answers `409 conflict` to `GET`; a `PUT` leaves an unreadable file alone (`409`).
+
+### `GET /api/settings/providers`
+
+```json
+{
+  "default": "claude",
+  "tiers": ["fable", "opus", "sonnet", "haiku"],
+  "runners": ["claude", "gemini"],
+  "providers": [
+    { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
+      "models": {}, "env": [],
+      "onSubscription": true, "found": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
+    { "id": "free", "builtin": false, "runner": "claude", "program": null, "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [ { "name": "ANTHROPIC_AUTH_TOKEN", "secret": true, "set": true, "value": null },
+               { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" } ],
+      "onSubscription": false, "found": true, "version": "2.1.0",
+      "cooldownUntil": "2026-11-27T10:30:00.000Z", "unavailableReason": "cooldown until 1795775400000" }
+  ],
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "rules": [ { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "gemini", "free"] } ],
+    "claudeMaxUtilization": 0.95,
+    "cooldownMinutes": 30
+  },
+  "secretsWritable": true
+}
+```
+
+`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `runner` is `null` for a hand-written entry that declares none. `claudeMaxUtilization` and `cooldownMinutes` always carry the effective value.
+
+### `PUT /api/settings/providers`
+
+Replaces the `providers` and `routing` keys as a whole; every other key of `config.json` is kept. `builtin`, `found`, `version`, `onSubscription`, `cooldownUntil` and `unavailableReason` are ignored on input.
+
+```json
+{
+  "default": "auto",
+  "providers": [
+    { "id": "claude", "models": { "opus": "claude-opus-5-5" }, "args": [], "env": [] },
+    { "id": "free", "runner": "claude", "program": null, "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+               { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true } ] }
+  ],
+  "routing": {
+    "default": ["free", "claude"],
+    "rules": [ { "name": "heavy", "when": { "tiers": ["opus", "fable"] }, "use": ["claude", "free"] } ],
+    "claudeMaxUtilization": 0.95,
+    "cooldownMinutes": 30
+  }
+}
+```
+
+- An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused.
+- The `claude` entry may be sent (its `models`, `args`, `env`, `program`) or left out; an empty one is not written. Any other entry needs a `runner` (`claude` or `gemini`). The ids `auto`, `fake` and `default`, a blank id and a duplicate id are refused. `default`, the chains and the rule `use` lists may name `claude`, a listed id or (for `default` only) `auto`; a rule `use` is never empty. A threshold left out takes its default.
+- The file is validated as the daemon loads it, then written atomically (temporary file and rename, `~/.aidp/` created when missing); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
+- On success the running daemon uses the new config at once, with no restart: new sessions, the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed.
+- A refused body answers `400` and writes nothing:
+
+```json
+{ "error": "invalid provider settings", "code": "invalid_settings",
+  "errors": [ { "path": "providers.free.runner", "message": "unknown runner `codex`, use claude or gemini" },
+              { "path": "routing.rules.0.use", "message": "unknown provider(s): ghost" } ] }
+```
+
+Paths: `default`, `providers.<id>.<field>`, `providers.<id>.env.<NAME>`, `routing.default`, `routing.rules.<index>.<name|use>`, `routing.rules.<index>.when.<key>`, `routing.claudeMaxUtilization`, `routing.cooldownMinutes`; a blank id is reported as `providers.<index>.id`, a failure that no field explains (a body of the wrong shape, a rule the loader refuses) under the path `""`.
+
+### `POST /api/settings/providers/route-preview`
+
+```json
+{ "role": "planner", "model": "opus", "kind": "stage", "template": null, "stage": null, "prompt": "" }
+```
+
+Every field is optional: `role` defaults to `executor`, `kind` (`stage`, `session` or `delegation`) to `session`, `model` is the tier the `tiers` condition sees (none when left out). The answer is the decision `aidp agents route` prints, computed with the daemon's live state (config, cooldowns, subscription windows); nothing is started, logged or published.
+
+```json
+{ "rule": "decisions", "chain": ["claude", "free"],
+  "availability": [ { "provider": "claude", "available": false, "reason": "subscription window five_hour at 97%" },
+                    { "provider": "free", "available": true } ],
+  "chosen": "free", "noneAvailable": false }
+```
+
+### `DELETE /api/settings/providers/:id/cooldown`
+
+Ends the cooldown of a provider, in memory and in `provider-cooldowns.json`, and answers `200` with the body of `GET`. A provider with no cooldown is left as it is (`200`); an id that is not `claude` or a configured provider answers `404`.
 
 ## Runtime MCP configurations
 

@@ -1,0 +1,527 @@
+//! `GET|PUT /api/settings/providers`, the routing preview and the cooldown reset on a really-started
+//! daemon over a temporary home, and the reload of a running session manager by a `PUT`.
+
+use aidp_gateway::bus::Bus;
+use aidp_gateway::http::{serve_on, HttpConfig, ServeHandle};
+use aidp_gateway::models::enums::SessionStatus;
+use aidp_gateway::projects::Projects;
+use aidp_gateway::provider_settings::replace;
+use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
+use serde_json::{json, Value};
+use std::fs;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::common_scripted::scripted_runner::ScriptedRunner;
+
+const REQUEST_FIRST: &str = include_str!("fixtures/provider_settings/request_first.json");
+const REQUEST_VALID: &str = include_str!("fixtures/provider_settings/request_valid.json");
+const REQUEST_INVALID: &str = include_str!("fixtures/provider_settings/request_invalid.json");
+const EXISTING_CONFIG: &str = include_str!("fixtures/provider_settings/existing_config.json");
+const COOLDOWNS: &str = include_str!("fixtures/provider_settings/cooldowns.json");
+const CLAUDE_COMPLETED: &str = include_str!("fixtures/claude_session.jsonl");
+const PROVIDERS_PATH: &str = "/api/settings/providers";
+const PREVIEW_PATH: &str = "/api/settings/providers/route-preview";
+const FREE_COOLDOWN_PATH: &str = "/api/settings/providers/free/cooldown";
+const GHOST_COOLDOWN_PATH: &str = "/api/settings/providers/ghost/cooldown";
+const EVENTS_PATH: &str = "/api/events/recent?limit=500";
+const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
+const AIDP_DIRECTORY: &str = ".aidp";
+const CONFIG_FILE: &str = "config.json";
+const BACKUP_FILE: &str = "config.json.bak";
+const COOLDOWNS_FILE: &str = "provider-cooldowns.json";
+const DECISIONS_FILE: &str = "routing-decisions.jsonl";
+const SECRET: &str = "sk-first-secret";
+const STATUS_OK: u16 = 200;
+const STATUS_BAD_REQUEST: u16 = 400;
+const STATUS_FORBIDDEN: u16 = 403;
+const STATUS_NOT_FOUND: u16 = 404;
+const STATUS_CONFLICT: u16 = 409;
+const HOME_ENV: &str = "HOME";
+const USERPROFILE_ENV: &str = "USERPROFILE";
+const VAULT_ENV: &str = "AIDP_VAULT";
+const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
+const VAULT_DISABLED: &str = "off";
+const WAIT: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(20);
+
+struct Daemon {
+    _handle: ServeHandle,
+    port: u16,
+    home: PathBuf,
+    state: PathBuf,
+    _environment: EnvGuard,
+}
+
+impl Daemon {
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    fn call(&self, result: Result<ureq::Response, ureq::Error>) -> (u16, Value) {
+        match result {
+            Ok(response) => (
+                response.status(),
+                response.into_json().unwrap_or(Value::Null),
+            ),
+            Err(ureq::Error::Status(code, response)) => {
+                (code, response.into_json().unwrap_or(Value::Null))
+            }
+            Err(error) => panic!("request failed: {error}"),
+        }
+    }
+
+    fn get(&self, path: &str) -> (u16, Value) {
+        self.call(ureq::get(&self.url(path)).call())
+    }
+
+    fn put(&self, path: &str, body: &str) -> (u16, Value) {
+        let body: Value = serde_json::from_str(body).unwrap();
+        self.call(ureq::put(&self.url(path)).send_json(body))
+    }
+
+    fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.call(ureq::post(&self.url(path)).send_json(body))
+    }
+
+    fn delete(&self, path: &str) -> (u16, Value) {
+        self.call(ureq::delete(&self.url(path)).call())
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.home.join(AIDP_DIRECTORY).join(CONFIG_FILE)
+    }
+
+    fn config_text(&self) -> String {
+        fs::read_to_string(self.config_path()).unwrap()
+    }
+
+    fn change_events(&self) -> Vec<Value> {
+        let (_, events) = self.get(EVENTS_PATH);
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == EVENT_SETTINGS_CHANGED)
+            .map(|event| event["data"].clone())
+            .collect()
+    }
+}
+
+struct Seed<'a> {
+    config: Option<&'a str>,
+    cooldowns: Option<&'a str>,
+    read_only: bool,
+}
+
+fn boot(tag: &str, seed: Seed) -> Daemon {
+    let workspace = Box::leak(Box::new(TempWorkspace::new(tag)));
+    let home = workspace.child("home");
+    let state = workspace.child("state");
+    fs::create_dir_all(home.join(AIDP_DIRECTORY)).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    if let Some(text) = seed.config {
+        fs::write(home.join(AIDP_DIRECTORY).join(CONFIG_FILE), text).unwrap();
+    }
+    if let Some(text) = seed.cooldowns {
+        fs::write(state.join(COOLDOWNS_FILE), text).unwrap();
+    }
+    let environment = EnvGuard::with(&[
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+        (VAULT_ENV, Some(VAULT_DISABLED)),
+    ]);
+    aidp_gateway::health::invalidate_provider_probe();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = serve_on(
+        listener,
+        HttpConfig {
+            state_dir: state.clone(),
+            vault_root: PathBuf::new(),
+            hook_token: String::new(),
+            ui_token: String::new(),
+            read_only: seed.read_only,
+            allowed_origins: Vec::new(),
+        },
+    )
+    .unwrap();
+    Daemon {
+        _handle: handle,
+        port,
+        home,
+        state,
+        _environment: environment,
+    }
+}
+
+fn plain(tag: &str) -> Daemon {
+    boot(
+        tag,
+        Seed {
+            config: None,
+            cooldowns: None,
+            read_only: false,
+        },
+    )
+}
+
+fn provider<'a>(view: &'a Value, id: &str) -> &'a Value {
+    view["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("no provider {id}"))
+}
+
+#[test]
+fn get_on_an_empty_home_lists_claude_and_the_default_matrix() {
+    let daemon = plain("provider-settings-empty");
+    let (status, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(view["default"], Value::Null);
+    assert_eq!(view["tiers"], json!(["fable", "opus", "sonnet", "haiku"]));
+    assert_eq!(view["runners"], json!(["claude", "gemini"]));
+    assert_eq!(view["secretsWritable"], true);
+    assert_eq!(view["providers"].as_array().unwrap().len(), 1);
+    let claude = provider(&view, "claude");
+    assert_eq!(claude["builtin"], true);
+    assert_eq!(claude["runner"], "claude");
+    assert_eq!(claude["program"], Value::Null);
+    assert_eq!(claude["onSubscription"], true);
+    assert_eq!(claude["cooldownUntil"], Value::Null);
+    assert_eq!(
+        view["routing"],
+        json!({ "default": [], "rules": [], "claudeMaxUtilization": 0.95, "cooldownMinutes": 30 })
+    );
+    assert!(!daemon.config_path().exists());
+}
+
+#[test]
+fn put_then_get_round_trips_and_a_secret_is_never_echoed() {
+    let daemon = boot(
+        "provider-settings-roundtrip",
+        Seed {
+            config: Some(EXISTING_CONFIG),
+            cooldowns: None,
+            read_only: false,
+        },
+    );
+    let (status, put) = daemon.put(PROVIDERS_PATH, REQUEST_FIRST);
+    assert_eq!(status, STATUS_OK);
+    let (_, get) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(put, get);
+    assert!(!get.to_string().contains(SECRET));
+    let ids: Vec<&str> = get["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["claude", "free", "gemini"]);
+    let free = provider(&get, "free");
+    assert_eq!(free["program"], "aidp-no-such-program");
+    assert_eq!(free["found"], false);
+    assert_eq!(free["version"], Value::Null);
+    assert_eq!(free["onSubscription"], false);
+    assert_eq!(
+        free["env"],
+        json!([
+            { "name": "ANTHROPIC_AUTH_TOKEN", "secret": true, "set": true, "value": null },
+            { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" }
+        ])
+    );
+    assert_eq!(get["default"], "claude");
+    assert_eq!(
+        get["routing"]["rules"][1]["when"],
+        json!({ "tiers": ["haiku"] })
+    );
+    let stored: Value = serde_json::from_str(&daemon.config_text()).unwrap();
+    assert_eq!(stored["vault"], "D:/vault");
+    assert_eq!(stored["notifications"]["channel"], "general");
+    assert_eq!(
+        stored["providers"]["free"]["env"]["ANTHROPIC_AUTH_TOKEN"],
+        SECRET
+    );
+    assert_eq!(daemon.change_events(), [json!({ "section": "providers" })]);
+    let backup = fs::read_to_string(daemon.config_path().with_file_name(BACKUP_FILE)).unwrap();
+    assert_eq!(backup, EXISTING_CONFIG);
+    assert!(!daemon
+        .change_events()
+        .iter()
+        .any(|event| event.to_string().contains(SECRET)));
+}
+
+#[test]
+fn keep_preserves_the_stored_secret_and_the_second_write_leaves_a_backup() {
+    let daemon = plain("provider-settings-keep");
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let first = daemon.config_text();
+    let (status, view) = daemon.put(PROVIDERS_PATH, REQUEST_VALID);
+    assert_eq!(status, STATUS_OK);
+    let stored: Value = serde_json::from_str(&daemon.config_text()).unwrap();
+    assert_eq!(
+        stored["providers"]["free"]["env"]["ANTHROPIC_AUTH_TOKEN"],
+        SECRET
+    );
+    assert_eq!(
+        stored["providers"]["free"]["env"]["ANTHROPIC_BASE_URL"],
+        "http://127.0.0.1:4100"
+    );
+    assert_eq!(stored["routing"]["claude_max_utilization"], 0.9);
+    assert!(!view.to_string().contains(SECRET));
+    let backup = fs::read_to_string(daemon.config_path().with_file_name(BACKUP_FILE)).unwrap();
+    assert_eq!(backup, first);
+    assert_eq!(daemon.change_events().len(), 2);
+}
+
+#[test]
+fn a_refused_body_lists_path_ed_errors_and_writes_nothing() {
+    let daemon = plain("provider-settings-refused");
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let before = daemon.config_text();
+    let (status, body) = daemon.put(PROVIDERS_PATH, REQUEST_INVALID);
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_settings");
+    let paths: Vec<&str> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"providers.free.runner"));
+    assert!(paths.contains(&"routing.rules.0.when.colour"));
+    assert!(paths.contains(&"default"));
+    assert_eq!(daemon.config_text(), before);
+    assert_eq!(daemon.change_events().len(), 1);
+}
+
+#[test]
+fn a_body_of_the_wrong_shape_is_refused_without_a_path() {
+    let daemon = plain("provider-settings-shape");
+    let (status, body) = daemon.put(PROVIDERS_PATH, r#"{"providers": "sk-leaky-text"}"#);
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_settings");
+    assert_eq!(body["errors"][0]["path"], "");
+    assert!(!body.to_string().contains("sk-leaky-text"));
+}
+
+#[test]
+fn a_config_file_that_is_not_json_is_a_conflict_and_is_left_alone() {
+    let broken = "{ \"providers\": [";
+    let daemon = boot(
+        "provider-settings-broken",
+        Seed {
+            config: Some(broken),
+            cooldowns: None,
+            read_only: false,
+        },
+    );
+    let (status, body) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(status, STATUS_CONFLICT);
+    assert_eq!(body["code"], "conflict");
+    let (status, body) = daemon.put(PROVIDERS_PATH, REQUEST_FIRST);
+    assert_eq!(status, STATUS_CONFLICT);
+    assert_eq!(body["code"], "conflict");
+    assert_eq!(daemon.config_text(), broken);
+}
+
+#[test]
+fn a_read_only_daemon_refuses_the_write_and_the_reset_but_not_the_preview() {
+    let daemon = boot(
+        "provider-settings-read-only",
+        Seed {
+            config: None,
+            cooldowns: Some(COOLDOWNS),
+            read_only: true,
+        },
+    );
+    let (status, body) = daemon.put(PROVIDERS_PATH, REQUEST_FIRST);
+    assert_eq!(status, STATUS_FORBIDDEN);
+    assert_eq!(body["code"], "forbidden");
+    assert!(!daemon.config_path().exists());
+    assert_eq!(daemon.delete(FREE_COOLDOWN_PATH).0, STATUS_FORBIDDEN);
+    assert_eq!(daemon.get(PROVIDERS_PATH).0, STATUS_OK);
+    let (status, decision) = daemon.post(PREVIEW_PATH, json!({}));
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(decision["rule"], "default");
+}
+
+#[test]
+fn the_preview_applies_the_live_matrix_and_cooldowns_and_logs_nothing() {
+    let daemon = boot(
+        "provider-settings-preview",
+        Seed {
+            config: None,
+            cooldowns: Some(r#"{ "untilMs": { "claude": 4102444800000 } }"#),
+            read_only: false,
+        },
+    );
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let (status, decision) = daemon.post(
+        PREVIEW_PATH,
+        json!({ "role": "planner", "model": "opus", "kind": "stage", "prompt": "plan it" }),
+    );
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(decision["rule"], "decisions");
+    assert_eq!(decision["chain"], json!(["claude", "free", "gemini"]));
+    assert_eq!(decision["chosen"], "free");
+    assert_eq!(decision["noneAvailable"], false);
+    assert_eq!(decision["availability"][0]["provider"], "claude");
+    assert_eq!(decision["availability"][0]["available"], false);
+    assert_eq!(
+        decision["availability"][0]["reason"],
+        "cooldown until 4102444800000"
+    );
+    assert_eq!(decision["availability"][1]["available"], true);
+    assert!(decision["availability"][1].get("reason").is_none());
+    let (_, fallback) = daemon.post(PREVIEW_PATH, json!({ "model": "sonnet" }));
+    assert_eq!(fallback["rule"], "default");
+    assert_eq!(fallback["chain"], json!(["free", "claude"]));
+    assert!(!daemon.state.join(DECISIONS_FILE).exists());
+}
+
+#[test]
+fn clearing_a_cooldown_updates_the_view_and_the_persisted_file() {
+    let daemon = boot(
+        "provider-settings-cooldown",
+        Seed {
+            config: None,
+            cooldowns: Some(COOLDOWNS),
+            read_only: false,
+        },
+    );
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let (_, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(
+        provider(&view, "free")["cooldownUntil"],
+        "2100-01-01T00:00:00.000Z"
+    );
+    assert_eq!(
+        provider(&view, "free")["unavailableReason"],
+        "cooldown until 4102444800000"
+    );
+    let (status, view) = daemon.delete(FREE_COOLDOWN_PATH);
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(provider(&view, "free")["cooldownUntil"], Value::Null);
+    assert_eq!(provider(&view, "free")["unavailableReason"], Value::Null);
+    assert_eq!(
+        provider(&view, "claude")["cooldownUntil"],
+        "2100-01-01T00:00:00.000Z"
+    );
+    let stored: Value =
+        serde_json::from_str(&fs::read_to_string(daemon.state.join(COOLDOWNS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(
+        stored,
+        json!({ "untilMs": { "claude": 4102444800000_i64 } })
+    );
+    assert_eq!(daemon.delete(FREE_COOLDOWN_PATH).0, STATUS_OK);
+    let (status, body) = daemon.delete(GHOST_COOLDOWN_PATH);
+    assert_eq!(status, STATUS_NOT_FOUND);
+    assert_eq!(body["code"], "not_found");
+}
+
+fn start_request(project_id: &str) -> StartRequest {
+    StartRequest {
+        project_id: project_id.to_string(),
+        engine: Some("prompt".to_string()),
+        prompt: Some("hello after the reload".to_string()),
+        model: Some("sonnet".to_string()),
+        provider: Some("free".to_string()),
+        ..StartRequest::default()
+    }
+}
+
+#[test]
+fn a_put_reloads_a_running_session_manager_without_a_restart() {
+    let workspace = TempWorkspace::new("provider-settings-reload");
+    let (state, project, home) = (
+        workspace.child("state"),
+        workspace.child("project"),
+        workspace.child("home"),
+    );
+    for directory in [&state, &project, &home] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    let skill = fixtures::skill_root();
+    let _environment = EnvGuard::with(&[
+        (SKILL_ROOT_ENV, Some(skill.to_str().unwrap())),
+        (VAULT_ENV, Some(VAULT_DISABLED)),
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+    ]);
+    let bus = Arc::new(Bus::new());
+    let projects = Arc::new(Projects::load(&state));
+    let project_id = projects.add(project.to_str().unwrap()).id;
+    let runner = Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED));
+    let manager = SessionManager::load_with_runner(&state, bus.clone(), projects, runner.clone());
+
+    let refused = manager.start(start_request(&project_id)).err().unwrap();
+    assert!(refused.to_string().contains("free"));
+
+    let body: Value = serde_json::from_str(REQUEST_FIRST).unwrap();
+    replace(&manager, &bus, &body, true).unwrap();
+
+    let Launch::Started(record) = manager.start(start_request(&project_id)).unwrap() else {
+        panic!("the session must start on the new provider");
+    };
+    assert_eq!(record.provider.as_deref(), Some("free"));
+    let deadline = Instant::now() + WAIT;
+    while !manager
+        .get(&record.id)
+        .is_some_and(|session| session.status == SessionStatus::Done)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for completion"
+        );
+        std::thread::sleep(POLL);
+    }
+    let processes = runner.specs.lock().unwrap();
+    assert_eq!(
+        processes[0]
+            .envs
+            .get("ANTHROPIC_BASE_URL")
+            .map(String::as_str),
+        Some("http://127.0.0.1:4000")
+    );
+    assert_eq!(
+        processes[0]
+            .envs
+            .get("ANTHROPIC_AUTH_TOKEN")
+            .map(String::as_str),
+        Some(SECRET)
+    );
+}
+
+#[test]
+fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
+    let workspace = TempWorkspace::new("provider-settings-remote");
+    let home = workspace.child("home");
+    let state = workspace.child("state");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    let _environment = EnvGuard::with(&[
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+    ]);
+    let bus = Arc::new(Bus::new());
+    let manager = SessionManager::load_with_runner(
+        &state,
+        bus.clone(),
+        Arc::new(Projects::load(&state)),
+        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+    );
+    let body: Value = serde_json::from_str(REQUEST_FIRST).unwrap();
+    let failure = replace(&manager, &bus, &body, false).unwrap_err();
+    let (status, reply) = failure.into_reply();
+    assert_eq!(status, STATUS_FORBIDDEN);
+    assert_eq!(reply["code"], "secret_from_remote");
+    assert!(!reply.to_string().contains(SECRET));
+    assert!(!home.join(AIDP_DIRECTORY).join(CONFIG_FILE).exists());
+}
