@@ -221,9 +221,9 @@ A run started with `agentExecutor: "external"` launches no session itself. `Disp
 
 | Item | Rule |
 | --- | --- |
-| Storage | One file per job, `<run_dir>/agent-jobs/<seq>.json`. `seq` counts from 1 and is never reused |
+| Storage | One file per job, `<run_dir>/agent-jobs/<seq>.json`, compact JSON, rewritten only when its content changed. `seq` counts from 1 and is never reused. Agent jobs are not in the `transitions` journal: a job has no run-wide integer key |
 | Job id | `agent:<runId>:<seq>` |
-| States | `pending`, `claimed`, `done`, `cancelled` |
+| States | `pending`, `claimed`, `done`, `cancelled`. The `consumed` field of a done job is the machine phase `consumed` (the run thread read the verdict); the file keeps `state: done` and `consumed: true` |
 | Lease | A claim lasts 120 seconds. The host renews it every 30 seconds |
 | Expired lease | The job returns to `pending` with `resumed: true`. The next claim appends the resumption note to the prompt. A second expiry fails the job with `host session interrupted twice` |
 | Claim timeout | A `pending` job unclaimed for 30 minutes fails with `no host claimed the job` |
@@ -240,6 +240,21 @@ A run started with `agentExecutor: "external"` launches no session itself. `Disp
 | `timeout` | `session timed out: <reason>` |
 | `rate_limited` | `session rate limited: <reason>`, with the retry delay when sent |
 | `cancelled` | The row ends cancelled |
+
+The transitions are the pure `AgentJobMachine` (`src/agent_job_machine.rs`); `AgentBoard` applies each one under its mutex. A refused move is a `terminal` (cancelled, consumed) or `illegal` refusal with the stable codes `agent_job_terminal` and `agent_job_event_illegal`. A claim token mismatch stays a plain conflict, checked before the machine.
+
+| From | Event | To | Trigger |
+| --- | --- | --- | --- |
+| `pending` | `Claimed` | `claimed` | A host claims the job; `claims` grows by one |
+| `claimed` | `LeaseExpired`, `claims` below 2 | `pending`, `resumed` | The lease ended: the token is cleared and the next claim carries the resumption note |
+| `claimed` | `LeaseExpired`, `claims` 2 | `done`, failed verdict | `host session interrupted twice` |
+| `claimed` | `HostTimedOut` | `done`, failed verdict | `host session exceeded its timeout`, only while the lease is live |
+| `pending` | `NoHost` | `done`, failed verdict | `no host claimed the job` |
+| `claimed` | `Delivered` | `done` | The claiming host posted its result |
+| `pending`, `claimed` | `CancelRequested` | `cancelled` | Run cancel or shutdown; the token is kept so the host's heartbeat answers `cancelRequested` |
+| `done` | `Consumed` | `consumed` | The run thread read the verdict; a second consume changes nothing |
+
+Any other pair is refused. A refused consume is logged and ignored, so it never fails the run. A heartbeat only renews the lease and is not a transition.
 
 The usage of a result is priced like a gateway session, by the tier of the resolved model. `POST /api/runs` never accepts `agentExecutor`. Only a flow launch sets it.
 
