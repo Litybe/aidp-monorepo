@@ -29,8 +29,9 @@ pub use cost::{ComplexityBucket, UsageSource};
 pub use db::{
     count, create, create_in, database_for, find, find_by_dir, find_by_workflow_run_id, list,
     list_ended_since, list_unsettled, load_from, load_in, pixellab_missing, record_pixellab, repos,
-    revision, revision_by_dir, run_dir_for_in, save, save_in, update, update_native, update_state,
-    update_with, workspaces_of_repo, write_run, write_run_at,
+    revision, revision_by_dir, run_dir_for_in, save, save_in, update, update_native,
+    update_native_journaled, update_state, update_with, workspaces_of_repo, write_run,
+    write_run_at,
 };
 pub use fold::{fold_workflow_result, plan_accounting_anomalies};
 pub use gates::{

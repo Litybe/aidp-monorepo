@@ -1,14 +1,17 @@
 //! The run tables of the state database: the one place run state is read and written.
 
 use super::import::ensure_imported;
-use super::{overall_status, RunState, RunStatus};
+use super::{overall_status, RunState, RunStatus, StageState};
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
 use crate::models::constants::run_sql::*;
+use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
 use aidp_state::StateDb;
 use anyhow::Context;
+use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -159,6 +162,20 @@ pub fn update_native<T>(
     run_id: &str,
     apply: impl FnOnce(&mut RunState, Option<&str>) -> anyhow::Result<(NativeColumns, T)>,
 ) -> anyhow::Result<(RunState, T)> {
+    update_native_journaled(database, run_id, |state, native, _| apply(state, native))
+}
+
+/// [`update_native`] where `apply` may also push journal entries; they are appended in the same
+/// transaction. The row is not written when neither the state nor the view JSON changed.
+pub fn update_native_journaled<T>(
+    database: &StateDb,
+    run_id: &str,
+    apply: impl FnOnce(
+        &mut RunState,
+        Option<&str>,
+        &mut Vec<RunJournalEntry>,
+    ) -> anyhow::Result<(NativeColumns, T)>,
+) -> anyhow::Result<(RunState, T)> {
     database.write(|transaction| {
         let (stored, native): (String, Option<String>) = transaction
             .query_row(SELECT_RUN_DATA_AND_NATIVE, [run_id], |row| {
@@ -168,8 +185,14 @@ pub fn update_native<T>(
             .ok_or_else(|| run_not_found(run_id))?;
         let mut state: RunState =
             serde_json::from_str(&stored).context("parsing a stored run state")?;
-        let (columns, result) = apply(&mut state, native.as_deref())?;
-        write_run_row(transaction, &state, Some(&columns), now_ms())?;
+        let mut journal = Vec::new();
+        let (columns, result) = apply(&mut state, native.as_deref(), &mut journal)?;
+        let unchanged = native.as_deref() == Some(columns.json.as_str())
+            && serde_json::to_string(&state).context("serializing the run state")? == stored;
+        if !unchanged {
+            write_run_row(transaction, &state, Some(&columns), now_ms())?;
+        }
+        write_journal(transaction, run_id, &journal)?;
         Ok((state, result))
     })
 }
@@ -253,38 +276,108 @@ fn write_run_row(
             native_json,
         ],
     )?;
-    transaction.execute(DELETE_RUN_STAGES, [&state.run_id])?;
-    let mut insert = transaction.prepare_cached(INSERT_RUN_STAGE)?;
-    for (position, stage) in state.stages.iter().enumerate() {
-        let usage = stage.usage.as_ref();
-        let count = |value: Option<u64>| value.and_then(|number| i64::try_from(number).ok());
-        insert.execute(params![
-            state.run_id,
-            i64::try_from(position)?,
-            stage.name,
+    write_stage_rows(transaction, state)
+}
+
+fn stage_values(run_id: &str, position: usize, stage: &StageState) -> anyhow::Result<Vec<Value>> {
+    let usage = stage.usage.as_ref();
+    let count = |value: Option<u64>| value.and_then(|number| i64::try_from(number).ok());
+    let text = |value: Option<String>| value.map_or(Value::Null, Value::Text);
+    let number = |value: Option<i64>| value.map_or(Value::Null, Value::Integer);
+    let name_of = |value: Option<Result<serde_json::Value, serde_json::Error>>| {
+        text(
+            value
+                .and_then(Result::ok)
+                .and_then(|json| json.as_str().map(str::to_string)),
+        )
+    };
+    Ok(vec![
+        Value::Text(run_id.to_string()),
+        Value::Integer(i64::try_from(position)?),
+        Value::Text(stage.name.clone()),
+        Value::Text(
             serde_json::to_value(stage.status)?
                 .as_str()
-                .unwrap_or_default(),
-            stage.started_at,
-            stage.finished_at,
-            count(stage.duration_ms),
-            count(stage.tokens_used),
-            usage.and_then(|used| used.model.clone()),
-            usage.and_then(|used| used.agent_type.clone()),
-            usage.map(|used| serde_json::to_value(used.bucket)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))),
-            usage.map(|used| serde_json::to_value(used.source)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))),
-            count(usage.map(|used| used.input)).unwrap_or(0),
-            count(usage.map(|used| used.output)).unwrap_or(0),
-            count(usage.map(|used| used.cache_creation)).unwrap_or(0),
-            count(usage.map(|used| used.cache_read)).unwrap_or(0),
-            usage.and_then(|used| used.cost_usd),
-            usage.and_then(|used| used.pricing_version.clone()),
-            usage.and_then(|used| used.tool_calls).map(i64::from),
-        ])?;
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        text(stage.started_at.clone()),
+        text(stage.finished_at.clone()),
+        number(count(stage.duration_ms)),
+        number(count(stage.tokens_used)),
+        text(usage.and_then(|used| used.model.clone())),
+        text(usage.and_then(|used| used.agent_type.clone())),
+        name_of(usage.map(|used| serde_json::to_value(used.bucket))),
+        name_of(usage.map(|used| serde_json::to_value(used.source))),
+        Value::Integer(count(usage.map(|used| used.input)).unwrap_or(0)),
+        Value::Integer(count(usage.map(|used| used.output)).unwrap_or(0)),
+        Value::Integer(count(usage.map(|used| used.cache_creation)).unwrap_or(0)),
+        Value::Integer(count(usage.map(|used| used.cache_read)).unwrap_or(0)),
+        usage
+            .and_then(|used| used.cost_usd)
+            .map_or(Value::Null, Value::Real),
+        text(usage.and_then(|used| used.pricing_version.clone())),
+        number(usage.and_then(|used| used.tool_calls).map(i64::from)),
+    ])
+}
+
+/// Brings the `run_stages` rows of the run to `state`, touching only the rows that changed.
+fn write_stage_rows(transaction: &Transaction, state: &RunState) -> anyhow::Result<()> {
+    let mut stored: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut select = transaction.prepare_cached(SELECT_RUN_STAGE_ROWS)?;
+    let rows = select.query_map([&state.run_id], |row| {
+        (0..STAGE_COLUMNS)
+            .map(|column| row.get::<_, Value>(column))
+            .collect::<rusqlite::Result<Vec<Value>>>()
+    })?;
+    for row in rows {
+        let values = row?;
+        if let Value::Text(name) = &values[STAGE_NAME_COLUMN] {
+            stored.insert(name.clone(), values);
+        }
+    }
+    drop(select);
+    let mut upsert = transaction.prepare_cached(UPSERT_RUN_STAGE)?;
+    let mut kept = BTreeSet::new();
+    for (position, stage) in state.stages.iter().enumerate() {
+        let values = stage_values(&state.run_id, position, stage)?;
+        if stored.get(&stage.name) != Some(&values) {
+            upsert.execute(rusqlite::params_from_iter(values.iter()))?;
+        }
+        kept.insert(stage.name.as_str());
+    }
+    for name in stored.keys().filter(|name| !kept.contains(name.as_str())) {
+        transaction.execute(DELETE_RUN_STAGE, params![state.run_id, name])?;
+    }
+    Ok(())
+}
+
+fn write_journal(
+    transaction: &Transaction,
+    run_id: &str,
+    journal: &[RunJournalEntry],
+) -> anyhow::Result<()> {
+    for entry in journal {
+        let (kind, slot, stride) = match entry.stage_row {
+            None => (TRANSITION_KIND_RUN, 0, RUN_JOURNAL_STRIDE),
+            Some(row) => (
+                TRANSITION_KIND_STAGE,
+                i64::try_from(row)?,
+                STAGE_JOURNAL_STRIDE,
+            ),
+        };
+        transaction.execute(
+            INSERT_RUN_TRANSITION,
+            params![
+                kind,
+                slot,
+                stride,
+                run_id,
+                entry.event,
+                entry.to_state,
+                now_ms()
+            ],
+        )?;
     }
     Ok(())
 }

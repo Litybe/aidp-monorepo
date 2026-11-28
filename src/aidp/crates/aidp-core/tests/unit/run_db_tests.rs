@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::run_journal_entry::RunJournalEntry;
 use crate::run::{import_report, import_tree};
 use crate::run::{StageState, StageStatus};
 use std::path::PathBuf;
@@ -565,5 +566,124 @@ fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
     assert_eq!(
         imported.stages[0].stage_dir,
         PathBuf::from(format!(r"{current}{RUN_SUFFIX}\plan"))
+    );
+}
+
+const JOURNAL_ROWS: &str =
+    "SELECT kind, entity, seq, event, to_state FROM transitions ORDER BY kind, entity, seq";
+const SELECT_NUM: &str = "SELECT num FROM runs WHERE run_id = ?1";
+const STAGE_STATUSES: &str =
+    "SELECT stage, status FROM run_stages WHERE run_id = ?1 ORDER BY position";
+
+fn native_view(text: &str) -> NativeColumns {
+    NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: text.into(),
+    }
+}
+
+fn two_stage_state(dir: &Path) -> RunState {
+    let mut run = state(RUN_ID, dir, StageStatus::Pending);
+    run.stages = ["plan", "build"]
+        .map(|name| StageState {
+            name: name.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    run
+}
+
+#[test]
+fn an_unchanged_native_update_writes_no_row_and_changed_stage_rows_follow_the_state() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &two_stage_state(&dir), Some(&native_view("{}"))).unwrap();
+    let revision = find(&database, RUN_ID).unwrap().unwrap().revision;
+    update_native(&database, RUN_ID, |_, _| Ok((native_view("{}"), ()))).unwrap();
+    assert_eq!(find(&database, RUN_ID).unwrap().unwrap().revision, revision);
+
+    update_native(&database, RUN_ID, |fresh, _| {
+        fresh.stages[1].status = StageStatus::Success;
+        Ok((native_view("{}"), ()))
+    })
+    .unwrap();
+    assert_eq!(
+        find(&database, RUN_ID).unwrap().unwrap().revision,
+        revision + 1
+    );
+    update_native(&database, RUN_ID, |fresh, _| {
+        fresh.stages.remove(0);
+        Ok((native_view("{}"), ()))
+    })
+    .unwrap();
+    let stages: Vec<(String, String)> = database
+        .read(|connection| {
+            let mut select = connection.prepare(STAGE_STATUSES)?;
+            let rows = select.query_map([RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(stages, [("build".to_string(), "success".to_string())]);
+}
+
+#[test]
+fn a_journaled_update_appends_run_and_stage_rows_in_the_same_transaction() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &two_stage_state(&dir), Some(&native_view("{}"))).unwrap();
+    for to_state in [2, 3] {
+        update_native_journaled(&database, RUN_ID, |_, _, journal| {
+            journal.push(RunJournalEntry {
+                stage_row: None,
+                event: 1,
+                to_state,
+            });
+            journal.push(RunJournalEntry {
+                stage_row: Some(1),
+                event: 4,
+                to_state,
+            });
+            Ok((native_view("{}"), ()))
+        })
+        .unwrap();
+    }
+    let failed = update_native_journaled::<()>(&database, RUN_ID, |_, _, journal| {
+        journal.push(RunJournalEntry {
+            stage_row: None,
+            event: 9,
+            to_state: 9,
+        });
+        anyhow::bail!("refused")
+    });
+    assert!(failed.is_err());
+    let rows: Vec<(i64, i64, i64, i64, i64)> = database
+        .read(|connection| {
+            let mut select = connection.prepare(JOURNAL_ROWS)?;
+            let rows = select.query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    let num: i64 = database
+        .read(|connection| Ok(connection.query_row(SELECT_NUM, [RUN_ID], |row| row.get(0))?))
+        .unwrap();
+    let stage_entity = num * STAGE_JOURNAL_STRIDE + 1;
+    assert_eq!(
+        rows,
+        [
+            (TRANSITION_KIND_RUN, num, 1, 1, 2),
+            (TRANSITION_KIND_RUN, num, 2, 1, 3),
+            (TRANSITION_KIND_STAGE, stage_entity, 1, 4, 2),
+            (TRANSITION_KIND_STAGE, stage_entity, 2, 4, 3),
+        ]
     );
 }

@@ -285,3 +285,121 @@ fn vacuum_keeps_journal_and_cold_rows_with_their_session() {
         assert_eq!((journal, prompt.as_str()), (1, id));
     }
 }
+
+const RUN_KEYS_MIGRATION_INDEX: usize = 13;
+const RUN_INDEXES: [&str; 7] = [
+    "runs_feature",
+    "runs_repo",
+    "runs_open",
+    "runs_recent",
+    "runs_workflow",
+    "runs_dir",
+    "runs_unsettled",
+];
+const SEED_RUN: &str = "INSERT INTO runs (run_id, pipeline_id, run_dir, workspace_root, status, started_at, started_at_ms, updated_at_ms, data, native) VALUES (?1, 'p', '/r', '/w', 'running', 't', 1, 1, '{}', '{}')";
+const SEED_RUN_STAGE: &str =
+    "INSERT INTO run_stages (run_id, position, stage, status) VALUES (?1, ?2, ?3, 'done')";
+const SELECT_RUN_NUM: &str = "SELECT num FROM runs WHERE run_id = ?1";
+const SEED_RUN_TRANSITION: &str =
+    "INSERT INTO transitions (kind, entity, seq, event, to_state, at_ms) VALUES (?1, ?2, 1, 0, 0, 0)";
+const STAGE_STRIDE: i64 = 1_048_576;
+const COUNT_TRANSITIONS: &str = "SELECT COUNT(*) FROM transitions";
+const COUNT_RUN_STAGES: &str = "SELECT COUNT(*) FROM run_stages WHERE run_id = ?1";
+
+#[test]
+fn old_runs_table_is_rebuilt_keeping_rows_ids_stages_and_indexes() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .unwrap();
+    for script in &MIGRATIONS[..RUN_KEYS_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, RUN_KEYS_MIGRATION_INDEX)
+        .unwrap();
+    let before: Vec<(String, i64)> = ["a", "b"]
+        .into_iter()
+        .map(|id| {
+            connection.execute(SEED_RUN, [id]).unwrap();
+            connection
+                .execute(SEED_RUN_STAGE, rusqlite::params![id, 0, "plan"])
+                .unwrap();
+            connection
+                .execute(SEED_RUN_STAGE, rusqlite::params![id, 1, "build"])
+                .unwrap();
+            let rowid = connection
+                .query_row("SELECT rowid FROM runs WHERE run_id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            (id.to_string(), rowid)
+        })
+        .collect();
+    migrate(&mut connection).unwrap();
+    for (id, rowid) in before {
+        let num: i64 = connection
+            .query_row(SELECT_RUN_NUM, [&id], |row| row.get(0))
+            .unwrap();
+        assert_eq!(num, rowid);
+        let stages: i64 = connection
+            .query_row(COUNT_RUN_STAGES, [&id], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stages, 2);
+    }
+    for index in RUN_INDEXES {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+    let native: String = connection
+        .query_row("SELECT native FROM runs WHERE run_id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(native, "{}");
+    connection
+        .execute("DELETE FROM runs WHERE run_id = 'a'", [])
+        .unwrap();
+    let orphans: i64 = connection
+        .query_row(COUNT_RUN_STAGES, ["a"], |row| row.get(0))
+        .unwrap();
+    assert_eq!(orphans, 0);
+}
+
+#[test]
+fn deleting_a_run_deletes_its_journal_and_vacuum_keeps_the_others() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate(&mut connection).unwrap();
+    let mut nums = Vec::new();
+    for id in ["a", "b", "c"] {
+        connection.execute(SEED_RUN, [id]).unwrap();
+        let num: i64 = connection
+            .query_row(SELECT_RUN_NUM, [id], |row| row.get(0))
+            .unwrap();
+        connection.execute(SEED_RUN_TRANSITION, [2, num]).unwrap();
+        connection
+            .execute(SEED_RUN_TRANSITION, [3, num * STAGE_STRIDE + 7])
+            .unwrap();
+        nums.push(num);
+    }
+    connection
+        .execute("DELETE FROM runs WHERE run_id = 'a'", [])
+        .unwrap();
+    connection.execute_batch("VACUUM").unwrap();
+    let left: i64 = connection
+        .query_row(COUNT_TRANSITIONS, [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 4);
+    for num in &nums[1..] {
+        let kept: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM transitions WHERE kind IN (2, 3) AND entity IN (?1, ?2)",
+                rusqlite::params![num, num * STAGE_STRIDE + 7],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 2);
+    }
+}
