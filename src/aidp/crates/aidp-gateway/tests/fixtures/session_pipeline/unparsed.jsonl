@@ -1,0 +1,4 @@
+warning: not a json line
+{"type":"assistant"
+{"type":"system","subtype":"init","session_id":"unparsed-session-id","model":"claude-sonnet-5","permissionMode":"default"}
+{"type":"result","subtype":"success","is_error":false,"result":"Fine.","duration_ms":1,"total_cost_usd":0.001,"usage":{"input_tokens":1,"output_tokens":1}}

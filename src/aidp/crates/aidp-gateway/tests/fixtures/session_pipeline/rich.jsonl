@@ -1,0 +1,23 @@
+{"type":"system","subtype":"init","session_id":"rich-session-id","model":"claude-sonnet-5[1m]","permissionMode":"acceptEdits","tools":["Bash","Read","TodoWrite"]}
+{"type":"system","subtype":"hook_started","hook_name":"pre"}
+{"type":"assistant","message":{"model":"claude-sonnet-5[1m]","role":"assistant","usage":{"input_tokens":1200,"output_tokens":30,"cache_read_input_tokens":800,"cache_creation_input_tokens":400},"content":[{"type":"thinking","thinking":"Let me look at the file first.","signature":"sig"},{"type":"text","text":"I will read the file."},{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"a.txt"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_read","content":"file body"}]}}
+{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":2000,"output_tokens":40,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"toolu_todo","name":"TodoWrite","input":{"todos":[{"content":"first","status":"in_progress"},{"content":"second","status":"pending"}]}},{"type":"tool_use","id":"toolu_create","name":"TaskCreate","input":{"subject":"third"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_todo","content":[{"type":"text","text":"Todos updated"}]},{"type":"tool_result","tool_use_id":"toolu_create","content":"Task #3 created successfully","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":"toolu_sub","message":{"role":"assistant","usage":{"input_tokens":99999,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"sub-agent chatter"},{"type":"text","text":""}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bash","name":"Bash","input":{"command":"aidp run start"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bash","content":"{\"run_id\":\"20260101-120000-abc\",\"run_dir\":\"runs/x\"}"},{"type":"tool_result","tool_use_id":"toolu_fail","content":"boom","is_error":true}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_workflow","name":"Workflow","input":{"scriptPath":"w.js"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_workflow","content":"Workflow launched in background\nRun ID: wf-run-1\nTranscript dir: workflow-transcript-missing"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_question","name":"AskUserQuestion","input":{"questions":[{"question":"Red or blue?","header":"Colour","multiSelect":false,"options":[{"label":"Red","description":"r"},{"label":"Blue","description":"b"}]}]}}]}}
+{"type":"user","message":{"role":"user","content":"plain text prompt echo"}}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":1900000000},"seven_day":{"utilization":0.1,"resetsAt":1900600000}}}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}
+{"type":"rate_limit_event"}
+{"type":"stream_event","event":{"type":"content_block_delta"}}
+{"type":"control_request","request_id":"perm-bash","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push"}}}
+{"type":"control_request","request_id":"perm-question","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which one?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":"a"}]}]}}}
+{"type":"result","subtype":"success","is_error":false,"result":"All done with the work.","duration_ms":4321,"num_turns":3,"total_cost_usd":0.0345,"usage":{"input_tokens":3000,"output_tokens":120,"cache_read_input_tokens":500,"cache_creation_input_tokens":250}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"second turn text"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"","duration_ms":10,"total_cost_usd":0.05,"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}
