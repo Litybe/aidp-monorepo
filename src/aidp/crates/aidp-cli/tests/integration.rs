@@ -5,6 +5,7 @@ mod cli_hermetic;
 mod cli_surface;
 mod common;
 mod embedded_commands;
+mod it_agents_run;
 mod it_ambient_state;
 mod it_bootstrap;
 mod it_cli_contract;

@@ -8,6 +8,7 @@ pub const PHASE_PLAN_COMPILED: &str = "plan_compiled";
 
 pub const PHASE_AWAITING_COMPOSITE: &str = "awaiting_composite";
 
+pub mod agent_delegation;
 pub mod embedded_command;
 pub mod flow_git;
 pub mod flow_pr;
