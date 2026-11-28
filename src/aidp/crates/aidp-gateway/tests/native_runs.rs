@@ -1649,3 +1649,29 @@ fn lifecycle_restart_interrupts_a_running_stage_once_then_fails_it() {
         ]
     );
 }
+
+#[test]
+fn lifecycle_approve_of_a_cancelled_run_snapshot() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Cancelled);
+    harness.stack.manager.approve(&run_id, GATE_STAGE).unwrap();
+    let view = harness.stack.manager.wait_for(&run_id, SETTLE).unwrap();
+    assert_eq!(harness.provider.count(GATE_STAGE), 0);
+    assert_eq!(
+        lifecycle_snapshot(&harness, &view),
+        [
+            "run=cancelled reason=run cancelled",
+            "rows=draft=done,ship=pending,finish=pending",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.waiting_gate waiting_gate ship pending",
+            "run.ended cancelled - -",
+            "run.started running - -",
+            "run.ended cancelled - -",
+        ]
+    );
+}
