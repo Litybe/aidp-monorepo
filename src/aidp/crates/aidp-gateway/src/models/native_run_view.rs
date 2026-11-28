@@ -45,14 +45,19 @@ impl NativeRunView {
         self.stages.iter().find(|row| row.name == name)
     }
 
-    /// The row named `name`, appended as pending when absent (plan tasks and shards).
-    pub fn stage_or_insert(&mut self, name: &str) -> &mut NativeStageView {
+    /// The position of the row named `name`, appended as pending when absent (plan tasks and shards).
+    pub fn stage_position_or_insert(&mut self, name: &str) -> usize {
         if let Some(position) = self.stages.iter().position(|row| row.name == name) {
-            return &mut self.stages[position];
+            return position;
         }
         self.stages.push(NativeStageView::pending(name));
-        let last = self.stages.len() - 1;
-        &mut self.stages[last]
+        self.stages.len() - 1
+    }
+
+    /// The row named `name`, appended as pending when absent.
+    pub fn stage_or_insert(&mut self, name: &str) -> &mut NativeStageView {
+        let position = self.stage_position_or_insert(name);
+        &mut self.stages[position]
     }
 
     /// Every session id of the run, in launch order.

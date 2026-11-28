@@ -7,18 +7,26 @@ use crate::models::constants::native_shutdown::SUSPENDED_STORE;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
-use crate::models::enums::PermissionMode;
+use crate::models::enums::{
+    PermissionMode, RunMachineEffect, RunMachineEvent, StageMachineEffect, StageMachineEvent,
+};
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::native_stage_view::NativeStageView;
+use crate::models::NativeStageMachineState;
+use crate::native_run_machine::NativeRunMachine;
+use crate::native_stage_machine::NativeStageMachine;
+use crate::session_error::SessionError;
 use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
+use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
 use aidp_core::run::{self, RunCost, RunState, StageStatus, StageUsage};
+use aidp_fsm::Machine;
 use aidp_state::StateDb;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -276,6 +284,18 @@ impl RunStore {
         &self,
         change: impl FnOnce(&mut RunState, &mut NativeRunView) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
+        self.try_update_journaled(|state, view, _| change(state, view))
+    }
+
+    /// [`Self::try_update`] where `change` also lists the journal rows the same transaction appends.
+    fn try_update_journaled<R>(
+        &self,
+        change: impl FnOnce(
+            &mut RunState,
+            &mut NativeRunView,
+            &mut Vec<RunJournalEntry>,
+        ) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
         let _writer = lock(&self.writer);
         let run_id = {
             let inner = lock(&self.inner);
@@ -283,13 +303,14 @@ impl RunStore {
             inner.view.run_id.clone()
         };
         let mut committed_view = None;
-        let (state, result) = run::update_native(&self.database, &run_id, |state, native| {
-            let mut view = view_of(native, state, &run_id)?;
-            let result = change(state, &mut view)?;
-            let columns = columns_of(&view)?;
-            committed_view = Some(view);
-            Ok((columns, result))
-        })?;
+        let (state, result) =
+            run::update_native_journaled(&self.database, &run_id, |state, native, journal| {
+                let mut view = view_of(native, state, &run_id)?;
+                let result = change(state, &mut view, journal)?;
+                let columns = columns_of(&view)?;
+                committed_view = Some(view);
+                Ok((columns, result))
+            })?;
         let mut inner = lock(&self.inner);
         inner.state = state;
         if let Some(view) = committed_view {
@@ -309,27 +330,79 @@ impl RunStore {
         lock(&self.inner).view.status
     }
 
-    /// Sets the run status and its reason; a terminal status also stamps `ended_at`.
-    pub fn set_status(
+    /// Moves the run through the run machine and stores the new status, `reason` and, for a final
+    /// status, `ended_at`, with the journal row, in one transaction. A refused event changes nothing.
+    pub fn transition(&self, event: RunMachineEvent, reason: Option<String>) -> anyhow::Result<()> {
+        self.transition_with(event, reason, |_, _| {})
+    }
+
+    fn transition_with(
         &self,
-        status: NativeRunStatus,
+        event: RunMachineEvent,
         reason: Option<String>,
+        extra: impl FnOnce(&mut RunState, &mut NativeRunView),
     ) -> anyhow::Result<()> {
-        self.update(|_, view| {
+        let effects = self.try_update_journaled(|state, view, journal| {
+            let (status, effects) =
+                NativeRunMachine::advance(view.status, event).map_err(|reject| {
+                    tracing::warn!(code = reject.code(), run = %view.run_id, status = view.status.as_str(), ?event, "run transition refused");
+                    anyhow::Error::from(SessionError::Conflict(format!(
+                        "{}: run {} is {}",
+                        reject.code(),
+                        view.run_id,
+                        view.status.as_str()
+                    )))
+                })?;
             view.status = status;
             view.reason = reason;
-            if status.is_terminal() {
-                view.ended_at = Some(now());
-            } else {
-                view.ended_at = None;
-            }
+            view.ended_at = status.is_terminal().then(now);
+            extra(state, view);
+            journal.push(RunJournalEntry {
+                stage_row: None,
+                event: event.code(),
+                to_state: status.code(),
+            });
+            Ok(effects)
         })?;
-        if status.is_terminal() {
+        if effects.contains(&RunMachineEffect::RecordEnded) {
             let state = lock(&self.inner).state.clone();
             crate::pixellab_usage::record_run(&state);
             aidp_core::obsidian::refresh_knowledge_of_run(&state);
         }
         Ok(())
+    }
+
+    /// Moves the row `name` through the stage machine, appending its journal row; `Err` when refused.
+    fn advance_row(
+        view: &mut NativeRunView,
+        journal: &mut Vec<RunJournalEntry>,
+        name: &str,
+        event: StageMachineEvent,
+    ) -> anyhow::Result<Vec<StageMachineEffect>> {
+        let position = view.stage_position_or_insert(name);
+        let row = &mut view.stages[position];
+        let current = NativeStageMachineState {
+            status: row.status,
+            resumed: row.resumed,
+        };
+        let (next, effects) = NativeStageMachine::advance(current, event).map_err(|reject| {
+            tracing::warn!(
+                code = reject.code(),
+                stage = name,
+                status = row.status.as_str(),
+                ?event,
+                "stage transition refused"
+            );
+            anyhow::anyhow!("{}: stage {name} is {}", reject.code(), row.status.as_str())
+        })?;
+        row.status = next.status;
+        row.resumed = next.resumed;
+        journal.push(RunJournalEntry {
+            stage_row: Some(position),
+            event: event.code(),
+            to_state: next.status.code(),
+        });
+        Ok(effects)
     }
 
     /// Adds the knowledge blocks of stages not frozen yet; a stage already frozen keeps its block.
@@ -356,9 +429,9 @@ impl RunStore {
 
     /// Marks a row running; the state file shows plain stages as `in_progress`.
     pub fn begin(&self, name: &str) -> anyhow::Result<()> {
-        self.update(|state, view| {
+        self.try_update_journaled(|state, view, journal| {
+            Self::advance_row(view, journal, name, StageMachineEvent::Began)?;
             let row = view.stage_or_insert(name);
-            row.status = NativeStageStatus::Running;
             row.reason = None;
             row.finished_at = None;
             row.started_at.get_or_insert_with(now);
@@ -366,6 +439,7 @@ impl RunStore {
                 stage.status = StageStatus::InProgress;
                 stage.started_at.get_or_insert_with(now);
             }
+            Ok(())
         })
     }
 
@@ -386,9 +460,9 @@ impl RunStore {
         usage: Option<&StageUsage>,
         duration_ms: u64,
     ) -> anyhow::Result<()> {
-        self.update(|state, view| {
+        let effects = self.try_update_journaled(|state, view, journal| {
+            let effects = Self::advance_row(view, journal, name, StageMachineEvent::Settled)?;
             let row = view.stage_or_insert(name);
-            row.status = NativeStageStatus::Done;
             row.reason = None;
             row.finished_at = Some(now());
             row.signals = envelope.signals.clone();
@@ -404,8 +478,11 @@ impl RunStore {
             let escalated = reply_escalations(name, envelope);
             state.escalations.extend(escalated.iter().cloned());
             view.escalations.extend(escalated);
+            Ok(effects)
         })?;
-        crate::pixellab_usage::record_run(&lock(&self.inner).state);
+        if effects.contains(&StageMachineEffect::RecordUsage) {
+            crate::pixellab_usage::record_run(&lock(&self.inner).state);
+        }
         Ok(())
     }
 
@@ -422,43 +499,38 @@ impl RunStore {
 
     /// Fails a row with the reason a human will read.
     pub fn fail(&self, name: &str, reason: &str) -> anyhow::Result<()> {
-        self.settle_without_reply(name, NativeStageStatus::Failed, reason, StageStatus::Cancel)
+        self.settle_without_reply(name, StageMachineEvent::Failed, reason)
     }
 
     /// Marks a row cancelled, keeping the stage state `cancel` like a failed one.
     pub fn cancel_row(&self, name: &str, reason: &str) -> anyhow::Result<()> {
-        self.settle_without_reply(
-            name,
-            NativeStageStatus::Cancelled,
-            reason,
-            StageStatus::Cancel,
-        )
+        self.settle_without_reply(name, StageMachineEvent::Cancelled, reason)
     }
 
     fn settle_without_reply(
         &self,
         name: &str,
-        status: NativeStageStatus,
+        event: StageMachineEvent,
         reason: &str,
-        stage_status: StageStatus,
     ) -> anyhow::Result<()> {
-        self.update(|state, view| {
+        self.try_update_journaled(|state, view, journal| {
+            Self::advance_row(view, journal, name, event)?;
             let row = view.stage_or_insert(name);
-            row.status = status;
             row.reason = Some(reason.to_string());
             row.finished_at = Some(now());
             if let Some(stage) = state_stage(state, name) {
-                stage.status = stage_status;
+                stage.status = StageStatus::Cancel;
                 stage.finished_at = Some(now());
             }
+            Ok(())
         })
     }
 
     /// Skips a stage whose condition is false or whose dependency failed.
     pub fn skip(&self, name: &str, reason: &str) -> anyhow::Result<()> {
-        self.try_update(|state, view| {
+        self.try_update_journaled(|state, view, journal| {
+            Self::advance_row(view, journal, name, StageMachineEvent::Skipped)?;
             let row = view.stage_or_insert(name);
-            row.status = NativeStageStatus::Skipped;
             row.reason = Some(reason.to_string());
             row.finished_at = Some(now());
             if state.stages.iter().any(|stage| stage.name == name) {
@@ -470,10 +542,9 @@ impl RunStore {
 
     /// Marks a loop container done without a session: its body already ran.
     pub fn complete_container(&self, name: &str) -> anyhow::Result<()> {
-        self.try_update(|state, view| {
-            let row = view.stage_or_insert(name);
-            row.status = NativeStageStatus::Done;
-            row.finished_at = Some(now());
+        self.try_update_journaled(|state, view, journal| {
+            Self::advance_row(view, journal, name, StageMachineEvent::Completed)?;
+            view.stage_or_insert(name).finished_at = Some(now());
             if state.stages.iter().any(|stage| stage.name == name) {
                 run::mark_stage_complete(state, name)?;
             }
@@ -483,10 +554,11 @@ impl RunStore {
 
     /// Puts rows back to pending, for the next iteration of a loop or a retry.
     pub fn reset(&self, names: &[String]) -> anyhow::Result<()> {
-        self.update(|state, view| {
+        self.try_update_journaled(|state, view, journal| {
             for name in names {
-                if let Some(row) = view.stages.iter_mut().find(|row| &row.name == name) {
-                    row.status = NativeStageStatus::Pending;
+                if view.stage(name).is_some() {
+                    Self::advance_row(view, journal, name, StageMachineEvent::Reset)?;
+                    let row = view.stage_or_insert(name);
                     row.reason = None;
                     row.finished_at = None;
                     row.signals = None;
@@ -496,6 +568,7 @@ impl RunStore {
                     stage.finished_at = None;
                 }
             }
+            Ok(())
         })
     }
 
@@ -544,12 +617,14 @@ impl RunStore {
 
     /// Records a gate as waiting for a human.
     pub fn wait_for_gate(&self, stage: &str) -> anyhow::Result<()> {
-        self.update(|state, view| {
-            run::apply_resume(state, None, &[], Some(stage.to_string()), None, &now());
-            view.pending_gate = Some(stage.to_string());
-            view.status = NativeRunStatus::WaitingGate;
-            view.reason = Some(stage.to_string());
-        })
+        self.transition_with(
+            RunMachineEvent::GateReached,
+            Some(stage.to_string()),
+            |state, view| {
+                run::apply_resume(state, None, &[], Some(stage.to_string()), None, &now());
+                view.pending_gate = Some(stage.to_string());
+            },
+        )
     }
 
     /// Records a gate as approved and clears the pending one.
@@ -628,29 +703,32 @@ impl RunStore {
     /// Puts running rows back to pending for a restart, or fails a row interrupted a second time.
     /// Returns the rows that will run again.
     pub fn prepare_resume(&self) -> anyhow::Result<Vec<String>> {
-        self.update(|state, view| {
+        self.try_update_journaled(|state, view, journal| {
             let mut again = Vec::new();
-            for row in view.stages.iter_mut() {
-                if row.status != NativeStageStatus::Running {
-                    continue;
-                }
-                if row.resumed {
-                    row.status = NativeStageStatus::Failed;
-                    row.reason = Some(NativeReason::InterruptedTwice.to_string());
-                    row.finished_at = Some(now());
-                    if let Some(stage) = state_stage(state, &row.name) {
-                        stage.status = StageStatus::Cancel;
+            let running: Vec<String> = view
+                .stages
+                .iter()
+                .filter(|row| row.status == NativeStageStatus::Running)
+                .map(|row| row.name.clone())
+                .collect();
+            for name in running {
+                let effects =
+                    Self::advance_row(view, journal, &name, StageMachineEvent::DaemonRestarted)?;
+                if effects.contains(&StageMachineEffect::RunAgain) {
+                    if let Some(stage) = state_stage(state, &name) {
+                        stage.status = StageStatus::Pending;
                     }
+                    again.push(name);
                     continue;
                 }
-                row.resumed = true;
-                row.status = NativeStageStatus::Pending;
-                if let Some(stage) = state_stage(state, &row.name) {
-                    stage.status = StageStatus::Pending;
+                let row = view.stage_or_insert(&name);
+                row.reason = Some(NativeReason::InterruptedTwice.to_string());
+                row.finished_at = Some(now());
+                if let Some(stage) = state_stage(state, &name) {
+                    stage.status = StageStatus::Cancel;
                 }
-                again.push(row.name.clone());
             }
-            again
+            Ok(again)
         })
     }
 }

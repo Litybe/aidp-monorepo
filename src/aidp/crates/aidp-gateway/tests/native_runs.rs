@@ -1651,13 +1651,21 @@ fn lifecycle_restart_interrupts_a_running_stage_once_then_fails_it() {
 }
 
 #[test]
-fn lifecycle_approve_of_a_cancelled_run_snapshot() {
+fn lifecycle_approve_of_a_cancelled_run_is_refused_and_changes_nothing() {
     let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
     let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
     harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
     harness.stack.manager.cancel(&run_id).unwrap();
     assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Cancelled);
-    harness.stack.manager.approve(&run_id, GATE_STAGE).unwrap();
+    let refusal = harness
+        .stack
+        .manager
+        .approve(&run_id, GATE_STAGE)
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("native_run_terminal"),
+        "{refusal}"
+    );
     let view = harness.stack.manager.wait_for(&run_id, SETTLE).unwrap();
     assert_eq!(harness.provider.count(GATE_STAGE), 0);
     assert_eq!(
@@ -1670,8 +1678,44 @@ fn lifecycle_approve_of_a_cancelled_run_snapshot() {
             "run.stage_changed running draft done",
             "run.waiting_gate waiting_gate ship pending",
             "run.ended cancelled - -",
-            "run.started running - -",
-            "run.ended cancelled - -",
         ]
     );
+}
+
+const SELECT_JOURNAL: &str =
+    "SELECT kind, event, to_state FROM transitions WHERE kind IN (2, 3) ORDER BY kind, entity, seq";
+
+fn run_journal(harness: &Harness, run_id: &str) -> Vec<(i64, i64, i64)> {
+    let view = harness.view(run_id);
+    let vault = aidp_core::vault::resolve_global().expect("the harness sets a vault");
+    let database = aidp_core::run::database_for(Some(&vault.root), &view.workspace).unwrap();
+    database
+        .read(|connection| {
+            let mut select = connection.prepare(SELECT_JOURNAL)?;
+            let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn lifecycle_journal_of_a_happy_run_and_of_a_paused_retry() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    assert_done(&harness.finish(&run_id));
+    let stage_pair = [(3, 1, 2), (3, 2, 3)];
+    let mut expected = vec![(2, 1, 2), (2, 6, 5)];
+    for _ in 0..3 {
+        expected.extend(stage_pair);
+    }
+    assert_eq!(run_journal(&harness, &run_id), expected);
+
+    let (paused, paused_id) = paused_on_draft();
+    paused.stack.manager.retry(&paused_id, DRAFT_STAGE).unwrap();
+    assert_done(&paused.finish(&paused_id));
+    let mut expected = vec![(2, 1, 2), (2, 5, 4), (2, 2, 2), (2, 1, 2), (2, 6, 5)];
+    expected.extend([(3, 1, 2), (3, 3, 4), (3, 7, 1), (3, 1, 2), (3, 2, 3)]);
+    expected.extend(stage_pair);
+    expected.extend(stage_pair);
+    assert_eq!(run_journal(&paused, &paused_id), expected);
 }
