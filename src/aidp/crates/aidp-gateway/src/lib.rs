@@ -76,6 +76,7 @@ pub mod runs;
 pub mod session_context;
 pub mod session_db;
 pub mod session_error;
+pub mod session_machine;
 pub mod sessions;
 pub mod settings_routes;
 pub mod settings_yaml;

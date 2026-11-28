@@ -111,12 +111,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-fsm"
+version = "7.14.0"
+dependencies = [
+ "aidp-workspace-hack",
+]
+
+[[package]]
 name = "aidp-gateway"
 version = "7.14.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
  "aidp-flows",
+ "aidp-fsm",
  "aidp-integrations",
  "aidp-memory",
  "aidp-state",

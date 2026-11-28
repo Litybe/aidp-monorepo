@@ -599,10 +599,7 @@ impl Dispatcher {
                     permission_refused(asked, observed.as_deref())
                 };
             }
-            if !matches!(
-                record.status,
-                SessionStatus::Running | SessionStatus::Queued
-            ) {
+            if record.status.is_final() {
                 return Some(AwaitedSession {
                     record,
                     asked_mode: asked,

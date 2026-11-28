@@ -6,8 +6,16 @@ use serde::{Deserialize, Serialize};
 pub enum SessionStatus {
     /// The session is waiting in the launch queue.
     Queued,
+    /// The process is being spawned.
+    Starting,
     /// The `claude` process is alive.
     Running,
+    /// The agent asked a question and waits for the user.
+    #[serde(rename = "waiting_user")]
+    WaitingUser,
+    /// The agent is paused by a rate limit.
+    #[serde(rename = "rate_limited")]
+    RateLimited,
     /// The process ended with a zero exit code.
     Done,
     /// The process ended with an error.
@@ -23,7 +31,10 @@ impl SessionStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             SessionStatus::Queued => "queued",
+            SessionStatus::Starting => "starting",
             SessionStatus::Running => "running",
+            SessionStatus::WaitingUser => "waiting_user",
+            SessionStatus::RateLimited => "rate_limited",
             SessionStatus::Done => "done",
             SessionStatus::Failed => "failed",
             SessionStatus::Cancelled => "cancelled",
@@ -31,11 +42,25 @@ impl SessionStatus {
         }
     }
 
+    /// True when no live process or queue entry is waiting on the session.
+    pub const fn is_final(self) -> bool {
+        matches!(
+            self,
+            SessionStatus::Done
+                | SessionStatus::Failed
+                | SessionStatus::Cancelled
+                | SessionStatus::Orphaned
+        )
+    }
+
     /// The variant whose wire value is `text`, if any.
     pub fn parse(text: &str) -> Option<Self> {
         [
             SessionStatus::Queued,
+            SessionStatus::Starting,
             SessionStatus::Running,
+            SessionStatus::WaitingUser,
+            SessionStatus::RateLimited,
             SessionStatus::Done,
             SessionStatus::Failed,
             SessionStatus::Cancelled,
