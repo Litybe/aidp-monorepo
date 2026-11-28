@@ -270,6 +270,86 @@ fn a_refused_move_changes_nothing_and_journals_nothing() {
 }
 
 #[test]
+fn a_move_that_changes_no_state_is_not_journaled() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.reset(&[BUILD.to_string()]).unwrap();
+    store.reset(&[BUILD.to_string()]).unwrap();
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    assert_eq!(journal(&database).len(), 1);
+}
+
+#[test]
+fn approving_the_stale_gate_of_a_paused_run_resumes_it_in_one_update() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.wait_for_gate(PLAN).unwrap();
+    store
+        .transition(RunMachineEvent::Halted, Some("plan: boom".into()))
+        .unwrap();
+    assert_eq!(store.view().pending_gate.as_deref(), Some(PLAN));
+    store.approve_and_resume(PLAN).unwrap();
+    let view = store.view();
+    assert_eq!(view.status, NativeRunStatus::Running);
+    assert_eq!(view.pending_gate, None);
+    assert!(store.is_gate_approved(PLAN));
+}
+
+#[test]
+fn a_refused_approval_leaves_the_gate_pending() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.wait_for_gate(PLAN).unwrap();
+    store.transition(RunMachineEvent::Cancelled, None).unwrap();
+    assert!(store.approve_and_resume(PLAN).is_err());
+    assert!(!store.is_gate_approved(PLAN));
+    assert_eq!(store.view().pending_gate.as_deref(), Some(PLAN));
+}
+
+#[test]
+fn a_refused_resume_leaves_every_row_as_it_was() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(BUILD).unwrap();
+    store.fail(BUILD, "boom").unwrap();
+    assert!(store.reset_and_resume(&[BUILD.to_string()]).is_err());
+    assert!(store
+        .skip_and_resume(&[BUILD.to_string()], "by a human")
+        .is_err());
+    assert_eq!(store.row_status(BUILD), Some(NativeStageStatus::Failed));
+}
+
+#[test]
+fn a_late_outcome_of_a_row_reset_or_skipped_meanwhile_is_dropped_but_its_usage_counts() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, _) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(BUILD).unwrap();
+    store.begin(PLAN).unwrap();
+    store.reset(&[BUILD.to_string()]).unwrap();
+    store.skip(PLAN, "by a human").unwrap();
+    let usage = StageUsage {
+        cost_usd: Some(0.5),
+        ..StageUsage::default()
+    };
+    store
+        .settle(BUILD, &accepted_reply(), Some(&usage), 1)
+        .unwrap();
+    store
+        .settle(PLAN, &accepted_reply(), Some(&usage), 1)
+        .unwrap();
+    store.cancel_row(BUILD, "late").unwrap();
+    store.fail(PLAN, "late").unwrap();
+    assert_eq!(store.row_status(BUILD), Some(NativeStageStatus::Pending));
+    assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Skipped));
+    assert_eq!(store.row(PLAN).unwrap().cost_usd, Some(0.5));
+}
+
+#[test]
 fn the_status_column_keeps_the_wire_vocabulary_beside_the_integer_journal() {
     let root = aidp_testkit::bound_tempdir();
     let (store, database) = store(root.path());

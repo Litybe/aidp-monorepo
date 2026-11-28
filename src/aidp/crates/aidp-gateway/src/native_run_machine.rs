@@ -26,7 +26,7 @@ impl Machine for NativeRunMachine {
             (Pending | Running | WaitingGate, E::Started) => moved(Running),
             (Paused, E::Resumed) => moved(Running),
             (Running | WaitingGate, E::GateReached) => moved(WaitingGate),
-            (Running | WaitingGate, E::GateApproved) => moved(Running),
+            (Running | WaitingGate | Paused, E::GateApproved) => moved(Running),
             (Running | WaitingGate | Paused, E::Halted) => moved(Paused),
             (Running, E::Finished) => ended(Done),
             (Pending | Running | WaitingGate | Paused, E::Failed) => ended(Failed),

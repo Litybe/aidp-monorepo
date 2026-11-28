@@ -553,6 +553,9 @@ impl RunExec {
             return self.store.status();
         }
         if let Err(error) = self.store.transition(RunMachineEvent::Started, None) {
+            if self.store.status().is_terminal() {
+                return self.store.status();
+            }
             warn!(%error, "run status not persisted");
         }
         self.emit(EVENT_RUN_STARTED, None);
