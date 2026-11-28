@@ -38,6 +38,7 @@ trait AgentControl {
     fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError>;
     fn wait(&self) -> Result<ExitReason, AgentError>;
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError>;   // default: UnsupportedControl
+    fn send_prompt(&self, text: &str) -> Result<(), AgentError>;                           // default: send_message(text, &[])
     fn interrupt(&self) -> Result<(), AgentError>;                                         // default: UnsupportedControl
     fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError>; // default: UnsupportedControl
     fn close_input(&self) -> Result<(), AgentError>;                                       // default: UnsupportedControl
@@ -49,13 +50,16 @@ it: transcripts of sessions run outside the gateway, the login probe of `GET /ap
 remote control, the files copied into a new worktree and the one-shot completion of the memory
 hook. A provider without one gets an empty list, no probe, or `AgentError::Unsupported`.
 
-`start` sends `AgentSpec.prompt` as the first message. The gateway never writes provider wire
+`start` sends nothing: once the session is live the gateway sends the first message with
+`send_prompt`, and records a failure as an `error` event. The gateway never writes provider wire
 messages: every write goes through `AgentControl`, and the provider chooses the wire form (for
-`answer_question`, a control response or a tool result).
+`answer_question`, a control response or a tool result). A question raised as a request
+(`QuestionRequest`) is answered with that request id; the gateway attaches it to a question already
+pending. When `close_input` fails or is unsupported the gateway cancels the agent instead.
 
 `AgentSpec` is the whole launch description, provider-neutral:
 
-- `work_dir`, `prompt`, `persona` (system-prompt additions), `env`.
+- `work_dir`, `persona` (system-prompt additions), `env`.
 - `model` (resolved id), `effort`, `max_budget_usd`.
 - `permission_mode` (`PermissionMode`: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` on the wire; `as_wire_str` and `parse`) and `headless`; `PermissionMode::policy(headless)` gives the `PermissionPolicy`.
 - `resume_session_id`.
@@ -65,7 +69,7 @@ messages: every write goes through `AgentControl`, and the provider chooses the 
 - `autonomous` and `allowed_push_branch`: the provider applies its own deny rules.
 
 `AgentHandle` is a synchronous event stream plus the controls above. Events (`AgentEvent`):
-`SessionStarted`, `Notice`, `Text`, `Thinking`, `ToolUse`, `ToolResult`, `Question`, `TasksChanged`,
+`SessionStarted`, `Notice`, `Text`, `Thinking`, `ToolUse`, `ToolResult`, `Question`, `QuestionRequest`, `TasksChanged`,
 `ContextUsage`, `Compacted`, `BackgroundRunStarted`, `TurnEnded`, `RateLimit`, `PermissionRequest`,
 `Log`, `Raw`, `Exited`.
 

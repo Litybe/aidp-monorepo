@@ -160,7 +160,7 @@ fn permission_pattern_injection_is_rejected_before_launch() {
         ..Default::default()
     };
     assert!(
-        matches!(restricted_claude_args(&spec), Err(AgentError::Config(message)) if message == launch_policy::INVALID_DENY_RULE)
+        matches!(restricted_claude_args(&spec), Err(AgentError::Config(message)) if message == aidp_agents::models::constants::launch_policy::INVALID_DENY_RULE)
     );
 }
 
@@ -262,4 +262,146 @@ fn reply_content_is_bare_text_without_images_and_blocks_with_them() {
     assert_eq!(content[0]["type"], "text");
     assert_eq!(content[1]["type"], "image");
     assert_eq!(content.as_array().map(Vec::len), Some(2));
+}
+
+struct OrderedChild {
+    stdin: StdinCell,
+    stdin_closed_at_kill: Arc<AtomicBool>,
+}
+
+impl SpawnedChild for OrderedChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.stdin_closed_at_kill
+            .store(self.stdin.lock().unwrap().is_none(), Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn control_over(writer: &RecordingWriter) -> ClaudeControl {
+    ClaudeControl {
+        child: Arc::new(Mutex::new(None)),
+        stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        exit: Arc::new(ExitSignal::new()),
+        permissions: Arc::default(),
+        questions: Arc::default(),
+    }
+}
+
+/// The first prompt is one user line, written even when it is empty.
+#[test]
+fn send_prompt_writes_one_user_line_even_when_empty() {
+    for (prompt, expected) in [
+        (
+            "hi",
+            "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
+        ),
+        (
+            "",
+            "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"\"}}\n",
+        ),
+    ] {
+        let writer = RecordingWriter::default();
+        control_over(&writer).send_prompt(prompt).unwrap();
+        assert_eq!(
+            String::from_utf8(writer.0.lock().unwrap().clone()).unwrap(),
+            expected
+        );
+    }
+}
+
+struct WriterRunner(RecordingWriter);
+
+struct WriterChild(RecordingWriter);
+
+impl SpawnedChild for WriterChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        Some(Box::new(std::io::Cursor::new(Vec::new())))
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        Some(Box::new(self.0.clone()))
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(Some(0))
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl aidp_core::process_runner::ProcessRunner for WriterRunner {
+    fn output(&self, _spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        Err(std::io::Error::other("unused"))
+    }
+    fn spawn(&self, _spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        Ok(Box::new(WriterChild(self.0.clone())))
+    }
+}
+
+/// Starting a session writes nothing: the first prompt is the caller's to send.
+#[test]
+fn start_writes_no_prompt() {
+    let writer = RecordingWriter::default();
+    let provider = ClaudeCodeProvider::new(Arc::new(WriterRunner(writer.clone())));
+    let handle = provider.start(AgentSpec::default()).unwrap();
+    handle.wait().unwrap();
+    assert!(writer.0.lock().unwrap().is_empty());
+}
+
+/// Cancelling closes the child's input before it kills the child.
+#[test]
+fn cancel_closes_stdin_then_kills() {
+    let writer = RecordingWriter::default();
+    let control = control_over(&writer);
+    let closed_at_kill = Arc::new(AtomicBool::new(false));
+    *control.child.lock().unwrap() = Some(Box::new(OrderedChild {
+        stdin: control.stdin.clone(),
+        stdin_closed_at_kill: closed_at_kill.clone(),
+    }));
+    control.cancel().unwrap();
+    assert!(closed_at_kill.load(Ordering::SeqCst));
+    assert!(control.stdin.lock().unwrap().is_none());
+}
+
+fn answer(index: usize, label: &str) -> AgentAnswer {
+    AgentAnswer {
+        index,
+        question: String::new(),
+        labels: vec![label.to_string()],
+        note: None,
+    }
+}
+
+/// Questions with the same text are answered by their position.
+#[test]
+fn answers_match_questions_by_position() {
+    let questions = json!([{"question": "Same?"}, {"question": "Same?"}]);
+    let answers = [answer(1, "second")];
+    let fallback = fallback_text(&questions, &answers);
+    assert!(fallback.contains("(no answer)"), "{fallback}");
+    assert!(fallback.contains("second"), "{fallback}");
+    let chosen = control_answers(&questions, &[answer(0, "first"), answer(1, "second")]);
+    assert_eq!(chosen.get("Same?").map(String::as_str), Some("second"));
+    assert_eq!(chosen.len(), 1);
 }

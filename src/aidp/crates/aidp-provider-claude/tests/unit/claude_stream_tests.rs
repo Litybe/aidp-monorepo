@@ -151,3 +151,58 @@ fn the_list_keeps_only_the_last_tasks() {
     assert_eq!(tasks.len(), MAX_AGENT_TASKS);
     assert_eq!(tasks[0].id, "id5");
 }
+
+fn question_assistant(id: &str) -> Value {
+    json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": id, "name": "AskUserQuestion", "input": {"questions": [{"question": "A?"}]}}
+    ]}})
+}
+
+fn question_control_request(id: &str) -> Value {
+    json!({"type": "control_request", "request_id": id, "request": {
+        "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+        "input": {"questions": [{"question": "A?"}]}
+    }})
+}
+
+fn question_states(questions: &QuestionCell) -> Vec<String> {
+    lock(questions)
+        .iter()
+        .map(|state| state.id.clone())
+        .collect()
+}
+
+/// A line that is a JSON string is the log line it carries.
+#[test]
+fn a_json_string_line_becomes_a_log() {
+    let mut normalizer = ClaudeStreamNormalizer::default();
+    assert_eq!(
+        normalizer.events_for_line("\"x\""),
+        vec![AgentEvent::Log {
+            line: "x".to_string()
+        }]
+    );
+}
+
+/// The provider never decides between asking and attaching: each source raises its own event.
+#[test]
+fn a_question_request_and_its_tool_use_each_raise_their_own_event_in_any_order() {
+    let produced = events(&[question_control_request("r"), question_assistant("q")]);
+    assert!(matches!(&produced[1], AgentEvent::QuestionRequest { id, .. } if id == "r"));
+    assert!(matches!(&produced[2], AgentEvent::Question { id, .. } if id == "q"));
+    assert!(!produced[..2]
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Question { .. })));
+}
+
+/// Questions nobody answered are dropped when the turn ends.
+#[test]
+fn the_end_of_a_turn_drops_the_unanswered_questions() {
+    let questions = QuestionCell::default();
+    let mut normalizer = ClaudeStreamNormalizer::with_questions(questions.clone());
+    normalizer.events_for_line(&question_assistant("q").to_string());
+    normalizer.events_for_line(&question_control_request("r").to_string());
+    assert_eq!(question_states(&questions), vec!["q", "r"]);
+    normalizer.events_for_line(&json!({"type": "result", "result": ""}).to_string());
+    assert!(question_states(&questions).is_empty());
+}

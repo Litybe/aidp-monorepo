@@ -44,6 +44,11 @@ impl AgentHandle {
         self.control.send_message(text, images)
     }
 
+    /// Sends the session's first user message.
+    pub fn send_prompt(&self, text: &str) -> Result<(), AgentError> {
+        self.control.send_prompt(text)
+    }
+
     /// Interrupts the current turn, keeping the session alive.
     pub fn interrupt(&self) -> Result<(), AgentError> {
         self.control.interrupt()

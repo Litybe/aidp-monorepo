@@ -77,6 +77,6 @@ pub trait AgentProvider: Send + Sync {
         Err(AgentError::Unsupported(self.id().to_string()))
     }
 
-    /// Starts the agent, sends `spec.prompt`, and returns its event stream and controls.
+    /// Starts the agent and returns its event stream and controls; the first message follows through `send_prompt`.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
 }

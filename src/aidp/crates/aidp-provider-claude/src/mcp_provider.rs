@@ -110,7 +110,9 @@ pub(crate) fn redact_event(
             redact_value(configuration, input)
         }
         AgentEvent::ToolResult { output, .. } => redact_value(configuration, output),
-        AgentEvent::Question { questions, .. } => redact_value(configuration, questions),
+        AgentEvent::Question { questions, .. } | AgentEvent::QuestionRequest { questions, .. } => {
+            redact_value(configuration, questions)
+        }
         AgentEvent::Raw(value) => redact_protocol_value(configuration, value),
         _ => {}
     }

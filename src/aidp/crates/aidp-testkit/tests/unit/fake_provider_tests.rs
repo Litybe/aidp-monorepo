@@ -44,7 +44,6 @@ fn plays_three_turns_usage_output_and_exits_zero() {
     let provider = FakeProvider::new(script);
     let spec = AgentSpec {
         work_dir: dir.path().to_path_buf(),
-        prompt: "go".to_string(),
         ..AgentSpec::default()
     };
 
@@ -74,7 +73,6 @@ fn plays_three_turns_usage_output_and_exits_zero() {
     assert_eq!(written, OUTPUT_BODY);
     assert_eq!(provider.id(), "fake");
     assert_eq!(provider.launched().len(), 1);
-    assert_eq!(provider.launched()[0].prompt, "go");
 }
 
 #[test]

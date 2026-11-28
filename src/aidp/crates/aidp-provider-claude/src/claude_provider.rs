@@ -60,7 +60,6 @@ const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DENY_MESSAGE: &str = "denied by the gateway";
 const DISPLAY_NAME: &str = "Claude";
 const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
-const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
 const INVALID_SESSION_ID: &str =
     "cannot resume: stored claude session id is not a valid identifier";
 const ANSWERS_HEADING: &str = "User answers:";
@@ -76,8 +75,6 @@ pub type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
 pub type QuestionCell = Arc<Mutex<Vec<ClaudeQuestionState>>>;
 
 pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
-    use crate::models::constants::launch_policy;
-    use aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS;
     if let Some(branch) = spec
         .allowed_push_branch
         .as_deref()
@@ -89,34 +86,7 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
     if let Some(configuration) = &spec.mcp_configuration {
         configuration.validate()?;
     }
-    if spec
-        .mcp_servers
-        .as_ref()
-        .is_some_and(|servers| !servers.is_empty())
-    {
-        return Err(AgentError::Config(UNSUPPORTED_MCP_DEFINITIONS.to_string()));
-    }
-    let safe = |value: &str| {
-        !value.trim().is_empty()
-            && value.chars().all(|character| {
-                character.is_ascii_alphanumeric()
-                    || matches!(character, ' ' | '-' | '_' | '.' | '/')
-            })
-    };
-    if spec
-        .denied_shell_commands
-        .iter()
-        .any(|command| !safe(command))
-        || spec.denied_mcp_tools.iter().any(|(server, tools)| {
-            // `*` alone denies every tool of the server.
-            !safe(server) || tools.iter().any(|tool| tool != "*" && !safe(tool))
-        })
-    {
-        return Err(AgentError::Config(
-            launch_policy::INVALID_DENY_RULE.to_string(),
-        ));
-    }
-    Ok(())
+    spec.validate_policy()
 }
 
 /// The persona of a session, followed by the denial guidance when the session is headless.
@@ -422,8 +392,8 @@ fn user_line(content: ReplyContent) -> UserStreamMessage {
     }
 }
 
-fn answer_for<'a>(answers: &'a [AgentAnswer], question: &str) -> Option<&'a AgentAnswer> {
-    answers.iter().find(|answer| answer.question == question)
+fn answer_for(answers: &[AgentAnswer], index: usize) -> Option<&AgentAnswer> {
+    answers.iter().find(|answer| answer.index == index)
 }
 
 fn question_texts(questions: &Value) -> Vec<&str> {
@@ -442,8 +412,9 @@ fn question_texts(questions: &Value) -> Vec<&str> {
 fn control_answers(questions: &Value, answers: &[AgentAnswer]) -> BTreeMap<String, String> {
     question_texts(questions)
         .into_iter()
-        .filter_map(|question| {
-            let answer = answer_for(answers, question)?;
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let answer = answer_for(answers, index)?;
             let text = answer.labels.join(LABEL_SEPARATOR);
             let text = match &answer.note {
                 Some(note) => format!("{text} ({note})"),
@@ -458,7 +429,8 @@ fn control_answers(questions: &Value, answers: &[AgentAnswer]) -> BTreeMap<Strin
 fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
     let lines: Vec<String> = question_texts(questions)
         .into_iter()
-        .map(|question| match answer_for(answers, question) {
+        .enumerate()
+        .map(|(index, question)| match answer_for(answers, index) {
             Some(answer) => format!(
                 "- {question}\n  {ANSWER_ARROW} {}{}",
                 answer.labels.join(LABEL_SEPARATOR),
@@ -477,11 +449,11 @@ fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
 impl AgentControl for ClaudeControl {
     fn cancel(&self) -> Result<(), AgentError> {
         self.cancelled.store(true, Ordering::SeqCst);
+        lock(&self.stdin).take();
         let killed = match lock(&self.child).as_mut() {
             Some(child) => child.kill(),
             None => Ok(()),
         };
-        lock(&self.stdin).take();
         Ok(killed?)
     }
 
@@ -507,6 +479,10 @@ impl AgentControl for ClaudeControl {
     fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
         let message = user_line(reply_content(text, images));
         self.write_value(to_value(&message)?)
+    }
+
+    fn send_prompt(&self, text: &str) -> Result<(), AgentError> {
+        self.write(&user_message_line(text))
     }
 
     fn interrupt(&self) -> Result<(), AgentError> {
@@ -579,7 +555,7 @@ fn pump(
         questions,
         ..
     } = control;
-    let mut normalizer = ClaudeStreamNormalizer::with_questions(questions);
+    let mut normalizer = ClaudeStreamNormalizer::with_questions(questions.clone());
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -595,32 +571,11 @@ fn pump(
             ));
         }
     }
+    lock(&questions).clear();
     let code = wait_for_child(&child);
     let reason = exit_reason(code, cancelled.load(Ordering::SeqCst));
     exit.set(reason);
     let _ = events.send(AgentEvent::Exited { code, reason });
-}
-
-/// Writes `prompt` on a thread that already holds the stdin lock, so later messages follow it
-/// and a child that reads late never blocks the caller.
-fn send_initial_prompt(stdin: StdinCell, prompt: String, events: Sender<AgentEvent>) {
-    let (ready, locked) = mpsc::channel();
-    thread::spawn(move || {
-        let mut guard = lock(&stdin);
-        let _ = ready.send(());
-        let Some(writer) = guard.as_mut() else {
-            return;
-        };
-        let written = writer
-            .write_all(user_message_line(&prompt).as_bytes())
-            .and_then(|_| writer.flush());
-        if let Err(error) = written {
-            let _ = events.send(AgentEvent::Log {
-                line: format!("{INITIAL_PROMPT_FAILED}: {error}"),
-            });
-        }
-    });
-    let _ = locked.recv();
 }
 
 impl ClaudeCodeProvider {
@@ -715,7 +670,6 @@ impl AgentProvider for ClaudeCodeProvider {
         crate::claude_oneshot::complete(request)
     }
 
-    /// Starts the session and sends `spec.prompt` as its first user message.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let mut args = self.args.clone();
         args.extend(claude_session_args(&spec)?);
@@ -751,19 +705,14 @@ impl AgentProvider for ClaudeCodeProvider {
         let questions: QuestionCell = Arc::new(Mutex::new(Vec::new()));
         let control = ClaudeControl {
             child: child_cell,
-            stdin: stdin_cell.clone(),
+            stdin: stdin_cell,
             cancelled,
             exit,
             permissions,
             questions,
         };
         let pump_control = control.clone();
-        let pump_sender = sender.clone();
-        let prompt = spec.prompt;
-        thread::spawn(move || pump(stdout, pump_sender, pump_control, spec.mcp_configuration));
-        if !prompt.is_empty() {
-            send_initial_prompt(stdin_cell.clone(), prompt, sender);
-        }
+        thread::spawn(move || pump(stdout, sender, pump_control, spec.mcp_configuration));
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
 }

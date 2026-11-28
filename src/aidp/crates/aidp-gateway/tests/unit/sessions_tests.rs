@@ -1114,20 +1114,41 @@ fn validate_permission_mode_accepts_every_stage_permission_mode() {
 fn headless_launches_never_run_the_default_mode() {
     let dont_ask = PermissionMode::DontAsk;
     let default_mode = PermissionMode::Default.as_wire_str();
-    assert_eq!(launch_permission_mode(None, true), dont_ask);
-    assert_eq!(launch_permission_mode(Some(""), true), dont_ask);
-    assert_eq!(launch_permission_mode(Some(default_mode), true), dont_ask);
+    assert_eq!(launch_permission_mode(None, true).unwrap(), dont_ask);
+    assert_eq!(launch_permission_mode(Some(""), true).unwrap(), dont_ask);
+    assert_eq!(
+        launch_permission_mode(Some(default_mode), true).unwrap(),
+        dont_ask
+    );
     for kept in PermissionMode::ALL
         .into_iter()
         .filter(|mode| *mode != PermissionMode::Default)
     {
-        assert_eq!(launch_permission_mode(Some(kept.as_wire_str()), true), kept);
+        assert_eq!(
+            launch_permission_mode(Some(kept.as_wire_str()), true).unwrap(),
+            kept
+        );
     }
-    assert_eq!(launch_permission_mode(None, false), PermissionMode::Default);
     assert_eq!(
-        launch_permission_mode(Some(default_mode), false),
+        launch_permission_mode(None, false).unwrap(),
         PermissionMode::Default
     );
+    assert_eq!(
+        launch_permission_mode(Some(default_mode), false).unwrap(),
+        PermissionMode::Default
+    );
+}
+
+/// A mode that is not one of the known strings is refused, never replaced by `default`.
+#[test]
+fn launch_permission_mode_refuses_an_unknown_mode() {
+    for headless in [false, true] {
+        let error = launch_permission_mode(Some("bogus"), headless).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            validate_permission_mode("bogus").unwrap_err().to_string()
+        );
+    }
 }
 
 /// A manager with one project, a registered test checkout and an unrelated directory.
