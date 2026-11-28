@@ -37,5 +37,6 @@ pub const MESSAGE_BAD_ENV_NAME: &str = "not a valid environment variable name";
 pub const MESSAGE_DUPLICATE_ENV: &str = "duplicate variable";
 pub const MESSAGE_EMPTY_CHAIN: &str = "must name at least one provider";
 pub const MESSAGE_UTILIZATION: &str = "must be above 0 and at most 1";
+pub const MESSAGE_UNENFORCED_RULES: &str = "must be refuse or allow";
 pub const MESSAGE_COOLDOWN: &str = "must be 0 or more";
 pub const MESSAGE_BAD_CONDITION: &str = "unknown or malformed condition";

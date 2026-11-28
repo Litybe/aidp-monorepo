@@ -2,16 +2,13 @@
 //! Records persist across restarts; a session found `running` at boot is marked `orphaned`.
 
 use crate::bus::Bus;
-use crate::claude_provider::{
-    claude_launch_tail, user_message_line, ClaudeCodeProvider, CLAUDE_PROGRAM,
-};
+use crate::claude_provider::{user_message_line, ClaudeCodeProvider, CLAUDE_PROGRAM};
 use crate::claude_runner::ClaudeProcessRunner;
 use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
-use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
@@ -926,28 +923,6 @@ fn build_prompt(req: &StartRequest, engine: &str, generation: &str) -> String {
     p + &extra
 }
 
-/// Appends one `--allowedTools` flag carrying `rules`; the tail is unchanged when `rules` is empty.
-fn with_allowed_tools(mut tail: Vec<String>, rules: &[String]) -> Vec<String> {
-    if !rules.is_empty() {
-        tail.push(ALLOWED_TOOLS_FLAG.to_string());
-        tail.extend(rules.iter().cloned());
-    }
-    tail
-}
-
-/// Appends one `--add-dir` flag carrying `directories`; the tail is unchanged when there are none.
-fn with_add_dirs(mut tail: Vec<String>, directories: &[PathBuf]) -> Vec<String> {
-    if !directories.is_empty() {
-        tail.push(ADD_DIR_FLAG.to_string());
-        tail.extend(
-            directories
-                .iter()
-                .map(|directory| directory.to_string_lossy().to_string()),
-        );
-    }
-    tail
-}
-
 /// The requested mode, else `default`; a headless launch runs `dontAsk` instead of `default`.
 fn launch_permission_mode(requested: Option<&str>, headless: bool) -> String {
     let mode = requested
@@ -1320,18 +1295,28 @@ impl SessionManager {
                     .get(&resolved.provider)
                     .map(|entry| entry.args.clone())
                     .unwrap_or_default();
-                (config.program_for(&resolved.provider), fixed_args)
+                let unenforced_rules = config
+                    .entries
+                    .get(&resolved.provider)
+                    .map(|entry| entry.unenforced_rules)
+                    .unwrap_or_default();
+                (
+                    config.program_for(&resolved.provider),
+                    fixed_args,
+                    unenforced_rules,
+                )
             });
             (resolved, decision, runs_on_claude, gemini)
         };
         let registered = lock(&self.providers).get(&resolved.provider).cloned();
         let provider = match (registered, gemini) {
             (Some(provider), _) => provider,
-            (None, Some((program, fixed_args))) => Arc::new(GeminiProvider::new(
+            (None, Some((program, fixed_args, unenforced_rules))) => Arc::new(GeminiProvider::new(
                 self.runner.clone(),
                 &resolved.provider,
                 &program.unwrap_or_else(|| GEMINI_PROGRAM.to_string()),
                 fixed_args,
+                unenforced_rules,
             )),
             (None, None) if runs_on_claude => {
                 let builtin: Arc<dyn AgentProvider> = self.claude_provider.clone();
@@ -2744,30 +2729,15 @@ impl SessionManager {
         let launch_model = resolved_launch.model;
         let launch_provider_id = resolved_launch.provider;
         let launch_provider_env = resolved_launch.env;
-        let launch_tail = claude_launch_tail(
-            &mode,
-            launch_model.as_deref(),
-            req.effort.as_deref(),
-            resolved_max_budget_usd,
-            resume_claude_id.as_deref(),
-        );
         let profile = SessionProfile::from_env(&req.env);
-        let launch_tail = profile.apply_to_launch_tail_for_push_branch(
-            launch_tail,
-            req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),
-        )?;
+        let push_branch =
+            profile.push_branch(req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str))?;
         let ask_questions = req
             .env
             .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
-        let launch_tail = if ask_questions {
-            SessionProfile::allow_questions(launch_tail)
-        } else {
-            launch_tail
-        };
+        let denied_tools = profile.denied_tools(ask_questions);
         let allowed_tools =
             crate::rag_mcp::allowed_tools(&req.allowed_tools, req.rag_project.as_deref());
-        let launch_tail = with_allowed_tools(launch_tail, &allowed_tools);
-        let launch_tail = with_add_dirs(launch_tail, &req.add_dirs);
 
         let resolved = self.resolve_workspace(&req, &origin, &project)?;
         let workspace = resolved.workspace;
@@ -2865,7 +2835,10 @@ impl SessionManager {
             model: launch_model,
             effort: req.effort.clone(),
             env: extra_env.iter().cloned().collect(),
-            extra_args: launch_tail,
+            allowed_tools,
+            denied_tools,
+            push_branch,
+            budget_usd: resolved_max_budget_usd,
             permission_mode: Some(mode.clone()),
             add_dirs: req.add_dirs.clone(),
             session_id: resume_claude_id,

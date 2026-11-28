@@ -23,15 +23,23 @@ trait AgentProvider {
 }
 ```
 
-`AgentSpec` carries everything a provider needs to start:
+`AgentSpec` carries everything a provider needs to start, as provider-neutral intentions. The engine
+never builds a command line: each provider turns the spec into its own.
 
 - `work_dir`, the directory the agent runs in.
 - `prompt`, the user prompt.
 - `persona`, passed as the system prompt.
-- the resolved model id and the effort.
-- allowed and denied tools, taken from `toolset.rs`.
+- `model`, the resolved model id, and `effort`.
+- `permission_mode`, the aidp permission mode, and `permission_policy`, how approvals are granted.
+- `session_id`, the provider session to resume, and `add_dirs`, the extra directories.
+- `budget_usd`, the most the agent may spend.
+- `allowed_tools`, pre-approved without a prompt (never a restriction).
+- `denied_tools`, the tools and permission rules the agent must not use (the autonomous deny list,
+  and `AskUserQuestion` when the agent may not ask).
+- `push_branch`, the only branch the agent may push to.
+- `denied_shell_commands` and `denied_mcp_tools`, the host's deny rules, and the MCP definitions.
+- `ask_questions`, whether the agent may ask its owner.
 - environment: `AIDP_RUN`, `AIDP_STAGE`, `AIDP_BIN`.
-- the permission policy, the aidp permission mode, the extra directories, a timeout and a budget.
 
 `AgentHandle` is a synchronous event stream with session controls:
 
@@ -44,7 +52,7 @@ trait AgentProvider {
 
 Implementations:
 
-- `ClaudeCodeProvider` in `aidp-gateway` wraps the existing `ClaudeProcessRunner` and `ProcessRunner`. The `claude` argv it builds is pinned by a golden test and is unchanged.
+- `ClaudeCodeProvider` in `aidp-gateway` wraps the existing `ClaudeProcessRunner` and `ProcessRunner`. It builds the whole `claude` argv from the spec; the argv is pinned by golden tests.
 - `GeminiProvider` in `aidp-gateway` runs `gemini` over the same `ProcessRunner` and translates its events (see [Gemini runner](#gemini-runner)).
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
@@ -70,6 +78,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
 - `runner: "claude"` makes the id an alias of the Claude Code runner (see below); `runner: "gemini"` runs it on the Gemini CLI (see [Gemini runner](#gemini-runner)).
 - `env` is added to the environment of every session of the id.
+- `unenforced_rules` (`refuse`, the default, or `allow`) sets what a Gemini entry does with a launch that carries restrictions the CLI cannot enforce (see [Gemini runner](#gemini-runner)).
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape. A running daemon reads and rewrites the
 `providers` and `routing` keys through [`/api/settings/providers`](gateway-api.md#provider-settings--apisettingsproviders),
@@ -180,14 +189,35 @@ a stage that must edit files and run commands needs `yolo`:
 The autonomous native stages ask for `bypassPermissions` first, hence `yolo`: they edit and run
 commands unattended. `yolo` takes no deny rule, so the autonomous deny list is not applied on Gemini.
 
+Each intention of the spec has one fate on Gemini:
+
+| Intention | On Gemini |
+|---|---|
+| `model`, `session_id`, `add_dirs`, `permission_mode` | honoured: `--model`, `--resume`, `--include-directories`, `--approval-mode` |
+| `persona` | placed in front of the prompt |
+| `effort`, `budget_usd` | ignored: the CLI has no such flag |
+| `allowed_tools` | ignored: a pre-approval never narrows, `yolo` approves everything and the other modes deny what is not approved |
+| `ask_questions`, the `AskUserQuestion` entry of `denied_tools` | ignored: a Gemini session has no host to relay a question, so none is ever asked |
+| the other entries of `denied_tools`, `push_branch` | restrictions that cannot be enforced: refused unless `unenforced_rules` is `allow` |
+| `denied_shell_commands`, `denied_mcp_tools`, MCP definitions | refused |
+
+A launch carrying a restriction that cannot be enforced is refused with an error that lists the rules
+and names `unenforced_rules`. With `"unenforced_rules": "allow"` on the entry the launch proceeds and
+its session opens with a log line, `gemini does not enforce these rules: ...`, so the gap is visible.
+Native autonomous stages carry the autonomous deny list: a Gemini entry meant for them needs the opt-in.
+
+```json
+{ "providers": { "gemini": { "runner": "gemini", "unenforced_rules": "allow" } } }
+```
+
 Capabilities declared: structured output and resume. No native skills, no hooks, no permission host
 (an agent cannot ask the owner a question or have a permission request answered, and a session takes no
 follow-up message: it is one turn, resumed by a new session), and no cost (tokens are counted, the cost
-stays empty). The effort and `--max-budget-usd` of a launch are ignored.
+stays empty). The effort and the USD budget of a launch are ignored.
 
 A launch that carries MCP definitions (`mcpConfigId`, `mcpServers`, `strictMcpConfig`) or deny rules
 (`deniedShellCommands`, `deniedMcpTools`) is refused on a Gemini provider rather than run without
-them. The system prompt cannot be appended, so a persona is placed in front of the prompt.
+them; the opt-in does not lift this. The system prompt cannot be appended, so a persona is placed in front of the prompt.
 
 ## Resolution
 

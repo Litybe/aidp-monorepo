@@ -19,7 +19,8 @@ use serde_json::Value;
 
 use crate::models::claude_control::ClaudeControl;
 use crate::models::enums::{
-    ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
+    ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, SessionProfile,
+    StreamMessageType,
 };
 use crate::models::exit_signal::ExitSignal;
 pub use crate::models::{ClaudeCodeProvider, ClaudeLaunch, StdinGuard};
@@ -126,17 +127,8 @@ fn headless_persona(persona: Option<&str>, headless: bool) -> Option<String> {
     })
 }
 
-fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
-    validate_policy_spec(spec)?;
-    let headless = spec.permission_policy == PermissionPolicy::Headless;
-    let persona = headless_persona(spec.persona.as_deref(), headless);
-    let mut args = claude_args(&spec.extra_args, persona.as_deref());
-    if spec.strict_mcp_config == Some(true)
-        || spec.mcp_servers.is_some()
-        || spec.mcp_configuration.is_some()
-    {
-        args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
-    }
+/// The deny rules the host adds to a launch: shell prefixes (and the headless verbs), then MCP tools.
+fn host_deny_rules(spec: &AgentSpec, headless: bool) -> Vec<String> {
     let headless_denied: &[&str] = if headless {
         crate::models::constants::launch_policy::HEADLESS_DENIED_COMMANDS
     } else {
@@ -157,18 +149,85 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     for (server, tools) in &spec.denied_mcp_tools {
         deny_rules.extend(tools.iter().map(|tool| format!("mcp__{server}__{tool}")));
     }
-    if !deny_rules.is_empty() {
-        let flag = crate::models::constants::session_profile::DISALLOWED_TOOLS_FLAG;
-        if let Some(position) = args.iter().position(|argument| argument == flag) {
-            let end = args[position + 1..]
-                .iter()
-                .position(|argument| argument.starts_with("--"))
-                .map_or(args.len(), |offset| position + 1 + offset);
-            args.splice(end..end, deny_rules);
-        } else {
-            args.push(flag.to_string());
-            args.extend(deny_rules);
+    deny_rules
+}
+
+/// The permission mode, then model, effort, budget and resume flags of `spec`.
+fn claude_launch_options(spec: &AgentSpec) -> Vec<String> {
+    let mode = spec
+        .permission_mode
+        .as_deref()
+        .unwrap_or(aidp_agents::models::constants::permission_mode::DEFAULT);
+    let mut options = vec![mode.to_string()];
+    if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
+        options.extend([MODEL_FLAG.to_string(), model.to_string()]);
+    }
+    if let Some(effort) = spec.effort.as_deref().filter(|effort| !effort.is_empty()) {
+        options.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
+    }
+    if let Some(budget) = spec.budget_usd.filter(|budget| *budget > 0.0) {
+        options.extend([MAX_BUDGET_FLAG.to_string(), budget.to_string()]);
+    }
+    if let Some(resume) = spec.session_id.as_deref() {
+        options.extend([RESUME_FLAG.to_string(), resume.to_string()]);
+    }
+    options
+}
+
+/// The `claude` argv of `spec`, with no MCP configuration and no prompt relay.
+fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
+    use crate::models::constants::session_profile::{
+        ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG, DISALLOWED_TOOLS_FLAG, PUSH_BRANCH_DENY_RULES,
+    };
+    validate_policy_spec(spec)?;
+    let headless = spec.permission_policy == PermissionPolicy::Headless;
+    let persona = headless_persona(spec.persona.as_deref(), headless);
+    let push_allow_rules = spec
+        .push_branch
+        .as_deref()
+        .map(SessionProfile::push_branch_allow_rules)
+        .transpose()
+        .map_err(|error| AgentError::Config(error.to_string()))?;
+    let host_rules = host_deny_rules(spec, headless);
+    let mut args: Vec<String> = BASE_CLAUDE_ARGS.iter().map(|arg| arg.to_string()).collect();
+    args.extend(claude_launch_options(spec));
+    let denies_in_tail = !spec.denied_tools.is_empty() || push_allow_rules.is_some();
+    if denies_in_tail {
+        args.push(DISALLOWED_TOOLS_FLAG.to_string());
+        args.extend(spec.denied_tools.iter().cloned());
+        if push_allow_rules.is_some() {
+            args.extend(PUSH_BRANCH_DENY_RULES.iter().map(|rule| rule.to_string()));
         }
+        args.extend(host_rules.iter().cloned());
+    }
+    if let Some(rules) = push_allow_rules {
+        args.push(ALLOWED_TOOLS_FLAG.to_string());
+        args.extend(rules);
+    }
+    if !spec.allowed_tools.is_empty() {
+        args.push(ALLOWED_TOOLS_FLAG.to_string());
+        args.extend(spec.allowed_tools.iter().cloned());
+    }
+    if !spec.add_dirs.is_empty() {
+        args.push(ADD_DIR_FLAG.to_string());
+        args.extend(
+            spec.add_dirs
+                .iter()
+                .map(|directory| directory.to_string_lossy().to_string()),
+        );
+    }
+    if let Some(persona) = persona {
+        args.extend([PERSONA_FLAG.to_string(), persona]);
+    }
+    if spec.strict_mcp_config == Some(true)
+        || spec.mcp_servers.is_some()
+        || spec.mcp_configuration.is_some()
+    {
+        args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
+    }
+    if !denies_in_tail && !host_rules.is_empty() {
+        args.push(DISALLOWED_TOOLS_FLAG.to_string());
+        args.extend(host_rules);
     }
     Ok(args)
 }
@@ -190,40 +249,6 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
         ]);
     }
     Ok(args)
-}
-
-/// The argv tail after [`BASE_CLAUDE_ARGS`]: permission mode, then model, effort, budget, resume.
-pub(crate) fn claude_launch_tail(
-    permission_mode: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-    max_budget_usd: Option<f64>,
-    resume_session_id: Option<&str>,
-) -> Vec<String> {
-    let mut tail = vec![permission_mode.to_string()];
-    if let Some(model) = model.filter(|model| !model.is_empty()) {
-        tail.extend([MODEL_FLAG.to_string(), model.to_string()]);
-    }
-    if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
-        tail.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
-    }
-    if let Some(budget) = max_budget_usd.filter(|budget| *budget > 0.0) {
-        tail.extend([MAX_BUDGET_FLAG.to_string(), budget.to_string()]);
-    }
-    if let Some(resume) = resume_session_id {
-        tail.extend([RESUME_FLAG.to_string(), resume.to_string()]);
-    }
-    tail
-}
-
-/// The full `claude` argv: base flags, the caller's tail, then the persona when one is set.
-pub(crate) fn claude_args(tail: &[String], persona: Option<&str>) -> Vec<String> {
-    let mut args: Vec<String> = BASE_CLAUDE_ARGS.iter().map(|arg| arg.to_string()).collect();
-    args.extend(tail.iter().cloned());
-    if let Some(persona) = persona {
-        args.extend([PERSONA_FLAG.to_string(), persona.to_string()]);
-    }
-    args
 }
 
 /// The process description handed to the runner: piped stdio, workspace cwd, extra environment.
@@ -653,6 +678,10 @@ impl AgentProvider for ClaudeCodeProvider {
 #[cfg(test)]
 #[path = "../tests/unit/claude_argv_golden_tests.rs"]
 mod claude_argv_golden_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_launch_args_tests.rs"]
+mod claude_launch_args_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/claude_permissions_tests.rs"]

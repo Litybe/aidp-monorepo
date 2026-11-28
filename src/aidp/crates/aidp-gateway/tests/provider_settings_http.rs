@@ -20,6 +20,9 @@ use crate::common_scripted::scripted_runner::ScriptedRunner;
 const REQUEST_FIRST: &str = include_str!("fixtures/provider_settings/request_first.json");
 const REQUEST_VALID: &str = include_str!("fixtures/provider_settings/request_valid.json");
 const REQUEST_INVALID: &str = include_str!("fixtures/provider_settings/request_invalid.json");
+const REQUEST_UNENFORCED: &str = include_str!("fixtures/provider_settings/request_unenforced.json");
+const REQUEST_UNENFORCED_INVALID: &str =
+    include_str!("fixtures/provider_settings/request_unenforced_invalid.json");
 const EXISTING_CONFIG: &str = include_str!("fixtures/provider_settings/existing_config.json");
 const COOLDOWNS: &str = include_str!("fixtures/provider_settings/cooldowns.json");
 const CLAUDE_COMPLETED: &str = include_str!("fixtures/claude_session.jsonl");
@@ -254,6 +257,49 @@ fn put_then_get_round_trips_and_a_secret_is_never_echoed() {
         .change_events()
         .iter()
         .any(|event| event.to_string().contains(SECRET)));
+}
+
+#[test]
+fn unenforced_rules_round_trip_and_default_to_refuse() {
+    let daemon = plain("provider-settings-unenforced");
+    let (status, put) = daemon.put(PROVIDERS_PATH, REQUEST_UNENFORCED);
+    assert_eq!(status, STATUS_OK);
+    let (_, get) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(put, get);
+    assert_eq!(provider(&get, "claude")["unenforcedRules"], "refuse");
+    assert_eq!(provider(&get, "free")["unenforcedRules"], "refuse");
+    assert_eq!(provider(&get, "gemini")["unenforcedRules"], "allow");
+    let stored: Value = serde_json::from_str(&daemon.config_text()).unwrap();
+    assert_eq!(stored["providers"]["gemini"]["unenforced_rules"], "allow");
+    assert!(stored["providers"]["free"]
+        .get("unenforced_rules")
+        .is_none());
+}
+
+#[test]
+fn a_body_that_leaves_unenforced_rules_out_keeps_the_stored_value() {
+    let daemon = plain("provider-settings-unenforced-kept");
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_UNENFORCED).0, STATUS_OK);
+    let without_the_key = json!({
+        "providers": [{ "id": "gemini", "runner": "gemini" }],
+        "routing": { "default": [], "rules": [] }
+    });
+    let (status, view) = daemon.put(PROVIDERS_PATH, &without_the_key.to_string());
+    assert_eq!(status, STATUS_OK);
+    assert_eq!(provider(&view, "gemini")["unenforcedRules"], "allow");
+}
+
+#[test]
+fn an_unknown_unenforced_rules_value_is_refused_with_its_path() {
+    let daemon = plain("provider-settings-unenforced-invalid");
+    let (status, body) = daemon.put(PROVIDERS_PATH, REQUEST_UNENFORCED_INVALID);
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_settings");
+    assert_eq!(
+        body["errors"][0]["path"],
+        "providers.gemini.unenforcedRules"
+    );
+    assert!(!daemon.config_path().exists());
 }
 
 #[test]

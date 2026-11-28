@@ -20,6 +20,7 @@ pub use models::enums::permission_policy::PermissionPolicy;
 pub use models::enums::provider_origin::ProviderOrigin;
 pub use models::enums::provider_runner::ProviderRunner;
 pub use models::enums::route_kind::RouteKind;
+pub use models::enums::unenforced_rules::UnenforcedRules;
 pub use models::mcp_configuration::McpConfiguration;
 pub use models::mcp_server_config::McpServerConfig;
 pub use models::provider_availability::ProviderAvailability;

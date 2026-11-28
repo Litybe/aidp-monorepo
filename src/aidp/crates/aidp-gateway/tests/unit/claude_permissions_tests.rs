@@ -20,7 +20,7 @@ const PERMISSION_MODE_FLAG: &str = "--permission-mode";
 /// A launch spec in `mode` under `policy`, denying [`SHELL_PREFIX`] with ambient MCP disabled.
 fn restricted_spec(mode: PermissionMode, policy: PermissionPolicy) -> AgentSpec {
     AgentSpec {
-        extra_args: claude_launch_tail(mode.as_str(), None, None, None, None),
+        permission_mode: Some(mode.as_str().to_string()),
         permission_policy: policy,
         strict_mcp_config: Some(true),
         denied_shell_commands: vec![SHELL_PREFIX.to_string()],
@@ -120,11 +120,8 @@ fn default_sessions_still_relay_prompts_over_stdio() {
 #[test]
 fn restrictions_preserve_existing_denies_and_disable_ambient_mcp() {
     let spec = AgentSpec {
-        extra_args: vec![
-            MODE.to_string(),
-            session_profile::DISALLOWED_TOOLS_FLAG.to_string(),
-            session_profile::ASK_USER_QUESTION_TOOL.to_string(),
-        ],
+        permission_mode: Some(MODE.to_string()),
+        denied_tools: vec![session_profile::ASK_USER_QUESTION_TOOL.to_string()],
         strict_mcp_config: Some(true),
         mcp_servers: Some(Vec::new()),
         denied_shell_commands: vec![SHELL_PREFIX.to_string()],

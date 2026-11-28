@@ -6,10 +6,10 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::models::constants::session_profile::{
-    ALLOWED_TOOLS_FLAG, ALLOW_PUSH_HEAD_PREFIX, ALLOW_PUSH_ORIGIN_PREFIX, ALLOW_PUSH_TRACKING,
-    ASK_USER_QUESTION_TOOL, AUTONOMOUS_ENABLED, AUTONOMOUS_ENV, BRANCH_DOUBLE_DOT,
-    BRANCH_FORBIDDEN_CHARS, BRANCH_FORBIDDEN_LEADING, DENY_RULES, DISALLOWED_TOOLS_FLAG,
-    INVALID_PUSH_BRANCH_MESSAGE, PERMISSIONS_FILE, PUSH_BRANCH_DENY_RULES, RULE_SUFFIX,
+    ALLOW_PUSH_HEAD_PREFIX, ALLOW_PUSH_ORIGIN_PREFIX, ALLOW_PUSH_TRACKING, ASK_USER_QUESTION_TOOL,
+    AUTONOMOUS_ENABLED, AUTONOMOUS_ENV, BRANCH_DOUBLE_DOT, BRANCH_FORBIDDEN_CHARS,
+    BRANCH_FORBIDDEN_LEADING, INVALID_PUSH_BRANCH_MESSAGE, PERMISSIONS_FILE,
+    PUSH_BRANCH_DENY_RULES, RULE_SUFFIX,
 };
 use crate::models::session_permissions::SessionPermissions;
 use crate::store::write_json;
@@ -32,26 +32,27 @@ impl SessionProfile {
         }
     }
 
-    /// Unchanged for interactive sessions; autonomous ones disallow `AskUserQuestion` and the deny rules.
-    pub fn apply_to_launch_tail(self, mut tail: Vec<String>) -> Vec<String> {
-        if self == Self::Autonomous {
-            tail.push(DISALLOWED_TOOLS_FLAG.to_string());
-            tail.push(ASK_USER_QUESTION_TOOL.to_string());
-            tail.extend(SessionPermissions::autonomous().deny);
+    /// Tools an autonomous session must not use: `AskUserQuestion` unless it may ask, then the deny rules.
+    pub fn denied_tools(self, ask_questions: bool) -> Vec<String> {
+        if self != Self::Autonomous {
+            return Vec::new();
         }
-        tail
+        let asking = (!ask_questions).then(|| ASK_USER_QUESTION_TOOL.to_string());
+        asking
+            .into_iter()
+            .chain(SessionPermissions::autonomous().deny)
+            .collect()
     }
 
-    /// The tail without the `AskUserQuestion` disallow: a stage agent of a run may ask its owner.
-    pub fn allow_questions(tail: Vec<String>) -> Vec<String> {
-        let mut allowed = tail;
-        if let Some(index) = allowed
-            .iter()
-            .position(|item| item == ASK_USER_QUESTION_TOOL)
-        {
-            allowed.remove(index);
+    /// The only branch an autonomous session may push to, once validated; `None` for any other.
+    pub fn push_branch(self, branch: Option<&str>) -> anyhow::Result<Option<String>> {
+        match (self, branch) {
+            (Self::Autonomous, Some(branch)) => {
+                Self::validate_push_branch(branch)?;
+                Ok(Some(branch.to_string()))
+            }
+            _ => Ok(None),
         }
-        allowed
     }
 
     /// Writes `permissions.json` (atomic) into `state_dir` for autonomous sessions; a no-op otherwise.
@@ -103,22 +104,6 @@ impl SessionProfile {
                 .extend(PUSH_BRANCH_DENY_RULES.iter().map(|rule| rule.to_string()));
         }
         Ok(permissions)
-    }
-
-    /// Like `apply_to_launch_tail`; with a push branch, the extra denies and push allow rules follow.
-    pub fn apply_to_launch_tail_for_push_branch(
-        self,
-        tail: Vec<String>,
-        branch: Option<&str>,
-    ) -> anyhow::Result<Vec<String>> {
-        let mut tail = self.apply_to_launch_tail(tail);
-        if let (Self::Autonomous, Some(branch)) = (self, branch) {
-            let permissions = self.permissions_for_push_branch(Some(branch))?;
-            tail.extend(permissions.deny.into_iter().skip(DENY_RULES.len()));
-            tail.push(ALLOWED_TOOLS_FLAG.to_string());
-            tail.extend(Self::push_branch_allow_rules(branch)?);
-        }
-        Ok(tail)
     }
 
     /// Writes `permissions.json` with the push-branch deny rules; a no-op unless autonomous.

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::enums::provider_runner::ProviderRunner;
+use super::enums::unenforced_rules::UnenforcedRules;
 
 /// Per-provider settings: executable, fixed args, tier-to-model mapping, and for an alias of a
 /// built-in runner the runner and the environment its sessions get.
@@ -18,4 +19,7 @@ pub struct ProviderEntry {
     pub runner: Option<ProviderRunner>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// What a runner that cannot enforce a deny rule does with a launch carrying one.
+    #[serde(default, skip_serializing_if = "UnenforcedRules::is_refuse")]
+    pub unenforced_rules: UnenforcedRules,
 }

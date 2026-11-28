@@ -1,6 +1,7 @@
 //! A provider entry declaring the gemini runner launches sessions on the Gemini CLI: its argv,
 //! its environment, the prompt on stdin, the session record and the failure paths.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,10 +15,17 @@ use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use crate::common_scripted::scripted_runner::ScriptedRunner;
 
 const PROVIDERS: &str = include_str!("fixtures/gemini_provider/providers.json");
+const PROVIDERS_UNENFORCED: &str =
+    include_str!("fixtures/gemini_provider/providers_unenforced.json");
 const COMPLETED: &str = include_str!("fixtures/gemini/success.jsonl");
 const RESULT_ERROR: &str = include_str!("fixtures/gemini/result_error.jsonl");
 const GEMINI_PROVIDER: &str = "gemini";
 const GEMINI_PROGRAM: &str = "gemini";
+const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
+const AUTONOMOUS_ENABLED: &str = "1";
+const UNENFORCED_RULES_KEY: &str = "unenforced_rules";
+const DENIED_RULE: &str = "Bash(git push --force*)";
+const WARNING_TEXT: &str = "does not enforce these rules";
 const ENV_KEY: &str = "GOOGLE_GENAI_USE_GCA";
 const ENV_VALUE: &str = "true";
 const MODEL_TIER: &str = "sonnet";
@@ -50,6 +58,10 @@ struct Stack {
 }
 
 fn stack(tag: &str, runner: ScriptedRunner) -> Stack {
+    stack_with(tag, runner, PROVIDERS)
+}
+
+fn stack_with(tag: &str, runner: ScriptedRunner, providers: &str) -> Stack {
     let workspace = TempWorkspace::new(tag);
     let state_directory = workspace.child(STATE_DIRECTORY);
     let project_directory = workspace.child(PROJECT_DIRECTORY);
@@ -67,7 +79,7 @@ fn stack(tag: &str, runner: ScriptedRunner) -> Stack {
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
     let runner = Arc::new(runner);
-    let config: ProvidersConfig = serde_json::from_str(PROVIDERS).unwrap();
+    let config: ProvidersConfig = serde_json::from_str(providers).unwrap();
     let manager = SessionManager::load_with_runner(
         &state_directory,
         Arc::new(Bus::new()),
@@ -96,8 +108,19 @@ fn request(project_id: &str) -> StartRequest {
     }
 }
 
+fn autonomous_request(project_id: &str) -> StartRequest {
+    StartRequest {
+        env: BTreeMap::from([(AUTONOMOUS_ENV.to_string(), AUTONOMOUS_ENABLED.to_string())]),
+        ..request(project_id)
+    }
+}
+
 fn run_to_end(stack: &Stack) -> SessionRecord {
-    let Launch::Started(record) = stack.manager.start(request(&stack.project_id)).unwrap() else {
+    run_request_to_end(stack, request(&stack.project_id))
+}
+
+fn run_request_to_end(stack: &Stack, request: StartRequest) -> SessionRecord {
+    let Launch::Started(record) = stack.manager.start(request).unwrap() else {
         panic!("session must start");
     };
     let deadline = Instant::now() + WAIT;
@@ -196,4 +219,40 @@ fn exit_41_fails_the_session_as_not_authenticated() {
         "{:?}",
         session.last_text
     );
+}
+
+#[test]
+fn an_autonomous_launch_on_gemini_is_refused_naming_the_rules_and_the_opt_in() {
+    let stack = stack("gemini_unenforced_refused", ScriptedRunner::new(COMPLETED));
+    let error = stack
+        .manager
+        .start(autonomous_request(&stack.project_id))
+        .err()
+        .expect("the launch is refused")
+        .to_string();
+    assert!(error.contains(DENIED_RULE), "{error}");
+    assert!(error.contains(UNENFORCED_RULES_KEY), "{error}");
+    assert!(stack.runner.specs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_opt_in_runs_an_autonomous_launch_and_logs_the_rules_it_does_not_enforce() {
+    let stack = stack_with(
+        "gemini_unenforced_allowed",
+        ScriptedRunner::new(COMPLETED),
+        PROVIDERS_UNENFORCED,
+    );
+    let session = run_request_to_end(&stack, autonomous_request(&stack.project_id));
+    assert_eq!(session.status, SessionStatus::Done);
+    assert_eq!(stack.runner.specs.lock().unwrap().len(), 1);
+    let warnings: Vec<String> = stack
+        .manager
+        .events(&session.id)
+        .iter()
+        .filter(|event| event["kind"] == SessionEventKind::Log.as_str())
+        .filter_map(|event| event["text"].as_str().map(str::to_string))
+        .filter(|text| text.contains(WARNING_TEXT))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains(DENIED_RULE), "{}", warnings[0]);
 }

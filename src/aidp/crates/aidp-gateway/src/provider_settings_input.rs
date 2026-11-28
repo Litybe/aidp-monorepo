@@ -9,14 +9,16 @@ use aidp_agents::models::constants::routing::{
 };
 use aidp_agents::models::routing_conditions::RoutingConditions;
 use aidp_agents::models::routing_rule::RoutingRule;
-use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig, PROVIDERS_KEY};
+use aidp_agents::{
+    ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig, UnenforcedRules, PROVIDERS_KEY,
+};
 use serde_json::{Map, Value};
 
 use crate::models::constants::provider_settings::{
     MESSAGE_BAD_CONDITION, MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_CLAUDE_RUNNER,
     MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_EMPTY_CHAIN,
     MESSAGE_NO_STORED_SECRET, MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED,
-    MESSAGE_UTILIZATION, MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS,
+    MESSAGE_UNENFORCED_RULES, MESSAGE_UTILIZATION, MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS,
 };
 use crate::models::enums::ProviderSettingsFailure;
 use crate::models::provider_input::ProviderInput;
@@ -27,6 +29,8 @@ use crate::models::setting_issue::SettingIssue;
 
 const DEFAULT_KEY: &str = "default";
 const ENV_KEY: &str = "env";
+const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
+const UNENFORCED_RULES_FILE_KEY: &str = "unenforced_rules";
 const RESERVED_IDS: [&str; 3] = [AUTO_PROVIDER, FAKE_PROVIDER, DEFAULT_KEY];
 const REDACTION: &str = "\"…\"";
 
@@ -175,8 +179,37 @@ fn build_entry(
         models: input.models.clone(),
         runner,
         env,
+        unenforced_rules: build_unenforced_rules(id, input, current, &prefix, issues),
     };
     refusal.is_none().then(|| (id.to_string(), entry))
+}
+
+/// The value of the body; one left out keeps the stored value, so a page that does not know the key keeps it.
+fn build_unenforced_rules(
+    id: &str,
+    input: &ProviderInput,
+    current: &Value,
+    prefix: &str,
+    issues: &mut Vec<SettingIssue>,
+) -> UnenforcedRules {
+    let Some(named) = input.unenforced_rules.as_deref() else {
+        return current
+            .get(PROVIDERS_KEY)
+            .and_then(|providers| providers.get(id))
+            .and_then(|entry| entry.get(UNENFORCED_RULES_FILE_KEY))
+            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
+            .unwrap_or_default();
+    };
+    UnenforcedRules::ALL
+        .into_iter()
+        .find(|candidate| candidate.as_str() == named)
+        .unwrap_or_else(|| {
+            issues.push(issue(
+                format!("{prefix}.{UNENFORCED_RULES_KEY}"),
+                MESSAGE_UNENFORCED_RULES,
+            ));
+            UnenforcedRules::default()
+        })
 }
 
 fn build_runner(

@@ -154,6 +154,7 @@ fn provider_view(
         models,
         runner,
         env,
+        unenforced_rules,
     } = entry;
     let probe = health.iter().find(|row| row.id == id);
     let cooldown_until = signals
@@ -177,6 +178,7 @@ fn provider_view(
             .into_iter()
             .map(|(name, value)| env_view(name, value))
             .collect(),
+        unenforced_rules,
         on_subscription: config.on_subscription(id),
         found: probe.is_some_and(|row| row.found),
         version: probe.and_then(|row| row.version.clone()),
