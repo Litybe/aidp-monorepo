@@ -504,9 +504,9 @@ Lot; every other field predates it.
 
 **Session storage.** Sessions live in the `sessions` table of `<state dir>/state.db`; the JSON `data`
 column holds the record without `prompt` and `inputs`, which are written once into `session_cold`
-(keyed by `sessions.rowid`) and joined back when one session is read, so the HTTP shape is unchanged.
+(keyed by `sessions.num`) and joined back when one session is read. `GET /api/sessions` does not read it: its rows carry `prompt: ""` and no `inputs`; `GET /api/sessions/:id` carries both.
 `transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
-integer codes (kind 1 is a session, `entity` is the `sessions.rowid`); the `from` state is the previous
+integer codes (kind 1 is a session, `entity` is the `sessions.num`); the `from` state is the previous
 row's `to_state`. A final session that ended over 30 days ago and is not pinned loses its `session_cold`
 row, its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
 per start); its summary row stays, with an empty prompt, no inputs and no events.
@@ -614,7 +614,7 @@ doing exactly what it says. `prompt` is a required `String` and the only free-te
 non-empty on those older records, and it is deliberately not searched: this is an assumed trade-off,
 not an oversight, since a multi-kilobyte prompt's substring matches would be dominated by boilerplate
 and return everything while meaning nothing. A client that needs to search free text should filter
-client-side instead, over `prompt` and/or the truncated `lastText` preview from the listed records.
+client-side instead, over the truncated `lastText` preview from the listed records (their `prompt` is empty).
 
 ### `POST /api/sessions`
 

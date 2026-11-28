@@ -25,7 +25,6 @@ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?
 /// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
 pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
 pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT num, ?2, ?3 FROM sessions WHERE id = ?1";
-pub const SELECT_SESSION_COLD: &str = "SELECT prompt, inputs FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const DELETE_SESSION_COLD: &str =
     "DELETE FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const SELECT_SESSION: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.num WHERE s.id = ?1";

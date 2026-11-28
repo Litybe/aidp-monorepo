@@ -149,23 +149,6 @@ fn apply_cold(record: &mut SessionRecord, (prompt, inputs): StoredCold) {
     }
 }
 
-/// Loads the launch prompt and inputs of `record` from `session_cold`; a purged session keeps them empty.
-pub fn fill_cold(database: &StateDb, record: &mut SessionRecord) {
-    let cold = database
-        .read(|connection| {
-            Ok(connection
-                .query_row(SELECT_SESSION_COLD, [&record.id], |row| {
-                    Ok((Some(row.get(0)?), Some(row.get(1)?)))
-                })
-                .optional()?)
-        })
-        .ok()
-        .flatten();
-    if let Some(cold) = cold {
-        apply_cold(record, cold);
-    }
-}
-
 pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
     database
         .read(|connection| {
