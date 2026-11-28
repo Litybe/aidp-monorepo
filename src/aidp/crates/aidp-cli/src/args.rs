@@ -363,6 +363,16 @@ pub enum StateOp {
         #[arg(long)]
         force: bool,
     },
+    /// Rebuild the state database without its free pages and refresh the query statistics, which
+    /// keeps reads fast on a spinning disk. Stop the daemon first.
+    Vacuum {
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]

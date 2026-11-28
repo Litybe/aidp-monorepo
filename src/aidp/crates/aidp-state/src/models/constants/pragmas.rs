@@ -30,3 +30,5 @@ pub const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 pub const WAL_RETRY_SLEEP_MS: u64 = 10;
 /// Statement that refreshes the query planner statistics before a connection closes.
 pub const PRAGMA_OPTIMIZE: &str = "PRAGMA optimize";
+/// Statements that rebuild the file, then refresh the planner statistics and the optimizer data.
+pub const COMPACT_STATEMENTS: &str = "VACUUM; ANALYZE; PRAGMA optimize";
