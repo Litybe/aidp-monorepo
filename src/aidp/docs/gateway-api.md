@@ -1255,7 +1255,7 @@ that fails at dequeue leaves the session `failed`, its error in `lastText`.
 
 ### Restart and automatic resume
 
-A clean stop (`aidp stop`, a gateway shutdown) kills every agent and waits for its exit. A session that
+A clean stop (a gateway shutdown) kills every agent and waits for its exit. A session that
 nothing else owns then goes back to `queued` under the same id, with its stored start request as the
 queue entry, and `session.updated` carries `status: "queued"` and `resumed: true`. The next start
 relaunches it through the normal queue: `queued`, `starting`, `running`, with `session.started` and
