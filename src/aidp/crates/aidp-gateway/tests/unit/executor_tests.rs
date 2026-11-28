@@ -90,6 +90,8 @@ const STORAGE_REPORT_SQL: &str = "SELECT tbl, count(*), sum(row_bytes), sum(stat
 const STORAGE_FLOW_KEY: &str = "LOC-60";
 const IDLE_TICKS: usize = 5;
 const STATUS_SYNC_KEY: &str = "LOC-61";
+const PURGE_KEY: &str = "LOC-63";
+const OLD_FLOW_AGE_MS: i64 = 100 * 24 * 60 * 60 * 1000;
 const EXECUTION_FLOW_YAML: &str = include_str!("../fixtures/flows/test-flow.yaml");
 
 #[test]
@@ -1005,6 +1007,65 @@ fn it_a_control_event_saves_its_state_marks_and_journal_lines_in_one_transaction
     assert_eq!(journal.len(), lines_before + 2);
     assert!(journal[lines_before].actor.is_none());
     assert_eq!(journal[lines_before + 1].line, format!("pause by {ACTOR}"));
+}
+
+#[test]
+fn it_a_flow_ended_over_the_retention_keeps_its_row_and_refuses_further_events() {
+    let harness = Harness::new("flows_purged_detail");
+    harness.clock.advance(-OLD_FLOW_AGE_MS);
+    let engine = harness.engine();
+    engine
+        .start(
+            ticket(PURGE_KEY),
+            Some(EXECUTION_FLOW),
+            settings(false, false, false),
+        )
+        .unwrap();
+    wait_for("the run to end", || {
+        engine
+            .get(PURGE_KEY)
+            .is_ok_and(|state| state.status == FlowStatus::Done)
+    });
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+    assert!(!engine.journal(PURGE_KEY).unwrap().is_empty());
+
+    engine.purge_old_details();
+
+    let state = engine.get(PURGE_KEY).unwrap();
+    assert_eq!(state.status, FlowStatus::Done);
+    assert_eq!(state.def.id, EXECUTION_FLOW);
+    assert!(state.def.steps.is_empty());
+    assert!(!state.steps.is_empty());
+    assert!(engine.journal(PURGE_KEY).unwrap().is_empty());
+    assert_eq!(engine.list(None, None).len(), 1);
+    let manual = ManualRequest::Action {
+        name: COUNT_ACTION.to_string(),
+        with: BTreeMap::new(),
+    };
+    for refused in [
+        engine.manual(PURGE_KEY, manual, ACTOR).unwrap_err(),
+        engine.retry(PURGE_KEY, STEP_PREPARE, ACTOR).unwrap_err(),
+        engine.pause(PURGE_KEY, ACTOR).unwrap_err(),
+    ] {
+        assert!(conflict_of(&refused), "{refused}");
+        assert!(refused.to_string().contains("purged"), "{refused}");
+    }
+
+    harness.clock.advance(OLD_FLOW_AGE_MS);
+    let again = engine
+        .start(
+            ticket(PURGE_KEY),
+            Some(EXECUTION_FLOW),
+            settings(false, false, false),
+        )
+        .unwrap();
+    assert_eq!(again.def.steps.len(), 5);
+    wait_for("the new run to end", || {
+        engine
+            .get(PURGE_KEY)
+            .is_ok_and(|state| state.status == FlowStatus::Done && !state.def.steps.is_empty())
+    });
+    assert!(!engine.executor().store().detail_purged(PURGE_KEY));
 }
 
 #[test]

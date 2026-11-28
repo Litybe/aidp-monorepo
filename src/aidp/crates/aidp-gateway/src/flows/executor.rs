@@ -347,6 +347,13 @@ impl Executor {
         key: &str,
         event: Event,
     ) -> anyhow::Result<FlowState> {
+        if self.store.detail_purged(key) {
+            return Err(FlowEngineError::Conflict {
+                message: format!("the detail of flow `{key}` was purged: start a new run"),
+                existing: None,
+            }
+            .into());
+        }
         let (repo, state) = self.load(key)?;
         self.raise_ceiling_on_approval(&state, &event);
         let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;

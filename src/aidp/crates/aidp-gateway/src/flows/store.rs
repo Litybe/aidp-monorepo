@@ -323,6 +323,52 @@ impl FlowStore {
         })
     }
 
+    /// Drops the definition, journal and reports of the final flows last changed before `cutoff`, at
+    /// most `limit` of them; the summary row, ticket snapshot and runtime stay. Returns their keys.
+    pub fn purge_details(&self, cutoff: &str, limit: usize) -> anyhow::Result<Vec<String>> {
+        let _guard = lock(&IO_GUARD);
+        self.require_writable()?;
+        let purged = self.database()?.write(|transaction| {
+            let flows = transaction
+                .prepare_cached(SELECT_PURGEABLE_FLOWS)?
+                .query_map(params![cutoff, limit as i64], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (_, key) in &flows {
+                transaction.execute(PURGE_FLOW_DEFINITION, [key])?;
+                transaction.execute(DELETE_FLOW_JOURNAL, [key])?;
+                transaction.execute(MARK_FLOW_PURGED, [key])?;
+            }
+            Ok(flows)
+        })?;
+        for (repo, key) in &purged {
+            let reports = self.flow_dir(repo, key).join(REPORTS_DIR);
+            match std::fs::remove_dir_all(&reports) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!(%error, key, "flow reports not removed");
+                }
+                _ => {}
+            }
+        }
+        Ok(purged.into_iter().map(|(_, key)| key).collect())
+    }
+
+    /// True once the detail of the final flow `key` was purged: it has no definition or journal left.
+    pub fn detail_purged(&self, key: &str) -> bool {
+        let Ok(database) = self.database() else {
+            return false;
+        };
+        database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(SELECT_FLOW_PURGED, [key], |row| row.get::<_, bool>(0))
+                    .optional()?
+                    .unwrap_or(false))
+            })
+            .unwrap_or(false)
+    }
+
     /// Stores a test report as `reports/<n>.md`, numbered by the counter of the flow row.
     pub fn write_report(&self, repo: &str, key: &str, text: &str) -> anyhow::Result<PathBuf> {
         let _guard = lock(&IO_GUARD);

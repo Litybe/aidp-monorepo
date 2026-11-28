@@ -1344,6 +1344,7 @@ fn start_flow_engine(
             ..Default::default()
         },
     );
+    engine.purge_old_details();
     crate::flows::recovery::resume_all(&engine);
     let background = crate::flows::recovery::spawn_background(
         &engine,
