@@ -102,8 +102,8 @@ pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
         RunOp::StageTokens {
             session_id,
             agent_id,
-            claude_projects_dir,
-        } => stage_tokens(ctx, &session_id, &agent_id, claude_projects_dir),
+            transcripts_dir,
+        } => stage_tokens(ctx, &session_id, &agent_id, transcripts_dir),
         RunOp::Verify { run, stage } => verify(ctx, &run, stage),
     }
 }
