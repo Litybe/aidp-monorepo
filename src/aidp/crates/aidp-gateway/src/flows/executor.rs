@@ -23,10 +23,12 @@ use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OU
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
+use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::ticket_status_event::TicketStatusEvent;
 use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
 use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
@@ -394,6 +396,13 @@ impl Executor {
                     reason: Some(FlowTicketReason::StatusSync.as_str().to_string()),
                     session_id: None,
                 },
+            );
+            self.ports.bus.emit(
+                EVENT_TICKET_STATUS,
+                serde_json::to_value(TicketStatusEvent {
+                    key: ticket_key,
+                    status: target.as_str(),
+                })?,
             );
         }
         Ok(())

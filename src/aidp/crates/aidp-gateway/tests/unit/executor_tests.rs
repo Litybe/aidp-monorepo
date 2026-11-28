@@ -87,6 +87,7 @@ CREATE TEMP TRIGGER storage_journal_insert AFTER INSERT ON main.flow_journal BEG
 const STORAGE_REPORT_SQL: &str = "SELECT tbl, count(*), sum(row_bytes), sum(state_bytes), sum(runtime_bytes), sum(state_same), sum(runtime_same) FROM storage_log GROUP BY tbl ORDER BY tbl";
 const STORAGE_FLOW_KEY: &str = "LOC-60";
 const IDLE_TICKS: usize = 5;
+const STATUS_SYNC_KEY: &str = "LOC-61";
 const EXECUTION_FLOW_YAML: &str = include_str!("../fixtures/flows/test-flow.yaml");
 
 #[test]
@@ -799,6 +800,47 @@ fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
     assert!(transactions > 0);
     assert!(rows.iter().any(|row| row.0 == "flows"));
     assert!(rows.iter().any(|row| row.0 == "flow_journal"));
+}
+
+#[test]
+fn it_flow_status_sync_journals_and_publishes_the_ticket_move() {
+    let harness = Harness::new("flows_status_sync");
+    let vault = harness.sessions.vault.clone();
+    aidp_tickets::testing::bind_state_dir(&vault, &harness.workspace.child("state"));
+    aidp_tickets::testing::seed_ticket(
+        &vault,
+        &aidp_tickets::testing::sample_ticket(STATUS_SYNC_KEY, SERVICE),
+        aidp_tickets::testing::DEFAULT_BODY,
+    );
+    let engine = harness.engine();
+    engine
+        .start(ticket(STATUS_SYNC_KEY), Some(EXECUTION_FLOW), None)
+        .unwrap();
+    wait_step(&engine, STATUS_SYNC_KEY, STEP_DEVELOP, StepStatus::Running);
+
+    let moves: Vec<_> = aidp_tickets::ledger::read(&vault, Some(STATUS_SYNC_KEY), 10)
+        .into_iter()
+        .map(|event| (event.from, event.to, event.actor))
+        .collect();
+    assert_eq!(
+        moves,
+        vec![(
+            Some(aidp_tickets::model::Status::Todo),
+            aidp_tickets::model::Status::InProgress,
+            aidp_tickets::model::Actor::Flow
+        )]
+    );
+    let published: Vec<_> = harness
+        .bus
+        .recent(200, 0)
+        .into_iter()
+        .filter(|event| {
+            event["type"] == json!("ticket.status")
+                && event["data"]["key"] == json!(STATUS_SYNC_KEY)
+        })
+        .map(|event| event["data"]["status"].clone())
+        .collect();
+    assert_eq!(published, vec![json!("in-progress")]);
 }
 
 #[test]
