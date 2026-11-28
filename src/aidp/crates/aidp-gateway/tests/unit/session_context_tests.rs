@@ -1,25 +1,16 @@
 use super::*;
 use serde_json::json;
 
-fn assistant(model: &str, input: u64, cache_read: u64, cache_create: u64) -> Value {
-    json!({
-        "type": "assistant",
-        "parent_tool_use_id": null,
-        "message": {
-            "model": model,
-            "usage": {
-                "input_tokens": input,
-                "cache_read_input_tokens": cache_read,
-                "cache_creation_input_tokens": cache_create,
-                "output_tokens": 900
-            }
-        }
-    })
+fn reading(model: &str, input: u64, cache_read: u64, cache_create: u64) -> ContextReading {
+    ContextReading {
+        tokens: input + cache_read + cache_create,
+        model: Some(model.to_string()),
+    }
 }
 
 #[test]
 fn context_sums_input_and_cache_tokens_against_the_window() {
-    let usage = context_usage(&assistant("claude-opus-4", 10, 90_000, 70_000), None, None).unwrap();
+    let usage = context_usage(&reading("claude-opus-4", 10, 90_000, 70_000), None, None);
     assert_eq!(usage.tokens, 160_010);
     assert_eq!(usage.window, DEFAULT_CONTEXT_WINDOW);
     assert_eq!(usage.percent, 80.0);
@@ -27,24 +18,26 @@ fn context_sums_input_and_cache_tokens_against_the_window() {
 
 #[test]
 fn extended_model_name_selects_the_big_window() {
-    let usage = context_usage(&assistant("claude-opus-4[1m]", 0, 500_000, 0), None, None).unwrap();
+    let usage = context_usage(&reading("claude-opus-4[1m]", 0, 500_000, 0), None, None);
     assert_eq!(usage.window, EXTENDED_CONTEXT_WINDOW);
     assert_eq!(usage.percent, 50.0);
 }
 
 #[test]
-fn context_ignores_sub_agent_messages_and_missing_usage() {
-    let mut sub = assistant("m", 1, 1, 1);
-    sub["parent_tool_use_id"] = json!("toolu_1");
-    assert!(context_usage(&sub, None, None).is_none());
-    assert!(context_usage(&json!({"message": {}}), None, None).is_none());
+fn context_falls_back_to_the_session_model_when_the_reading_names_none() {
+    let unnamed = ContextReading {
+        tokens: 500_000,
+        model: None,
+    };
+    let usage = context_usage(&unnamed, Some("claude-opus-4[1m]"), None);
+    assert_eq!(usage.window, EXTENDED_CONTEXT_WINDOW);
 }
 
 #[test]
 fn compaction_is_counted_and_survives_the_next_message() {
     let mut context = None;
     record_compaction(&mut context, 42);
-    let next = context_usage(&assistant("m", 5, 0, 0), None, context.as_ref()).unwrap();
+    let next = context_usage(&reading("m", 5, 0, 0), None, context.as_ref());
     assert_eq!(next.compactions, 1);
     assert_eq!(next.last_compacted_at, Some(42));
 }

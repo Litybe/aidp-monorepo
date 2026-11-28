@@ -16,7 +16,6 @@ use aidp_agents::{
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use anyhow::anyhow;
-use serde_json::Value;
 
 use crate::claude_provider::{exit_reason, wait_for_child, ChildCell};
 use crate::gemini_events::tail_chars;
@@ -299,9 +298,9 @@ impl AgentProvider for GeminiProvider {
         let (sender, receiver) = mpsc::channel();
         if let Some(warning) = warning {
             tracing::warn!("{warning}");
-            let _ = sender.send(AgentEvent::Raw(Value::String(format!(
-                "{LOG_PREFIX} {warning}"
-            ))));
+            let _ = sender.send(AgentEvent::Log {
+                text: format!("{LOG_PREFIX} {warning}"),
+            });
         }
         let (pump_child, pump_cancelled, pump_exit) =
             (child_cell.clone(), cancelled.clone(), exit.clone());

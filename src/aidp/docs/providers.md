@@ -43,7 +43,7 @@ never builds a command line: each provider turns the spec into its own.
 
 `AgentHandle` is a synchronous event stream with session controls:
 
-- Events include text, tools, usage, permission requests, raw stream-json lines and the exit.
+- Events are provider-neutral and typed: session start, text, thinking, tool use and result, questions, context fill, usage, turn end, rate-limit windows, permission requests, log lines and the exit. The engine acts on these only; a `Raw` event is an opaque transcript line it stores and never reads, and each provider parses its own wire format.
 - `cancel()` stops the agent.
 - `reply_permission()` answers a `PermissionRequest`.
 - `wait()` blocks until the agent exits.
@@ -169,7 +169,7 @@ any provider (stage `provider:`, `settings.providers.<role>`, native-run overrid
 - One run is `gemini --output-format stream-json --approval-mode <mode> [--model m] [--resume id]
   [--include-directories dirs]` with the prompt on stdin, in the working directory of the session
   and with the entry's `env`.
-- The events are translated into the stream-json shape of the Claude sessions, so a Gemini session
+- The events are translated into the neutral events of the session pipeline, so a Gemini session
   shows its text, tools, usage and turn end like any session. A `result` with `status: "error"`, or any
   non-zero exit, ends the session failed with the CLI's message (the end of stderr for an exit that
   names none).

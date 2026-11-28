@@ -3,10 +3,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::bus::Bus;
+use crate::claude_events::claude_line_events;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentEvent, ProviderEntry, ProvidersConfig, RouteRequest, TokenUsage};
+use aidp_agents::{ProviderEntry, ProvidersConfig, RouteRequest};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
@@ -62,18 +63,12 @@ fn start_request(project_id: String) -> StartRequest {
 }
 
 fn fake_script() -> FakeScript {
-    let mut script = FakeScript::new();
-    for line in STREAM.lines() {
-        let raw: Value = serde_json::from_str(line).expect("fixture line is json");
-        script = script.emit(AgentEvent::Raw(raw));
-    }
-    script
-        .text("Working on it.")
-        .usage(TokenUsage {
-            input: 10,
-            output: 5,
-            cache_creation: 0,
-            cache_read: 0,
+    STREAM
+        .lines()
+        .fold(FakeScript::new(), |script, line| {
+            claude_line_events(line, None)
+                .into_iter()
+                .fold(script, FakeScript::emit)
         })
         .write_file(REPLY_FILE, "Done.")
         .exit_code(0)

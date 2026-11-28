@@ -16,6 +16,8 @@ pub enum StreamMessageType {
     ControlRequest,
     /// The host's answer to a control request.
     ControlResponse,
+    /// A snapshot of the account's rate-limit windows.
+    RateLimitEvent,
 }
 
 impl StreamMessageType {
@@ -28,6 +30,7 @@ impl StreamMessageType {
             StreamMessageType::Result => "result",
             StreamMessageType::ControlRequest => "control_request",
             StreamMessageType::ControlResponse => "control_response",
+            StreamMessageType::RateLimitEvent => "rate_limit_event",
         }
     }
 }

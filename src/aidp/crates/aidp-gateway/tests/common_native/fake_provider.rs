@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities};
+use crate::common_claude::emit_claude_line;
+use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use serde_json::Value;
@@ -201,7 +202,7 @@ fn stream_script(reported_mode: &str) -> FakeScript {
         if message.get("subtype").and_then(Value::as_str) == Some("init") {
             message[PERMISSION_MODE_FIELD] = Value::from(reported_mode);
         }
-        script.emit(AgentEvent::Raw(message))
+        emit_claude_line(script, &message.to_string())
     })
 }
 

@@ -98,7 +98,14 @@ pub(crate) fn redact_event(
 ) -> aidp_agents::AgentEvent {
     use aidp_agents::AgentEvent;
     match &mut event {
-        AgentEvent::Text { text } => *text = redact(configuration, text),
+        AgentEvent::Text { text } | AgentEvent::Thinking { text } | AgentEvent::Log { text } => {
+            *text = redact(configuration, text)
+        }
+        AgentEvent::Question { questions, .. }
+        | AgentEvent::QuestionPermission { questions, .. } => {
+            redact_value(configuration, questions)
+        }
+        AgentEvent::TurnEnd(report) => report.text = redact(configuration, &report.text),
         AgentEvent::ToolUse { input, .. } | AgentEvent::PermissionRequest { input, .. } => {
             redact_value(configuration, input)
         }
@@ -133,7 +140,10 @@ fn decode_query(value: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| value.to_string())
 }
 
-fn redact_protocol_value(configuration: Option<&McpConfiguration>, value: &mut serde_json::Value) {
+pub(crate) fn redact_protocol_value(
+    configuration: Option<&McpConfiguration>,
+    value: &mut serde_json::Value,
+) {
     match value {
         serde_json::Value::Object(values) => {
             for (key, value) in values {
