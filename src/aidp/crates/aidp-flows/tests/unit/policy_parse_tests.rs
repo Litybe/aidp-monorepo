@@ -5,6 +5,8 @@ const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
 const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
 const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
 const HEADER: &str = "version: 1\nrules:\n";
+const SEATS_BESIDE_BLOCKS: &str = "rules[0].verdict: `seats` is refused beside `claude: blocks`";
+const BAD_VERDICT: &str = "rules[0].verdict: `claude` is `approves`, `comments` or `blocks`";
 
 fn refused(rules: &str) -> PolicyError {
     parse_policy(&format!("{HEADER}{rules}")).expect_err("policy is refused")
@@ -155,4 +157,32 @@ fn refuses_locals_that_refer_to_each_other() {
         parse_policy(policy),
         Err(PolicyError::Invalid { .. })
     ));
+}
+
+fn verdict_of(spelling: &str) -> ClaudeVerdict {
+    let rules = format!("  - {{ purpose: \"p\", paths: [\"**\"], verdict: {{ {spelling} }} }}\n");
+    let policy = parse_policy(&format!("{HEADER}{rules}")).expect("policy parses");
+    policy.rules[0].verdict.as_ref().expect("verdict").claude
+}
+
+#[test]
+fn every_claude_form_is_read() {
+    assert_eq!(verdict_of("claude: approves"), ClaudeVerdict::Approves);
+    assert_eq!(verdict_of("claude: comments"), ClaudeVerdict::Comments);
+    assert_eq!(verdict_of("claude: blocks"), ClaudeVerdict::Blocks);
+    assert_eq!(verdict_of("seats: 1"), ClaudeVerdict::Comments);
+}
+
+#[test]
+fn seats_beside_blocks_and_a_bad_value_say_why() {
+    assert_eq!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: blocks, seats: 1 } }\n")
+            .to_string(),
+        SEATS_BESIDE_BLOCKS
+    );
+    assert_eq!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: merges } }\n")
+            .to_string(),
+        BAD_VERDICT
+    );
 }

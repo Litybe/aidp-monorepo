@@ -90,3 +90,28 @@ fn a_login_is_read_without_case_and_a_team_names_nobody() {
         &facts()
     ));
 }
+
+#[test]
+fn the_reviewer_login_is_read_without_case() {
+    let humans = list(&[PEOPLE_HUMANS]);
+    assert!(!admits(
+        &humans,
+        &PolicyAccount::new("CLAUDE", false),
+        &facts()
+    ));
+    assert!(admits(
+        &list(&["bot:Claude"]),
+        &PolicyAccount::new("Claude[bot]", false),
+        &facts()
+    ));
+    assert!(!admits(
+        &list(&["bot:claude"]),
+        &PolicyAccount::new("claude", false),
+        &facts()
+    ));
+    assert!(admits(
+        &humans,
+        &PolicyAccount::new("claude-fan", false),
+        &facts()
+    ));
+}
