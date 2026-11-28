@@ -69,6 +69,10 @@ pub enum AgentEvent {
         text: String,
     },
     Raw(serde_json::Value),
+    /// The provider failed to deliver input to the agent.
+    InputFailed {
+        message: String,
+    },
     Exited {
         code: Option<i32>,
         reason: ExitReason,

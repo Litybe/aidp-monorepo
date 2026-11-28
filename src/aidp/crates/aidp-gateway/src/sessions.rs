@@ -2,7 +2,7 @@
 //! Records persist across restarts; a session found `running` at boot is marked `orphaned`.
 
 use crate::bus::Bus;
-use crate::claude_provider::{user_message_line, ClaudeCodeProvider, CLAUDE_PROGRAM};
+use crate::claude_provider::{ClaudeCodeProvider, CLAUDE_PROGRAM};
 use crate::claude_runner::ClaudeProcessRunner;
 use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
@@ -15,17 +15,13 @@ use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{
-    MessageRole, PermissionMode, SessionEventKind, SessionKind, SessionStatus, StreamMessageType,
-    TextBlockType,
-};
+use crate::models::enums::{PermissionMode, SessionEventKind, SessionKind, SessionStatus};
 use crate::models::routing_state::RoutingState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
-    AgentTask, ApiRefusal, ContentBlock, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
-    ReplyContent, TextBlock, UserMessageBody, UserMessageEvent, UserStreamMessage,
-    WorkspaceRequest,
+    AgentTask, ApiRefusal, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
+    UserMessageEvent, WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
@@ -42,9 +38,10 @@ use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::PermissionPolicy;
 use aidp_agents::{
-    is_quota_error, resolve_routed, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
-    ProviderOrigin, ProvidersConfig, QuotaUpdate, QuotaWindow, ResolveRequest, Resolved, RouteKind,
-    RouteRequest, RoutingDecision, SessionInfo, TurnReport,
+    is_quota_error, resolve_routed, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
+    MessageImage, ProviderOrigin, ProvidersConfig, QuestionAnswer, QuotaUpdate, QuotaWindow,
+    ResolveRequest, Resolved, RouteKind, RouteRequest, RoutingDecision, SessionInfo, TurnReport,
+    UserMessage,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -54,10 +51,10 @@ use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -102,7 +99,6 @@ const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
-const BLOCK_TOOL_RESULT: &str = "tool_result";
 const DEFAULT_TOOL_NAME: &str = "tool";
 const EVENT_RATE_LIMIT: &str = "gateway.rate_limit";
 const EVENT_WORKFLOW_PROGRESS: &str = "session.workflow_progress";
@@ -119,8 +115,7 @@ const EVENT_ANSWERED: &str = "session.answered";
 const EVENT_PURGED: &str = "sessions.purged";
 const DEQUEUE_FAILED: &str = "failed";
 const DEQUEUE_STARTED: &str = "started";
-const CONTROL_REQUEST: &str = "control_request";
-const INTERRUPT_SUBTYPE: &str = "interrupt";
+const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
 const NO_RESULT_TEXT: &str = "(no result text)";
@@ -353,21 +348,6 @@ fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::models::Attachme
         .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))
 }
 
-/// Message content: the bare text, or a text block followed by the image blocks.
-fn reply_content(text: Option<&str>, image_blocks: &[crate::models::ImageBlock]) -> ReplyContent {
-    if image_blocks.is_empty() {
-        return ReplyContent::Text(text.unwrap_or_default().to_string());
-    }
-    let text_block = text.map(|text| {
-        ContentBlock::Text(TextBlock {
-            block_type: TextBlockType::Text,
-            text: text.to_string(),
-        })
-    });
-    let image_blocks = image_blocks.iter().cloned().map(ContentBlock::Image);
-    ReplyContent::Blocks(text_block.into_iter().chain(image_blocks).collect())
-}
-
 /// Where a launch runs and what to report about that choice.
 struct ResolvedWorkspace {
     workspace: Workspace,
@@ -477,9 +457,8 @@ fn load_providers_config() -> ProvidersConfig {
 }
 
 struct Live {
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
-    handle: Mutex<Option<AgentHandle>>,
+    handle: Mutex<Option<Arc<dyn AgentControl>>>,
     events: Mutex<crate::models::EventWindow>,
     last_turn_error: AtomicBool,
     /// `tool_use` ids of `Workflow` blocks, so the matching `tool_result` starts a tail.
@@ -493,6 +472,20 @@ struct Live {
             crate::models::hosted_permission_request::HostedPermissionRequest,
         >,
     >,
+}
+
+impl Live {
+    fn new(handle: Option<Arc<dyn AgentControl>>) -> Self {
+        Live {
+            handle: Mutex::new(handle),
+            events: Mutex::new(crate::models::EventWindow::default()),
+            last_turn_error: AtomicBool::new(false),
+            workflow_tool_uses: Mutex::new(HashSet::new()),
+            workflow_runs: Mutex::new(HashSet::new()),
+            workflow_stop: Arc::new(AtomicBool::new(false)),
+            permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        }
+    }
 }
 
 pub struct SessionManager {
@@ -1444,29 +1437,23 @@ impl SessionManager {
         crate::routing::append_record(&self.state_dir, &line);
     }
 
-    /// Starts `spec` on `provider`. The built-in provider returns its stdin so this manager
-    /// sends the prompts; any other provider delivers the prompt itself.
+    /// Starts `spec` on `provider`: the shared handle and its event stream, which has a single reader.
     fn launch_agent(
         &self,
         provider: &Arc<dyn AgentProvider>,
         spec: AgentSpec,
-    ) -> anyhow::Result<(AgentHandle, Option<Box<dyn Write + Send>>)> {
-        if std::ptr::addr_eq(Arc::as_ptr(provider), Arc::as_ptr(&self.claude_provider)) {
-            let launch = self.claude_provider.start_with_stdin(spec)?;
-            let stdin = launch
-                .stdin
-                .map(|stdin| Box::new(stdin) as Box<dyn Write + Send>);
-            return Ok((launch.handle, stdin));
-        }
-        Ok((provider.start(spec)?, None))
+    ) -> anyhow::Result<(Arc<dyn AgentControl>, Receiver<AgentEvent>)> {
+        let (events, control) = provider.start(spec)?.into_parts();
+        Ok((control, events))
     }
 
     /// Feeds agent events into the session until it exits; returns the exit code.
-    fn pump_agent_events(self: &Arc<Self>, id: &str, live: &Arc<Live>) -> Option<i32> {
-        let events = match lock(&live.handle).as_mut() {
-            Some(handle) => handle.take_events(),
-            None => return None,
-        };
+    fn pump_agent_events(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        events: Receiver<AgentEvent>,
+    ) -> Option<i32> {
         let mut message_changed = false;
         loop {
             if lock(&live.handle).is_none() {
@@ -1490,11 +1477,19 @@ impl SessionManager {
 
     /// Asks the live agent to stop; a no-op once it has exited.
     fn cancel_agent(live: &Live) -> anyhow::Result<()> {
-        if let Some(handle) = lock(&live.handle).as_ref() {
+        let handle = lock(&live.handle).clone();
+        if let Some(handle) = handle {
             handle.cancel()?;
             handle.wait()?;
         }
         Ok(())
+    }
+
+    /// The handle of the running agent, for an input operation.
+    fn input_handle(live: &Live) -> anyhow::Result<Arc<dyn AgentControl>> {
+        lock(&live.handle)
+            .clone()
+            .ok_or_else(|| anyhow!(INPUT_CLOSED_MESSAGE))
     }
 
     fn events_file(&self, id: &str) -> PathBuf {
@@ -1914,6 +1909,11 @@ impl SessionManager {
                 tool,
                 input,
             } => self.queue_permission_request(id, live, request_id, tool, input),
+            AgentEvent::InputFailed { message } => self.push_event(
+                id,
+                live,
+                json!({ "kind": SessionEventKind::Error, "message": message }),
+            ),
             AgentEvent::Exited { .. } => {}
         }
     }
@@ -2073,7 +2073,10 @@ impl SessionManager {
             });
         }
         if auto_close {
-            drop(lock(&live.stdin).take());
+            let handle = lock(&live.handle).clone();
+            if let Some(handle) = handle {
+                let _ = handle.close_input();
+            }
         }
     }
 
@@ -2900,7 +2903,7 @@ impl SessionManager {
             );
             lock(&self.routing).routed.insert(id.clone());
         }
-        let (handle, stdin) = match self.launch_agent(&provider, agent_spec) {
+        let (handle, events) = match self.launch_agent(&provider, agent_spec) {
             Ok(launched) => launched,
             Err(error) => {
                 if decision.is_some() {
@@ -2967,16 +2970,7 @@ impl SessionManager {
             tasks: Vec::new(),
         };
         rec.use_plain_paths();
-        let live = Arc::new(Live {
-            stdin: Mutex::new(None),
-            handle: Mutex::new(Some(handle)),
-            events: Mutex::new(crate::models::EventWindow::default()),
-            last_turn_error: AtomicBool::new(false),
-            workflow_tool_uses: Mutex::new(HashSet::new()),
-            workflow_runs: Mutex::new(HashSet::new()),
-            workflow_stop: Arc::new(AtomicBool::new(false)),
-            permission_requests: Mutex::new(std::collections::VecDeque::new()),
-        });
+        let live = Arc::new(Live::new(Some(handle)));
         if let Some(group) = req
             .shared_writer_group
             .as_ref()
@@ -2994,33 +2988,11 @@ impl SessionManager {
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
             thread::spawn(move || {
-                let code = mgr.pump_agent_events(&id2, &live2);
+                let code = mgr.pump_agent_events(&id2, &live2, events);
                 mgr.finish(&id2, &live2, code);
             });
         }
-        if let Some(stdin) = stdin {
-            self.send_initial_prompt(&id, &live, stdin, &prompt);
-        }
         Ok(Launch::Started(Box::new(rec)))
-    }
-
-    /// Write the first prompt to the child's stdin, then hand stdin to `live`.
-    /// Runs after the reader threads start so a child writing first cannot block.
-    fn send_initial_prompt(
-        &self,
-        id: &str,
-        live: &Live,
-        mut stdin: Box<dyn Write + Send>,
-        prompt: &str,
-    ) {
-        let first = user_message_line(prompt);
-        if let Err(e) = stdin
-            .write_all(first.as_bytes())
-            .and_then(|_| stdin.flush())
-        {
-            self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("Failed to send initial prompt: {e}") }));
-        }
-        *lock(&live.stdin) = Some(stdin);
     }
 
     pub fn get(&self, id: &str) -> Option<SessionRecord> {
@@ -3238,14 +3210,6 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("session not running"))
     }
 
-    fn write_line(&self, live: &Live, v: Value) -> anyhow::Result<()> {
-        let mut g = lock(&live.stdin);
-        let s = g.as_mut().ok_or_else(|| anyhow!("session input closed"))?;
-        s.write_all((v.to_string() + "\n").as_bytes())?;
-        s.flush()?;
-        Ok(())
-    }
-
     /// `{ text }` for a free message, `{ answers: { "<question>": { answer, note? } } }` for a pending gate.
     pub fn reply(&self, id: &str, body: &Value) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
@@ -3287,9 +3251,8 @@ impl SessionManager {
                     )
                 }
             };
-            let handle = lock(&live.handle);
+            let handle = lock(&live.handle).clone();
             handle
-                .as_ref()
                 .ok_or_else(|| anyhow!(claude_permissions::INVALID_REQUEST))?
                 .reply_permission(request_id, allow)?;
             {
@@ -3311,82 +3274,12 @@ impl SessionManager {
             &rec.pending_question,
             body.get("answers").filter(|a| a.is_object()),
         ) {
-            let empty = Vec::new();
-            let lines: Vec<String> = pq
-                .questions
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .enumerate()
-                .map(|(i, q)| {
-                    let qt = q["question"].as_str().unwrap_or("");
-                    match answers.get(qt).or_else(|| answers.get(i.to_string())) {
-                        Some(a) => format!(
-                            "- {qt}\n  → {}{}",
-                            a["answer"].as_str().unwrap_or(""),
-                            a["note"]
-                                .as_str()
-                                .map(|n| format!("\n  note: {n}"))
-                                .unwrap_or_default()
-                        ),
-                        None => format!("- {qt}\n  (no answer)"),
-                    }
-                })
-                .collect();
-            if let Some(request_id) = &pq.control_request_id {
-                // Real claude: allow the tool with `updatedInput.answers` ({question: label}).
-                let chosen: serde_json::Map<String, Value> = pq
-                    .questions
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, q)| {
-                        let qt = q["question"].as_str()?;
-                        let a = answers.get(qt).or_else(|| answers.get(i.to_string()))?;
-                        // multiSelect: claude expects the labels joined with ", ".
-                        let text = match &a["answer"] {
-                            Value::Array(labels) => labels
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                            other => other.as_str().unwrap_or_default().to_string(),
-                        };
-                        let text = match a["note"].as_str() {
-                            Some(note) => format!("{text} ({note})"),
-                            None => text,
-                        };
-                        Some((qt.to_string(), Value::String(text)))
-                    })
-                    .collect();
-                self.write_line(
-                    &live,
-                    json!({
-                        "type": StreamMessageType::ControlResponse,
-                        "response": {
-                            "subtype": "success",
-                            "request_id": request_id,
-                            "response": {
-                                "behavior": "allow",
-                                "updatedInput": { "questions": pq.questions, "answers": chosen },
-                            },
-                        },
-                    }),
-                )?;
-            } else {
-                self.write_line(
-                    &live,
-                    json!({
-                        "type": StreamMessageType::User,
-                        "message": { "role": MessageRole::User, "content": [{
-                            "type": BLOCK_TOOL_RESULT,
-                            "tool_use_id": pq.tool_use_id,
-                            "content": format!("User answers:\n{}", lines.join("\n")),
-                        }] }
-                    }),
-                )?;
-            }
+            Self::input_handle(&live)?.answer_question(&QuestionAnswer {
+                request_id: pq.control_request_id.clone(),
+                tool_use_id: pq.tool_use_id.clone(),
+                questions: pq.questions.clone(),
+                answers: answers.clone(),
+            })?;
             self.push_event(
                 id,
                 &live,
@@ -3401,14 +3294,16 @@ impl SessionManager {
         }
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !image_blocks.is_empty() {
-            let message = UserStreamMessage {
-                message_type: StreamMessageType::User,
-                message: UserMessageBody {
-                    role: MessageRole::User,
-                    content: reply_content(text, &image_blocks),
-                },
-            };
-            self.write_line(&live, serde_json::to_value(message)?)?;
+            Self::input_handle(&live)?.send_message(&UserMessage {
+                text: text.map(str::to_string),
+                images: image_blocks
+                    .iter()
+                    .map(|block| MessageImage {
+                        media_type: block.source.media_type.as_mime().to_string(),
+                        data_base64: block.source.data.clone(),
+                    })
+                    .collect(),
+            })?;
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,
                 text: text.unwrap_or_default().to_string(),
@@ -3423,10 +3318,7 @@ impl SessionManager {
     /// Interrupt the current turn (stream-json control request), keeping the session alive.
     pub fn interrupt(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
-        self.write_line(
-            &live,
-            json!({ "type": CONTROL_REQUEST, "request_id": new_id(), "request": { "subtype": INTERRUPT_SUBTYPE } }),
-        )?;
+        Self::input_handle(&live)?.interrupt()?;
         self.push_event(
             id,
             &live,
@@ -3437,7 +3329,6 @@ impl SessionManager {
 
     pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
-        drop(lock(&live.stdin).take());
         Self::cancel_agent(&live)?;
         self.update(id, |r| r.status = SessionStatus::Cancelled);
         Ok(())

@@ -9,4 +9,6 @@ pub struct Capabilities {
     pub structured_output: bool,
     pub resume: bool,
     pub cost_reporting: bool,
+    /// The agent takes messages and answers while it runs, not only through its first prompt.
+    pub live_input: bool,
 }
