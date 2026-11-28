@@ -224,7 +224,7 @@ A run started with `agentExecutor: "external"` launches no session itself. `Disp
 | Storage | One file per job, `<run_dir>/agent-jobs/<seq>.json`, compact JSON, rewritten only when its content changed. `seq` counts from 1 and is never reused. Agent jobs are not in the `transitions` journal: a job has no run-wide integer key |
 | Job id | `agent:<runId>:<seq>` |
 | States | `pending`, `claimed`, `done`, `cancelled`. The `consumed` field of a done job is the machine phase `consumed` (the run thread read the verdict); the file keeps `state: done` and `consumed: true` |
-| Lease | A claim lasts 120 seconds. The host renews it every 30 seconds |
+| Lease | A claim lasts 120 seconds. The host renews it every 30 seconds. The renewed lease lives in memory only: a heartbeat never rewrites the job file, which is written only when the job changes state (publish, claim, deliver, re-pend, fail, cancel, consume). A daemon that restarts gives every job it loads as `claimed` a fresh full lease from the restart instant (already over when the job's time limit has passed): a live host that heartbeats again keeps its job, a dead host is detected one lease after the restart |
 | Expired lease | The job returns to `pending` with `resumed: true`. The next claim appends the resumption note to the prompt. A second expiry fails the job with `host session interrupted twice` |
 | Claim timeout | A `pending` job unclaimed for 30 minutes fails with `no host claimed the job` |
 | Session timeout | A `claimed` job older than `timeoutMinutes` plus ten minutes fails with `host session exceeded its timeout` |

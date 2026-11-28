@@ -255,7 +255,9 @@ fn a_cancelled_run_ends_the_wait_and_closes_the_job() {
 fn a_restarted_run_attaches_to_the_claimed_job_instead_of_publishing_another() {
     let dir = tempfile::tempdir().unwrap();
     let before = AgentBoard::default();
-    before.ensure_open(dir.path()).unwrap();
+    before
+        .ensure_open(dir.path(), crate::time::now_ms())
+        .unwrap();
     let published = before
         .publish_or_attach(
             LABEL,
@@ -286,7 +288,7 @@ fn a_restarted_run_attaches_to_the_claimed_job_instead_of_publishing_another() {
                 agent: Some(report(&claim.claim_token, "ada:one")),
             };
             loop {
-                if after.ensure_open(dir.path()).is_ok()
+                if after.ensure_open(dir.path(), crate::time::now_ms()).is_ok()
                     && after
                         .deliver(&published.job_id, &result, crate::time::now_ms())
                         .is_ok()

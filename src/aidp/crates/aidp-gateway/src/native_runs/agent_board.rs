@@ -236,13 +236,16 @@ fn apply(
     Ok(())
 }
 
+fn session_timed_out(record: &AgentJobRecord, now: i64) -> bool {
+    let limit = i64::from(record.job.timeout_minutes) * MILLIS_PER_MINUTE + SESSION_GRACE_MS;
+    record.claimed_ms.is_some_and(|start| now - start > limit)
+}
+
 fn due_event(record: &AgentJobRecord, now: i64) -> Option<AgentJobEvent> {
     match record.state {
         AgentJobState::Claimed => {
             let lease_over = record.lease_expires_ms.is_some_and(|end| end <= now);
-            let limit =
-                i64::from(record.job.timeout_minutes) * MILLIS_PER_MINUTE + SESSION_GRACE_MS;
-            let timed_out = record.claimed_ms.is_some_and(|start| now - start > limit);
+            let timed_out = session_timed_out(record, now);
             if lease_over {
                 Some(AgentJobEvent::LeaseExpired)
             } else {
@@ -348,13 +351,25 @@ fn summary_of(record: &AgentJobRecord) -> AgentJobSummary {
 }
 
 impl AgentBoard {
-    /// Loads the jobs persisted under `run_dir`, once per directory.
-    pub fn ensure_open(&self, run_dir: &Path) -> anyhow::Result<()> {
+    /// Loads the jobs persisted under `run_dir`, once per directory. A job loaded as claimed gets a
+    /// full lease from `now` (already over when its session time limit has passed): leases are not persisted.
+    pub fn ensure_open(&self, run_dir: &Path, now: i64) -> anyhow::Result<()> {
         let mut state = lock(&self.inner);
         if state.run_dir.as_deref() == Some(run_dir) {
             return Ok(());
         }
         state.records = load(&run_dir.join(AGENT_JOBS_DIR));
+        for record in state
+            .records
+            .values_mut()
+            .filter(|record| record.state == AgentJobState::Claimed)
+        {
+            record.lease_expires_ms = Some(if session_timed_out(record, now) {
+                now
+            } else {
+                lease_end(now)
+            });
+        }
         state.written.clear();
         state.run_dir = Some(run_dir.to_path_buf());
         Ok(())
@@ -455,7 +470,7 @@ impl AgentBoard {
         })
     }
 
-    /// Renews the lease of the claimed job. A cancelled job answers `cancel_requested`.
+    /// Renews the lease of the claimed job in memory only; the job file is not written. A cancelled job answers `cancel_requested`.
     pub fn heartbeat(
         &self,
         job_id: &str,
@@ -464,13 +479,12 @@ impl AgentBoard {
     ) -> anyhow::Result<AgentHeartbeat> {
         let mut state = lock(&self.inner);
         sweep_all(&mut state, now)?;
-        let (seq, record) = record_mut(&mut state, job_id)?;
+        let (_, record) = record_mut(&mut state, job_id)?;
         let owned = record.claim_token.as_deref() == Some(claim_token);
         match (record.state, owned) {
             (AgentJobState::Claimed, true) => {
                 let lease_ends = lease_end(now);
                 record.lease_expires_ms = Some(lease_ends);
-                persist(&mut state, seq)?;
                 Ok(AgentHeartbeat {
                     lease_expires_at: iso_of(lease_ends),
                     cancel_requested: false,
