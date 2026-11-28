@@ -14,6 +14,14 @@ transaction, then runs the effects. A refused event changes nothing.
 | Flow run | `FlowMachine` (`aidp-flows/src/machine.rs`; `advance(def, state, event)` is the same function with the definition apart) | `running`, `paused`, `pausing`, `waiting_human`, `waiting_external`, `done`, `failed`, `escalated`, `aborted`, plus the status of each step | `Start`, `ActionFinished`, `PipelineFinished`, `PipelineOrphaned`, `BudgetInsufficient`, `ResourceBusy`, `TicketBudgetExceeded`, `AgentQuestion`, `AgentAnswered`, `HumanDecision`, `WaitSatisfied`, `Pause`, `Resume`, `Abort`, `Retry`, `Skip`, `MarkPassed`, `Manual` | `Executor::deliver_locked` (`flows/executor.rs`) | `flow_journal`, text lines written by the machine's `Journal` effects | `flows` row (hot state, runtime), `flow_cold` (definition, ticket snapshot) |
 | Ticket | `TicketMachine` (`aidp-tickets/src/ticket_machine.rs`), an adapter over `guard_with_reason` | `todo`, `queued`, `in-progress`, `in-review`, `done`, `blocked`, `cancelled` | a `TicketMove`: target status, actor, `force`, adoption reason | the sites below, each through `guard` | `ticket_events` (`ledger::append`) | `tickets` row |
 
+## Session restart
+
+`DaemonRestarted { resumable }` on a live session that was not resumed moves it to `queued` with `resumed`
+set when `resumable` is true; a second time, or `resumable: false`, it ends `orphaned`. `SessionManager`
+feeds `resumable: true` only from a clean stop, once the agent has exited, and only for a free-standing
+session (`SessionRecord::is_free_standing`, `session_resume.rs`); the boot pass always feeds `false`. The
+`resumed` flag is stored on the record and survives restarts. Details: [gateway-api.md](gateway-api.md#restart-and-automatic-resume).
+
 ## Ticket status writes
 
 The ticket machine is not driven by one caller: every site calls `guard` (or `guard_with_reason`)
