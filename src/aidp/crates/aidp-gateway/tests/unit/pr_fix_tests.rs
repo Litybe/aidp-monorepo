@@ -527,7 +527,7 @@ fn pr_fix_starts_an_autonomous_prompt_session_limited_to_the_head_branch() {
     assert_eq!(start.auto_close, Some(true));
     assert_eq!(
         start.permission_mode.as_deref(),
-        Some(PermissionMode::DontAsk.as_str())
+        Some(PermissionMode::DontAsk.as_wire_str())
     );
     assert_eq!(
         start.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),

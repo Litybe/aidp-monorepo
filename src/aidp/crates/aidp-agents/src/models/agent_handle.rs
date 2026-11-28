@@ -1,6 +1,8 @@
 use std::sync::mpsc::{self, Receiver};
 
 use crate::handle::AgentControl;
+use crate::models::agent_answer::AgentAnswer;
+use crate::models::agent_image::AgentImage;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::agent_event::AgentEvent;
 use crate::models::enums::exit_reason::ExitReason;
@@ -35,6 +37,26 @@ impl AgentHandle {
     /// Answers a pending permission request.
     pub fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError> {
         self.control.reply_permission(id, allow)
+    }
+
+    /// Sends a user message: `text` (empty for none) and `images`.
+    pub fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError> {
+        self.control.send_message(text, images)
+    }
+
+    /// Interrupts the current turn, keeping the session alive.
+    pub fn interrupt(&self) -> Result<(), AgentError> {
+        self.control.interrupt()
+    }
+
+    /// Answers the pending question `id`.
+    pub fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError> {
+        self.control.answer_question(id, answers)
+    }
+
+    /// Ends the agent's input.
+    pub fn close_input(&self) -> Result<(), AgentError> {
+        self.control.close_input()
     }
 
     /// Blocks until the agent ends.

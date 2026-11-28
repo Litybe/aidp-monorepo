@@ -188,6 +188,14 @@ impl Running {
             panic!("expected an immediate launch");
         };
         let pipes = runner.pipes.lock().unwrap()[0].clone();
+        let deadline = Instant::now() + WAIT;
+        while pipes.written.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the first prompt was never written"
+            );
+            std::thread::sleep(POLL);
+        }
         Self {
             manager,
             id: record.id,
@@ -228,7 +236,7 @@ impl Running {
         String::from_utf8(self.pipes.written.lock().unwrap().clone())
             .unwrap()
             .lines()
-            .map(|line| mask_request_id(line))
+            .map(mask_request_id)
             .collect()
     }
 
@@ -269,7 +277,7 @@ fn answers(entries: Value) -> Value {
     json!({ "answers": entries })
 }
 
-fn asked(tag: &str, stream: &str, lines: usize, hosted_control: bool, reply: Value) -> Scenario {
+fn asked(tag: &str, stream: &str, lines: usize, reply: Value) -> Scenario {
     let running = Running::start(tag, false);
     let prefix: Vec<&str> = stream.lines().take(lines).collect();
     running.feed(&prefix.join("\n"));
@@ -278,7 +286,7 @@ fn asked(tag: &str, stream: &str, lines: usize, hosted_control: bool, reply: Val
             .manager
             .get(&running.id)
             .and_then(|record| record.pending_question)
-            .is_some_and(|question| question.control_request_id.is_some() == hosted_control)
+            .is_some()
     });
     running.manager.reply(&running.id, &reply).unwrap();
     running.finish()
@@ -361,7 +369,6 @@ fn it_claude_stdin_lines_are_stable() {
             "stdin_q_single",
             ASK_SINGLE,
             2,
-            true,
             answers(json!({ SINGLE_QUESTION: { "answer": "Blue" } })),
         ),
     );
@@ -371,7 +378,6 @@ fn it_claude_stdin_lines_are_stable() {
             "stdin_q_note",
             ASK_SINGLE,
             2,
-            true,
             answers(json!({ SINGLE_QUESTION: { "answer": "Red", "note": "warmer" } })),
         ),
     );
@@ -381,7 +387,6 @@ fn it_claude_stdin_lines_are_stable() {
             "stdin_q_multi",
             ASK_MULTI,
             2,
-            true,
             answers(json!({
                 MULTI_COLOUR: { "answer": "Blue" },
                 MULTI_FRUITS: { "answer": ["Apple", "Pear"], "note": "ripe" },
@@ -394,7 +399,6 @@ fn it_claude_stdin_lines_are_stable() {
             "stdin_f_single",
             ASK_SINGLE,
             1,
-            false,
             answers(json!({ SINGLE_QUESTION: { "answer": "Blue", "note": "cooler" } })),
         ),
     );
@@ -404,7 +408,6 @@ fn it_claude_stdin_lines_are_stable() {
             "stdin_f_multi",
             ASK_MULTI,
             1,
-            false,
             answers(json!({
                 MULTI_COLOUR: { "answer": "Blue" },
                 MULTI_FRUITS: { "answer": ["Apple", "Pear"] },

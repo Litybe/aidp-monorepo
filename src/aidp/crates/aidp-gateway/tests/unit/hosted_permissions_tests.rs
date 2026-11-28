@@ -1,12 +1,15 @@
 use super::*;
+use crate::claude_provider::QuestionCell;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::constants::claude_permissions;
+use crate::models::constants::hosted_permission;
 use crate::models::exit_signal::ExitSignal;
+use crate::models::HostedPermissionWording;
 use crate::recording_writer::RecordingWriter;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::TempWorkspace;
 use std::sync::Condvar;
 
+const PROVIDER_LABEL: &str = "Claude";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 const REQUEST: &str = include_str!("../fixtures/claude_permissions/request.json");
 const REPLY: &str = include_str!("../fixtures/claude_permissions/reply.json");
@@ -66,9 +69,9 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
             (REQUEST_ID.to_string(), input.clone()),
             (NEXT_REQUEST_ID.to_string(), input.clone()),
         ]))),
+        questions: Arc::default(),
     };
     let live = Arc::new(Live {
-        stdin: Mutex::new(Some(Box::new(writer.clone()))),
         handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
@@ -96,7 +99,8 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
             .reply(&session_id, &invalid)
             .unwrap_err()
             .to_string(),
-        AgentError::Config(claude_permissions::INVALID_ANSWER.to_string()).to_string()
+        AgentError::Config(HostedPermissionWording::new(PROVIDER_LABEL).invalid_answer())
+            .to_string()
     );
     assert!(writer.0.lock().unwrap().is_empty());
     assert_eq!(
@@ -142,8 +146,8 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         Some(NEXT_REQUEST_ID)
     );
     let mut deny: Value = serde_json::from_str(REPLY).unwrap();
-    deny[ANSWERS_FIELD][claude_permissions::QUESTION][ANSWER_FIELD] =
-        claude_permissions::DENY.into();
+    deny[ANSWERS_FIELD][HostedPermissionWording::new(PROVIDER_LABEL).question()][ANSWER_FIELD] =
+        hosted_permission::DENY.into();
     manager.reply(&session_id, &deny).unwrap();
     assert!(manager.get(&session_id).unwrap().pending_question.is_none());
     assert!(manager.reply(&session_id, &deny).is_err());
@@ -207,9 +211,21 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     let session_id = record.id.clone();
     lock(&manager.index).insert(session_id.clone(), record);
     let writer = RecordingWriter::default();
+    let questions = QuestionCell::default();
+    let (_, receiver) = std::sync::mpsc::channel();
+    let control = ClaudeControl {
+        child: Arc::new(Mutex::new(None)),
+        stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        exit: Arc::new(ExitSignal {
+            reason: Mutex::new(None),
+            ended: Condvar::new(),
+        }),
+        permissions: Arc::new(Mutex::new(BTreeMap::new())),
+        questions: questions.clone(),
+    };
     let live = Arc::new(Live {
-        stdin: Mutex::new(Some(Box::new(writer.clone()))),
-        handle: Mutex::new(None),
+        handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -217,7 +233,7 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
-    let mut normalizer = crate::claude_stream::ClaudeStreamNormalizer::default();
+    let mut normalizer = crate::claude_stream::ClaudeStreamNormalizer::with_questions(questions);
     for line in stream.lines() {
         for event in normalizer.events_for_line(line) {
             match event {
@@ -247,7 +263,6 @@ fn ask_user_question_is_answered_through_its_control_response() {
     let reply = serde_json::json!({"answers": {ASK_QUESTION: {"answer": "Blue"}}});
     let (pending, sent) = ask_and_reply(ASK_STREAM, reply);
     assert_eq!(pending.tool_use_id, "toolu_01Bk2br9Cu9mWBWThSs1JZjo");
-    assert_eq!(pending.control_request_id.as_deref(), Some(ASK_REQUEST_ID));
     assert_eq!(pending.questions[0]["options"][1]["label"], "Blue");
     assert_eq!(sent["type"], "control_response");
     assert_eq!(sent[RESPONSE_FIELD][REQUEST_ID_FIELD], ASK_REQUEST_ID);
@@ -320,11 +335,11 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
                 (REQUEST_ID.to_string(), input.clone()),
                 (NEXT_REQUEST_ID.to_string(), input.clone()),
             ]))),
+            questions: Arc::default(),
         };
         let control_cancelled = control.cancelled.clone();
         let control_exit = control.exit.clone();
         let live = Arc::new(Live {
-            stdin: Mutex::new(Some(Box::new(writer.clone()))),
             handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),

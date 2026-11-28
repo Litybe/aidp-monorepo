@@ -20,7 +20,7 @@ use crate::models::enums::pr_fix_phase::PrFixPhase;
 use crate::models::enums::pr_fix_reply_check::PrFixReplyCheck;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::{
-    ApiStatus, Engine, OriginKind, PermissionMode, SessionEventKind, SessionProfile, WorkspaceKind,
+    ApiStatus, Engine, OriginKind, PermissionMode, SessionEventKind, WorkspaceKind,
 };
 use crate::models::fix_tracking::FixTracking;
 use crate::models::fix_workspace::FixWorkspace;
@@ -489,7 +489,7 @@ pub fn allowed_tools(head_branch: &str) -> anyhow::Result<Vec<String>> {
         .iter()
         .map(|rule| rule.to_string())
         .collect();
-    rules.extend(SessionProfile::push_branch_allow_rules(head_branch)?);
+    rules.extend(crate::claude_profile::push_branch_allow_rules(head_branch)?);
     Ok(rules)
 }
 
@@ -549,7 +549,7 @@ pub fn fix_pull_request(
         return Err(not_mine());
     }
     check_open(&pull)?;
-    SessionProfile::validate_push_branch(&pull.head_branch)
+    crate::claude_profile::validate_push_branch(&pull.head_branch)
         .map_err(|error| failure(ApiStatus::BadRequest, error.to_string()))?;
     let document = ports.github.threads(&repo, number)?;
     let (open_threads, dropped_threads) = split_selection(&document, &threads);
@@ -621,7 +621,7 @@ pub fn fix_pull_request(
                 pull.head_branch.clone(),
             ),
         ]),
-        permission_mode: Some(PermissionMode::DontAsk.as_str().to_string()),
+        permission_mode: Some(PermissionMode::DontAsk.as_wire_str().to_string()),
         allowed_tools: allowed_tools(&pull.head_branch).map_err(start_failure)?,
         ..Default::default()
     };

@@ -56,7 +56,8 @@ pub struct Dispatcher {
 
 /// True when claude reported another permission mode than the preferred one that was asked.
 pub fn permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    asked == PermissionMode::STAGE_PREFERRED && observed.is_some_and(|mode| mode != asked.as_str())
+    asked == PermissionMode::STAGE_PREFERRED
+        && observed.is_some_and(|mode| mode != asked.as_wire_str())
 }
 
 fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<PermissionMode>> {
@@ -65,7 +66,7 @@ fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<P
             crate::sessions::validate_permission_mode(requested)?;
             PermissionMode::ALL
                 .into_iter()
-                .find(|mode| mode.as_str() == requested)
+                .find(|mode| mode.as_wire_str() == requested)
                 .ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
         })
         .transpose()
@@ -94,15 +95,15 @@ pub fn stage_add_dirs(run_dir: &Path, vault_root: Option<&Path>, headless: bool)
 }
 
 fn explicit_permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    observed.is_some_and(|mode| mode != asked.as_str())
+    observed.is_some_and(|mode| mode != asked.as_wire_str())
 }
 
 /// What to append to a failure reason when claude ran a session under another mode than asked.
 pub fn permission_note(asked: PermissionMode, observed: Option<&str>) -> String {
     match observed {
-        Some(mode) if mode != asked.as_str() => format!(
+        Some(mode) if mode != asked.as_wire_str() => format!(
             " (claude ran the session in `{mode}` permission mode instead of `{}`: check the permission policy that applies to claude)",
-            asked.as_str()
+            asked.as_wire_str()
         ),
         _ => String::new(),
     }
@@ -420,7 +421,7 @@ impl Dispatcher {
             *usage = add_usage(usage.take(), usage_of(&awaited.record));
             warn!(
                 session = id,
-                asked = mode.as_str(),
+                asked = mode.as_wire_str(),
                 observed = awaited.observed_mode.as_deref().unwrap_or_default(),
                 "claude refused the permission mode of a stage session; falling back"
             );
@@ -509,7 +510,7 @@ impl Dispatcher {
             template_id: Some(view.template_id.clone()),
             target: view.request.target.clone(),
             prompt: Some(prompt.to_string()),
-            permission_mode: Some(mode.as_str().to_string()),
+            permission_mode: Some(mode.as_wire_str().to_string()),
             model: view
                 .request
                 .model

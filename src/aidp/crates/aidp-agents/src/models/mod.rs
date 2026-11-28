@@ -1,6 +1,8 @@
 //! Data models of the agent contract.
 
+pub mod agent_answer;
 pub mod agent_handle;
+pub mod agent_image;
 pub mod agent_spec;
 pub mod agent_task;
 pub mod capabilities;

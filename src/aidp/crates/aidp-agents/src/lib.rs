@@ -8,6 +8,8 @@ pub mod resolve;
 
 pub use config::{ProvidersConfig, PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 pub use handle::{AgentControl, AgentHandle};
+pub use models::agent_answer::AgentAnswer;
+pub use models::agent_image::AgentImage;
 pub use models::agent_spec::AgentSpec;
 pub use models::agent_task::AgentTask;
 pub use models::capabilities::Capabilities;
@@ -16,6 +18,7 @@ pub use models::enums::agent_event::AgentEvent;
 pub use models::enums::agent_task_status::AgentTaskStatus;
 pub use models::enums::exit_reason::ExitReason;
 pub use models::enums::mcp_transport::McpTransport;
+pub use models::enums::permission_mode::PermissionMode;
 pub use models::enums::permission_policy::PermissionPolicy;
 pub use models::enums::provider_origin::ProviderOrigin;
 pub use models::mcp_configuration::McpConfiguration;

@@ -1,5 +1,6 @@
 //! The `claude remote-control` servers the daemon spawned: in memory, never persisted.
 
+use crate::claude_runner::claude_command;
 use crate::models::constants::remote_sessions::{
     ERROR_LINE_SEPARATOR, KEPT_OUTPUT_LINES, NAME_FLAG, REMOTE_CONTROL_ARG, SPAWN_ERROR_PREFIX,
     URL_HOST_MARKER, URL_SCHEME,
@@ -7,7 +8,7 @@ use crate::models::constants::remote_sessions::{
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
 use crate::projects::Project;
-use crate::sessions::{claude_command, kill_tree, wait_for_exit};
+use crate::sessions::{kill_tree, wait_for_exit};
 use crate::sync::lock;
 use crate::time::now_iso;
 use std::collections::VecDeque;

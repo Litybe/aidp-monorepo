@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::constants::session_profile::DENY_RULES;
+use crate::models::constants::claude_profile::DENY_RULES;
 use crate::models::enums::permission_policy::PermissionPolicy;
 
 /// The policy and the deny list applied to an autonomous session.

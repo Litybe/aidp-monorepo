@@ -59,7 +59,6 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
     let phase = Arc::new(AtomicUsize::new(0));
     let (_, receiver) = std::sync::mpsc::channel();
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(Some(AgentHandle::new(
             receiver,
             Box::new(FailingControl {

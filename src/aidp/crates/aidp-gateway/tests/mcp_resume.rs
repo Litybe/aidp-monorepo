@@ -119,7 +119,10 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
     assert_eq!(child.permission_mode, DONT_ASK_MODE);
     wait_for_completion(&manager, &child.id);
     for launched in provider.launched() {
-        assert_eq!(launched.permission_policy, PermissionPolicy::Headless);
+        assert_eq!(
+            launched.permission_mode.policy(launched.headless),
+            PermissionPolicy::Headless
+        );
     }
     let restarted = fake_manager(&state_directory, &provider);
     for session in [&parent.id, &child.id] {

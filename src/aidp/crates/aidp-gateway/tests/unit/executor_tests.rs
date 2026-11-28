@@ -136,7 +136,7 @@ fn execution_request(pipeline: bool, human: bool) -> crate::models::TicketFlowRe
             provider: Some(aidp_agents::config::CLAUDE_PROVIDER.to_string()),
             permission_mode: Some(
                 crate::models::enums::PermissionMode::DontAsk
-                    .as_str()
+                    .as_wire_str()
                     .to_string(),
             ),
             strict_mcp_config: Some(true),
@@ -238,7 +238,7 @@ fn it_sibling_executions_keep_ticket_identity_and_override_pipeline_policy() {
         );
         assert_eq!(
             start.permission_mode.as_deref(),
-            Some(crate::models::enums::PermissionMode::DontAsk.as_str())
+            Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
         );
     }
     assert_ne!(

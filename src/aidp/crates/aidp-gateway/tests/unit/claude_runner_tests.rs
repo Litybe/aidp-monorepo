@@ -5,7 +5,7 @@ use std::path::Path;
 
 use aidp_testkit::EnvGuard;
 
-use crate::sessions::claude_command;
+use super::claude_command;
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const FIXTURE: &str = "tests/fixtures/claude_argv/command_env.json";
@@ -61,4 +61,50 @@ fn it_claude_command_environment_delta_is_stable() {
     let expected: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(expected, cases);
+}
+
+#[test]
+fn claude_command_uses_aidp_claude_bin_not_cmd() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
+    let cmd = claude_command(&["-p".to_string()], dir.path().to_str().unwrap(), &[]).unwrap();
+    let prog = cmd.get_program().to_string_lossy().to_string();
+    assert!(prog.ends_with("claude.cmd"), "{prog}");
+    assert!(prog != "cmd" && prog != "cmd.exe");
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
+    assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("/C")));
+    assert_eq!(args.first().map(String::as_str), Some("-p"));
+}
+
+#[test]
+fn claude_command_without_claude_errors_naming_escape_hatch() {
+    let empty = tempfile::tempdir().unwrap();
+    let p = empty.path().to_str().unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None), ("PATH", Some(p))]);
+    let e = claude_command(&[], p, &[]).unwrap_err().to_string();
+    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
+}
+
+#[test]
+fn claude_command_rejects_non_file_aidp_claude_bin() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nope.cmd");
+    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing.to_str().unwrap());
+    let e = claude_command(&[], dir.path().to_str().unwrap(), &[])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
+}
+
+#[test]
+fn claude_command_rejects_relative_aidp_claude_bin() {
+    // `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
+    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "Cargo.toml");
+    let e = claude_command(&[], ".", &[]).unwrap_err().to_string();
+    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
 }

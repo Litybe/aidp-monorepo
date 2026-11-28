@@ -1,34 +1,25 @@
-//! Sessions: each pipeline execution is a headless `claude -p` process speaking stream-json.
+//! Sessions: each pipeline execution is a headless agent process run by an `AgentProvider`.
 //! Records persist across restarts; a session found `running` at boot is marked `orphaned`.
 
 use crate::bus::Bus;
-use crate::claude_provider::{
-    claude_launch_tail, user_message_line, ClaudeCodeProvider, CLAUDE_PROGRAM,
-};
-use crate::claude_runner::ClaudeProcessRunner;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
+use crate::models::constants::hosted_permission;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
-use crate::models::constants::process::CLAUDE_BIN_ENV;
-use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 use crate::models::constants::session_sql::{
     DEFAULT_SEARCH_LIMIT, SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH,
 };
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{
-    MessageRole, PermissionMode, SessionEventKind, SessionKind, SessionStatus, StreamMessageType,
-    TextBlockType,
-};
+use crate::models::enums::{PermissionMode, SessionEventKind, SessionKind, SessionStatus};
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
 use crate::models::SessionMachineState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
-    AgentTask, ApiRefusal, ContentBlock, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
-    ReplyContent, TextBlock, UserMessageBody, UserMessageEvent, UserStreamMessage,
-    WorkspaceRequest,
+    AgentTask, ApiRefusal, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
+    UserMessageEvent, WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
@@ -40,10 +31,9 @@ use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
-use aidp_agents::config::CLAUDE_PROVIDER;
-use aidp_agents::PermissionPolicy;
+use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::{
-    resolve_provider, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
+    resolve_provider, AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
     ProviderOrigin, ProvidersConfig, ResolveRequest,
 };
 use aidp_core::models::enums::AgentRole;
@@ -55,9 +45,8 @@ use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -73,21 +62,15 @@ const FIELD_BRANCH: &str = "branch";
 const FIELD_REUSED: &str = "reused";
 const FEATURE_INPUT: &str = "feature";
 const AUTO_TITLE_MAX_CHARS: usize = 60;
+const INPUT_CLOSED: &str = "session input closed";
 const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
-const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
 /// Bus event published once a ticket worktree is ready for a session.
 pub const EVENT_WORKTREE_CREATED: &str = "worktree.created";
 /// Environment entry naming the only branch an autonomous session may push to.
 pub const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
 /// Launch warning when a worktree was requested but no vault is configured.
 pub const WARNING_WORKTREE_NO_VAULT: &str = "worktree-unavailable: no vault";
-const PERMISSION_MODE_DEFAULT: &str = "default";
-const PERMISSION_MODE_ACCEPT_EDITS: &str = "acceptEdits";
-const PERMISSION_MODE_BYPASS: &str = "bypassPermissions";
-const PERMISSION_MODE_PLAN: &str = "plan";
-const PERMISSION_MODE_AUTO: &str = "auto";
-const PERMISSION_MODE_DONT_ASK: &str = "dontAsk";
 const FIELD_PERMISSION_MODE: &str = "permissionMode";
 const EFFORT_LOW: &str = "low";
 const EFFORT_MEDIUM: &str = "medium";
@@ -95,18 +78,12 @@ const EFFORT_HIGH: &str = "high";
 const EFFORT_XHIGH: &str = "xhigh";
 const EFFORT_MAX: &str = "max";
 const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
-const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
-const ALLOW_API_KEY_ENABLED: &str = "1";
-const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
-const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
-const BLOCK_TOOL_RESULT: &str = "tool_result";
 const INIT_SUBTYPE: &str = "init";
-const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 const DEFAULT_TOOL_NAME: &str = "tool";
 const EVENT_RATE_LIMIT: &str = "gateway.rate_limit";
 const EVENT_WORKFLOW_PROGRESS: &str = "session.workflow_progress";
@@ -123,8 +100,6 @@ const EVENT_PURGED: &str = "sessions.purged";
 const DEQUEUE_FAILED: &str = "failed";
 const DEQUEUE_STARTED: &str = "started";
 const DEQUEUE_CANCELLED: &str = "cancelled";
-const CONTROL_REQUEST: &str = "control_request";
-const INTERRUPT_SUBTYPE: &str = "interrupt";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
 const NO_RESULT_TEXT: &str = "(no result text)";
@@ -187,9 +162,6 @@ pub struct PendingQuestion {
     pub questions: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_request_id: Option<String>,
-    /// The `can_use_tool` control request of an `AskUserQuestion`: its answers reply to it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub control_request_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -215,7 +187,7 @@ pub struct SessionRecord {
     #[serde(default)]
     pub prompt: String,
     pub permission_mode: String,
-    /// The permission mode claude reported in its init message; it can differ from `permission_mode`.
+    /// The permission mode the agent reported when it started; it can differ from `permission_mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_permission_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,19 +329,45 @@ fn parse_attachments(body: &Value) -> anyhow::Result<Vec<crate::models::Attachme
         .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))
 }
 
-/// Message content: the bare text, or a text block followed by the image blocks.
-fn reply_content(text: Option<&str>, image_blocks: &[crate::models::ImageBlock]) -> ReplyContent {
-    if image_blocks.is_empty() {
-        return ReplyContent::Text(text.unwrap_or_default().to_string());
-    }
-    let text_block = text.map(|text| {
-        ContentBlock::Text(TextBlock {
-            block_type: TextBlockType::Text,
-            text: text.to_string(),
+/// The typed session error a provider failure maps to, so HTTP handlers keep their status codes.
+/// The answers of the reply to `questions`, in question order; a question can be keyed by its text or its index.
+fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnswer> {
+    let empty = Vec::new();
+    questions
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let text = question["question"].as_str().unwrap_or("");
+            let reply = replies
+                .get(text)
+                .or_else(|| replies.get(index.to_string()))?;
+            let labels = match &reply["answer"] {
+                Value::Array(labels) => labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                other => vec![other.as_str().unwrap_or_default().to_string()],
+            };
+            Some(AgentAnswer {
+                question: text.to_string(),
+                labels,
+                note: reply["note"].as_str().map(str::to_string),
+            })
         })
-    });
-    let image_blocks = image_blocks.iter().cloned().map(ContentBlock::Image);
-    ReplyContent::Blocks(text_block.into_iter().chain(image_blocks).collect())
+        .collect()
+}
+
+fn session_error(error: AgentError) -> anyhow::Error {
+    match error {
+        AgentError::NotFound(message) => {
+            crate::session_error::SessionError::NotFound(message).into()
+        }
+        AgentError::Config(message) => crate::session_error::SessionError::Config(message).into(),
+        other => other.into(),
+    }
 }
 
 /// Where a launch runs and what to report about that choice.
@@ -413,7 +411,7 @@ pub struct StartRequest {
     pub origin: Option<Origin>,
     pub automation_id: Option<String>,
     pub automation_run_id: Option<String>,
-    /// Gateway session id to resume (`claude --resume` on its claude session id).
+    /// Gateway session id to resume (resumes the agent session stored on it).
     pub resume_from: Option<String>,
     /// End the process after the first completed turn with no pending question. Default: origin != "ui".
     pub auto_close: Option<bool>,
@@ -475,7 +473,6 @@ fn load_providers_config() -> ProvidersConfig {
 }
 
 struct Live {
-    stdin: Mutex<Option<Box<dyn Write + Send>>>,
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<AgentHandle>>,
     events: Mutex<crate::models::EventWindow>,
@@ -515,11 +512,9 @@ pub struct SessionManager {
     end_hooks: Mutex<HashMap<String, SessionEndHook>>,
     /// Set once `shutdown` starts: `start` refuses launches and no queued launch replays.
     shutting_down: AtomicBool,
-    /// Source of `claude` child processes; tests inject a scripted runner.
+    /// Source of agent child processes; tests inject a scripted runner.
     runner: Arc<dyn ProcessRunner>,
-    /// The built-in provider; the only one whose stdin the manager drives directly.
-    claude_provider: Arc<ClaudeCodeProvider>,
-    /// Agent providers by id; `claude` is registered by default.
+    /// Agent providers by id; the built-in ones are registered by default.
     providers: Mutex<BTreeMap<String, Arc<dyn AgentProvider>>>,
     /// Provider defaults and tier-to-model mapping; empty unless injected.
     providers_config: Mutex<ProvidersConfig>,
@@ -560,7 +555,7 @@ pub(crate) fn workspace_key_of(record: &SessionRecord) -> String {
 /// True when the queued launch asks for the read-only `plan` permission mode.
 fn queued_read_only(entry: &QueuedLaunch) -> bool {
     serde_json::from_value::<StartRequest>(entry.request.clone())
-        .map(|req| req.permission_mode.as_deref() == Some(PERMISSION_MODE_PLAN))
+        .map(|req| req.permission_mode.as_deref() == Some(PermissionMode::Plan.as_wire_str()))
         .unwrap_or(false)
 }
 
@@ -907,65 +902,29 @@ fn build_prompt(req: &StartRequest, engine: &str, generation: &str) -> String {
     p + &extra
 }
 
-/// Appends one `--allowedTools` flag carrying `rules`; the tail is unchanged when `rules` is empty.
-fn with_allowed_tools(mut tail: Vec<String>, rules: &[String]) -> Vec<String> {
-    if !rules.is_empty() {
-        tail.push(ALLOWED_TOOLS_FLAG.to_string());
-        tail.extend(rules.iter().cloned());
-    }
-    tail
-}
-
-/// Appends one `--add-dir` flag carrying `directories`; the tail is unchanged when there are none.
-fn with_add_dirs(mut tail: Vec<String>, directories: &[PathBuf]) -> Vec<String> {
-    if !directories.is_empty() {
-        tail.push(ADD_DIR_FLAG.to_string());
-        tail.extend(
-            directories
-                .iter()
-                .map(|directory| directory.to_string_lossy().to_string()),
-        );
-    }
-    tail
-}
-
 /// The requested mode, else `default`; a headless launch runs `dontAsk` instead of `default`.
-fn launch_permission_mode(requested: Option<&str>, headless: bool) -> String {
-    let mode = requested
+fn launch_permission_mode(requested: Option<&str>, headless: bool) -> PermissionMode {
+    let requested = requested
         .filter(|mode| !mode.is_empty())
-        .unwrap_or(PERMISSION_MODE_DEFAULT);
-    if headless && mode == PERMISSION_MODE_DEFAULT {
-        PermissionMode::HEADLESS_DEFAULT.as_str().to_string()
+        .and_then(PermissionMode::parse);
+    if headless {
+        PermissionMode::headless(requested)
     } else {
-        mode.to_string()
+        requested.unwrap_or_default()
     }
 }
 
-/// How the agent gets its tools in `mode`; only a non-headless `default` or `acceptEdits` asks.
-/// A headless `dontAsk` refuses what is not allowed, on every provider.
-fn permission_policy(mode: &str, headless: bool) -> PermissionPolicy {
-    match mode {
-        PERMISSION_MODE_PLAN => PermissionPolicy::Plan,
-        PERMISSION_MODE_DONT_ASK if headless => PermissionPolicy::Headless,
-        PERMISSION_MODE_BYPASS | PERMISSION_MODE_AUTO | PERMISSION_MODE_DONT_ASK => {
-            PermissionPolicy::Bypass
-        }
-        _ if headless => PermissionPolicy::Headless,
-        _ => PermissionPolicy::Default,
-    }
-}
-
-/// Permission modes accepted by `claude --permission-mode`.
+/// Permission modes a launch may request.
 pub const PERMISSION_MODES: &[&str] = &[
-    PERMISSION_MODE_DEFAULT,
-    PERMISSION_MODE_ACCEPT_EDITS,
-    PERMISSION_MODE_BYPASS,
-    PERMISSION_MODE_PLAN,
-    PERMISSION_MODE_AUTO,
-    PERMISSION_MODE_DONT_ASK,
+    PermissionMode::Default.as_wire_str(),
+    PermissionMode::AcceptEdits.as_wire_str(),
+    PermissionMode::Bypass.as_wire_str(),
+    PermissionMode::Plan.as_wire_str(),
+    PermissionMode::Auto.as_wire_str(),
+    PermissionMode::DontAsk.as_wire_str(),
 ];
 
-/// Effort levels accepted by `claude --effort`.
+/// Effort levels a launch may request.
 pub const EFFORTS: &[&str] = &[
     EFFORT_LOW,
     EFFORT_MEDIUM,
@@ -975,7 +934,7 @@ pub const EFFORTS: &[&str] = &[
 ];
 
 /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, without a regex crate.
-fn is_safe_identifier(v: &str) -> bool {
+pub(crate) fn is_safe_identifier(v: &str) -> bool {
     let mut chars = v.chars();
     match chars.next() {
         Some(c) if c.is_ascii_alphanumeric() => {}
@@ -986,7 +945,7 @@ fn is_safe_identifier(v: &str) -> bool {
 
 /// Reject a `permissionMode` outside [`PERMISSION_MODES`].
 pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
-    if PERMISSION_MODES.contains(&v) {
+    if PermissionMode::parse(v).is_some() {
         return Ok(());
     }
     bail!(
@@ -1016,64 +975,7 @@ pub fn validate_model(v: &str) -> anyhow::Result<()> {
     bail!("model may only contain letters, digits, '.', '_' and '-' (max 64 chars); got {v:?}")
 }
 
-/// Claude session ids are UUIDs: same allow-list as the model.
-pub fn validate_claude_session_id(v: &str) -> anyhow::Result<()> {
-    if is_safe_identifier(v) {
-        return Ok(());
-    }
-    bail!("cannot resume: stored claude session id is not a valid identifier")
-}
-
-/// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
-/// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
-pub fn claude_command(
-    args: &[String],
-    cwd: &str,
-    extra_env: &[(String, String)],
-) -> anyhow::Result<Command> {
-    let program = match std::env::var(CLAUDE_BIN_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(bin) => {
-            if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
-                bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
-            }
-            PathBuf::from(bin)
-        }
-        None => aidp_integrations::resolve_program(CLAUDE_PROGRAM).ok_or_else(|| {
-            anyhow!(
-                "claude not found on PATH; set AIDP_CLAUDE_BIN to the claude executable (e.g. .../claude.cmd on Windows)"
-            )
-        })?,
-    };
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(root) = skill_root() {
-        cmd.env(SKILL_ROOT_ENV, root);
-    }
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
-        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
-        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    Ok(cmd)
-}
-
-/// Kill the whole process tree: on Windows the `claude.cmd` shim spawns `node`, hence `taskkill /T`.
-/// Used by [`crate::claude_runner::ClaudeSpawnedChild`].
+/// Kill the whole process tree: on Windows a `.cmd` shim spawns `node`, hence `taskkill /T`.
 pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
@@ -1179,17 +1081,20 @@ pub(crate) fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
 }
 
 impl SessionManager {
-    /// Load with the production [`ClaudeProcessRunner`] — spawns the real
-    /// `claude` CLI. Fails when the state database cannot be opened.
+    /// Load with the production process runner, which spawns the real
+    /// agent CLI. Fails when the state database cannot be opened.
     pub fn try_load(
         state_dir: &Path,
         bus: Arc<Bus>,
         projects: Arc<Projects>,
     ) -> anyhow::Result<Arc<Self>> {
-        Ok(
-            Self::try_load_with_runner(state_dir, bus, projects, Arc::new(ClaudeProcessRunner))?
-                .with_providers_config(load_providers_config()),
-        )
+        Ok(Self::try_load_with_runner(
+            state_dir,
+            bus,
+            projects,
+            crate::builtin_providers::production_runner(),
+        )?
+        .with_providers_config(load_providers_config()))
     }
 
     /// [`SessionManager::try_load`] for callers with no way to report an error (tests);
@@ -1209,7 +1114,7 @@ impl SessionManager {
             .unwrap_or_else(|error| panic!("{error:#}"))
     }
 
-    /// Load with an injected [`ProcessRunner`], so a session runs with no `claude` on `PATH`.
+    /// Load with an injected [`ProcessRunner`], so a session runs with no agent CLI on `PATH`.
     pub fn try_load_with_runner(
         state_dir: &Path,
         bus: Arc<Bus>,
@@ -1281,9 +1186,10 @@ impl SessionManager {
             }
         );
         let queue = Arc::new(crate::queue::Queue::load(database.clone(), bus.clone()));
-        let claude_provider = Arc::new(ClaudeCodeProvider::new(runner.clone()));
-        let default_provider: Arc<dyn AgentProvider> = claude_provider.clone();
-        let providers = BTreeMap::from([(default_provider.id().to_string(), default_provider)]);
+        let providers = crate::builtin_providers::builtin_providers(
+            runner.clone(),
+            &ProvidersConfig::default(),
+        );
         let manager = Arc::new(SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
@@ -1300,7 +1206,6 @@ impl SessionManager {
             end_hooks: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             runner,
-            claude_provider,
             providers: Mutex::new(providers),
             providers_config: Mutex::new(ProvidersConfig::default()),
             runtime_environment: Mutex::new(None),
@@ -1381,6 +1286,12 @@ impl SessionManager {
 
     /// Sets the provider defaults and the tier-to-model mapping used at launch.
     pub fn with_providers_config(self: Arc<Self>, config: ProvidersConfig) -> Arc<Self> {
+        let configured = crate::builtin_providers::builtin_providers(self.runner.clone(), &config);
+        lock(&self.providers).extend(
+            configured
+                .into_iter()
+                .filter(|(id, _)| config.entries.contains_key(id)),
+        );
         *lock(&self.providers_config) = config;
         self
     }
@@ -1406,23 +1317,6 @@ impl SessionManager {
                 origin: ProviderOrigin::ConfigDefault,
             })?;
         Ok((provider, resolved.model))
-    }
-
-    /// Starts `spec` on `provider`. The built-in provider returns its stdin so this manager
-    /// sends the prompts; any other provider delivers the prompt itself.
-    fn launch_agent(
-        &self,
-        provider: &Arc<dyn AgentProvider>,
-        spec: AgentSpec,
-    ) -> anyhow::Result<(AgentHandle, Option<Box<dyn Write + Send>>)> {
-        if std::ptr::addr_eq(Arc::as_ptr(provider), Arc::as_ptr(&self.claude_provider)) {
-            let launch = self.claude_provider.start_with_stdin(spec)?;
-            let stdin = launch
-                .stdin
-                .map(|stdin| Box::new(stdin) as Box<dyn Write + Send>);
-            return Ok((launch.handle, stdin));
-        }
-        Ok((provider.start(spec)?, None))
     }
 
     /// Feeds agent events into the session until it exits; returns the exit code.
@@ -1481,6 +1375,12 @@ impl SessionManager {
     }
 
     /// Asks the live agent to stop; a no-op once it has exited.
+    fn close_input(live: &Live) {
+        if let Some(handle) = lock(&live.handle).as_ref() {
+            let _ = handle.close_input();
+        }
+    }
+
     fn cancel_agent(live: &Live) -> anyhow::Result<()> {
         if let Some(handle) = lock(&live.handle).as_ref() {
             handle.cancel()?;
@@ -1760,43 +1660,6 @@ impl SessionManager {
         tool: String,
         input: Value,
     ) {
-        // Real `claude -p --permission-prompt-tool stdio` asks permission for AskUserQuestion itself
-        // (`requires_user_interaction`); the owner's answers go back in that control response.
-        if tool == ASK_USER_QUESTION_TOOL {
-            let known = self
-                .snapshot(id)
-                .is_some_and(|record| record.pending_question.is_some());
-            if known {
-                self.update(id, |record| {
-                    if let Some(question) = record.pending_question.as_mut() {
-                        question.control_request_id = Some(request_id.clone());
-                    }
-                });
-            } else {
-                let questions = input.get("questions").cloned().unwrap_or(json!([]));
-                let asked = self.ask_question(
-                    id,
-                    PendingQuestion {
-                        tool_use_id: request_id.clone(),
-                        questions: questions.clone(),
-                        permission_request_id: None,
-                        control_request_id: Some(request_id.clone()),
-                    },
-                );
-                if !asked {
-                    return;
-                }
-                self.push_event(
-                    id,
-                    live,
-                    json!({ "kind": SessionEventKind::Question, "toolUseId": request_id, "questions": questions }),
-                );
-                if let Some(record) = self.snapshot(id) {
-                    self.bus.emit(EVENT_QUESTION, Self::summary(&record));
-                }
-            }
-            return;
-        }
         lock(&live.permission_requests).push_back(
             crate::models::hosted_permission_request::HostedPermissionRequest {
                 id: request_id,
@@ -1807,8 +1670,20 @@ impl SessionManager {
         self.show_hosted_permission(id, live);
     }
 
+    /// The name of the provider running session `id`, as its hosted prompts word it.
+    fn provider_label(&self, id: &str) -> String {
+        let provider_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider)
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string());
+        lock(&self.providers)
+            .get(&provider_id)
+            .map_or(provider_id, |provider| provider.display_name())
+    }
+
     fn show_hosted_permission(&self, id: &str, live: &Arc<Live>) {
-        use crate::models::constants::claude_permissions;
+        use crate::models::HostedPermissionWording;
+        let wording = HostedPermissionWording::new(self.provider_label(id));
         let mut requests = lock(&live.permission_requests);
         let Some(request) = requests.front().cloned() else {
             return;
@@ -1822,15 +1697,15 @@ impl SessionManager {
         let description = format!("{}\n{}", request.tool, request.input);
         let questions =
             serde_json::to_value(vec![crate::models::provider_question::ProviderQuestion {
-                question: claude_permissions::QUESTION.to_string(),
-                header: claude_permissions::HEADER.to_string(),
+                question: wording.question(),
+                header: wording.header(),
                 options: vec![
                     crate::models::provider_question_option::ProviderQuestionOption {
-                        label: claude_permissions::DENY.to_string(),
+                        label: hosted_permission::DENY.to_string(),
                         description: description.clone(),
                     },
                     crate::models::provider_question_option::ProviderQuestionOption {
-                        label: claude_permissions::ALLOW.to_string(),
+                        label: hosted_permission::ALLOW.to_string(),
                         description,
                     },
                 ],
@@ -1842,7 +1717,6 @@ impl SessionManager {
                 tool_use_id: request.id.clone(),
                 questions: questions.clone(),
                 permission_request_id: Some(request.id.clone()),
-                control_request_id: None,
             },
         );
         if !asked {
@@ -1972,7 +1846,6 @@ impl SessionManager {
                         tool_use_id: tool_id.clone(),
                         questions: questions.clone(),
                         permission_request_id: None,
-                        control_request_id: None,
                     },
                 );
                 if !asked {
@@ -2087,7 +1960,7 @@ impl SessionManager {
                     });
                 }
                 if auto_close {
-                    drop(lock(&live.stdin).take());
+                    Self::close_input(live);
                 }
             }
             AgentEvent::RateLimit {
@@ -2165,9 +2038,10 @@ impl SessionManager {
         self.dequeue_next(workspace_key, "");
     }
 
-    /// The Claude transcript id to resume: a gateway session's, or an external one found on disk.
-    fn resume_claude_id(
+    /// The provider session id to resume: a gateway session's, or an external one the provider finds.
+    fn resume_session_id(
         &self,
+        provider: &Arc<dyn AgentProvider>,
         req: &StartRequest,
         project: &crate::projects::Project,
     ) -> anyhow::Result<Option<String>> {
@@ -2178,17 +2052,22 @@ impl SessionManager {
             }
             return Ok(None);
         };
-        if external {
-            let home = aidp_core::vault::home_dir().ok_or_else(|| {
-                crate::session_error::SessionError::Config(NO_HOME_MESSAGE.to_string())
-            })?;
-            let found = crate::claude_sessions::find(&home, &project.path, resume_from)?;
-            return Ok(Some(found.id));
+        if !provider.capabilities().resume {
+            bail!(crate::models::constants::session_resume::RESUME_UNSUPPORTED);
         }
-        self.snapshot(resume_from)
-            .and_then(|record| record.provider_session_id.or(record.claude_session_id))
-            .map(Some)
-            .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))
+        let session_id = if external {
+            provider
+                .find_session(&project.path, resume_from)
+                .map_err(session_error)?
+        } else {
+            self.snapshot(resume_from)
+                .and_then(|record| record.provider_session_id.or(record.claude_session_id))
+                .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?
+        };
+        provider
+            .validate_session_id(&session_id)
+            .map_err(session_error)?;
+        Ok(Some(session_id))
     }
 
     /// Resolves an explicit workspace request; runs before the admission lock.
@@ -2237,7 +2116,7 @@ impl SessionManager {
             let groups = lock(&self.session_writer_groups);
             for record in live_ids.iter().filter_map(|id| idx.get(id)) {
                 let key = workspace_key_of(record);
-                if record.permission_mode == PERMISSION_MODE_PLAN {
+                if record.permission_mode == PermissionMode::Plan.as_wire_str() {
                     readers.push(key);
                 } else {
                     writers.push((key, groups.get(&record.id).cloned()));
@@ -2677,15 +2556,9 @@ impl SessionManager {
         mut req: StartRequest,
         existing: Option<QueuedLaunch>,
     ) -> anyhow::Result<Launch> {
-        crate::claude_provider::validate_policy_spec(&AgentSpec {
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
-            ..AgentSpec::default()
-        })?;
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
-                let parent_provider = parent.provider.as_deref().unwrap_or(CLAUDE_PROVIDER);
+                let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
                 if req
                     .provider
                     .as_deref()
@@ -2703,6 +2576,24 @@ impl SessionManager {
         let mcp_configuration = self
             .mcp_configurations
             .resolve(req.mcp_config_id.as_deref())?;
+        let (provider, launch_model) = self.resolve_launch_provider(
+            req.model.as_deref().filter(|m| !m.is_empty()),
+            req.provider.as_deref().filter(|p| !p.is_empty()),
+        )?;
+        let profile = SessionProfile::from_env(&req.env);
+        let allowed_push_branch = req
+            .env
+            .get(ALLOWED_PUSH_BRANCH_ENV)
+            .filter(|_| profile == SessionProfile::Autonomous)
+            .cloned();
+        provider.validate_spec(&AgentSpec {
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch: allowed_push_branch.clone(),
+            ..AgentSpec::default()
+        })?;
         let project = self.projects.get(&req.project_id).ok_or_else(|| {
             crate::session_error::SessionError::NotFound("project not found".to_string())
         })?;
@@ -2746,10 +2637,7 @@ impl SessionManager {
         if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
             validate_model(m)?;
         }
-        let resume_claude_id = self.resume_claude_id(&req, &project)?;
-        if let Some(id) = resume_claude_id.as_deref() {
-            validate_claude_session_id(id)?;
-        }
+        let resume_session_id = self.resume_session_id(&provider, &req, &project)?;
 
         let id = existing
             .as_ref()
@@ -2818,41 +2706,19 @@ impl SessionManager {
         } else {
             format!("{prompt}\n\n{chain_block}")
         };
-        let mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless);
+        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless);
+        let mode = permission_mode.as_wire_str().to_string();
         let origin = req
             .origin
             .clone()
             .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
         let auto_close = req.auto_close.unwrap_or(!origin.is(OriginKind::Ui));
 
-        let (provider, launch_model) = self.resolve_launch_provider(
-            req.model.as_deref().filter(|m| !m.is_empty()),
-            req.provider.as_deref().filter(|p| !p.is_empty()),
-        )?;
-        let launch_tail = claude_launch_tail(
-            &mode,
-            launch_model.as_deref(),
-            req.effort.as_deref(),
-            resolved_max_budget_usd,
-            resume_claude_id.as_deref(),
-        );
-        let profile = SessionProfile::from_env(&req.env);
-        let launch_tail = profile.apply_to_launch_tail_for_push_branch(
-            launch_tail,
-            req.env.get(ALLOWED_PUSH_BRANCH_ENV).map(String::as_str),
-        )?;
         let ask_questions = req
             .env
             .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
-        let launch_tail = if ask_questions {
-            SessionProfile::allow_questions(launch_tail)
-        } else {
-            launch_tail
-        };
         let allowed_tools =
             crate::rag_mcp::allowed_tools(&req.allowed_tools, req.rag_project.as_deref());
-        let launch_tail = with_allowed_tools(launch_tail, &allowed_tools);
-        let launch_tail = with_add_dirs(launch_tail, &req.add_dirs);
 
         let resolved = self.resolve_workspace(&req, &origin, &project)?;
         let workspace = resolved.workspace;
@@ -2956,7 +2822,7 @@ impl SessionManager {
             drop(one_session_per_project_gate);
             return Err(crate::session_error::SessionError::ShuttingDown.into());
         }
-        let read_only = mode == PERMISSION_MODE_PLAN;
+        let read_only = permission_mode == PermissionMode::Plan;
         let (writer_keys, read_only_keys) = self.running_lane_keys();
         let writer_group = req.shared_writer_group.as_deref();
         let live_sessions = lock(&self.live).len();
@@ -3040,17 +2906,22 @@ impl SessionManager {
             model: launch_model,
             effort: req.effort.clone(),
             env: extra_env.iter().cloned().collect(),
-            extra_args: launch_tail,
-            session_id: resume_claude_id,
+            permission_mode,
+            headless: req.headless,
+            resume_session_id,
+            max_budget_usd: resolved_max_budget_usd,
+            allowed_tools,
+            add_dirs: req.add_dirs.clone(),
             strict_mcp_config: req.strict_mcp_config,
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),
             denied_mcp_tools: req.denied_mcp_tools.clone(),
-            permission_policy: permission_policy(&mode, req.headless),
             ask_questions,
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch,
             ..AgentSpec::default()
         };
-        let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
+        let handle = provider.start(agent_spec)?;
         if existing.is_some() {
             let started = self.transition(&id, SessionEvent::Started, |_| {});
             if !matches!(started, Some(Ok(_))) {
@@ -3068,7 +2939,6 @@ impl SessionManager {
         }
         rec.status = SessionStatus::Running;
         let live = Arc::new(Live {
-            stdin: Mutex::new(None),
             handle: Mutex::new(Some(handle)),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
@@ -3101,29 +2971,7 @@ impl SessionManager {
                 mgr.finish(&id2, &live2, code);
             });
         }
-        if let Some(stdin) = stdin {
-            self.send_initial_prompt(&id, &live, stdin, &prompt);
-        }
         Ok(Launch::Started(Box::new(rec)))
-    }
-
-    /// Write the first prompt to the child's stdin, then hand stdin to `live`.
-    /// Runs after the reader threads start so a child writing first cannot block.
-    fn send_initial_prompt(
-        &self,
-        id: &str,
-        live: &Live,
-        mut stdin: Box<dyn Write + Send>,
-        prompt: &str,
-    ) {
-        let first = user_message_line(prompt);
-        if let Err(e) = stdin
-            .write_all(first.as_bytes())
-            .and_then(|_| stdin.flush())
-        {
-            self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("Failed to send initial prompt: {e}") }));
-        }
-        *lock(&live.stdin) = Some(stdin);
     }
 
     pub fn get(&self, id: &str) -> Option<SessionRecord> {
@@ -3352,12 +3200,14 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("session not running"))
     }
 
-    fn write_line(&self, live: &Live, v: Value) -> anyhow::Result<()> {
-        let mut g = lock(&live.stdin);
-        let s = g.as_mut().ok_or_else(|| anyhow!("session input closed"))?;
-        s.write_all((v.to_string() + "\n").as_bytes())?;
-        s.flush()?;
-        Ok(())
+    /// Runs `send` on the live agent of `live`; a session whose agent has exited has no input left.
+    fn with_agent<T>(
+        live: &Live,
+        send: impl FnOnce(&AgentHandle) -> Result<T, AgentError>,
+    ) -> anyhow::Result<T> {
+        let handle = lock(&live.handle);
+        let handle = handle.as_ref().ok_or_else(|| anyhow!(INPUT_CLOSED))?;
+        Ok(send(handle)?)
     }
 
     /// `{ text }` for a free message, `{ answers: { "<question>": { answer, note? } } }` for a pending gate.
@@ -3383,28 +3233,22 @@ impl SessionManager {
             .as_ref()
             .and_then(|question| question.permission_request_id.as_deref())
         {
-            use crate::models::constants::claude_permissions;
+            let wording = crate::models::HostedPermissionWording::new(self.provider_label(id));
             let answer = body
                 .get("answers")
-                .and_then(|answers| answers.get(claude_permissions::QUESTION))
+                .and_then(|answers| answers.get(wording.question()))
                 .and_then(|answer| answer.get("answer"))
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    AgentError::Config(claude_permissions::INVALID_ANSWER.to_string())
-                })?;
+                .ok_or_else(|| AgentError::Config(wording.invalid_answer()))?;
             let allow = match answer {
-                claude_permissions::ALLOW => true,
-                claude_permissions::DENY => false,
-                _ => {
-                    return Err(
-                        AgentError::Config(claude_permissions::INVALID_ANSWER.to_string()).into(),
-                    )
-                }
+                hosted_permission::ALLOW => true,
+                hosted_permission::DENY => false,
+                _ => return Err(AgentError::Config(wording.invalid_answer()).into()),
             };
             let handle = lock(&live.handle);
             handle
                 .as_ref()
-                .ok_or_else(|| anyhow!(claude_permissions::INVALID_REQUEST))?
+                .ok_or_else(|| anyhow!(wording.invalid_request()))?
                 .reply_permission(request_id, allow)?;
             {
                 let mut requests = lock(&live.permission_requests);
@@ -3419,88 +3263,16 @@ impl SessionManager {
             return Ok(());
         }
         let attachments = parse_attachments(body)?;
-        let image_blocks = crate::attachments::validate_and_build(&attachments)
+        let images = crate::attachments::validate_and_build(&attachments)
             .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
         if let (Some(pq), Some(answers)) = (
             &rec.pending_question,
             body.get("answers").filter(|a| a.is_object()),
         ) {
-            let empty = Vec::new();
-            let lines: Vec<String> = pq
-                .questions
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .enumerate()
-                .map(|(i, q)| {
-                    let qt = q["question"].as_str().unwrap_or("");
-                    match answers.get(qt).or_else(|| answers.get(i.to_string())) {
-                        Some(a) => format!(
-                            "- {qt}\n  → {}{}",
-                            a["answer"].as_str().unwrap_or(""),
-                            a["note"]
-                                .as_str()
-                                .map(|n| format!("\n  note: {n}"))
-                                .unwrap_or_default()
-                        ),
-                        None => format!("- {qt}\n  (no answer)"),
-                    }
-                })
-                .collect();
-            if let Some(request_id) = &pq.control_request_id {
-                // Real claude: allow the tool with `updatedInput.answers` ({question: label}).
-                let chosen: serde_json::Map<String, Value> = pq
-                    .questions
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, q)| {
-                        let qt = q["question"].as_str()?;
-                        let a = answers.get(qt).or_else(|| answers.get(i.to_string()))?;
-                        // multiSelect: claude expects the labels joined with ", ".
-                        let text = match &a["answer"] {
-                            Value::Array(labels) => labels
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                            other => other.as_str().unwrap_or_default().to_string(),
-                        };
-                        let text = match a["note"].as_str() {
-                            Some(note) => format!("{text} ({note})"),
-                            None => text,
-                        };
-                        Some((qt.to_string(), Value::String(text)))
-                    })
-                    .collect();
-                self.write_line(
-                    &live,
-                    json!({
-                        "type": StreamMessageType::ControlResponse,
-                        "response": {
-                            "subtype": "success",
-                            "request_id": request_id,
-                            "response": {
-                                "behavior": "allow",
-                                "updatedInput": { "questions": pq.questions, "answers": chosen },
-                            },
-                        },
-                    }),
-                )?;
-            } else {
-                self.write_line(
-                    &live,
-                    json!({
-                        "type": StreamMessageType::User,
-                        "message": { "role": MessageRole::User, "content": [{
-                            "type": BLOCK_TOOL_RESULT,
-                            "tool_use_id": pq.tool_use_id,
-                            "content": format!("User answers:\n{}", lines.join("\n")),
-                        }] }
-                    }),
-                )?;
-            }
+            let answered = agent_answers(&pq.questions, answers);
+            Self::with_agent(&live, |handle| {
+                handle.answer_question(&pq.tool_use_id, &answered)
+            })?;
             self.push_event(
                 id,
                 &live,
@@ -3514,19 +3286,14 @@ impl SessionManager {
             return Ok(());
         }
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
-        if text.is_some() || !image_blocks.is_empty() {
-            let message = UserStreamMessage {
-                message_type: StreamMessageType::User,
-                message: UserMessageBody {
-                    role: MessageRole::User,
-                    content: reply_content(text, &image_blocks),
-                },
-            };
-            self.write_line(&live, serde_json::to_value(message)?)?;
+        if text.is_some() || !images.is_empty() {
+            Self::with_agent(&live, |handle| {
+                handle.send_message(text.unwrap_or_default(), &images)
+            })?;
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,
                 text: text.unwrap_or_default().to_string(),
-                attachments: image_blocks.len(),
+                attachments: images.len(),
             };
             self.push_event(id, &live, serde_json::to_value(event)?);
             return Ok(());
@@ -3534,13 +3301,10 @@ impl SessionManager {
         bail!("text or answers required")
     }
 
-    /// Interrupt the current turn (stream-json control request), keeping the session alive.
+    /// Interrupt the current turn, keeping the session alive.
     pub fn interrupt(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
-        self.write_line(
-            &live,
-            json!({ "type": CONTROL_REQUEST, "request_id": new_id(), "request": { "subtype": INTERRUPT_SUBTYPE } }),
-        )?;
+        Self::with_agent(&live, AgentHandle::interrupt)?;
         self.push_event(
             id,
             &live,
@@ -3556,10 +3320,12 @@ impl SessionManager {
             }
             return self.cancel_unlaunched(id);
         };
-        drop(lock(&live.stdin).take());
         let effects = match self.transition_best_effort(id, SessionEvent::Cancel, |_| {}) {
             Some(Ok(effects)) => effects,
-            _ => return Ok(()),
+            _ => {
+                Self::close_input(&live);
+                return Ok(());
+            }
         };
         if kills_agent(&effects) {
             let attached = lock(&live.handle).is_some();
@@ -3568,6 +3334,8 @@ impl SessionManager {
                 let exited = SessionEvent::Exited { success: false };
                 let _ = self.transition_best_effort(id, exited, |_| {});
             }
+        } else {
+            Self::close_input(&live);
         }
         self.emit_updated(id);
         Ok(())

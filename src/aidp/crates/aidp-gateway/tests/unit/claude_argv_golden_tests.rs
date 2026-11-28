@@ -453,3 +453,40 @@ fn it_launch_matrix_command_lines_are_stable() {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(expected, cases);
 }
+
+/// `providers.claude.program` and `args` launch the agent: the program and the args before the flags.
+#[test]
+fn it_configured_program_and_args_launch_the_agent() {
+    let ws = TempWorkspace::new("claude_argv_entry");
+    let state_dir = ws.child("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let project_dir = ws.child(PROJECT_DIR_NAME);
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let projects = Arc::new(Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let runner = Arc::new(RecordingRunner::default());
+    let config = aidp_agents::ProvidersConfig {
+        entries: BTreeMap::from([(
+            "claude".to_string(),
+            aidp_agents::ProviderEntry {
+                program: Some("/opt/wrapper".to_string()),
+                args: vec!["--wrapped".to_string()],
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    };
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        runner.clone(),
+    )
+    .with_providers_config(config);
+    let Launch::Started(_) = manager.start(prompt_request(project.id)).unwrap() else {
+        panic!("expected an immediate launch");
+    };
+    let specs = runner.specs.lock().unwrap();
+    assert_eq!(specs[0].program, "/opt/wrapper");
+    assert_eq!(specs[0].args[..2], ["--wrapped", "-p"]);
+}

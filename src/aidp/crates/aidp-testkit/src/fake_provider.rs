@@ -84,7 +84,10 @@ impl AgentProvider for FakeProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            resume: true,
+            ..Capabilities::default()
+        }
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {

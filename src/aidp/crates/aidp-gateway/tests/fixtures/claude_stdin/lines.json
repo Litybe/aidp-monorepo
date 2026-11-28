@@ -88,7 +88,7 @@
   "question_fallback_multi": {
     "lines": [
       "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
-      "{\"message\":{\"content\":[{\"content\":\"User answers:\\n- Which colour: red or blue?\\n  → Blue\\n- Which fruits: apple, pear, plum?\\n  → \",\"tool_use_id\":\"toolu_011Sk79frcsGh3xRKCYZEsQh\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}"
+      "{\"message\":{\"content\":[{\"content\":\"User answers:\\n- Which colour: red or blue?\\n  → Blue\\n- Which fruits: apple, pear, plum?\\n  → Apple, Pear\",\"tool_use_id\":\"toolu_011Sk79frcsGh3xRKCYZEsQh\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}"
     ],
     "stdin_closed": false,
     "child_killed": false

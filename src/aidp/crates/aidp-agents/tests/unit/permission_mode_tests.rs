@@ -1,0 +1,67 @@
+use super::*;
+
+const WIRE_STRINGS: [&str; 6] = [
+    "default",
+    "acceptEdits",
+    "plan",
+    "bypassPermissions",
+    "dontAsk",
+    "auto",
+];
+const UNKNOWN_MODE: &str = "yolo";
+
+/// Every mode round-trips through its wire string, in the HTTP and DB vocabulary.
+#[test]
+fn parse_accepts_exactly_the_wire_strings() {
+    for (mode, wire) in PermissionMode::ALL.into_iter().zip(WIRE_STRINGS) {
+        assert_eq!(mode.as_wire_str(), wire);
+        assert_eq!(PermissionMode::parse(wire), Some(mode));
+        assert_eq!(serde_json::to_value(mode).unwrap(), wire);
+    }
+    assert_eq!(PermissionMode::parse(UNKNOWN_MODE), None);
+}
+
+/// Only a non-headless default or acceptEdits asks; a headless dontAsk refuses.
+#[test]
+fn policy_follows_the_mode_and_the_headless_flag() {
+    let expected = [
+        (PermissionMode::Default, false, PermissionPolicy::Default),
+        (PermissionMode::Default, true, PermissionPolicy::Headless),
+        (
+            PermissionMode::AcceptEdits,
+            false,
+            PermissionPolicy::Default,
+        ),
+        (
+            PermissionMode::AcceptEdits,
+            true,
+            PermissionPolicy::Headless,
+        ),
+        (PermissionMode::Plan, true, PermissionPolicy::Plan),
+        (PermissionMode::Bypass, true, PermissionPolicy::Bypass),
+        (PermissionMode::Auto, false, PermissionPolicy::Bypass),
+        (PermissionMode::DontAsk, false, PermissionPolicy::Bypass),
+        (PermissionMode::DontAsk, true, PermissionPolicy::Headless),
+    ];
+    for (mode, headless, policy) in expected {
+        assert_eq!(
+            mode.policy(headless),
+            policy,
+            "{mode:?} headless={headless}"
+        );
+    }
+}
+
+/// A headless launch without a mode, or with `default`, runs `dontAsk`.
+#[test]
+fn headless_defaults_to_dont_ask() {
+    assert_eq!(PermissionMode::headless(None), PermissionMode::DontAsk);
+    assert_eq!(
+        PermissionMode::headless(Some(PermissionMode::Default)),
+        PermissionMode::DontAsk
+    );
+    assert_eq!(
+        PermissionMode::headless(Some(PermissionMode::Plan)),
+        PermissionMode::Plan
+    );
+}
