@@ -12,7 +12,6 @@ use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, Spa
 use aidp_core::sync::lock;
 use anyhow::{anyhow, bail};
 
-use crate::claude_provider::CLAUDE_PROGRAM;
 use crate::models::constants::process::CLAUDE_BIN_ENV;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
@@ -22,24 +21,10 @@ const ALLOW_API_KEY_ENABLED: &str = "1";
 const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 
-/// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
-/// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
-pub fn claude_command(
-    args: &[String],
-    cwd: &str,
-    extra_env: &[(String, String)],
-) -> anyhow::Result<Command> {
-    program_command(CLAUDE_PROGRAM, args, cwd, extra_env)
-}
-
-/// Like [`claude_command`] for the configured `program`: an absolute path, or a name on `PATH`.
-fn program_command(
-    program: &str,
-    args: &[String],
-    cwd: &str,
-    extra_env: &[(String, String)],
-) -> anyhow::Result<Command> {
-    let program = match std::env::var(CLAUDE_BIN_ENV)
+/// The executable a Claude command runs: `AIDP_CLAUDE_BIN` first, else `program`. An absolute
+/// `program` is kept, one with a separator is taken from the daemon's directory, a name from `PATH`.
+pub fn claude_program(program: &str) -> anyhow::Result<PathBuf> {
+    match std::env::var(CLAUDE_BIN_ENV)
         .ok()
         .filter(|v| !v.is_empty())
     {
@@ -47,15 +32,29 @@ fn program_command(
             if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
                 bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
             }
-            PathBuf::from(bin)
+            Ok(PathBuf::from(bin))
         }
-        None if Path::new(program).is_absolute() => PathBuf::from(program),
+        None if Path::new(program).is_absolute() => Ok(PathBuf::from(program)),
+        None if program.contains(std::path::is_separator) => {
+            Ok(std::env::current_dir()?.join(program))
+        }
         None => aidp_core::program::resolve_program(program).ok_or_else(|| {
             anyhow!(
                 "{program} not found on PATH; set {CLAUDE_BIN_ENV} to the claude executable (e.g. .../claude.cmd on Windows)"
             )
-        })?,
-    };
+        }),
+    }
+}
+
+/// Build the `program` command without a shell, resolved by [`claude_program`].
+/// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
+pub fn claude_command(
+    program: &str,
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+) -> anyhow::Result<Command> {
+    let program = claude_program(program)?;
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -87,7 +86,7 @@ fn spawn_claude(
     cwd: &str,
     extra_env: &[(String, String)],
 ) -> anyhow::Result<Child> {
-    program_command(program, args, cwd, extra_env)?
+    claude_command(program, args, cwd, extra_env)?
         .spawn()
         .map_err(|e| anyhow!("{SPAWN_ERROR_PREFIX}: {e}"))
 }

@@ -175,8 +175,8 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     Ok(args)
 }
 
-/// The argv tail after [`BASE_CLAUDE_ARGS`]: permission mode, model, effort, budget, resume, the
-/// autonomous deny rules, then the allowed tools and extra directories.
+/// The argv tail after [`BASE_CLAUDE_ARGS`]: mode, model, effort, budget, resume, autonomous rules,
+/// allowed tools (plus a push-branch launch's push rules), extra directories.
 pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     let mut tail = vec![spec.permission_mode.as_wire_str().to_string()];
     if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
@@ -201,6 +201,16 @@ pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     if !spec.allowed_tools.is_empty() {
         tail.push(ALLOWED_TOOLS_FLAG.to_string());
         tail.extend(spec.allowed_tools.iter().cloned());
+        if let Some(branch) = spec
+            .allowed_push_branch
+            .as_deref()
+            .filter(|_| spec.autonomous)
+        {
+            tail.extend(
+                crate::claude_profile::push_branch_allow_rules(branch)
+                    .map_err(|error| AgentError::Config(error.to_string()))?,
+            );
+        }
     }
     if !spec.add_dirs.is_empty() {
         tail.push(ADD_DIR_FLAG.to_string());
@@ -647,11 +657,11 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn login_probe_command(&self) -> Option<ProbeCommand> {
-        Some(crate::claude_login::login_probe_command())
+        Some(crate::claude_login::login_probe_command(&self.program))
     }
 
     fn remote_control_command(&self, name: &str, work_dir: &str) -> Result<Command, AgentError> {
-        crate::claude_remote::remote_control_command(name, work_dir)
+        crate::claude_remote::remote_control_command(&self.program, name, work_dir)
     }
 
     fn remote_control_url(&self, line: &str) -> Option<String> {
@@ -667,7 +677,7 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn complete(&self, request: &CompletionRequest) -> Result<String, AgentError> {
-        crate::claude_oneshot::complete(request)
+        crate::claude_oneshot::complete(&self.program, request)
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {

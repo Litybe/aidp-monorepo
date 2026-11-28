@@ -99,7 +99,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 ```
 
 - `default` names the provider used when nothing else selects one.
-- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch (`AIDP_CLAUDE_BIN` still wins over `program`).
+- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch (`AIDP_CLAUDE_BIN` still wins over `program`). Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape.

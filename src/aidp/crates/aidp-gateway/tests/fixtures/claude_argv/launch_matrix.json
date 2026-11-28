@@ -230,6 +230,78 @@
       "PATH": "<path>"
     }
   },
+  "configured_args": {
+    "program": "claude",
+    "args": [
+      "--wrapped",
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--permission-prompt-tool",
+      "stdio"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
+  "configured_program": {
+    "program": "/opt/wrapper",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--permission-prompt-tool",
+      "stdio"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
+  "context_from_budget": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--max-budget-usd",
+      "3",
+      "--permission-prompt-tool",
+      "stdio"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
   "default": {
     "program": "claude",
     "args": [
@@ -303,6 +375,28 @@
       "Bash(rtk aidp gh pr-merge:*)",
       "Bash(aidp gh pr-fix:*)",
       "Bash(rtk aidp gh pr-fix:*)"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "AIDP_HEADLESS_SESSION": "1",
+      "PATH": "<path>"
+    }
+  },
+  "headless_plan": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "plan"
     ],
     "cwd": "<project>",
     "piped_stdin": true,
@@ -475,6 +569,87 @@
       "PATH": "<path>"
     }
   },
+  "pr_fix": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "dontAsk",
+      "--disallowedTools",
+      "AskUserQuestion",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push --force-with-lease*)",
+      "Bash(git push origin master*)",
+      "Bash(git push origin main*)",
+      "Bash(git push --delete*)",
+      "Bash(git push origin :*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh pr close*)",
+      "Bash(rm -rf*)",
+      "Edit(~/.aidp/**)",
+      "Write(~/.aidp/**)",
+      "Read(**/.env*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(**/Library/**)",
+      "Read(**/Temp/**)",
+      "Read(**/obj/**)",
+      "Bash(git push origin +*)",
+      "Bash(git push --mirror*)",
+      "Bash(git push --all*)",
+      "Bash(git push --tags*)",
+      "Bash(git push --prune*)",
+      "--allowedTools",
+      "Bash(git push)",
+      "Bash(git push origin fix/pr-7)",
+      "Bash(git push origin HEAD:fix/pr-7)",
+      "--allowedTools",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "TodoWrite",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git add*)",
+      "Bash(git commit*)",
+      "Bash(git fetch*)",
+      "Bash(git rebase*)",
+      "Bash(git restore*)",
+      "Bash(git reset*)",
+      "Bash(git rev-parse*)",
+      "Bash(aidp *)",
+      "Bash(cargo *)",
+      "Bash(dotnet *)",
+      "Bash(npm *)",
+      "Bash(npx *)",
+      "Bash(pnpm *)",
+      "Bash(yarn *)",
+      "Bash(make *)",
+      "Bash(git push)",
+      "Bash(git push origin fix/pr-7)",
+      "Bash(git push origin HEAD:fix/pr-7)"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_ALLOWED_PUSH_BRANCH": "fix/pr-7",
+      "AIDP_AUTONOMOUS": "1",
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
   "push_branch_interactive": {
     "program": "claude",
     "args": [
@@ -531,6 +706,41 @@
       "PATH": "<path>"
     }
   },
+  "rag_project_with_user_mcp": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--allowedTools",
+      "mcp__rag__rag_search",
+      "--strict-mcp-config",
+      "--permission-prompt-tool",
+      "stdio",
+      "--mcp-config",
+      "{\"mcpServers\":{\"private-http\":{\"type\":\"http\",\"url\":\"${AIDP_MCP_VALUE_0}\",\"headers\":{\"Authorization\":\"${AIDP_MCP_VALUE_1}\"}},\"private-stdio\":{\"command\":\"${AIDP_MCP_VALUE_2}\",\"args\":[\"${AIDP_MCP_VALUE_3}\"],\"env\":{\"WORKER_TOKEN\":\"${AIDP_MCP_VALUE_4}\"}}}}",
+      "--mcp-config",
+      "{\"mcpServers\":{\"rag\":{\"command\":\"${AIDP_MCP_VALUE_0}\",\"args\":[\"${AIDP_MCP_VALUE_1}\",\"${AIDP_MCP_VALUE_2}\",\"${AIDP_MCP_VALUE_3}\",\"${AIDP_MCP_VALUE_4}\"]}}}"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "AIDP_MCP_VALUE_0": "<aidp-bin>",
+      "AIDP_MCP_VALUE_1": "mcp",
+      "AIDP_MCP_VALUE_2": "rag",
+      "AIDP_MCP_VALUE_3": "--project",
+      "AIDP_MCP_VALUE_4": "game",
+      "PATH": "<path>"
+    }
+  },
   "resume": {
     "program": "claude",
     "args": [
@@ -544,6 +754,31 @@
       "default",
       "--resume",
       "11111111-2222-3333-4444-555555555555",
+      "--permission-prompt-tool",
+      "stdio"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
+  "resume_external": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--resume",
+      "99999999-aaaa-bbbb-cccc-dddddddddddd",
       "--permission-prompt-tool",
       "stdio"
     ],
@@ -597,6 +832,31 @@
       "max",
       "--max-budget-usd",
       "2.5",
+      "--permission-prompt-tool",
+      "stdio"
+    ],
+    "cwd": "<project>",
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "piped_stderr": true,
+    "envs": {
+      "AIDP_BIN": "<aidp-bin>",
+      "PATH": "<path>"
+    }
+  },
+  "tier_with_models_override": {
+    "program": "claude",
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-opus-test",
       "--permission-prompt-tool",
       "stdio"
     ],

@@ -14,15 +14,15 @@ use crate::models::constants::claude_oneshot::{
     REPLY_FILE,
 };
 
-/// Runs `claude -p` in `request.work_dir` with no tools and no session, and returns its text reply.
-pub fn complete(request: &CompletionRequest) -> Result<String, AgentError> {
+/// Runs `program -p` in `request.work_dir` with no tools and no session, and returns its text reply.
+pub fn complete(program: &str, request: &CompletionRequest) -> Result<String, AgentError> {
     let arguments: Vec<String> = [PROMPT_FLAG, MODEL_FLAG, request.model.as_str()]
         .into_iter()
         .chain(FLAGS_AFTER_MODEL)
         .map(str::to_string)
         .collect();
     let reply_path = Path::new(&request.work_dir).join(REPLY_FILE);
-    let mut command = claude_command(&arguments, &request.work_dir, &request.env)
+    let mut command = claude_command(program, &arguments, &request.work_dir, &request.env)
         .map_err(|error| AgentError::Spawn(error.to_string()))?;
     command
         .stdout(Stdio::from(File::create(&reply_path)?))

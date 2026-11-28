@@ -332,6 +332,157 @@ fn record_with_mcp(tag: &str, request: impl FnOnce(String) -> StartRequest) -> R
     normalize(&specs[0])
 }
 
+const PR_FIX_BRANCH: &str = "fix/pr-7";
+const DONT_ASK_MODE: &str = "dontAsk";
+const PLAN_MODE: &str = "plan";
+const OPUS_TIER: &str = "opus";
+const OPUS_MODEL: &str = "claude-opus-test";
+const RAG_PROJECT: &str = "game";
+const PARENT_BUDGET: f64 = 3.0;
+const EXTERNAL_SESSION_ID: &str = "99999999-aaaa-bbbb-cccc-dddddddddddd";
+const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
+const CONFIGURED_PROGRAM: &str = "/opt/wrapper";
+const CONFIGURED_ARG: &str = "--wrapped";
+
+fn record_configured(
+    tag: &str,
+    config: aidp_agents::ProvidersConfig,
+    request: impl FnOnce(String) -> StartRequest,
+) -> RecordedLaunch {
+    let current_exe = std::env::current_exe().unwrap();
+    let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
+    let ws = TempWorkspace::new(tag);
+    let state_dir = ws.child("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let project_dir = ws.child(PROJECT_DIR_NAME);
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let projects = Arc::new(Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let runner = Arc::new(RecordingRunner::default());
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        runner.clone(),
+    )
+    .with_providers_config(config);
+    let Launch::Started(_) = manager.start(request(project.id)).unwrap() else {
+        panic!("expected an immediate launch");
+    };
+    let specs = runner.specs.lock().unwrap();
+    normalize(&specs[0])
+}
+
+fn claude_entry(entry: aidp_agents::ProviderEntry) -> aidp_agents::ProvidersConfig {
+    aidp_agents::ProvidersConfig {
+        entries: BTreeMap::from([("claude".to_string(), entry)]),
+        ..Default::default()
+    }
+}
+
+fn external_slug(path: &str) -> String {
+    path.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+fn recorded_external_resume() -> RecordedLaunch {
+    let current_exe = std::env::current_exe().unwrap();
+    let home = TempWorkspace::new("claude_argv_external_home");
+    let home_path = home.path().to_string_lossy().to_string();
+    let _home = EnvGuard::with(&HOME_ENVS.map(|name| (name, Some(home_path.as_str()))));
+    let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
+    let ws = TempWorkspace::new("claude_argv_external");
+    let state_dir = ws.child("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let project_dir = ws.child(PROJECT_DIR_NAME);
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let projects = Arc::new(Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let transcripts = home
+        .path()
+        .join(".claude")
+        .join("projects")
+        .join(external_slug(&project.path));
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(
+        transcripts.join(format!("{EXTERNAL_SESSION_ID}.jsonl")),
+        format!(
+            "{{\"type\":\"user\",\"isSidechain\":false,\"cwd\":{},\"entrypoint\":\"cli\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{{\"role\":\"user\",\"content\":\"first\"}}}}\n",
+            serde_json::to_string(&project.path).unwrap()
+        ),
+    )
+    .unwrap();
+    let runner = Arc::new(RecordingRunner::default());
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        runner.clone(),
+    );
+    let request = StartRequest {
+        external: Some(true),
+        resume_from: Some(EXTERNAL_SESSION_ID.to_string()),
+        ..prompt_request(project.id)
+    };
+    let Launch::Started(_) = manager.start(request).unwrap() else {
+        panic!("expected an immediate launch");
+    };
+    let specs = runner.specs.lock().unwrap();
+    normalize(&specs[0])
+}
+
+fn recorded_context_from() -> RecordedLaunch {
+    let current_exe = std::env::current_exe().unwrap();
+    let _env = EnvGuard::set(AIDP_BIN_KEY, current_exe.to_str().unwrap());
+    let ws = TempWorkspace::new("claude_argv_context_from");
+    let state_dir = ws.child("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let project_dir = ws.child(PROJECT_DIR_NAME);
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let projects = Arc::new(Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let runner = Arc::new(RecordingRunner::default());
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        runner.clone(),
+    );
+    let Launch::Started(first) = manager
+        .start(StartRequest {
+            max_budget_usd: Some(PARENT_BUDGET),
+            ..prompt_request(project.id.clone())
+        })
+        .unwrap()
+    else {
+        panic!("expected an immediate launch");
+    };
+    let deadline = std::time::Instant::now() + WAIT;
+    while manager
+        .get(&first.id)
+        .is_some_and(|record| record.status == crate::models::enums::SessionStatus::Running)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "first session never ended"
+        );
+        std::thread::sleep(POLL);
+    }
+    let Launch::Started(_) = manager
+        .start(StartRequest {
+            context_from: Some(first.id.clone()),
+            ..prompt_request(project.id)
+        })
+        .unwrap()
+    else {
+        panic!("expected an immediate launch");
+    };
+    let specs = runner.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2);
+    normalize(&specs[1])
+}
+
 /// Every launch shape the gateway builds: the argv and the extra environment the runner receives.
 #[test]
 fn it_launch_matrix_command_lines_are_stable() {
@@ -439,6 +590,10 @@ fn it_launch_matrix_command_lines_are_stable() {
             ..prompt_request(id)
         }),
     );
+    add(
+        "headless_plan",
+        Box::new(|id| mode_request(id, PLAN_MODE, true)),
+    );
     cases.insert(
         "mcp_configuration".to_string(),
         record_with_mcp("claude_argv_matrix_mcp", |id| StartRequest {
@@ -447,6 +602,67 @@ fn it_launch_matrix_command_lines_are_stable() {
         }),
     );
     cases.insert("resume".to_string(), recorded_resume());
+    cases.insert(
+        "pr_fix".to_string(),
+        record_launch("claude_argv_matrix_pr_fix", |id| StartRequest {
+            env: BTreeMap::from([
+                (AUTONOMOUS_ENV.to_string(), "1".to_string()),
+                (
+                    ALLOWED_PUSH_BRANCH_ENV.to_string(),
+                    PR_FIX_BRANCH.to_string(),
+                ),
+            ]),
+            permission_mode: Some(DONT_ASK_MODE.to_string()),
+            allowed_tools: crate::pr_fix::allowed_tools(),
+            ..prompt_request(id)
+        }),
+    );
+    cases.insert(
+        "tier_with_models_override".to_string(),
+        record_configured(
+            "claude_argv_matrix_tier",
+            claude_entry(aidp_agents::ProviderEntry {
+                models: BTreeMap::from([(OPUS_TIER.to_string(), OPUS_MODEL.to_string())]),
+                ..Default::default()
+            }),
+            |id| StartRequest {
+                model: Some(OPUS_TIER.to_string()),
+                ..prompt_request(id)
+            },
+        ),
+    );
+    cases.insert(
+        "configured_program".to_string(),
+        record_configured(
+            "claude_argv_matrix_program",
+            claude_entry(aidp_agents::ProviderEntry {
+                program: Some(CONFIGURED_PROGRAM.to_string()),
+                ..Default::default()
+            }),
+            prompt_request,
+        ),
+    );
+    cases.insert(
+        "configured_args".to_string(),
+        record_configured(
+            "claude_argv_matrix_args",
+            claude_entry(aidp_agents::ProviderEntry {
+                args: vec![CONFIGURED_ARG.to_string()],
+                ..Default::default()
+            }),
+            prompt_request,
+        ),
+    );
+    cases.insert(
+        "rag_project_with_user_mcp".to_string(),
+        record_with_mcp("claude_argv_matrix_rag_mcp", |id| StartRequest {
+            mcp_config_id: Some(MCP_CONFIGURATION_ID.to_string()),
+            rag_project: Some(RAG_PROJECT.to_string()),
+            ..prompt_request(id)
+        }),
+    );
+    cases.insert("resume_external".to_string(), recorded_external_resume());
+    cases.insert("context_from_budget".to_string(), recorded_context_from());
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(MATRIX_FIXTURE);
     if std::env::var(UPDATE_ENV).is_ok() {
         std::fs::write(&path, serde_json::to_string_pretty(&cases).unwrap() + "\n").unwrap();
@@ -491,4 +707,68 @@ fn it_configured_program_and_args_launch_the_agent() {
     let specs = runner.specs.lock().unwrap();
     assert_eq!(specs[0].program, "/opt/wrapper");
     assert_eq!(specs[0].args[..2], ["--wrapped", "-p"]);
+}
+
+const HEAD_PUSH_COMMAND: &str = "git push origin fix/pr-7";
+const OTHER_PUSH_COMMAND: &str = "git push origin other";
+const BASH_RULE_OPEN: &str = "Bash(";
+const BASH_RULE_CLOSE: &str = ")";
+const RULE_WILDCARD: &str = "*";
+const ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
+const FLAG_PREFIX: &str = "--";
+
+/// Whether an allow rule `Bash(<prefix>*)` or `Bash(<command>)` covers `command`.
+fn rule_permits(rule: &str, command: &str) -> bool {
+    let Some(body) = rule
+        .strip_prefix(BASH_RULE_OPEN)
+        .and_then(|rest| rest.strip_suffix(BASH_RULE_CLOSE))
+    else {
+        return false;
+    };
+    match body.strip_suffix(RULE_WILDCARD) {
+        Some(prefix) => command.starts_with(prefix),
+        None => body == command,
+    }
+}
+
+/// The rules of every `--allowedTools` group of `args`, one list per group.
+fn allowed_tool_groups(args: &[String]) -> Vec<Vec<&str>> {
+    let mut groups = Vec::new();
+    let mut remaining = args.iter().map(String::as_str);
+    while remaining.any(|argument| argument == ALLOWED_TOOLS_FLAG) {
+        let group: Vec<&str> = remaining
+            .clone()
+            .take_while(|argument| !argument.starts_with(FLAG_PREFIX))
+            .collect();
+        remaining.nth(group.len().saturating_sub(1));
+        groups.push(group);
+    }
+    groups
+}
+
+/// A PR fix launch lets the session push its head branch, in every allowed-tools group, and no other.
+#[test]
+fn it_pr_fix_allow_list_permits_the_head_branch_push_and_refuses_another_branch() {
+    let recorded = record_launch("claude_argv_pr_fix_allow", |id| StartRequest {
+        env: BTreeMap::from([
+            (AUTONOMOUS_ENV.to_string(), "1".to_string()),
+            (
+                ALLOWED_PUSH_BRANCH_ENV.to_string(),
+                PR_FIX_BRANCH.to_string(),
+            ),
+        ]),
+        permission_mode: Some(DONT_ASK_MODE.to_string()),
+        allowed_tools: crate::pr_fix::allowed_tools(),
+        ..prompt_request(id)
+    });
+    let groups = allowed_tool_groups(&recorded.args);
+    assert_eq!(groups.len(), 2, "{:?}", recorded.args);
+    for group in groups {
+        assert!(group
+            .iter()
+            .any(|rule| rule_permits(rule, HEAD_PUSH_COMMAND)));
+        assert!(!group
+            .iter()
+            .any(|rule| rule_permits(rule, OTHER_PUSH_COMMAND)));
+    }
 }
