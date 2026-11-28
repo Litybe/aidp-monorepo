@@ -48,23 +48,13 @@ pub struct PrInfo {
 /// Confirm `from -> to` is legal for [`Actor::Dispatcher`] before a
 /// transition below applies it.
 ///
-/// Every transition this module performs is legal under
-/// [`crate::model::Status::allowed_targets`] by construction (`guard`'s
-/// `--force` rule only ever refuses [`Actor::Human`]), so this is a
-/// defensive backstop that should never actually trip. A debug build
-/// panics on it — a real bug caught early, before it reaches a note or the
-/// journal. A release build must not panic a long-running daemon over one
-/// ticket: it logs to stderr instead and returns `false`, and the caller
-/// leaves the ticket's fields untouched rather than risk an inconsistent
-/// status.
+/// A refused move is logged and reported as `false`: the caller leaves the
+/// ticket untouched and returns no event, so the journal never records a move
+/// that did not happen. A stale ticket read can land here, so it never panics.
 fn transition_is_legal(from: Status, to: Status) -> bool {
     match crate::model::guard(from, to, Actor::Dispatcher, false) {
         Ok(()) => true,
         Err(e) => {
-            debug_assert!(
-                false,
-                "aidp-tickets: lifecycle: illegal dispatcher transition {from} -> {to}: {e}"
-            );
             tracing::warn!("illegal dispatcher transition {from} -> {to}: {e}");
             false
         }
@@ -72,21 +62,27 @@ fn transition_is_legal(from: Status, to: Status) -> bool {
 }
 
 /// A dispatcher session started work on `t`. `-> Status::InProgress`.
-pub fn on_started(t: &mut Ticket, session_id: &str, run_id: Option<String>, branch: &str) -> Event {
+pub fn on_started(
+    t: &mut Ticket,
+    session_id: &str,
+    run_id: Option<String>,
+    branch: &str,
+) -> Option<Event> {
     let from = t.status;
     let to = Status::InProgress;
     let now = Utc::now();
 
-    if transition_is_legal(from, to) {
-        t.status = to;
-        t.autopilot.session_id = Some(session_id.to_string());
-        t.autopilot.run_id = run_id;
-        t.autopilot.branch = Some(branch.to_string());
-        t.autopilot.started_at = Some(now);
-        t.autopilot.blocked_reason = None;
+    if !transition_is_legal(from, to) {
+        return None;
     }
+    t.status = to;
+    t.autopilot.session_id = Some(session_id.to_string());
+    t.autopilot.run_id = run_id;
+    t.autopilot.branch = Some(branch.to_string());
+    t.autopilot.started_at = Some(now);
+    t.autopilot.blocked_reason = None;
 
-    Event {
+    Some(Event {
         ts: now,
         key: t.key.clone(),
         from: Some(from),
@@ -94,7 +90,7 @@ pub fn on_started(t: &mut Ticket, session_id: &str, run_id: Option<String>, bran
         actor: Actor::Dispatcher,
         reason: Some("started".to_string()),
         session_id: Some(session_id.to_string()),
-    }
+    })
 }
 
 /// A dispatcher session for `t` ended. The target status, the ticket's
@@ -116,7 +112,7 @@ pub fn on_ended(
     outcome: SessionOutcome,
     pr: Option<PrInfo>,
     cfg: &crate::config::DispatcherConfig,
-) -> Event {
+) -> Option<Event> {
     let from = t.status;
     let now = Utc::now();
     let session_id = t.autopilot.session_id.clone();
@@ -149,46 +145,46 @@ pub fn on_ended(
         }
     };
 
-    if to == from || transition_is_legal(from, to) {
-        t.status = to;
-        t.autopilot.session_id = None;
+    if to != from && !transition_is_legal(from, to) {
+        return None;
+    }
+    t.status = to;
+    t.autopilot.session_id = None;
 
-        match outcome {
-            SessionOutcome::Done | SessionOutcome::Orphaned => {
-                if let Some(info) = pr {
-                    t.autopilot.pr = Some(crate::model::Pr {
-                        url: info.url,
-                        number: info.number,
-                        state: info.state.as_deref().and_then(PrState::from_wire),
-                        commented: false,
-                    });
-                    t.autopilot.blocked_reason = None;
-                } else {
-                    // Done+no-pr lands on Blocked; Orphaned+no-pr lands on
-                    // Todo (the daemon restarting is not the ticket's
-                    // fault, so it is not left blocked).
-                    t.autopilot.blocked_reason =
-                        (to == Status::Blocked).then(|| reason.to_string());
-                }
-            }
-            SessionOutcome::Failed {
-                rate_limited: false,
-            } => {
-                t.autopilot.attempts += 1;
+    match outcome {
+        SessionOutcome::Done | SessionOutcome::Orphaned => {
+            if let Some(info) = pr {
+                t.autopilot.pr = Some(crate::model::Pr {
+                    url: info.url,
+                    number: info.number,
+                    state: info.state.as_deref().and_then(PrState::from_wire),
+                    commented: false,
+                });
+                t.autopilot.blocked_reason = None;
+            } else {
+                // Done+no-pr lands on Blocked; Orphaned+no-pr lands on
+                // Todo (the daemon restarting is not the ticket's
+                // fault, so it is not left blocked).
                 t.autopilot.blocked_reason = (to == Status::Blocked).then(|| reason.to_string());
             }
-            SessionOutcome::Failed { rate_limited: true } => {
-                // The one retry that must not burn an attempt or leave the
-                // ticket looking blocked.
-                t.autopilot.blocked_reason = None;
-            }
-            SessionOutcome::Cancelled => {
-                t.autopilot.blocked_reason = Some(reason.to_string());
-            }
+        }
+        SessionOutcome::Failed {
+            rate_limited: false,
+        } => {
+            t.autopilot.attempts += 1;
+            t.autopilot.blocked_reason = (to == Status::Blocked).then(|| reason.to_string());
+        }
+        SessionOutcome::Failed { rate_limited: true } => {
+            // The one retry that must not burn an attempt or leave the
+            // ticket looking blocked.
+            t.autopilot.blocked_reason = None;
+        }
+        SessionOutcome::Cancelled => {
+            t.autopilot.blocked_reason = Some(reason.to_string());
         }
     }
 
-    Event {
+    Some(Event {
         ts: now,
         key: t.key.clone(),
         from: Some(from),
@@ -196,26 +192,26 @@ pub fn on_ended(
         actor: Actor::Dispatcher,
         reason: Some(reason.to_string()),
         session_id,
-    }
+    })
 }
 
 /// `t` is blocked on a pipeline gate at `stage`. `-> Status::Blocked`.
 /// `autopilot.session_id` is deliberately kept: the session is still
 /// running and still holds its slot, only waiting on an answer.
-pub fn on_gate(t: &mut Ticket, stage: &str) -> Event {
+pub fn on_gate(t: &mut Ticket, stage: &str) -> Option<Event> {
     let from = t.status;
     let to = Status::Blocked;
     let now = Utc::now();
     let blocked_reason = format!("gate:{stage}");
     let session_id = t.autopilot.session_id.clone();
 
-    if transition_is_legal(from, to) {
-        t.status = to;
-        t.autopilot.blocked_reason = Some(blocked_reason);
-        // t.autopilot.session_id untouched on purpose.
+    if !transition_is_legal(from, to) {
+        return None;
     }
+    t.status = to;
+    t.autopilot.blocked_reason = Some(blocked_reason);
 
-    Event {
+    Some(Event {
         ts: now,
         key: t.key.clone(),
         from: Some(from),
@@ -223,24 +219,25 @@ pub fn on_gate(t: &mut Ticket, stage: &str) -> Event {
         actor: Actor::Dispatcher,
         reason: Some("gate".to_string()),
         session_id,
-    }
+    })
 }
 
 /// A human answered the gate that was blocking `t`. `-> Status::InProgress`.
 /// `autopilot.session_id` is left untouched: it never changed while the
 /// ticket sat blocked on the gate.
-pub fn on_gate_answered(t: &mut Ticket) -> Event {
+pub fn on_gate_answered(t: &mut Ticket) -> Option<Event> {
     let from = t.status;
     let to = Status::InProgress;
     let now = Utc::now();
     let session_id = t.autopilot.session_id.clone();
 
-    if transition_is_legal(from, to) {
-        t.status = to;
-        t.autopilot.blocked_reason = None;
+    if !transition_is_legal(from, to) {
+        return None;
     }
+    t.status = to;
+    t.autopilot.blocked_reason = None;
 
-    Event {
+    Some(Event {
         ts: now,
         key: t.key.clone(),
         from: Some(from),
@@ -248,12 +245,12 @@ pub fn on_gate_answered(t: &mut Ticket) -> Event {
         actor: Actor::Dispatcher,
         reason: Some("gate-answered".to_string()),
         session_id,
-    }
+    })
 }
 
 /// The PR attached to `t` changed state, as observed by the poller.
-/// `PrState::Open` is not a transition — nothing about the ticket changes —
-/// which is why this returns `None` rather than an `Event`.
+/// `PrState::Open` is not a transition and a refused move changes nothing —
+/// both return `None` rather than an `Event`.
 pub fn on_pr_state(t: &mut Ticket, state: PrState) -> Option<Event> {
     let from = t.status;
     let now = Utc::now();
@@ -264,10 +261,11 @@ pub fn on_pr_state(t: &mut Ticket, state: PrState) -> Option<Event> {
         PrState::Open => return None,
     };
 
-    if transition_is_legal(from, to) {
-        t.status = to;
-        t.autopilot.blocked_reason = blocked_reason;
+    if !transition_is_legal(from, to) {
+        return None;
     }
+    t.status = to;
+    t.autopilot.blocked_reason = blocked_reason;
 
     Some(Event {
         ts: now,

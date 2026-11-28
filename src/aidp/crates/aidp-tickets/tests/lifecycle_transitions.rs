@@ -72,10 +72,13 @@ fn base_ticket(status: Status, attempts: u32) -> Ticket {
 /// (vision §6 / §7.2). `check` carries whatever extra assertion the row needs
 /// beyond that common shape (an `autopilot.attempts` charge, a filled
 /// `autopilot.pr`, a retained `session_id`, ...).
+type Call = Box<dyn Fn(&mut Ticket) -> Option<Event>>;
+const EVENT_EXPECTED: &str = "a legal move returns its event";
+
 struct Row {
     name: &'static str,
     ticket: Ticket,
-    call: Box<dyn Fn(&mut Ticket) -> Event>,
+    call: Call,
     expected_to: Status,
     expected_blocked_reason: Option<&'static str>,
     expected_reason: &'static str,
@@ -306,10 +309,7 @@ fn transition_table() -> Vec<Row> {
         Row {
             name: "merged",
             ticket: base_ticket(Status::InReview, 0),
-            call: Box::new(|t| {
-                lifecycle::on_pr_state(t, PrState::Merged)
-                    .expect("[merged] PrState::Merged must produce an Event")
-            }),
+            call: Box::new(|t| lifecycle::on_pr_state(t, PrState::Merged)),
             expected_to: Status::Done,
             expected_blocked_reason: None,
             expected_reason: "pr-merged",
@@ -318,10 +318,7 @@ fn transition_table() -> Vec<Row> {
         Row {
             name: "closed",
             ticket: base_ticket(Status::InReview, 0),
-            call: Box::new(|t| {
-                lifecycle::on_pr_state(t, PrState::Closed)
-                    .expect("[closed] PrState::Closed must produce an Event")
-            }),
+            call: Box::new(|t| lifecycle::on_pr_state(t, PrState::Closed)),
             expected_to: Status::Blocked,
             expected_blocked_reason: Some("pr-closed"),
             expected_reason: "pr-closed",
@@ -344,7 +341,7 @@ fn every_transition_matches_the_state_machine() {
         } = row;
         let from = ticket.status;
 
-        let event = call(&mut ticket);
+        let event = call(&mut ticket).expect(EVENT_EXPECTED);
 
         assert_eq!(
             ticket.status, expected_to,
@@ -378,7 +375,8 @@ fn on_started_records_the_session() {
     // on_started clears it on the way in.
     t.autopilot.blocked_reason = Some("stale".to_string());
 
-    let event = lifecycle::on_started(&mut t, "s-1", Some("run-1".to_string()), "feat/LOC-1");
+    let event = lifecycle::on_started(&mut t, "s-1", Some("run-1".to_string()), "feat/LOC-1")
+        .expect(EVENT_EXPECTED);
 
     assert_eq!(t.status, Status::InProgress);
     assert_eq!(t.autopilot.session_id.as_deref(), Some("s-1"));
@@ -445,7 +443,8 @@ fn cancelled_while_already_blocked_refreshes_the_ticket_in_place() {
     t.autopilot.blocked_reason = Some("gate:pr".to_string());
     let cfg = DispatcherConfig::default();
 
-    let event = lifecycle::on_ended(&mut t, SessionOutcome::Cancelled, None, &cfg);
+    let event =
+        lifecycle::on_ended(&mut t, SessionOutcome::Cancelled, None, &cfg).expect(EVENT_EXPECTED);
 
     assert_eq!(
         t.status,
@@ -485,7 +484,8 @@ fn failed_exhausted_while_already_blocked_refreshes_the_ticket_in_place() {
         },
         None,
         &cfg,
-    );
+    )
+    .expect(EVENT_EXPECTED);
 
     assert_eq!(
         t.status,
@@ -514,7 +514,8 @@ fn done_with_pr_while_blocked_lands_in_review() {
     t.autopilot.blocked_reason = Some("gate:pr".to_string());
     let cfg = DispatcherConfig::default();
 
-    let event = lifecycle::on_ended(&mut t, SessionOutcome::Done, Some(sample_pr()), &cfg);
+    let event = lifecycle::on_ended(&mut t, SessionOutcome::Done, Some(sample_pr()), &cfg)
+        .expect(EVENT_EXPECTED);
 
     assert_eq!(t.status, Status::InReview);
     let pr = t
@@ -556,9 +557,50 @@ fn every_event_is_attributed_to_the_dispatcher() {
         } = row;
         let from = ticket.status;
 
-        let event = call(&mut ticket);
+        let event = call(&mut ticket).expect(EVENT_EXPECTED);
 
         assert_eq!(event.actor, Actor::Dispatcher, "[{name}] event.actor");
         assert_eq!(event.from, Some(from), "[{name}] event.from");
+    }
+}
+
+/// A move the matrix refuses leaves the ticket untouched and returns no event, so the ledger
+/// never records a transition that did not happen.
+#[test]
+fn a_refused_move_returns_no_event_and_changes_nothing() {
+    let cfg = DispatcherConfig::default();
+    let calls: Vec<(&str, Status, Call)> = vec![
+        (
+            "started",
+            Status::Done,
+            Box::new(|t| lifecycle::on_started(t, "s-2", None, "feat/LOC-1")),
+        ),
+        (
+            "ended",
+            Status::Done,
+            Box::new(move |t| lifecycle::on_ended(t, SessionOutcome::Done, None, &cfg)),
+        ),
+        (
+            "gate",
+            Status::Done,
+            Box::new(|t| lifecycle::on_gate(t, "pr")),
+        ),
+        (
+            "gate answered",
+            Status::Done,
+            Box::new(lifecycle::on_gate_answered),
+        ),
+        (
+            "pr closed",
+            Status::Done,
+            Box::new(|t| lifecycle::on_pr_state(t, PrState::Closed)),
+        ),
+    ];
+    for (name, status, call) in calls {
+        let mut ticket = base_ticket(status, 0);
+        let before = ticket.clone();
+
+        assert!(call(&mut ticket).is_none(), "[{name}]");
+        assert_eq!(ticket, before, "[{name}]");
     }
 }

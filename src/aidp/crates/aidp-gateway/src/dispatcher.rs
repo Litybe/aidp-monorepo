@@ -2397,7 +2397,8 @@ impl Dispatcher {
                 &feature_branch(&l.key),
             ))
         }) {
-            Ok(event) => ledger::append(store.vault_root(), &event),
+            Ok(Some(event)) => ledger::append(store.vault_root(), &event),
+            Ok(None) => warn!("{} not moved to in-progress: move refused", l.key),
             Err(e) => error!("cannot save {} as started: {e}", l.key),
         }
         let started = TicketStartedEvent {
@@ -2452,7 +2453,8 @@ impl Dispatcher {
             let (ticket, event) = match store.update_with(&candidate.key, |fresh, _, _| {
                 Ok(lifecycle::on_ended(fresh, outcome, pr.clone(), &cfg))
             }) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => continue,
                 Err(e) => {
                     error!("cannot save {} after native run end: {e}", ticket.key);
                     continue;
@@ -2609,7 +2611,8 @@ impl Dispatcher {
                     &cfg,
                 ))
             }) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => continue,
                 Err(e) => {
                     error!("cannot save {} during orphan sweep: {e}", ticket.key);
                     continue;
@@ -2899,7 +2902,11 @@ impl Dispatcher {
         let (ticket, event) = match store.update_with(&key, |ticket, _, _| {
             Ok(lifecycle::on_ended(ticket, outcome, pr.clone(), &cfg))
         }) {
-            Ok(done) => done,
+            Ok((ticket, Some(event))) => (ticket, event),
+            Ok((_, None)) => {
+                self.tick(TICK_REASON_SESSION_ENDED);
+                return;
+            }
             Err(e) => {
                 error!("cannot save {key} after session.ended: {e}");
                 return;
@@ -3077,7 +3084,8 @@ impl Dispatcher {
 
         let (ticket, event) =
             match store.update_with(&key, |fresh, _, _| Ok(lifecycle::on_gate(fresh, &stage))) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => return,
                 Err(e) => {
                     error!("cannot save {key} after gate: {e}");
                     return;
@@ -3094,7 +3102,8 @@ impl Dispatcher {
 
         let (ticket, event) =
             match store.update_with(&key, |fresh, _, _| Ok(lifecycle::on_gate_answered(fresh))) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => return,
                 Err(e) => {
                     error!("cannot save {key} after gate-answered: {e}");
                     return;
