@@ -155,8 +155,12 @@ pub fn update_with<T>(
             .ok_or_else(|| run_not_found(run_id))?;
         let mut state = cold::join_state(&stored, cold_state.as_deref())?;
         let result = apply(&mut state)?;
-        let split = cold::split(&state, None)?;
-        if split.data != stored || !same_cold_state(&split, cold_state.as_deref()) {
+        let mut split = cold::split(&state, None)?;
+        let same_cold = same_cold_state(&split, cold_state.as_deref());
+        if same_cold {
+            keep_stored_cold(&mut split, None, cold_state.as_deref());
+        }
+        if !same_json(&split.data, &stored) || !same_cold {
             write_split(transaction, &state, None, &split, now_ms())?;
         }
         Ok((state, result))
@@ -200,12 +204,21 @@ pub fn update_native_journaled<T>(
         let joined = cold::join_native(native.clone(), request.as_deref());
         let mut journal = Vec::new();
         let (columns, result) = apply(&mut state, joined.as_deref(), &mut journal)?;
-        let split = cold::split(&state, Some(&columns.json))?;
-        let unchanged = native == split.native
-            && request.as_deref().unwrap_or(NO_REQUEST)
-                == split.request.as_deref().unwrap_or(NO_REQUEST)
-            && split.data == stored
-            && same_cold_state(&split, cold_state.as_deref());
+        let mut split = cold::split(&state, Some(&columns.json))?;
+        let same_request = same_json(
+            request.as_deref().unwrap_or(NO_REQUEST),
+            split.request.as_deref().unwrap_or(NO_REQUEST),
+        );
+        let same_cold = same_cold_state(&split, cold_state.as_deref());
+        if same_request && same_cold {
+            keep_stored_cold(&mut split, request.as_deref(), cold_state.as_deref());
+        }
+        let unchanged = match (&native, &split.native) {
+            (Some(stored_native), Some(next)) => same_json(stored_native, next),
+            (stored_native, next) => stored_native == next,
+        } && same_request
+            && same_json(&split.data, &stored)
+            && same_cold;
         if !unchanged {
             write_split(transaction, &state, Some(&columns), &split, now_ms())?;
         }
@@ -224,6 +237,28 @@ pub fn update_state<T>(
     let (committed, result) = update_with(&database, &state.run_id.clone(), apply)?;
     *state = committed;
     Ok(result)
+}
+
+/// True when both texts hold the same JSON, whatever their key order or spacing.
+fn same_json(left: &str, right: &str) -> bool {
+    left == right
+        || matches!(
+            (
+                serde_json::from_str::<serde_json::Value>(left),
+                serde_json::from_str::<serde_json::Value>(right)
+            ),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// Puts the stored cold texts back into `split` when they only differ by key order, so the cold upsert finds nothing to write.
+fn keep_stored_cold(split: &mut RunSplit, request: Option<&str>, state: Option<&str>) {
+    if let (Some(request), Some(_)) = (request, &split.request) {
+        split.request = Some(request.to_string());
+    }
+    if let Some(state) = state {
+        split.state = state.to_string();
+    }
 }
 
 fn same_cold_state(split: &RunSplit, stored: Option<&str>) -> bool {

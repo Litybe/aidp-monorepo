@@ -1031,3 +1031,93 @@ fn a_summary_listing_reads_no_state_document_and_still_shows_the_run() {
         RUN_ID
     );
 }
+
+fn reversed_keys(text: &str, extra_null: Option<&str>) -> String {
+    let serde_json::Value::Object(mut members) = serde_json::from_str(text).unwrap() else {
+        panic!("not an object");
+    };
+    if let Some(key) = extra_null {
+        members.insert(key.into(), serde_json::Value::Null);
+    }
+    let parts: Vec<String> = members
+        .iter()
+        .rev()
+        .map(|(key, value)| format!("{}:{value}", serde_json::to_string(key).unwrap()))
+        .collect();
+    format!("{{{}}}", parts.join(","))
+}
+
+fn as_migrated(database: &StateDb) {
+    let (data, native) = hot_text(database, RUN_ID);
+    let (request, state): (String, String) = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "UPDATE runs SET data = ?2, native = ?3 WHERE run_id = ?1",
+                params![RUN_ID, reversed_keys(&data, None), reversed_keys(&native.unwrap(), None)],
+            )?;
+            transaction.execute(
+                "UPDATE run_cold SET request = ?2, state = ?3 WHERE run = (SELECT num FROM runs WHERE run_id = ?1)",
+                params![RUN_ID, reversed_keys(&request, None), reversed_keys(&state, Some("knowledge_graph"))],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn stored_texts(database: &StateDb) -> (i64, (String, Option<String>), (String, String)) {
+    let revision = revision(database, RUN_ID).unwrap().unwrap();
+    let cold = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    (revision, hot_text(database, RUN_ID), cold)
+}
+
+#[test]
+fn a_no_op_touch_of_a_migrated_row_writes_nothing_and_a_stage_change_keeps_its_cold_texts() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    save_in(
+        &database,
+        &run,
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    as_migrated(&database);
+    let before = stored_texts(&database);
+
+    update_native(&database, RUN_ID, |_, view| {
+        Ok((
+            NativeColumns {
+                json: view.unwrap().to_string(),
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    update(&database, RUN_ID, |_| Ok(())).unwrap();
+    assert_eq!(stored_texts(&database), before);
+
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.stages[0].status = StageStatus::Success;
+        Ok((
+            NativeColumns {
+                json: view.unwrap().to_string(),
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let after = stored_texts(&database);
+    assert_eq!(after.0, before.0 + 1);
+    assert_eq!(after.2, before.2);
+}
