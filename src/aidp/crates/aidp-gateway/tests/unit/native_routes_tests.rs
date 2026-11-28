@@ -257,3 +257,100 @@ fn a_headless_launch_survives_parsing_and_persistence() {
             .headless
     );
 }
+
+fn seeded_run(
+    manager: &NativeRunManager,
+    dir: &std::path::Path,
+    run_id: &str,
+    started_at: &str,
+) -> crate::native_runs::state::RunStore {
+    let state = aidp_core::run::RunState {
+        run_id: run_id.into(),
+        pipeline_id: TEMPLATE_DEV.into(),
+        workspace_root: dir.join("workspace"),
+        run_dir: dir.join("run").join(run_id),
+        started_at: started_at.into(),
+        repo: Some("repo".into()),
+        plan: vec![vec!["plan".into()], vec!["build".into()]],
+        stages: ["plan", "build"]
+            .map(|name| aidp_core::run::StageState {
+                name: name.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    let request = crate::models::native_run_start::StartNativeRun {
+        project_id: PROJECT_ID.into(),
+        template_id: TEMPLATE_DEV.into(),
+        target: Some("LOC-1".into()),
+        inputs: [("prompt".to_string(), serde_json::json!("launch text"))].into(),
+        ..Default::default()
+    };
+    let workspace = state.workspace_root.clone();
+    crate::native_runs::state::RunStore::create_in(
+        manager.deps().database().unwrap(),
+        state,
+        &request,
+        workspace,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_run_listings_and_the_detail_answer_with_the_views_the_stores_hold() {
+    use crate::models::enums::RunMachineEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let old = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    let open = seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let cancelled = seeded_run(
+        &manager,
+        dir.path(),
+        "20260103-000000-cccc",
+        "2026-01-03T00:00:00Z",
+    );
+    old.begin("plan").unwrap();
+    old.transition(RunMachineEvent::Started, None).unwrap();
+    open.transition(RunMachineEvent::Started, None).unwrap();
+    open.begin("plan").unwrap();
+    cancelled
+        .transition(RunMachineEvent::Cancelled, Some("stopped".into()))
+        .unwrap();
+    let expected: Vec<Value> = [&cancelled, &open, &old]
+        .iter()
+        .map(|store| serde_json::to_value(store.view()).unwrap())
+        .collect();
+
+    let listed = handle(&manager, &Method::Get, RUNS_PATH, &Value::Null).unwrap();
+    assert_eq!(listed.body["entries"], Value::Array(expected.clone()));
+    for view in &expected {
+        let path = format!("{RUNS_PATH}/{}", view["runId"].as_str().unwrap());
+        let read = handle(&manager, &Method::Get, &path, &Value::Null).unwrap();
+        assert_eq!(&read.body, view);
+        assert_eq!(read.body["request"]["inputs"]["prompt"], "launch text");
+    }
+    let unsettled = manager.list_unsettled();
+    let open_ids: Vec<&str> = unsettled
+        .open
+        .iter()
+        .map(|view| view.run_id.as_str())
+        .collect();
+    assert_eq!(open_ids, ["20260102-000000-bbbb", "20260101-000000-aaaa"]);
+    let settled: Vec<Value> = unsettled
+        .newly_settled
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap())
+        .collect();
+    assert_eq!(settled, vec![expected[0].clone()]);
+}

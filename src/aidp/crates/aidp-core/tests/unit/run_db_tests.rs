@@ -687,3 +687,119 @@ fn a_journaled_update_appends_run_and_stage_rows_in_the_same_transaction() {
         ]
     );
 }
+
+const LAUNCH_REQUEST: &str =
+    r#"{"projectId":"p","templateId":"dev","inputs":{"prompt":"launch text"}}"#;
+const OLD_RUN_ID: &str = "20250101-000000-cccc";
+
+fn native_with_request(run_id: &str, status: &str, is_final: bool, marker: u32) -> NativeColumns {
+    NativeColumns {
+        status: status.into(),
+        is_final,
+        ended_at: is_final.then(|| "2026-01-05T00:00:00+00:00".to_string()),
+        json: format!(
+            "{{\"runId\":\"{run_id}\",\"status\":\"{status}\",\"marker\":{marker},\"request\":{LAUNCH_REQUEST}}}"
+        ),
+    }
+}
+
+fn heavy_state(run_id: &str, dir: &Path, status: StageStatus) -> RunState {
+    let mut run = state(run_id, dir, status);
+    run.inputs
+        .insert("prompt".into(), serde_json::json!("x".repeat(2000)));
+    run.plan = vec![vec!["plan".into()], vec!["build".into()]];
+    run.init_warnings = vec!["warned".into()];
+    run.repo = Some(REPO.into());
+    run.started_at = "2026-01-01T00:00:00+00:00".into();
+    run
+}
+
+fn json_of(text: Option<&str>) -> serde_json::Value {
+    serde_json::from_str(text.unwrap()).unwrap()
+}
+
+#[test]
+fn every_listing_returns_the_stored_runs_with_their_views_and_columns() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let fixed = [
+        (OLD_RUN_ID, "done", true, StageStatus::Success),
+        (RUN_ID, "running", false, StageStatus::InProgress),
+        (OTHER_RUN_ID, "cancelled", true, StageStatus::Cancel),
+    ];
+    let mut originals = BTreeMap::new();
+    for (index, (run_id, status, is_final, stage)) in fixed.into_iter().enumerate() {
+        let mut run = heavy_state(run_id, &dir, stage);
+        run.started_at = format!("2026-01-0{}T00:00:00+00:00", index + 1);
+        let native = native_with_request(run_id, status, is_final, 7);
+        save_in(&database, &run, Some(&native)).unwrap();
+        originals.insert(run_id, (run, native));
+    }
+    for (run_id, (run, native)) in &originals {
+        let found = find(&database, run_id).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&found.state).unwrap(),
+            serde_json::to_value(run).unwrap()
+        );
+        assert_eq!(
+            json_of(found.native.as_deref()),
+            json_of(Some(&native.json))
+        );
+        assert_eq!(found.status, native.status);
+        assert_eq!(found.is_final, native.is_final);
+    }
+    let listed = list(
+        &database,
+        &RunFilter {
+            repo: Some(REPO.into()),
+            ..RunFilter::default()
+        },
+    )
+    .unwrap();
+    let order: Vec<&str> = listed.iter().map(|r| r.state.run_id.as_str()).collect();
+    assert_eq!(order, [OTHER_RUN_ID, RUN_ID, OLD_RUN_ID]);
+    for record in &listed {
+        let (run, native) = &originals[record.state.run_id.as_str()];
+        assert_eq!(
+            serde_json::to_value(&record.state).unwrap(),
+            serde_json::to_value(run).unwrap()
+        );
+        assert_eq!(
+            json_of(record.native.as_deref()),
+            json_of(Some(&native.json))
+        );
+    }
+    let unsettled = list_unsettled(&database).unwrap();
+    let views: Vec<serde_json::Value> = unsettled
+        .iter()
+        .map(|record| json_of(record.native.as_deref()))
+        .collect();
+    let ids: Vec<&str> = views
+        .iter()
+        .map(|view| view["runId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [OTHER_RUN_ID, RUN_ID, OLD_RUN_ID]);
+    assert_eq!(views[1]["request"]["templateId"], "dev");
+    let ended = list_ended_since(&database, REPO, 0, 10).unwrap();
+    let ended_ids: Vec<String> = ended
+        .iter()
+        .map(|record| {
+            json_of(record.native.as_deref())["runId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(ended_ids.len(), 2);
+    assert!(
+        ended_ids.contains(&OLD_RUN_ID.to_string())
+            && ended_ids.contains(&OTHER_RUN_ID.to_string())
+    );
+    assert_eq!(
+        ended[0]
+            .native
+            .as_deref()
+            .map(|text| json_of(Some(text))["request"]["projectId"].clone()),
+        Some(serde_json::json!("p"))
+    );
+}
