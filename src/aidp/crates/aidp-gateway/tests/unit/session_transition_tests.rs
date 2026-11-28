@@ -116,6 +116,27 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
     );
 }
 
+/// An agent that exits once shutdown began ends the session orphaned, whichever thread notices first.
+#[test]
+fn an_exit_during_shutdown_orphans_the_session() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(id.clone(), live.clone());
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.finish(&id, &live, Some(0));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Orphaned);
+}
+
 /// A transition on an unknown session reports no session and journals nothing.
 #[test]
 fn transition_of_unknown_session_is_none() {
