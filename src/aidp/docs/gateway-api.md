@@ -1464,6 +1464,7 @@ operator checking it is expected to be on loopback.
     "issues": ["mismatch", "older_than_running"]
   },
   "providers": [{ "id": "claude", "program": "claude", "found": true, "version": "<string or null>" }],
+  "providerLogin": { "<providerId>": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" } },
   "claudeLogin": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" },
   "stateDir": { "path": "…" },
   "sessions": { "running": 1, "orphaned": 3 },
@@ -1486,7 +1487,8 @@ operator checking it is expected to be on loopback.
 | `providers` | array | One row per configured agent provider: `{id, program, found, version}`. `found` is false when the program is not on `PATH`; `version` is the `--version` output or `null`. See [providers.md](providers.md). |
 | `hooks.webhooksEnabled` | bool | `AIDP_HOOK_TOKEN` is set. |
 | `hooks.hooksInstalled` | bool | Read from doctor's own `hooks_installed` check. |
-| `claudeLogin` | object | Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
+| `providerLogin` | object | The default provider's login block under its provider id (same shape as `claudeLogin`). |
+| `claudeLogin` | object | Same block as `providerLogin`, kept for older clients. Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
 | `stateDir.path` | string | The state directory. Its size is no longer computed. |
 | `sessions.running` / `sessions.orphaned` | number | Live count and count of `running`-at-boot records not yet cleaned up. |
 | `auth.uiTokenConfigured` | bool | Whether `AIDP_UI_TOKEN` is set. |

@@ -305,6 +305,7 @@ fn health_json_body_carries_a_threads_object() {
     assert!(body.get(THREADS_KEY).is_some_and(Value::is_object));
     assert!(body.get("doctor").is_some());
     assert!(body.get("claudeLogin").is_some());
+    assert_eq!(body["providerLogin"]["claude"], body["claudeLogin"]);
     let state_dir_block = body["stateDir"].as_object().expect("stateDir object");
     assert_eq!(state_dir_block.keys().collect::<Vec<_>>(), ["path"]);
 }
