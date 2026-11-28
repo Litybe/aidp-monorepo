@@ -81,8 +81,6 @@ pub const PEOPLE_EVERYONE: &str = "everyone";
 pub const PEOPLE_NOBODY: &str = "nobody";
 pub const PEOPLE_BOT_PREFIX: &str = "bot:";
 pub const BOT_LOGIN_SUFFIX: &str = "[bot]";
-/// Login of Claude's own accounts: never a human seat, and what `bot:claude` names.
-pub const CLAUDE_LOGIN: &str = "claude";
 
 pub const FACT_PR_FILES_CHANGED: &str = "pr/files_changed";
 pub const FACT_PR_FILES_ADDED: &str = "pr/files_added";
@@ -104,12 +102,10 @@ pub const KEYWORD_OR: &str = "OR";
 pub const KEYWORD_ANY: &str = "ANY";
 pub const KEYWORD_ALL: &str = "ALL";
 
-/// Classifier answered by the review of the pull request: `pass` or `fail`.
-pub const CLASSIFIER_CODE_REVIEW: &str = "claude/code_review";
+/// Answers of the review classifier of the pull request: `pass` or `fail`.
 pub const CODE_REVIEW_PASS: &str = "pass";
 pub const CODE_REVIEW_FAIL: &str = "fail";
-pub const CLASSIFIER_DIFF: &str = "claude/diff";
-/// Answers of `claude/diff`, least first.
+/// Answers of the diff classifier, least first.
 pub const DIFF_VALUES: [&str; 3] = ["trivial", "same_intent", "different"];
 
 /// File names of the policy, in reading order.
@@ -128,8 +124,8 @@ pub const PROTECTED_PATTERNS: [&str; 10] = [
     "**/CODEOWNERS",
 ];
 
-pub const TITLE_APPROVED: &str = "Approved by Claude";
-pub const TITLE_PASSED_NO_APPROVAL: &str = "Passed; no approval from Claude";
+pub const TITLE_APPROVED_PREFIX: &str = "Approved by ";
+pub const TITLE_PASSED_NO_APPROVAL_PREFIX: &str = "Passed; no approval from ";
 pub const TITLE_BLOCKED: &str = "Blocked by policy";
 pub const TITLE_NO_RESULT: &str = "A classifier had no result";
 pub const TITLE_WAITING: &str = "Waiting on human review";

@@ -4,14 +4,14 @@
 use super::glob::matches_pattern;
 use super::people::item_names;
 use crate::models::constants::policy::{
-    CLASSIFIER_DIFF, DIFF_VALUES, FACT_PR_APPROVED_BY, FACT_PR_AUTHORS, FACT_PR_BASE,
-    FACT_PR_DIFF_LINES, FACT_PR_FILES_ADDED, FACT_PR_FILES_CHANGED, FACT_PR_FILES_REMOVED,
-    FACT_PR_OPENED_BY, FACT_RULE_FILES_ADDED, FACT_RULE_FILES_CHANGED, FACT_RULE_FILES_REMOVED,
-    KEYWORD_ALL, KEYWORD_AND, KEYWORD_ANY, KEYWORD_FALSE, KEYWORD_OR, KEYWORD_TRUE,
-    MAX_PARENTHESES_DEPTH, VALUE_EMPTY,
+    DIFF_VALUES, FACT_PR_APPROVED_BY, FACT_PR_AUTHORS, FACT_PR_BASE, FACT_PR_DIFF_LINES,
+    FACT_PR_FILES_ADDED, FACT_PR_FILES_CHANGED, FACT_PR_FILES_REMOVED, FACT_PR_OPENED_BY,
+    FACT_RULE_FILES_ADDED, FACT_RULE_FILES_CHANGED, FACT_RULE_FILES_REMOVED, KEYWORD_ALL,
+    KEYWORD_AND, KEYWORD_ANY, KEYWORD_FALSE, KEYWORD_OR, KEYWORD_TRUE, MAX_PARENTHESES_DEPTH,
+    VALUE_EMPTY,
 };
 use crate::models::enums::{CompareOp, ConditionAnswer, PolicyCondition, PolicyError, Quantifier};
-use crate::models::{FileCounts, PolicyAccount, PullRequestFacts};
+use crate::models::{AiReviewer, FileCounts, PolicyAccount, PullRequestFacts};
 use std::cmp::Ordering;
 
 const OPEN: &str = "(";
@@ -225,6 +225,7 @@ pub fn parse_condition(text: &str) -> Result<PolicyCondition, PolicyError> {
 /// What a condition is answered against: the pull request and the files its rule matches.
 pub(crate) struct ConditionScope<'a> {
     pub facts: &'a PullRequestFacts,
+    pub reviewer: &'a AiReviewer,
     pub pull_request: FileCounts,
     pub rule: FileCounts,
 }
@@ -253,7 +254,7 @@ impl ConditionScope<'_> {
         if right == VALUE_EMPTY {
             return list.is_empty();
         }
-        let names = |account: &PolicyAccount| item_names(right, account, self.facts);
+        let names = |account: &PolicyAccount| item_names(right, account, self.facts, self.reviewer);
         match quantifier {
             Some(Quantifier::All) => !list.is_empty() && list.iter().all(names),
             _ => list.iter().any(names),
@@ -271,7 +272,7 @@ impl ConditionScope<'_> {
             } else {
                 Ordering::Less
             }),
-            _ if name == CLASSIFIER_DIFF => {
+            _ if name == self.reviewer.diff_check => {
                 let rank = |value: &str| DIFF_VALUES.iter().position(|known| *known == value);
                 rank(answer)
                     .zip(rank(right))
@@ -302,7 +303,12 @@ impl ConditionScope<'_> {
         }
         match left {
             FACT_PR_BASE => equality(matches_pattern(right, &self.facts.base)),
-            FACT_PR_OPENED_BY => equality(item_names(right, &self.facts.opened_by, self.facts)),
+            FACT_PR_OPENED_BY => equality(item_names(
+                right,
+                &self.facts.opened_by,
+                self.facts,
+                self.reviewer,
+            )),
             FACT_PR_AUTHORS => equality(self.accounts(quantifier, &self.facts.authors, right)),
             FACT_PR_APPROVED_BY => {
                 equality(self.accounts(quantifier, &self.facts.approved_by, right))

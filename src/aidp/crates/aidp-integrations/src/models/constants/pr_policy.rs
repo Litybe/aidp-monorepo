@@ -50,6 +50,8 @@ pub const STATUS_COPIED: &str = "copied";
 pub const MAX_COMMITS: u64 = 100;
 /// Changed files past which a pull request is too large to evaluate.
 pub const MAX_FILES: usize = 2000;
+/// Key of `~/.aidp/config.json` that describes the AI reviewer.
+pub const AI_REVIEWER_CONFIG_KEY: &str = "ai_reviewer";
 /// What `gh api` prints when the endpoint answers 404.
 pub const NOT_FOUND_MARKER: &str = "HTTP 404";
 pub const MISSING_PULL_REQUEST: &str = "the pull request";

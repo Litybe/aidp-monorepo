@@ -3,22 +3,25 @@
 
 use crate::gh::{gh_stdout, repo_slug};
 use crate::models::constants::pr_policy::{
-    ADDITIONS_KEY, API_COMMAND, AUTHOR_KEY, BASE_KEY, BOT_TYPENAME, COMMITS_NODES_POINTER,
-    COMMITS_TOTAL_POINTER, COMMIT_AUTHORS_POINTER, DEFAULT_BRANCH_POINTER, DELETIONS_KEY,
-    FACTS_LABEL, FACTS_QUERY, FILES_JQ, FILES_LABEL, FILE_PATH_KEY, FILE_PREVIOUS_KEY,
-    FILE_STATUS_KEY, GRAPHQL_COMMAND, HEADER_FLAG, HEAD_SHA_KEY, JQ_FLAG, LOGIN_KEY, MAX_COMMITS,
-    MAX_FILES, MISSING_PULL_REQUEST, NAME_FIELD, NOT_FOUND_MARKER, NO_REPOSITORY, NUMBER_FIELD,
-    OWNER_FIELD, PAGINATE_FLAG, POLICY_LABEL, PULL_REQUEST_KEY, QUERY_FIELD, RAW_ACCEPT_HEADER,
-    REPOSITORY_POINTER, REVIEWS_NODES_POINTER, REVIEW_APPROVED, REVIEW_CAN_PUSH_KEY,
-    REVIEW_COMMIT_POINTER, REVIEW_STATE_KEY, STATUS_ADDED, STATUS_COPIED, STATUS_REMOVED,
-    STRING_FIELD, TOO_MANY_COMMITS, TOO_MANY_FILES, TYPED_FIELD, TYPENAME_KEY, USER_KEY,
+    ADDITIONS_KEY, AI_REVIEWER_CONFIG_KEY, API_COMMAND, AUTHOR_KEY, BASE_KEY, BOT_TYPENAME,
+    COMMITS_NODES_POINTER, COMMITS_TOTAL_POINTER, COMMIT_AUTHORS_POINTER, DEFAULT_BRANCH_POINTER,
+    DELETIONS_KEY, FACTS_LABEL, FACTS_QUERY, FILES_JQ, FILES_LABEL, FILE_PATH_KEY,
+    FILE_PREVIOUS_KEY, FILE_STATUS_KEY, GRAPHQL_COMMAND, HEADER_FLAG, HEAD_SHA_KEY, JQ_FLAG,
+    LOGIN_KEY, MAX_COMMITS, MAX_FILES, MISSING_PULL_REQUEST, NAME_FIELD, NOT_FOUND_MARKER,
+    NO_REPOSITORY, NUMBER_FIELD, OWNER_FIELD, PAGINATE_FLAG, POLICY_LABEL, PULL_REQUEST_KEY,
+    QUERY_FIELD, RAW_ACCEPT_HEADER, REPOSITORY_POINTER, REVIEWS_NODES_POINTER, REVIEW_APPROVED,
+    REVIEW_CAN_PUSH_KEY, REVIEW_COMMIT_POINTER, REVIEW_STATE_KEY, STATUS_ADDED, STATUS_COPIED,
+    STATUS_REMOVED, STRING_FIELD, TOO_MANY_COMMITS, TOO_MANY_FILES, TYPED_FIELD, TYPENAME_KEY,
+    USER_KEY,
 };
+use crate::models::constants::squad::{CONFIG_FILE_DIR, CONFIG_FILE_NAME};
 use crate::models::pr_policy_inputs::PrPolicyInputs;
 use crate::IntegrationError;
 use aidp_flows::models::constants::policy::POLICY_FILE_NAMES;
 use aidp_flows::models::enums::FileChange;
-use aidp_flows::models::{ChangedFile, PolicyAccount, PullRequestFacts};
+use aidp_flows::models::{AiReviewer, ChangedFile, PolicyAccount, PullRequestFacts};
 use serde_json::Value;
+use std::path::Path;
 
 fn upstream(error: impl ToString) -> IntegrationError {
     IntegrationError::Upstream(error.to_string())
@@ -191,6 +194,24 @@ fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, In
         }
     }
     Ok(None)
+}
+
+/// The AI reviewer of the current user: the `ai_reviewer` key of `~/.aidp/config.json`,
+/// the default reviewer when it is absent.
+pub fn load_ai_reviewer() -> AiReviewer {
+    aidp_core::vault::home_dir()
+        .map(|home| load_ai_reviewer_from(&home.join(CONFIG_FILE_DIR).join(CONFIG_FILE_NAME)))
+        .unwrap_or_default()
+}
+
+/// The AI reviewer stored in `path`; the default when the file or key is missing or malformed.
+pub fn load_ai_reviewer_from(path: &Path) -> AiReviewer {
+    aidp_core::text::read_text_file(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|root| root.get(AI_REVIEWER_CONFIG_KEY).cloned())
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
 }
 
 /// Everything the approvals policy of pull request `pr` is evaluated from.

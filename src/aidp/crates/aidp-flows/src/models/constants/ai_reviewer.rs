@@ -2,6 +2,7 @@
 
 pub const DEFAULT_REVIEWER_LOGIN: &str = "claude";
 pub const DEFAULT_REVIEWER_NAME: &str = "Claude";
+/// Classifier answered by the review of the pull request: `pass` or `fail`.
 pub const DEFAULT_CODE_REVIEW_CHECK: &str = "claude/code_review";
 pub const DEFAULT_DIFF_CHECK: &str = "claude/diff";
 

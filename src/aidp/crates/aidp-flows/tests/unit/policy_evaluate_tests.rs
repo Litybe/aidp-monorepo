@@ -1,11 +1,11 @@
 use super::*;
+use crate::models::constants::ai_reviewer::{DEFAULT_CODE_REVIEW_CHECK, DEFAULT_DIFF_CHECK};
 use crate::models::constants::policy::{
-    CLASSIFIER_CODE_REVIEW, CLASSIFIER_DIFF, CODE_REVIEW_FAIL, CODE_REVIEW_PASS, POLICY_FILE_NAMES,
-    PROTECTED_PATTERNS,
+    CODE_REVIEW_FAIL, CODE_REVIEW_PASS, PEOPLE_HUMANS, POLICY_FILE_NAMES, PROTECTED_PATTERNS,
 };
 use crate::models::enums::FileChange;
 use crate::models::PolicyAccount;
-use crate::policy::parse_policy;
+use crate::policy::{admits, parse_policy};
 
 const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
 const SOLO: &str = include_str!("../fixtures/policy/solo.yaml");
@@ -56,14 +56,18 @@ fn facts(paths: &[&str], review: Option<&str>) -> PullRequestFacts {
         approved_by: Vec::new(),
         base: "main".to_string(),
         classifiers: review
-            .map(|answer| (CLASSIFIER_CODE_REVIEW.to_string(), answer.to_string()))
+            .map(|answer| (DEFAULT_CODE_REVIEW_CHECK.to_string(), answer.to_string()))
             .into_iter()
             .collect(),
     }
 }
 
 fn decide(policy: &str, facts: &PullRequestFacts) -> PolicyDecision {
-    evaluate(&parse_policy(policy).expect("policy parses"), facts)
+    evaluate(
+        &parse_policy(policy).expect("policy parses"),
+        facts,
+        &AiReviewer::default(),
+    )
 }
 
 #[test]
@@ -73,7 +77,7 @@ fn solo_policy_merges_on_a_passing_review() {
     assert!(decision.ai_reviewer_approves);
     assert!(decision.auto_merge);
     assert_eq!(decision.mode, PolicyMode::Enforce);
-    assert_eq!(decision.title, TITLE_APPROVED);
+    assert_eq!(decision.title, APPROVED);
     assert_eq!(decision.seats[0].filled, 1);
 }
 
@@ -84,7 +88,7 @@ fn solo_policy_never_merges_on_a_failing_or_missing_review() {
         assert_eq!(decision.check, PolicyCheck::Pass, "{review:?}");
         assert!(!decision.ai_reviewer_approves, "{review:?}");
         assert!(!decision.auto_merge, "{review:?}");
-        assert_eq!(decision.title, TITLE_PASSED_NO_APPROVAL);
+        assert_eq!(decision.title, PASSED);
     }
 }
 
@@ -127,10 +131,7 @@ fn observe_mode_reports_and_never_merges() {
     assert_eq!(decision.mode, PolicyMode::Observe);
     assert!(decision.ai_reviewer_approves);
     assert!(!decision.auto_merge);
-    assert_eq!(
-        decision.title,
-        format!("{TITLE_OBSERVE_PREFIX}{TITLE_APPROVED}")
-    );
+    assert_eq!(decision.title, format!("{TITLE_OBSERVE_PREFIX}{APPROVED}"));
 }
 
 #[test]
@@ -278,8 +279,52 @@ fn titles_and_the_legacy_keys_are_pinned() {
 
 #[test]
 fn the_default_names_and_paths_are_pinned() {
-    assert_eq!(CLASSIFIER_CODE_REVIEW, REVIEW_CHECK);
-    assert_eq!(CLASSIFIER_DIFF, DIFF_CHECK);
+    assert_eq!(DEFAULT_CODE_REVIEW_CHECK, REVIEW_CHECK);
+    assert_eq!(DEFAULT_DIFF_CHECK, DIFF_CHECK);
     assert_eq!(POLICY_FILE_NAMES, POLICY_FILES);
     assert_eq!(PROTECTED_PATTERNS, PROTECTED);
+}
+
+fn other_reviewer() -> AiReviewer {
+    AiReviewer {
+        logins: vec!["gpt-review".to_string()],
+        name: "Gamma".to_string(),
+        code_review_check: "gamma/review".to_string(),
+        diff_check: "gamma/diff".to_string(),
+    }
+}
+
+#[test]
+fn another_reviewer_name_is_substituted_in_the_titles() {
+    let mut passing = facts(&[CODE_FILE], None);
+    passing
+        .classifiers
+        .insert("gamma/review".to_string(), CODE_REVIEW_PASS.to_string());
+    let policy = parse_policy(&SOLO.replace(DEFAULT_CODE_REVIEW_CHECK, "gamma/review"))
+        .expect("policy parses");
+    let reviewer = other_reviewer();
+    assert_eq!(
+        evaluate(&policy, &passing, &reviewer).title,
+        "Approved by Gamma"
+    );
+    let missing = evaluate(&policy, &facts(&[CODE_FILE], None), &reviewer);
+    assert_eq!(missing.title, "Passed; no approval from Gamma");
+}
+
+#[test]
+fn another_reviewer_login_is_never_a_human_seat() {
+    let humans = vec![PEOPLE_HUMANS.to_string()];
+    let account = PolicyAccount::new("GPT-Review", false);
+    assert!(!admits(
+        &humans,
+        &account,
+        &facts(&[], None),
+        &other_reviewer()
+    ));
+    assert!(admits(
+        &humans,
+        &account,
+        &facts(&[], None),
+        &AiReviewer::default()
+    ));
 }

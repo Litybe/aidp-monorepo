@@ -7,9 +7,7 @@ use crate::models::squad_pr_row::SquadPrRow;
 use crate::models::squad_prs_envelope::SquadPrsEnvelope;
 use crate::models::squad_repos_envelope::SquadReposEnvelope;
 use aidp_core::{ExitStatus, Format, TypedExit};
-use aidp_flows::models::constants::policy::{
-    CLASSIFIER_CODE_REVIEW, TITLE_NO_POLICY, TITLE_POLICY_REFUSED,
-};
+use aidp_flows::models::constants::policy::{TITLE_NO_POLICY, TITLE_POLICY_REFUSED};
 use aidp_flows::models::enums::PolicyCheck;
 use aidp_flows::models::PolicyDecision;
 use aidp_gateway::models::enums::api_status::ApiStatus;
@@ -258,6 +256,7 @@ fn pr_policy_command(
     reviewed_sha: Option<&str>,
     classifiers: &[String],
 ) -> anyhow::Result<CommandOutput> {
+    let reviewer = pr_policy::load_ai_reviewer();
     let mut inputs = pr_policy::pr_policy_inputs(pr, repo)?;
     for entry in classifiers {
         let (name, value) = entry
@@ -275,7 +274,7 @@ fn pr_policy_command(
     let stale = reviewed_sha.is_some_and(|sha| !sha.trim().eq_ignore_ascii_case(&inputs.head_sha));
     if let Some(answer) = code_review.filter(|_| !stale) {
         inputs.facts.classifiers.insert(
-            CLASSIFIER_CODE_REVIEW.to_string(),
+            reviewer.code_review_check.clone(),
             answer.answer().to_string(),
         );
     }
@@ -288,7 +287,10 @@ fn pr_policy_command(
             PolicyDecision::undecided(PolicyCheck::Pass, TITLE_NO_POLICY),
             None,
         ),
-        Some(Ok(policy)) => (aidp_flows::policy::evaluate(&policy, &inputs.facts), None),
+        Some(Ok(policy)) => (
+            aidp_flows::policy::evaluate(&policy, &inputs.facts, &reviewer),
+            None,
+        ),
         Some(Err(refusal)) => (
             PolicyDecision::undecided(PolicyCheck::Fail, TITLE_POLICY_REFUSED),
             Some(refusal.to_string()),
