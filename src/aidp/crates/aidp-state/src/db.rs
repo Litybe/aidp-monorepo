@@ -246,6 +246,7 @@ impl Drop for StateDb {
             .connection
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = connection.execute_batch(PRAGMA_OPTIMIZE);
         if connection
             .busy_timeout(Duration::from_millis(DROP_CHECKPOINT_WAIT_MS))
             .is_ok()

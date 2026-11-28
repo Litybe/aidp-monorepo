@@ -12,7 +12,9 @@ use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDE
 use crate::models::constants::process::CLAUDE_BIN_ENV;
 use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
-use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
+use crate::models::constants::session_sql::{
+    DEFAULT_SEARCH_LIMIT, SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH,
+};
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
@@ -1206,7 +1208,7 @@ impl SessionManager {
         let claude_provider = Arc::new(ClaudeCodeProvider::new(runner.clone()));
         let default_provider: Arc<dyn AgentProvider> = claude_provider.clone();
         let providers = BTreeMap::from([(default_provider.id().to_string(), default_provider)]);
-        Ok(Arc::new(SessionManager {
+        let manager = Arc::new(SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
             index: Mutex::new(index),
@@ -1227,7 +1229,26 @@ impl SessionManager {
             providers_config: Mutex::new(ProvidersConfig::default()),
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
-        }))
+        });
+        manager.purge_old_details();
+        Ok(manager)
+    }
+
+    /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `SESSION_DETAIL_RETENTION_DAYS` ago; the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call.
+    fn purge_old_details(&self) {
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(SESSION_DETAIL_RETENTION_DAYS))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
+            Ok(ids) => {
+                for id in &ids {
+                    let _ = std::fs::remove_file(self.events_file(id));
+                }
+                if !ids.is_empty() {
+                    info!("purged the detail of {} old session(s)", ids.len());
+                }
+            }
+            Err(error) => warn!("old session detail not purged: {error:#}"),
+        }
     }
 
     /// Gives child agents this instance's environment, overriding conflicting launch values.
