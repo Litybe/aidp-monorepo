@@ -99,3 +99,37 @@ fn a_deleted_ticket_has_no_text() {
     assert_eq!(batch.len(), 1);
     assert!(batch[0].text.is_none());
 }
+
+#[test]
+fn a_purged_ticket_has_no_text_so_the_index_keeps_what_it_knows() {
+    let workspace = TempWorkspace::new("ticket-feed-purged");
+    let (store, database) = saved_store(&workspace);
+    let mut one = ticket("LOC-1");
+    one.status = aidp_tickets::model::Status::Done;
+    store
+        .restore(&one, BODY, &serde_yaml::Mapping::new(), true)
+        .unwrap();
+    clear(&database, &read_batch(&database, 10).unwrap()).unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute("UPDATE tickets SET archived_at_ms = 1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        aidp_tickets::ticket_purge::purge_details(&database, i64::MAX, 10).unwrap(),
+        1
+    );
+    assert!(!has_pending(&database));
+
+    store
+        .update("LOC-1", |ticket, _, _| {
+            ticket.summary = "A new summary".to_string();
+            Ok(())
+        })
+        .unwrap();
+
+    let batch = read_batch(&database, 10).unwrap();
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].text, None);
+}

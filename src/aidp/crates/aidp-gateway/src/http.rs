@@ -37,6 +37,8 @@ use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::{HasErrorKind, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
+use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
+use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
@@ -989,6 +991,7 @@ fn serve_locked(
         aidp_state::bind_vault(&config.vault_root, database.clone());
         aidp_tickets::config::apply_system_settings(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
+        crate::retention::purge_archived_tickets(&database);
         let backfill_database = database;
         std::thread::spawn(move || {
             match crate::pixellab_usage::backfill_runs(&backfill_database) {
@@ -4094,6 +4097,9 @@ fn route(
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
                 Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
             };
+            if store.detail_purged(key) {
+                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+            }
             let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
             Reply::Json(reply.status, reply.body)
@@ -4110,6 +4116,9 @@ fn route(
             match store.get(key) {
                 Ok((ticket, ticket_body, _extra)) => {
                     let mut ticket = crate::ticket_sync::ticket_view(&ticket);
+                    if store.detail_purged(key) {
+                        ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
+                    }
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
                     Reply::Json(HTTP_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
@@ -4118,6 +4127,9 @@ fn route(
         }
         (Method::Post, ["tickets", key, "start"]) => {
             let store = ticket_store_or_503!(app);
+            if store.detail_purged(key) {
+                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+            }
             let force = body["force"].as_bool().unwrap_or(false);
             let overrides = match StartOverrides::from_body(&body)
                 .and_then(|parsed| parsed.check_service(&store).map(|()| parsed))

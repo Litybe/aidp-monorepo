@@ -13,6 +13,9 @@ pub const TO_FIELD: &str = "to";
 /// JSON key carrying the ticket in `aidp ticket show`'s output.
 pub const TICKET_FIELD: &str = "ticket";
 
+/// JSON key marking a ticket whose detail was purged, added to the ticket object.
+pub const DETAIL_PURGED_FIELD: &str = "detailPurged";
+
 /// JSON key carrying the ticket body in `aidp ticket show`'s output.
 pub const BODY_FIELD: &str = "body";
 
