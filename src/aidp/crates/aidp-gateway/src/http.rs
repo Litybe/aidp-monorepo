@@ -3243,6 +3243,8 @@ fn route(
                 }
                 fetch = fetch.saturating_mul(2);
             };
+            let mut found = found;
+            app.sessions.fill_cold(&mut found);
             Reply::Json(HTTP_OK, json!(found))
         }
         (Method::Post, ["sessions"]) => {

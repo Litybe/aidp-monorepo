@@ -22,8 +22,14 @@ fn write_row(
     sql: &str,
     record: &SessionRecord,
 ) -> anyhow::Result<usize> {
-    let data = serde_json::to_string(record)?;
-    Ok(transaction.execute(
+    let mut value = serde_json::to_value(record)?;
+    if let Some(object) = value.as_object_mut() {
+        for key in COLD_KEYS {
+            object.remove(key);
+        }
+    }
+    let data = value.to_string();
+    let changed = transaction.execute(
         sql,
         params![
             record.id,
@@ -44,7 +50,18 @@ fn write_row(
             record.cost_usd,
             data
         ],
-    )?)
+    )?;
+    if !record.prompt.is_empty() || record.inputs.is_some() {
+        transaction.execute(
+            INSERT_SESSION_COLD,
+            params![
+                record.id,
+                record.prompt,
+                serde_json::to_string(&record.inputs)?
+            ],
+        )?;
+    }
+    Ok(changed)
 }
 
 /// Upserts `record`; false, after a warning naming the session, when the stored record is final
@@ -113,22 +130,54 @@ pub fn transitions_of(
     journal
 }
 
-fn decode(text: String) -> Option<SessionRecord> {
-    serde_json::from_str(&text)
+type StoredCold = (Option<String>, Option<String>);
+
+fn decode(text: String, cold: StoredCold) -> Option<SessionRecord> {
+    let mut record: SessionRecord = serde_json::from_str(&text)
         .map_err(|error| tracing::warn!(%error, "stored session unreadable"))
+        .ok()?;
+    apply_cold(&mut record, cold);
+    Some(record)
+}
+
+fn apply_cold(record: &mut SessionRecord, (prompt, inputs): StoredCold) {
+    if let Some(prompt) = prompt {
+        record.prompt = prompt;
+    }
+    if let Some(inputs) = inputs {
+        record.inputs = serde_json::from_str(&inputs).unwrap_or_default();
+    }
+}
+
+/// Loads the launch prompt and inputs of `record` from `session_cold`; a purged session keeps them empty.
+pub fn fill_cold(database: &StateDb, record: &mut SessionRecord) {
+    let cold = database
+        .read(|connection| {
+            Ok(connection
+                .query_row(SELECT_SESSION_COLD, [&record.id], |row| {
+                    Ok((Some(row.get(0)?), Some(row.get(1)?)))
+                })
+                .optional()?)
+        })
         .ok()
+        .flatten();
+    if let Some(cold) = cold {
+        apply_cold(record, cold);
+    }
 }
 
 pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
     database
         .read(|connection| {
             Ok(connection
-                .query_row(SELECT_SESSION, [id], |row| row.get::<_, String>(0))
+                .query_row(SELECT_SESSION, [id], |row| {
+                    Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+                })
                 .optional()?)
         })
         .ok()
         .flatten()
-        .and_then(decode)
+        .and_then(|(data, cold)| decode(data, cold))
 }
 
 pub fn exists(database: &StateDb, id: &str) -> bool {
@@ -144,6 +193,7 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
 
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
     database.write(|transaction| {
+        transaction.execute(DELETE_SESSION_COLD, [id])?;
         transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
         Ok(transaction.execute(DELETE_SESSION, [id])? > 0)
     })
@@ -163,9 +213,14 @@ pub fn open_records(database: &StateDb) -> anyhow::Result<Vec<SessionRecord>> {
     database.read(|connection| {
         let mut statement = connection.prepare_cached(SELECT_OPEN_SESSIONS)?;
         let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.into_iter().filter_map(decode).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(data, cold)| decode(data, cold))
+            .collect())
     })
 }
 
@@ -282,7 +337,7 @@ pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
         .map_err(|error| tracing::warn!(%error, "sessions not read"))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(_, _, data)| decode(data))
+        .filter_map(|(_, _, data)| decode(data, StoredCold::default()))
         .collect()
 }
 
@@ -337,8 +392,10 @@ impl SessionPages {
         if let Some((id, started_at, _)) = rows.last() {
             self.cursor = Some((started_at.clone(), id.clone()));
         }
-        self.buffer
-            .extend(rows.into_iter().filter_map(|(_, _, data)| decode(data)));
+        self.buffer.extend(
+            rows.into_iter()
+                .filter_map(|(_, _, data)| decode(data, StoredCold::default())),
+        );
     }
 }
 

@@ -1800,3 +1800,35 @@ fn tail_keeps_the_last_chars_on_char_boundaries() {
     assert_eq!(tail("abc", 0), "");
     assert_eq!(tail("abc", 3), "abc");
 }
+
+#[test]
+fn prompt_and_inputs_live_in_cold_storage_and_leave_with_the_session() {
+    let database = aidp_state::StateDb::open_in_memory().unwrap();
+    let mut record = sample_record();
+    record.prompt = "launch prompt".to_string();
+    record.inputs = Some(BTreeMap::from([("k".to_string(), "v".to_string())]));
+    crate::session_db::save(&database, &record).unwrap();
+    record.prompt = "ignored rewrite".to_string();
+    record.turns += 1;
+    crate::session_db::save(&database, &record).unwrap();
+    let data: String = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT data FROM sessions", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert!(
+        !data.contains("launch prompt") && !data.contains("\"inputs\""),
+        "{data}"
+    );
+    let stored = crate::session_db::get(&database, &record.id).unwrap();
+    assert_eq!(stored.prompt, "launch prompt");
+    assert_eq!(stored.inputs, record.inputs);
+    assert_eq!(stored.turns, record.turns);
+    assert!(crate::session_db::delete(&database, &record.id).unwrap());
+    let cold: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM session_cold", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(cold, 0);
+}
