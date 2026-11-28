@@ -15,8 +15,8 @@ pub use error::{FlowError, RejectReason};
 pub use expr::{parse, Context, Expr};
 pub use machine::{
     advance, effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowEvent,
-    HumanDecision, ManualRequest, PipelineRunStatus, StepReason, FLOW_LABEL, MANUAL_PREFIX,
-    OUTPUT_REPORT,
+    FlowMachine, HumanDecision, ManualRequest, PipelineRunStatus, StepReason, FLOW_LABEL,
+    MANUAL_PREFIX, OUTPUT_REPORT,
 };
 pub use model::{
     FlowDef, FlowState, FlowStatus, Frame, FrameKind, OnError, Step, StepKind, StepState,

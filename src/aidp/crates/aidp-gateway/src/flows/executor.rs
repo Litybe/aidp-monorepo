@@ -37,10 +37,11 @@ use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
 use aidp_flows::models::constants::resource;
 use aidp_flows::{
-    advance, effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowState,
+    effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowMachine, FlowState,
     FlowStatus, HumanDecision, PipelineRunStatus, Step, StepKind, StepReason, StepStatus,
     MANUAL_PREFIX,
 };
+use aidp_fsm::Machine;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
@@ -89,6 +90,11 @@ pub struct Executor {
 /// MCP server of the Unity editor, denied to the pipeline steps of worktree flows.
 const UNITY_MCP_SERVER: &str = "unity-mcp";
 const UNITY_MCP_ALL_TOOLS: &str = "*";
+
+/// The run status a session port reported; a text no machine knows ends the step as failed.
+fn run_status_of(text: &str) -> PipelineRunStatus {
+    PipelineRunStatus::parse(text).unwrap_or(PipelineRunStatus::Failed)
+}
 
 /// Escapes every non-ASCII character as `\uXXXX`, so the file survives any shell or code page.
 pub fn ascii_json(value: &Value) -> String {
@@ -313,8 +319,7 @@ impl Executor {
     ) -> anyhow::Result<FlowState> {
         let (repo, state) = self.load(key)?;
         self.raise_ceiling_on_approval(&state, &event);
-        let definition = state.def.clone();
-        let (next, effects) = advance(&definition, state, event).map_err(map_flow_error)?;
+        let (next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
         self.store.save_state(&repo, &next, &self.now())?;
         self.sync_ticket_status(&next);
         self.sync_resources(&next);
@@ -982,7 +987,7 @@ impl Executor {
             key,
             Event::PipelineFinished {
                 effect_id: effect.to_string(),
-                run_status: PipelineRunStatus::Failed.as_str().to_string(),
+                run_status: PipelineRunStatus::Failed,
                 outputs: BTreeMap::new(),
                 at: self.now(),
             },
@@ -1505,7 +1510,7 @@ impl Executor {
                 outputs,
             } => Event::PipelineFinished {
                 effect_id: effect,
-                run_status,
+                run_status: run_status_of(&run_status),
                 outputs,
                 at: self.now(),
             },
@@ -1691,11 +1696,8 @@ impl Executor {
                 SessionState::Ended {
                     run_status,
                     outputs,
-                } => (run_status, outputs),
-                SessionState::Gone => (
-                    PipelineRunStatus::Orphaned.as_str().to_string(),
-                    BTreeMap::new(),
-                ),
+                } => (run_status_of(&run_status), outputs),
+                SessionState::Gone => (PipelineRunStatus::Orphaned, BTreeMap::new()),
             };
             let outcome = self.deliver_locked(
                 key,
