@@ -33,6 +33,7 @@ mod pr_workspace_holder_native;
 mod provider_alias_launch;
 mod real_claude_question;
 mod routing_launch;
+mod routing_native_fallback;
 mod run_files_http;
 mod scope_guard_task_writes;
 mod session_aidp_bin;

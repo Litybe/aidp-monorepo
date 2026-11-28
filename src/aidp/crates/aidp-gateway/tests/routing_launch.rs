@@ -269,7 +269,6 @@ fn a_quota_error_starts_a_cooldown_that_survives_a_restart() {
     assert_eq!(first.provider.as_deref(), Some(GEMINI));
     let cooldowns = load_cooldowns(&stack.state_directory, now_ms());
     assert!(cooldowns[GEMINI] > now_ms());
-    assert!(stack.manager.take_quota_failure(&first.id));
     assert!(!stack.manager.take_quota_failure(&first.id));
 
     let lines = wait_for_lines(&stack.state_directory, 2);

@@ -1,0 +1,11 @@
+version: 5
+id: routing-pinned
+kind: pipeline
+description: One analyzer stage pinned to a concrete provider.
+inputs:
+  feature: { required: false, kind: string, default: routing-pinned }
+stages:
+  - name: draft
+    description: Write the draft.
+    agent: analyzer
+    provider: alpha
