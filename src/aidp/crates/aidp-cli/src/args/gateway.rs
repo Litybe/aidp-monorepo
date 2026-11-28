@@ -108,6 +108,9 @@ pub enum Op {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
+        /// Provider id of `~/.aidp/config.json` the session runs on (default: the configured one).
+        #[arg(long)]
+        provider: Option<String>,
         #[arg(long)]
         max_budget_usd: Option<f64>,
         /// Inject the artefacts of that session's run into the prompt (chains a Study into a Dev, etc).

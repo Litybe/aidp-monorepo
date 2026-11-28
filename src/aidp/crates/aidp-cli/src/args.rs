@@ -1,5 +1,8 @@
 //! The whole clap declaration: `Cli`, `Cmd` and every CLI-owned `…Op` enum.
 
+use crate::models::constants::agent_delegation::{
+    DEFAULT_PERMISSION_MODE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
+};
 use crate::models::FormatArg;
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
@@ -805,6 +808,31 @@ pub enum FindingsOp {
 pub enum AgentsOp {
     /// List the registered agents.
     List,
+    /// Run one task on a provider and print the agent's final reply: how a session hands work
+    /// to an agent of another provider. The task is `--prompt`, `--prompt-file`, else stdin.
+    Run {
+        /// Provider id of `~/.aidp/config.json`; it must have a runner.
+        #[arg(long)]
+        provider: String,
+        /// Registered agent whose persona the task runs under.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Model tier or id, mapped through the provider's `models`.
+        #[arg(long, default_value = DEFAULT_TIER)]
+        model: String,
+        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
+        #[arg(long, default_value = DEFAULT_PERMISSION_MODE)]
+        permission_mode: String,
+        /// The task text.
+        #[arg(long, conflicts_with = "prompt_file")]
+        prompt: Option<String>,
+        /// File holding the task text.
+        #[arg(long)]
+        prompt_file: Option<PathBuf>,
+        /// Seconds after which the agent is stopped.
+        #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
+        timeout_secs: u64,
+    },
 }
 
 #[derive(Subcommand)]
