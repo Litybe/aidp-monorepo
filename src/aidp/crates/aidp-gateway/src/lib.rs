@@ -19,6 +19,7 @@ pub mod changes;
 pub mod claude_provider;
 pub mod claude_runner;
 pub mod claude_sessions;
+pub mod claude_stream;
 pub mod cli_api;
 pub mod client;
 pub mod cost_routes;

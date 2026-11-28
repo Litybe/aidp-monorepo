@@ -10,7 +10,6 @@ use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::process::CLAUDE_BIN_ENV;
-use crate::models::constants::session_context::SUBTYPE_COMPACT_BOUNDARY;
 use crate::models::constants::session_profile::{ADD_DIR_FLAG, ALLOWED_TOOLS_FLAG};
 use crate::models::constants::session_sql::{
     DEFAULT_SEARCH_LIMIT, SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH,
@@ -35,9 +34,7 @@ use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
 use crate::projects::Projects;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
-use crate::session_context::{
-    apply_task_result, apply_task_tool_use, context_usage, record_compaction,
-};
+use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
 use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
@@ -107,23 +104,10 @@ const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
-const MSG_SYSTEM: &str = "system";
-const MSG_ASSISTANT: &str = "assistant";
-const MSG_USER: &str = "user";
-const MSG_RESULT: &str = "result";
-const MSG_RATE_LIMIT_EVENT: &str = "rate_limit_event";
-const BLOCK_TEXT: &str = "text";
-const BLOCK_THINKING: &str = "thinking";
-const BLOCK_TOOL_USE: &str = "tool_use";
 const BLOCK_TOOL_RESULT: &str = "tool_result";
 const INIT_SUBTYPE: &str = "init";
-const DEFAULT_SYSTEM_SUBTYPE: &str = "info";
 const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
-const WORKFLOW_TOOL: &str = "Workflow";
 const DEFAULT_TOOL_NAME: &str = "tool";
-const UNKNOWN_RATE_LIMIT_STATUS: &str = "unknown";
-const FIVE_HOUR_WINDOW: &str = "five_hour";
-const SEVEN_DAY_WINDOW: &str = "seven_day";
 const EVENT_RATE_LIMIT: &str = "gateway.rate_limit";
 const EVENT_WORKFLOW_PROGRESS: &str = "session.workflow_progress";
 const EVENT_QUESTION: &str = "session.question";
@@ -184,12 +168,7 @@ pub struct TokenUsage {
     pub cache_create: u64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitWindow {
-    pub utilization: f64,
-    pub resets_at: i64,
-}
+pub use aidp_agents::RateLimitWindow;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -501,8 +480,6 @@ struct Live {
     handle: Mutex<Option<AgentHandle>>,
     events: Mutex<crate::models::EventWindow>,
     last_turn_error: AtomicBool,
-    /// `tool_use` ids of `Workflow` blocks, so the matching `tool_result` starts a tail.
-    workflow_tool_uses: Mutex<HashSet<String>>,
     /// Workflow run ids already tailed, so a resume never spawns a second watcher.
     workflow_runs: Mutex<HashSet<String>>,
     /// Set at session end to retire every watcher thread of this session.
@@ -1454,20 +1431,30 @@ impl SessionManager {
             Some(handle) => handle.take_events(),
             None => return None,
         };
+        let mut summary_stale = false;
+        let mut after_result = false;
         loop {
             if lock(&live.handle).is_none() {
                 return None;
             }
             let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
+            let renames_task =
+                after_result && matches!(received, Ok(AgentEvent::TasksChanged { .. }));
+            after_result = matches!(received, Ok(AgentEvent::ToolResult { .. }));
+            let continues_message = !renames_task
+                && matches!(
+                    received,
+                    Ok(AgentEvent::Text { .. }
+                        | AgentEvent::Thinking { .. }
+                        | AgentEvent::ToolUse { .. }
+                        | AgentEvent::Question { .. }
+                        | AgentEvent::TasksChanged { .. })
+                );
+            if summary_stale && !continues_message {
+                summary_stale = false;
+                self.emit_updated(id);
+            }
             match received {
-                Ok(AgentEvent::Raw(Value::String(text))) => {
-                    let event = LogSessionEvent {
-                        kind: SessionEventKind::Log,
-                        text,
-                    };
-                    self.push_event(id, live, serde_json::to_value(event).unwrap_or(Value::Null))
-                }
-                Ok(AgentEvent::Raw(message)) => self.handle_message(id, live, message),
                 Ok(AgentEvent::Exited { code, .. }) => {
                     lock(&live.handle).take();
                     return code;
@@ -1477,7 +1464,13 @@ impl SessionManager {
                     tool,
                     input,
                 }) => self.queue_permission_request(id, live, request_id, tool, input),
-                Ok(_) => {}
+                Ok(event) => {
+                    summary_stale |= self.apply_agent_event(id, live, event);
+                    if summary_stale && renames_task {
+                        summary_stale = false;
+                        self.emit_updated(id);
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     lock(&live.handle).take();
@@ -1666,27 +1659,7 @@ impl SessionManager {
         lock(&self.rate_limit).clone()
     }
 
-    fn on_rate_limit(&self, msg: &Value) {
-        let Some(info) = msg.get("rate_limit_info") else {
-            return;
-        };
-        let win = |k: &str| -> Option<RateLimitWindow> {
-            let w = info.pointer(&format!("/unifiedWindows/{k}"))?;
-            Some(RateLimitWindow {
-                utilization: w["utilization"].as_f64().unwrap_or(0.0),
-                resets_at: w["resetsAt"].as_i64().unwrap_or(0),
-            })
-        };
-        let next = RateLimitInfo {
-            status: info["status"]
-                .as_str()
-                .unwrap_or(UNKNOWN_RATE_LIMIT_STATUS)
-                .to_string(),
-            is_using_overage: info["isUsingOverage"].as_bool().unwrap_or(false),
-            five_hour: win(FIVE_HOUR_WINDOW),
-            seven_day: win(SEVEN_DAY_WINDOW),
-            observed_at: now_ms(),
-        };
+    fn on_rate_limit(&self, next: RateLimitInfo) {
         let changed = {
             let cur = lock(&self.rate_limit);
             match cur.as_ref() {
@@ -1886,224 +1859,197 @@ impl SessionManager {
         }
     }
 
-    fn handle_message(self: &Arc<Self>, id: &str, live: &Arc<Live>, msg: Value) {
-        match msg["type"].as_str().unwrap_or("") {
-            MSG_SYSTEM => {
-                if msg["subtype"] == INIT_SUBTYPE {
-                    let mode = msg[FIELD_PERMISSION_MODE].as_str().map(str::to_string);
-                    self.update(id, |r| r.effective_permission_mode = mode);
-                    if let Some(sid) = msg["session_id"].as_str() {
-                        let model = msg["model"].as_str().map(|s| s.to_string());
-                        self.update(id, |r| {
-                            r.claude_session_id = Some(sid.to_string());
-                            if r.model.is_none() {
-                                r.model = model;
-                            }
-                        });
-                    }
-                }
-                let mut event = json!({
-                    "kind": SessionEventKind::System,
-                    "subtype": msg["subtype"].as_str().unwrap_or(DEFAULT_SYSTEM_SUBTYPE),
-                    "sessionId": msg["session_id"],
-                    "model": msg["model"],
-                    "tools": msg["tools"],
-                });
-                if let Some(mode) = msg.get(FIELD_PERMISSION_MODE) {
-                    event[FIELD_PERMISSION_MODE] = mode.clone();
-                }
-                self.push_event(id, live, event);
-                if msg["subtype"] == SUBTYPE_COMPACT_BOUNDARY {
-                    self.update(id, |r| record_compaction(&mut r.context, now_ms()));
-                    self.emit_updated(id);
-                }
-            }
-            MSG_ASSISTANT => {
-                let mut changed = self
-                    .update(id, |r| {
-                        let next = context_usage(&msg, r.model.as_deref(), r.context.as_ref());
-                        let changed = next.is_some() && next != r.context;
-                        if next.is_some() {
-                            r.context = next;
+    fn system_event(
+        subtype: &str,
+        provider_session_id: Option<String>,
+        model: Option<String>,
+        tools: Value,
+        permission_mode: Option<String>,
+    ) -> Value {
+        let mut event = json!({
+            "kind": SessionEventKind::System,
+            "subtype": subtype,
+            "sessionId": provider_session_id,
+            "model": model,
+            "tools": tools,
+        });
+        if let Some(mode) = permission_mode {
+            event[FIELD_PERMISSION_MODE] = json!(mode);
+        }
+        event
+    }
+
+    /// Applies one event; true when the session summary changed and its update is still to be emitted.
+    fn apply_agent_event(self: &Arc<Self>, id: &str, live: &Arc<Live>, event: AgentEvent) -> bool {
+        match event {
+            AgentEvent::SessionStarted {
+                provider_session_id,
+                model,
+                permission_mode,
+                tools,
+            } => {
+                self.update(id, |r| r.effective_permission_mode = permission_mode.clone());
+                if let Some(sid) = &provider_session_id {
+                    self.update(id, |r| {
+                        r.claude_session_id = Some(sid.clone());
+                        if r.model.is_none() {
+                            r.model = model.clone();
                         }
+                    });
+                }
+                let event = Self::system_event(
+                    INIT_SUBTYPE,
+                    provider_session_id,
+                    model,
+                    tools,
+                    permission_mode,
+                );
+                self.push_event(id, live, event);
+            }
+            AgentEvent::Notice {
+                subtype,
+                provider_session_id,
+                model,
+                permission_mode,
+                tools,
+            } => {
+                let event =
+                    Self::system_event(&subtype, provider_session_id, model, tools, permission_mode);
+                self.push_event(id, live, event);
+            }
+            AgentEvent::Compacted => {
+                self.update(id, |r| record_compaction(&mut r.context, now_ms()));
+                self.emit_updated(id);
+            }
+            AgentEvent::ContextUsage { tokens, model } => {
+                let changed = self
+                    .update(id, |r| {
+                        let next = context_usage(
+                            tokens,
+                            model.as_deref().or(r.model.as_deref()),
+                            r.context.as_ref(),
+                        );
+                        let changed = r.context.as_ref() != Some(&next);
+                        r.context = Some(next);
                         changed
                     })
                     .unwrap_or(false);
-                let blocks = msg
-                    .pointer("/message/content")
-                    .and_then(|c| c.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for b in blocks {
-                    match b["type"].as_str().unwrap_or("") {
-                        BLOCK_TEXT => {
-                            if let Some(t) = b["text"].as_str().filter(|t| !t.is_empty()) {
-                                let t400 = tail(t, 400);
-                                if let Some(r) = lock(&self.index).get_mut(id) {
-                                    r.last_text = Some(t400);
-                                }
-                                self.push_event(
-                                    id,
-                                    live,
-                                    json!({ "kind": SessionEventKind::Text, "text": t }),
-                                );
-                            }
-                        }
-                        BLOCK_THINKING => {
-                            if let Some(t) = b["thinking"].as_str().filter(|t| !t.is_empty()) {
-                                self.push_event(
-                                    id,
-                                    live,
-                                    json!({ "kind": SessionEventKind::Thinking, "text": t }),
-                                );
-                            }
-                        }
-                        BLOCK_TOOL_USE => {
-                            let tool_id = b["id"].as_str().unwrap_or("").to_string();
-                            if b["name"] == ASK_USER_QUESTION_TOOL {
-                                let questions = b
-                                    .pointer("/input/questions")
-                                    .cloned()
-                                    .unwrap_or_else(|| json!([]));
-                                let q2 = questions.clone();
-                                let tid = tool_id.clone();
-                                let asked = self.ask_question(
-                                    id,
-                                    PendingQuestion {
-                                        tool_use_id: tid,
-                                        questions: q2,
-                                        permission_request_id: None,
-                                        control_request_id: None,
-                                    },
-                                );
-                                if !asked {
-                                    continue;
-                                }
-                                self.push_event(
-                                    id,
-                                    live,
-                                    json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions }),
-                                );
-                                if let Some(rec) = self.snapshot(id) {
-                                    let qs: Vec<Value> = questions
-                                        .as_array()
-                                        .map(|a| a.iter().map(|q| q["question"].clone()).collect())
-                                        .unwrap_or_default();
-                                    let mut d = Self::summary(&rec);
-                                    d["questions"] = json!(qs);
-                                    self.bus.emit(EVENT_QUESTION, d);
-                                }
-                            } else {
-                                if b["name"] == WORKFLOW_TOOL {
-                                    lock(&live.workflow_tool_uses).insert(tool_id.clone());
-                                }
-                                let tool_name = b["name"].as_str().unwrap_or_default();
-                                changed |= self
-                                    .update(id, |r| {
-                                        apply_task_tool_use(
-                                            &mut r.tasks,
-                                            tool_name,
-                                            &tool_id,
-                                            &b["input"],
-                                        )
-                                    })
-                                    .unwrap_or(false);
-                                self.push_event(
-                                    id,
-                                    live,
-                                    json!({ "kind": SessionEventKind::ToolUse, "toolUseId": tool_id, "name": b["name"], "input": b["input"] }),
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
+                return changed;
+            }
+            AgentEvent::TasksChanged { tasks } => {
+                self.update(id, |r| r.tasks = tasks);
+                return true;
+            }
+            AgentEvent::Text { text } => {
+                if text.is_empty() {
+                    return false;
                 }
-                if changed {
-                    self.emit_updated(id);
+                let t400 = tail(&text, 400);
+                if let Some(r) = lock(&self.index).get_mut(id) {
+                    r.last_text = Some(t400);
+                }
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Text, "text": text }));
+            }
+            AgentEvent::Thinking { text } => {
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Thinking, "text": text }));
+            }
+            AgentEvent::ToolUse {
+                id: tool_id,
+                name,
+                input,
+            } => self.push_event(
+                id,
+                live,
+                json!({ "kind": SessionEventKind::ToolUse, "toolUseId": tool_id, "name": name, "input": input }),
+            ),
+            AgentEvent::Question {
+                id: tool_id,
+                questions,
+            } => {
+                let asked = self.ask_question(
+                    id,
+                    PendingQuestion {
+                        tool_use_id: tool_id.clone(),
+                        questions: questions.clone(),
+                        permission_request_id: None,
+                        control_request_id: None,
+                    },
+                );
+                if !asked {
+                    return false;
+                }
+                self.push_event(
+                    id,
+                    live,
+                    json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions }),
+                );
+                if let Some(rec) = self.snapshot(id) {
+                    let qs: Vec<Value> = questions
+                        .as_array()
+                        .map(|a| a.iter().map(|q| q["question"].clone()).collect())
+                        .unwrap_or_default();
+                    let mut d = Self::summary(&rec);
+                    d["questions"] = json!(qs);
+                    self.bus.emit(EVENT_QUESTION, d);
                 }
             }
-            MSG_USER => {
-                if let Some(blocks) = msg.pointer("/message/content").and_then(|c| c.as_array()) {
-                    for b in blocks {
-                        if b["type"] == BLOCK_TOOL_RESULT {
-                            let content = match &b["content"] {
-                                Value::String(s) => s.clone(),
-                                Value::Null => String::new(),
-                                other => other.to_string(),
-                            };
-                            self.push_event(
-                                id,
-                                live,
-                                json!({
-                                    "kind": SessionEventKind::ToolResult,
-                                    "toolUseId": b["tool_use_id"],
-                                    "content": content,
-                                    "isError": b["is_error"].as_bool().unwrap_or(false),
-                                }),
-                            );
-                            if let Some(run_id) =
-                                crate::workflow_progress::parse_run_start_run_id(&content)
-                            {
-                                self.capture_run_id(id, run_id);
-                            }
-
-                            if let Some(tool_use_id) = b["tool_use_id"].as_str() {
-                                let renamed = self
-                                    .update(id, |r| {
-                                        apply_task_result(&mut r.tasks, tool_use_id, &content)
-                                    })
-                                    .unwrap_or(false);
-                                if renamed {
-                                    self.emit_updated(id);
-                                }
-                                let is_workflow_tool_use =
-                                    lock(&live.workflow_tool_uses).contains(tool_use_id);
-                                if is_workflow_tool_use {
-                                    if let Some(launch) =
-                                        crate::workflow_progress::parse_workflow_launch(&content)
-                                    {
-                                        let is_new_run = {
-                                            let mut runs = lock(&live.workflow_runs);
-                                            if runs.contains(&launch.run_id) {
-                                                false
-                                            } else {
-                                                runs.insert(launch.run_id.clone());
-                                                true
-                                            }
-                                        };
-                                        if is_new_run {
-                                            self.start_workflow_watcher(id, live, launch);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            AgentEvent::ToolResult {
+                id: tool_use_id,
+                output,
+                is_error,
+            } => {
+                let content = crate::claude_stream::output_text(&output);
+                self.push_event(
+                    id,
+                    live,
+                    json!({
+                        "kind": SessionEventKind::ToolResult,
+                        "toolUseId": tool_use_id,
+                        "content": content,
+                        "isError": is_error,
+                    }),
+                );
+                if let Some(run_id) = crate::workflow_progress::parse_run_start_run_id(&content) {
+                    self.capture_run_id(id, run_id);
                 }
             }
-            MSG_RESULT => {
-                let is_error = msg["is_error"].as_bool().unwrap_or(false);
+            AgentEvent::BackgroundRunStarted {
+                run_id,
+                transcript_dir,
+            } => {
+                let is_new_run = lock(&live.workflow_runs).insert(run_id.clone());
+                if is_new_run {
+                    let launch = crate::workflow_progress::WorkflowLaunch {
+                        run_id,
+                        transcript_dir,
+                    };
+                    self.start_workflow_watcher(id, live, launch);
+                }
+            }
+            AgentEvent::TurnEnded {
+                is_error,
+                subtype,
+                result,
+                cost_usd,
+                usage,
+                duration_ms,
+            } => {
                 live.last_turn_error.store(is_error, Ordering::SeqCst);
-                let result_text = msg["result"].as_str().unwrap_or("").to_string();
-                let subtype = msg["subtype"].as_str().map(|s| s.to_string());
-                let cost = msg["total_cost_usd"].as_f64();
-                let usage = msg.get("usage").cloned();
                 let auto_close = self
                     .update(id, |r| {
                         r.turns += 1;
-                        if let Some(c) = cost {
+                        if let Some(c) = cost_usd {
                             r.cost_usd = Some(c);
                         }
                         if let Some(u) = &usage {
                             let acc = r.usage.get_or_insert_with(TokenUsage::default);
-                            acc.input += u["input_tokens"].as_u64().unwrap_or(0);
-                            acc.output += u["output_tokens"].as_u64().unwrap_or(0);
-                            acc.cache_read += u["cache_read_input_tokens"].as_u64().unwrap_or(0);
-                            acc.cache_create +=
-                                u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                            acc.input += u.input;
+                            acc.output += u.output;
+                            acc.cache_read += u.cache_read;
+                            acc.cache_create += u.cache_creation;
                         }
-                        if !result_text.is_empty() {
-                            r.last_text = Some(tail(&result_text, 400));
+                        if !result.is_empty() {
+                            r.last_text = Some(tail(&result, 400));
                         } else if is_error {
                             if let Some(s) = &subtype {
                                 r.last_text = Some(format!("[{s}]"));
@@ -2117,11 +2063,11 @@ impl SessionManager {
                     live,
                     json!({
                         "kind": SessionEventKind::TurnEnd,
-                        "result": result_text,
+                        "result": result,
                         "subtype": subtype,
                         "isError": is_error,
-                        "costUsd": cost,
-                        "durationMs": msg["duration_ms"],
+                        "costUsd": cost_usd,
+                        "durationMs": duration_ms,
                     }),
                 );
                 if let Some(rec) = self.snapshot(id) {
@@ -2144,13 +2090,31 @@ impl SessionManager {
                     drop(lock(&live.stdin).take());
                 }
             }
-            MSG_RATE_LIMIT_EVENT => self.on_rate_limit(&msg),
-            _ => self.push_event(
-                id,
-                live,
-                json!({ "kind": SessionEventKind::Raw, "raw": msg }),
-            ),
+            AgentEvent::RateLimit {
+                status,
+                is_using_overage,
+                five_hour,
+                seven_day,
+            } => self.on_rate_limit(RateLimitInfo {
+                status,
+                is_using_overage,
+                five_hour,
+                seven_day,
+                observed_at: now_ms(),
+            }),
+            AgentEvent::Log { line } => {
+                let event = LogSessionEvent {
+                    kind: SessionEventKind::Log,
+                    text: line,
+                };
+                self.push_event(id, live, serde_json::to_value(event).unwrap_or(Value::Null));
+            }
+            AgentEvent::Raw(raw) => {
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Raw, "raw": raw }))
+            }
+            AgentEvent::PermissionRequest { .. } | AgentEvent::Exited { .. } => {}
         }
+        false
     }
 
     /// Every workspace key with a live session; collects live ids first, then locks the index.
@@ -3108,7 +3072,6 @@ impl SessionManager {
             handle: Mutex::new(Some(handle)),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
-            workflow_tool_uses: Mutex::new(HashSet::new()),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),

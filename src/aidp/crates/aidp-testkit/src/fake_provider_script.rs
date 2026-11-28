@@ -24,9 +24,16 @@ impl FakeScript {
         })
     }
 
-    /// Appends a usage report.
+    /// Appends a successful turn end carrying `usage`.
     pub fn usage(self, usage: TokenUsage) -> Self {
-        self.emit(AgentEvent::Usage(usage))
+        self.emit(AgentEvent::TurnEnded {
+            is_error: false,
+            subtype: None,
+            result: String::new(),
+            cost_usd: None,
+            usage: Some(usage),
+            duration_ms: None,
+        })
     }
 
     /// Appends a file write, relative to the spec's work dir.

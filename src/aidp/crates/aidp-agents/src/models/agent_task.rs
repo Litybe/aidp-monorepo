@@ -1,4 +1,4 @@
-use crate::models::enums::AgentTaskStatus;
+use crate::models::enums::agent_task_status::AgentTaskStatus;
 use serde::{Deserialize, Serialize};
 
 /// One item of the task list the agent keeps with `TaskCreate`, `TaskUpdate` or `TodoWrite`.

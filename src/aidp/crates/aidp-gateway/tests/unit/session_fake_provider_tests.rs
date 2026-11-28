@@ -3,10 +3,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::bus::Bus;
+use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentEvent, ProviderEntry, ProvidersConfig, TokenUsage};
+use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
@@ -62,21 +63,14 @@ fn start_request(project_id: String) -> StartRequest {
 }
 
 fn fake_script() -> FakeScript {
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        let raw: Value = serde_json::from_str(line).expect("fixture line is json");
-        script = script.emit(AgentEvent::Raw(raw));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
-    script
-        .text("Working on it.")
-        .usage(TokenUsage {
-            input: 10,
-            output: 5,
-            cache_creation: 0,
-            cache_read: 0,
-        })
-        .write_file(REPLY_FILE, "Done.")
-        .exit_code(0)
+    script.write_file(REPLY_FILE, "Done.").exit_code(0)
 }
 
 struct Harness {
@@ -488,7 +482,7 @@ fn full_stream_produces_the_frozen_record_events_and_bus() {
         .filter(|event| event["type"] != CHANGES_EVENT)
         .collect();
     let project_dir = harness.project_dir.replace(BACKSLASH, "/");
-    let mut stored: Vec<Value> = harness
+    let stored: Vec<Value> = harness
         .manager
         .events(&session_id)
         .iter()
@@ -500,7 +494,7 @@ fn full_stream_produces_the_frozen_record_events_and_bus() {
     }
     let mut actual = serde_json::json!({
         "record": selected,
-        "storedEvents": stored.drain(..).collect::<Vec<_>>(),
+        "storedEvents": stored,
         "bus": bus,
         "rateLimit": serde_json::to_value(harness.manager.rate_limit()).unwrap(),
     });

@@ -68,7 +68,6 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
         ))),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
-        workflow_tool_uses: Mutex::new(HashSet::new()),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),

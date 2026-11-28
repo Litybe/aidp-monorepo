@@ -2,6 +2,7 @@
 
 pub mod agent_error;
 pub mod agent_event;
+pub mod agent_task_status;
 pub mod exit_reason;
 pub mod mcp_transport;
 pub mod permission_policy;

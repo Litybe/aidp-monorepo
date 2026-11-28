@@ -5,6 +5,7 @@ pub mod aidp;
 pub mod autonomy;
 pub mod catalog;
 pub mod claude_permissions;
+pub mod claude_stream;
 pub mod daemon_lock;
 pub mod dispatcher_pause;
 pub mod doctor;
