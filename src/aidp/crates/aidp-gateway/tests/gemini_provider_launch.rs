@@ -37,6 +37,7 @@ const APPROVAL_MODE: &str = "yolo";
 const PROVIDER_SESSION_ID: &str = "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60";
 const PROMPT_ENGINE: &str = "prompt";
 const PROMPT: &str = "hello from the gemini test";
+const FOLLOW_UP: &str = "and the folders?";
 const AUTHENTICATION_EXIT_CODE: i32 = 41;
 const AUTHENTICATION_MESSAGE: &str = "Gemini CLI is not authenticated";
 const QUOTA_MESSAGE: &str = "Quota exceeded for this model";
@@ -275,6 +276,73 @@ fn the_opt_in_runs_an_autonomous_launch_and_records_the_rules_it_does_not_enforc
     assert_eq!(stack.runner.specs.lock().unwrap().len(), 1);
     assert_eq!(session.warnings.len(), 1, "{:?}", session.warnings);
     assert!(session.warnings[0].contains(AUTONOMOUS_RULE));
+}
+
+/// New: a UI session stays running between two turns, a reply starts a new process that resumes the
+/// provider session, turns and usage accumulate on the one record, and a cancel ends it.
+#[test]
+fn an_interactive_session_continues_through_the_provider_session_id() {
+    let stack = stack("gemini_follow_up", ScriptedRunner::new(COMPLETED));
+    let Launch::Started(record) = stack
+        .manager
+        .start(StartRequest {
+            auto_close: Some(false),
+            ..request(&stack.project_id)
+        })
+        .unwrap()
+    else {
+        panic!("session must start");
+    };
+    wait_until(&stack, &record.id, |session| session.turns == 1);
+    assert_eq!(
+        stack.manager.get(&record.id).unwrap().status,
+        SessionStatus::Running
+    );
+    stack
+        .manager
+        .reply(&record.id, &serde_json::json!({ "text": FOLLOW_UP }))
+        .unwrap();
+    let session = wait_until(&stack, &record.id, |session| session.turns == 2);
+    assert_eq!(session.status, SessionStatus::Running);
+    let usage = session.usage.expect("usage accumulates");
+    assert_eq!((usage.input, usage.output), (200, 60));
+    {
+        let processes = stack.runner.specs.lock().unwrap();
+        assert_eq!(processes.len(), 2);
+        let resume = processes[1]
+            .args
+            .iter()
+            .position(|argument| argument == "--resume")
+            .expect("the second process resumes");
+        assert_eq!(processes[1].args[resume + 1], PROVIDER_SESSION_ID);
+    }
+    stack.manager.cancel(&record.id).unwrap();
+    wait_until(&stack, &record.id, |session| {
+        session.status == SessionStatus::Cancelled
+    });
+}
+
+/// New: a session resumed from a finished one starts its first process on `--resume <id>`.
+#[test]
+fn a_resumed_session_passes_the_stored_provider_session_id() {
+    let stack = stack("gemini_resume", ScriptedRunner::new(COMPLETED));
+    let parent = run_to_end(&stack);
+    assert_eq!(parent.status, SessionStatus::Done);
+    let child = run_request_to_end(
+        &stack,
+        StartRequest {
+            resume_from: Some(parent.id.clone()),
+            ..request(&stack.project_id)
+        },
+    );
+    assert_eq!(child.status, SessionStatus::Done);
+    let processes = stack.runner.specs.lock().unwrap();
+    let args = &processes[processes.len() - 1].args;
+    let resume = args
+        .iter()
+        .position(|argument| argument == "--resume")
+        .unwrap();
+    assert_eq!(args[resume + 1], PROVIDER_SESSION_ID);
 }
 
 /// New: the executable a launch runs is the one the diagnostics probe, a `.cmd` shim included.
