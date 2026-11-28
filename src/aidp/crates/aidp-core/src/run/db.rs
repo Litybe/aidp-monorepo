@@ -1,14 +1,19 @@
 //! The run tables of the state database: the one place run state is read and written.
 
+use super::cold::{self, Split};
 use super::import::ensure_imported;
 use super::{overall_status, RunState, RunStatus, StageState};
 use crate::clock::{Clock, SystemClock};
 use crate::models::constants::messages::FAILED_TO_READ_RUN_STATE;
+use crate::models::constants::run_cold::{
+    NO_REQUEST, RUNS_WITH_COLD, RUN_FULL_COLUMNS, RUN_SUMMARY_COLUMNS, SELECT_RUN_DATA_COLD,
+    SELECT_RUN_DATA_NATIVE_COLD, UPSERT_RUN_COLD,
+};
 use crate::models::constants::run_sql::*;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
+use crate::models::run_summary::RunSummary;
 use aidp_state::StateDb;
-use anyhow::Context;
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,15 +146,17 @@ pub fn update_with<T>(
     apply: impl FnOnce(&mut RunState) -> anyhow::Result<T>,
 ) -> anyhow::Result<(RunState, T)> {
     database.write(|transaction| {
-        let stored: String = transaction
-            .query_row(SELECT_RUN_DATA, [run_id], |row| row.get(0))
+        let (stored, cold_state): (String, Option<String>) = transaction
+            .query_row(SELECT_RUN_DATA_COLD, [run_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()?
             .ok_or_else(|| run_not_found(run_id))?;
-        let mut state: RunState =
-            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let mut state = cold::join_state(&stored, cold_state.as_deref())?;
         let result = apply(&mut state)?;
-        if serde_json::to_string(&state).context("serializing the run state")? != stored {
-            write_run_row(transaction, &state, None, now_ms())?;
+        let split = cold::split(&state, None)?;
+        if split.data != stored || !same_cold_state(&split, cold_state.as_deref()) {
+            write_split(transaction, &state, None, &split, now_ms())?;
         }
         Ok((state, result))
     })
@@ -177,20 +184,29 @@ pub fn update_native_journaled<T>(
     ) -> anyhow::Result<(NativeColumns, T)>,
 ) -> anyhow::Result<(RunState, T)> {
     database.write(|transaction| {
-        let (stored, native): (String, Option<String>) = transaction
-            .query_row(SELECT_RUN_DATA_AND_NATIVE, [run_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+        let (stored, native, request, cold_state): (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = transaction
+            .query_row(SELECT_RUN_DATA_NATIVE_COLD, [run_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .optional()?
             .ok_or_else(|| run_not_found(run_id))?;
-        let mut state: RunState =
-            serde_json::from_str(&stored).context("parsing a stored run state")?;
+        let mut state = cold::join_state(&stored, cold_state.as_deref())?;
+        let joined = cold::join_native(native.clone(), request.as_deref());
         let mut journal = Vec::new();
-        let (columns, result) = apply(&mut state, native.as_deref(), &mut journal)?;
-        let unchanged = native.as_deref() == Some(columns.json.as_str())
-            && serde_json::to_string(&state).context("serializing the run state")? == stored;
+        let (columns, result) = apply(&mut state, joined.as_deref(), &mut journal)?;
+        let split = cold::split(&state, Some(&columns.json))?;
+        let unchanged = native == split.native
+            && request.as_deref().unwrap_or(NO_REQUEST)
+                == split.request.as_deref().unwrap_or(NO_REQUEST)
+            && split.data == stored
+            && same_cold_state(&split, cold_state.as_deref());
         if !unchanged {
-            write_run_row(transaction, &state, Some(&columns), now_ms())?;
+            write_split(transaction, &state, Some(&columns), &split, now_ms())?;
         }
         write_journal(transaction, run_id, &journal)?;
         Ok((state, result))
@@ -209,10 +225,25 @@ pub fn update_state<T>(
     Ok(result)
 }
 
+fn same_cold_state(split: &Split, stored: Option<&str>) -> bool {
+    cold::cold_state_value(Some(&split.state)) == cold::cold_state_value(stored)
+}
+
 fn write_run_row(
     transaction: &Transaction,
     state: &RunState,
     native: Option<&NativeColumns>,
+    updated_at_ms: i64,
+) -> anyhow::Result<()> {
+    let split = cold::split(state, native.map(|columns| columns.json.as_str()))?;
+    write_split(transaction, state, native, &split, updated_at_ms)
+}
+
+fn write_split(
+    transaction: &Transaction,
+    state: &RunState,
+    native: Option<&NativeColumns>,
+    split: &Split,
     updated_at_ms: i64,
 ) -> anyhow::Result<()> {
     let existing = transaction
@@ -230,7 +261,7 @@ fn write_run_row(
             columns.status.clone(),
             columns.is_final,
             columns.ended_at.as_deref().and_then(millis_of),
-            Some(columns.json.clone()),
+            split.native.clone(),
         ),
         (None, Some((status, is_final, ended, true))) => (status, is_final, ended, None),
         (None, _) => {
@@ -272,9 +303,13 @@ fn write_run_row(
             ended_at_ms,
             cost_usd,
             tokens_billable,
-            serde_json::to_string(state).context("serializing the run state")?,
+            split.data,
             native_json,
         ],
+    )?;
+    transaction.execute(
+        UPSERT_RUN_COLD,
+        params![state.run_id, split.request, split.state],
     )?;
     write_stage_rows(transaction, state)
 }
@@ -382,22 +417,8 @@ fn write_journal(
     Ok(())
 }
 
-fn record_of(row: &Row) -> rusqlite::Result<(String, RunRecordParts)> {
-    Ok((
-        row.get(1)?,
-        (
-            row.get(2)?,
-            row.get(3)?,
-            row.get(4)?,
-            row.get(5)?,
-            row.get(6)?,
-            row.get(7)?,
-            row.get(8)?,
-        ),
-    ))
-}
-
 type RunRecordParts = (
+    String,
     Option<String>,
     String,
     bool,
@@ -405,20 +426,37 @@ type RunRecordParts = (
     i64,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
-fn build(data: String, parts: RunRecordParts) -> anyhow::Result<RunRecord> {
-    let (native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance) = parts;
-    let state: RunState = serde_json::from_str(&data).context("parsing a stored run state")?;
+fn record_of(row: &Row) -> rusqlite::Result<RunRecordParts> {
+    Ok((
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+        row.get(9)?,
+        row.get(10)?,
+    ))
+}
+
+fn build(parts: RunRecordParts) -> anyhow::Result<RunRecord> {
+    let (data, native, status, is_final, revision, updated_at_ms, pixellab, balance, request, cold) =
+        parts;
     Ok(RunRecord {
-        state,
-        native,
+        state: cold::join_state(&data, cold.as_deref())?,
+        native: cold::join_native(native, request.as_deref()),
         status,
         is_final,
         revision,
         updated_at_ms,
         pixellab,
-        pixellab_balance,
+        pixellab_balance: balance,
     })
 }
 
@@ -427,18 +465,46 @@ fn select_records(
     clause: &str,
     arguments: &[&dyn rusqlite::ToSql],
 ) -> anyhow::Result<Vec<RunRecord>> {
-    let sql = format!("SELECT {RUN_COLUMNS} FROM runs {clause}");
+    let sql = format!("SELECT {RUN_FULL_COLUMNS} FROM {RUNS_WITH_COLD} {clause}");
     let mut statement = connection.prepare_cached(&sql)?;
     let rows = statement.query_map(arguments, record_of)?;
     let mut records = Vec::new();
     for row in rows {
-        let (data, parts) = row?;
-        match build(data, parts) {
+        match build(row?) {
             Ok(record) => records.push(record),
             Err(error) => tracing::warn!(%error, "a stored run state is unreadable"),
         }
     }
     Ok(records)
+}
+
+fn select_summaries(
+    connection: &Connection,
+    clause: &str,
+    arguments: &[&dyn rusqlite::ToSql],
+) -> anyhow::Result<Vec<RunSummary>> {
+    let sql = format!("SELECT {RUN_SUMMARY_COLUMNS} FROM {RUNS_WITH_COLD} {clause}");
+    let mut statement = connection.prepare_cached(&sql)?;
+    let rows = statement.query_map(arguments, |row| {
+        let request: Option<String> = row.get(14)?;
+        Ok(RunSummary {
+            run_id: row.get(0)?,
+            pipeline_id: row.get(1)?,
+            repo: row.get(2)?,
+            feature: row.get(3)?,
+            status: row.get(4)?,
+            is_final: row.get(5)?,
+            revision: row.get(6)?,
+            updated_at_ms: row.get(7)?,
+            started_at: row.get(8)?,
+            ended_at_ms: row.get(9)?,
+            cost_usd: row.get(10)?,
+            tokens_billable: row.get(11)?,
+            vault_root: row.get(12)?,
+            native: cold::join_native(row.get(13)?, request.as_deref()),
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The run `run_id`, by primary key.
@@ -447,6 +513,17 @@ pub fn find(database: &StateDb, run_id: &str) -> anyhow::Result<Option<RunRecord
         Ok(select_records(connection, "WHERE run_id = ?1", &[&run_id])?
             .into_iter()
             .next())
+    })
+}
+
+/// The columns and daemon view of run `run_id`, without its state document.
+pub fn find_summary(database: &StateDb, run_id: &str) -> anyhow::Result<Option<RunSummary>> {
+    database.read(|connection| {
+        Ok(
+            select_summaries(connection, "WHERE run_id = ?1", &[&run_id])?
+                .into_iter()
+                .next(),
+        )
     })
 }
 
@@ -490,8 +567,23 @@ pub fn revision_by_dir(database: &StateDb, run_dir: &Path) -> anyhow::Result<Opt
     })
 }
 
-/// Runs matching `filter`, newest first.
+/// Runs matching `filter`, newest first, each with its full state.
 pub fn list(database: &StateDb, filter: &RunFilter) -> anyhow::Result<Vec<RunRecord>> {
+    list_with(database, filter, select_records)
+}
+
+/// [`list`] reading the columns and the daemon view only, never the stored state document.
+pub fn list_summaries(database: &StateDb, filter: &RunFilter) -> anyhow::Result<Vec<RunSummary>> {
+    list_with(database, filter, select_summaries)
+}
+
+type SelectRows<T> = fn(&Connection, &str, &[&dyn rusqlite::ToSql]) -> anyhow::Result<Vec<T>>;
+
+fn list_with<T>(
+    database: &StateDb,
+    filter: &RunFilter,
+    select: SelectRows<T>,
+) -> anyhow::Result<Vec<T>> {
     let mut clauses: Vec<&str> = Vec::new();
     let mut arguments: Vec<&dyn rusqlite::ToSql> = Vec::new();
     if let Some(repo) = &filter.repo {
@@ -536,22 +628,22 @@ pub fn list(database: &StateDb, filter: &RunFilter) -> anyhow::Result<Vec<RunRec
         "{where_clause}ORDER BY started_at_ms DESC, run_id DESC LIMIT ?{}",
         arguments.len()
     );
-    database.read(|connection| select_records(connection, &clause, &arguments))
+    database.read(|connection| select(connection, &clause, &arguments))
 }
 
 /// The daemon runs that are not final, and the final ones no listing reported yet (reported
 /// here: they are marked, so the next call omits them). Newest first; a second value tells
 /// which of the returned records were final.
-pub fn list_unsettled(database: &StateDb) -> anyhow::Result<Vec<RunRecord>> {
+pub fn list_unsettled(database: &StateDb) -> anyhow::Result<Vec<RunSummary>> {
     let clause = format!("WHERE {UNSETTLED_CLAUSE} ORDER BY started_at_ms DESC, run_id DESC");
-    let peek = database.read(|connection| select_records(connection, &clause, &[]))?;
+    let peek = database.read(|connection| select_summaries(connection, &clause, &[]))?;
     if peek.iter().all(|record| !record.is_final) {
         return Ok(peek);
     }
     database.write(|transaction| {
-        let records = select_records(transaction, &clause, &[])?;
+        let records = select_summaries(transaction, &clause, &[])?;
         for record in records.iter().filter(|record| record.is_final) {
-            transaction.execute(MARK_REPORTED, [&record.state.run_id])?;
+            transaction.execute(MARK_REPORTED, [&record.run_id])?;
         }
         Ok(records)
     })
@@ -563,9 +655,9 @@ pub fn list_ended_since(
     repo: &str,
     since_ms: i64,
     limit: usize,
-) -> anyhow::Result<Vec<RunRecord>> {
+) -> anyhow::Result<Vec<RunSummary>> {
     database.read(|connection| {
-        select_records(
+        select_summaries(
             connection,
             "WHERE native IS NOT NULL AND repo = ?1 AND ended_at_ms >= ?2 ORDER BY ended_at_ms DESC LIMIT ?3",
             &[&repo, &since_ms, &(limit as i64)],

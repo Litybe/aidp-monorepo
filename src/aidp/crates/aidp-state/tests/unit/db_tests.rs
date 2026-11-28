@@ -664,3 +664,85 @@ fn ticket_cold_triggers_queue_only_changed_text_and_vacuum_keeps_cold_rows() {
         assert_eq!(found, body);
     }
 }
+
+const RUN_COLD_MIGRATION_INDEX: usize = 18;
+const RUN_TRIGGERS: [&str; 2] = ["runs_journal_cleanup", "runs_cold_cleanup"];
+const SEED_RUN_BODY: &str = "INSERT INTO runs (run_id, pipeline_id, run_dir, workspace_root, status, started_at, started_at_ms, updated_at_ms, data, native) VALUES (?1, 'p', '/r', '/w', 'running', 't', 1, 1, ?2, ?3)";
+const SELECT_RUN_COLD: &str = "SELECT r.data, r.native, c.request, c.state FROM runs r LEFT JOIN run_cold c ON c.run = r.num WHERE r.run_id = ?1";
+const OLD_RUN_DATA: &str = r#"{"run_id":"a","inputs":{"prompt":"hi"},"plan":[["x"]],"stages":[],"knowledge_snapshot":{"entries":["n"]},"init_warnings":["w"],"cost":null}"#;
+const OLD_RUN_NATIVE: &str = r#"{"runId":"a","status":"running","request":{"projectId":"p","templateId":"t"},"plan":[["x"]]}"#;
+
+#[test]
+fn old_runs_move_their_launch_data_to_the_cold_table_and_keep_every_index_and_trigger() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..RUN_COLD_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, RUN_COLD_MIGRATION_INDEX)
+        .unwrap();
+    for (id, data, native) in [
+        ("a", OLD_RUN_DATA, Some(OLD_RUN_NATIVE)),
+        ("b", "not json", Some("also not json")),
+        ("c", "{\"run_id\":\"c\"}", None),
+    ] {
+        connection
+            .execute(SEED_RUN_BODY, rusqlite::params![id, data, native])
+            .unwrap();
+    }
+    migrate(&mut connection).unwrap();
+    let read = |id: &str| -> (String, Option<String>, Option<String>, Option<String>) {
+        connection
+            .query_row(SELECT_RUN_COLD, [id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+    };
+    let (data, native, request, state) = read("a");
+    assert_eq!(data, r#"{"run_id":"a","stages":[],"cost":null}"#);
+    assert_eq!(
+        native.as_deref(),
+        Some(r#"{"runId":"a","status":"running","plan":[["x"]]}"#)
+    );
+    assert_eq!(
+        request.as_deref(),
+        Some(r#"{"projectId":"p","templateId":"t"}"#)
+    );
+    assert_eq!(
+        state.as_deref(),
+        Some(
+            r#"{"inputs":{"prompt":"hi"},"plan":[["x"]],"knowledge_graph":null,"knowledge_snapshot":{"entries":["n"]},"init_warnings":["w"]}"#
+        )
+    );
+    assert_eq!(
+        read("b"),
+        ("not json".into(), Some("also not json".into()), None, None)
+    );
+    let (data, native, request, _) = read("c");
+    assert_eq!(
+        (data.as_str(), native, request.as_deref()),
+        ("{\"run_id\":\"c\"}", None, Some("null"))
+    );
+    for index in RUN_INDEXES {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+    for trigger in RUN_TRIGGERS {
+        let found: i64 = connection
+            .query_row(TRIGGER_EXISTS, [trigger], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{trigger}");
+    }
+    connection
+        .execute("DELETE FROM runs WHERE run_id = 'a'", [])
+        .unwrap();
+    connection.execute_batch("VACUUM").unwrap();
+    let cold: i64 = connection
+        .query_row("SELECT COUNT(*) FROM run_cold", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cold, 1);
+    let (_, _, request, _) = read("c");
+    assert_eq!(request.as_deref(), Some("null"));
+}

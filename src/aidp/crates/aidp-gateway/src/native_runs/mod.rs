@@ -50,8 +50,9 @@ use aidp_core::clock::SystemClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::{Git, GitCli};
 use aidp_core::id::SystemIdGen;
-use aidp_core::models::run_record::{RunFilter, RunRecord};
+use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::RunPorts;
+use aidp_core::models::run_summary::RunSummary;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
@@ -299,7 +300,7 @@ impl NativeRunManager {
     }
 }
 
-fn view_of(record: &RunRecord) -> Option<NativeRunView> {
+fn view_of(record: &RunSummary) -> Option<NativeRunView> {
     serde_json::from_str(record.native.as_deref()?).ok()
 }
 
@@ -588,7 +589,7 @@ impl NativeRunManager {
             return Some(found.store.view());
         }
         let database = self.deps.database().ok()?;
-        let record = run::find(&database, run_id).ok()??;
+        let record = run::find_summary(&database, run_id).ok()??;
         view_of(&record)
     }
 
@@ -601,7 +602,7 @@ impl NativeRunManager {
             with_native: true,
             ..RunFilter::default()
         };
-        run::list(&database, &filter)
+        run::list_summaries(&database, &filter)
             .unwrap_or_default()
             .iter()
             .filter_map(|record| self.live_or_stored(record))
@@ -616,7 +617,7 @@ impl NativeRunManager {
             return found;
         };
         for record in run::list_unsettled(&database).unwrap_or_default() {
-            let in_memory = lock(&self.live).contains_key(&record.state.run_id);
+            let in_memory = lock(&self.live).contains_key(&record.run_id);
             let Some(view) = self.live_or_stored(&record) else {
                 continue;
             };
@@ -629,8 +630,8 @@ impl NativeRunManager {
         found
     }
 
-    fn live_or_stored(&self, record: &RunRecord) -> Option<NativeRunView> {
-        if let Some(found) = lock(&self.live).get(&record.state.run_id) {
+    fn live_or_stored(&self, record: &RunSummary) -> Option<NativeRunView> {
+        if let Some(found) = lock(&self.live).get(&record.run_id) {
             return Some(found.store.view());
         }
         view_of(record)

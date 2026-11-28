@@ -35,6 +35,7 @@ pub mod run_import_report;
 pub mod run_journal_entry;
 pub mod run_record;
 pub mod run_state;
+pub mod run_summary;
 pub mod scope;
 pub mod skill_frontmatter;
 pub mod source_weights;
