@@ -60,6 +60,46 @@ pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<bool> 
     Ok(changed)
 }
 
+/// Upserts `record` and appends the journal row of the transition in one write.
+pub fn save_transition(
+    database: &StateDb,
+    record: &SessionRecord,
+    from: SessionStatus,
+    event: &str,
+    at: &str,
+) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        transaction.execute(
+            INSERT_TRANSITION,
+            params![
+                TRANSITION_ENTITY_SESSION,
+                record.id,
+                from.as_str(),
+                event,
+                record.status.as_str(),
+                at
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// The journaled `(from, event, to)` rows of session `id`, oldest first.
+pub fn transitions_of(database: &StateDb, id: &str) -> Vec<(String, String, String)> {
+    database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_TRANSITIONS)?;
+            let rows = statement
+                .query_map([TRANSITION_ENTITY_SESSION, id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default()
+}
+
 fn decode(text: String) -> Option<SessionRecord> {
     serde_json::from_str(&text)
         .map_err(|error| tracing::warn!(%error, "stored session unreadable"))

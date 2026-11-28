@@ -20,6 +20,8 @@ use crate::models::enums::{
     MessageRole, PermissionMode, SessionEventKind, SessionKind, SessionStatus, StreamMessageType,
     TextBlockType,
 };
+use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
+use crate::models::SessionMachineState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
@@ -34,6 +36,7 @@ use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{
     apply_task_result, apply_task_tool_use, context_usage, record_compaction,
 };
+use crate::session_machine::SessionMachine;
 use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
@@ -48,6 +51,7 @@ use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
 #[cfg(test)]
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
+use aidp_fsm::Machine;
 use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1175,12 +1179,20 @@ impl SessionManager {
         let mut index = HashMap::new();
         for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
             if rec.status == SessionStatus::Running {
-                rec.status = SessionStatus::Orphaned;
-                if rec.ended_at.is_none() {
-                    rec.ended_at = Some(now_iso());
-                }
-                if let Err(error) = crate::session_db::save(&database, &rec) {
-                    error!("cannot save session {}: {error:#}", rec.id);
+                let from = rec.status;
+                let event = SessionEvent::DaemonRestarted { resumable: false };
+                if apply_machine(&mut rec, event).is_ok() {
+                    let saved = crate::session_db::save_transition(
+                        &database,
+                        &rec,
+                        from,
+                        event.tag(),
+                        &now_iso(),
+                    );
+                    if let Err(error) = saved {
+                        error!("cannot save session {}: {error:#}", rec.id);
+                    }
+                    bus.emit(EVENT_UPDATED, Self::summary(&rec));
                 }
                 continue;
             }
@@ -1380,27 +1392,63 @@ impl SessionManager {
         }
     }
 
-    /// Mutate a record under the index lock, then persist a snapshot of it.
+    /// Mutate a record, then persist it, all under the index lock so saves keep mutation order.
     fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
-        let mut work = Some(f);
-        let cached = {
+        let result = {
             let mut idx = lock(&self.index);
-            idx.get_mut(id).and_then(|rec| {
-                let result = (work.take()?)(rec);
-                Some((result, rec.clone()))
-            })
-        };
-        let (result, snapshot) = match cached {
-            Some(done) => done,
-            None => {
+            if let Some(rec) = idx.get_mut(id) {
+                let result = f(rec);
+                self.save(rec);
+                result
+            } else {
                 let mut rec = crate::session_db::get(&self.database, id)?;
-                let result = (work.take()?)(&mut rec);
-                (result, rec)
+                let result = f(&mut rec);
+                self.save(&rec);
+                result
             }
         };
-        self.save(&snapshot);
         self.evict_if_idle(id);
         Some(result)
+    }
+
+    /// Runs `event` through the session machine, then saves the record and journals the move under the index lock.
+    /// `None` when the session does not exist; a rejection changes nothing.
+    fn transition(
+        &self,
+        id: &str,
+        event: SessionEvent,
+        extra: impl FnOnce(&mut SessionRecord),
+    ) -> Option<Result<Vec<SessionEffect>, SessionReject>> {
+        let outcome = {
+            let mut idx = lock(&self.index);
+            let cached = idx.contains_key(id);
+            let mut rec = match idx.get(id) {
+                Some(rec) => rec.clone(),
+                None => crate::session_db::get(&self.database, id)?,
+            };
+            let from = rec.status;
+            let effects = match apply_machine(&mut rec, event) {
+                Ok(effects) => effects,
+                Err(reject) => return Some(Err(reject)),
+            };
+            extra(&mut rec);
+            let saved = crate::session_db::save_transition(
+                &self.database,
+                &rec,
+                from,
+                event.tag(),
+                &now_iso(),
+            );
+            if let Err(error) = saved {
+                error!("cannot save session {}: {error:#}", rec.id);
+            }
+            if cached {
+                idx.insert(id.to_string(), rec);
+            }
+            effects
+        };
+        self.evict_if_idle(id);
+        Some(Ok(outcome))
     }
 
     /// Drops a final record that no live session uses from the in-memory index.
@@ -2215,19 +2263,17 @@ impl SessionManager {
     fn finish(self: &Arc<Self>, id: &str, live: &Live, code: Option<i32>) {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
-        let rec = self.update(id, |r| {
-            if r.status == SessionStatus::Running {
-                r.status = if code == Some(0) && !err {
-                    SessionStatus::Done
-                } else {
-                    SessionStatus::Failed
-                };
-            }
+        let success = code == Some(0) && !err;
+        let record_exit = |r: &mut SessionRecord| {
             r.exit_code = code;
-            r.ended_at = Some(now_iso());
+            r.ended_at.get_or_insert_with(now_iso);
             r.pending_question = None;
-            r.clone()
-        });
+        };
+        let moved = self.transition(id, SessionEvent::Exited { success }, record_exit);
+        if matches!(moved, Some(Err(_))) {
+            self.update(id, record_exit);
+        }
+        let rec = self.snapshot(id);
         lock(&self.live).remove(id);
         lock(&self.session_writer_groups).remove(id);
         self.evict_if_idle(id);
@@ -3254,8 +3300,14 @@ impl SessionManager {
     pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
         drop(lock(&live.stdin).take());
-        Self::cancel_agent(&live)?;
-        self.update(id, |r| r.status = SessionStatus::Cancelled);
+        let effects = match self.transition(id, SessionEvent::Cancel, |_| {}) {
+            Some(Ok(effects)) => effects,
+            _ => return Ok(()),
+        };
+        if kills_agent(&effects) {
+            Self::cancel_agent(&live)?;
+        }
+        self.emit_updated(id);
         Ok(())
     }
 
@@ -3323,10 +3375,10 @@ impl SessionManager {
                 let failures = &failures;
                 scope.spawn(move || match Self::cancel_agent(live) {
                     Ok(()) => {
-                        self.update(id, |record| {
-                            record.status = SessionStatus::Orphaned;
-                            record.ended_at = Some(now_iso());
-                        });
+                        let event = SessionEvent::DaemonRestarted { resumable: false };
+                        if matches!(self.transition(id, event, |_| {}), Some(Ok(_))) {
+                            self.emit_updated(id);
+                        }
                         lock(&live.handle).take();
                     }
                     Err(error) => {
@@ -3341,9 +3393,37 @@ impl SessionManager {
     }
 }
 
+fn apply_machine(
+    record: &mut SessionRecord,
+    event: SessionEvent,
+) -> Result<Vec<SessionEffect>, SessionReject> {
+    let state = SessionMachineState {
+        status: record.status,
+        resumed: false,
+    };
+    let (next, effects) = SessionMachine::advance(state, event)?;
+    record.status = next.status;
+    if next.status.is_final() && record.ended_at.is_none() {
+        record.ended_at = Some(now_iso());
+    }
+    Ok(effects)
+}
+
+/// True when the effects ask to kill the agent; the other effects need no handler yet.
+fn kills_agent(effects: &[SessionEffect]) -> bool {
+    effects.iter().any(|effect| match effect {
+        SessionEffect::KillAgent => true,
+        SessionEffect::SpawnAgent | SessionEffect::NotifyEnded(_) => false,
+    })
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/sessions_tests.rs"]
 mod sessions_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_transition_tests.rs"]
+mod session_transition_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/hosted_permissions_tests.rs"]
