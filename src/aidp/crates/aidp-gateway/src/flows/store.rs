@@ -343,12 +343,9 @@ impl FlowStore {
             Ok(flows)
         })?;
         for (repo, key) in &purged {
-            let reports = self.flow_dir(repo, key).join(REPORTS_DIR);
-            match std::fs::remove_dir_all(&reports) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    tracing::warn!(%error, key, "flow reports not removed");
-                }
-                _ => {}
+            if !repo.is_empty() && !key.is_empty() {
+                let reports = self.flow_dir(repo, key).join(REPORTS_DIR);
+                crate::purge_paths::remove_dir(&reports, REPORTS_DIR, false);
             }
         }
         Ok(purged.into_iter().map(|(_, key)| key).collect())
