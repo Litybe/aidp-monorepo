@@ -1179,16 +1179,9 @@ impl SessionManager {
         let mut index = HashMap::new();
         for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
             if rec.status.is_live() {
-                let from = rec.status;
                 let event = SessionEvent::DaemonRestarted { resumable: false };
                 if apply_machine(&mut rec, event).is_ok() {
-                    let saved = crate::session_db::save_transition(
-                        &database,
-                        &rec,
-                        from,
-                        event.tag(),
-                        &now_iso(),
-                    );
+                    let saved = crate::session_db::save_transition(&database, &rec, event);
                     if let Err(error) = saved {
                         error!("cannot save session {}: {error:#}", rec.id);
                     }
@@ -1426,19 +1419,12 @@ impl SessionManager {
                 Some(rec) => rec.clone(),
                 None => crate::session_db::get(&self.database, id)?,
             };
-            let from = rec.status;
             let effects = match apply_machine(&mut rec, event) {
                 Ok(effects) => effects,
                 Err(reject) => return Some(Err(reject)),
             };
             extra(&mut rec);
-            let saved = crate::session_db::save_transition(
-                &self.database,
-                &rec,
-                from,
-                event.tag(),
-                &now_iso(),
-            );
+            let saved = crate::session_db::save_transition(&self.database, &rec, event);
             if let Err(error) = saved {
                 error!("cannot save session {}: {error:#}", rec.id);
             }

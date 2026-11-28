@@ -1,7 +1,7 @@
 //! The `sessions` table of the state database: where session records live once written.
 
 use crate::models::constants::session_sql::*;
-use crate::models::enums::SessionStatus;
+use crate::models::enums::{SessionEvent, SessionStatus};
 use crate::models::SessionQuery;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
@@ -64,40 +64,53 @@ pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<bool> 
 pub fn save_transition(
     database: &StateDb,
     record: &SessionRecord,
-    from: SessionStatus,
-    event: &str,
-    at: &str,
+    event: SessionEvent,
 ) -> anyhow::Result<()> {
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
         transaction.execute(
             INSERT_TRANSITION,
             params![
-                TRANSITION_ENTITY_SESSION,
+                TRANSITION_KIND_SESSION,
                 record.id,
-                from.as_str(),
-                event,
-                record.status.as_str(),
-                at
+                event.code(),
+                record.status.code(),
+                chrono::Utc::now().timestamp_millis()
             ],
         )?;
         Ok(())
     })
 }
 
-/// The journaled `(from, event, to)` rows of session `id`, oldest first.
-pub fn transitions_of(database: &StateDb, id: &str) -> Vec<(String, String, String)> {
-    database
+/// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.
+pub fn transitions_of(
+    database: &StateDb,
+    id: &str,
+) -> Vec<(Option<SessionStatus>, &'static str, SessionStatus)> {
+    let rows = database
         .read(|connection| {
             let mut statement = connection.prepare_cached(SELECT_TRANSITIONS)?;
             let rows = statement
-                .query_map([TRANSITION_ENTITY_SESSION, id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                .query_map(params![TRANSITION_KIND_SESSION, id], |row| {
+                    Ok((row.get::<_, u8>(0)?, row.get::<_, u8>(1)?))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut from = None;
+    let mut journal = Vec::new();
+    for (event, to) in rows {
+        let (Some(tag), Some(to)) = (
+            SessionEvent::tag_of_code(event),
+            SessionStatus::from_code(to),
+        ) else {
+            continue;
+        };
+        journal.push((from, tag, to));
+        from = Some(to);
+    }
+    journal
 }
 
 fn decode(text: String) -> Option<SessionRecord> {
@@ -130,7 +143,10 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
 }
 
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
-    database.write(|transaction| Ok(transaction.execute(DELETE_SESSION, [id])? > 0))
+    database.write(|transaction| {
+        transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
+        Ok(transaction.execute(DELETE_SESSION, [id])? > 0)
+    })
 }
 
 pub fn count(database: &StateDb) -> usize {

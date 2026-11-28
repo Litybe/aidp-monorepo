@@ -63,6 +63,37 @@ impl SessionStatus {
         )
     }
 
+    /// The stable journal number of this status; never renumber.
+    pub const fn code(self) -> u8 {
+        match self {
+            SessionStatus::Queued => 1,
+            SessionStatus::Starting => 2,
+            SessionStatus::Running => 3,
+            SessionStatus::WaitingUser => 4,
+            SessionStatus::Cancelling => 5,
+            SessionStatus::Done => 6,
+            SessionStatus::Failed => 7,
+            SessionStatus::Cancelled => 8,
+            SessionStatus::Orphaned => 9,
+        }
+    }
+
+    /// The status journaled under `code`, if any.
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(SessionStatus::Queued),
+            2 => Some(SessionStatus::Starting),
+            3 => Some(SessionStatus::Running),
+            4 => Some(SessionStatus::WaitingUser),
+            5 => Some(SessionStatus::Cancelling),
+            6 => Some(SessionStatus::Done),
+            7 => Some(SessionStatus::Failed),
+            8 => Some(SessionStatus::Cancelled),
+            9 => Some(SessionStatus::Orphaned),
+            _ => None,
+        }
+    }
+
     /// The variant whose wire value is `text`, if any.
     pub fn parse(text: &str) -> Option<Self> {
         [

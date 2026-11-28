@@ -38,14 +38,7 @@ fn cancel_after_done_is_rejected_and_keeps_done() {
     assert_eq!(rejected, Some(Err(SessionReject::Terminal)));
     assert_eq!(status_of(&manager, &id), SessionStatus::Done);
     let journal = crate::session_db::transitions_of(&manager.database, &id);
-    assert_eq!(
-        journal,
-        vec![(
-            SessionStatus::Running.as_str().to_string(),
-            EXITED_TAG.to_string(),
-            SessionStatus::Done.as_str().to_string()
-        )]
-    );
+    assert_eq!(journal, vec![(None, EXITED_TAG, SessionStatus::Done)]);
 }
 
 /// A cancel keeps the session cancelling until the agent exits, then it ends cancelled.
@@ -64,15 +57,11 @@ fn cancel_then_exit_journals_cancelling_then_cancelled() {
     assert_eq!(
         journal,
         vec![
+            (None, CANCEL_TAG, SessionStatus::Cancelling),
             (
-                SessionStatus::Running.as_str().to_string(),
-                CANCEL_TAG.to_string(),
-                SessionStatus::Cancelling.as_str().to_string()
-            ),
-            (
-                SessionStatus::Cancelling.as_str().to_string(),
-                EXITED_TAG.to_string(),
-                SessionStatus::Cancelled.as_str().to_string()
+                Some(SessionStatus::Cancelling),
+                EXITED_TAG,
+                SessionStatus::Cancelled
             )
         ]
     );
