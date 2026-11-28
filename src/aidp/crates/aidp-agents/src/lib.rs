@@ -30,6 +30,7 @@ pub use models::mcp_configuration::McpConfiguration;
 pub use models::mcp_server_config::McpServerConfig;
 pub use models::probe_command::ProbeCommand;
 pub use models::provider_entry::ProviderEntry;
+pub use models::provider_layout::ProviderLayout;
 pub use models::rate_limit_window::RateLimitWindow;
 pub use models::resolve_request::ResolveRequest;
 pub use models::token_usage::TokenUsage;

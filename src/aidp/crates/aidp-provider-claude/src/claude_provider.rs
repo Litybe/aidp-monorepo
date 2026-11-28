@@ -13,7 +13,7 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, PermissionPolicy, ProbeCommand,
+    ExternalSessionSummary, PermissionPolicy, ProbeCommand, ProviderLayout,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -21,7 +21,10 @@ use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::constants::claude_workspace::{LOCAL_SETTINGS_FILE, WORKSPACE_DIR};
+use crate::models::constants::claude_workspace::{
+    HOME_AGENTS_DIR, HOME_COMMANDS_DIR, HOME_SETTINGS_FILE, HOME_SKILLS_DIR, HOME_TRANSCRIPTS_DIR,
+    LOCAL_SETTINGS_FILE, TRANSCRIPTS_ENV, WORKSPACE_DIR,
+};
 use crate::models::enums::{
     ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
     TextBlockType,
@@ -679,6 +682,18 @@ impl AgentProvider for ClaudeCodeProvider {
         Some(WORKSPACE_DIR.to_string())
     }
 
+    fn layout(&self) -> ProviderLayout {
+        let own = |path: &str| Some(path.to_string());
+        ProviderLayout {
+            agents_dir: own(HOME_AGENTS_DIR),
+            commands_dir: own(HOME_COMMANDS_DIR),
+            skills_dir: own(HOME_SKILLS_DIR),
+            settings_file: own(HOME_SETTINGS_FILE),
+            transcripts_dir: own(HOME_TRANSCRIPTS_DIR),
+            transcripts_env: own(TRANSCRIPTS_ENV),
+        }
+    }
+
     fn complete(&self, request: &CompletionRequest) -> Result<String, AgentError> {
         crate::claude_oneshot::complete(&self.program, request)
     }
@@ -733,3 +748,7 @@ impl AgentProvider for ClaudeCodeProvider {
 #[cfg(test)]
 #[path = "../tests/unit/claude_permissions_tests.rs"]
 mod claude_permissions_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_layout_tests.rs"]
+mod claude_layout_tests;

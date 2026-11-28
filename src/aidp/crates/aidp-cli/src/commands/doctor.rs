@@ -1,6 +1,6 @@
 use super::vault::collect_vault_status;
 use super::CommandOutput;
-use crate::ctx::{claude_agents_dir, Ctx, AGENTS_DIR, CLAUDE_DIR, SKILL_ROOT_ENV, TEMPLATES_DIR};
+use crate::ctx::{agents_dir, home_path, provider_layout, Ctx, SKILL_ROOT_ENV, TEMPLATES_DIR};
 use aidp_agents::PROVIDER_VERSION_ARG;
 use aidp_core::hooks::{RUN_SUMMARY_MARKER, SCOPE_CHECK_MARKER};
 use aidp_core::models::enums::SkillCompat;
@@ -30,7 +30,6 @@ const PROVIDERS_FIX: &str =
     "install the missing provider binary or fix its `program` in ~/.aidp/config.json";
 const EXTERNAL_BINARIES: [&str; 3] = ["gh", "git", "cargo"];
 const MAX_HEALTHY_FEATURE_NOTES: usize = 60;
-const SETTINGS_FILE: &str = "settings.json";
 const YAML_EXTENSIONS: [&str; 2] = ["yaml", "yml"];
 const MARKDOWN_EXTENSIONS: [&str; 1] = ["md"];
 const PIPELINE_SKILL_MARKER: &str = "ai-dev-pipeline";
@@ -112,14 +111,15 @@ impl DoctorCheck {
 
 pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
     let workspace = ctx.cwd_or(args.workspace_root);
-    let settings_path = ctx
-        .home
-        .as_ref()
-        .map(|h| h.join(CLAUDE_DIR).join(SETTINGS_FILE));
+    let layout = provider_layout();
+    let settings_path = home_path(ctx, layout.settings_file.clone());
     let mut checks: Vec<DoctorCheck> = Vec::new();
     checks.extend(install_checks(ctx));
     if let Some(sp) = &settings_path {
-        checks.extend(hook_checks(sp));
+        checks.extend(hook_checks(
+            sp,
+            layout.settings_file.as_deref().unwrap_or_default(),
+        ));
     }
     checks.push(pipeline_discover_check(ctx, &workspace));
     if let Some(sp) = &settings_path {
@@ -196,14 +196,15 @@ fn install_checks(ctx: &Ctx) -> Vec<DoctorCheck> {
             }),
         ));
     }
-    let ag_dir =
-        claude_agents_dir(ctx).unwrap_or_else(|| PathBuf::from(CLAUDE_DIR).join(AGENTS_DIR));
+    let layout = provider_layout();
+    let agents_relative = layout.agents_dir.unwrap_or_default();
+    let ag_dir = agents_dir(ctx).unwrap_or_else(|| PathBuf::from(&agents_relative));
     let ag_count = count_files(&ag_dir, &MARKDOWN_EXTENSIONS);
     checks.push(DoctorCheck::new(
         DoctorCheckName::Agents,
         ag_count > 0,
         format!("{} agent(s) at {}", ag_count, ag_dir.display()),
-        (ag_count == 0).then(|| "~/.claude/agents is empty — run /agent-new.".into()),
+        (ag_count == 0).then(|| format!("~/{agents_relative} is empty — run /agent-new.")),
     ));
     checks
 }
@@ -246,8 +247,8 @@ fn count_files(dir: &Path, extensions: &[&str]) -> usize {
         .count()
 }
 
-/// Hooks installed in `~/.claude/settings.json`.
-fn hook_checks(settings: &Path) -> Vec<DoctorCheck> {
+/// Hooks installed in the provider settings file, `settings_relative` under the home.
+fn hook_checks(settings: &Path, settings_relative: &str) -> Vec<DoctorCheck> {
     let installed = settings_has_aidp_hook(settings);
     vec![
         DoctorCheck::new(
@@ -258,7 +259,7 @@ fn hook_checks(settings: &Path) -> Vec<DoctorCheck> {
             } else {
                 format!("aidp hooks NOT found in {}", settings.display())
             },
-            (!installed).then(|| "Merge hooks/settings.example.json into ~/.claude/settings.json (bootstrap.ps1 does this).".into()),
+            (!installed).then(|| format!("Merge hooks/settings.example.json into ~/{settings_relative} (bootstrap.ps1 does this).")),
         ),
     ]
 }
@@ -749,7 +750,7 @@ fn check_knowledge_hygiene(knowledge_dir: Option<&Path>) -> Option<DoctorCheck> 
 fn check_agent_toolsets(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
     let roots = ctx.pipeline_roots(workspace);
     let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-    let registry = aidp_core::toolset::registry_dir();
+    let registry = agents_dir(ctx);
     match aidp_core::pipeline::discover(&refs) {
         Ok(found) if !found.is_empty() => agent_toolsets_for(&found, registry),
         Ok(_) => DoctorCheck::new(

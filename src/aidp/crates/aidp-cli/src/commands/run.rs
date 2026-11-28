@@ -3,7 +3,7 @@ use super::run_loader::load_run;
 use super::workflow::{clear_run_in_flight, emit_to_disk, in_flight_run_id, tally_task_statuses};
 use super::CommandOutput;
 use crate::args::RunOp;
-use crate::ctx::Ctx;
+use crate::ctx::{home_path, provider_layout, Ctx};
 use crate::models::envelopes::RecordResumeEnvelope;
 use crate::models::exec_request::ExecRequest;
 use crate::models::exec_summary::ExecSummary;
@@ -25,7 +25,6 @@ const EXECUTION_PLAN_FILE: &str = "execution-plan.json";
 const STDIN_SOURCE: &str = "-";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const UNKNOWN_WORKFLOW_STATUS: &str = "unknown";
-const CLAUDE_PROJECTS_RELATIVE: &str = ".claude/projects";
 const VAULT_LEAK_REMEDY: &str = "These paths belong under the configured vault, not the repo. Move them into the vault (or `git rm --cached` them if already committed) and re-run.";
 
 pub fn run(ctx: &Ctx, op: RunOp) -> anyhow::Result<CommandOutput> {
@@ -608,11 +607,8 @@ fn stage_tokens(
 ) -> anyhow::Result<CommandOutput> {
     let projects_dir = match claude_projects_dir {
         Some(p) => p,
-        None => ctx
-            .home
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?
-            .join(CLAUDE_PROJECTS_RELATIVE),
+        None => home_path(ctx, provider_layout().transcripts_dir)
+            .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?,
     };
     let jsonl = aidp_core::tokens::find_agent_jsonl(&projects_dir, session_id, agent_id)?;
     let usage = aidp_core::tokens::extract_from_agent_jsonl(&jsonl)?;

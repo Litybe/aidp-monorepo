@@ -1,3 +1,4 @@
+use aidp_agents::ProviderLayout;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::git::{Git, GitCli};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
@@ -10,11 +11,7 @@ pub const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const DEV_TEMPLATE_RELATIVE: &str = "templates/dev.yaml";
 /// Directory of the pipeline templates under the skill root.
 pub const TEMPLATES_DIR: &str = "templates";
-/// Directory of the agent personas under the Claude home directory.
-pub const AGENTS_DIR: &str = "agents";
 /// Directory of the JSON schemas under the skill root.
-/// Per-user Claude Code configuration directory under the home directory.
-pub const CLAUDE_DIR: &str = ".claude";
 const PROJECT_FLOW_DIR: &str = ".aidp/pipeline/flow";
 const SKILL_MANIFEST: &str = "SKILL.md";
 const SKILL_ROOT_ANCESTOR_DEPTHS: std::ops::Range<usize> = 2..7;
@@ -175,11 +172,21 @@ impl Ctx {
     }
 }
 
-/// The one agent source, Claude's own `~/.claude/agents`, never a directory of the skill root.
-pub fn claude_agents_dir(ctx: &Ctx) -> Option<PathBuf> {
-    ctx.home
-        .as_ref()
-        .map(|home| home.join(CLAUDE_DIR).join(AGENTS_DIR))
+/// The on-disk layout of the default provider, empty when none resolves.
+pub fn provider_layout() -> ProviderLayout {
+    aidp_gateway::builtin_providers::default_provider()
+        .map(|provider| provider.layout())
+        .unwrap_or_default()
+}
+
+/// Resolves a layout path against the user home.
+pub fn home_path(ctx: &Ctx, relative: Option<String>) -> Option<PathBuf> {
+    Some(ctx.home.as_ref()?.join(relative?))
+}
+
+/// The one agent source, the provider's own agents directory, never a directory of the skill root.
+pub fn agents_dir(ctx: &Ctx) -> Option<PathBuf> {
+    home_path(ctx, provider_layout().agents_dir)
 }
 
 /// Looks for a skill root above the running executable.
