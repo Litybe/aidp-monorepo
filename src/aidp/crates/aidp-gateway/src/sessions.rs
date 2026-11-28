@@ -212,6 +212,9 @@ pub struct SessionRecord {
     pub claude_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_from: Option<String>,
+    /// The daemon relaunched this session after a restart; it is never relaunched twice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
     /// The CLI's cost *estimate* — informational on a subscription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
@@ -2879,6 +2882,7 @@ impl SessionManager {
             exit_code: None,
             claude_session_id: None,
             resumed_from: req.resume_from.clone(),
+            resumed: false,
             cost_usd: None,
             turns: 0,
             last_text: None,
@@ -3570,10 +3574,11 @@ fn apply_machine(
 ) -> Result<Vec<SessionEffect>, SessionReject> {
     let state = SessionMachineState {
         status: record.status,
-        resumed: false,
+        resumed: record.resumed,
     };
     let (next, effects) = SessionMachine::advance(state, event)?;
     record.status = next.status;
+    record.resumed = next.resumed;
     if next.status.is_final() && record.ended_at.is_none() {
         record.ended_at = Some(now_iso());
     }

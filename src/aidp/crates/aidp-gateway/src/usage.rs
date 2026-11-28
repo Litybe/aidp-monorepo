@@ -296,6 +296,7 @@ mod tests {
             exit_code: None,
             claude_session_id: None,
             resumed_from: None,
+            resumed: false,
             cost_usd: args.cost_usd,
             turns: args.turns,
             last_text: None,
