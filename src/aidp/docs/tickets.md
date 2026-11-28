@@ -39,6 +39,14 @@ produce. Nothing enumerates ticket files; there are none.
   launch/<KEY>.inputs.json     inputs file handed to a launched run
 ```
 
+- **Storage layout.** `tickets` holds one row per ticket with a stable integer `num`, the columns the
+  queries filter on and the `data` JSON of the ticket; the body and the unknown frontmatter keys live in
+  `ticket_cold`, keyed by `tickets.num` and written only when they change, so a status change rewrites
+  neither (the listings never read them). A save updates only the columns that differ, so only their
+  indexes are rewritten, and an identical save writes nothing and keeps `revision`. Partial indexes serve
+  the live bugs and the PR lookup; one ticket's events are read through `ticket_events_key_at`. Ticket
+  history (`ticket_events`) and archived tickets are never purged: that needs an owner decision.
+  `aidp state vacuum` (daemon stopped) rebuilds the file and refreshes the query statistics.
 - **The CLI and the daemon share one file.** `aidp ticket …` resolves `state.db` from
   `$AIDP_GATEWAY_DIR`; the daemon binds the database of its `--state-dir` to its vault at startup, so
   everything inside the daemon uses it. Start the CLI with the same `AIDP_GATEWAY_DIR` as a daemon
