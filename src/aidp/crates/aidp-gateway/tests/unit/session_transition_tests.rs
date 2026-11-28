@@ -116,7 +116,7 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
     );
 }
 
-/// An agent that exits once shutdown began ends the session orphaned, whichever thread notices first.
+/// An agent killed or failing once shutdown began ends the session orphaned.
 #[test]
 fn an_exit_during_shutdown_orphans_the_session() {
     let workspace = TempWorkspace::new(TEST_NAME);
@@ -133,8 +133,31 @@ fn an_exit_during_shutdown_orphans_the_session() {
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
-    manager.finish(&id, &live, Some(0));
+    manager.finish(&id, &live, Some(1));
     assert_eq!(status_of(&manager, &id), SessionStatus::Orphaned);
+}
+
+/// An agent that succeeds on its own while shutdown began keeps its done result and journals the exit.
+#[test]
+fn a_successful_exit_during_shutdown_stays_done() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(id.clone(), live.clone());
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.finish(&id, &live, Some(0));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+    let journal = crate::session_db::transitions_of(&manager.database, &id);
+    assert_eq!(journal, vec![(None, EXITED_TAG, SessionStatus::Done)]);
 }
 
 /// A transition on an unknown session reports no session and journals nothing.
