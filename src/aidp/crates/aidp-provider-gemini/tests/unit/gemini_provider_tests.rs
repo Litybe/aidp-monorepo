@@ -1,0 +1,153 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use aidp_agents::{
+    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+};
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::{EnvGuard, TempWorkspace};
+
+use super::GeminiProvider;
+use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
+
+const PROVIDER_ID: &str = "gemini";
+const SOURCE_KEY: &str = "GEMINI_TEST_SOURCE";
+const SOURCE_VALUE: &str = "from-the-daemon";
+
+fn provider_of(entry: &ProviderEntry) -> GeminiProvider {
+    GeminiProvider::new(
+        Arc::new(ScriptedProcessRunner::new()),
+        PROVIDER_ID,
+        PROVIDER_ID,
+        entry,
+    )
+}
+
+fn provider() -> GeminiProvider {
+    provider_of(&ProviderEntry::default())
+}
+
+fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
+    let workspace = TempWorkspace::new(tag);
+    let binary = workspace.child("gemini-stub");
+    std::fs::write(&binary, "").unwrap();
+    let guard = EnvGuard::set(GEMINI_BIN_ENV, binary.to_str().unwrap());
+    (workspace, guard)
+}
+
+/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+#[test]
+fn capabilities_are_honest() {
+    let provider = provider();
+    let capabilities = provider.capabilities();
+    assert_eq!(provider.id(), PROVIDER_ID);
+    assert!(capabilities.resume && capabilities.structured_output);
+    assert!(
+        !capabilities.native_skills
+            && !capabilities.hooks
+            && !capabilities.permission_host
+            && !capabilities.cost_reporting
+    );
+}
+
+/// New: a session id that could pass as a flag is refused before it reaches `--resume`.
+#[test]
+fn an_unsafe_session_id_is_refused() {
+    let provider = provider();
+    assert!(provider.validate_session_id(SOURCE_VALUE).is_ok());
+    for unsafe_id in ["--yolo", "", "a b", "../x"] {
+        assert!(matches!(
+            provider.validate_session_id(unsafe_id),
+            Err(AgentError::Config(_))
+        ));
+    }
+}
+
+/// New: the doctor probes the resolved executable.
+#[test]
+fn the_executable_is_the_resolved_program() {
+    let (workspace, _guard) = with_binary("gemini_provider_executable");
+    assert_eq!(
+        provider().executable().unwrap(),
+        workspace.child("gemini-stub")
+    );
+}
+
+/// Port of THEIRS `mcp_definitions_and_deny_rules_are_refused` at the provider boundary: `start`
+/// and `validate_spec` both refuse, and a refused launch spawns nothing.
+#[test]
+fn start_and_validate_spec_refuse_what_the_cli_cannot_honour() {
+    let (_workspace, _guard) = with_binary("gemini_provider_refuse");
+    let provider = provider();
+    let launch = AgentSpec {
+        denied_shell_commands: vec!["rm".to_string()],
+        ..AgentSpec::default()
+    };
+    assert!(matches!(
+        provider.validate_spec(&launch),
+        Err(AgentError::Config(_))
+    ));
+    assert!(matches!(
+        provider.start(launch).err().expect("refused"),
+        AgentError::Config(_)
+    ));
+}
+
+/// Port of THEIRS `the_opt_in_...`: autonomous is refused by default and runs on the opt-in,
+/// and the provider reports what the opt-in skips.
+#[test]
+fn the_autonomous_profile_needs_the_opt_in() {
+    let (_workspace, _guard) = with_binary("gemini_provider_opt_in");
+    let launch = AgentSpec {
+        autonomous: true,
+        permission_mode: PermissionMode::Bypass,
+        ..AgentSpec::default()
+    };
+    let refusing = provider();
+    assert!(matches!(
+        refusing.start(launch.clone()).err().expect("refused"),
+        AgentError::Config(_)
+    ));
+    let allowing = provider_of(&ProviderEntry {
+        unenforced_rules: UnenforcedRules::Allow,
+        ..ProviderEntry::default()
+    });
+    assert!(allowing.start(launch.clone()).is_ok());
+    assert_eq!(allowing.unenforced_restrictions(&launch).len(), 1);
+    assert!(allowing
+        .unenforced_restrictions(&AgentSpec::default())
+        .is_empty());
+}
+
+/// New: a missing `env_from` source refuses validation, naming the variable.
+#[test]
+fn a_missing_env_source_refuses_the_launch() {
+    let (_workspace, _guard) = with_binary("gemini_provider_env_from");
+    let _source = EnvGuard::unset(SOURCE_KEY);
+    let provider = provider_of(&ProviderEntry {
+        env_from: BTreeMap::from([("GEMINI_API_TOKEN".to_string(), SOURCE_KEY.to_string())]),
+        ..ProviderEntry::default()
+    });
+    let error = provider
+        .validate_spec(&AgentSpec::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(SOURCE_KEY), "{error}");
+}
+
+/// New: with no CLI to run, `start` fails there and then, not at the first prompt.
+#[test]
+fn a_missing_cli_fails_at_start() {
+    let workspace = TempWorkspace::new("gemini_provider_missing");
+    let empty = workspace.child("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let _guard = EnvGuard::with(&[
+        (GEMINI_BIN_ENV, None),
+        ("PATH", Some(empty.to_str().unwrap())),
+    ]);
+    let error = provider()
+        .start(AgentSpec::default())
+        .err()
+        .expect("no cli");
+    assert!(error.to_string().contains(GEMINI_BIN_ENV), "{error}");
+}

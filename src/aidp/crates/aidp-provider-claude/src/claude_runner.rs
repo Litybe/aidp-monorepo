@@ -166,6 +166,9 @@ impl ProcessRunner for ClaudeProcessRunner {
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        if spec.exact_program {
+            return OsProcessRunner.spawn(spec);
+        }
         let cwd = spec
             .cwd
             .as_deref()
