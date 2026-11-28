@@ -3,6 +3,8 @@ use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 /// Pause between two probes of a held child's release flag.
@@ -74,58 +76,6 @@ fn validate_permission_mode_error_names_all_values() {
     for v in PERMISSION_MODES {
         assert!(e.contains(v), "{e}");
     }
-}
-
-#[test]
-fn validate_claude_session_id_rejects_metacharacters() {
-    assert!(validate_claude_session_id("0b7c2e6a-1d2f-4c7e-9a2b-3c4d5e6f7a8b").is_ok());
-    assert!(validate_claude_session_id("x\" & calc").is_err());
-}
-
-#[test]
-fn claude_command_uses_aidp_claude_bin_not_cmd() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("claude.cmd");
-    std::fs::write(&bin, "@echo off\r\n").unwrap();
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
-    let cmd = claude_command(&["-p".to_string()], dir.path().to_str().unwrap(), &[]).unwrap();
-    let prog = cmd.get_program().to_string_lossy().to_string();
-    assert!(prog.ends_with("claude.cmd"), "{prog}");
-    assert!(prog != "cmd" && prog != "cmd.exe");
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().to_string())
-        .collect();
-    assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("/C")));
-    assert_eq!(args.first().map(String::as_str), Some("-p"));
-}
-
-#[test]
-fn claude_command_without_claude_errors_naming_escape_hatch() {
-    let empty = tempfile::tempdir().unwrap();
-    let p = empty.path().to_str().unwrap();
-    let _g = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None), ("PATH", Some(p))]);
-    let e = claude_command(&[], p, &[]).unwrap_err().to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
-}
-
-#[test]
-fn claude_command_rejects_non_file_aidp_claude_bin() {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("nope.cmd");
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing.to_str().unwrap());
-    let e = claude_command(&[], dir.path().to_str().unwrap(), &[])
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
-}
-
-#[test]
-fn claude_command_rejects_relative_aidp_claude_bin() {
-    // `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "Cargo.toml");
-    let e = claude_command(&[], ".", &[]).unwrap_err().to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
 }
 
 /// A fully-populated record so tests don't have to spell out every field.
@@ -1040,23 +990,6 @@ fn start_request_reads_the_workspace_title_and_external_fields() {
 }
 
 #[test]
-fn reply_content_is_bare_text_without_images_and_blocks_with_them() {
-    assert_eq!(
-        serde_json::to_value(reply_content(Some("hi"), &[])).unwrap(),
-        json!("hi")
-    );
-    let blocks = crate::attachments::validate_and_build(&[crate::models::Attachment {
-        media_type: crate::models::enums::ImageMediaType::Png,
-        data_base64: "AAAA".to_string(),
-    }])
-    .expect("valid attachment");
-    let content = serde_json::to_value(reply_content(Some("look"), &blocks)).unwrap();
-    assert_eq!(content[0]["type"], "text");
-    assert_eq!(content[1]["type"], "image");
-    assert_eq!(content.as_array().map(Vec::len), Some(2));
-}
-
-#[test]
 fn a_plan_session_starts_beside_a_running_writer() {
     let (_workspace, manager, project_id, _runner) = held_manager("gw-plan-lane");
     let writer = manager
@@ -1083,6 +1016,14 @@ fn an_oversize_attachment_is_refused_before_anything_reaches_stdin() {
     else {
         panic!("expected a started session");
     };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lock(&lock(&runner.stdin_logs)[0]).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the first prompt was never written"
+        );
+        std::thread::sleep(HELD_CHILD_POLL);
+    }
     let written_before = lock(&lock(&runner.stdin_logs)[0]).len();
     let data = base64::engine::general_purpose::STANDARD.encode(vec![0u8; OVERSIZE_IMAGE_BYTES]);
     let error = manager
@@ -1106,7 +1047,10 @@ fn an_oversize_attachment_is_refused_before_anything_reaches_stdin() {
 fn a_queued_writer_is_dequeued_while_a_plan_session_runs_on_its_workspace() {
     let (_workspace, manager, project_id, _runner) = held_manager("gw-dequeue-lane");
     let plan = manager
-        .start(prompt_request(&project_id, Some(PERMISSION_MODE_PLAN)))
+        .start(prompt_request(
+            &project_id,
+            Some(PermissionMode::Plan.as_wire_str()),
+        ))
         .expect("plan session");
     assert!(matches!(plan, Launch::Started(_)));
     let project = manager.projects.get(&project_id).expect("project");
@@ -1229,47 +1173,23 @@ fn workspace_holder_names_the_holding_stage() {
     assert!(holder.contains(HELD_STAGE_NAME));
 }
 
-const RUN_DIR: &str = "run-dir";
-const OTHER_DIR: &str = "other-dir";
-const SOME_TOOL_FLAG: &str = "--model";
-
 /// Every permission mode a native stage session can ask for passes the launch validation.
 #[test]
 fn validate_permission_mode_accepts_every_stage_permission_mode() {
     for mode in PermissionMode::ALL {
         assert!(
-            validate_permission_mode(mode.as_str()).is_ok(),
+            validate_permission_mode(mode.as_wire_str()).is_ok(),
             "{}",
-            mode.as_str()
+            mode.as_wire_str()
         );
     }
-}
-
-/// One `--add-dir` flag carries every directory, after what the tail already holds.
-#[test]
-fn with_add_dirs_appends_one_flag_with_every_directory() {
-    let tail = vec![SOME_TOOL_FLAG.to_string()];
-    let directories = [PathBuf::from(RUN_DIR), PathBuf::from(OTHER_DIR)];
-
-    assert_eq!(
-        with_add_dirs(tail, &directories),
-        vec![SOME_TOOL_FLAG, ADD_DIR_FLAG, RUN_DIR, OTHER_DIR]
-    );
-}
-
-/// No directory leaves the tail as it was.
-#[test]
-fn with_add_dirs_leaves_the_tail_alone_without_directories() {
-    let tail = vec![SOME_TOOL_FLAG.to_string()];
-
-    assert_eq!(with_add_dirs(tail.clone(), &[]), tail);
 }
 
 /// A headless launch asking no mode or `default` runs `dontAsk`; another mode is kept.
 #[test]
 fn headless_launches_never_run_the_default_mode() {
-    let dont_ask = PermissionMode::DontAsk.as_str();
-    let default_mode = PermissionMode::Default.as_str();
+    let dont_ask = PermissionMode::DontAsk;
+    let default_mode = PermissionMode::Default.as_wire_str();
     assert_eq!(launch_permission_mode(None, true), dont_ask);
     assert_eq!(launch_permission_mode(Some(""), true), dont_ask);
     assert_eq!(launch_permission_mode(Some(default_mode), true), dont_ask);
@@ -1277,49 +1197,12 @@ fn headless_launches_never_run_the_default_mode() {
         .into_iter()
         .filter(|mode| *mode != PermissionMode::Default)
     {
-        assert_eq!(
-            launch_permission_mode(Some(kept.as_str()), true),
-            kept.as_str()
-        );
+        assert_eq!(launch_permission_mode(Some(kept.as_wire_str()), true), kept);
     }
-    assert_eq!(launch_permission_mode(None, false), default_mode);
+    assert_eq!(launch_permission_mode(None, false), PermissionMode::Default);
     assert_eq!(
         launch_permission_mode(Some(default_mode), false),
-        default_mode
-    );
-}
-
-/// No mode of a headless launch relays prompts; another launch keeps asking.
-#[test]
-fn headless_launches_never_get_a_prompting_policy() {
-    for mode in PermissionMode::ALL {
-        let policy = permission_policy(mode.as_str(), true);
-        assert!(
-            !matches!(policy, PermissionPolicy::Default | PermissionPolicy::Stdio),
-            "{mode:?} gave {policy:?}"
-        );
-    }
-    for asking in [PermissionMode::Default, PermissionMode::AcceptEdits] {
-        assert_eq!(
-            permission_policy(asking.as_str(), true),
-            PermissionPolicy::Headless
-        );
-        assert_eq!(
-            permission_policy(asking.as_str(), false),
-            PermissionPolicy::Default
-        );
-    }
-    assert_eq!(
-        permission_policy(PermissionMode::Plan.as_str(), true),
-        PermissionPolicy::Plan
-    );
-    assert_eq!(
-        permission_policy(PermissionMode::DontAsk.as_str(), true),
-        PermissionPolicy::Headless
-    );
-    assert_eq!(
-        permission_policy(PermissionMode::DontAsk.as_str(), false),
-        PermissionPolicy::Bypass
+        PermissionMode::Default
     );
 }
 
@@ -1546,7 +1429,6 @@ fn running_session_with_events(
 ) -> (Arc<SessionManager>, Arc<Live>, String) {
     let manager = manager_in(workspace);
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),

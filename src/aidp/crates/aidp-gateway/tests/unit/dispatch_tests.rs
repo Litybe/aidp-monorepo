@@ -47,7 +47,7 @@ fn a_reported_mode_other_than_the_preferred_one_is_a_refusal() {
 fn the_preferred_mode_being_honoured_is_not_a_refusal() {
     assert!(!permission_refused(
         PermissionMode::STAGE_PREFERRED,
-        Some(PermissionMode::STAGE_PREFERRED.as_str())
+        Some(PermissionMode::STAGE_PREFERRED.as_wire_str())
     ));
 }
 
@@ -72,7 +72,10 @@ fn the_note_names_both_modes_on_a_mismatch() {
     let note = permission_note(PermissionMode::STAGE_FALLBACK, Some(DEFAULT_MODE));
     assert!(note.contains("`default`"), "{note}");
     assert!(
-        note.contains(&format!("`{}`", PermissionMode::STAGE_FALLBACK.as_str())),
+        note.contains(&format!(
+            "`{}`",
+            PermissionMode::STAGE_FALLBACK.as_wire_str()
+        )),
         "{note}"
     );
 }
@@ -81,7 +84,7 @@ fn the_note_names_both_modes_on_a_mismatch() {
 #[test]
 fn the_note_is_empty_without_a_mismatch() {
     let asked = PermissionMode::STAGE_FALLBACK;
-    assert_eq!(permission_note(asked, Some(asked.as_str())), "");
+    assert_eq!(permission_note(asked, Some(asked.as_wire_str())), "");
     assert_eq!(permission_note(asked, None), "");
 }
 
@@ -90,7 +93,7 @@ fn explicit_permission_modes_survive_a_previous_fallback() {
     let control = RunControl::default();
     control.fall_back_permission();
     for mode in PermissionMode::ALL {
-        let requested = requested_permission_mode(Some(mode.as_str())).unwrap();
+        let requested = requested_permission_mode(Some(mode.as_wire_str())).unwrap();
         assert_eq!(requested, Some(mode));
         assert_eq!(control.permission_mode(requested), mode);
     }
@@ -105,7 +108,7 @@ fn every_explicit_permission_mismatch_is_refused() {
     for asked in PermissionMode::ALL {
         for observed in PermissionMode::ALL {
             assert_eq!(
-                explicit_permission_refused(asked, Some(observed.as_str())),
+                explicit_permission_refused(asked, Some(observed.as_wire_str())),
                 asked != observed
             );
         }
@@ -124,7 +127,7 @@ fn headless_runs_never_reach_the_permission_fallback() {
     }
     let plan = PermissionMode::Plan;
     assert_eq!(
-        requested_stage_mode(Some(plan.as_str()), true).unwrap(),
+        requested_stage_mode(Some(plan.as_wire_str()), true).unwrap(),
         Some(plan)
     );
     assert_eq!(requested_stage_mode(None, false).unwrap(), None);

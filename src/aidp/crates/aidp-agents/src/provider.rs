@@ -8,9 +8,29 @@ pub trait AgentProvider: Send + Sync {
     /// Stable provider id, such as `claude`.
     fn id(&self) -> &str;
 
+    /// Name shown to users in prompts it hosts.
+    fn display_name(&self) -> String {
+        self.id().to_string()
+    }
+
     /// Features this provider supports.
     fn capabilities(&self) -> Capabilities;
 
-    /// Starts the agent and returns its event stream and controls.
+    /// Refuses a spec the provider cannot run, before anything is queued or spawned.
+    fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    /// Refuses a session id the provider could not resume.
+    fn validate_session_id(&self, _session_id: &str) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    /// The id of a session this provider ran outside the gateway, for `project_path`.
+    fn find_session(&self, _project_path: &str, _session_id: &str) -> Result<String, AgentError> {
+        Err(AgentError::UnsupportedControl)
+    }
+
+    /// Starts the agent, sends `spec.prompt`, and returns its event stream and controls.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
 }

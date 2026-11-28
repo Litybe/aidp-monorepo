@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// What a provider supports; callers degrade gracefully on false.
+/// What a provider supports; the gateway reads `resume` and refuses a resume without it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
     pub native_skills: bool,

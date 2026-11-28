@@ -175,13 +175,16 @@ impl AgentProvider for ScriptedProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            resume: true,
+            ..Capabilities::default()
+        }
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let call = self.record(&spec.prompt);
         let mut behaviour = (self.decide)(&call);
-        let asked = spec.extra_args.first().cloned().unwrap_or_default();
+        let asked = spec.permission_mode.as_wire_str().to_string();
         let refusal = self
             .refusal
             .lock()

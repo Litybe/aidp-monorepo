@@ -14,6 +14,8 @@ pub enum AgentError {
     },
     #[error("agent provider `{provider}` needs `{program}` but it was not found on PATH")]
     BinaryNotFound { provider: String, program: String },
+    #[error("{0}")]
+    NotFound(String),
     #[error("failed to start agent: {0}")]
     Spawn(String),
     #[error("invalid providers config: {0}")]

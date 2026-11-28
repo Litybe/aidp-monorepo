@@ -74,7 +74,6 @@ fn cancel_without_live_agent_ends_cancelled() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
@@ -93,7 +92,6 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
@@ -120,7 +118,6 @@ fn an_exit_during_shutdown_orphans_the_session() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
@@ -140,7 +137,6 @@ fn a_successful_exit_during_shutdown_stays_done() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let live = Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
@@ -190,7 +186,6 @@ fn question() -> PendingQuestion {
         tool_use_id: QUESTION_TOOL_USE_ID.to_string(),
         questions: json!([]),
         permission_request_id: None,
-        control_request_id: None,
     }
 }
 
@@ -211,7 +206,6 @@ fn journal_of(manager: &SessionManager, id: &str) -> Vec<(&'static str, SessionS
 
 fn idle_live() -> Arc<Live> {
     Arc::new(Live {
-        stdin: Mutex::new(None),
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),

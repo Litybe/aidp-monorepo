@@ -57,8 +57,6 @@ const ASK_STAGE: &str = "ask";
 const AFTER_STAGE: &str = "after";
 const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
 const AUTONOMOUS_ENABLED: &str = "1";
-const DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
-const ADD_DIR_FLAG: &str = "--add-dir";
 const BYPASS_MODE: &str = "bypassPermissions";
 const AUTO_MODE: &str = "auto";
 const DEFAULT_MODE: &str = "default";
@@ -74,7 +72,6 @@ const MODEL_OVERRIDE: &str = "custom-native-model";
 const EFFORT_OVERRIDE: &str = "high";
 const LEGACY_PIPELINES_DIR: &str = ".aidp/pipelines";
 const REPLY_REJECTED: &str = "reply rejected after one repair";
-const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 const QUESTION_ID: &str = "q1";
 const QUESTION_TEXT: &str = "Which database?";
 const RECOMMENDED_CHOICE: &str = "Postgres";
@@ -912,14 +909,8 @@ fn autonomy_session_env_carries_the_switch_and_the_launch_lets_the_stage_agent_a
             spec.env.get(AUTONOMOUS_ENV).map(String::as_str),
             Some(AUTONOMOUS_ENABLED)
         );
-        assert!(spec
-            .extra_args
-            .iter()
-            .any(|argument| argument == DISALLOWED_TOOLS_FLAG));
-        assert!(!spec
-            .extra_args
-            .iter()
-            .any(|argument| argument == ASK_USER_QUESTION_TOOL));
+        assert!(spec.autonomous);
+        assert!(spec.ask_questions);
     }
 }
 
@@ -933,7 +924,7 @@ fn autonomy_is_absent_from_a_run_that_is_not_autonomous() {
     assert_eq!(specs.len(), 2);
     for spec in specs.iter() {
         assert!(!spec.env.contains_key(AUTONOMOUS_ENV));
-        assert!(!spec.extra_args.contains(&DISALLOWED_TOOLS_FLAG.to_string()));
+        assert!(!spec.autonomous);
     }
 }
 
@@ -1019,21 +1010,15 @@ fn asked_modes(harness: &Harness) -> Vec<String> {
     let specs = harness.spy.specs.lock().unwrap();
     specs
         .iter()
-        .map(|spec| spec.extra_args.first().cloned().unwrap_or_default())
+        .map(|spec| spec.permission_mode.as_wire_str().to_string())
         .collect()
 }
 
-/// The directories one launch listed after `--add-dir`.
+/// The directories one launch listed as extra.
 fn added_dirs(spec: &AgentSpec) -> Vec<String> {
-    let position = spec
-        .extra_args
+    spec.add_dirs
         .iter()
-        .position(|argument| argument == ADD_DIR_FLAG)
-        .expect("the launch carries --add-dir");
-    spec.extra_args[position + 1..]
-        .iter()
-        .take_while(|argument| !argument.starts_with("--"))
-        .cloned()
+        .map(|directory| directory.to_string_lossy().to_string())
         .collect()
 }
 
@@ -1115,15 +1100,18 @@ fn permissions_explicit_modes_are_used_on_every_stage_and_persisted() {
     for mode in PermissionMode::ALL {
         let harness = plain_harness(EXPLICIT_PERMISSIONS_TEST, |_| Behaviour::ok());
         let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
-        request.permission_mode = Some(mode.as_str().to_string());
+        request.permission_mode = Some(mode.as_wire_str().to_string());
         let run_id = harness.stack.manager.start(request).unwrap();
         let view = harness.finish(&run_id);
         assert_done(&view);
-        assert_eq!(view.request.permission_mode.as_deref(), Some(mode.as_str()));
+        assert_eq!(
+            view.request.permission_mode.as_deref(),
+            Some(mode.as_wire_str())
+        );
         let modes = asked_modes(&harness);
         assert!(!modes.is_empty());
         assert!(
-            modes.iter().all(|asked| asked == mode.as_str()),
+            modes.iter().all(|asked| asked == mode.as_wire_str()),
             "{modes:?}"
         );
     }
@@ -1137,7 +1125,7 @@ fn permissions_explicit_refusal_never_relaunches_with_fallback() {
         bypass_only: false,
     });
     let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
-    request.permission_mode = Some(PermissionMode::Default.as_str().to_string());
+    request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
     let run_id = harness.stack.manager.start(request).unwrap();
     let view = harness.finish(&run_id);
     assert_eq!(view.status, NativeRunStatus::Failed);
@@ -1156,7 +1144,7 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
     let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
     request.model = Some(MODEL_OVERRIDE.to_string());
     request.effort = Some(EFFORT_OVERRIDE.to_string());
-    request.permission_mode = Some(PermissionMode::Default.as_str().to_string());
+    request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
     request.strict_mcp_config = Some(true);
     request.mcp_servers = Some(Vec::new());
     let run_id = harness.stack.manager.start(request).unwrap();
@@ -1168,7 +1156,7 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
         assert_eq!(spec.strict_mcp_config, Some(true));
         assert_eq!(spec.mcp_servers, Some(Vec::new()));
         assert_eq!(
-            spec.permission_policy,
+            spec.permission_mode.policy(spec.headless),
             aidp_agents::PermissionPolicy::Default
         );
     }
@@ -1223,7 +1211,7 @@ fn permissions_a_headless_run_never_prompts_through_a_restart_and_a_retry() {
     assert!(modes.iter().all(|mode| mode == DONT_ASK_MODE), "{modes:?}");
     for spec in harness.spy.specs.lock().unwrap().iter() {
         assert_eq!(
-            spec.permission_policy,
+            spec.permission_mode.policy(spec.headless),
             aidp_agents::PermissionPolicy::Headless
         );
         assert_eq!(added_dirs(spec), vec![run_dir.clone(), vault_root.clone()]);

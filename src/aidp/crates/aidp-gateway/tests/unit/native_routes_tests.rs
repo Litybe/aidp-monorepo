@@ -61,7 +61,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
         client_request_id: Some(CLIENT_REQUEST_ID.to_string()),
         permission_mode: Some(
             crate::models::enums::PermissionMode::DontAsk
-                .as_str()
+                .as_wire_str()
                 .to_string(),
         ),
         ..Default::default()
@@ -74,7 +74,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
     );
     assert_eq!(
         request.permission_mode.as_deref(),
-        Some(crate::models::enums::PermissionMode::DontAsk.as_str())
+        Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
     );
 }
 

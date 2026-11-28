@@ -327,7 +327,7 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
     .map(|argument| argument.to_string())
     .collect();
     let reply_path = scratch.join(DISTILL_REPLY_FILE);
-    let mut command = aidp_gateway::sessions::claude_command(
+    let mut command = aidp_gateway::claude_runner::claude_command(
         &arguments,
         &scratch.to_string_lossy(),
         &[(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string())],

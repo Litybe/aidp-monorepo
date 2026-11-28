@@ -41,7 +41,6 @@ fn mk_session(
         pending_question: if pending {
             Some(crate::sessions::PendingQuestion {
                 permission_request_id: None,
-                control_request_id: None,
                 tool_use_id: "tu1".to_string(),
                 questions: serde_json::json!([]),
             })

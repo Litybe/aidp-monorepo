@@ -5,6 +5,8 @@ use crate::models::enums::provider_origin::ProviderOrigin;
 pub use crate::models::providers_config::ProvidersConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
+/// The provider of records that name none: they predate multiple providers.
+pub const LEGACY_PROVIDER: &str = CLAUDE_PROVIDER;
 pub const FAKE_PROVIDER: &str = "fake";
 pub const BUILTIN_PROVIDERS: &[&str] = &[CLAUDE_PROVIDER, FAKE_PROVIDER];
 pub const PROVIDERS_KEY: &str = "providers";

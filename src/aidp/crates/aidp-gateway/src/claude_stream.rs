@@ -4,7 +4,9 @@ use aidp_agents::{AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, Token
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
+use crate::claude_provider::QuestionCell;
 pub use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
+use crate::models::constants::claude_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::constants::claude_stream::{
     DEFAULT_NOTICE_SUBTYPE, FIELD_CONTENT, FIELD_DURATION_MS, FIELD_ID, FIELD_INPUT,
     FIELD_IS_ERROR, FIELD_IS_USING_OVERAGE, FIELD_MESSAGE, FIELD_MODEL, FIELD_NAME,
@@ -17,8 +19,9 @@ use crate::models::constants::claude_stream::{
     TOOL_TASK_CREATE, TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS,
     USAGE_CACHE_CREATION, USAGE_CACHE_READ, USAGE_INPUT, USAGE_OUTPUT, WORKFLOW_TOOL,
 };
-use crate::models::constants::session_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
+use crate::models::ClaudeQuestionState;
+use crate::sync::lock;
 
 fn content_blocks(message: &Value) -> Vec<&Value> {
     message
@@ -232,20 +235,51 @@ fn rate_limit_events(message: &Value) -> Vec<AgentEvent> {
     }]
 }
 
-fn control_request_events(message: &Value) -> Vec<AgentEvent> {
-    let mut events = vec![AgentEvent::Raw(message.clone())];
-    let request = message.get(FIELD_REQUEST).unwrap_or(&Value::Null);
-    if field_as(request, FIELD_SUBTYPE) == Some(ControlSubtype::CanUseTool) {
-        events.push(AgentEvent::PermissionRequest {
-            id: text_of(message, FIELD_REQUEST_ID),
-            tool: text_of(request, FIELD_TOOL_NAME),
-            input: request.get(FIELD_INPUT).cloned().unwrap_or(Value::Null),
-        });
-    }
-    events
-}
-
 impl ClaudeStreamNormalizer {
+    /// A normalizer that records the questions it sees in `questions`, for the control that answers them.
+    pub fn with_questions(questions: QuestionCell) -> Self {
+        Self {
+            questions,
+            ..Self::default()
+        }
+    }
+
+    fn control_request_events(&mut self, message: &Value) -> Vec<AgentEvent> {
+        let mut events = vec![AgentEvent::Raw(message.clone())];
+        let request = message.get(FIELD_REQUEST).unwrap_or(&Value::Null);
+        if field_as(request, FIELD_SUBTYPE) != Some(ControlSubtype::CanUseTool) {
+            return events;
+        }
+        let id = text_of(message, FIELD_REQUEST_ID);
+        let tool = text_of(request, FIELD_TOOL_NAME);
+        let input = request.get(FIELD_INPUT).cloned().unwrap_or(Value::Null);
+        if tool != ASK_USER_QUESTION_TOOL {
+            events.push(AgentEvent::PermissionRequest { id, tool, input });
+            return events;
+        }
+        let mut pending = lock(&self.questions);
+        match pending
+            .iter_mut()
+            .rev()
+            .find(|state| state.control_request_id.is_none())
+        {
+            Some(state) => state.control_request_id = Some(id),
+            None => {
+                let questions = input
+                    .get(FIELD_QUESTIONS)
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                pending.push(ClaudeQuestionState {
+                    id: id.clone(),
+                    control_request_id: Some(id.clone()),
+                    questions: questions.clone(),
+                });
+                events.push(AgentEvent::Question { id, questions });
+            }
+        }
+        events
+    }
+
     /// Events of one stdout line; a line that is not JSON becomes a log line.
     pub fn events_for_line(&mut self, line: &str) -> Vec<AgentEvent> {
         match serde_json::from_str::<Value>(line) {
@@ -263,7 +297,7 @@ impl ClaudeStreamNormalizer {
             Some(StreamMessageType::User) => self.user_events(message),
             Some(StreamMessageType::Result) => vec![result_event(message)],
             Some(StreamMessageType::RateLimitEvent) => rate_limit_events(message),
-            Some(StreamMessageType::ControlRequest) => control_request_events(message),
+            Some(StreamMessageType::ControlRequest) => self.control_request_events(message),
             _ => vec![AgentEvent::Raw(message.clone())],
         }
     }
@@ -296,13 +330,16 @@ impl ClaudeStreamNormalizer {
         let name = text_of(block, FIELD_NAME);
         let input = block.get(FIELD_INPUT).cloned().unwrap_or(Value::Null);
         if name == ASK_USER_QUESTION_TOOL {
-            events.push(AgentEvent::Question {
-                id,
-                questions: input
-                    .get(FIELD_QUESTIONS)
-                    .cloned()
-                    .unwrap_or_else(|| json!([])),
+            let questions = input
+                .get(FIELD_QUESTIONS)
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            lock(&self.questions).push(ClaudeQuestionState {
+                id: id.clone(),
+                control_request_id: None,
+                questions: questions.clone(),
             });
+            events.push(AgentEvent::Question { id, questions });
             return;
         }
         if name == WORKFLOW_TOOL {

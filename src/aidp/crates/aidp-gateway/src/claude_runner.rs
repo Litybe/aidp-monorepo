@@ -2,25 +2,92 @@
 //! Providers consume child stderr without forwarding confidential diagnostics.
 
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
-use anyhow::anyhow;
+use anyhow::{anyhow, bail};
 
-use crate::sessions::{claude_command, kill_tree, wait_for_exit};
+use crate::claude_provider::CLAUDE_PROGRAM;
+use crate::models::constants::process::CLAUDE_BIN_ENV;
+use crate::sessions::{kill_tree, wait_for_exit};
 use crate::sync::lock;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
 const DEFAULT_CWD: &str = ".";
+const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
+const ALLOW_API_KEY_ENABLED: &str = "1";
+const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
+const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
+const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 
-/// Spawn `claude` with the given args in `cwd` (see [`claude_command`]).
+/// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
+/// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
+pub fn claude_command(
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+) -> anyhow::Result<Command> {
+    program_command(CLAUDE_PROGRAM, args, cwd, extra_env)
+}
+
+/// Like [`claude_command`] for the configured `program`: an absolute path, or a name on `PATH`.
+fn program_command(
+    program: &str,
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+) -> anyhow::Result<Command> {
+    let program = match std::env::var(CLAUDE_BIN_ENV)
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        Some(bin) => {
+            if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
+                bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
+            }
+            PathBuf::from(bin)
+        }
+        None if Path::new(program).is_absolute() => PathBuf::from(program),
+        None => aidp_integrations::resolve_program(program).ok_or_else(|| {
+            anyhow!(
+                "{program} not found on PATH; set {CLAUDE_BIN_ENV} to the claude executable (e.g. .../claude.cmd on Windows)"
+            )
+        })?,
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(root) = crate::paths::skill_root() {
+        cmd.env(SKILL_ROOT_ENV, root);
+    }
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
+        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
+        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::models::constants::process::CREATE_NO_WINDOW);
+    }
+    Ok(cmd)
+}
+
+/// Spawn `program` with the given args in `cwd` (see [`claude_command`]).
 fn spawn_claude(
+    program: &str,
     args: &[String],
     cwd: &str,
     extra_env: &[(String, String)],
 ) -> anyhow::Result<Child> {
-    claude_command(args, cwd, extra_env)?
+    program_command(program, args, cwd, extra_env)?
         .spawn()
         .map_err(|e| anyhow!("{SPAWN_ERROR_PREFIX}: {e}"))
 }
@@ -87,23 +154,6 @@ impl ProcessRunner for ClaudeProcessRunner {
     }
 
     fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
-        if spec.program != crate::claude_provider::CLAUDE_PROGRAM {
-            let mut command = Command::new(aidp_core::program::configured_now(&spec.program));
-            command.args(&spec.args).envs(&spec.envs);
-            if let Some(cwd) = &spec.cwd {
-                command.current_dir(cwd);
-            }
-            command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                command.creation_flags(crate::models::constants::process::CREATE_NO_WINDOW);
-            }
-            return Ok(Box::new(ClaudeSpawnedChild::new(command.spawn()?)));
-        }
         let cwd = spec
             .cwd
             .as_deref()
@@ -115,7 +165,7 @@ impl ProcessRunner for ClaudeProcessRunner {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let child = spawn_claude(&spec.args, &cwd, &extra_env)
+        let child = spawn_claude(&spec.program, &spec.args, &cwd, &extra_env)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         Ok(Box::new(ClaudeSpawnedChild::new(child)))
     }

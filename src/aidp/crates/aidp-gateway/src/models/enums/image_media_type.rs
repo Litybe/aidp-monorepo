@@ -12,3 +12,15 @@ pub enum ImageMediaType {
     #[serde(rename = "image/webp")]
     Webp,
 }
+
+impl ImageMediaType {
+    /// The MIME type of the format.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ImageMediaType::Png => "image/png",
+            ImageMediaType::Jpeg => "image/jpeg",
+            ImageMediaType::Gif => "image/gif",
+            ImageMediaType::Webp => "image/webp",
+        }
+    }
+}

@@ -6,4 +6,5 @@ use serde::{Deserialize, Serialize};
 pub enum ControlSubtype {
     CanUseTool,
     Success,
+    Interrupt,
 }
