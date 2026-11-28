@@ -31,7 +31,7 @@ const PROMPT: &str = "hello from the provider test";
 const WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const HEADLESS_RESUME_TAG: &str = "session_headless_resume";
-const DONT_ASK_MODE: &str = "dontAsk";
+const DONT_ASK_MODE: &str = "deny_unlisted";
 
 fn start_request(project_id: &str) -> StartRequest {
     StartRequest {

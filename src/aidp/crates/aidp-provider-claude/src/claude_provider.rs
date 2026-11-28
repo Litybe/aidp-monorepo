@@ -13,7 +13,7 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, PermissionPolicy, ProbeCommand, ProviderLayout,
+    ExternalSessionSummary, PermissionMode, PermissionPolicy, ProbeCommand, ProviderLayout,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -178,10 +178,28 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     Ok(args)
 }
 
+/// The value Claude Code's own `--permission-mode` flag takes for `mode`.
+pub(crate) const fn claude_mode_flag(mode: PermissionMode) -> &'static str {
+    use crate::models::constants::claude_permissions as flag;
+    match mode {
+        PermissionMode::Default => flag::MODE_DEFAULT,
+        PermissionMode::AcceptEdits => flag::MODE_ACCEPT_EDITS,
+        PermissionMode::Plan => flag::MODE_PLAN,
+        PermissionMode::Bypass => flag::MODE_BYPASS,
+        PermissionMode::DontAsk => flag::MODE_DONT_ASK,
+        PermissionMode::Auto => flag::MODE_AUTO,
+    }
+}
+
+/// The neutral spelling of a mode Claude Code reported, or the raw text when it is unknown.
+pub(crate) fn neutral_mode_name(reported: String) -> String {
+    PermissionMode::parse(&reported).map_or(reported, |mode| mode.as_wire_str().to_string())
+}
+
 /// The argv tail after [`BASE_CLAUDE_ARGS`]: mode, model, effort, budget, resume, autonomous rules,
 /// allowed tools (plus a push-branch launch's push rules), extra directories.
 pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
-    let mut tail = vec![spec.permission_mode.as_wire_str().to_string()];
+    let mut tail = vec![claude_mode_flag(spec.permission_mode).to_string()];
     if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
         tail.extend([MODEL_FLAG.to_string(), model.to_string()]);
     }

@@ -60,7 +60,7 @@ An explicit permission mode never falls back to a more permissive launch mode.
 Policies are persisted with the execution, so they must not contain credentials. Nonempty MCP server definitions currently fail before persistence.
 
 `headless: true` launches every session of the execution without a permission prompt: flow steps, native runs and their stage sessions, retries and resumes.
-An absent or `default` permission mode becomes `dontAsk`. Other modes are kept, and aidp never switches to `bypassPermissions`.
+An absent or `ask` permission mode becomes `deny_unlisted`. Other modes are kept, and aidp never switches to `bypass`.
 Claude starts without `--permission-prompt-tool`: a tool call outside the Claude settings allowlist (`permissions.allow`), an edit included, is denied at once and the agent continues.
 The host owns that allowlist: it grants what the pipelines need (reads, edits, builds, tests, `aidp`, `git commit`), never `git push`.
 The host's deny rules and `--strict-mcp-config` are unchanged. Native stage sessions also get the vault root as an `--add-dir`, next to the run directory.
@@ -473,7 +473,7 @@ Lot; every other field predates it.
 | `target` | string? | Pipeline target (e.g. a ticket id). |
 | `inputs` | object? | Decided pipeline inputs, `key: value`. |
 | `prompt` | string | The exact prompt handed to `claude -p` (built from template+inputs, or the raw prompt for engine `prompt`). |
-| `permissionMode` | string | `default` \| `acceptEdits` \| `bypassPermissions` \| `plan`. |
+| `permissionMode` | string | `ask` \| `accept_edits` \| `plan` \| `auto` \| `bypass` \| `deny_unlisted` (see [Permission modes](#permission-modes)). |
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
@@ -631,7 +631,7 @@ registered project, `400` for any other validation failure (e.g. missing `templa
 before any spawn; an invalid value returns `400 {"error": "..."}`, and for the two enums the error
 names the allowed values:
 
-- `permissionMode` — one of `default | acceptEdits | bypassPermissions | plan`.
+- `permissionMode` — one of `ask | accept_edits | plan | auto | bypass | deny_unlisted`; the legacy spellings are accepted ([Permission modes](#permission-modes)).
 - `effort` — one of `low | medium | high | xhigh | max`.
 - `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
   `claude-sonnet-5` and `claude-opus-4-1` pass; `&`, `|`, `^`, `<`, `>`, `"`, `%`, spaces and
@@ -777,6 +777,20 @@ Interrupts the current turn without ending the session (stream-json control requ
 ### `POST /api/sessions/:id/cancel`
 
 Kills the process tree and marks the session `cancelled`. `409` if not running.
+
+### Permission modes
+
+Every `permissionMode` field, CLI flag and YAML key takes the neutral name; the legacy spelling is
+accepted everywhere and stored legacy values keep loading. Records, events and CLI output emit the neutral name.
+
+| Neutral name | Legacy alias | Claude `--permission-mode` | Meaning |
+|---|---|---|---|
+| `ask` | `default` | `default` | Every tool call the allowlist does not cover is relayed to the user. |
+| `accept_edits` | `acceptEdits` | `acceptEdits` | File edits are accepted; other tools still ask. |
+| `plan` | `plan` | `plan` | Read-only planning; nothing is written or run. |
+| `auto` | `auto` | `auto` | Unattended; the provider's own policy decides each call. |
+| `bypass` | `bypassPermissions` | `bypassPermissions` | Every tool call is allowed. |
+| `deny_unlisted` | `dontAsk` | `dontAsk` | Only allowlisted calls run, anything else is denied; nobody is asked. |
 
 ### `POST /api/sessions/:id/resume`
 
@@ -944,7 +958,7 @@ be replayed from later, by the CLI or the viewer.
 | `templateId` | string | **Required.** |
 | `target` | string? | Pipeline target. |
 | `inputs` | object? | Decided pipeline inputs. |
-| `permissionMode` | string? | Falls back to `"default"` at start time when absent. |
+| `permissionMode` | string? | Falls back to `"ask"` at start time when absent. |
 | `model` | string? | |
 | `effort` | string? | |
 | `createdAt` / `updatedAt` | string | ISO timestamps. |

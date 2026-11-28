@@ -67,7 +67,7 @@ pending. When `close_input` fails or is unsupported the gateway cancels the agen
 
 - `work_dir`, `persona` (system-prompt additions), `env`.
 - `model` (resolved id), `effort`, `max_budget_usd`.
-- `permission_mode` (`PermissionMode`: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` on the wire; `as_wire_str` and `parse`) and `headless`; `PermissionMode::policy(headless)` gives the `PermissionPolicy`.
+- `permission_mode` (`PermissionMode`: `ask`, `accept_edits`, `plan`, `bypass`, `deny_unlisted`, `auto` on the wire, with the old `default`, `acceptEdits`, `bypassPermissions`, `dontAsk` accepted by `parse` and serde; `as_wire_str` is the neutral spelling, the Claude provider maps each mode to its own flag value) and `headless`; `PermissionMode::policy(headless)` gives the `PermissionPolicy`.
 - `resume_session_id`.
 - `allowed_tools` (rules in the provider's syntax), `denied_shell_commands`, `denied_mcp_tools`, `add_dirs`.
 - `strict_mcp_config`, `mcp_servers`, `mcp_configuration`, `additional_mcp_configuration`.
@@ -160,9 +160,9 @@ Existing autonomous deny rules are preserved.
 Shell rules match command prefixes. They are not an OS sandbox: an absolute executable path,
 another wrapper or a command absent from the list can bypass a prefix rule.
 
-Claude `default` and `acceptEdits` launches host tool approvals over stdio, unless the launch is
-headless. A headless Claude launch runs `--permission-mode dontAsk` when it asked no mode or
-`default`, with no `--permission-prompt-tool`: Claude denies any tool call, edits included, that the
+Claude `ask` and `accept_edits` launches host tool approvals over stdio, unless the launch is
+headless. A headless Claude launch runs `--permission-mode dontAsk` (`deny_unlisted`) when it asked no mode or
+`ask`, with no `--permission-prompt-tool`: Claude denies any tool call, edits included, that the
 `permissions.allow` rules of its settings do not grant. The host owns that allowlist. aidp also denies a headless Claude
 launch the verbs that publish, merge or deploy; see the [host API contract](gateway-api.md#execution-identities). A headless Claude launch also appends a denial note to its system prompt, after any persona: a denial hits one exact command, so the agent retries without an `rtk` prefix, splits compound commands or uses a dedicated tool before it reports a stage blocked. Requests of other launches appear as
 serialized Allow/Deny questions. An accepted response preserves the original tool input.
@@ -174,4 +174,4 @@ Session cancellation and daemon shutdown wait for the provider to confirm exit b
 Native runs honor explicit model, effort and permission-mode overrides on every stage.
 An explicitly requested permission mode is never replaced by the historical fallback; a reported
 mismatch stops the session and fails the stage. Requests without a permission override keep the
-existing bypass-to-auto fallback, unless they are headless: those ask `dontAsk` on every stage.
+existing bypass-to-auto fallback, unless they are headless: those ask `deny_unlisted` on every stage.

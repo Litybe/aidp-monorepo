@@ -18,6 +18,8 @@ const EXPECTED_SHELL_RULE: &str = "Bash(git push:*)";
 const EXPECTED_RTK_RULE: &str = "Bash(rtk git push:*)";
 const INVALID_PREFIX: &str = "git push)*";
 const MODE: &str = "default";
+const DONT_ASK_FLAG: &str = "dontAsk";
+const BYPASS_FLAG: &str = "bypassPermissions";
 const RESPONSE_FIELD: &str = "response";
 const UPDATED_INPUT_FIELD: &str = "updatedInput";
 const BEHAVIOR_FIELD: &str = "behavior";
@@ -46,10 +48,7 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 fn headless_sessions_run_dont_ask_without_a_prompt_relay() {
     let spec = restricted_spec(PermissionMode::HEADLESS_DEFAULT, true);
     let args = claude_session_args(&spec).unwrap();
-    assert_eq!(
-        flag_value(&args, PERMISSION_MODE_FLAG),
-        Some(PermissionMode::DontAsk.as_wire_str())
-    );
+    assert_eq!(flag_value(&args, PERMISSION_MODE_FLAG), Some(DONT_ASK_FLAG));
     assert!(
         !args.contains(&claude_permissions::PROMPT_TOOL_FLAG.to_string()),
         "{args:?}"
@@ -104,7 +103,7 @@ fn question_sessions_relay_prompts_in_every_mode() {
         let args = claude_session_args(&spec).unwrap();
         assert_eq!(
             flag_value(&args, PERMISSION_MODE_FLAG),
-            Some(mode.as_wire_str())
+            Some(claude_mode_flag(mode))
         );
         assert_eq!(
             flag_value(&args, claude_permissions::PROMPT_TOOL_FLAG),
@@ -467,4 +466,17 @@ fn answers_match_questions_by_position() {
     let chosen = control_answers(&questions, &[answer(0, "first"), answer(1, "second")]);
     assert_eq!(chosen.get("Same?").map(String::as_str), Some("second"));
     assert_eq!(chosen.len(), 1);
+}
+
+/// Claude Code keeps its own flag spellings whatever the neutral wire names are.
+#[test]
+fn claude_flag_values_are_claudes_own_strings() {
+    assert_eq!(claude_mode_flag(PermissionMode::DontAsk), DONT_ASK_FLAG);
+    assert_eq!(claude_mode_flag(PermissionMode::Bypass), BYPASS_FLAG);
+    assert_eq!(claude_mode_flag(PermissionMode::Default), MODE);
+    assert_eq!(
+        neutral_mode_name(DONT_ASK_FLAG.to_string()),
+        "deny_unlisted"
+    );
+    assert_eq!(neutral_mode_name("future".to_string()), "future");
 }

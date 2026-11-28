@@ -147,7 +147,8 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
     let subtype = message.get(FIELD_SUBTYPE).and_then(Value::as_str);
     let provider_session_id = optional_text(message, FIELD_SESSION_ID);
     let model = optional_text(message, FIELD_MODEL);
-    let permission_mode = optional_text(message, FIELD_PERMISSION_MODE);
+    let permission_mode = optional_text(message, FIELD_PERMISSION_MODE)
+        .map(crate::claude_provider::neutral_mode_name);
     let tools = message.get(FIELD_TOOLS).cloned().unwrap_or(Value::Null);
     if subtype == Some(INIT_SUBTYPE) {
         return vec![AgentEvent::SessionStarted {

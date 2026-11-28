@@ -61,7 +61,7 @@ When the pipeline sets `settings.knowledge`, every stage session also gets the `
 - the session command line carries a second `--mcp-config` with the server `rag`
   (`{"mcpServers":{"rag":{"command":"<AIDP_BIN>","args":["mcp","rag","--project","<project id>","--daemon-url","<AIDP_GATEWAY_URL>"],"env":{"AIDP_UI_TOKEN":"..."}}}}`),
   not `--strict-mcp-config`: the user's own MCP servers stay available;
-- `mcp__rag__rag_search` is added to `--allowedTools`, so headless (`dontAsk`) sessions can call it;
+- `mcp__rag__rag_search` is added to `--allowedTools`, so headless (`deny_unlisted`) sessions can call it;
 - the tool is read-only: the strict read-only agents (`aidp-*-ro`, `tool_enforcement: strict`) list it in
   their `tools:` allowlist (run `aidp setup agents` again to regenerate them).
 
@@ -73,12 +73,12 @@ use the user's own Claude Code MCP configuration: register the server once with
 
 A stage session runs unattended, so nothing can answer a permission prompt: the daemon never reads `permissions.json` (it only writes it for the autonomous profile) and no component answers claude's permission requests. What a session may do is decided at launch.
 
-- Every stage session is launched with `--permission-mode bypassPermissions` and `--add-dir <run directory>`, so the stage directories stay inside the directories claude may write.
+- Every stage session is launched in the `bypass` mode (Claude `--permission-mode bypassPermissions`) and `--add-dir <run directory>`, so the stage directories stay inside the directories claude may write.
 - claude reports the mode it really runs in. A managed policy can forbid bypass (`permissions.disableBypassPermissionsMode: "disable"`); claude then starts in `default` and denies every write and shell command it cannot prompt for, so a stage ends with `reply.md is missing`.
-- When the reported mode is not the one asked for, the daemon stops that session and relaunches it with `--permission-mode auto`, the unattended mode the managed policy's own `autoMode` rules govern. Every later stage session of the run asks for `auto` directly. The stopped session stays in the session list, `cancelled`.
+- When the reported mode is not the one asked for, the daemon stops that session and relaunches it in the `auto` mode, the unattended mode the managed policy's own `autoMode` rules govern. Every later stage session of the run asks for `auto` directly. The stopped session stays in the session list, `cancelled`.
 - A stage that still fails names both modes in its reason (claude ran the session in one permission mode instead of the other), so the cause is not lost behind the missing reply. `auto` can itself be unavailable (plan, model or administrator setting); the run then fails the same way.
-- The mode claude reported is kept as `effectivePermissionMode` on the session record, next to the `permissionMode` that was asked.
-- A headless run (`headless: true`) asks `dontAsk` when its mode is absent or `default`, and keeps any other explicit mode. It never asks for bypass, so the fallback above never applies; a reported mismatch fails the stage like any explicit mode.
+- The mode claude reported is kept, under its neutral name, as `effectivePermissionMode` on the session record, next to the `permissionMode` that was asked.
+- A headless run (`headless: true`) asks `deny_unlisted` when its mode is absent or `ask`, and keeps any other explicit mode. It never asks for bypass, so the fallback above never applies; a reported mismatch fails the stage like any explicit mode.
 - Headless Claude sessions get a denial note appended to their system prompt (`--append-system-prompt`, after any role persona). It says a denial concerns one exact command, and tells the agent to retry without an `rtk` prefix, split compound commands or use Read, Grep, Glob, Edit or Write before reporting a stage blocked. Interactive sessions do not get it.
 - Headless stage sessions get `--add-dir <run directory> <vault root>`, so knowledge notes and stage artefacts can be read without approval. Under `dontAsk`, `--add-dir` grants read access only: a write to a stage artefact in the run directory or the vault needs an `Edit` allow rule in the Claude settings allowlist; [gateway-api.md](gateway-api.md#host-integration) lists what the host grants. Claude denies any other call, edits included, that its settings allowlist does not grant.
 

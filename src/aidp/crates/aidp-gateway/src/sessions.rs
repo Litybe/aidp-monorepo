@@ -568,7 +568,11 @@ pub(crate) fn workspace_key_of(record: &SessionRecord) -> String {
 /// True when the queued launch asks for the read-only `plan` permission mode.
 fn queued_read_only(entry: &QueuedLaunch) -> bool {
     serde_json::from_value::<StartRequest>(entry.request.clone())
-        .map(|req| req.permission_mode.as_deref() == Some(PermissionMode::Plan.as_wire_str()))
+        .map(|req| {
+            req.permission_mode
+                .as_deref()
+                .is_some_and(|mode| PermissionMode::Plan.is_named(mode))
+        })
         .unwrap_or(false)
 }
 
@@ -2186,7 +2190,7 @@ impl SessionManager {
             let groups = lock(&self.session_writer_groups);
             for record in live_ids.iter().filter_map(|id| idx.get(id)) {
                 let key = workspace_key_of(record);
-                if record.permission_mode == PermissionMode::Plan.as_wire_str() {
+                if PermissionMode::Plan.is_named(&record.permission_mode) {
                     readers.push(key);
                 } else {
                     writers.push((key, groups.get(&record.id).cloned()));

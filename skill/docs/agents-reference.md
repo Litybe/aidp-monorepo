@@ -196,7 +196,7 @@ The daemon spawns `claude` without any shell
 (Windows included — LOC-24 removed the `cmd /C` hop) and honours `AIDP_CLAUDE_BIN` as the
 executable override. It exports `AIDP_BIN` (the `aidp` binary's absolute path; a user-set value is
 kept) and a PATH prefixed with that directory to every session, and refuses a launch with `503`
-`code: config` when the binary is missing. `POST /api/sessions` validates `permissionMode`, `effort` and `model` (`400` on
+`code: config` when the binary is missing. `POST /api/sessions` validates `permissionMode` (`ask`, `accept_edits`, `plan`, `auto`, `bypass`, `deny_unlisted`; the legacy `default`, `acceptEdits`, `bypassPermissions`, `dontAsk` stay accepted), `effort` and `model` (`400` on
 failure), and the dispatcher path is validated identically, so a `config.yaml` typo fails the launch
 loudly. Since **Lot 6a**, a session launch can chain
 off a previous one via `contextFrom` (a gateway session id): the daemon injects that session's run

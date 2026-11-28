@@ -1,20 +1,21 @@
 use serde::{Deserialize, Serialize};
 
 use super::permission_policy::PermissionPolicy;
+use crate::models::constants::permission_mode as wire;
 
-/// Provider-neutral permission mode of a session; its wire strings are the HTTP and DB vocabulary.
+/// Provider-neutral permission mode; the neutral wire strings are emitted, the legacy ones still parse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionMode {
     #[default]
-    #[serde(rename = "default")]
+    #[serde(rename = "ask", alias = "default")]
     Default,
-    #[serde(rename = "acceptEdits")]
+    #[serde(rename = "accept_edits", alias = "acceptEdits")]
     AcceptEdits,
     #[serde(rename = "plan")]
     Plan,
-    #[serde(rename = "bypassPermissions")]
+    #[serde(rename = "bypass", alias = "bypassPermissions")]
     Bypass,
-    #[serde(rename = "dontAsk")]
+    #[serde(rename = "deny_unlisted", alias = "dontAsk")]
     DontAsk,
     #[serde(rename = "auto")]
     Auto,
@@ -48,14 +49,19 @@ impl PermissionMode {
         }
     }
 
-    /// The mode named by `wire`, one of the strings [`Self::as_wire_str`] returns.
-    pub fn parse(wire: &str) -> Option<PermissionMode> {
+    /// The mode named by `name`: a string [`Self::as_wire_str`] returns, or its legacy alias.
+    pub fn parse(name: &str) -> Option<PermissionMode> {
         Self::ALL
             .into_iter()
-            .find(|mode| mode.as_wire_str() == wire)
+            .find(|mode| mode.as_wire_str() == name || mode.legacy_wire_str() == name)
     }
 
-    /// How the agent gets its tools in this mode; only a non-headless `default` or `acceptEdits` asks.
+    /// True when `name`, neutral or legacy spelling, names this mode.
+    pub fn is_named(self, name: &str) -> bool {
+        Self::parse(name) == Some(self)
+    }
+
+    /// How the agent gets its tools in this mode; only a non-headless `ask` or `accept_edits` asks.
     pub const fn policy(self, headless: bool) -> PermissionPolicy {
         match self {
             PermissionMode::Plan => PermissionPolicy::Plan,
@@ -68,15 +74,27 @@ impl PermissionMode {
         }
     }
 
-    /// The wire spelling of the mode.
+    /// The neutral wire spelling of the mode, the one emitted everywhere.
     pub const fn as_wire_str(self) -> &'static str {
         match self {
-            PermissionMode::Default => "default",
-            PermissionMode::AcceptEdits => "acceptEdits",
-            PermissionMode::Plan => "plan",
-            PermissionMode::Bypass => "bypassPermissions",
-            PermissionMode::DontAsk => "dontAsk",
-            PermissionMode::Auto => "auto",
+            PermissionMode::Default => wire::ASK,
+            PermissionMode::AcceptEdits => wire::ACCEPT_EDITS,
+            PermissionMode::Plan => wire::PLAN,
+            PermissionMode::Bypass => wire::BYPASS,
+            PermissionMode::DontAsk => wire::DENY_UNLISTED,
+            PermissionMode::Auto => wire::AUTO,
+        }
+    }
+
+    /// The spelling used before the neutral names, still accepted as an alias.
+    pub const fn legacy_wire_str(self) -> &'static str {
+        match self {
+            PermissionMode::Default => wire::LEGACY_DEFAULT,
+            PermissionMode::AcceptEdits => wire::LEGACY_ACCEPT_EDITS,
+            PermissionMode::Plan => wire::PLAN,
+            PermissionMode::Bypass => wire::LEGACY_BYPASS,
+            PermissionMode::DontAsk => wire::LEGACY_DONT_ASK,
+            PermissionMode::Auto => wire::AUTO,
         }
     }
 }

@@ -88,6 +88,14 @@ fn the_note_is_empty_without_a_mismatch() {
     assert_eq!(permission_note(asked, None), "");
 }
 
+/// A mode reported under its legacy spelling is the mode asked, not a refusal.
+#[test]
+fn a_legacy_reported_spelling_is_not_a_refusal() {
+    let asked = PermissionMode::STAGE_PREFERRED;
+    assert!(!permission_refused(asked, Some(asked.legacy_wire_str())));
+    assert_eq!(permission_note(asked, Some(asked.legacy_wire_str())), "");
+}
+
 #[test]
 fn explicit_permission_modes_survive_a_previous_fallback() {
     let control = RunControl::default();
