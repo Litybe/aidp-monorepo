@@ -8,6 +8,7 @@ use crate::models::enums::agent_error::AgentError;
 use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::probe_command::ProbeCommand;
+use crate::models::provider_layout::ProviderLayout;
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {
@@ -70,6 +71,11 @@ pub trait AgentProvider: Send + Sync {
     /// The directory the provider keeps its own files in, inside a repository or worktree.
     fn workspace_dir(&self) -> Option<String> {
         None
+    }
+
+    /// Where this provider keeps agents, commands, skills, settings and transcripts under the user home.
+    fn layout(&self) -> ProviderLayout {
+        ProviderLayout::default()
     }
 
     /// Runs one prompt to completion and returns the reply text.
