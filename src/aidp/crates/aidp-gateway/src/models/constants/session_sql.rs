@@ -51,8 +51,6 @@ SELECT ?1, num, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND e
 pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2) ORDER BY seq";
 pub const DELETE_TRANSITIONS: &str =
     "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2)";
-/// Days after `ended_at` before a final session loses its prompt, inputs, journal and events.
-pub const SESSION_DETAIL_RETENTION_DAYS: i64 = 30;
 /// Most sessions whose detail one start purges.
 pub const SESSION_PURGE_BATCH: usize = 200;
 /// Final, unpinned sessions ended before `?1` whose detail is not purged yet, oldest first; `sessions_purgeable` serves it.
