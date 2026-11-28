@@ -27,6 +27,7 @@ import { MergeStateBadge } from './MergeStateBadge'
 import { type TabDef, TabBar, TabPanel } from './TabBar'
 import { ArtifactsTab, AssumptionsTab, JournalTab, ProofsTab } from './tabs'
 import { Duration } from './StepList'
+import { isLive } from '../sessions/sessionState'
 import { GateCard, Timeline } from './Timeline'
 import { UnblockBlock, useRecovery } from './Unblock'
 
@@ -189,7 +190,7 @@ function IssueView({ ticket, body, flow, flowError }: ViewProps) {
   const navigate = useNavigate()
 
   const available = flow ? FLOW_TABS : NO_FLOW_TABS
-  const fallback: IssueTabId = flow && activity.info?.status === 'running' ? 'activite' : 'resume'
+  const fallback: IssueTabId = flow && isLive(activity.info?.status) ? 'activite' : 'resume'
   const selected = isTabId(search.tab) && available.includes(search.tab) ? search.tab : fallback
   const select = (tab: IssueTabId) => {
     void navigate({ to: '.', search: ((previous: Record<string, unknown>) => ({ ...previous, tab })) as never, replace: true })
