@@ -1,0 +1,16 @@
+version: 5
+id: routing-parallel
+kind: pipeline
+description: Two independent analyzer stages whose provider the routing matrix chooses.
+inputs:
+  feature: { required: false, kind: string, default: routing-parallel }
+stages:
+  - name: left
+    description: Write the left half.
+    agent: analyzer
+    provider: auto
+
+  - name: right
+    description: Write the right half.
+    agent: analyzer
+    provider: auto

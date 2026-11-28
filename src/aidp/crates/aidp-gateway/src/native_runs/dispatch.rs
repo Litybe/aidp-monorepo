@@ -45,6 +45,8 @@ const LAUNCH_RETRY_FIRST: Duration = Duration::from_millis(500);
 const LAUNCH_RETRY_MAX: Duration = Duration::from_secs(5);
 const BUDGET_WAIT: Duration = Duration::from_secs(2);
 const LAST_TEXT_TAIL: usize = 300;
+/// Appended to the failure of a stage whose first provider ran out of quota and whose relaunch failed too.
+const FALLBACK_NOTE: &str = " (relaunched once after a quota error on the first provider)";
 const PERSONA_HEADING: &str = "## Role persona\n\n";
 
 /// Launches and supervises the sessions of one run.
@@ -311,9 +313,26 @@ impl Dispatcher {
             usage,
             duration_ms: 0,
         };
+        let mut fell_back = false;
         for repairing in [false, true] {
             let resumed = repair.take();
-            let Some(awaited) = self.run_attempt(job, &prompt, resumed, &mut usage)? else {
+            let mut attempted = self.run_attempt(job, &prompt, resumed, &mut usage)?;
+            let exhausted = attempted
+                .as_ref()
+                .filter(|awaited| awaited.record.status == SessionStatus::Failed)
+                .filter(|awaited| self.deps.sessions.take_quota_failure(&awaited.record.id))
+                .map(|awaited| awaited.record.clone());
+            if let Some(exhausted) = exhausted.filter(|_| !fell_back) {
+                warn!(
+                    session = exhausted.id,
+                    provider = exhausted.provider.as_deref().unwrap_or_default(),
+                    "stage session ended on a quota error; relaunching on the next provider of its chain"
+                );
+                fell_back = true;
+                usage = add_usage(usage.take(), usage_of(&exhausted));
+                attempted = self.run_session(job, &prompt, None, &mut usage)?;
+            }
+            let Some(awaited) = attempted else {
                 return Ok(finish(SessionOutcome::Cancelled, usage));
             };
             let record = &awaited.record;
@@ -326,10 +345,11 @@ impl Dispatcher {
                 other => {
                     let text = record.last_text.as_deref().unwrap_or_default();
                     let reason = format!(
-                        "session {}: {}{}",
+                        "session {}: {}{}{}",
                         other.as_str(),
                         tail(text, LAST_TEXT_TAIL),
-                        permission_note(awaited.asked_mode, awaited.observed_mode.as_deref())
+                        permission_note(awaited.asked_mode, awaited.observed_mode.as_deref()),
+                        if fell_back { FALLBACK_NOTE } else { "" }
                     );
                     return Ok(finish(SessionOutcome::Failed(reason), usage));
                 }

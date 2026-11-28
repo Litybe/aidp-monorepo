@@ -142,7 +142,7 @@ impl SessionManager {
         if quota_error {
             self.start_cooldown(provider);
             let mut routing = lock(&self.routing);
-            if routing.routed.contains(id) {
+            if routing.routed.contains(id) && record.origin.is(OriginKind::Run) {
                 routing.quota_failed.insert(id.to_string());
             }
         }
