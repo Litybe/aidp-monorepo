@@ -417,6 +417,7 @@
     "lastText": "All done.",
     "model": "claude-sonnet-5",
     "pendingQuestion": null,
+    "providerSessionId": "full-session-id",
     "status": "done",
     "tasks": [
       {

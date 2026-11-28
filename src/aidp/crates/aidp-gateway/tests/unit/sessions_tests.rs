@@ -690,6 +690,25 @@ fn record_json_without_workspace_deserializes_with_no_workspace() {
     assert!(value.get("warnings").is_none());
 }
 
+const SESSION_ID_VALUE: &str = "provider-sid";
+const NEUTRAL_SESSION_ID_KEY: &str = "providerSessionId";
+const LEGACY_SESSION_ID_KEY: &str = "claudeSessionId";
+
+/// A row with only the legacy key resumes; a record serializes both keys with one value.
+#[test]
+fn provider_session_id_reads_the_legacy_key_and_writes_both() {
+    let mut value = serde_json::to_value(sample_record()).expect("serialize");
+    value[LEGACY_SESSION_ID_KEY] = SESSION_ID_VALUE.into();
+    let old: SessionRecord = serde_json::from_value(value).expect("old row");
+    assert_eq!(old.session_id_for_resume().as_deref(), Some(SESSION_ID_VALUE));
+    let mut rec = sample_record();
+    rec.provider_session_id = Some(SESSION_ID_VALUE.to_string());
+    rec.claude_session_id = Some(SESSION_ID_VALUE.to_string());
+    let value = serde_json::to_value(&rec).expect("serialize");
+    assert_eq!(value[NEUTRAL_SESSION_ID_KEY], SESSION_ID_VALUE);
+    assert_eq!(value[LEGACY_SESSION_ID_KEY], SESSION_ID_VALUE);
+}
+
 #[test]
 fn legacy_record_without_workspace_is_keyed_by_its_cwd() {
     let rec = sample_record();

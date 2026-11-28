@@ -207,7 +207,7 @@ pub struct SessionRecord {
     pub ended_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
-    /// Claude Code's own session id — what `claude --resume` needs.
+    /// Legacy mirror of `providerSessionId`, still serialized for older clients and read from old rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,6 +274,13 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// The provider's own session id, from the neutral key or an old row's legacy key.
+    pub fn session_id_for_resume(&self) -> Option<String> {
+        self.provider_session_id
+            .clone()
+            .or_else(|| self.claude_session_id.clone())
+    }
+
     /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
     pub fn use_plain_paths(&mut self) {
         self.cwd = aidp_state::plain_path_str(&self.cwd);
@@ -1824,6 +1831,7 @@ impl SessionManager {
                 self.update(id, |r| r.effective_permission_mode = permission_mode.clone());
                 if let Some(sid) = &provider_session_id {
                     self.update(id, |r| {
+                        r.provider_session_id = Some(sid.clone());
                         r.claude_session_id = Some(sid.clone());
                         if r.model.is_none() {
                             r.model = model.clone();
@@ -2123,7 +2131,7 @@ impl SessionManager {
                 .map_err(session_error)?
         } else {
             self.snapshot(resume_from)
-                .and_then(|record| record.provider_session_id.or(record.claude_session_id))
+                .and_then(|record| record.session_id_for_resume())
                 .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?
         };
         provider

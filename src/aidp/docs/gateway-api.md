@@ -480,7 +480,8 @@ Lot; every other field predates it.
 | `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
-| `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |
+| `providerSessionId` | string? | The provider's own session id — what the resume needs. |
+| `claudeSessionId` | string? | Same value as `providerSessionId`, kept for older clients; old stored rows carry only this key. |
 | `resumedFrom` | string? | Gateway session id this one was resumed from. |
 | `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription). |
 | `turns` | number | Completed turns. |
@@ -777,11 +778,11 @@ Kills the process tree and marks the session `cancelled`. `409` if not running.
 
 ### `POST /api/sessions/:id/resume`
 
-Starts a **new** session that resumes the given one's `claudeSessionId` (`--resume`). Body:
+Starts a **new** session that resumes the given one's `providerSessionId`. Body:
 `{"prompt"?, "origin"?, "autoClose"?, "permissionMode"?, "maxBudgetUsd"?}` — every field optional;
 `prompt` defaults to `"Continue the pipeline from where it stopped."`. `404` if the parent session
 is unknown; `400` if `start()` fails for any other reason (e.g. the parent never produced a
-`claudeSessionId`).
+`providerSessionId`).
 
 ### `PATCH /api/sessions/:id` — Lot 1a
 

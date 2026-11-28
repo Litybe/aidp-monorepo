@@ -38,6 +38,7 @@ pub struct SessionRow {
     pub template_id: Option<String>,
     pub model: Option<String>,
     pub cwd: Option<String>,
+    pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -46,4 +47,13 @@ pub struct SessionRow {
     pub pending_question: Option<PendingQuestion>,
     pub context: Option<ContextUsage>,
     pub tasks: Vec<AgentTask>,
+}
+
+impl SessionRow {
+    /// The provider session id: the neutral key, else an older daemon's `claudeSessionId`.
+    pub fn resume_id(&self) -> Option<&str> {
+        self.provider_session_id
+            .as_deref()
+            .or(self.claude_session_id.as_deref())
+    }
 }
