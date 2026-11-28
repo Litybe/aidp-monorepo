@@ -300,3 +300,74 @@ fn accepted_reply() -> NativeReplyEnvelope {
         ask_user_questions: Vec::new(),
     }
 }
+
+const MANY_STAGES: usize = 12;
+const COUNT_TABLE: &str = "CREATE TEMP TABLE row_writes (what TEXT NOT NULL)";
+const COUNT_ROWS: &str = "CREATE TEMP TRIGGER count_stage_rows AFTER INSERT ON main.run_stages BEGIN INSERT INTO row_writes VALUES ('stage'); END; CREATE TEMP TRIGGER count_stage_updates AFTER UPDATE ON main.run_stages BEGIN INSERT INTO row_writes VALUES ('stage'); END; CREATE TEMP TRIGGER count_stage_deletes AFTER DELETE ON main.run_stages BEGIN INSERT INTO row_writes VALUES ('stage'); END; CREATE TEMP TRIGGER count_run_rows AFTER UPDATE ON main.runs BEGIN INSERT INTO row_writes VALUES ('run'); END";
+const SELECT_ROW_WRITES: &str = "SELECT COUNT(*) FROM row_writes WHERE what = ?1";
+const RUN_ROW: &str = "run";
+const STAGE_ROW: &str = "stage";
+
+fn row_writes(database: &StateDb, what: &str) -> i64 {
+    database
+        .read(|connection| Ok(connection.query_row(SELECT_ROW_WRITES, [what], |row| row.get(0))?))
+        .unwrap()
+}
+
+fn many_stage_store(root: &std::path::Path) -> (RunStore, Arc<StateDb>, Vec<String>) {
+    let names: Vec<String> = (0..MANY_STAGES)
+        .map(|index| format!("stage{index}"))
+        .collect();
+    let state = RunState {
+        run_id: RUN_ID.into(),
+        pipeline_id: "p".into(),
+        workspace_root: root.join("workspace"),
+        run_dir: root.join("run"),
+        started_at: "2026-01-01T00:00:00Z".into(),
+        stages: names
+            .iter()
+            .map(|name| StageState {
+                name: name.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&state.workspace_root).unwrap();
+    let database = run::database_for(None, &state.workspace_root).unwrap();
+    let workspace = state.workspace_root.clone();
+    let store = RunStore::create_in(
+        database.clone(),
+        state,
+        &StartNativeRun::default(),
+        workspace,
+    )
+    .unwrap();
+    (store, database, names)
+}
+
+#[test]
+fn a_multi_stage_run_rewrites_only_what_changed() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database, names) = many_stage_store(root.path());
+    database
+        .write(|transaction| {
+            transaction.execute_batch(COUNT_TABLE)?;
+            transaction.execute_batch(COUNT_ROWS)?;
+            Ok(())
+        })
+        .unwrap();
+    let transactions_before = database.io_counts().1;
+    for name in &names {
+        store.begin(name).unwrap();
+        store.settle(name, &accepted_reply(), None, 1).unwrap();
+        store.reset(&[]).unwrap();
+        store.set_loop_iteration("loop", 1).unwrap();
+    }
+    assert_eq!(
+        database.io_counts().1 - transactions_before,
+        4 * MANY_STAGES as u64
+    );
+    assert_eq!(row_writes(&database, RUN_ROW), 2 * MANY_STAGES as i64 + 1);
+    assert_eq!(row_writes(&database, STAGE_ROW), 2 * MANY_STAGES as i64);
+}
