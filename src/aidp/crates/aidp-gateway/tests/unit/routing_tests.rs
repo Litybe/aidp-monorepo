@@ -237,3 +237,32 @@ fn the_outcome_record_serialises_with_a_stable_shape() {
         })
     );
 }
+
+const AUTO_CONFIG: &str = include_str!("../fixtures/routing/queued_config.json");
+
+fn config_of(text: &str) -> aidp_agents::ProvidersConfig {
+    aidp_agents::ProvidersConfig::from_config_json(&serde_json::from_str(text).unwrap()).unwrap()
+}
+
+/// New: a preview without a state dir reads no quota state and logs nothing; with one it
+/// honours the persisted cooldown, and `route_and_record` appends its decision once.
+#[test]
+fn a_preview_honours_the_persisted_cooldown_and_only_route_and_record_logs() {
+    let config = config_of(AUTO_CONFIG);
+    let directory = tempfile::tempdir().unwrap();
+    let ask = aidp_agents::RouteRequest::default();
+    assert_eq!(super::preview(None, &config, &ask, NOW_MS).chosen, "alpha");
+    save_cooldowns(
+        directory.path(),
+        &BTreeMap::from([("alpha".to_string(), NOW_MS + 1)]),
+    );
+    assert_eq!(
+        super::preview(Some(directory.path()), &config, &ask, NOW_MS).chosen,
+        "beta"
+    );
+    assert!(!decisions_file(directory.path()).exists());
+    let decision = super::route_and_record(directory.path(), &config, &ask, "d-1", NOW_MS);
+    assert_eq!(decision.chosen, "beta");
+    let text = std::fs::read_to_string(decisions_file(directory.path())).unwrap();
+    assert_eq!(text.lines().count(), 1);
+}

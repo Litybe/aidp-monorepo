@@ -1,0 +1,20 @@
+{
+  "providers": {
+    "free": {
+      "runner": "claude",
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "models": { "sonnet": "auto:coding" }
+    },
+    "gemini": {
+      "runner": "gemini",
+      "models": { "sonnet": "pro" }
+    }
+  },
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "rules": [
+      { "name": "decisions", "when": { "roles": ["planner"] }, "use": ["claude", "gemini"] },
+      { "name": "stages", "when": { "kinds": ["stage"], "stages": ["build"] }, "use": ["free"] }
+    ]
+  }
+}

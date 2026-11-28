@@ -217,17 +217,37 @@ pub fn prune_decisions(state_dir: &Path, cutoff: &str) -> usize {
     }
 }
 
-/// Routes `request` against the persisted signals of `state_dir` and logs the decision.
+/// The decision for `request` from the persisted quota state of `state_dir`, or from an empty
+/// one without it, for a process that has no daemon. Nothing is written.
+pub fn preview(
+    state_dir: Option<&Path>,
+    config: &ProvidersConfig,
+    request: &RouteRequest,
+    now_ms: i64,
+) -> RoutingDecision {
+    let signals = match state_dir {
+        Some(directory) => signals_from_state_dir(
+            directory,
+            &crate::builtin_providers::subscription_providers(config),
+            now_ms,
+        ),
+        None => ProviderSignals {
+            now_ms,
+            ..ProviderSignals::default()
+        },
+    };
+    aidp_agents::route(request, config, &signals)
+}
+
+/// [`preview`] of the persisted state of `state_dir`, with the decision appended to its log.
 pub fn route_and_record(
     state_dir: &Path,
     config: &ProvidersConfig,
-    subscription: &[String],
     request: &RouteRequest,
     decision_id: &str,
     now_ms: i64,
 ) -> RoutingDecision {
-    let signals = signals_from_state_dir(state_dir, subscription, now_ms);
-    let decision = aidp_agents::route(request, config, &signals);
+    let decision = preview(Some(state_dir), config, request, now_ms);
     append_record(
         state_dir,
         &decision_record(decision_id, request, &decision, None, None),
