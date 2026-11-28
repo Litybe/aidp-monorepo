@@ -6,9 +6,7 @@ use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::hosted_permission;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
-use crate::models::constants::session_sql::{
-    DEFAULT_SEARCH_LIMIT, SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH,
-};
+use crate::models::constants::session_sql::{DEFAULT_SEARCH_LIMIT, SESSION_PURGE_BATCH};
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
@@ -1234,10 +1232,12 @@ impl SessionManager {
         Ok(manager)
     }
 
-    /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `SESSION_DETAIL_RETENTION_DAYS` ago; the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call.
+    /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `gateway.detail_retention_days` ago (`0`: none); the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call.
     fn purge_old_details(&self) {
-        let cutoff = (chrono::Utc::now() - chrono::Duration::days(SESSION_DETAIL_RETENTION_DAYS))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let Some(cutoff) = crate::retention::detail_cutoff() else {
+            return;
+        };
+        let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
             Ok(ids) => {
                 for id in &ids {

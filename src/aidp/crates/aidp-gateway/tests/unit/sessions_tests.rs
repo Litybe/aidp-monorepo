@@ -1745,7 +1745,11 @@ fn old_final_sessions_lose_their_detail_but_stay_listed() {
         Arc::new(Projects::load(&workspace.child("state"))),
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
     );
-    let old = SESSION_DETAIL_RETENTION_DAYS + 1;
+    let old = i64::from(
+        aidp_core::settings::current()
+            .gateway
+            .detail_retention_days(),
+    ) + 1;
     detail_session(&manager, "old", SessionStatus::Done, old, false);
     detail_session(&manager, "recent", SessionStatus::Done, 1, false);
     detail_session(&manager, "live", SessionStatus::Running, old, false);
@@ -1762,6 +1766,40 @@ fn old_final_sessions_lose_their_detail_but_stay_listed() {
     }
 }
 
+#[test]
+fn a_zero_retention_purges_nothing_and_a_longer_one_spares_younger_sessions() {
+    let workspace = TempWorkspace::new("session-retention-setting");
+    let manager = SessionManager::load_with_runner(
+        &workspace.child("state"),
+        Arc::new(Bus::new()),
+        Arc::new(Projects::load(&workspace.child("state"))),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    );
+    detail_session(&manager, "old", SessionStatus::Done, 400, false);
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.gateway.detail_retention_days = 0;
+    aidp_core::settings::install(settings.clone());
+    manager.purge_old_details();
+    assert!(!crate::session_db::get(&manager.database, "old")
+        .unwrap()
+        .prompt
+        .is_empty());
+    settings.gateway.detail_retention_days = 500;
+    aidp_core::settings::install(settings.clone());
+    manager.purge_old_details();
+    assert!(!crate::session_db::get(&manager.database, "old")
+        .unwrap()
+        .prompt
+        .is_empty());
+    settings.gateway.detail_retention_days = 399;
+    aidp_core::settings::install(settings);
+    manager.purge_old_details();
+    assert!(crate::session_db::get(&manager.database, "old")
+        .unwrap()
+        .prompt
+        .is_empty());
+}
+
 const PINNED_SESSIONS: usize = SESSION_PURGE_BATCH + 5;
 const PURGE_PLAN: &str = "EXPLAIN QUERY PLAN ";
 const PURGE_INDEX: &str = "sessions_purgeable";
@@ -1775,7 +1813,11 @@ fn pinned_sessions_never_starve_the_purge_and_a_purged_one_is_not_selected_again
         Arc::new(Projects::load(&workspace.child("state"))),
         Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
     );
-    let old = SESSION_DETAIL_RETENTION_DAYS + 5;
+    let old = i64::from(
+        aidp_core::settings::current()
+            .gateway
+            .detail_retention_days(),
+    ) + 5;
     for index in 0..PINNED_SESSIONS {
         detail_session(
             &manager,

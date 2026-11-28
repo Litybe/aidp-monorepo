@@ -33,7 +33,7 @@ mod lane_slot_tests;
 
 use crate::inbox::InboxEntry;
 use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
-use crate::models::constants::session_sql::{SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH};
+use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::constants::ticket_flow::{FLOW_ROUTE_MISSING, REPLY_CODE_KEY, REPLY_ERROR_KEY};
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
@@ -164,10 +164,12 @@ impl FlowEngine {
         &self.executor
     }
 
-    /// Drops the definition, journal and reports of the flows that ended over `SESSION_DETAIL_RETENTION_DAYS` ago; their rows stay. Call once, when the daemon starts.
+    /// Drops the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Call once, when the daemon starts.
     pub fn purge_old_details(&self) {
-        let cutoff = (chrono::Utc::now() - chrono::Duration::days(SESSION_DETAIL_RETENTION_DAYS))
-            .to_rfc3339();
+        let Some(cutoff) = crate::retention::detail_cutoff() else {
+            return;
+        };
+        let cutoff = cutoff.to_rfc3339();
         match self
             .executor
             .store

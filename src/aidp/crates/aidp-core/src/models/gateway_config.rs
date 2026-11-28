@@ -1,9 +1,11 @@
 use crate::models::constants::gateway::{
     DEFAULT_ACTION_TIMEOUT_SECONDS, DEFAULT_AGENT_JOB_TIMEOUT_MINUTES,
-    DEFAULT_GIT_PUSH_TIMEOUT_SECONDS, DEFAULT_MAX_LIVE_SESSIONS, DEFAULT_MAX_OPEN_STREAMS,
-    DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS,
+    DEFAULT_DETAIL_RETENTION_DAYS, DEFAULT_GIT_PUSH_TIMEOUT_SECONDS, DEFAULT_MAX_LIVE_SESSIONS,
+    DEFAULT_MAX_OPEN_STREAMS, DEFAULT_READ_ONLY_SESSIONS, DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS,
 };
-use crate::settings::{seconds, BOUND_COUNT, BOUND_MINUTES, BOUND_TIMEOUT_SECONDS};
+use crate::settings::{
+    seconds, BOUND_COUNT, BOUND_DAYS_OR_ZERO, BOUND_MINUTES, BOUND_TIMEOUT_SECONDS,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -32,6 +34,9 @@ pub struct GatewayConfig {
     /// Seconds a Unity refresh flow action may run.
     #[serde(default = "GatewayConfig::default_unity_refresh_timeout_seconds")]
     pub unity_refresh_timeout_seconds: u64,
+    /// Days a final session, flow, run, legacy import or archived ticket keeps its detail; `0` never purges. Read at daemon start.
+    #[serde(default = "GatewayConfig::default_detail_retention_days")]
+    pub detail_retention_days: u32,
 }
 
 impl GatewayConfig {
@@ -56,6 +61,10 @@ impl GatewayConfig {
     }
     fn default_unity_refresh_timeout_seconds() -> u64 {
         DEFAULT_UNITY_REFRESH_TIMEOUT_SECONDS
+    }
+
+    fn default_detail_retention_days() -> u32 {
+        DEFAULT_DETAIL_RETENTION_DAYS
     }
 
     pub fn max_live_sessions(&self) -> usize {
@@ -85,6 +94,10 @@ impl GatewayConfig {
     pub fn unity_refresh_timeout(&self) -> Duration {
         seconds(BOUND_TIMEOUT_SECONDS, self.unity_refresh_timeout_seconds)
     }
+
+    pub fn detail_retention_days(&self) -> u32 {
+        BOUND_DAYS_OR_ZERO.clamp_u32(self.detail_retention_days)
+    }
 }
 
 impl Default for GatewayConfig {
@@ -97,6 +110,7 @@ impl Default for GatewayConfig {
             action_timeout_seconds: Self::default_action_timeout_seconds(),
             git_push_timeout_seconds: Self::default_git_push_timeout_seconds(),
             unity_refresh_timeout_seconds: Self::default_unity_refresh_timeout_seconds(),
+            detail_retention_days: Self::default_detail_retention_days(),
         }
     }
 }

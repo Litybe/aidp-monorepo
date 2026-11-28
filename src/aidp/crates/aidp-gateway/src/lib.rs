@@ -69,6 +69,7 @@ pub mod prs;
 pub mod queue;
 mod rag_mcp;
 pub mod remote_sessions;
+pub mod retention;
 pub mod route_caches;
 pub mod routes;
 pub mod run_costs;

@@ -31,7 +31,7 @@ use crate::models::agent_job_summary::AgentJobSummary;
 use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
 use crate::models::constants::flow_inputs::INPUT_PROMPT;
 use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
-use crate::models::constants::session_sql::{SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH};
+use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -299,11 +299,6 @@ impl NativeRunManager {
         let database = self.deps.database().ok()?;
         aidp_core::run::revision(&database, run_id).ok().flatten()
     }
-}
-
-/// Days after the end of a final run before it loses its detail: the one place the period is read.
-fn detail_retention_days() -> i64 {
-    SESSION_DETAIL_RETENTION_DAYS
 }
 
 fn view_of(record: &RunSummary) -> Option<NativeRunView> {
@@ -852,13 +847,15 @@ impl NativeRunManager {
         self.spawn(live)
     }
 
-    /// Drops the heavy detail of the final runs that ended over [`detail_retention_days`] ago; their summary rows stay. Call once at daemon start.
+    /// Drops the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none); their summary rows stay. Call once at daemon start.
     pub fn purge_old_details(&self) {
         let Ok(database) = self.deps.database() else {
             return;
         };
-        let cutoff = (chrono::Utc::now() - chrono::Duration::days(detail_retention_days()))
-            .timestamp_millis();
+        let Some(cutoff) = crate::retention::detail_cutoff() else {
+            return;
+        };
+        let cutoff = cutoff.timestamp_millis();
         match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {
