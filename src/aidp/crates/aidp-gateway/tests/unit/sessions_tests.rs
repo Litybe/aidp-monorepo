@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
@@ -1877,4 +1878,51 @@ fn old_final_sessions_lose_their_detail_but_stay_listed() {
         assert!(!record.prompt.is_empty(), "{kept}");
         assert!(manager.events_file(kept).exists(), "{kept}");
     }
+}
+
+const PINNED_SESSIONS: usize = SESSION_PURGE_BATCH + 5;
+const PURGE_PLAN: &str = "EXPLAIN QUERY PLAN ";
+const PURGE_INDEX: &str = "sessions_purgeable";
+
+#[test]
+fn pinned_sessions_never_starve_the_purge_and_a_purged_one_is_not_selected_again() {
+    let workspace = TempWorkspace::new("session-purge-pinned");
+    let manager = SessionManager::load_with_runner(
+        &workspace.child("state"),
+        Arc::new(Bus::new()),
+        Arc::new(Projects::load(&workspace.child("state"))),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    );
+    let old = SESSION_DETAIL_RETENTION_DAYS + 5;
+    for index in 0..PINNED_SESSIONS {
+        detail_session(
+            &manager,
+            &format!("pin-{index}"),
+            SessionStatus::Done,
+            old,
+            true,
+        );
+    }
+    detail_session(&manager, "plain", SessionStatus::Done, old - 1, false);
+    manager.purge_old_details();
+    assert!(crate::session_db::get(&manager.database, "plain")
+        .unwrap()
+        .prompt
+        .is_empty());
+    let cutoff = "9999";
+    let again =
+        crate::session_db::purge_details(&manager.database, cutoff, SESSION_PURGE_BATCH).unwrap();
+    assert!(again.is_empty());
+    let plan: String = manager
+        .database
+        .read(|connection| {
+            let mut statement =
+                connection.prepare(&format!("{PURGE_PLAN}{SELECT_PURGEABLE_SESSIONS}"))?;
+            let rows = statement
+                .query_map(rusqlite::params![cutoff, 1], |row| row.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows.join(" "))
+        })
+        .unwrap();
+    assert!(plan.contains(PURGE_INDEX), "{plan}");
 }

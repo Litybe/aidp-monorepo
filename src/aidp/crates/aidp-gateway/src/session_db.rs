@@ -213,6 +213,7 @@ pub fn purge_details(
         for id in &ids {
             transaction.execute(DELETE_SESSION_COLD, [id])?;
             transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
+            transaction.execute(MARK_DETAIL_PURGED, [id])?;
         }
         Ok(ids)
     })
