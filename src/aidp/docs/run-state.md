@@ -86,3 +86,7 @@ and write nothing while the system is idle; `StateDb::io_counts` lets a test pro
 Once imported, the old state files only take space and confuse readers of the vault. The one manual step
 `aidp vault archive-legacy` moves them into `<state_dir>/legacy-archive/<UTC timestamp>/` (dry run by
 default, daemon stopped for `--apply`): see [legacy-archive.md](legacy-archive.md).
+
+## Compacting the database
+
+`aidp state vacuum [--state-dir DIR] [--force]` runs `VACUUM`, `ANALYZE` and `PRAGMA optimize` on the state database and prints `{bytes_before, bytes_after}`. It takes the daemon lock like `aidp state rebind`, so it refuses while a daemon holds the directory. Every link between a session, flow, run or ticket and its cold, journal or stage rows uses the stable integer key of its table, so the rebuild keeps them. Run rows are not purged: a final run keeps its `data` and `native` documents, which every run listing parses.
