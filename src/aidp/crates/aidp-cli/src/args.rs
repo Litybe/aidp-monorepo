@@ -661,7 +661,7 @@ pub enum RunOp {
         #[arg(long = "from-result")]
         from_result: Option<PathBuf>,
     },
-    /// Read a sub-agent's token usage from the Claude projects directory.
+    /// Read a sub-agent's token usage from the provider transcripts directory.
     StageTokens {
         /// Claude session id.
         #[arg(long)]
@@ -669,9 +669,9 @@ pub enum RunOp {
         /// Sub-agent id within the session.
         #[arg(long)]
         agent_id: String,
-        /// Claude projects directory; the default location when omitted.
-        #[arg(long)]
-        claude_projects_dir: Option<PathBuf>,
+        /// Provider transcripts directory; the default location when omitted.
+        #[arg(long = "transcripts-dir", alias = "claude-projects-dir")]
+        transcripts_dir: Option<PathBuf>,
     },
     /// Replay verify_outputs over a run's declared outputs: annotation only,
     /// exits 0. `--stage` restricts to one stage.
