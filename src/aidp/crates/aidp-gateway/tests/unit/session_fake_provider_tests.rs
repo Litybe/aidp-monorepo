@@ -145,6 +145,11 @@ fn scrub(value: &Value, session_id: &str, project_dir: &str) -> Value {
 }
 
 fn run_session(harness: &Harness) -> (String, Vec<Value>) {
+    let (session_id, events, _) = run_session_with_record(harness);
+    (session_id, events)
+}
+
+fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
     let launch = harness
         .manager
         .start(start_request(harness.project_id.clone()))
@@ -181,7 +186,8 @@ fn run_session(harness: &Harness) -> (String, Vec<Value>) {
         .iter()
         .map(|event| scrub(event, &session_id, &project_dir))
         .collect();
-    (session_id, events)
+    let record = serde_json::to_value(harness.manager.get(&session_id).unwrap()).unwrap();
+    (session_id, events, record)
 }
 
 #[test]
@@ -422,4 +428,88 @@ fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_o
     let mut expected = vec![projects[1].clone(), projects[2].clone()];
     expected.sort();
     assert_eq!(started, expected);
+}
+
+const FULL_STREAM: &str = include_str!("../fixtures/fake_provider/stream_full.jsonl");
+const FULL_EXPECTED: &str = include_str!("../fixtures/fake_provider/stream_full.expected.json");
+const CHANGES_EVENT: &str = "session.changes";
+const RECORD_KEYS: &[&str] = &[
+    "status",
+    "turns",
+    "costUsd",
+    "usage",
+    "lastText",
+    "tasks",
+    "context",
+    "effectivePermissionMode",
+    "claudeSessionId",
+    "model",
+    "pendingQuestion",
+    "workflowRunId",
+    "eventCount",
+    "autoClose",
+];
+const TIME_KEYS: &[&str] = &[
+    "ts",
+    "lastCompactedAt",
+    "observedAt",
+    "updatedAt",
+    "startedAt",
+];
+
+fn without_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !TIME_KEYS.contains(&key.as_str()));
+            map.values_mut().for_each(without_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_times),
+        _ => {}
+    }
+}
+
+/// The stream of `stream_full.jsonl` leaves the record, stored events and bus events frozen in
+/// `stream_full.expected.json`, whichever provider produced the messages.
+#[test]
+fn full_stream_produces_the_frozen_record_events_and_bus() {
+    let session = harness("session_full_stream", |manager| manager);
+    let runner: Arc<dyn ProcessRunner> =
+        Arc::new(ScriptedProcessRunner::new().with_spawn_stdout(FULL_STREAM.as_bytes().to_vec()));
+    let manager = SessionManager::load_with_runner(
+        &session._ws.child("state"),
+        session.bus.clone(),
+        Arc::new(Projects::load(&session._ws.child("state"))),
+        runner,
+    );
+    let harness = Harness { manager, ..session };
+    let (session_id, bus, record) = run_session_with_record(&harness);
+    let bus: Vec<Value> = bus
+        .into_iter()
+        .filter(|event| event["type"] != CHANGES_EVENT)
+        .collect();
+    let project_dir = harness.project_dir.replace(BACKSLASH, "/");
+    let mut stored: Vec<Value> = harness
+        .manager
+        .events(&session_id)
+        .iter()
+        .map(|event| scrub(event, &session_id, &project_dir))
+        .collect();
+    let mut selected = serde_json::Map::new();
+    for key in RECORD_KEYS {
+        selected.insert((*key).to_string(), record[*key].clone());
+    }
+    let mut actual = serde_json::json!({
+        "record": selected,
+        "storedEvents": stored.drain(..).collect::<Vec<_>>(),
+        "bus": bus,
+        "rateLimit": serde_json::to_value(harness.manager.rate_limit()).unwrap(),
+    });
+    without_times(&mut actual);
+    let expected: Value = serde_json::from_str(FULL_EXPECTED).expect("expected json");
+    assert_eq!(
+        actual,
+        expected,
+        "actual:\n{}",
+        serde_json::to_string_pretty(&actual).unwrap()
+    );
 }
