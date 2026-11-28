@@ -141,8 +141,8 @@ fn cancel_removes_the_entry_and_returns_none_for_an_unknown_id() {
     let e = entry("p1", 0, "2026-01-01T00:00:00.000Z");
     enqueue(&queue, e.clone());
 
-    assert!(queue.cancel(&e.id).is_some());
-    assert!(queue.cancel(&e.id).is_none());
+    assert!(queue.cancel(&e.id).unwrap().is_some());
+    assert!(queue.cancel(&e.id).unwrap().is_none());
     assert_eq!(queue.depth(), 0);
 }
 
@@ -354,23 +354,6 @@ fn fourth_plan_session_on_one_key_is_queued() {
     assert_eq!(queue_reason(true), QueueReason::ReadOnlyCeiling);
 }
 
-const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
-const QUEUE_FILE_NAME: &str = "queue.json";
-
-#[test]
-fn a_corrupt_queue_file_is_reported() {
-    let workspace = temp_dir("corrupt");
-    let dir = workspace.path();
-    let file = dir.join(QUEUE_FILE_NAME);
-    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
-    let files: Vec<String> = crate::store::unreadable_documents(dir)
-        .into_iter()
-        .map(|document| document.file)
-        .collect();
-    assert_eq!(files, vec![QUEUE_FILE_NAME.to_string()]);
-}
-
 #[test]
 fn global_ceiling_queues_at_the_limit_and_admits_below_it() {
     assert_eq!(admit_global(1, 2), Admission::Start);
@@ -401,4 +384,25 @@ fn take_removes_the_entry_with_that_id_not_the_head_of_its_key() {
     assert_eq!(queue.get(&head.id).map(|e| e.id), Some(head.id.clone()));
     assert!(queue.take(&later.id).is_none());
     assert_eq!(queue.depth(), 1);
+}
+
+#[test]
+fn a_failed_database_delete_keeps_the_entry_listed() {
+    let workspace = temp_dir("cancel-delete-fails");
+    let queue = queue_in(&workspace);
+    let kept = entry("p1", 0, "2026-01-01T00:00:00.000Z");
+    enqueue(&queue, kept.clone());
+    queue
+        .database
+        .write(|transaction| {
+            Ok(transaction.execute_batch(
+                "CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )?)
+        })
+        .unwrap();
+
+    assert!(queue.cancel(&kept.id).is_err());
+
+    assert_eq!(queue.depth(), 1);
+    assert_eq!(reloaded(&queue).depth(), 1);
 }

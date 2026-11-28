@@ -242,16 +242,14 @@ impl Queue {
         Some(updated)
     }
 
-    /// Deletes the never-started session of entry `id` with its rows in one write.
-    pub fn cancel(&self, id: &str) -> Option<QueuedLaunch> {
-        let removed = {
-            let mut l = lock(&self.list);
-            let pos = l.iter().position(|e| e.id == id)?;
-            l.remove(pos)
+    /// Deletes the never-started session of entry `id` with its rows in one write, then unlists it;
+    /// a failed delete leaves the entry listed and returns the error.
+    pub fn cancel(&self, id: &str) -> anyhow::Result<Option<QueuedLaunch>> {
+        let Some(removed) = self.get(id) else {
+            return Ok(None);
         };
-        if let Err(error) = crate::session_db::delete(&self.database, id) {
-            tracing::warn!(%error, "cannot delete cancelled queued session");
-        }
+        crate::session_db::delete(&self.database, id)?;
+        lock(&self.list).retain(|entry| entry.id != id);
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
             json!({
@@ -260,7 +258,7 @@ impl Queue {
                 "reason": DEQUEUE_REASON_CANCELLED,
             }),
         );
-        Some(removed)
+        Ok(Some(removed))
     }
 
     /// Unlists and returns the entry with queue id `id`. Emits nothing; its rows go with the

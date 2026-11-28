@@ -486,7 +486,7 @@ impl Dispatcher {
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
-                    self.deps.sessions.queue_cancel(&queued.id);
+                    let _ = self.deps.sessions.queue_cancel(&queued.id);
                     self.control.wait_for_wake(retry);
                     retry = (retry * 2).min(LAUNCH_RETRY_MAX);
                 }

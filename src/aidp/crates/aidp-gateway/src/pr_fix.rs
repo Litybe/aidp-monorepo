@@ -140,7 +140,7 @@ impl PrFixHost for SessionsHost {
     }
 
     fn cancel_queued(&self, queue_id: &str) {
-        self.sessions.queue_cancel(queue_id);
+        let _ = self.sessions.queue_cancel(queue_id);
     }
 
     fn on_end(&self, session_id: &str, hook: SessionEndCallback) {
