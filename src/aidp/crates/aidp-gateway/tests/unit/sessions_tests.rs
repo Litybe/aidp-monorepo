@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
+use crate::store::append_jsonl;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
 use std::io::Write;
@@ -1409,15 +1410,18 @@ fn running_session_with_events(
     count: usize,
 ) -> (Arc<SessionManager>, Arc<Live>, String) {
     let manager = manager_in(workspace);
+    let id = "live-1".to_string();
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            manager.events_file(&id),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
-    let id = "live-1".to_string();
     let mut record = sample_record();
     record.id = id.clone();
     record.status = SessionStatus::Running;
@@ -1486,7 +1490,7 @@ fn a_reader_that_fell_behind_the_window_resumes_from_the_log_without_gap_or_repe
 fn a_finished_session_is_paged_from_its_log() {
     let workspace = TempWorkspace::new("gateway-finished-session-events");
     let (manager, _live, id) = running_session_with_events(&workspace, 450);
-    lock(&manager.live).remove(&id);
+    manager.release_live(&id);
     let mut cursor = crate::models::EventCursor::default();
     let seen = drain(&manager, &id, &mut cursor);
     assert_eq!(seen, (0..450u64).collect::<Vec<_>>());
@@ -2530,4 +2534,20 @@ fn a_queued_session_without_a_cold_row_survives_a_restart() {
         SessionStatus::Queued
     );
     assert_eq!(manager.queue_depth(), 1);
+}
+
+#[test]
+fn the_event_list_of_a_session_past_its_window_includes_the_events_still_buffered_for_the_log() {
+    use crate::models::constants::session_events::MAX_LIVE_EVENTS;
+    let workspace = TempWorkspace::new("gateway-buffered-events");
+    let total = MAX_LIVE_EVENTS + 10;
+    let (manager, live, id) = running_session_with_events(&workspace, total);
+    assert!(lock(&live.events).first_index() > 0);
+    let seen: Vec<u64> = manager
+        .events(&id)
+        .iter()
+        .filter_map(|event| event["n"].as_u64())
+        .collect();
+    assert_eq!(seen.last().copied(), Some(total as u64 - 1));
+    assert_eq!(seen.len(), total);
 }

@@ -62,6 +62,9 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             phase: phase.clone(),
         }))),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),

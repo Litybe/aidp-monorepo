@@ -6,3 +6,7 @@ pub const MAX_LIVE_EVENTS: usize = 1000;
 pub const MAX_LIVE_EVENT_BYTES: usize = 4 * 1024 * 1024;
 /// Events handed to a reader (SSE stream) per page.
 pub const EVENTS_PAGE_SIZE: usize = 200;
+/// Events a session buffers before its log file is written.
+pub const EVENT_FLUSH_COUNT: usize = 64;
+/// Longest a buffered event waits for the next append before the log file is written.
+pub const EVENT_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);

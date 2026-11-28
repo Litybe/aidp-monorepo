@@ -57,6 +57,7 @@ pub mod doctor_shared_pattern;
 pub mod doctor_summary;
 pub mod enums;
 pub mod event_cursor;
+pub mod event_log;
 pub mod event_window;
 pub mod external_digest;
 pub mod external_job;

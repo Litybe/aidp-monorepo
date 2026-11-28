@@ -27,7 +27,7 @@ use crate::projects::Projects;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{context_usage, record_compaction};
 use crate::session_machine::SessionMachine;
-use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
+use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
@@ -517,6 +517,7 @@ struct Live {
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<Arc<dyn AgentControl>>>,
     events: Mutex<crate::models::EventWindow>,
+    log: Mutex<crate::models::event_log::EventLog>,
     last_turn_error: AtomicBool,
     /// Workflow run ids already tailed, so a resume never spawns a second watcher.
     workflow_runs: Mutex<HashSet<String>>,
@@ -1456,6 +1457,22 @@ impl SessionManager {
         Ok(Some(handle.wait()?))
     }
 
+    /// Writes the buffered events of live session `id` to its file, so a reader of the file sees them all.
+    fn flush_events(&self, id: &str) {
+        let live = lock(&self.live).get(id).cloned();
+        if let Some(live) = live {
+            lock(&live.log).flush();
+        }
+    }
+
+    /// Writes and releases the event file handle of live session `id`, before the file is deleted.
+    fn close_events(&self, id: &str) {
+        let live = lock(&self.live).get(id).cloned();
+        if let Some(live) = live {
+            lock(&live.log).close();
+        }
+    }
+
     fn events_file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}{EVENTS_FILE_SUFFIX}"))
     }
@@ -1589,7 +1606,16 @@ impl SessionManager {
     fn push_event(&self, id: &str, live: &Live, mut ev: Value) {
         ev["ts"] = json!(now_ms());
         lock(&live.events).push(ev.clone());
-        append_jsonl(&self.events_file(id), &ev);
+        let flush_now = ev["kind"].as_str().is_some_and(|kind| {
+            [
+                SessionEventKind::TurnEnd,
+                SessionEventKind::Question,
+                SessionEventKind::Error,
+            ]
+            .iter()
+            .any(|flushing| flushing.as_str() == kind)
+        });
+        lock(&live.log).append(&ev, flush_now);
         if let Some(r) = lock(&self.index).get_mut(id) {
             r.event_count += 1;
         }
@@ -2447,7 +2473,10 @@ impl SessionManager {
 
     /// Forgets the live state of session `id` once its agent thread is done with it.
     fn release_live(&self, id: &str) {
-        lock(&self.live).remove(id);
+        let released = lock(&self.live).remove(id);
+        if let Some(live) = released {
+            lock(&live.log).close();
+        }
         lock(&self.session_writer_groups).remove(id);
         self.evict_if_idle(id);
     }
@@ -3239,6 +3268,9 @@ impl SessionManager {
         let live = Arc::new(Live {
             handle: Mutex::new(Some(control)),
             events: Mutex::new(crate::models::EventWindow::default()),
+            log: Mutex::new(crate::models::event_log::EventLog::new(
+                self.events_file(&id),
+            )),
             last_turn_error: AtomicBool::new(false),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -3472,6 +3504,7 @@ impl SessionManager {
     /// the JSONL log (at most [`MAX_SCAN_BYTES`] of it). Readers that follow a session page
     /// through [`SessionManager::events_page`] instead.
     pub fn events(&self, id: &str) -> Vec<Value> {
+        self.flush_events(id);
         if let Some(l) = lock(&self.live).get(id).cloned() {
             let window = lock(&l.events);
             if window.first_index() == 0 {
@@ -3495,6 +3528,7 @@ impl SessionManager {
                 cursor.offset = None;
                 return events;
             }
+            lock(&live.log).flush();
         }
         let skip = if cursor.offset.is_some() {
             0
@@ -3733,6 +3767,7 @@ impl SessionManager {
         if !cached && !stored {
             return false;
         }
+        self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
         true
     }
@@ -3804,6 +3839,9 @@ impl SessionManager {
                 });
             }
         });
+        for (_, live) in &lives {
+            lock(&live.log).flush();
+        }
         let failures = lock(&failures);
         anyhow::ensure!(failures.is_empty(), "{}", failures.join("; "));
         Ok(())

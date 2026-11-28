@@ -78,6 +78,9 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -233,6 +236,9 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
             AgentHandle::new(receiver, Box::new(control)).split().1,
         )),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -354,6 +360,9 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
                 AgentHandle::new(receiver, Box::new(control)).split().1,
             )),
             events: Mutex::new(crate::models::EventWindow::default()),
+            log: Mutex::new(crate::models::event_log::EventLog::new(
+                std::path::PathBuf::new(),
+            )),
             last_turn_error: AtomicBool::new(false),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),

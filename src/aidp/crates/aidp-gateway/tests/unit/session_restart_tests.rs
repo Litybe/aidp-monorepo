@@ -160,6 +160,9 @@ fn live_session_exiting(
     let live = Arc::new(Live {
         handle: Mutex::new(Some(Arc::new(ExitingControl(reason)))),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
