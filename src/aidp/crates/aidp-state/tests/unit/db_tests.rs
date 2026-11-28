@@ -403,3 +403,101 @@ fn deleting_a_run_deletes_its_journal_and_vacuum_keeps_the_others() {
         assert_eq!(kept, 2);
     }
 }
+
+const FLOW_COLD_MIGRATION_INDEX: usize = 14;
+const FLOW_INDEXES: [&str; 3] = ["flows_active", "flows_repo", "flows_purgeable"];
+const SEED_FLOW: &str = "INSERT INTO flows (key, repo, flow, status, is_active, updated_at, state) VALUES (?1, 'r', 'f', 'running', 1, 't', ?2)";
+const SEED_FLOW_RUNTIME_ONLY: &str =
+    "INSERT INTO flows (key, repo, runtime) VALUES (?1, 'r', '{\"x\":1}')";
+const SEED_FLOW_JOURNAL: &str =
+    "INSERT INTO flow_journal (key, at, line) VALUES (?1, 't', 'started')";
+const SELECT_FLOW_COLD: &str = "SELECT f.num, f.state, c.def, c.ticket FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1";
+const OLD_FLOW_STATE: &str = r#"{"key":"A-1","def":{"id":"f","version":2,"steps":[]},"status":"running","ticket":{"key":"A-1","service":"s"},"seq":3}"#;
+const NULL_TICKET_FLOW_STATE: &str =
+    r#"{"key":"B-1","def":{"id":"f","version":1},"status":"done"}"#;
+
+#[test]
+fn old_flows_table_is_rebuilt_moving_the_definition_and_ticket_to_the_cold_table() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..FLOW_COLD_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, FLOW_COLD_MIGRATION_INDEX)
+        .unwrap();
+    connection
+        .execute(SEED_FLOW, ["A-1", OLD_FLOW_STATE])
+        .unwrap();
+    connection
+        .execute(SEED_FLOW, ["B-1", NULL_TICKET_FLOW_STATE])
+        .unwrap();
+    connection.execute(SEED_FLOW_RUNTIME_ONLY, ["C-1"]).unwrap();
+    connection.execute(SEED_FLOW_JOURNAL, ["A-1"]).unwrap();
+    migrate(&mut connection).unwrap();
+    let read = |key: &str| -> (i64, Option<String>, Option<String>, Option<String>) {
+        connection
+            .query_row(SELECT_FLOW_COLD, [key], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+    };
+    let (_, hot, def, ticket) = read("A-1");
+    assert_eq!(
+        hot.as_deref(),
+        Some(r#"{"key":"A-1","status":"running","seq":3}"#)
+    );
+    assert_eq!(def.as_deref(), Some(r#"{"id":"f","version":2,"steps":[]}"#));
+    assert_eq!(ticket.as_deref(), Some(r#"{"key":"A-1","service":"s"}"#));
+    let (_, hot, def, ticket) = read("B-1");
+    assert_eq!(hot.as_deref(), Some(r#"{"key":"B-1","status":"done"}"#));
+    assert_eq!(def.as_deref(), Some(r#"{"id":"f","version":1}"#));
+    assert_eq!(ticket.as_deref(), Some("null"));
+    let (_, hot, def, ticket) = read("C-1");
+    assert_eq!((hot, def, ticket), (None, None, None));
+    let journal: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM flow_journal WHERE key = 'A-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(journal, 1);
+    for index in FLOW_INDEXES {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+}
+
+#[test]
+fn vacuum_keeps_the_cold_rows_of_flows_with_their_flow() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate(&mut connection).unwrap();
+    for key in ["a", "b", "c", "d"] {
+        connection.execute(SEED_FLOW, [key, "{}"]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO flow_cold (flow, def, ticket) SELECT num, ?2, 'null' FROM flows WHERE key = ?1",
+                [key, key],
+            )
+            .unwrap();
+    }
+    connection
+        .execute("DELETE FROM flows WHERE key IN ('a', 'b')", [])
+        .unwrap();
+    connection.execute_batch("VACUUM").unwrap();
+    for key in ["c", "d"] {
+        let (_, _, def, _) = connection
+            .query_row(SELECT_FLOW_COLD, [key], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(def.as_deref(), Some(key));
+    }
+}

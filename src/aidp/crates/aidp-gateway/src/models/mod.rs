@@ -69,6 +69,7 @@ pub mod flow_process_runner;
 pub mod flow_pull_request;
 pub mod flow_reply;
 pub mod flow_runtime;
+pub mod flow_split_state;
 pub mod gateway_http_error;
 pub mod gateway_stop_accepted;
 pub mod gateway_unreachable;

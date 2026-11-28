@@ -35,11 +35,16 @@ pub const REPORT_EXTENSION: &str = "md";
 pub const FLOW_COLUMNS: &str = "key, repo, service, flow, status, current_step, updated_at";
 pub const UPSERT_FLOW: &str = "INSERT INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, state) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state \
-WHERE flows.state IS NOT excluded.state OR flows.repo IS NOT excluded.repo";
+ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state, detail_purged = CASE WHEN excluded.is_active = 1 THEN 0 ELSE flows.detail_purged END \
+WHERE flows.state IS NOT excluded.state OR flows.repo IS NOT excluded.repo OR flows.flow IS NOT excluded.flow OR flows.service IS NOT excluded.service";
+/// Writes the frozen definition and ticket snapshot of a flow once; a later save rewrites them only when they differ.
+pub const UPSERT_FLOW_COLD: &str =
+    "INSERT INTO flow_cold (flow, def, ticket) SELECT num, ?2, ?3 FROM flows WHERE key = ?1 \
+ON CONFLICT(flow) DO UPDATE SET def = excluded.def, ticket = excluded.ticket \
+WHERE flow_cold.def IS NOT excluded.def OR flow_cold.ticket IS NOT excluded.ticket";
 pub const INSERT_IMPORTED_FLOW: &str = "INSERT OR IGNORE INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, report_count, state, runtime) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
-pub const SELECT_STATE: &str = "SELECT state FROM flows WHERE key = ?1 AND state IS NOT NULL";
+pub const SELECT_STATE: &str = "SELECT f.state, c.def, c.ticket, f.flow FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1 AND f.state IS NOT NULL";
 pub const SELECT_RUNTIME: &str = "SELECT runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
 pub const UPSERT_RUNTIME: &str = "INSERT INTO flows (key, repo, runtime) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET runtime = excluded.runtime WHERE flows.runtime IS NOT excluded.runtime";
 pub const BUMP_REPORT_COUNT: &str =
@@ -52,8 +57,10 @@ pub const SELECT_ALL_FLOWS: &str = "SELECT key, repo, service, flow, status, cur
 pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1 ORDER BY key";
 pub const SELECT_ONE_FLOW: &str =
     "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
-pub const SELECT_EXPORT: &str =
-    "SELECT state, runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
+pub const SELECT_EXPORT: &str = "SELECT f.state, c.def, c.ticket, f.flow, f.runtime FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1 AND f.state IS NOT NULL";
+/// Keys of `FlowState` kept in the `flow_cold` row, not in `flows.state`.
+pub const STATE_DEF_KEY: &str = "def";
+pub const STATE_TICKET_KEY: &str = "ticket";
 /// `legacy_documents.kind` of the original files of an imported flow.
 pub const LEGACY_KIND_FLOW: &str = "flow";
 /// Keeps the original text of a legacy file next to the row imported from it.

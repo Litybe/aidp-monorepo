@@ -252,6 +252,7 @@ fn write_flow(
         .and_then(Value::as_str)
         .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
         .map(str::to_string);
+    let split = super::store::split_state(state)?;
     let inserted = transaction.execute(
         INSERT_IMPORTED_FLOW,
         params![
@@ -264,13 +265,14 @@ fn write_flow(
             i64::from(is_active(state.status)),
             updated_at,
             flow.reports,
-            serde_json::to_string(state)?,
+            split.hot,
             serde_json::to_string(&flow.runtime)?
         ],
     )?;
     if inserted == 0 {
         return Ok(None);
     }
+    super::store::write_cold(transaction, &state.key, &split)?;
     for (name, text) in &flow.documents {
         transaction.execute(
             RECORD_LEGACY_DOCUMENT,

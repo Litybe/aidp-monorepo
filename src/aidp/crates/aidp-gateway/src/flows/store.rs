@@ -2,10 +2,11 @@
 //! inputs stay documents under `Pipelines/<repo>/<KEY>/flow/`.
 
 use crate::models::constants::flow_sql::*;
+use crate::models::flow_split_state::FlowSplitState;
 pub use crate::models::Runtime;
 pub use crate::models::{InboxItem, IndexEntry, JournalLine, WaitRecord};
 use crate::sync::lock;
-use aidp_flows::{FlowState, FlowStatus, StepStatus};
+use aidp_flows::{FlowDef, FlowState, FlowStatus, StepStatus};
 use aidp_state::StateDb;
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::Value;
@@ -21,6 +22,71 @@ pub struct FlowExport {
     pub state: String,
     pub runtime: String,
     pub journal: String,
+}
+
+/// Splits `state` into what `flows.state` keeps and what `flow_cold` keeps; an empty definition is stored as none.
+pub(super) fn split_state(state: &FlowState) -> anyhow::Result<FlowSplitState> {
+    let mut value = serde_json::to_value(state)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("a flow state is a JSON object"))?;
+    let def = object.remove(STATE_DEF_KEY);
+    let ticket = object.remove(STATE_TICKET_KEY).unwrap_or(Value::Null);
+    let bare = state.def
+        == FlowDef {
+            id: state.def.id.clone(),
+            ..FlowDef::default()
+        };
+    Ok(FlowSplitState {
+        hot: value.to_string(),
+        def: match def {
+            Some(def) if !bare => Some(def.to_string()),
+            _ => None,
+        },
+        ticket: ticket.to_string(),
+    })
+}
+
+/// Stores the cold part of the flow row `key`, which the same transaction wrote first.
+pub(super) fn write_cold(
+    transaction: &rusqlite::Connection,
+    key: &str,
+    split: &FlowSplitState,
+) -> anyhow::Result<()> {
+    transaction.execute(UPSERT_FLOW_COLD, params![key, split.def, split.ticket])?;
+    Ok(())
+}
+
+/// The full state object of a stored flow: the hot text with the definition and ticket put back;
+/// a purged definition comes back as the bare one named after the flow.
+fn join_state(
+    hot: &str,
+    def: Option<&str>,
+    ticket: Option<&str>,
+    flow: &str,
+) -> anyhow::Result<Value> {
+    let mut value: Value = serde_json::from_str(hot)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("a flow state is a JSON object"))?;
+    if !object.contains_key(STATE_DEF_KEY) {
+        let def = match def {
+            Some(text) => serde_json::from_str(text)?,
+            None => serde_json::to_value(FlowDef {
+                id: flow.to_string(),
+                ..FlowDef::default()
+            })?,
+        };
+        object.insert(STATE_DEF_KEY.to_string(), def);
+    }
+    if !object.contains_key(STATE_TICKET_KEY) {
+        let ticket = match ticket {
+            Some(text) => serde_json::from_str(text)?,
+            None => Value::Null,
+        };
+        object.insert(STATE_TICKET_KEY.to_string(), ticket);
+    }
+    Ok(value)
 }
 
 fn ticket_service(state: &FlowState) -> Option<String> {
@@ -126,18 +192,42 @@ impl FlowStore {
             .flatten()
     }
 
-    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
-        let text = self.query_text(SELECT_STATE, key)?;
-        serde_json::from_str(&text)
+    /// The stored state of `key` with its cold part put back.
+    fn stored_state(&self, key: &str) -> Option<Value> {
+        let database = self.database().ok()?;
+        let (hot, def, ticket, flow) = database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(SELECT_STATE, [key], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    })
+                    .optional()?)
+            })
+            .map_err(|error| tracing::warn!(%error, key, "flow row not read"))
+            .ok()
+            .flatten()?;
+        join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
             .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
             .ok()
     }
 
-    /// Upserts the flow row: state, status, current step and activity flag.
+    pub fn load_state(&self, _repo: &str, key: &str) -> Option<FlowState> {
+        serde_json::from_value(self.stored_state(key)?)
+            .map_err(|error| tracing::warn!(%error, key, "flow state unreadable"))
+            .ok()
+    }
+
+    /// Upserts the flow row: state, status, current step and activity flag; the definition and
+    /// ticket snapshot go to the cold row, rewritten only when they differ.
     pub fn save_state(&self, repo: &str, state: &FlowState, now: &str) -> anyhow::Result<()> {
         let _guard = lock(&IO_GUARD);
         self.require_writable()?;
-        let text = serde_json::to_string(state)?;
+        let split = split_state(state)?;
         let status = state.status.as_wire();
         self.database()?.write(|transaction| {
             transaction.execute(
@@ -151,10 +241,10 @@ impl FlowStore {
                     state.current,
                     i64::from(is_active(state.status)),
                     now,
-                    text
+                    split.hot
                 ],
             )?;
-            Ok(())
+            write_cold(transaction, &state.key, &split)
         })
     }
 
@@ -280,16 +370,25 @@ impl FlowStore {
     /// The state, runtime and journal of a flow as text, for the doctor evidence bundle.
     pub fn export(&self, repo: &str, key: &str) -> Option<FlowExport> {
         let database = self.database().ok()?;
-        let (state, runtime) = database
+        let (hot, def, ticket, flow, runtime) = database
             .read(|connection| {
                 Ok(connection
                     .query_row(SELECT_EXPORT, [key], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                        ))
                     })
                     .optional()?)
             })
             .ok()
             .flatten()?;
+        let state = join_state(&hot, def.as_deref(), ticket.as_deref(), &flow)
+            .map(|value| value.to_string())
+            .unwrap_or(hot);
         let journal = self
             .read_journal(repo, key)
             .iter()

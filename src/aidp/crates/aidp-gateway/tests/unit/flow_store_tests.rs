@@ -1,7 +1,8 @@
 use super::*;
 use crate::flows::import::import_vault;
-use aidp_flows::FlowDef;
+use aidp_flows::{FlowDef, Step, StepKind};
 use aidp_testkit::TempWorkspace;
+use serde_json::json;
 
 const REPO: &str = "game";
 const KEY: &str = "GH-1";
@@ -237,4 +238,155 @@ fn a_flow_import_failing_three_times_the_same_way_is_given_up_until_a_retry() {
             .unwrap()
             .is_some()
     );
+}
+
+const DEF_SQL: &str = "SELECT f.state, c.def, c.ticket FROM flows f JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1";
+const OLD_SCHEMA_VERSION: usize = 14;
+const OLD_FLOW_INSERT: &str = "INSERT INTO flows (key, repo, service, flow, status, is_active, updated_at, state, runtime) VALUES (?1, ?2, 'svc', 'delivery', 'running', 1, ?3, ?4, '{}')";
+const OLD_JOURNAL_INSERT: &str =
+    "INSERT INTO flow_journal (key, at, line) VALUES (?1, ?2, 'started')";
+
+fn defined_state(key: &str, id: &str, steps: usize) -> FlowState {
+    let def = FlowDef {
+        id: id.to_string(),
+        version: 3,
+        steps: (0..steps)
+            .map(|index| Step::new(format!("step-{index}"), StepKind::Action))
+            .collect(),
+        ..FlowDef::default()
+    };
+    let mut state = FlowState::new(key, def);
+    state.ticket = json!({ "key": key, "service": "svc", "summary": "A ticket" });
+    state
+}
+
+fn stored_cold(store: &FlowStore, key: &str) -> (String, String, String) {
+    store
+        .database()
+        .unwrap()
+        .read(|connection| {
+            Ok(connection.query_row(DEF_SQL, [key], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn the_definition_and_ticket_are_stored_cold_and_come_back_with_the_state() {
+    let root = TempWorkspace::new("flow-store-cold");
+    let store = store(&root);
+    let saved = defined_state(KEY, "delivery", 4);
+    store.save_state(REPO, &saved, NOW).unwrap();
+
+    let (hot, def, ticket) = stored_cold(&store, KEY);
+
+    assert!(!hot.contains("\"def\"") && !hot.contains("A ticket"));
+    assert!(def.contains("step-3"));
+    assert!(ticket.contains("A ticket"));
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
+}
+
+#[test]
+fn a_later_save_leaves_the_cold_row_alone_and_a_new_run_replaces_it() {
+    let root = TempWorkspace::new("flow-store-cold-once");
+    let store = store(&root);
+    let mut saved = defined_state(KEY, "delivery", 4);
+    store.save_state(REPO, &saved, NOW).unwrap();
+    let written = changes_made(&store);
+
+    saved.seq = 7;
+    store.save_state(REPO, &saved, LATER).unwrap();
+    assert_eq!(changes_made(&store), written + 1);
+
+    let rerun = defined_state(KEY, "hotfix", 2);
+    store.save_state(REPO, &rerun, LATER).unwrap();
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), rerun);
+    assert!(stored_cold(&store, KEY).1.contains("hotfix"));
+}
+
+#[test]
+fn an_empty_definition_is_stored_as_none_and_loads_back_equal() {
+    let root = TempWorkspace::new("flow-store-bare-def");
+    let store = store(&root);
+    let named = FlowDef {
+        id: "delivery".to_string(),
+        ..FlowDef::default()
+    };
+    for bare in [FlowDef::default(), named] {
+        let saved = FlowState::new(KEY, bare);
+        store.save_state(REPO, &saved, NOW).unwrap();
+        assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
+        assert_eq!(stored_cold_def(&store, KEY), None);
+    }
+}
+
+fn stored_cold_def(store: &FlowStore, key: &str) -> Option<String> {
+    store
+        .database()
+        .unwrap()
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT c.def FROM flows f JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1",
+                [key],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn listing_flows_never_reads_the_cold_table() {
+    let root = TempWorkspace::new("flow-store-list");
+    let store = store(&root);
+    store
+        .save_state(REPO, &defined_state(KEY, "delivery", 2), NOW)
+        .unwrap();
+    aidp_state::statement_trace::start();
+    assert_eq!(store.index().len(), 1);
+    assert_eq!(store.index_active().len(), 1);
+    assert!(store.index_get(KEY).is_some());
+    let statements = aidp_state::statement_trace::finish();
+    assert_eq!(statements.len(), 3);
+    assert!(statements.iter().all(|sql| !sql.contains("flow_cold")));
+}
+
+#[test]
+fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
+    let root = TempWorkspace::new("flow-store-old-shape");
+    let saved = defined_state(KEY, "delivery", 3);
+    let old_text = serde_json::to_string(&saved).unwrap();
+    let path = aidp_state::db_path(&root.child("state"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        for script in &aidp_state::models::constants::schema::MIGRATIONS[..OLD_SCHEMA_VERSION] {
+            connection.execute_batch(script).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", OLD_SCHEMA_VERSION)
+            .unwrap();
+        connection
+            .execute(OLD_FLOW_INSERT, params![KEY, REPO, NOW, old_text])
+            .unwrap();
+        connection
+            .execute(OLD_JOURNAL_INSERT, params![KEY, NOW])
+            .unwrap();
+    }
+    let store = store(&root);
+
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
+    assert_eq!(store.read_journal(REPO, KEY).len(), 1);
+    assert_eq!(store.index_get(KEY).unwrap().flow, "delivery");
+    let exported = store.export(REPO, KEY).unwrap();
+    assert!(exported.state.contains("step-2") && exported.state.contains("A ticket"));
+    store
+        .database()
+        .unwrap()
+        .write(|transaction| {
+            transaction.execute_batch("VACUUM")?;
+            Ok(())
+        })
+        .ok();
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
 }
