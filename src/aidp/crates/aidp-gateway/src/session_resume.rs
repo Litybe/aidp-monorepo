@@ -1,0 +1,70 @@
+//! Which live sessions a clean daemon stop leaves queued, so the next start relaunches them.
+
+use crate::models::enums::SessionStatus;
+use crate::projects::Projects;
+use crate::queue::QueuedLaunch;
+use crate::sessions::{workspace_key_of, SessionRecord, StartRequest};
+use crate::time::now_iso;
+use aidp_agents::config::LEGACY_PROVIDER;
+use aidp_agents::AgentProvider;
+use aidp_state::StateDb;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The stored start request of `record` when a restart may relaunch it, else `None`.
+///
+/// Only a free-standing session whose provider resumes, with its provider session id,
+/// its project and its workspace still there, and not resumed before, qualifies.
+pub fn relaunch_request(
+    database: &StateDb,
+    providers: &BTreeMap<String, Arc<dyn AgentProvider>>,
+    projects: &Projects,
+    record: &SessionRecord,
+) -> Option<Value> {
+    if !matches!(
+        record.status,
+        SessionStatus::Starting | SessionStatus::Running | SessionStatus::WaitingUser
+    ) {
+        return None;
+    }
+    if record.resumed || !record.is_free_standing() {
+        return None;
+    }
+    let provider = providers.get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))?;
+    let session_id = record.session_id_for_resume()?;
+    if !provider.capabilities().resume || provider.validate_session_id(&session_id).is_err() {
+        return None;
+    }
+    projects.get(&record.project_id)?;
+    let workspace = record
+        .workspace
+        .as_ref()
+        .map_or_else(|| PathBuf::from(&record.cwd), |found| found.path.clone());
+    if !workspace.is_dir() {
+        return None;
+    }
+    let request = crate::session_db::launch_request(database, &record.id)?;
+    serde_json::from_value::<StartRequest>(request.clone()).ok()?;
+    Some(request)
+}
+
+/// The queue entry that replays `request` for the resumed `record`.
+pub fn queued_launch(record: &SessionRecord, request: Value) -> QueuedLaunch {
+    QueuedLaunch {
+        id: record.id.clone(),
+        project_id: record.project_id.clone(),
+        project_name: record.project_name.clone(),
+        template_id: record.template_id.clone(),
+        target: record.target.clone(),
+        engine: record.engine.clone(),
+        priority: 0,
+        status: SessionStatus::Queued.as_str().to_string(),
+        queued_at: now_iso(),
+        origin: record.origin.clone(),
+        workspace_key: Some(workspace_key_of(record)),
+        reason: None,
+        request,
+    }
+}

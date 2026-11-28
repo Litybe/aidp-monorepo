@@ -88,23 +88,88 @@ pub fn save_transition(
 ) -> anyhow::Result<()> {
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
-        if record.status != previous {
-            transaction.execute(
-                INSERT_TRANSITION,
-                params![
-                    TRANSITION_KIND_SESSION,
-                    record.id,
-                    event.code(),
-                    record.status.code(),
-                    chrono::Utc::now().timestamp_millis()
-                ],
-            )?;
-        }
+        journal(transaction, record, previous, event)?;
         if record.status != SessionStatus::Queued {
             transaction.execute(DELETE_SESSION_QUEUE, [&record.id])?;
         }
         Ok(())
     })
+}
+
+fn journal(
+    transaction: &Transaction,
+    record: &SessionRecord,
+    previous: SessionStatus,
+    event: SessionEvent,
+) -> anyhow::Result<()> {
+    if record.status != previous {
+        transaction.execute(
+            INSERT_TRANSITION,
+            params![
+                TRANSITION_KIND_SESSION,
+                record.id,
+                event.code(),
+                record.status.code(),
+                chrono::Utc::now().timestamp_millis()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// [`save_transition`] of a session that moved to `queued`, with its replay row in the same write.
+pub fn save_requeued(
+    database: &StateDb,
+    record: &SessionRecord,
+    previous: SessionStatus,
+    event: SessionEvent,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = queued_at_millis(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        journal(transaction, record, previous, event)?;
+        transaction.execute(
+            INSERT_SESSION_QUEUE,
+            params![
+                record.id,
+                queued.priority,
+                queued_at_ms,
+                queued.workspace_key,
+                queued.reason.map(QueueReason::code),
+                serde_json::to_string(&queued.request)?
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Keeps `request` beside the prompt of session `id`; false when the session has no cold row.
+pub fn save_launch_request(
+    database: &StateDb,
+    id: &str,
+    request: &serde_json::Value,
+) -> anyhow::Result<bool> {
+    let text = serde_json::to_string(request)?;
+    let changed = database
+        .write(|transaction| Ok(transaction.execute(SET_SESSION_REQUEST, params![id, text])?))?;
+    Ok(changed > 0)
+}
+
+/// The start request kept for session `id`, if any.
+pub fn launch_request(database: &StateDb, id: &str) -> Option<serde_json::Value> {
+    let text = database
+        .read(|connection| {
+            Ok(connection
+                .query_row(SELECT_SESSION_REQUEST, [id], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .optional()?
+                .flatten())
+        })
+        .ok()??;
+    serde_json::from_str(&text).ok()
 }
 
 /// The epoch milliseconds a `queuedAt` text names; `None` when it is not an RFC 3339 timestamp.

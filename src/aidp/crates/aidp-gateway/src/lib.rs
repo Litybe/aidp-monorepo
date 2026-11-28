@@ -78,6 +78,7 @@ pub mod session_context;
 pub mod session_db;
 pub mod session_error;
 pub mod session_machine;
+pub mod session_resume;
 pub mod session_visibility;
 pub mod sessions;
 pub mod settings_routes;

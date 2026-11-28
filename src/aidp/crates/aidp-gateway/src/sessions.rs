@@ -57,6 +57,7 @@ use tracing::{error, info, warn};
 const ENGINE_PROMPT: &str = "prompt";
 const ENGINE_V4: &str = "v4";
 const FIELD_KEY: &str = "key";
+const FIELD_RESUMED: &str = "resumed";
 const FIELD_PROJECT: &str = "project";
 const FIELD_PATH: &str = "path";
 const FIELD_BRANCH: &str = "branch";
@@ -290,6 +291,16 @@ impl SessionRecord {
         if let Some(workspace) = self.workspace.as_mut() {
             workspace.path = aidp_state::plain_path(&workspace.path);
         }
+    }
+
+    /// True for an interactive prompt session of the viewer that no run, flow, automation or one-shot owns.
+    pub fn is_free_standing(&self) -> bool {
+        self.kind().is_some()
+            && self.automation_id.is_none()
+            && self.automation_run_id.is_none()
+            && self.workflow_run_id.is_none()
+            && !self.auto_close
+            && !self.headless
     }
 
     /// `Free` for a prompt session started from the viewer, `None` otherwise.
@@ -1566,7 +1577,7 @@ impl SessionManager {
     }
 
     fn summary(rec: &SessionRecord) -> Value {
-        json!({
+        let mut summary = json!({
             "sessionId": rec.id,
             "projectId": rec.project_id,
             "projectName": rec.project_name,
@@ -1584,7 +1595,11 @@ impl SessionManager {
             "unread": rec.unread,
             "context": rec.context,
             "tasks": rec.tasks,
-        })
+        });
+        if rec.resumed {
+            summary[FIELD_RESUMED] = json!(true);
+        }
+        summary
     }
 
     fn emit_updated(&self, id: &str) {
@@ -2372,7 +2387,14 @@ impl SessionManager {
             r.ended_at.get_or_insert_with(now_iso);
             r.pending_question = None;
         };
-        let ended = if !success && self.shutting_down.load(Ordering::SeqCst) {
+        let shutting_down = self.shutting_down.load(Ordering::SeqCst);
+        if !success && shutting_down && self.requeue_for_restart(id) {
+            lock(&self.live).remove(id);
+            lock(&self.session_writer_groups).remove(id);
+            self.evict_if_idle(id);
+            return;
+        }
+        let ended = if !success && shutting_down {
             SessionEvent::DaemonRestarted { resumable: false }
         } else {
             SessionEvent::Exited { success }
@@ -2433,6 +2455,48 @@ impl SessionManager {
                     None => HOLDER_WORKFLOW_STAGE.to_string(),
                 }),
         }
+    }
+
+    /// Moves the live session `id`, whose agent has exited, to `queued` with its replay row so the next start
+    /// relaunches it; false, changing nothing, when it is not eligible.
+    fn requeue_for_restart(&self, id: &str) -> bool {
+        let providers = lock(&self.providers).clone();
+        let requeued = {
+            let mut idx = lock(&self.index);
+            let Some(mut rec) = idx.get(id).cloned() else {
+                return false;
+            };
+            if rec.resumed && rec.status == SessionStatus::Queued {
+                return true;
+            }
+            let Some(request) = crate::session_resume::relaunch_request(
+                &self.database,
+                &providers,
+                &self.projects,
+                &rec,
+            ) else {
+                return false;
+            };
+            let previous = rec.status;
+            let event = SessionEvent::DaemonRestarted { resumable: true };
+            if apply_machine(&mut rec, event).is_err() {
+                return false;
+            }
+            rec.pending_question = None;
+            let queued = crate::session_resume::queued_launch(&rec, request);
+            if let Err(error) =
+                crate::session_db::save_requeued(&self.database, &rec, previous, event, &queued)
+            {
+                error!("cannot requeue session {}: {error:#}", rec.id);
+                return false;
+            }
+            idx.insert(id.to_string(), rec);
+            true
+        };
+        if requeued {
+            self.emit_updated(id);
+        }
+        requeued
     }
 
     /// Starts queued launches the ceilings admit without a session having ended; a no-op when the
@@ -3550,9 +3614,12 @@ impl SessionManager {
                 let failures = &failures;
                 scope.spawn(move || match Self::cancel_agent(live) {
                     Ok(()) => {
-                        let event = SessionEvent::DaemonRestarted { resumable: false };
-                        if matches!(self.transition_best_effort(id, event, |_| {}), Some(Ok(_))) {
-                            self.emit_updated(id);
+                        if !self.requeue_for_restart(id) {
+                            let event = SessionEvent::DaemonRestarted { resumable: false };
+                            let orphaned = self.transition_best_effort(id, event, |_| {});
+                            if matches!(orphaned, Some(Ok(_))) {
+                                self.emit_updated(id);
+                            }
                         }
                         lock(&live.handle).take();
                     }
