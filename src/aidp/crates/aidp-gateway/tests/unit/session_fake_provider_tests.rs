@@ -155,12 +155,14 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
     };
     wait_until(
         || {
-            harness
-                .manager
-                .get(&session_id)
-                .is_some_and(|record| record.status != SessionStatus::Running)
+            harness.manager.get(&session_id).is_some_and(|record| {
+                !matches!(
+                    record.status,
+                    SessionStatus::Running | SessionStatus::WaitingUser
+                )
+            })
         },
-        "session to leave running",
+        "session to end",
     );
     let status = harness.manager.get(&session_id).unwrap().status;
     assert_eq!(status, SessionStatus::Done);
