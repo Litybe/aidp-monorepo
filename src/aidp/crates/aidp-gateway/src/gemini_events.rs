@@ -1,28 +1,16 @@
-//! Translation of Gemini CLI stream-json events into the Claude-shaped lines of the session pipeline.
+//! Translation of Gemini CLI stream-json events into the provider-neutral events of the session pipeline.
 
-use aidp_agents::AgentEvent;
+use aidp_agents::{AgentEvent, SessionInfo, TokenUsage, TurnReport};
 use serde_json::Value;
 
-use crate::claude_provider::normalized_events;
-use crate::models::claude_stream_block::ClaudeStreamBlock;
-use crate::models::claude_stream_line::ClaudeStreamLine;
-use crate::models::claude_stream_usage::ClaudeStreamUsage;
 use crate::models::constants::gemini::{
-    AUTHENTICATION_MESSAGE, EMPTY_ERROR_MESSAGE, EXIT_AUTHENTICATION, EXIT_MESSAGE_PREFIX,
-    LOG_PREFIX, MESSAGE_SEPARATOR, NO_EXIT_CODE_MESSAGE,
+    AUTHENTICATION_MESSAGE, EMPTY_ERROR_MESSAGE, ERROR_SUBTYPE, EXIT_AUTHENTICATION,
+    EXIT_MESSAGE_PREFIX, LOG_PREFIX, MESSAGE_SEPARATOR, NO_EXIT_CODE_MESSAGE, SUCCESS_SUBTYPE,
 };
 use crate::models::enums::{GeminiEvent, GeminiRole, GeminiStatus};
 use crate::models::gemini_error::GeminiError;
 use crate::models::gemini_stats::GeminiStats;
 use crate::models::gemini_translator::GeminiTranslator;
-
-/// The raw line first, then the events the provider contract normalizes it into.
-fn events_of(line: &ClaudeStreamLine) -> Vec<AgentEvent> {
-    let value = line.to_value();
-    let mut events = vec![AgentEvent::Raw(value.clone())];
-    events.extend(normalized_events(&value));
-    events
-}
 
 /// The last `count` characters of `text`, for a failure message.
 pub(crate) fn tail_chars(text: &str, count: usize) -> String {
@@ -39,31 +27,58 @@ fn error_message(error: Option<GeminiError>) -> String {
         .unwrap_or_else(|| EMPTY_ERROR_MESSAGE.to_string())
 }
 
-fn usage_of(stats: &GeminiStats) -> ClaudeStreamUsage {
-    ClaudeStreamUsage {
-        input_tokens: stats.fresh_input(),
-        output_tokens: stats.output_tokens,
-        cache_read_input_tokens: stats.cached,
-        cache_creation_input_tokens: 0,
+fn usage_of(stats: &GeminiStats) -> TokenUsage {
+    TokenUsage {
+        input: stats.fresh_input(),
+        output: stats.output_tokens,
+        cache_creation: 0,
+        cache_read: stats.cached,
     }
 }
 
+/// The events of a turn end: its usage when the CLI reported stats, then the turn itself.
+fn turn_events(
+    text: String,
+    failed: bool,
+    usage: Option<TokenUsage>,
+    duration_ms: Option<u64>,
+) -> Vec<AgentEvent> {
+    let mut events: Vec<AgentEvent> = usage.map(AgentEvent::Usage).into_iter().collect();
+    events.push(AgentEvent::TurnEnd(TurnReport {
+        is_error: failed,
+        text,
+        outcome: Some(
+            if failed {
+                ERROR_SUBTYPE
+            } else {
+                SUCCESS_SUBTYPE
+            }
+            .to_string(),
+        ),
+        cost_usd: None,
+        duration_ms,
+    }));
+    events
+}
+
 impl GeminiTranslator {
-    /// The assistant text gathered since the last tool or result, as one text block.
+    /// The assistant text gathered since the last tool or result, as one message.
     fn flush(&mut self) -> Vec<AgentEvent> {
         if self.pending_text.is_empty() {
             return Vec::new();
         }
         let text = std::mem::take(&mut self.pending_text);
         self.last_reply.clone_from(&text);
-        events_of(&ClaudeStreamLine::assistant(ClaudeStreamBlock::text(text)))
+        vec![AgentEvent::Text { text }, AgentEvent::MessageEnd]
     }
 
-    /// The events of one stdout line; a line that is not an event becomes a raw log string.
+    /// The events of one stdout line; a line that is not an event becomes a log line.
     pub fn translate(&mut self, line: &str) -> Vec<AgentEvent> {
         let Ok(event) = serde_json::from_str::<GeminiEvent>(line) else {
             let mut events = self.flush();
-            events.push(AgentEvent::Raw(Value::String(line.to_string())));
+            events.push(AgentEvent::Log {
+                text: line.to_string(),
+            });
             return events;
         };
         match event {
@@ -77,7 +92,12 @@ impl GeminiTranslator {
             GeminiEvent::Message { .. } | GeminiEvent::Unknown => Vec::new(),
             GeminiEvent::Init { session_id, model } => {
                 let mut events = self.flush();
-                events.extend(events_of(&ClaudeStreamLine::init(session_id, model)));
+                events.push(AgentEvent::SessionStarted(SessionInfo {
+                    session_id,
+                    model,
+                    permission_mode: None,
+                    tools: Value::Null,
+                }));
                 events
             }
             GeminiEvent::ToolUse {
@@ -86,9 +106,12 @@ impl GeminiTranslator {
                 parameters,
             } => {
                 let mut events = self.flush();
-                events.extend(events_of(&ClaudeStreamLine::assistant(
-                    ClaudeStreamBlock::tool_use(tool_id, tool_name, parameters),
-                )));
+                events.push(AgentEvent::ToolUse {
+                    id: tool_id,
+                    name: tool_name,
+                    input: parameters,
+                });
+                events.push(AgentEvent::MessageEnd);
                 events
             }
             GeminiEvent::ToolResult {
@@ -103,18 +126,21 @@ impl GeminiTranslator {
                     (false, output) => output.unwrap_or_default(),
                 };
                 let mut events = self.flush();
-                events.extend(events_of(&ClaudeStreamLine::user(
-                    ClaudeStreamBlock::tool_result(tool_id, content, failed),
-                )));
+                events.push(AgentEvent::ToolResult {
+                    id: tool_id,
+                    output: Value::String(content),
+                    is_error: failed,
+                });
                 events
             }
             GeminiEvent::Error { severity, message } => {
                 let mut events = self.flush();
-                let text = format!(
-                    "{LOG_PREFIX} {}{MESSAGE_SEPARATOR}{message}",
-                    severity.as_str()
-                );
-                events.push(AgentEvent::Raw(Value::String(text)));
+                events.push(AgentEvent::Log {
+                    text: format!(
+                        "{LOG_PREFIX} {}{MESSAGE_SEPARATOR}{message}",
+                        severity.as_str()
+                    ),
+                });
                 events
             }
             GeminiEvent::Result {
@@ -130,12 +156,12 @@ impl GeminiTranslator {
                     self.last_reply.clone()
                 };
                 self.result_failed |= failed;
-                events.extend(events_of(&ClaudeStreamLine::result(
+                events.extend(turn_events(
                     reply,
                     failed,
                     stats.as_ref().map(usage_of),
                     stats.map(|stats| stats.duration_ms),
-                )));
+                ));
                 events
             }
         }
@@ -167,9 +193,7 @@ impl GeminiTranslator {
             None => NO_EXIT_CODE_MESSAGE.to_string(),
         };
         self.result_failed = true;
-        events.extend(events_of(&ClaudeStreamLine::result(
-            message, true, None, None,
-        )));
+        events.extend(turn_events(message, true, None, None));
         events
     }
 }

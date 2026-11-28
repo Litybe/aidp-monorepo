@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aidp_agents::{
-    AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
+    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProvidersConfig,
 };
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_gateway::bus::Bus;
@@ -24,6 +24,7 @@ use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::{EnvGuard, GitFixture, TempWorkspace};
 use serde_json::Value;
 
+use crate::common_claude::emit_claude_line;
 use crate::native_runs::fake_provider::{Behaviour, ScriptedProvider};
 
 const CONFIG: &str = include_str!("fixtures/routing/native_config.json");
@@ -69,10 +70,7 @@ impl AgentProvider for ExhaustedProvider {
         self.launches.fetch_add(1, Ordering::SeqCst);
         let script = [INIT_LINE, QUOTA_LINE]
             .into_iter()
-            .fold(FakeScript::new(), |script, line| {
-                let message: Value = serde_json::from_str(line).unwrap();
-                script.emit(AgentEvent::Raw(message))
-            })
+            .fold(FakeScript::new(), emit_claude_line)
             .exit_code(1);
         FakeProvider::new(script).start(spec)
     }

@@ -1,4 +1,4 @@
-use aidp_agents::AgentEvent;
+use aidp_agents::{AgentEvent, SessionInfo, TokenUsage, TurnReport};
 use serde_json::{json, Value};
 
 use crate::models::gemini_translator::GeminiTranslator;
@@ -13,126 +13,117 @@ const EXIT_CODE_ONE: i32 = 1;
 const EXIT_CODE_AUTHENTICATION: i32 = 41;
 const EXIT_CODE_CANCELLED: i32 = 130;
 
-fn raw_lines(source: &str) -> Vec<Value> {
+const MODEL: &str = "gemini-3-pro";
+const TOOL_ID: &str = "tool-1";
+const TOOL_NAME: &str = "list_directory";
+const LOG_WARNING: &str = "gemini warning: Loop detected, continuing";
+
+fn events_of(source: &str) -> Vec<AgentEvent> {
     let mut translator = GeminiTranslator::default();
     source
         .lines()
         .flat_map(|line| translator.translate(line))
-        .filter_map(|event| match event {
-            AgentEvent::Raw(value) => Some(value),
-            _ => None,
-        })
         .collect()
 }
 
-/// A whole run becomes the lines claude would stream, with the chunks of one reply merged.
+fn text(content: &str) -> AgentEvent {
+    AgentEvent::Text {
+        text: content.to_string(),
+    }
+}
+
+/// A whole run becomes neutral events, with the chunks of one reply merged into one text.
 #[test]
-fn a_run_becomes_claude_shaped_lines() {
-    let lines = raw_lines(SUCCESS);
-    let types: Vec<&str> = lines
-        .iter()
-        .map(|line| line["type"].as_str().unwrap_or("log"))
-        .collect();
+fn a_run_becomes_typed_events() {
+    let events = events_of(SUCCESS);
     assert_eq!(
-        types,
+        events[..9],
         [
-            "system",
-            "assistant",
-            "assistant",
-            "user",
-            "log",
-            "assistant",
-            "result"
+            AgentEvent::SessionStarted(SessionInfo {
+                session_id: Some(SESSION_ID.to_string()),
+                model: Some(MODEL.to_string()),
+                permission_mode: None,
+                tools: Value::Null,
+            }),
+            text("I will look first."),
+            AgentEvent::MessageEnd,
+            AgentEvent::ToolUse {
+                id: TOOL_ID.to_string(),
+                name: TOOL_NAME.to_string(),
+                input: json!({"dir_path": "."}),
+            },
+            AgentEvent::MessageEnd,
+            AgentEvent::ToolResult {
+                id: TOOL_ID.to_string(),
+                output: json!("README.md"),
+                is_error: false,
+            },
+            AgentEvent::Log {
+                text: LOG_WARNING.to_string()
+            },
+            text("One file: README.md."),
+            AgentEvent::MessageEnd,
         ]
     );
-    assert_eq!(lines[0]["subtype"], "init");
-    assert_eq!(lines[0]["session_id"], SESSION_ID);
-    assert_eq!(lines[0]["model"], "gemini-3-pro");
-    assert_eq!(
-        lines[1]["message"]["content"][0],
-        json!({"type": "text", "text": "I will look first."})
-    );
-    assert_eq!(
-        lines[2]["message"]["content"][0],
-        json!({"type": "tool_use", "id": "tool-1", "name": "list_directory", "input": {"dir_path": "."}})
-    );
-    assert_eq!(
-        lines[3]["message"]["content"][0],
-        json!({"type": "tool_result", "tool_use_id": "tool-1", "content": "README.md", "is_error": false})
-    );
-    assert_eq!(lines[4], json!("gemini warning: Loop detected, continuing"));
-    assert_eq!(
-        lines[5]["message"]["content"][0]["text"],
-        "One file: README.md."
-    );
 }
 
-/// The result carries the last reply, the fresh input beside the cached one, and the duration.
+/// The turn end carries the last reply, the fresh input beside the cached one, and the duration.
 #[test]
 fn the_result_carries_the_reply_and_the_usage() {
-    let lines = raw_lines(SUCCESS);
-    let result = lines.last().unwrap();
-    assert_eq!(result["subtype"], "success");
-    assert_eq!(result["is_error"], false);
-    assert_eq!(result["result"], "One file: README.md.");
-    assert_eq!(result["duration_ms"], 4000);
+    let events = events_of(SUCCESS);
     assert_eq!(
-        result["usage"],
-        json!({
-            "input_tokens": 100,
-            "output_tokens": 30,
-            "cache_read_input_tokens": 20,
-            "cache_creation_input_tokens": 0
-        })
+        events[9..],
+        [
+            AgentEvent::Usage(TokenUsage {
+                input: 100,
+                output: 30,
+                cache_creation: 0,
+                cache_read: 20,
+            }),
+            AgentEvent::TurnEnd(TurnReport {
+                is_error: false,
+                text: "One file: README.md.".to_string(),
+                outcome: Some("success".to_string()),
+                cost_usd: None,
+                duration_ms: Some(4000),
+            }),
+        ]
     );
-}
-
-/// The normalized events follow each raw line, so the contract's own consumers see them too.
-#[test]
-fn normalized_events_follow_the_raw_line() {
-    let mut translator = GeminiTranslator::default();
-    let events: Vec<AgentEvent> = SUCCESS
-        .lines()
-        .flat_map(|line| translator.translate(line))
-        .collect();
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::ToolUse { name, .. } if name == "list_directory"
-    )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::Usage(usage) if usage.input == 100 && usage.cache_read == 20
-    )));
 }
 
 /// A failed tool result carries the error message and the error flag.
 #[test]
 fn a_failed_tool_result_is_flagged() {
-    let lines = raw_lines(TOOL_ERROR);
-    assert_eq!(
-        lines[1]["message"]["content"][0],
-        json!({"type": "tool_result", "tool_use_id": "tool-9", "content": "Command failed", "is_error": true})
-    );
+    let events = events_of(TOOL_ERROR);
+    assert!(events.contains(&AgentEvent::ToolResult {
+        id: "tool-9".to_string(),
+        output: json!("Command failed"),
+        is_error: true,
+    }));
 }
 
 /// A result with status error ends the turn as an error carrying the CLI's message.
 #[test]
 fn an_error_result_is_a_failed_turn() {
-    let lines = raw_lines(RESULT_ERROR);
-    let result = lines.last().unwrap();
-    assert_eq!(result["subtype"], "error");
-    assert_eq!(result["is_error"], true);
-    assert_eq!(result["result"], "Quota exceeded for this model");
+    let events = events_of(RESULT_ERROR);
+    let Some(AgentEvent::TurnEnd(report)) = events.last() else {
+        panic!("the run must end with a turn end");
+    };
+    assert!(report.is_error);
+    assert_eq!(report.outcome.as_deref(), Some("error"));
+    assert_eq!(report.text, "Quota exceeded for this model");
 }
 
-/// A line that is not an event is kept as a log string, after the text gathered before it.
+/// A line that is not an event is kept as a log line, after the text gathered before it.
 #[test]
 fn a_line_that_is_not_json_is_a_log_line() {
     let mut translator = GeminiTranslator::default();
     let events = translator.translate(NOT_JSON);
     assert_eq!(
         events,
-        vec![AgentEvent::Raw(Value::String(NOT_JSON.to_string()))]
+        vec![AgentEvent::Log {
+            text: NOT_JSON.to_string()
+        }]
     );
 }
 
@@ -150,9 +141,7 @@ fn failure_message(
         .finish(code, cancelled, stderr)
         .into_iter()
         .find_map(|event| match event {
-            AgentEvent::Raw(value) if value["is_error"] == true => {
-                value["result"].as_str().map(str::to_string)
-            }
+            AgentEvent::TurnEnd(report) if report.is_error => Some(report.text),
             _ => None,
         })
 }

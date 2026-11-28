@@ -16,6 +16,7 @@ pub mod automations;
 pub mod bus;
 pub mod catalog;
 pub mod changes;
+pub mod claude_events;
 pub mod claude_provider;
 pub mod claude_runner;
 pub mod claude_sessions;

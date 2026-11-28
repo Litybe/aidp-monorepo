@@ -247,7 +247,7 @@ fn the_ask_user_question_disallow_alone_is_not_a_restriction() {
 fn the_opt_in_launches_with_a_warning_listing_the_rules() {
     let provider = provider_with(UnenforcedRules::Allow);
     let handle = provider.start(restricted()).expect("launched");
-    let AgentEvent::Raw(serde_json::Value::String(line)) = handle
+    let AgentEvent::Log { text: line } = handle
         .events()
         .recv_timeout(RECEIVE_TIMEOUT)
         .expect("event")
@@ -270,7 +270,7 @@ fn the_opt_in_logs_nothing_without_restrictions() {
             .events()
             .recv_timeout(RECEIVE_TIMEOUT)
             .expect("event"),
-        AgentEvent::Raw(serde_json::Value::String(_))
+        AgentEvent::Log { .. }
     ));
 }
 

@@ -1,4 +1,5 @@
-use aidp_agents::{AgentEvent, McpConfiguration, PermissionPolicy, ProvidersConfig};
+use crate::common_claude::claude_script;
+use aidp_agents::{McpConfiguration, PermissionPolicy, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
@@ -6,7 +7,6 @@ use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_testkit::fake_provider::FakeProvider;
-use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -90,10 +90,7 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
-    let mut script = FakeScript::new();
-    for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
-    }
+    let script = claude_script(STREAM);
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let project = Projects::load(&state_directory).add(project_directory.to_str().unwrap());
     let manager = fake_manager(&state_directory, &provider);
@@ -139,10 +136,7 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
-    let mut script = FakeScript::new();
-    for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
-    }
+    let script = claude_script(STREAM);
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let bus = Arc::new(Bus::new());
     let projects = Arc::new(Projects::load(&state_directory));

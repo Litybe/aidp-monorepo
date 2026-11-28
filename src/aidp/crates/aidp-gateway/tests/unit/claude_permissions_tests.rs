@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::constants::claude_stream::{FIELD_INPUT, FIELD_REQUEST, FIELD_REQUEST_ID};
 use crate::models::constants::{claude_permissions, launch_policy, session_profile};
 use crate::models::enums::PermissionMode;
 use crate::recording_writer::RecordingWriter;

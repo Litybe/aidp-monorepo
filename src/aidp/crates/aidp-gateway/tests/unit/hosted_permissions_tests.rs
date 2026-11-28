@@ -220,12 +220,9 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
     for line in stream.lines() {
-        let message: Value = serde_json::from_str(line).unwrap();
-        manager.handle_message(&session_id, &live, message.clone());
-        for event in crate::claude_provider::normalized_events(&message) {
-            if let AgentEvent::PermissionRequest { id, tool, input } = event {
-                manager.queue_permission_request(&session_id, &live, id, tool, input);
-            }
+        let mut message_changed = false;
+        for event in crate::claude_events::claude_line_events(line, None) {
+            manager.handle_agent_event(&session_id, &live, event, &mut message_changed);
         }
     }
     let pending = manager.get(&session_id).unwrap().pending_question.unwrap();

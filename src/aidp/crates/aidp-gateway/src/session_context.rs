@@ -6,6 +6,7 @@ use crate::models::constants::session_context::{
 };
 use crate::models::enums::AgentTaskStatus;
 use crate::models::{AgentTask, ContextUsage};
+use aidp_agents::ContextReading;
 use serde_json::Value;
 
 /// Context window of a model: the extended one when its name says so, else a conservative default.
@@ -21,34 +22,26 @@ pub fn context_window(model: &str) -> u64 {
     }
 }
 
-/// Context usage from an assistant message; `None` for a sub-agent message or one without usage.
+/// Context usage from the fill an assistant message reported, keeping the compaction history.
 pub fn context_usage(
-    message: &Value,
+    reading: &ContextReading,
     fallback_model: Option<&str>,
     previous: Option<&ContextUsage>,
-) -> Option<ContextUsage> {
-    if !message["parent_tool_use_id"].is_null() {
-        return None;
-    }
-    let usage = message.pointer("/message/usage")?;
-    let count = |key: &str| usage[key].as_u64().unwrap_or(0);
-    let tokens = count("input_tokens")
-        + count("cache_read_input_tokens")
-        + count("cache_creation_input_tokens");
-    let model = message
-        .pointer("/message/model")
-        .and_then(Value::as_str)
+) -> ContextUsage {
+    let model = reading
+        .model
+        .as_deref()
         .or(fallback_model)
         .unwrap_or_default();
     let window = context_window(model);
-    let percent = ((tokens as f64 / window as f64) * 1000.0).round() / 10.0;
-    Some(ContextUsage {
-        tokens,
+    let percent = ((reading.tokens as f64 / window as f64) * 1000.0).round() / 10.0;
+    ContextUsage {
+        tokens: reading.tokens,
         window,
         percent,
         compactions: previous.map_or(0, |p| p.compactions),
         last_compacted_at: previous.and_then(|p| p.last_compacted_at),
-    })
+    }
 }
 
 /// Records one compaction, keeping the last known fill.

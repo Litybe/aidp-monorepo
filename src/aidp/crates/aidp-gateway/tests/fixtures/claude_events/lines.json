@@ -1,0 +1,23 @@
+{
+  "init": {"type":"system","subtype":"init","session_id":"s-1","model":"claude-sonnet-5","permissionMode":"plan","tools":["Bash"]},
+  "notice": {"type":"system","hook_name":"pre"},
+  "compact": {"type":"system","subtype":"compact_boundary"},
+  "assistant": {"type":"assistant","message":{"model":"claude-opus-4[1m]","usage":{"input_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":30,"output_tokens":9},"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"hello"},{"type":"tool_use","id":"t-1","name":"Read","input":{"path":"a"}},{"type":"server_tool_use","id":"x"}]}},
+  "subagent": {"type":"assistant","parent_tool_use_id":"t-0","message":{"usage":{"input_tokens":5},"content":[{"type":"text","text":"sub"}]}},
+  "no_usage": {"type":"assistant","message":{"content":[]}},
+  "question": {"type":"assistant","message":{"content":[{"type":"tool_use","id":"q-1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}]}},
+  "question_without_input": {"type":"assistant","message":{"content":[{"type":"tool_use","id":"q-2","name":"AskUserQuestion"}]}},
+  "workflow": {"type":"assistant","message":{"content":[{"type":"tool_use","id":"w-1","name":"Workflow","input":{"scriptPath":"w.js"}}]}},
+  "user": {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t-1","content":"body","is_error":true},{"type":"text","text":"ignored"},{"type":"tool_result","tool_use_id":"t-2"}]}},
+  "result": {"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":12,"total_cost_usd":0.5,"usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":4}},
+  "result_bare": {"type":"result"},
+  "rate_limit": {"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","isUsingOverage":true,"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":100},"seven_day":{"utilization":0.25}}}},
+  "rate_limit_empty": {"type":"rate_limit_event","rate_limit_info":{}},
+  "rate_limit_missing": {"type":"rate_limit_event"},
+  "permission": {"type":"control_request","request_id":"p-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}},
+  "question_permission": {"type":"control_request","request_id":"p-2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}},
+  "other_request": {"type":"control_request","request_id":"p-3","request":{"subtype":"hook_callback"}},
+  "response": {"type":"control_response","response":{"subtype":"success"}},
+  "unknown": {"type":"stream_event","event":{"type":"content_block_delta"}},
+  "secret": {"type":"assistant","message":{"content":[{"type":"text","text":"token hunter2 here"},{"type":"tool_use","id":"t-3","name":"Bash","input":{"command":"echo hunter2"}}]}}
+}

@@ -26,7 +26,6 @@ pub const EXIT_AUTHENTICATION: i32 = 41;
 /// Most characters of the Gemini CLI's stderr kept for a failure message.
 pub const STDERR_TAIL_CHARS: usize = 1000;
 pub const STDERR_READ_BYTES: usize = 4096;
-pub const INIT_SUBTYPE: &str = "init";
 pub const SUCCESS_SUBTYPE: &str = "success";
 pub const ERROR_SUBTYPE: &str = "error";
 pub const MESSAGE_SEPARATOR: &str = ": ";
