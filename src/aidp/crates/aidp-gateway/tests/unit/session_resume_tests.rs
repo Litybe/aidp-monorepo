@@ -24,6 +24,7 @@ const UPDATED: &str = "session.updated";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 const ANCESTOR: &str = "ancestor-session";
 const ACCEPT_EDITS: &str = "acceptEdits";
+const SECRET: &str = "s3cret-token-value";
 const PRIOR_SPEND: f64 = 0.5;
 const LAUNCH_TAG: &str = "launch";
 const STARTED_TAG: &str = "started";
@@ -601,4 +602,88 @@ fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
     );
     assert!((cost_of(&third, &id) - 0.8).abs() < 1e-9);
     third.manager.try_shutdown().unwrap();
+}
+
+fn stored_request(boot: &Boot, id: &str) -> Option<Value> {
+    crate::session_db::launch_request(&boot.manager.database, id)
+}
+
+fn started_with_secret(world: &World, boot: &Boot) -> String {
+    started_with(world, boot, true, |launch| {
+        launch
+            .env
+            .insert("API_TOKEN".to_string(), SECRET.to_string());
+    })
+}
+
+/// The stored request keeps the secrets of the launch only while the session can still be replayed,
+/// and holds neither the prompt nor the inputs the cold row already has.
+#[test]
+fn the_stored_request_is_slim_kept_through_a_relaunch_and_cleared_at_the_end() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started_with_secret(&world, &first);
+    let stored = stored_request(&first, &id).unwrap();
+    assert!(stored["prompt"].is_null() && stored["inputs"].is_null());
+    assert_eq!(stored["env"]["API_TOKEN"], SECRET);
+    assert!(!stored.to_string().contains(PROMPT));
+    let second = relaunched(&world, first, &id);
+    assert!(stored_request(&second, &id).is_some());
+    assert_eq!(second.manager.get(&id).unwrap().prompt, PROMPT);
+    second.manager.cancel(&id).unwrap();
+    wait_until(
+        || status_of(&second.manager, &id) == SessionStatus::Cancelled,
+        "the cancel",
+    );
+    assert!(stored_request(&second, &id).is_none());
+}
+
+/// A stop that orphans the session drops its stored request with it.
+#[test]
+fn an_orphaned_session_keeps_no_stored_request() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)).without_resume());
+    let id = started_with_secret(&world, &first);
+    assert!(stored_request(&first, &id).is_some());
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+    assert!(stored_request(&first, &id).is_none());
+}
+
+/// A boot that finds the session still live (a crash) orphans it and drops the stored request.
+#[test]
+fn a_boot_that_orphans_a_session_drops_its_stored_request() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started_with_secret(&world, &first);
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
+    assert!(stored_request(&second, &id).is_none());
+}
+
+/// No record, list, queue or event output carries the stored request or its secrets.
+#[test]
+fn no_public_output_carries_the_stored_request() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started_with_secret(&world, &first);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    second.manager.drain_resumed();
+    wait_until(
+        || status_of(&second.manager, &id) == SessionStatus::Running,
+        "the resumed session to run",
+    );
+    let outputs = [
+        serde_json::to_string(&second.manager.get(&id).unwrap()).unwrap(),
+        serde_json::to_string(&second.manager.list(None, None, 10)).unwrap(),
+        serde_json::to_string(&second.manager.queue_list(None)).unwrap(),
+        serde_json::to_string(&second.bus.recent(1000, 0)).unwrap(),
+    ];
+    for output in outputs {
+        assert!(!output.contains(SECRET));
+    }
+    second.manager.try_shutdown().unwrap();
 }

@@ -2815,6 +2815,8 @@ impl SessionManager {
             req.resume_from = None;
             req.external = None;
             req.context_from = None;
+            req.prompt = Some(record.prompt.clone());
+            req.inputs = record.inputs.clone();
             req.provider = record.provider.clone();
             req.permission_mode = record
                 .effective_permission_mode
@@ -3271,9 +3273,15 @@ impl SessionManager {
         Ok(Launch::Started(Box::new(rec)))
     }
 
-    /// Keeps `req` so a clean restart can relaunch the session; a failure only makes it not resumable.
+    /// Keeps `req` without the prompt and inputs the cold row already holds, so a clean restart can
+    /// relaunch the session; a failure only makes it not resumable.
     fn keep_launch_request(&self, id: &str, req: &StartRequest) {
-        let kept = serde_json::to_value(req)
+        let slim = StartRequest {
+            prompt: None,
+            inputs: None,
+            ..req.clone()
+        };
+        let kept = serde_json::to_value(slim)
             .map_err(anyhow::Error::from)
             .and_then(|value| crate::session_db::save_launch_request(&self.database, id, &value));
         if !matches!(kept, Ok(true)) {
