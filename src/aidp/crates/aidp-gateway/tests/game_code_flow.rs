@@ -325,14 +325,16 @@ impl ProcessRunner for FakeAidp {
 struct Script {
     reviews: Vec<&'static str>,
     tests: Vec<bool>,
-    /// The first session of this stage (`implement` or `test`) stays live this long.
-    hold: Option<(&'static str, Duration)>,
+    /// The first `n` sessions of this stage (`implement` or `test`) stay live this long.
+    hold: Option<(&'static str, Duration, usize)>,
 }
 
 impl Script {
     fn held(&self, call: &Call) -> Behaviour {
         match (call.nth, self.hold) {
-            (1, Some((stage, hold))) if stage == call.label => Behaviour::ok().hold(hold),
+            (nth, Some((stage, hold, held))) if nth <= held && stage == call.label => {
+                Behaviour::ok().hold(hold)
+            }
             _ => Behaviour::ok(),
         }
     }
@@ -878,7 +880,7 @@ fn second_test_flow_waits_for_the_unity_editor_then_runs() {
         Script {
             reviews: vec!["done"],
             tests: vec![true],
-            hold: Some(("test", Duration::from_millis(6000))),
+            hold: Some(("test", Duration::from_millis(6000), 1)),
         },
         &["GH-1", "GH-2"],
     );
@@ -947,7 +949,7 @@ fn dev_flows_run_in_parallel_and_a_test_flow_runs_beside_them() {
         Script {
             reviews: vec!["done"],
             tests: vec![true],
-            hold: Some(("implement", Duration::from_millis(8000))),
+            hold: Some(("implement", Duration::from_millis(8000), 2)),
         },
         &["GH-1", "GH-2", "GH-3"],
     );
