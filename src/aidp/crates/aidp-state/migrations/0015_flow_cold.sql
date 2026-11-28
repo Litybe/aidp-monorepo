@@ -30,6 +30,6 @@ CREATE TABLE flow_cold (
 
 INSERT INTO flow_cold (flow, def, ticket)
 SELECT num, NULLIF(state -> '$.def', 'null'), COALESCE(state -> '$.ticket', 'null')
-FROM flows WHERE state IS NOT NULL;
+FROM flows WHERE json_valid(state);
 
-UPDATE flows SET state = json_remove(state, '$.def', '$.ticket') WHERE state IS NOT NULL;
+UPDATE flows SET state = json_remove(state, '$.def', '$.ticket') WHERE json_valid(state);

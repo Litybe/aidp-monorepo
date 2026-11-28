@@ -391,6 +391,41 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
     assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
 }
 
+const OLD_SESSION_INSERT: &str = "INSERT INTO sessions (id, project_id, project_name, status, started_at, origin_kind, workspace_key, data) VALUES (?1, 'p', 'p', 'running', ?2, 'manual', 'w', ?3)";
+const CORRUPT_TEXT: &str = "{not json";
+const BEFORE_SESSION_COLD: usize = 11;
+
+#[test]
+fn a_corrupt_row_does_not_block_the_cold_migrations_and_only_fails_its_own_load() {
+    let root = TempWorkspace::new("flow-store-corrupt-row");
+    let saved = defined_state(KEY, "delivery", 3);
+    let path = aidp_state::db_path(&root.child("state"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        for script in &aidp_state::models::constants::schema::MIGRATIONS[..BEFORE_SESSION_COLD] {
+            connection.execute_batch(script).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", BEFORE_SESSION_COLD)
+            .unwrap();
+        connection
+            .execute(OLD_SESSION_INSERT, params!["s1", NOW, CORRUPT_TEXT])
+            .unwrap();
+        let good = serde_json::to_string(&saved).unwrap();
+        connection
+            .execute(OLD_FLOW_INSERT, params![KEY, REPO, NOW, good])
+            .unwrap();
+        connection
+            .execute(OLD_FLOW_INSERT, params![OTHER_KEY, REPO, NOW, CORRUPT_TEXT])
+            .unwrap();
+    }
+    let store = store(&root);
+
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
+    assert!(store.load_state(REPO, OTHER_KEY).is_none());
+}
+
 const CUTOFF: &str = "2026-02-01T00:00:00Z";
 const LONG_AGO: &str = "2026-01-01T00:00:00Z";
 const RECENT: &str = "2026-03-01T00:00:00Z";

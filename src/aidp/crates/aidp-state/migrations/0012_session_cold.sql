@@ -6,6 +6,6 @@ CREATE TABLE session_cold (
 
 INSERT INTO session_cold (session, prompt, inputs)
 SELECT num, COALESCE(json_extract(data, '$.prompt'), ''), COALESCE(json_extract(data, '$.inputs'), 'null')
-FROM sessions;
+FROM sessions WHERE json_valid(data);
 
-UPDATE sessions SET data = json_remove(data, '$.prompt', '$.inputs');
+UPDATE sessions SET data = json_remove(data, '$.prompt', '$.inputs') WHERE json_valid(data);
