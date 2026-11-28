@@ -80,6 +80,13 @@ const DENIED_MCP_SERVER: &str = "documents";
 const DENIED_MCP_TOOL: &str = "delete";
 const UNSUPPORTED_MCP_DEFINITION: &str = "unsupported-definition";
 const MANAGER_TICKET_KEY: &str = "TEST-21";
+const STORAGE_PROBE_SQL: &str = "CREATE TEMP TABLE storage_log (tbl TEXT NOT NULL, row_bytes INTEGER NOT NULL, state_bytes INTEGER NOT NULL, runtime_bytes INTEGER NOT NULL, state_same INTEGER NOT NULL, runtime_same INTEGER NOT NULL); \
+CREATE TEMP TRIGGER storage_flows_insert AFTER INSERT ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), 0, 0); END; \
+CREATE TEMP TRIGGER storage_flows_update AFTER UPDATE ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), new.state IS old.state, new.runtime IS old.runtime); END; \
+CREATE TEMP TRIGGER storage_journal_insert AFTER INSERT ON main.flow_journal BEGIN INSERT INTO storage_log VALUES ('flow_journal', length(new.line) + length(new.at) + length(new.key), 0, 0, 0, 0); END;";
+const STORAGE_REPORT_SQL: &str = "SELECT tbl, count(*), sum(row_bytes), sum(state_bytes), sum(runtime_bytes), sum(state_same), sum(runtime_same) FROM storage_log GROUP BY tbl ORDER BY tbl";
+const STORAGE_FLOW_KEY: &str = "LOC-60";
+const IDLE_TICKS: usize = 5;
 const EXECUTION_FLOW_YAML: &str = include_str!("../fixtures/flows/test-flow.yaml");
 
 #[test]
@@ -725,6 +732,73 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
         .iter()
         .all(|expected| events.iter().any(|event| event == expected))
     });
+}
+
+#[test]
+fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
+    let harness = Harness::new("flows_storage_report");
+    let engine = harness.engine();
+    let database = engine.executor().store().database().unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute_batch(STORAGE_PROBE_SQL)?))
+        .unwrap();
+    let transactions_before = database.io_counts().1;
+
+    engine
+        .start(ticket(STORAGE_FLOW_KEY), Some(EXECUTION_FLOW), None)
+        .unwrap();
+    wait_step(&engine, STORAGE_FLOW_KEY, STEP_DEVELOP, StepStatus::Running);
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    harness
+        .sessions
+        .finish(&harness.sessions.session_of(0), RUN_DONE);
+    tick(&engine);
+    wait_step(
+        &engine,
+        STORAGE_FLOW_KEY,
+        STEP_APPROVE,
+        StepStatus::WaitingHuman,
+    );
+    for _ in 0..IDLE_TICKS {
+        tick(&engine);
+    }
+    engine
+        .approve(STORAGE_FLOW_KEY, STEP_APPROVE, ACTOR)
+        .unwrap();
+    wait_for("the run to end", || {
+        run_status(&engine, STORAGE_FLOW_KEY) == FlowStatus::Done
+    });
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+
+    let transactions = database.io_counts().1 - transactions_before;
+    let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = database
+        .read(|connection| {
+            let mut statement = connection.prepare(STORAGE_REPORT_SQL)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    println!("flow storage: {transactions} write transactions");
+    for (table, writes, bytes, state, runtime, state_same, runtime_same) in &rows {
+        println!(
+            "flow storage: {table}: {writes} row writes, {bytes} bytes (state {state}, runtime {runtime}), {state_same} unchanged state writes, {runtime_same} unchanged runtime writes"
+        );
+    }
+    assert!(transactions > 0);
+    assert!(rows.iter().any(|row| row.0 == "flows"));
+    assert!(rows.iter().any(|row| row.0 == "flow_journal"));
 }
 
 #[test]
