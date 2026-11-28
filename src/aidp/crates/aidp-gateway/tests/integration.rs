@@ -37,6 +37,7 @@ mod routing_native_fallback;
 mod run_files_http;
 mod scope_guard_task_writes;
 mod session_aidp_bin;
+mod session_pipeline_characterization;
 mod session_process_runner;
 mod session_start_validation;
 mod settings_http;

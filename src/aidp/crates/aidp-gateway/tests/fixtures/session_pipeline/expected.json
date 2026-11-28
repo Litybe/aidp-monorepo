@@ -1,0 +1,1654 @@
+{
+  "ask_user_question": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "questions": [
+            "Which colour, red or blue?"
+          ],
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.question"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": null,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 0,
+          "unread": false,
+          "usage": null
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "question",
+        "questions": [
+          {
+            "header": "Colour",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "Choose red",
+                "label": "Red"
+              },
+              {
+                "description": "Choose blue",
+                "label": "Blue"
+              }
+            ],
+            "question": "Which colour, red or blue?"
+          }
+        ],
+        "toolUseId": "toolu_01Bk2br9Cu9mWBWThSs1JZjo"
+      },
+      {
+        "kind": "raw",
+        "raw": {
+          "request": {
+            "display_name": "AskUserQuestion",
+            "input": {
+              "questions": [
+                {
+                  "header": "Colour",
+                  "multiSelect": false,
+                  "options": [
+                    {
+                      "description": "Choose red",
+                      "label": "Red"
+                    },
+                    {
+                      "description": "Choose blue",
+                      "label": "Blue"
+                    }
+                  ],
+                  "question": "Which colour, red or blue?"
+                }
+              ]
+            },
+            "requires_user_interaction": true,
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "toolu_01Bk2br9Cu9mWBWThSs1JZjo"
+          },
+          "request_id": "a47c8cda-f0b7-4b32-96a2-21f57e1140ad",
+          "type": "control_request"
+        }
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "engine": "prompt",
+      "eventCount": 2,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "turns": 0,
+      "unread": false
+    }
+  },
+  "ask_user_question_multi": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "questions": [
+            "Which colour: red or blue?",
+            "Which fruits: apple, pear, plum?"
+          ],
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.question"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": null,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 0,
+          "unread": false,
+          "usage": null
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "question",
+        "questions": [
+          {
+            "header": "Colour",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "Choose red.",
+                "label": "Red"
+              },
+              {
+                "description": "Choose blue.",
+                "label": "Blue"
+              }
+            ],
+            "question": "Which colour: red or blue?"
+          },
+          {
+            "header": "Fruits",
+            "multiSelect": true,
+            "options": [
+              {
+                "description": "Choose apple.",
+                "label": "Apple"
+              },
+              {
+                "description": "Choose pear.",
+                "label": "Pear"
+              },
+              {
+                "description": "Choose plum.",
+                "label": "Plum"
+              }
+            ],
+            "question": "Which fruits: apple, pear, plum?"
+          }
+        ],
+        "toolUseId": "toolu_011Sk79frcsGh3xRKCYZEsQh"
+      },
+      {
+        "kind": "raw",
+        "raw": {
+          "request": {
+            "display_name": "AskUserQuestion",
+            "input": {
+              "questions": [
+                {
+                  "header": "Colour",
+                  "multiSelect": false,
+                  "options": [
+                    {
+                      "description": "Choose red.",
+                      "label": "Red"
+                    },
+                    {
+                      "description": "Choose blue.",
+                      "label": "Blue"
+                    }
+                  ],
+                  "question": "Which colour: red or blue?"
+                },
+                {
+                  "header": "Fruits",
+                  "multiSelect": true,
+                  "options": [
+                    {
+                      "description": "Choose apple.",
+                      "label": "Apple"
+                    },
+                    {
+                      "description": "Choose pear.",
+                      "label": "Pear"
+                    },
+                    {
+                      "description": "Choose plum.",
+                      "label": "Plum"
+                    }
+                  ],
+                  "question": "Which fruits: apple, pear, plum?"
+                }
+              ]
+            },
+            "requires_user_interaction": true,
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "toolu_011Sk79frcsGh3xRKCYZEsQh"
+          },
+          "request_id": "86f0bf80-71f6-4696-bcf3-74803ac87ebf",
+          "type": "control_request"
+        }
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "engine": "prompt",
+      "eventCount": 2,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "turns": 0,
+      "unread": false
+    }
+  },
+  "auth_failure": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": null,
+          "engine": "prompt",
+          "isError": true,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false,
+          "usage": null
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": null,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "Invalid API key. Please run /login",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "failed",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 1,
+          "unread": false,
+          "usage": null
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5",
+        "sessionId": "auth-session-id",
+        "subtype": "init",
+        "tools": null
+      },
+      {
+        "costUsd": null,
+        "durationMs": 3,
+        "isError": true,
+        "kind": "turn_end",
+        "result": "Invalid API key. Please run /login",
+        "subtype": "success"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "auth-session-id",
+      "engine": "prompt",
+      "eventCount": 2,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "Invalid API key. Please run /login",
+      "model": "claude-sonnet-5",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "failed",
+      "turns": 1,
+      "unread": false
+    }
+  },
+  "claude_session": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.01,
+          "engine": "prompt",
+          "isError": false,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 10,
+            "output": 5
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.01,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "Done.",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 1,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 10,
+            "output": 5
+          }
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5",
+        "sessionId": "fixture-session-id",
+        "subtype": "init",
+        "tools": []
+      },
+      {
+        "kind": "text",
+        "text": "Working on it."
+      },
+      {
+        "costUsd": 0.01,
+        "durationMs": 12,
+        "isError": false,
+        "kind": "turn_end",
+        "result": "Done.",
+        "subtype": "success"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "fixture-session-id",
+      "costUsd": 0.01,
+      "engine": "prompt",
+      "eventCount": 3,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "Done.",
+      "model": "claude-sonnet-5",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "turns": 1,
+      "unread": false,
+      "usage": {
+        "cacheCreate": 0,
+        "cacheRead": 0,
+        "input": 10,
+        "output": 5
+      }
+    }
+  },
+  "failing": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.002,
+          "engine": "prompt",
+          "isError": true,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 5,
+            "output": 1
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.002,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "[error_during_execution]",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "failed",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 1,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 5,
+            "output": 1
+          }
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5",
+        "sessionId": "failing-session-id",
+        "subtype": "init",
+        "tools": null
+      },
+      {
+        "kind": "text",
+        "text": "Trying."
+      },
+      {
+        "costUsd": 0.002,
+        "durationMs": 7,
+        "isError": true,
+        "kind": "turn_end",
+        "result": "",
+        "subtype": "error_during_execution"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "failing-session-id",
+      "costUsd": 0.002,
+      "engine": "prompt",
+      "eventCount": 3,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "[error_during_execution]",
+      "model": "claude-sonnet-5",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "failed",
+      "turns": 1,
+      "unread": false,
+      "usage": {
+        "cacheCreate": 0,
+        "cacheRead": 0,
+        "input": 5,
+        "output": 1
+      }
+    }
+  },
+  "fake_provider_stream": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.01,
+          "engine": "prompt",
+          "isError": false,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 10,
+            "output": 5
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.01,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "Done.",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 1,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 10,
+            "output": 5
+          }
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5",
+        "sessionId": "fixture-session-id",
+        "subtype": "init",
+        "tools": []
+      },
+      {
+        "kind": "text",
+        "text": "Working on it."
+      },
+      {
+        "costUsd": 0.01,
+        "durationMs": 12,
+        "isError": false,
+        "kind": "turn_end",
+        "result": "Done.",
+        "subtype": "success"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "fixture-session-id",
+      "costUsd": 0.01,
+      "engine": "prompt",
+      "eventCount": 3,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "Done.",
+      "model": "claude-sonnet-5",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "turns": 1,
+      "unread": false,
+      "usage": {
+        "cacheCreate": 0,
+        "cacheRead": 0,
+        "input": 10,
+        "output": 5
+      }
+    }
+  },
+  "rich": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 0,
+            "percent": 0.2,
+            "tokens": 2400,
+            "window": 1000000
+          },
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.updated"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 0,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "toolu_create",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.updated"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 0,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.updated"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 0,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "questions": [
+            "Red or blue?"
+          ],
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.question"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 1,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.updated"
+      },
+      {
+        "data": {
+          "fiveHour": 0.42,
+          "isUsingOverage": false,
+          "sevenDay": 0.1,
+          "status": "allowed_warning"
+        },
+        "type": "gateway.rate_limit"
+      },
+      {
+        "data": {
+          "fiveHour": null,
+          "isUsingOverage": false,
+          "sevenDay": null,
+          "status": "allowed"
+        },
+        "type": "gateway.rate_limit"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 1,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "costUsd": 0.0345,
+          "engine": "prompt",
+          "isError": false,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 250,
+            "cacheRead": 500,
+            "input": 3000,
+            "output": 120
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 1,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "costUsd": 0.05,
+          "engine": "prompt",
+          "isError": false,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 254,
+            "cacheRead": 503,
+            "input": 3001,
+            "output": 122
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": {
+            "compactions": 1,
+            "percent": 0.2,
+            "tokens": 2000,
+            "window": 1000000
+          },
+          "costUsd": 0.05,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "second turn text",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [
+            {
+              "id": "1",
+              "status": "in_progress",
+              "subject": "first"
+            },
+            {
+              "id": "2",
+              "status": "pending",
+              "subject": "second"
+            },
+            {
+              "id": "3",
+              "status": "pending",
+              "subject": "third"
+            }
+          ],
+          "templateId": null,
+          "turns": 2,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 254,
+            "cacheRead": 503,
+            "input": 3001,
+            "output": 122
+          }
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5[1m]",
+        "permissionMode": "acceptEdits",
+        "sessionId": "rich-session-id",
+        "subtype": "init",
+        "tools": [
+          "Bash",
+          "Read",
+          "TodoWrite"
+        ]
+      },
+      {
+        "kind": "system",
+        "model": null,
+        "sessionId": null,
+        "subtype": "hook_started",
+        "tools": null
+      },
+      {
+        "kind": "thinking",
+        "text": "Let me look at the file first."
+      },
+      {
+        "kind": "text",
+        "text": "I will read the file."
+      },
+      {
+        "input": {
+          "file_path": "a.txt"
+        },
+        "kind": "tool_use",
+        "name": "Read",
+        "toolUseId": "toolu_read"
+      },
+      {
+        "content": "file body",
+        "isError": false,
+        "kind": "tool_result",
+        "toolUseId": "toolu_read"
+      },
+      {
+        "input": {
+          "todos": [
+            {
+              "content": "first",
+              "status": "in_progress"
+            },
+            {
+              "content": "second",
+              "status": "pending"
+            }
+          ]
+        },
+        "kind": "tool_use",
+        "name": "TodoWrite",
+        "toolUseId": "toolu_todo"
+      },
+      {
+        "input": {
+          "subject": "third"
+        },
+        "kind": "tool_use",
+        "name": "TaskCreate",
+        "toolUseId": "toolu_create"
+      },
+      {
+        "content": "[{\"text\":\"Todos updated\",\"type\":\"text\"}]",
+        "isError": false,
+        "kind": "tool_result",
+        "toolUseId": "toolu_todo"
+      },
+      {
+        "content": "Task #3 created successfully",
+        "isError": false,
+        "kind": "tool_result",
+        "toolUseId": "toolu_create"
+      },
+      {
+        "kind": "text",
+        "text": "sub-agent chatter"
+      },
+      {
+        "input": {
+          "command": "aidp run start"
+        },
+        "kind": "tool_use",
+        "name": "Bash",
+        "toolUseId": "toolu_bash"
+      },
+      {
+        "content": "{\"run_id\":\"20260101-120000-abc\",\"run_dir\":\"runs/x\"}",
+        "isError": false,
+        "kind": "tool_result",
+        "toolUseId": "toolu_bash"
+      },
+      {
+        "content": "boom",
+        "isError": true,
+        "kind": "tool_result",
+        "toolUseId": "toolu_fail"
+      },
+      {
+        "input": {
+          "scriptPath": "w.js"
+        },
+        "kind": "tool_use",
+        "name": "Workflow",
+        "toolUseId": "toolu_workflow"
+      },
+      {
+        "content": "Workflow launched in background\nRun ID: wf-run-1\nTranscript dir: workflow-transcript-missing",
+        "isError": false,
+        "kind": "tool_result",
+        "toolUseId": "toolu_workflow"
+      },
+      {
+        "kind": "question",
+        "questions": [
+          {
+            "header": "Colour",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "r",
+                "label": "Red"
+              },
+              {
+                "description": "b",
+                "label": "Blue"
+              }
+            ],
+            "question": "Red or blue?"
+          }
+        ],
+        "toolUseId": "toolu_question"
+      },
+      {
+        "kind": "system",
+        "model": null,
+        "sessionId": null,
+        "subtype": "compact_boundary",
+        "tools": null
+      },
+      {
+        "kind": "raw",
+        "raw": {
+          "event": {
+            "type": "content_block_delta"
+          },
+          "type": "stream_event"
+        }
+      },
+      {
+        "kind": "raw",
+        "raw": {
+          "request": {
+            "input": {
+              "command": "git push"
+            },
+            "subtype": "can_use_tool",
+            "tool_name": "Bash"
+          },
+          "request_id": "perm-bash",
+          "type": "control_request"
+        }
+      },
+      {
+        "kind": "raw",
+        "raw": {
+          "request": {
+            "input": {
+              "questions": [
+                {
+                  "header": "Pick",
+                  "multiSelect": false,
+                  "options": [
+                    {
+                      "description": "a",
+                      "label": "A"
+                    }
+                  ],
+                  "question": "Which one?"
+                }
+              ]
+            },
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion"
+          },
+          "request_id": "perm-question",
+          "type": "control_request"
+        }
+      },
+      {
+        "costUsd": 0.0345,
+        "durationMs": 4321,
+        "isError": false,
+        "kind": "turn_end",
+        "result": "All done with the work.",
+        "subtype": "success"
+      },
+      {
+        "kind": "text",
+        "text": "second turn text"
+      },
+      {
+        "costUsd": 0.05,
+        "durationMs": 10,
+        "isError": false,
+        "kind": "turn_end",
+        "result": "",
+        "subtype": "success"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "rich-session-id",
+      "context": {
+        "compactions": 1,
+        "percent": 0.2,
+        "tokens": 2000,
+        "window": 1000000
+      },
+      "costUsd": 0.05,
+      "effectivePermissionMode": "acceptEdits",
+      "engine": "prompt",
+      "eventCount": 24,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "second turn text",
+      "model": "claude-sonnet-5[1m]",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "tasks": [
+        {
+          "id": "1",
+          "status": "in_progress",
+          "subject": "first"
+        },
+        {
+          "id": "2",
+          "status": "pending",
+          "subject": "second"
+        },
+        {
+          "id": "3",
+          "status": "pending",
+          "subject": "third"
+        }
+      ],
+      "turns": 2,
+      "unread": false,
+      "usage": {
+        "cacheCreate": 254,
+        "cacheRead": 503,
+        "input": 3001,
+        "output": 122
+      },
+      "workflowRunId": "20260101-120000-abc"
+    }
+  },
+  "unparsed": {
+    "bus": [
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "engine": "prompt",
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false
+        },
+        "type": "session.started"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.001,
+          "engine": "prompt",
+          "isError": false,
+          "kind": null,
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "running",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 1,
+            "output": 1
+          }
+        },
+        "type": "session.turn_end"
+      },
+      {
+        "data": {
+          "archived": false,
+          "automationId": null,
+          "automationRunId": null,
+          "context": null,
+          "costUsd": 0.001,
+          "engine": "prompt",
+          "exitCode": 0,
+          "kind": null,
+          "lastText": "Fine.",
+          "origin": {
+            "kind": "api"
+          },
+          "pinned": false,
+          "sessionId": "<SESSION>",
+          "status": "done",
+          "target": null,
+          "tasks": [],
+          "templateId": null,
+          "turns": 1,
+          "unread": false,
+          "usage": {
+            "cacheCreate": 0,
+            "cacheRead": 0,
+            "input": 1,
+            "output": 1
+          }
+        },
+        "type": "session.ended"
+      }
+    ],
+    "events": [
+      {
+        "kind": "log",
+        "text": "warning: not a json line"
+      },
+      {
+        "kind": "log",
+        "text": "{\"type\":\"assistant\""
+      },
+      {
+        "kind": "system",
+        "model": "claude-sonnet-5",
+        "permissionMode": "default",
+        "sessionId": "unparsed-session-id",
+        "subtype": "init",
+        "tools": null
+      },
+      {
+        "costUsd": 0.001,
+        "durationMs": 1,
+        "isError": false,
+        "kind": "turn_end",
+        "result": "Fine.",
+        "subtype": "success"
+      }
+    ],
+    "record": {
+      "archived": false,
+      "autoClose": true,
+      "claudeSessionId": "unparsed-session-id",
+      "costUsd": 0.001,
+      "effectivePermissionMode": "default",
+      "engine": "prompt",
+      "eventCount": 4,
+      "exitCode": 0,
+      "id": "<SESSION>",
+      "lastText": "Fine.",
+      "model": "claude-sonnet-5",
+      "origin": {
+        "kind": "api"
+      },
+      "permissionMode": "default",
+      "pinned": false,
+      "prompt": "characterize the pipeline",
+      "provider": "claude",
+      "status": "done",
+      "turns": 1,
+      "unread": false,
+      "usage": {
+        "cacheCreate": 0,
+        "cacheRead": 0,
+        "input": 1,
+        "output": 1
+      }
+    }
+  }
+}
