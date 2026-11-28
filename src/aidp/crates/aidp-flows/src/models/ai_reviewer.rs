@@ -3,12 +3,10 @@ use crate::models::constants::ai_reviewer::{
 };
 use crate::models::constants::policy::{TITLE_APPROVED_PREFIX, TITLE_PASSED_NO_APPROVAL_PREFIX};
 use crate::models::PolicyAccount;
-use serde::Deserialize;
 
 /// Who the AI reviewer is: the logins of its accounts, the name shown in titles and the
-/// classifiers it publishes. The default is the historical reviewer.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// classifiers it publishes. Declared by the policy file; the default is the historical reviewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiReviewer {
     pub logins: Vec<String>,
     pub name: String,

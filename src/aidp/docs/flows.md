@@ -508,6 +508,8 @@ A flow can let the approvals policy of the repository decide the merge ([approva
 - `review` must be the verdict of a review of the head commit. A flow whose fixes are pushed after
   its review runs the `merge-review` pipeline just before the merge and gives its `verdict` and its
   `head_sha` (`reviewed_sha`); without one, a policy that reads `claude/code_review` never approves.
+- The AI reviewer (logins, name, checks) is the `ai_reviewer` block of the policy file, read from the
+  default branch with the rest of the policy; an invalid block refuses the policy (see approvals.md).
 
 ## See also
 

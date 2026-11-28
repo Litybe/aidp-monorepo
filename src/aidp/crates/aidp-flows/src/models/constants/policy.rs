@@ -24,15 +24,23 @@ pub const KEY_SEATS: &str = "seats";
 pub const KEY_MAX_AGE: &str = "max_age";
 pub const KEY_COUNT: &str = "count";
 pub const KEY_FROM: &str = "from";
+pub const KEY_AI_REVIEWER: &str = "ai_reviewer";
+pub const KEY_LOGINS: &str = "logins";
+pub const KEY_NAME: &str = "name";
+pub const KEY_CODE_REVIEW_CHECK: &str = "code_review_check";
+pub const KEY_DIFF_CHECK: &str = "diff_check";
 
-pub const TOP_LEVEL_KEYS: [&str; 6] = [
+pub const TOP_LEVEL_KEYS: [&str; 7] = [
     KEY_VERSION,
     KEY_RULES,
     KEY_MODE,
     KEY_NESTED,
     KEY_RUN,
     KEY_LOCALS,
+    KEY_AI_REVIEWER,
 ];
+pub const AI_REVIEWER_KEYS: [&str; 4] =
+    [KEY_LOGINS, KEY_NAME, KEY_CODE_REVIEW_CHECK, KEY_DIFF_CHECK];
 pub const RULE_KEYS: [&str; 12] = [
     KEY_PURPOSE,
     KEY_PATHS,

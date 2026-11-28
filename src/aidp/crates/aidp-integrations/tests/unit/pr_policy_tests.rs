@@ -94,31 +94,3 @@ fn only_a_404_means_the_policy_file_is_absent() {
         "gh api contents (policy file): connection reset"
     ));
 }
-
-const CONFIG_NAME: &str = "config.json";
-const REVIEWER_CONFIG: &str =
-    r#"{"ai_reviewer":{"name":"Gamma","logins":["gamma-bot"],"diff_check":"gamma/diff"}}"#;
-
-#[test]
-fn the_reviewer_config_overrides_only_the_fields_it_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(CONFIG_NAME);
-    assert_eq!(load_ai_reviewer_from(&path), AiReviewer::default());
-    std::fs::write(&path, REVIEWER_CONFIG).unwrap();
-    let reviewer = load_ai_reviewer_from(&path);
-    assert_eq!(reviewer.name, "Gamma");
-    assert_eq!(reviewer.logins, vec!["gamma-bot".to_string()]);
-    assert_eq!(reviewer.diff_check, "gamma/diff");
-    assert_eq!(
-        reviewer.code_review_check,
-        AiReviewer::default().code_review_check
-    );
-}
-
-#[test]
-fn a_malformed_reviewer_config_gives_the_default_reviewer() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(CONFIG_NAME);
-    std::fs::write(&path, r#"{"ai_reviewer":{"nam":"Gamma"}}"#).unwrap();
-    assert_eq!(load_ai_reviewer_from(&path), AiReviewer::default());
-}

@@ -169,7 +169,7 @@ pub enum Op {
         /// Repository as `owner/name`; defaults to the current repository.
         #[arg(long)]
         repo: Option<String>,
-        /// Answer of the review of this PR, read by the reviewer's review check (`claude/code_review`); no result when omitted.
+        /// Answer of the review of this PR, read by the `code_review_check` of the policy's `ai_reviewer` (default `claude/code_review`); no result when omitted.
         #[arg(long, value_enum)]
         code_review: Option<CodeReviewArg>,
         /// Commit the review read; its answer is ignored when the PR head is another commit.

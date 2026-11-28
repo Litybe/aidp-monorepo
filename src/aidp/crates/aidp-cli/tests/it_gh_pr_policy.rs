@@ -39,6 +39,12 @@ const NEEDLE_CONTENTS: &str = "contents/";
 const NEEDLE_NEUTRAL_POLICY: &str = "contents/.aidp/approvals.yml?ref=trunk";
 const NEEDLE_NEUTRAL_FOLDER: &str = "contents/.aidp/";
 const NOT_FOUND: &str = "HTTP 404";
+const SERVER_ERROR: &str = "HTTP 502";
+const CUSTOM_POLICY: &str = include_str!("../../aidp-flows/tests/fixtures/policy/reviewer.yaml");
+const BAD_REVIEWER_POLICY: &str =
+    "version: 1\nai_reviewer: { logins: [] }\nrules:\n  - { purpose: p, paths: [\"**\"], verdict: { ai_review: approves } }\n";
+const TITLE_KEY: &str = "title";
+const CUSTOM_REVIEW_CHECK: &str = "gamma/review";
 const NEUTRAL_POLICY_PATH: &str = ".aidp/approvals.yml";
 const DEFAULT_BRANCH: &str = "trunk";
 const REFUSED_EXIT: i32 = 1;
@@ -92,10 +98,23 @@ impl FakeGh {
     }
 
     fn rule(&mut self, needle: &str, exit_code: i32, stdout: &str) {
+        self.scripted(needle, exit_code, stdout, "");
+    }
+
+    fn fail(&mut self, needle: &str, stderr: &str) {
+        self.scripted(needle, REFUSED_EXIT, "", stderr);
+    }
+
+    fn scripted(&mut self, needle: &str, exit_code: i32, stdout: &str, stderr: &str) {
         let stdout_path = self.dir.join(format!("out{}.txt", self.rules.len()));
+        let stderr_path = self.dir.join(format!("err{}.txt", self.rules.len()));
         fs::write(&stdout_path, stdout).expect("write canned stdout");
-        self.rules
-            .push(format!("{needle}\t{exit_code}\t{}", stdout_path.display()));
+        fs::write(&stderr_path, stderr).expect("write canned stderr");
+        self.rules.push(format!(
+            "{needle}\t{exit_code}\t{}\t{}",
+            stdout_path.display(),
+            stderr_path.display()
+        ));
         fs::write(self.dir.join(RULES_FILE), self.rules.join("\n")).expect("write rules");
     }
 
@@ -138,10 +157,10 @@ fn gh_with(ws: &TempWorkspace, files: &str, policy: Option<&str>) -> FakeGh {
     let mut gh = FakeGh::new(ws);
     gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
     gh.rule(NEEDLE_FILES, 0, files);
-    gh.rule(NEEDLE_NEUTRAL_FOLDER, REFUSED_EXIT, NOT_FOUND);
+    gh.fail(NEEDLE_NEUTRAL_FOLDER, NOT_FOUND);
     match policy {
         Some(text) => gh.rule(NEEDLE_POLICY, 0, text),
-        None => gh.rule(NEEDLE_CONTENTS, REFUSED_EXIT, ""),
+        None => gh.fail(NEEDLE_CONTENTS, SERVER_ERROR),
     }
     gh
 }
@@ -265,4 +284,94 @@ fn the_neutral_policy_file_wins_over_the_legacy_one() {
     assert_eq!(report[AUTO_MERGE_KEY], true);
     assert_eq!(report[AI_REVIEWER_APPROVES_KEY], true);
     assert_eq!(report[CLAUDE_APPROVES_KEY], true);
+}
+
+/// The reviewer is declared in the policy file: its own check answers `--code-review`.
+#[test]
+fn the_reviewer_declared_in_the_policy_file_decides() {
+    let ws = workspace();
+    let gh = gh_with(&ws, CODE_FILE, Some(CUSTOM_POLICY));
+    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    assert_eq!(report[ERROR_KEY], Value::Null);
+    assert_eq!(report[AUTO_MERGE_KEY], true);
+    assert_eq!(report[TITLE_KEY], "Approved by Gamma");
+    let other = stdout_json(&gh.run(
+        &ws,
+        &[CLASSIFIER_FLAG, &format!("{CUSTOM_REVIEW_CHECK}={PASS}")],
+    ));
+    assert_eq!(other[AUTO_MERGE_KEY], true);
+}
+
+/// A bad reviewer block refuses the whole policy: check fails, nothing merges.
+#[test]
+fn an_invalid_reviewer_block_refuses_the_policy_and_allows_nothing() {
+    let ws = workspace();
+    let gh = gh_with(&ws, CODE_FILE, Some(BAD_REVIEWER_POLICY));
+    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    assert_eq!(report[FOUND_KEY], true);
+    assert_eq!(report[CHECK_KEY], FAIL);
+    assert_eq!(report[AUTO_MERGE_KEY], false);
+    assert_eq!(report[AI_REVIEWER_APPROVES_KEY], false);
+    assert!(report[ERROR_KEY]
+        .as_str()
+        .expect("error text")
+        .contains("ai_reviewer.logins"));
+}
+
+/// A 404 on the neutral file falls through to the legacy one.
+#[test]
+fn a_missing_neutral_file_falls_back_to_the_legacy_one() {
+    let ws = workspace();
+    let gh = gh_with(&ws, CODE_FILE, Some(SOLO_POLICY));
+    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    assert_eq!(report[PATH_KEY], POLICY_PATH);
+    let calls = gh.calls();
+    assert!(calls
+        .iter()
+        .any(|call| call.contains(NEEDLE_NEUTRAL_FOLDER)));
+    assert!(calls.iter().any(|call| call.contains(NEEDLE_POLICY)));
+}
+
+/// A neutral file that is found shadows the legacy location: it is never probed.
+#[test]
+fn a_found_neutral_file_never_probes_the_legacy_location() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
+    gh.rule(NEEDLE_FILES, 0, CODE_FILE);
+    gh.rule(NEEDLE_NEUTRAL_POLICY, 0, SOLO_POLICY);
+    gh.fail(NEEDLE_POLICY, SERVER_ERROR);
+    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    assert_eq!(report[PATH_KEY], NEUTRAL_POLICY_PATH);
+    assert_eq!(report[AUTO_MERGE_KEY], true);
+    assert!(!gh.calls().iter().any(|call| call.contains(NEEDLE_POLICY)));
+}
+
+/// A non-404 failure on the neutral probe fails closed and never falls through to the legacy file.
+#[test]
+fn an_unreadable_neutral_file_fails_without_reading_the_legacy_one() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
+    gh.rule(NEEDLE_FILES, 0, CODE_FILE);
+    gh.fail(NEEDLE_NEUTRAL_FOLDER, SERVER_ERROR);
+    gh.rule(NEEDLE_POLICY, 0, SOLO_POLICY);
+    let output = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]);
+    assert_eq!(output.status.code(), Some(UPSTREAM_EXIT));
+    assert!(output.stdout.is_empty());
+    assert!(!gh.calls().iter().any(|call| call.contains(NEEDLE_POLICY)));
+}
+
+/// A non-404 failure on the legacy probe, the neutral one being absent, fails closed.
+#[test]
+fn an_unreadable_legacy_file_fails_when_the_neutral_one_is_absent() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
+    gh.rule(NEEDLE_FILES, 0, CODE_FILE);
+    gh.fail(NEEDLE_NEUTRAL_FOLDER, NOT_FOUND);
+    gh.fail(NEEDLE_POLICY, SERVER_ERROR);
+    let output = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]);
+    assert_eq!(output.status.code(), Some(UPSTREAM_EXIT));
+    assert!(output.stdout.is_empty());
 }

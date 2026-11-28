@@ -1,0 +1,12 @@
+version: 1
+ai_reviewer:
+  logins: ["Acme[bot]", "acme", "Gamma-Bot"]
+  name: Gamma
+  code_review_check: gamma/review
+  diff_check: gamma/diff
+rules:
+  - purpose: "The AI reviewer approves when its review passes."
+    paths: ["**"]
+    verdict: { ai_review: comments, seats: 1 }
+    override:
+      - { if: "gamma/review = pass", verdict: { ai_review: approves, seats: 1 } }
