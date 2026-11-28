@@ -1,5 +1,5 @@
-use super::recording_writer::RecordingWriter;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::RecordingWriter;
 use std::io::{Cursor, Read, Write};
 
 pub struct ScriptedChild {

@@ -1,6 +1,5 @@
 //! Constants of the Claude rules of an autonomous session: launch flags and deny rules.
 
-pub const PERMISSIONS_FILE: &str = "permissions.json";
 pub const DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
 pub const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 pub const DENY_FORCE_PUSH: &str = "Bash(git push --force*)";

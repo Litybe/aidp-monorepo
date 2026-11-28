@@ -1,5 +1,5 @@
-use crate::models::enums::stream_message_type::StreamMessageType;
 use crate::models::transcript_message::TranscriptMessage;
+use aidp_provider_claude::models::enums::StreamMessageType;
 use serde::Deserialize;
 
 /// One JSON line of a Claude Code transcript file.

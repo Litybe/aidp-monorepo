@@ -6,11 +6,11 @@ use crate::claude_provider::{ChildCell, PermissionCell, QuestionCell, StdinCell}
 
 /// Cancels, answers permissions and questions for, and awaits one running Claude child.
 #[derive(Clone)]
-pub(crate) struct ClaudeControl {
-    pub(crate) child: ChildCell,
-    pub(crate) stdin: StdinCell,
-    pub(crate) cancelled: Arc<AtomicBool>,
-    pub(crate) exit: Arc<ExitSignal>,
-    pub(crate) permissions: PermissionCell,
-    pub(crate) questions: QuestionCell,
+pub struct ClaudeControl {
+    pub child: ChildCell,
+    pub stdin: StdinCell,
+    pub cancelled: Arc<AtomicBool>,
+    pub exit: Arc<ExitSignal>,
+    pub permissions: PermissionCell,
+    pub questions: QuestionCell,
 }

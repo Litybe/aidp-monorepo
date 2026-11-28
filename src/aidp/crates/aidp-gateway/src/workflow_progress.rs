@@ -8,8 +8,8 @@
 //! tool_result names) into progress the gateway can publish on the bus
 //! while the session waits.
 //!
-//! Pure-function-first, like the rest of this crate: `parse_workflow_launch`
-//! and `progress_from_line` are the unit-tested core, exercised over
+//! Pure-function-first, like the rest of this crate: `progress_from_line`
+//! and `parse_run_start_run_id` are the unit-tested core, exercised over
 //! `serde_json::json!` fixtures with no process, daemon or filesystem
 //! needed. Only `drain_journal` (file IO) and `watch` (the thread) touch
 //! the outside world.
@@ -28,56 +28,11 @@ const TEXT_KEY: &str = "text";
 const RUN_ID_KEY: &str = "run_id";
 const RUN_DIR_KEY: &str = "run_dir";
 
-/// Everything `parse_workflow_launch` extracts from the `Workflow` tool's
-/// `tool_result` text: enough to find and tail that run's journal.
+/// The run id and transcript dir of a background `Workflow` run: enough to find and tail its journal.
 #[derive(Debug, Clone)]
 pub struct WorkflowLaunch {
     pub run_id: String,
     pub transcript_dir: PathBuf,
-}
-
-/// Parse the `Workflow` tool's `tool_result` text into a `WorkflowLaunch`.
-///
-/// Requires the literal marker `Workflow launched in background` somewhere
-/// in the content, then reads `transcript_dir` from the line starting with
-/// `Transcript dir:` and `run_id` from the line starting with `Run ID:`
-/// (both trimmed). When `Run ID:` is absent (or empty), `run_id` falls back
-/// to the last path component of the transcript dir.
-///
-/// Returns `None` when the marker is missing or the transcript dir is
-/// absent/empty — this is what keeps the gateway from watching anything for
-/// the two real failure shapes: the plan-mode refusal `Review dynamic
-/// workflow before running`, and `<tool_use_error>scriptPath must be a
-/// script path this tool returned, ...</tool_use_error>`. Neither carries
-/// the marker.
-///
-/// Paths in the result are Windows-style backslash paths; the `PathBuf` is
-/// built from the string as-is, with no separator normalisation.
-pub fn parse_workflow_launch(content: &str) -> Option<WorkflowLaunch> {
-    if !content.contains("Workflow launched in background") {
-        return None;
-    }
-
-    let mut transcript_dir: Option<String> = None;
-    let mut run_id: Option<String> = None;
-    for line in content.lines() {
-        if let Some(rest) = line.strip_prefix("Transcript dir:") {
-            transcript_dir = Some(rest.trim().to_string());
-        } else if let Some(rest) = line.strip_prefix("Run ID:") {
-            run_id = Some(rest.trim().to_string());
-        }
-    }
-
-    let transcript_dir = transcript_dir.filter(|s| !s.is_empty())?;
-    let run_id = match run_id {
-        Some(id) if !id.is_empty() => id,
-        _ => last_path_component(&transcript_dir),
-    };
-
-    Some(WorkflowLaunch {
-        run_id,
-        transcript_dir: PathBuf::from(transcript_dir),
-    })
 }
 
 /// The `run_id` of the `aidp run start` JSON envelope inside a tool result, if any.
@@ -124,15 +79,6 @@ fn is_aidp_run_id(text: &str) -> bool {
         && suffix
             .bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-}
-
-/// Last non-empty component of a Windows-or-Unix path string, used only as
-/// the `run_id` fallback when the `Run ID:` line is absent.
-fn last_path_component(path: &str) -> String {
-    path.rsplit(['\\', '/'])
-        .find(|s| !s.is_empty())
-        .unwrap_or(path)
-        .to_string()
 }
 
 /// `journal.jsonl` lives directly inside the run's transcript dir.

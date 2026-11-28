@@ -489,7 +489,7 @@ pub fn allowed_tools(head_branch: &str) -> anyhow::Result<Vec<String>> {
         .iter()
         .map(|rule| rule.to_string())
         .collect();
-    rules.extend(crate::claude_profile::push_branch_allow_rules(head_branch)?);
+    rules.extend(aidp_provider_claude::claude_profile::push_branch_allow_rules(head_branch)?);
     Ok(rules)
 }
 
@@ -549,7 +549,7 @@ pub fn fix_pull_request(
         return Err(not_mine());
     }
     check_open(&pull)?;
-    crate::claude_profile::validate_push_branch(&pull.head_branch)
+    aidp_provider_claude::claude_profile::validate_push_branch(&pull.head_branch)
         .map_err(|error| failure(ApiStatus::BadRequest, error.to_string()))?;
     let document = ports.github.threads(&repo, number)?;
     let (open_threads, dropped_threads) = split_selection(&document, &threads);

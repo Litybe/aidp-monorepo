@@ -17,11 +17,7 @@ pub mod builtin_providers;
 pub mod bus;
 pub mod catalog;
 pub mod changes;
-pub mod claude_profile;
-pub mod claude_provider;
-pub mod claude_runner;
 pub mod claude_sessions;
-pub mod claude_stream;
 pub mod cli_api;
 pub mod client;
 pub mod cost_routes;
@@ -107,8 +103,3 @@ pub mod workspace_resolver;
 pub mod worktrees;
 
 pub mod workflow_progress;
-
-mod mcp_provider;
-#[cfg(test)]
-#[path = "../tests/common_scripted/recording_writer.rs"]
-mod recording_writer;

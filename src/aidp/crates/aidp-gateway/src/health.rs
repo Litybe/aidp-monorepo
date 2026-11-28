@@ -484,7 +484,8 @@ fn cached_login_probe() -> ProbeOutcome {
 
 /// Run `claude auth status`, bounded by `PROBE_TIMEOUT`.
 fn probe_claude_login() -> ProbeOutcome {
-    let configured = std::env::var(crate::models::constants::process::CLAUDE_BIN_ENV).ok();
+    let configured =
+        std::env::var(aidp_provider_claude::models::constants::process::CLAUDE_BIN_ENV).ok();
     let mut cmd = Command::new(claude_program(configured.as_deref()));
     cmd.args(CLAUDE_AUTH_STATUS_ARGS);
     run_bounded_with(cmd, PROBE_TIMEOUT)

@@ -44,6 +44,7 @@ pub mod skill_compat;
 pub mod skill_rules;
 pub mod skills;
 pub mod stack;
+pub mod sync;
 pub mod text;
 pub mod tokens;
 pub mod toolset;

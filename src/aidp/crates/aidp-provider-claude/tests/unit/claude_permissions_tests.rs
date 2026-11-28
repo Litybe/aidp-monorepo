@@ -1,11 +1,16 @@
 use super::*;
 use crate::models::constants::claude_stream::{FIELD_INPUT, FIELD_REQUEST, FIELD_REQUEST_ID};
 use crate::models::constants::{claude_permissions, claude_profile, launch_policy};
-use crate::models::enums::PermissionMode;
-use crate::recording_writer::RecordingWriter;
+use aidp_agents::models::constants::launch_policy::{
+    HEADLESS_DENIAL_GUIDANCE, HEADLESS_DENIED_COMMANDS,
+};
+use aidp_agents::PermissionMode;
+use aidp_testkit::RecordingWriter;
 use serde_json::json;
 
 const REQUEST: &str = include_str!("../fixtures/claude_permissions/request.json");
+const IMAGE_MEDIA_TYPE: &str = "image/png";
+const IMAGE_DATA: &str = "AAAA";
 const REQUEST_ID: &str = "permission-one";
 const UNKNOWN_ID: &str = "unknown-permission";
 const SHELL_PREFIX: &str = "git push";
@@ -63,7 +68,7 @@ fn headless_sessions_run_dont_ask_without_a_prompt_relay() {
 fn headless_sessions_deny_the_aidp_publishing_verbs() {
     let spec = restricted_spec(PermissionMode::HEADLESS_DEFAULT, true);
     let args = claude_session_args(&spec).unwrap();
-    for command in launch_policy::HEADLESS_DENIED_COMMANDS {
+    for command in HEADLESS_DENIED_COMMANDS {
         for expected in [
             format!("Bash({command}:*)"),
             format!("Bash(rtk {command}:*)"),
@@ -78,7 +83,7 @@ fn headless_sessions_deny_the_aidp_publishing_verbs() {
 fn asking_sessions_keep_only_the_host_deny_rules() {
     let spec = restricted_spec(PermissionMode::Default, false);
     let args = claude_session_args(&spec).unwrap();
-    for command in launch_policy::HEADLESS_DENIED_COMMANDS {
+    for command in HEADLESS_DENIED_COMMANDS {
         assert!(
             !args.contains(&format!("Bash({command}:*)")),
             "{command} denied in {args:?}"
@@ -211,13 +216,13 @@ fn headless_sessions_get_the_denial_guidance_after_their_persona() {
     let args = restricted_claude_args(&spec).unwrap();
     assert_eq!(
         persona_argument(&args).map(String::as_str),
-        Some(launch_policy::HEADLESS_DENIAL_GUIDANCE)
+        Some(HEADLESS_DENIAL_GUIDANCE)
     );
     spec.persona = Some("Be terse.".to_string());
     let args = restricted_claude_args(&spec).unwrap();
     let persona = persona_argument(&args).unwrap();
     assert!(persona.starts_with("Be terse."), "{persona}");
-    assert!(persona.ends_with(launch_policy::HEADLESS_DENIAL_GUIDANCE));
+    assert!(persona.ends_with(HEADLESS_DENIAL_GUIDANCE));
 }
 
 #[test]
@@ -249,11 +254,10 @@ fn reply_content_is_bare_text_without_images_and_blocks_with_them() {
         serde_json::to_value(reply_content("hi", &[])).unwrap(),
         json!("hi")
     );
-    let blocks = crate::attachments::validate_and_build(&[crate::models::Attachment {
-        media_type: crate::models::enums::ImageMediaType::Png,
-        data_base64: "AAAA".to_string(),
-    }])
-    .expect("valid attachment");
+    let blocks = [AgentImage {
+        media_type: IMAGE_MEDIA_TYPE.to_string(),
+        data_base64: IMAGE_DATA.to_string(),
+    }];
     let content = serde_json::to_value(reply_content("look", &blocks)).unwrap();
     assert_eq!(content[0]["type"], "text");
     assert_eq!(content[1]["type"], "image");

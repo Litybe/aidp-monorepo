@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const FIXTURE: &str = "tests/fixtures/claude_stdin/lines.json";
-const PERMISSION_REQUEST: &str = include_str!("../fixtures/claude_permissions/request.json");
+const PERMISSION_REQUEST: &str =
+    include_str!("../../../aidp-provider-claude/tests/fixtures/claude_permissions/request.json");
 const ASK_SINGLE: &str = include_str!("../fixtures/claude_ask_user_question/stream.jsonl");
 const ASK_MULTI: &str = include_str!("../fixtures/claude_ask_user_question/multi.jsonl");
 const STREAM: &str = include_str!("../fixtures/fake_provider/stream.jsonl");

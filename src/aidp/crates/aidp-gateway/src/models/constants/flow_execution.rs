@@ -7,7 +7,7 @@ pub const TICKET_TYPE: &str = "type";
 pub const EMPTY_CLIENT_REQUEST_ID: &str = "clientRequestId must not be blank";
 pub const EXTERNAL_AGENTS_NEED_EXTERNAL_EXECUTOR: &str =
     "externalAgents requires executor external";
-pub const UNSUPPORTED_MCP_DEFINITIONS: &str = "MCP server definitions are not supported; provide an empty mcpServers list with strictMcpConfig enabled";
+pub use aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS;
 pub const GATEWAY_URL_ENV: &str = "AIDP_GATEWAY_URL";
 pub const GATEWAY_DIR_ENV: &str = "AIDP_GATEWAY_DIR";
 pub const UI_TOKEN_ENV: &str = "AIDP_UI_TOKEN";

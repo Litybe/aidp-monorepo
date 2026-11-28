@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use aidp_agents::{AgentProvider, AgentSpec, ExitReason, McpConfiguration};
-use aidp_gateway::claude_provider::ClaudeCodeProvider;
+use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
 
 use crate::common_scripted::scripted_runner::ScriptedRunner;
 
-const CONFIGURATION: &str = include_str!("fixtures/mcp/configuration.json");
+const CONFIGURATION: &str =
+    include_str!("../../aidp-provider-claude/tests/fixtures/mcp/configuration.json");
 const CLAUDE_COMPLETED: &str = include_str!("fixtures/claude_session.jsonl");
 const SECRET: &str = "confidential-fixture-value";
 const MCP_FLAG: &str = "--mcp-config";

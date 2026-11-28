@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
+/// A `Write` sink that keeps every byte written, shared between clones.
 #[derive(Clone, Default)]
 pub struct RecordingWriter(pub Arc<Mutex<Vec<u8>>>);
 

@@ -317,8 +317,10 @@ fn record_with_mcp(tag: &str, request: impl FnOnce(String) -> StartRequest) -> R
         projects,
         runner.clone(),
     );
-    let configuration: aidp_agents::McpConfiguration =
-        serde_json::from_str(include_str!("../fixtures/mcp/configuration.json")).unwrap();
+    let configuration: aidp_agents::McpConfiguration = serde_json::from_str(include_str!(
+        "../../../aidp-provider-claude/tests/fixtures/mcp/configuration.json"
+    ))
+    .unwrap();
     manager
         .mcp_configurations()
         .upsert(MCP_CONFIGURATION_ID.to_string(), configuration)

@@ -1,6 +1,6 @@
-use super::recording_writer::RecordingWriter;
 use super::scripted_child::ScriptedChild;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::RecordingWriter;
 use std::sync::Mutex;
 
 const UNEXPECTED_OUTPUT: &str = "unexpected output call in scripted fixture";

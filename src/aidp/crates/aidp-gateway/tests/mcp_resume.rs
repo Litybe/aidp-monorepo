@@ -1,11 +1,11 @@
 use aidp_agents::{McpConfiguration, PermissionPolicy, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_gateway::bus::Bus;
-use aidp_gateway::claude_stream::ClaudeStreamNormalizer;
 use aidp_gateway::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
 use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
