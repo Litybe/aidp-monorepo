@@ -93,6 +93,34 @@ pub struct Executor {
 const UNITY_MCP_SERVER: &str = "unity-mcp";
 const UNITY_MCP_ALL_TOOLS: &str = "*";
 
+/// True for the effects that need no later step: a journal line and a bus event.
+fn is_light(effect: &Effect) -> bool {
+    matches!(
+        effect.kind,
+        EffectKind::Journal { .. } | EffectKind::Emit { .. }
+    )
+}
+
+/// Marks the light effects of a transition applied in `state` and returns its journal lines, so
+/// the state, its marks and its lines reach the database in one transaction.
+fn settle_light_effects(state: &mut FlowState, effects: &[Effect]) -> Vec<JournalLine> {
+    let mut lines = Vec::new();
+    for effect in effects.iter().filter(|effect| is_light(effect)) {
+        if !state.effects_applied.insert(effect.id.clone()) {
+            continue;
+        }
+        if let EffectKind::Journal { at, line } = &effect.kind {
+            lines.push(JournalLine {
+                at: at.clone(),
+                line: line.clone(),
+                actor: None,
+                id: Some(effect.id.clone()),
+            });
+        }
+    }
+    lines
+}
+
 /// The run status a session port reported; a text no machine knows ends the step as failed.
 fn run_status_of(text: &str) -> PipelineRunStatus {
     PipelineRunStatus::parse(text).unwrap_or(PipelineRunStatus::Failed)
@@ -321,8 +349,10 @@ impl Executor {
     ) -> anyhow::Result<FlowState> {
         let (repo, state) = self.load(key)?;
         self.raise_ceiling_on_approval(&state, &event);
-        let (next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
-        self.store.save_state(&repo, &next, &self.now())?;
+        let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
+        let lines = settle_light_effects(&mut next, &effects);
+        self.store
+            .save_state_with_journal(&repo, &next, &self.now(), &lines)?;
         self.sync_ticket_status(&next);
         self.sync_resources(&next);
         self.end_project_checkout(&repo, &next);
@@ -414,28 +444,20 @@ impl Executor {
         key: &str,
         effects: Vec<Effect>,
     ) -> anyhow::Result<()> {
-        let mut light_ids: Vec<String> = Vec::new();
         for effect in effects {
             let state = self.load(key)?.1;
-            if state.effects_applied.contains(&effect.id) {
+            let light = is_light(&effect);
+            if !light && state.effects_applied.contains(&effect.id) {
                 continue;
             }
             if let Err(error) = self.apply_effect(repo, &state, &effect) {
                 tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
             }
-            if matches!(
-                effect.kind,
-                EffectKind::Journal { .. } | EffectKind::Emit { .. }
-            ) {
-                light_ids.push(effect.id);
-            } else {
+            if !light {
                 self.mark_applied(repo, key, &[effect.id])?;
             }
         }
-        if light_ids.is_empty() {
-            return Ok(());
-        }
-        self.mark_applied(repo, key, &light_ids)
+        Ok(())
     }
 
     fn mark_applied(&self, repo: &str, key: &str, ids: &[String]) -> anyhow::Result<()> {
@@ -452,18 +474,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         match &effect.kind {
-            EffectKind::Journal { at, line } => {
-                self.store.append_journal(
-                    repo,
-                    key,
-                    &JournalLine {
-                        at: at.clone(),
-                        line: line.clone(),
-                        actor: None,
-                        id: Some(effect.id.clone()),
-                    },
-                );
-            }
+            EffectKind::Journal { .. } => {}
             EffectKind::Emit {
                 event,
                 step,

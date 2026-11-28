@@ -982,6 +982,32 @@ fn it_pause_lets_the_running_step_finish_then_stops() {
 }
 
 #[test]
+fn it_a_control_event_saves_its_state_marks_and_journal_lines_in_one_transaction() {
+    let harness = Harness::new("flows_one_transaction");
+    let engine = harness.engine();
+    let database = engine.executor().store().database().unwrap();
+    engine
+        .start(ticket("LOC-62"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-62", STEP_DEVELOP, StepStatus::Running);
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+    let lines_before = engine.journal("LOC-62").unwrap().len();
+    let writes_before = database.io_counts().1;
+
+    engine.pause("LOC-62", ACTOR).unwrap();
+
+    let journal = engine.journal("LOC-62").unwrap();
+    assert_eq!(
+        database.io_counts().1 - writes_before,
+        2,
+        "the transition, then the line naming the actor"
+    );
+    assert_eq!(journal.len(), lines_before + 2);
+    assert!(journal[lines_before].actor.is_none());
+    assert_eq!(journal[lines_before + 1].line, format!("pause by {ACTOR}"));
+}
+
+#[test]
 fn it_abort_cancels_the_running_session() {
     let harness = Harness::new("flows_abort");
     let engine = harness.engine();
