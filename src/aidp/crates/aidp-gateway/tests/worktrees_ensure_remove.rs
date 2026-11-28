@@ -198,6 +198,26 @@ fn ensure_creates_the_worktree() {
     assert_eq!(response.base_sha.expect("base sha").len(), SHA_LEN);
 }
 
+/// A first ensure copies the local agent settings and the `.aidp/*.json` files into the worktree.
+#[test]
+fn ensure_copies_the_default_local_files() {
+    let fixture = Fixture::start(None);
+    let settings = fixture.project.join(".claude").join("settings.local.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "{\"copied\":true}").unwrap();
+    let aidp_dir = fixture.project.join(AIDP_DIR);
+    fs::create_dir_all(&aidp_dir).unwrap();
+    fs::write(aidp_dir.join("local.json"), "{}").unwrap();
+    fs::write(aidp_dir.join("local.txt"), "skipped").unwrap();
+
+    let path = PathBuf::from(fixture.ensure(FIRST_KEY).path.expect("path"));
+
+    let copied = path.join(".claude").join("settings.local.json");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "{\"copied\":true}");
+    assert!(path.join(AIDP_DIR).join("local.json").is_file());
+    assert!(!path.join(AIDP_DIR).join("local.txt").exists());
+}
+
 /// A second ensure of the same ticket reuses the worktree and keeps the path.
 #[test]
 fn ensure_reuses_an_existing_worktree() {

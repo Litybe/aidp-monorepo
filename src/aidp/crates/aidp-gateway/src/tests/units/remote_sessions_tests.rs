@@ -104,3 +104,17 @@ fn list_is_newest_first() {
     assert_eq!(ids, vec![second.id, first.id]);
     manager.stop_all();
 }
+
+#[test]
+fn it_production_spawns_claude_remote_control_with_the_name() {
+    let workspace = aidp_testkit::TempWorkspace::new("remote-production");
+    let shim = aidp_testkit::ProcShim::new("claude", &workspace);
+    shim.set_stdout(&format!("{URL}\n"));
+    let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
+    let manager = RemoteSessions::production();
+    manager.start(&project(), Some("named"));
+    let done = wait_for(&manager, |s| s.status == RemoteSessionStatus::Exited);
+    assert_eq!(done.url.as_deref(), Some(URL));
+    assert_eq!(done.name, "named");
+    assert_eq!(shim.argv(), ["remote-control", "--name", "named"]);
+}

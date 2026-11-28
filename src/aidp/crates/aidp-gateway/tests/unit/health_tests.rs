@@ -451,3 +451,22 @@ fn claude_program_uses_the_override_only_when_not_blank() {
     assert_eq!(claude_program(Some("  \t ")), "claude");
     assert_eq!(claude_program(Some(" /opt/bin/claude ")), "/opt/bin/claude");
 }
+
+#[test]
+fn it_login_state_runs_the_claude_auth_status_probe() {
+    let workspace = TempWorkspace::new("health-login");
+    let state_dir = workspace.path();
+    let shim = aidp_testkit::ProcShim::new("claude", &workspace);
+    let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
+    *lock(&login_probe_slot().value) = None;
+    let bus = Arc::new(crate::bus::Bus::new());
+    let projects = Arc::new(crate::projects::Projects::load(state_dir));
+    let sessions = SessionManager::load(state_dir, bus, projects);
+
+    let login = login_state(&sessions);
+
+    assert_eq!(shim.argv(), ["auth", "status"]);
+    assert_eq!(login["state"], json!("ok"));
+    assert_eq!(login["source"], json!("probe"));
+    assert_eq!(login["detail"], Value::Null);
+}
