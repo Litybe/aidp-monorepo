@@ -629,6 +629,11 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
     let login_expired =
         login.get(LOGIN_STATE_KEY).and_then(Value::as_str) == Some(LoginState::Expired.as_str());
 
+    let provider_login = sessions
+        .default_provider()
+        .map(|provider| json!({ provider.id(): login.clone() }))
+        .unwrap_or_else(|_| json!({}));
+
     let running = sessions.running_count();
     let orphaned = sessions
         .list(Some(SessionStatus::Orphaned), None, 100_000)
@@ -642,6 +647,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
             "hooksInstalled": hooks_installed,
         },
         "claudeLogin": login,
+        "providerLogin": provider_login,
         "stateDir": {
             "path": state_dir.display().to_string(),
         },
