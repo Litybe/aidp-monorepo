@@ -477,7 +477,7 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `starting`, `waiting_user` and `cancelling` (a cancel sent, the agent not yet exited) are defined but not emitted yet. Every status change goes through the session machine and is journaled in the `transitions` table (`entity_kind` `session`); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `starting` and `waiting_user` are defined but not emitted yet; `cancelling` is emitted between a cancel and the agent exit. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |
@@ -501,6 +501,15 @@ Lot; every other field predates it.
 | `contextFrom` | string? | **Lot 6a.** Gateway session id this session's prompt was chained from, when the launch requested it. Absent on every record written before Lot 6a. |
 | `chainDepth` | number? | **Lot 6a.** Number of chained hand-offs behind this session; absent/omitted when the session was not chained, starts at 1 for a direct chain (parent depth + 1). Absent on every record written before Lot 6a. |
 | `headless` | bool? | `true` when the session never relays a permission prompt; omitted otherwise. A resume of the session inherits it. |
+
+**Session storage.** Sessions live in the `sessions` table of `<state dir>/state.db`; the JSON `data`
+column holds the record without `prompt` and `inputs`, which are written once into `session_cold`
+(keyed by `sessions.rowid`) and joined back when one session is read, so the HTTP shape is unchanged.
+`transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
+integer codes (kind 1 is a session, `entity` is the `sessions.rowid`); the `from` state is the previous
+row's `to_state`. A final session that ended over 30 days ago and is not pinned loses its `session_cold`
+row, its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
+per start); its summary row stays, with an empty prompt, no inputs and no events.
 
 **Compatibility rule.** Every field is either required-since-day-one or carries a serde default
 (`#[serde(default)]` / `Option`), so a JSON file written before this Lot still deserializes into a
