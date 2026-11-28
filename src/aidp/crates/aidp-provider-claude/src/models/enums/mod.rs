@@ -1,4 +1,5 @@
 pub mod content_block_type;
+pub mod content_part_type;
 pub mod control_subtype;
 pub mod image_block_type;
 pub mod image_source_type;
@@ -9,6 +10,7 @@ pub mod stream_message_type;
 pub mod text_block_type;
 
 pub use content_block_type::ContentBlockType;
+pub use content_part_type::ContentPartType;
 pub use control_subtype::ControlSubtype;
 pub use image_block_type::ImageBlockType;
 pub use image_source_type::ImageSourceType;

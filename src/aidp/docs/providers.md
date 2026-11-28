@@ -22,6 +22,14 @@ trait AgentProvider {
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError>;     // default: Ok
     fn validate_session_id(&self, id: &str) -> Result<(), AgentError>;       // default: Ok
     fn find_session(&self, project_path: &str, id: &str) -> Result<String, AgentError>; // default: unsupported
+    fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession>;      // default: empty
+    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary>;               // default: empty
+    fn login_probe_command(&self) -> Option<ProbeCommand>;                             // default: None
+    fn remote_control_command(&self, name: &str, work_dir: &str) -> Result<Command, AgentError>; // default: Unsupported
+    fn remote_control_url(&self, line: &str) -> Option<String>;                        // default: None
+    fn workspace_files(&self) -> Vec<String>;                                          // default: empty
+    fn workspace_dir(&self) -> Option<String>;                                         // default: None
+    fn complete(&self, request: &CompletionRequest) -> Result<String, AgentError>;     // default: Unsupported
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
 }
 
@@ -35,6 +43,11 @@ trait AgentControl {
     fn close_input(&self) -> Result<(), AgentError>;                                       // default: UnsupportedControl
 }
 ```
+
+The optional methods let the gateway serve what a provider keeps outside a session without naming
+it: transcripts of sessions run outside the gateway, the login probe of `GET /api/diagnostics`,
+remote control, the files copied into a new worktree and the one-shot completion of the memory
+hook. A provider without one gets an empty list, no probe, or `AgentError::Unsupported`.
 
 `start` sends `AgentSpec.prompt` as the first message. The gateway never writes provider wire
 messages: every write goes through `AgentControl`, and the provider chooses the wire form (for

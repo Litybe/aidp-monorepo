@@ -53,11 +53,6 @@ const ADD_ARG: &str = "add";
 const SHOW_REF_ARG: &str = "show-ref";
 const EVENT_TYPE_KEY: &str = "type";
 const EVENT_DATA_KEY: &str = "data";
-const OTHER_PUSH_COMMAND: &str = "git push origin other";
-const HEAD_PUSH_COMMAND: &str = "git push origin feat/ABC-1";
-const BASH_RULE_OPEN: &str = "Bash(";
-const BASH_RULE_CLOSE: char = ')';
-const RULE_WILDCARD: char = '*';
 const HUNK: &str = "@@ -1,2 +1,2 @@
 -old
 +new";
@@ -148,6 +143,10 @@ impl FakeHost {
 impl PrFixHost for FakeHost {
     fn busy_holder(&self, _workspace_key: &str) -> Option<String> {
         self.holder.clone()
+    }
+
+    fn validate_push_branch(&self, _branch: &str) -> Result<(), String> {
+        Ok(())
     }
 
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
@@ -695,29 +694,17 @@ fn pr_fix_transcript_tail_keeps_assistant_text_and_turn_results() {
     );
 }
 
-/// Whether an allow rule `Bash(<prefix>*)` or `Bash(<command>)` covers `command`.
-fn rule_permits(rule: &str, command: &str) -> bool {
-    let Some(body) = rule
-        .strip_prefix(BASH_RULE_OPEN)
-        .and_then(|rest| rest.strip_suffix(BASH_RULE_CLOSE))
-    else {
-        return false;
-    };
-    match body.strip_suffix(RULE_WILDCARD) {
-        Some(prefix) => command.starts_with(prefix),
-        None => body == command,
-    }
-}
-
 #[test]
-fn pr_fix_allow_list_permits_the_head_branch_push_and_refuses_another_branch() {
-    let rules = allowed_tools(TICKET_BRANCH).unwrap();
-    assert!(rules
-        .iter()
-        .any(|rule| rule_permits(rule, HEAD_PUSH_COMMAND)));
-    assert!(!rules
-        .iter()
-        .any(|rule| rule_permits(rule, OTHER_PUSH_COMMAND)));
+fn the_session_host_refuses_a_head_branch_the_provider_may_not_push() {
+    let workspace = aidp_testkit::TempWorkspace::new("pr-fix-branch");
+    let sessions = crate::sessions::SessionManager::load(
+        workspace.path(),
+        Arc::new(crate::bus::Bus::new()),
+        Arc::new(crate::projects::Projects::load(workspace.path())),
+    );
+    assert!(sessions.validate_push_branch(TICKET_BRANCH).is_ok());
+    let error = sessions.validate_push_branch("--force").unwrap_err();
+    assert!(error.starts_with("invalid push branch"), "{error}");
 }
 
 #[test]

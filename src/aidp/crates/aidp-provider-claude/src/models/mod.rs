@@ -20,6 +20,9 @@ pub mod reply_content;
 pub mod session_permissions;
 pub mod text_block;
 pub mod tool_result_block;
+pub mod transcript_line;
+pub mod transcript_message;
+pub mod transcript_part;
 pub mod user_message_body;
 pub mod user_stream_message;
 
