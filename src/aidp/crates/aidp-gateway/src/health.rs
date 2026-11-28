@@ -416,16 +416,17 @@ fn providers_slot() -> &'static CacheSlot<Value> {
     SLOT.get_or_init(CacheSlot::empty)
 }
 
-/// One `{id, program, found, version}` row per probed provider; `probe` returns the version.
+/// One `{id, program, found, version}` row per probed provider; `probe` takes the id and the
+/// program and returns the version.
 pub fn providers_value(
     config: &aidp_agents::ProvidersConfig,
-    probe: impl Fn(&str) -> Option<String>,
+    probe: impl Fn(&str, &str) -> Option<String>,
 ) -> Value {
     let rows: Vec<Value> = config
         .providers_to_probe()
         .into_iter()
         .filter_map(|(id, program)| {
-            let version = probe(&program);
+            let version = probe(&id, &program);
             let row = ProviderHealth {
                 id,
                 program,
@@ -438,10 +439,15 @@ pub fn providers_value(
     Value::Array(rows)
 }
 
-/// First line of `<program> --version`, `None` when absent, failing or timed out.
-fn probe_provider_version(program: &str) -> Option<String> {
-    aidp_core::program::resolve_program(program)?;
-    let mut cmd = Command::new(program);
+/// First line of `<executable> --version` for provider `id`, the executable resolved as its launch
+/// does; `None` when absent, failing or timed out.
+fn probe_provider_version(
+    config: &aidp_agents::ProvidersConfig,
+    id: &str,
+    program: &str,
+) -> Option<String> {
+    let executable = crate::builtin_providers::provider_executable(config, id, program)?;
+    let mut cmd = Command::new(executable);
     cmd.arg(PROVIDER_VERSION_ARG);
     let (success, stdout, _stderr) = run_bounded_with(cmd, PROVIDER_PROBE_TIMEOUT)?;
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
@@ -453,7 +459,9 @@ fn cached_providers_json() -> Value {
         let config = aidp_core::vault::home_dir()
             .and_then(|home| aidp_agents::ProvidersConfig::load(&home).ok())
             .unwrap_or_default();
-        providers_value(&config, probe_provider_version)
+        providers_value(&config, |id, program| {
+            probe_provider_version(&config, id, program)
+        })
     })
 }
 

@@ -721,6 +721,11 @@ impl AgentProvider for ClaudeCodeProvider {
             .unwrap_or_default()
     }
 
+    fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
+        crate::claude_runner::claude_program(&self.program)
+            .map_err(|error| AgentError::Spawn(error.to_string()))
+    }
+
     fn login_probe_command(&self) -> Option<ProbeCommand> {
         if self.own_endpoint() {
             return None;

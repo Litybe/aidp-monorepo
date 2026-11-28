@@ -17,7 +17,7 @@ fn providers_rows_carry_id_program_found_and_version() {
     config
         .entries
         .insert("fake".into(), ProviderEntry::default());
-    let probe = |program: &str| (program == "claude").then(|| "1.2.3".to_string());
+    let probe = |_id: &str, program: &str| (program == "claude").then(|| "1.2.3".to_string());
 
     let rows = providers_value(&config, probe);
     let rows = rows.as_array().expect("an array");

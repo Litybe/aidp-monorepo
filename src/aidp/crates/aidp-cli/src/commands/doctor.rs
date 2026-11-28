@@ -502,7 +502,7 @@ fn external_binaries_check() -> DoctorCheck {
 /// Pure core of the providers check; `lookup` returns the version of a program, `None` when absent.
 fn providers_check_from(
     config: Result<aidp_agents::ProvidersConfig, aidp_agents::AgentError>,
-    lookup: &dyn Fn(&str) -> Option<String>,
+    lookup: &dyn Fn(&str, &str) -> Option<String>,
 ) -> DoctorCheck {
     let config = match config {
         Ok(config) => config,
@@ -518,7 +518,7 @@ fn providers_check_from(
     let mut missing: Vec<String> = Vec::new();
     let mut found: Vec<String> = Vec::new();
     for (id, program) in config.providers_to_probe() {
-        match lookup(&program) {
+        match lookup(&id, &program) {
             Some(version) => found.push(format!("{id} ({program}) {version}")),
             None => missing.push(format!("{id}: binary `{program}` not found")),
         }
@@ -539,10 +539,17 @@ fn providers_check_from(
     )
 }
 
-/// First line of `<program> --version`, `None` when the program is absent from PATH or fails.
-fn probe_provider_version(ctx: &Ctx, program: &str) -> Option<String> {
-    aidp_core::program::resolve_program(program)?;
-    let spec = aidp_core::models::process::ProcessSpec::new(program).args([PROVIDER_VERSION_ARG]);
+/// First line of `<executable> --version` of provider `id`, the executable resolved as its launch
+/// does; `None` when it cannot be found or fails.
+fn probe_provider_version(
+    ctx: &Ctx,
+    config: &aidp_agents::ProvidersConfig,
+    id: &str,
+    program: &str,
+) -> Option<String> {
+    let executable = aidp_gateway::builtin_providers::provider_executable(config, id, program)?;
+    let spec = aidp_core::models::process::ProcessSpec::new(executable.to_string_lossy())
+        .args([PROVIDER_VERSION_ARG]);
     let output = ctx.runner.output(&spec).ok()?;
     if !output.status.success() {
         return None;
@@ -557,7 +564,10 @@ fn providers_check(ctx: &Ctx) -> DoctorCheck {
         Some(home) => aidp_agents::ProvidersConfig::load(&home),
         None => Ok(aidp_agents::ProvidersConfig::default()),
     };
-    providers_check_from(config, &|program| probe_provider_version(ctx, program))
+    let probed = config.as_ref().map(Clone::clone).unwrap_or_default();
+    providers_check_from(config, &|id, program| {
+        probe_provider_version(ctx, &probed, id, program)
+    })
 }
 
 /// `settings.emit_effort` per discovered pipeline; non-blocking, `false` is the stable default.

@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::handle::AgentHandle;
@@ -46,6 +47,11 @@ pub trait AgentProvider: Send + Sync {
     /// Every interactive session this provider stored outside the gateway, newest first.
     fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
         Vec::new()
+    }
+
+    /// The executable a launch of this provider runs, resolved as a launch does.
+    fn executable(&self) -> Result<PathBuf, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
     }
 
     /// The command whose success and output tell whether the user is logged in, when it has one.
