@@ -4,12 +4,14 @@ const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
 const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
 const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
 const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
+const REVIEWER_POLICY: &str = include_str!("../fixtures/policy/reviewer.yaml");
 const NEUTRAL: &str = include_str!("../fixtures/policy/neutral.yaml");
 const BOTH_KEYS: &str = "rules[0].verdict: `ai_review` and `claude` are one key: write only one";
 const SEATS_BESIDE_BLOCKS_NEUTRAL: &str =
     "rules[0].verdict: `seats` is refused beside `ai_review: blocks`";
 const BAD_NEUTRAL: &str = "rules[0].verdict: `ai_review` is `approves`, `comments` or `blocks`";
 const HEADER: &str = "version: 1\nrules:\n";
+const RULE: &str = "  - { purpose: p, paths: [\"**\"], verdict: { ai_review: comments } }\n";
 const SEATS_BESIDE_BLOCKS: &str = "rules[0].verdict: `seats` is refused beside `claude: blocks`";
 const BAD_VERDICT: &str = "rules[0].verdict: `claude` is `approves`, `comments` or `blocks`";
 
@@ -222,4 +224,78 @@ fn the_neutral_key_keeps_the_legacy_validation_and_both_spellings_clash() {
             .to_string(),
         BOTH_KEYS
     );
+}
+
+#[test]
+fn a_policy_without_the_block_has_the_default_reviewer() {
+    let policy = parse_policy(STARTER).expect("starter parses");
+    assert_eq!(policy.reviewer, AiReviewer::default());
+}
+
+#[test]
+fn the_block_is_read_with_logins_normalised_like_accounts_and_deduplicated() {
+    let policy = parse_policy(REVIEWER_POLICY).expect("block parses");
+    let reviewer = policy.reviewer;
+    assert_eq!(
+        reviewer.logins,
+        vec!["Acme".to_string(), "Gamma-Bot".to_string()]
+    );
+    assert_eq!(reviewer.name, "Gamma");
+    assert_eq!(reviewer.code_review_check, "gamma/review");
+    assert_eq!(reviewer.diff_check, "gamma/diff");
+    assert!(reviewer.has_login("acme"));
+    assert!(reviewer.is(&PolicyAccount::new("ACME[bot]", true)));
+}
+
+#[test]
+fn a_partial_block_keeps_the_default_names() {
+    let policy = parse_policy(&format!(
+        "version: 1\nai_reviewer: {{ logins: [gamma] }}\nrules:\n{RULE}"
+    ))
+    .expect("partial block parses");
+    let defaults = AiReviewer::default();
+    assert_eq!(policy.reviewer.logins, vec!["gamma".to_string()]);
+    assert_eq!(policy.reviewer.name, defaults.name);
+    assert_eq!(
+        policy.reviewer.code_review_check,
+        defaults.code_review_check
+    );
+    assert_eq!(policy.reviewer.diff_check, defaults.diff_check);
+}
+
+#[test]
+fn a_bad_reviewer_block_refuses_the_whole_policy_and_names_the_key() {
+    let cases = [
+        ("claude", "ai_reviewer: a map is expected"),
+        ("{ nam: x, logins: [a] }", "ai_reviewer: unknown key `nam`"),
+        ("{ name: Gamma }", "ai_reviewer: missing `logins`"),
+        ("{ logins: [] }", "ai_reviewer.logins: at least one login"),
+        (
+            "{ logins: [\" \"] }",
+            "ai_reviewer.logins: a login is not empty",
+        ),
+        (
+            "{ logins: [\"[bot]\"] }",
+            "ai_reviewer.logins: a login is not empty",
+        ),
+        ("{ logins: 5 }", "ai_reviewer.logins: a list of text"),
+        (
+            "{ logins: [a], name: \" \" }",
+            "ai_reviewer.name: text is not empty",
+        ),
+        (
+            "{ logins: [a], diff_check: 3 }",
+            "ai_reviewer.diff_check: text is expected",
+        ),
+        (
+            "{ logins: [a], code_review_check: \"\" }",
+            "ai_reviewer.code_review_check: text is not empty",
+        ),
+    ];
+    for (block, expected) in cases {
+        let error = parse_policy(&format!("version: 1\nai_reviewer: {block}\nrules:\n{RULE}"))
+            .expect_err(block)
+            .to_string();
+        assert!(error.contains(expected), "{block}: {error}");
+    }
 }

@@ -256,7 +256,6 @@ fn pr_policy_command(
     reviewed_sha: Option<&str>,
     classifiers: &[String],
 ) -> anyhow::Result<CommandOutput> {
-    let reviewer = pr_policy::load_ai_reviewer();
     let mut inputs = pr_policy::pr_policy_inputs(pr, repo)?;
     for entry in classifiers {
         let (name, value) = entry
@@ -272,12 +271,6 @@ fn pr_policy_command(
             .insert(name.trim().to_string(), value.trim().to_string());
     }
     let stale = reviewed_sha.is_some_and(|sha| !sha.trim().eq_ignore_ascii_case(&inputs.head_sha));
-    if let Some(answer) = code_review.filter(|_| !stale) {
-        inputs.facts.classifiers.insert(
-            reviewer.code_review_check.clone(),
-            answer.answer().to_string(),
-        );
-    }
     let parsed = inputs
         .policy
         .as_deref()
@@ -287,10 +280,18 @@ fn pr_policy_command(
             PolicyDecision::undecided(PolicyCheck::Pass, TITLE_NO_POLICY),
             None,
         ),
-        Some(Ok(policy)) => (
-            aidp_flows::policy::evaluate(&policy, &inputs.facts, &reviewer),
-            None,
-        ),
+        Some(Ok(policy)) => {
+            if let Some(answer) = code_review.filter(|_| !stale) {
+                inputs.facts.classifiers.insert(
+                    policy.reviewer.code_review_check.clone(),
+                    answer.answer().to_string(),
+                );
+            }
+            (
+                aidp_flows::policy::evaluate(&policy, &inputs.facts, &policy.reviewer),
+                None,
+            )
+        }
         Some(Err(refusal)) => (
             PolicyDecision::undecided(PolicyCheck::Fail, TITLE_POLICY_REFUSED),
             Some(refusal.to_string()),

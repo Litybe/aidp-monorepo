@@ -154,3 +154,41 @@ fn the_reviewer_login_is_read_without_case() {
         &AiReviewer::default()
     ));
 }
+
+fn gamma() -> AiReviewer {
+    AiReviewer {
+        logins: vec!["gamma-bot".to_string()],
+        ..AiReviewer::default()
+    }
+}
+
+#[test]
+fn bot_login_names_the_reviewer_only_for_a_configured_login() {
+    let gamma_app = PolicyAccount::new("gamma-bot[bot]", false);
+    let claude_app = PolicyAccount::new("claude[bot]", false);
+    let reviewer = gamma();
+    assert!(admits(
+        &list(&["bot:gamma-bot"]),
+        &gamma_app,
+        &facts(),
+        &reviewer
+    ));
+    assert!(!admits(
+        &list(&["bot:claude"]),
+        &gamma_app,
+        &facts(),
+        &reviewer
+    ));
+    assert!(admits(
+        &list(&["bot:claude"]),
+        &claude_app,
+        &facts(),
+        &reviewer
+    ));
+    assert!(!admits(
+        &list(&[PEOPLE_HUMANS]),
+        &PolicyAccount::new("gamma-bot", false),
+        &facts(),
+        &reviewer
+    ));
+}

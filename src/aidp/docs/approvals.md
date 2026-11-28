@@ -22,7 +22,7 @@ The command is a read. It exits 0 whatever the decision and prints:
 
 | Field | Meaning |
 |---|---|
-| `found`, `path` | Whether the default branch holds a policy file, and which one. `.aidp/approvals.yml` and `.aidp/approvals.yaml` are read first, then `.claude/approvals.yml` and `.claude/approvals.yaml`; when both locations exist the neutral file wins and a warning says the legacy one is ignored. |
+| `found`, `path` | Whether the default branch holds a policy file, and which one. `.aidp/approvals.yml` and `.aidp/approvals.yaml` are read first, then `.claude/approvals.yml` and `.claude/approvals.yaml`; when a neutral file exists it shadows the legacy location, which is then not read. A read error other than a 404 on a probe refuses the decision (no fallback). |
 | `head_sha` | The head commit the decision is about. |
 | `error` | Why the policy file was refused. Nothing is approved then. |
 | `mode` | `enforce`, or `observe` when the file or a rule that applies is in observe mode. |
@@ -69,21 +69,32 @@ team can fill stays empty.
 
 ## The AI reviewer
 
-Who the AI reviewer is comes from the `ai_reviewer` key of `~/.aidp/config.json`; every field is
-optional and the defaults are the historical reviewer:
+The AI reviewer is declared in the policy file itself, so the decision depends only on the file
+of the default branch (a protected path), never on the machine that runs `aidp`. The top-level
+`ai_reviewer` block is optional; absent, the reviewer is the historical one:
 
-```json
-{ "ai_reviewer": { "logins": ["claude"], "name": "Claude",
-  "code_review_check": "claude/code_review", "diff_check": "claude/diff" } }
+```yaml
+ai_reviewer:
+  logins: ["claude"]
+  name: Claude
+  code_review_check: claude/code_review
+  diff_check: claude/diff
 ```
 
-- `logins`: the accounts that are the reviewer. They never fill a `humans` seat, and `bot:<login>`
-  names them.
+- `logins` (required in the block, non-empty): the accounts that are the reviewer. A login is read
+  like an account login: a `[bot]` suffix is dropped, case is ignored, duplicates are merged. They
+  never fill a `humans` seat. `bot:<login>` in a people list names the reviewer for every configured
+  login; with another login, `bot:claude` is a plain bot named `claude` and no longer the reviewer.
 - `name`: used in the titles, `Approved by <name>` and `Passed; no approval from <name>`.
 - `code_review_check`: the classifier `--code-review` answers. `diff_check`: the classifier ordered
   `trivial`, `same_intent`, `different`. A policy names them in its `if`, so rename them there too.
 
-A key that is malformed (an unknown field, a wrong type) is ignored: the default reviewer applies.
+Any problem in the block (unknown key, missing or empty `logins`, an empty or non-text value, a
+block that is not a map) refuses the whole policy like any other invalid policy: `check` is `fail`,
+`error` names the key, nothing merges. A policy file that does not change the reviewer needs no
+block. The paths of both spellings, `.aidp/approvals.y*ml` and `.claude/approvals.y*ml` at any depth
+and `.aidp/classifiers/**` and `.claude/classifiers/**`, are always protected: a pull request that
+touches one needs a human.
 
 ## Classifiers
 

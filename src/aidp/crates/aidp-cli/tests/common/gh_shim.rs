@@ -49,16 +49,18 @@ fn main() {
     }
     let rules = std::fs::read_to_string(dir.join("@RULES_FILE@")).unwrap_or_default();
     for line in rules.lines() {
-        let mut parts = line.splitn(3, '\t');
+        let mut parts = line.splitn(4, '\t');
         let needle = parts.next().unwrap_or("");
         let code: i32 = parts.next().unwrap_or("0").parse().unwrap_or(0);
         let stdout_file = parts.next().unwrap_or("");
+        let stderr_file = parts.next().unwrap_or("");
         if !needle.is_empty() && joined.contains(needle) {
             if !stdout_file.is_empty() {
                 print!("{}", std::fs::read_to_string(stdout_file).unwrap_or_default());
             }
             if code != 0 {
-                eprintln!("refused {}", std::fs::read_to_string(stdout_file).unwrap_or_default());
+                let message = std::fs::read_to_string(stderr_file).unwrap_or_default();
+                eprintln!("refused {message}");
             }
             std::process::exit(code);
         }
