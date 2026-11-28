@@ -35,7 +35,7 @@ use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
-use crate::models::enums::{InboxAction, InboxKind};
+use crate::models::enums::{InboxAction, InboxKind, RunMachineEvent};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
@@ -515,7 +515,7 @@ impl NativeRunManager {
                 if threads::guarded(THREAD_NAME, || exec.run()).is_none() {
                     let _ = live
                         .store
-                        .set_status(NativeRunStatus::Failed, Some(EXECUTOR_PANIC.to_string()));
+                        .transition(RunMachineEvent::Failed, Some(EXECUTOR_PANIC.to_string()));
                 }
                 if let Some(watch) = lock(&watch_for_thread).take() {
                     watch.finish();
@@ -704,7 +704,7 @@ impl NativeRunManager {
             return Err(not_found(format!("stage `{stage}` has nothing to retry")));
         }
         live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.transition(RunMachineEvent::Resumed, None)?;
         self.spawn(live)
     }
 
@@ -731,7 +731,7 @@ impl NativeRunManager {
             return Err(not_found(format!("run `{run_id}` has nothing to retry")));
         }
         live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.transition(RunMachineEvent::Resumed, None)?;
         self.spawn(live)
     }
 
@@ -761,7 +761,7 @@ impl NativeRunManager {
             .map(|row| row.name.clone())
             .collect();
         live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.transition(RunMachineEvent::Resumed, None)?;
         self.spawn(live)
     }
 
@@ -806,7 +806,7 @@ impl NativeRunManager {
             live.store
                 .skip(&row, NativeReason::SkippedByUser.as_str())?;
         }
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.transition(RunMachineEvent::Resumed, None)?;
         self.spawn(live)
     }
 
@@ -826,12 +826,13 @@ impl NativeRunManager {
         if view.pending_gate.as_deref() != Some(stage) {
             return Err(conflict(format!("run {run_id} does not wait at `{stage}`")));
         }
-        live.store.approve_gate(stage)?;
         if self.deps.lock.is_busy(&run_lock_key(run_id)) {
+            live.store.approve_gate(stage)?;
             live.control.wake();
             return Ok(());
         }
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.transition(RunMachineEvent::GateApproved, None)?;
+        live.store.approve_gate(stage)?;
         self.spawn(live)
     }
 

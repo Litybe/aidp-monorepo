@@ -16,6 +16,7 @@ use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
 use crate::models::enums::session_outcome::SessionOutcome;
+use crate::models::enums::RunMachineEvent;
 use crate::models::native_reply_envelope::NativeReplyEnvelope;
 use crate::models::native_run_event::NativeRunEvent;
 use crate::models::plan_slots::PlanSlots;
@@ -551,7 +552,7 @@ impl RunExec {
         if self.control.is_suspended() {
             return self.store.status();
         }
-        if let Err(error) = self.store.set_status(NativeRunStatus::Running, None) {
+        if let Err(error) = self.store.transition(RunMachineEvent::Started, None) {
             warn!(%error, "run status not persisted");
         }
         self.emit(EVENT_RUN_STARTED, None);
@@ -564,7 +565,7 @@ impl RunExec {
             Ok(status) => status,
             Err(error) => {
                 let reason = format!("{error:#}");
-                if let Err(persist) = self.store.set_status(NativeRunStatus::Failed, Some(reason)) {
+                if let Err(persist) = self.store.transition(RunMachineEvent::Failed, Some(reason)) {
                     warn!(%persist, "run failure not persisted");
                 }
                 NativeRunStatus::Failed
@@ -592,7 +593,7 @@ impl RunExec {
 
     fn finish(&self, status: NativeRunStatus) {
         if status == NativeRunStatus::Done {
-            if let Err(error) = self.store.set_status(NativeRunStatus::Done, None) {
+            if let Err(error) = self.store.transition(RunMachineEvent::Finished, None) {
                 warn!(%error, "run completion not persisted");
             }
         }
@@ -628,8 +629,8 @@ impl RunExec {
                     .cancel_row(&row.name, NativeReason::Cancelled.as_str())?;
             }
         }
-        self.store.set_status(
-            NativeRunStatus::Cancelled,
+        self.store.transition(
+            RunMachineEvent::Cancelled,
             Some(NativeReason::Cancelled.as_str().to_string()),
         )
     }
@@ -672,7 +673,11 @@ impl RunExec {
     }
 
     fn halt(&self, status: NativeRunStatus, reason: String) -> anyhow::Result<NativeRunStatus> {
-        self.store.set_status(status, Some(reason))?;
+        let event = match status {
+            NativeRunStatus::Failed => RunMachineEvent::Failed,
+            _ => RunMachineEvent::Halted,
+        };
+        self.store.transition(event, Some(reason))?;
         Ok(status)
     }
 
@@ -802,7 +807,9 @@ impl RunExec {
                 return Ok(Some(NativeRunStatus::Cancelled));
             }
             if self.store.is_gate_approved(&spec.name) {
-                self.store.set_status(NativeRunStatus::Running, None)?;
+                if let Err(error) = self.store.transition(RunMachineEvent::GateApproved, None) {
+                    warn!(%error, "gate approval not applied to the run status");
+                }
                 return Ok(None);
             }
             self.control.wait_for_wake(GATE_POLL);

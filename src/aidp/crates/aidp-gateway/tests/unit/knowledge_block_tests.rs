@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::enums::native_run_status::NativeRunStatus;
+use crate::models::enums::RunMachineEvent;
 use crate::models::native_run_start::StartNativeRun;
 use std::collections::BTreeMap;
 
@@ -93,7 +94,7 @@ fn freeze_store_keeps_a_stage_already_frozen() {
 fn merging_blocks_never_overwrites_a_frozen_stage_nor_the_run_status() {
     let root = aidp_testkit::bound_tempdir();
     let store = store_for(root.path(), ENABLED, &[("plan", FROZEN_BLOCK)]);
-    store.set_status(NativeRunStatus::Cancelled, None).unwrap();
+    store.transition(RunMachineEvent::Cancelled, None).unwrap();
 
     store
         .merge_stage_knowledge(BTreeMap::from([

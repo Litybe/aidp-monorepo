@@ -1,4 +1,7 @@
 use super::*;
+use aidp_core::models::constants::run_sql::{
+    STAGE_JOURNAL_STRIDE, TRANSITION_KIND_RUN, TRANSITION_KIND_STAGE,
+};
 use aidp_core::models::run_state::GateDecision;
 use aidp_core::run::{GateDecisionKind, StageState};
 
@@ -181,4 +184,119 @@ fn creating_a_second_store_for_the_same_run_id_is_refused() {
     ));
     assert_eq!(cli_loads_the_run(&database).feature, None);
     assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Running));
+}
+
+const SELECT_JOURNAL: &str =
+    "SELECT kind, entity, seq, event, to_state FROM transitions ORDER BY kind, entity, seq";
+const SELECT_RUN_NUM: &str = "SELECT num FROM runs WHERE run_id = ?1";
+const SELECT_STATUS_COLUMN: &str = "SELECT status, is_final FROM runs WHERE run_id = ?1";
+
+fn journal(database: &StateDb) -> Vec<(i64, i64, i64, i64, i64)> {
+    database
+        .read(|connection| {
+            let mut select = connection.prepare(SELECT_JOURNAL)?;
+            let rows = select.query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+fn run_num(database: &StateDb) -> i64 {
+    database
+        .read(|connection| Ok(connection.query_row(SELECT_RUN_NUM, [RUN_ID], |row| row.get(0))?))
+        .unwrap()
+}
+
+#[test]
+fn every_run_and_stage_move_appends_one_journal_row_with_the_stable_codes() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    let num = run_num(&database);
+    let stage_entity = |row: i64| num * STAGE_JOURNAL_STRIDE + row;
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.begin(BUILD).unwrap();
+    store.fail(BUILD, "boom").unwrap();
+    store
+        .transition(RunMachineEvent::Halted, Some("boom".into()))
+        .unwrap();
+    store.reset(&[BUILD.to_string()]).unwrap();
+    store.transition(RunMachineEvent::Resumed, None).unwrap();
+    assert_eq!(
+        journal(&database),
+        [
+            (TRANSITION_KIND_RUN, num, 1, 1, 2),
+            (TRANSITION_KIND_RUN, num, 2, 5, 4),
+            (TRANSITION_KIND_RUN, num, 3, 2, 2),
+            (TRANSITION_KIND_STAGE, stage_entity(1), 1, 1, 2),
+            (TRANSITION_KIND_STAGE, stage_entity(1), 2, 3, 4),
+            (TRANSITION_KIND_STAGE, stage_entity(1), 3, 7, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_move_changes_nothing_and_journals_nothing() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    store.transition(RunMachineEvent::Cancelled, None).unwrap();
+    let before = (
+        journal(&database),
+        cli_loads_the_run(&database).stages.len(),
+    );
+    let revision = run::find(&database, RUN_ID).unwrap().unwrap().revision;
+    let refusal = store
+        .transition(RunMachineEvent::Started, None)
+        .unwrap_err();
+    assert!(refusal.to_string().contains("native_run_terminal"));
+    assert!(store.begin(PLAN).is_ok());
+    store.settle(PLAN, &accepted_reply(), None, 1).unwrap();
+    let again = store.settle(PLAN, &accepted_reply(), None, 1).unwrap_err();
+    assert!(again.to_string().contains("native_stage_event_illegal"));
+    assert_eq!(store.status(), NativeRunStatus::Cancelled);
+    assert_eq!(store.row_status(PLAN), Some(NativeStageStatus::Done));
+    assert_eq!(
+        run::find(&database, RUN_ID).unwrap().unwrap().revision,
+        revision + 2
+    );
+    assert_eq!(journal(&database).len(), before.0.len() + 2);
+}
+
+#[test]
+fn the_status_column_keeps_the_wire_vocabulary_beside_the_integer_journal() {
+    let root = aidp_testkit::bound_tempdir();
+    let (store, database) = store(root.path());
+    store.transition(RunMachineEvent::Started, None).unwrap();
+    store.wait_for_gate(PLAN).unwrap();
+    let read = || -> (String, bool) {
+        database
+            .read(|connection| {
+                Ok(connection.query_row(SELECT_STATUS_COLUMN, [RUN_ID], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?)
+            })
+            .unwrap()
+    };
+    assert_eq!(read(), ("waiting_gate".to_string(), false));
+    store.transition(RunMachineEvent::Failed, None).unwrap();
+    assert_eq!(read(), ("failed".to_string(), true));
+}
+
+fn accepted_reply() -> NativeReplyEnvelope {
+    NativeReplyEnvelope {
+        status: "ok".into(),
+        summary: "done".into(),
+        outputs: Default::default(),
+        signals: None,
+        follow_ups: Vec::new(),
+        assumptions: Vec::new(),
+        ask_user_questions: Vec::new(),
+    }
 }
