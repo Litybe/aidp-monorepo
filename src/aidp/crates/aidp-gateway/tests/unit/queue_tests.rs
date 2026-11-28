@@ -167,7 +167,13 @@ fn take_next_pops_the_head_and_persists() {
     );
     let mut record = session_db::get(&queue.database, &first.id).unwrap();
     record.status = SessionStatus::Starting;
-    session_db::save_transition(&queue.database, &record, SessionEvent::Launch).unwrap();
+    session_db::save_transition(
+        &queue.database,
+        &record,
+        SessionStatus::Queued,
+        SessionEvent::Launch,
+    )
+    .unwrap();
     let listed = reloaded(&queue).list(Some("p1"));
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, second.id);

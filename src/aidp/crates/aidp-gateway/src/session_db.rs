@@ -79,24 +79,27 @@ pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<bool> 
     Ok(changed)
 }
 
-/// Upserts `record` and appends the journal row of the transition in one write.
+/// Upserts `record` and, when its status moved off `previous`, appends the journal row in one write.
 pub fn save_transition(
     database: &StateDb,
     record: &SessionRecord,
+    previous: SessionStatus,
     event: SessionEvent,
 ) -> anyhow::Result<()> {
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
-        transaction.execute(
-            INSERT_TRANSITION,
-            params![
-                TRANSITION_KIND_SESSION,
-                record.id,
-                event.code(),
-                record.status.code(),
-                chrono::Utc::now().timestamp_millis()
-            ],
-        )?;
+        if record.status != previous {
+            transaction.execute(
+                INSERT_TRANSITION,
+                params![
+                    TRANSITION_KIND_SESSION,
+                    record.id,
+                    event.code(),
+                    record.status.code(),
+                    chrono::Utc::now().timestamp_millis()
+                ],
+            )?;
+        }
         if record.status != SessionStatus::Queued {
             transaction.execute(DELETE_SESSION_QUEUE, [&record.id])?;
         }

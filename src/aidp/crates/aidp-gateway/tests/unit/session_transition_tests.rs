@@ -235,7 +235,7 @@ fn idle_live() -> Arc<Live> {
     })
 }
 
-/// A question moves running to waiting_user, a second one keeps it, an answer moves back.
+/// A question moves running to waiting_user, a second one keeps it unjournaled, an answer moves back.
 #[test]
 fn question_and_answer_move_between_running_and_waiting_user() {
     let workspace = TempWorkspace::new(TEST_NAME);
@@ -251,7 +251,6 @@ fn question_and_answer_move_between_running_and_waiting_user() {
     assert_eq!(
         journal_of(&manager, &id),
         vec![
-            (ASKED_TAG, SessionStatus::WaitingUser),
             (ASKED_TAG, SessionStatus::WaitingUser),
             (ANSWERED_TAG, SessionStatus::Running),
         ]
@@ -305,4 +304,22 @@ fn boot_orphans_a_waiting_user_session() {
         Arc::new(ScriptedProcessRunner::new()),
     );
     assert_eq!(status_of(&reloaded, &id), SessionStatus::Orphaned);
+}
+
+/// A save whose status did not move keeps the record change and journals nothing.
+#[test]
+fn an_unmoved_status_saves_the_record_without_a_journal_row() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let mut record = lock(&manager.index).get(&id).unwrap().clone();
+    record.last_text = Some("changed".to_string());
+    let event = SessionEvent::QuestionAsked;
+    crate::session_db::save_transition(&manager.database, &record, record.status, event).unwrap();
+    assert_eq!(
+        crate::session_db::get(&manager.database, &id)
+            .unwrap()
+            .last_text,
+        record.last_text
+    );
+    assert!(crate::session_db::transitions_of(&manager.database, &id).is_empty());
 }

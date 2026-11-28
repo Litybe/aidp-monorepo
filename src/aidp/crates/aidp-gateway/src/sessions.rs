@@ -1128,9 +1128,12 @@ impl SessionManager {
                     rec.id
                 );
                 rec.last_text = Some(QUEUE_ROW_UNUSABLE.to_string());
+                let previous = rec.status;
                 if apply_machine(&mut rec, SessionEvent::LaunchFailed).is_ok() {
                     let event = SessionEvent::LaunchFailed;
-                    if let Err(error) = crate::session_db::save_transition(&database, &rec, event) {
+                    if let Err(error) =
+                        crate::session_db::save_transition(&database, &rec, previous, event)
+                    {
                         error!("cannot save session {}: {error:#}", rec.id);
                     }
                     bus.emit(EVENT_UPDATED, Self::summary(&rec));
@@ -1139,8 +1142,10 @@ impl SessionManager {
             }
             if rec.status.is_live() {
                 let event = SessionEvent::DaemonRestarted { resumable: false };
+                let previous = rec.status;
                 if apply_machine(&mut rec, event).is_ok() {
-                    let saved = crate::session_db::save_transition(&database, &rec, event);
+                    let saved =
+                        crate::session_db::save_transition(&database, &rec, previous, event);
                     if let Err(error) = saved {
                         error!("cannot save session {}: {error:#}", rec.id);
                     }
@@ -1490,12 +1495,13 @@ impl SessionManager {
                 Some(rec) => rec.clone(),
                 None => crate::session_db::get(&self.database, id)?,
             };
+            let previous = rec.status;
             let effects = match apply_machine(&mut rec, event) {
                 Ok(effects) => effects,
                 Err(reject) => return Some(Err(reject)),
             };
             extra(&mut rec);
-            let saved = crate::session_db::save_transition(&self.database, &rec, event);
+            let saved = crate::session_db::save_transition(&self.database, &rec, previous, event);
             if let Err(error) = saved {
                 error!("cannot save session {}: {error:#}", rec.id);
                 if require_save {
