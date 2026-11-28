@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
+use aidp_agents::config::FAKE_PROVIDER;
 use aidp_agents::models::constants::routing::{
     AUTO_PROVIDER, DEFAULT_CLAUDE_MAX_UTILIZATION, DEFAULT_COOLDOWN_MINUTES, ROUTING_KEY,
 };
@@ -26,6 +26,7 @@ use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
 use crate::models::setting_issue::SettingIssue;
+use crate::provider_registry::RunnerRegistry;
 
 const DEFAULT_KEY: &str = "default";
 const ENV_KEY: &str = "env";
@@ -78,6 +79,7 @@ pub fn refuse_remote_secrets(
 
 /// The document that replaces the `providers` and `routing` keys of `current`, when valid.
 pub fn prepare(
+    registry: &RunnerRegistry,
     request: &ProviderSettingsRequest,
     current: &Value,
 ) -> Result<Prepared, ProviderSettingsFailure> {
@@ -87,11 +89,13 @@ pub fn prepare(
         ..ProvidersConfig::default()
     };
     for (index, input) in request.providers.iter().enumerate() {
-        if let Some((id, entry)) = build_entry(index, input, current, &providers, &mut issues) {
+        if let Some((id, entry)) =
+            build_entry(registry, index, input, current, &providers, &mut issues)
+        {
             providers.entries.insert(id, entry);
         }
     }
-    drop_empty_claude(&mut providers);
+    drop_empty_defaults(registry, &mut providers);
     check_default(&providers, &mut issues);
     let routing = build_routing(&request.routing, &providers, &mut issues);
     if !issues.is_empty() {
@@ -119,9 +123,11 @@ fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
     SettingIssue::new(path, message)
 }
 
-fn drop_empty_claude(providers: &mut ProvidersConfig) {
-    if providers.entries.get(CLAUDE_PROVIDER) == Some(&ProviderEntry::default()) {
-        providers.entries.remove(CLAUDE_PROVIDER);
+fn drop_empty_defaults(registry: &RunnerRegistry, providers: &mut ProvidersConfig) {
+    for id in registry.default_ids() {
+        if providers.entries.get(id) == Some(&ProviderEntry::default()) {
+            providers.entries.remove(id);
+        }
     }
 }
 
@@ -135,6 +141,7 @@ fn check_default(providers: &ProvidersConfig, issues: &mut Vec<SettingIssue>) {
 }
 
 fn build_entry(
+    registry: &RunnerRegistry,
     index: usize,
     input: &ProviderInput,
     current: &Value,
@@ -160,7 +167,7 @@ fn build_entry(
     if let Some(message) = refusal {
         issues.push(issue(format!("{prefix}.id"), message));
     }
-    let runner = build_runner(id, input.runner.as_deref(), &prefix, issues);
+    let runner = build_runner(registry, id, input.runner.as_deref(), &prefix, issues);
     let env = build_env(id, input, current, &prefix, issues);
     for (tier, model) in &input.models {
         if tier.trim().is_empty() || model.trim().is_empty() {
@@ -213,6 +220,7 @@ fn build_unenforced_rules(
 }
 
 fn build_runner(
+    registry: &RunnerRegistry,
     id: &str,
     runner: Option<&str>,
     prefix: &str,
@@ -220,8 +228,8 @@ fn build_runner(
 ) -> Option<ProviderRunner> {
     let named = runner.map(str::trim).filter(|name| !name.is_empty());
     let path = format!("{prefix}.runner");
-    if id == CLAUDE_PROVIDER {
-        if named.is_some_and(|name| name != ProviderRunner::Claude.as_str()) {
+    if let Some(fixed) = registry.fixed_runner(id) {
+        if named.is_some_and(|name| name != fixed.as_str()) {
             issues.push(issue(path, MESSAGE_CLAUDE_RUNNER));
         }
         return None;
@@ -230,11 +238,13 @@ fn build_runner(
         issues.push(issue(path, MESSAGE_RUNNER_REQUIRED));
         return None;
     };
-    let found = ProviderRunner::ALL
-        .into_iter()
+    let runners = registry.runners();
+    let found = runners
+        .iter()
+        .copied()
         .find(|candidate| candidate.as_str() == name);
     if found.is_none() {
-        let known: Vec<&str> = ProviderRunner::ALL.iter().map(|r| r.as_str()).collect();
+        let known: Vec<&str> = runners.iter().map(|r| r.as_str()).collect();
         issues.push(issue(
             path,
             format!("unknown runner `{name}`, use {}", known.join(" or ")),

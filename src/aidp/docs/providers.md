@@ -19,9 +19,28 @@ models, while `claude` keeps the subscription. See [Claude aliases](#claude-alia
 trait AgentProvider {
     fn id(&self) -> &str;
     fn capabilities(&self) -> Capabilities;
-    fn start(&self, spec: AgentSpec) -> AgentHandle;
+    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
+    fn validate_session_id(&self, id: &str) -> Result<(), AgentError>;
+    fn on_subscription(&self) -> bool;
+    fn legacy_session_key(&self) -> bool;
+    fn login_probe(&self) -> Option<Command>;
+    fn find_external_session(&self, home: &Path, project_path: &str, id: &str)
+        -> Result<String, AgentError>;
 }
 ```
+
+Only `id`, `capabilities` and `start` are required; the other methods have defaults for a provider
+that does not need them:
+
+- `validate_session_id` refuses a stored session id the provider cannot resume (any safe identifier
+  by default; Claude keeps its own message).
+- `on_subscription` says whether the provider draws on the user's subscription (`false` by default;
+  an alias of the Claude runner answers `false` once its entry sets an endpoint or a credential).
+- `legacy_session_key` says whether the session id is published under the `claudeSessionId` key the
+  existing clients read (`false` by default: the id is `providerSessionId`).
+- `login_probe` is the command that checks the login of the provider, for the diagnostics.
+- `find_external_session` finds a session of the provider's own tooling to resume it here
+  (`resumeFrom` with `external`); unsupported by default.
 
 `AgentSpec` carries everything a provider needs to start, as provider-neutral intentions. The engine
 never builds a command line: each provider turns the spec into its own.
@@ -47,14 +66,47 @@ never builds a command line: each provider turns the spec into its own.
 - `cancel()` stops the agent.
 - `reply_permission()` answers a `PermissionRequest`.
 - `wait()` blocks until the agent exits.
+- `send_message()`, `answer_question()`, `interrupt()` and `close_input()` are everything the engine
+  sends to a running agent. Each defaults to the typed `UnsupportedControl` error, which the API
+  reports as a `400`; a provider implements the ones its agent can take while it runs. The engine
+  holds no stdin handle and writes no wire format: the first prompt is delivered by `start`.
 
-`Capabilities` tells the engine what a provider can do: native skills, hooks, permission host, structured output, session resume, cost reporting. The engine adapts to what is declared instead of assuming Claude behaviour.
+`Capabilities` tells the engine what a provider can do: native skills, hooks, permission host, structured output, session resume, cost reporting, and `live_input`, whether the agent takes messages and answers while it runs. The engine adapts to what is declared instead of assuming Claude behaviour.
 
 Implementations:
 
-- `ClaudeCodeProvider` in `aidp-gateway` wraps the existing `ClaudeProcessRunner` and `ProcessRunner`. It builds the whole `claude` argv from the spec; the argv is pinned by golden tests.
+- `ClaudeCodeProvider` in `aidp-gateway` runs `claude` over the injected `ProcessRunner`. It builds the whole `claude` argv from the spec (pinned by golden tests), writes the stream-json lines of every input operation, and resolves the `claude` program and its child environment (`claude_command`).
 - `GeminiProvider` in `aidp-gateway` runs `gemini` over the same `ProcessRunner` and translates its events (see [Gemini runner](#gemini-runner)).
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
+
+## Runner registry
+
+A provider is never chosen by name in the engine. The gateway keeps a `RunnerRegistry` that maps each
+`ProviderRunner` (the `runner` word of a config entry) to a `RunnerRegistration`:
+
+- `runner`, the config word, and `default_id`, the id that launches it with no entry (`claude` for the
+  Claude runner, none for the others);
+- `factory`, which builds the `Arc<dyn AgentProvider>` of an id from its `ProviderBuild`: the id, its
+  `ProviderEntry` (program, args, env, models, `unenforced_rules`) and the injected `ProcessRunner`;
+- `program` and `command`, the program name the provider asks the process runner for and the function
+  that builds its command (program resolution and child environment belong to the provider module).
+
+The session manager resolves the provider of a resolved id through the registry only. A provider
+registered with `SessionManager::with_provider` for an id keeps precedence over the registry, which is
+how tests inject `FakeProvider`. The built-in `claude` id is the entry-less default of the Claude runner,
+so the settings API reads "builtin" and "fixed runner" from the registry.
+
+### Adding a runner
+
+1. Add its word to `ProviderRunner` (`aidp-agents`) with its default program name.
+2. Write the provider module in `aidp-gateway`: implement `AgentProvider` (and an `AgentControl`
+   with the input operations it supports), and an associated `registration()` returning its
+   `RunnerRegistration`.
+3. Add one line to `RunnerRegistry::builtin()`: `.register(MyProvider::registration())`.
+4. Declare its `Capabilities` honestly: `live_input` decides whether a follow-up reaches the running
+   process; `resume` makes a follow-up possible without it.
+
+No engine code names the runner.
 
 ## Config
 
@@ -229,8 +281,8 @@ The provider for a stage is the first of:
 4. `providers.default`,
 5. `claude`.
 
-Only `claude` is built in (and `fake`, registered by tests); a configured id runs on the Gemini CLI with
-`runner: gemini`. Any other id, `codex` and `copilot` included, is refused with a message that names it: by the config loader for `providers.default`,
+Only `claude` is built in (and `fake`, registered by tests); a configured id runs on the runner its
+entry declares (`claude` or `gemini`). Any other id, `codex` and `copilot` included, is refused with a message that names it: by the config loader for `providers.default`,
 by `aidp validate` for the template fields, and at launch for a stage, a session or a native run.
 An id declared under `providers` without an implementation passes validation and is refused at launch,
 unless it is a [Claude alias](#claude-aliases) or a [Gemini entry](#gemini-runner).

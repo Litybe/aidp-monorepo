@@ -16,6 +16,7 @@ use crate::common_scripted::scripted_runner::ScriptedRunner;
 const PROVIDERS: &str = include_str!("fixtures/provider_alias/providers.json");
 const CLAUDE_COMPLETED: &str = include_str!("fixtures/claude_session.jsonl");
 const ALIAS_PROVIDER: &str = "free";
+const CLAUDE_SESSION_ID: &str = "fixture-session-id";
 const UNIMPLEMENTED_PROVIDER: &str = "other";
 const ALIAS_ENV_KEY: &str = "ANTHROPIC_BASE_URL";
 const ALIAS_ENV_VALUE: &str = "http://127.0.0.1:4000";
@@ -103,6 +104,9 @@ fn alias_of_the_claude_runner_launches_with_its_environment_and_model() {
         );
         std::thread::sleep(POLL);
     }
+    let published = serde_json::to_value(manager.get(&record.id).unwrap()).unwrap();
+    assert_eq!(published["claudeSessionId"], CLAUDE_SESSION_ID);
+    assert!(published.get("providerSessionId").is_none());
     let processes = runner.specs.lock().unwrap();
     assert_eq!(processes.len(), 1);
     assert_eq!(

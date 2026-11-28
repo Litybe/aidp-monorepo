@@ -46,7 +46,13 @@ fn claude_comes_first_without_an_entry_and_the_others_follow_by_id() {
     config
         .entries
         .insert(FAKE_PROVIDER.to_string(), ProviderEntry::default());
-    let view = build_view(&config, &signals(&[]), &[], true);
+    let view = build_view(
+        &RunnerRegistry::builtin(),
+        &config,
+        &signals(&[]),
+        &[],
+        true,
+    );
     let ids: Vec<&str> = view.providers.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, ["claude", "free", "gemini"]);
     assert!(view.providers[0].builtin);
@@ -60,7 +66,13 @@ fn claude_comes_first_without_an_entry_and_the_others_follow_by_id() {
 
 #[test]
 fn a_secret_variable_never_carries_its_value() {
-    let view = build_view(&config(), &signals(&[]), &[], false);
+    let view = build_view(
+        &RunnerRegistry::builtin(),
+        &config(),
+        &signals(&[]),
+        &[],
+        false,
+    );
     let free = &view.providers[1];
     let serialized = serde_json::to_string(&view).unwrap();
     assert!(!serialized.contains(TOKEN));
@@ -87,6 +99,7 @@ fn a_secret_variable_never_carries_its_value() {
 #[test]
 fn the_probe_and_the_cooldown_reach_the_row_with_the_routing_reason() {
     let view = build_view(
+        &RunnerRegistry::builtin(),
         &config(),
         &signals(&[("free", COOLDOWN_END_MS)]),
         &[probe("claude", true), probe("free", false)],
@@ -109,14 +122,26 @@ fn the_probe_and_the_cooldown_reach_the_row_with_the_routing_reason() {
 
 #[test]
 fn an_ended_cooldown_is_not_reported() {
-    let view = build_view(&config(), &signals(&[("free", NOW_MS - 1)]), &[], true);
+    let view = build_view(
+        &RunnerRegistry::builtin(),
+        &config(),
+        &signals(&[("free", NOW_MS - 1)]),
+        &[],
+        true,
+    );
     assert_eq!(view.providers[1].cooldown_until, None);
     assert_eq!(view.providers[1].unavailable_reason, None);
 }
 
 #[test]
 fn the_matrix_carries_its_defaults_and_omits_absent_conditions() {
-    let view = build_view(&config(), &signals(&[]), &[], true);
+    let view = build_view(
+        &RunnerRegistry::builtin(),
+        &config(),
+        &signals(&[]),
+        &[],
+        true,
+    );
     let value = serde_json::to_value(&view.routing).unwrap();
     assert_eq!(value["claudeMaxUtilization"], 0.95);
     assert_eq!(value["cooldownMinutes"], 30);
@@ -132,7 +157,13 @@ fn the_matrix_carries_its_defaults_and_omits_absent_conditions() {
 
 #[test]
 fn an_empty_config_lists_claude_alone_with_a_null_default() {
-    let view = build_view(&ProvidersConfig::default(), &signals(&[]), &[], true);
+    let view = build_view(
+        &RunnerRegistry::builtin(),
+        &ProvidersConfig::default(),
+        &signals(&[]),
+        &[],
+        true,
+    );
     assert_eq!(view.providers.len(), 1);
     assert_eq!(view.default, None);
     let value = serde_json::to_value(&view).unwrap();

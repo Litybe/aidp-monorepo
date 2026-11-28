@@ -443,11 +443,3 @@ fn cleanup_body_carries_purged_sessions_and_the_worktree_sweep() {
     assert_eq!(body["worktrees"]["failed"][0]["key"], "SWEEP-3");
     assert_eq!(body["worktrees"]["failed"][0]["attempts"], 3);
 }
-
-#[test]
-fn claude_program_uses_the_override_only_when_not_blank() {
-    assert_eq!(claude_program(None), "claude");
-    assert_eq!(claude_program(Some("")), "claude");
-    assert_eq!(claude_program(Some("  \t ")), "claude");
-    assert_eq!(claude_program(Some(" /opt/bin/claude ")), "/opt/bin/claude");
-}

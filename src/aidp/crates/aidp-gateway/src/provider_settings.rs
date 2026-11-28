@@ -3,9 +3,9 @@
 
 use std::net::IpAddr;
 
-use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
+use aidp_agents::config::FAKE_PROVIDER;
 use aidp_agents::routing::unavailable_reason;
-use aidp_agents::{ProviderEntry, ProviderRunner, ProviderSignals, ProvidersConfig, RouteRequest};
+use aidp_agents::{ProviderEntry, ProviderSignals, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
@@ -30,6 +30,7 @@ use crate::models::settings_changed_event::SettingsChangedEvent;
 use crate::provider_config_file::{
     config_file, load_document, require_config_file, write_document,
 };
+use crate::provider_registry::RunnerRegistry;
 use crate::provider_settings_input::{
     is_secret_name, prepare, redact_quoted, refuse_remote_secrets,
 };
@@ -100,6 +101,7 @@ fn read(app: &App, secrets_writable: bool) -> Result<Value, Failure> {
 
 fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result<Value, Failure> {
     to_value(&build_view(
+        &app.sessions.registry(),
         config,
         &app.sessions.routing_signals(),
         &cached_provider_health(),
@@ -109,24 +111,29 @@ fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result
 
 /// The settings page of `config`: its providers with their probe and availability, its matrix.
 pub fn build_view(
+    registry: &RunnerRegistry,
     config: &ProvidersConfig,
     signals: &ProviderSignals,
     health: &[ProviderHealth],
     secrets_writable: bool,
 ) -> ProviderSettingsView {
+    let builtin = registry.default_ids();
     let configured = config
         .entries
         .keys()
         .map(String::as_str)
-        .filter(|id| *id != CLAUDE_PROVIDER && *id != FAKE_PROVIDER);
-    let providers = std::iter::once(CLAUDE_PROVIDER)
+        .filter(|id| !builtin.contains(id) && *id != FAKE_PROVIDER);
+    let providers = builtin
+        .iter()
+        .copied()
         .chain(configured)
-        .map(|id| provider_view(config, signals, health, id))
+        .map(|id| provider_view(registry, config, signals, health, id))
         .collect();
     ProviderSettingsView {
         default: config.default.clone(),
         tiers: TIERS.iter().map(|tier| tier.to_string()).collect(),
-        runners: ProviderRunner::ALL
+        runners: registry
+            .runners()
             .iter()
             .map(|runner| runner.as_str().to_string())
             .collect(),
@@ -142,6 +149,7 @@ pub fn build_view(
 }
 
 fn provider_view(
+    registry: &RunnerRegistry,
     config: &ProvidersConfig,
     signals: &ProviderSignals,
     health: &[ProviderHealth],
@@ -165,12 +173,8 @@ fn provider_view(
         .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     ProviderView {
         id: id.to_string(),
-        builtin: id == CLAUDE_PROVIDER,
-        runner: if id == CLAUDE_PROVIDER {
-            Some(ProviderRunner::Claude)
-        } else {
-            runner
-        },
+        builtin: registry.is_builtin(id),
+        runner: registry.fixed_runner(id).or(runner),
         program,
         args,
         models,
@@ -179,7 +183,9 @@ fn provider_view(
             .map(|(name, value)| env_view(name, value))
             .collect(),
         unenforced_rules,
-        on_subscription: config.on_subscription(id),
+        on_subscription: registry
+            .describe(id, config)
+            .is_some_and(|provider| provider.on_subscription()),
         found: probe.is_some_and(|row| row.found),
         version: probe.and_then(|row| row.version.clone()),
         cooldown_until,
@@ -212,7 +218,7 @@ pub fn replace(
     let prepared = {
         let _guard = lock(&WRITE_LOCK);
         let current = load_document(&file)?;
-        let prepared = prepare(&request, &current)?;
+        let prepared = prepare(&sessions.registry(), &request, &current)?;
         if prepared.document != current {
             write_document(&file, &prepared.document)?;
             bus.emit(
@@ -249,7 +255,8 @@ fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
 
 fn clear_cooldown(app: &App, id: &str, secrets_writable: bool) -> Result<Value, Failure> {
     let config = stored_config()?;
-    let known = id == CLAUDE_PROVIDER || (id != FAKE_PROVIDER && config.entries.contains_key(id));
+    let known = app.sessions.registry().is_builtin(id)
+        || (id != FAKE_PROVIDER && config.entries.contains_key(id));
     if !known {
         return Err(Failure::Api(
             ApiStatus::NotFound,

@@ -31,6 +31,7 @@ mod native_runs;
 mod pr_fix_route;
 mod pr_workspace_holder_native;
 mod provider_alias_launch;
+mod provider_registry_launch;
 mod provider_settings_http;
 mod real_claude_question;
 mod routing_launch;

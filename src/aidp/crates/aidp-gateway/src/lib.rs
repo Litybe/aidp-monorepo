@@ -8,6 +8,7 @@
 //!
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
+pub mod agent_process_runner;
 pub mod aidp_bin;
 pub mod art_assets;
 pub mod attachments;
@@ -19,7 +20,6 @@ pub mod changes;
 pub mod claude_events;
 mod claude_input;
 pub mod claude_provider;
-pub mod claude_runner;
 pub mod claude_sessions;
 pub mod cli_api;
 pub mod client;
@@ -40,6 +40,7 @@ pub mod ids;
 pub mod inbox;
 pub mod issue_cost;
 pub mod launch_gates;
+pub mod launch_policy;
 pub mod launcher;
 pub mod legacy_archive;
 pub mod manual_run;
@@ -69,6 +70,7 @@ pub mod pr_workspace_holder;
 pub mod presets;
 pub mod projects;
 pub mod provider_config_file;
+pub mod provider_registry;
 pub mod provider_settings;
 pub mod provider_settings_input;
 pub mod prs;

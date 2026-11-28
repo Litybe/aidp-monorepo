@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::models::constants::routing::{AUTO_PROVIDER, ENDPOINT_ENV_KEYS, ROUTING_KEY};
+use crate::models::constants::routing::{AUTO_PROVIDER, ROUTING_KEY};
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
 use crate::models::enums::provider_runner::ProviderRunner;
+use crate::models::provider_entry::ProviderEntry;
 pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
 
@@ -126,30 +127,32 @@ impl ProvidersConfig {
         )))
     }
 
-    /// True for a provider on the Claude subscription: `claude` or an alias with no endpoint of its own.
+    /// True for a provider on a subscription: its runner rides one and its entry sets no endpoint.
     pub fn on_subscription(&self, id: &str) -> bool {
-        self.runs_on_claude(id)
-            && !self.entries.get(id).is_some_and(|entry| {
-                ENDPOINT_ENV_KEYS
-                    .iter()
-                    .any(|key| entry.env.contains_key(*key))
-            })
+        self.runner_of(id)
+            .is_some_and(ProviderRunner::rides_subscription)
+            && !self
+                .entries
+                .get(id)
+                .is_some_and(ProviderEntry::overrides_endpoint)
+    }
+
+    /// The runner an id launches on: the one its entry declares, else the built-in `claude`'s.
+    pub fn runner_of(&self, id: &str) -> Option<ProviderRunner> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.runner)
+            .or((id == CLAUDE_PROVIDER).then_some(ProviderRunner::Claude))
     }
 
     /// True for `claude` and for every entry declaring `runner: claude`.
     pub fn runs_on_claude(&self, id: &str) -> bool {
-        id == CLAUDE_PROVIDER
-            || self
-                .entries
-                .get(id)
-                .is_some_and(|entry| entry.runner == Some(ProviderRunner::Claude))
+        id == CLAUDE_PROVIDER || self.runner_of(id) == Some(ProviderRunner::Claude)
     }
 
     /// True for every entry declaring `runner: gemini`.
     pub fn runs_on_gemini(&self, id: &str) -> bool {
-        self.entries
-            .get(id)
-            .is_some_and(|entry| entry.runner == Some(ProviderRunner::Gemini))
+        self.runner_of(id) == Some(ProviderRunner::Gemini)
     }
 
     /// Environment the sessions of a provider get on top of the daemon's; empty when none is set.
@@ -167,14 +170,12 @@ impl ProvidersConfig {
             return None;
         }
         let configured = self.entries.get(id).and_then(|entry| entry.program.clone());
-        let fallback = if self.runs_on_claude(id) {
-            CLAUDE_PROVIDER
-        } else if self.runs_on_gemini(id) {
-            GEMINI_PROGRAM
-        } else {
-            id
-        };
-        Some(configured.unwrap_or_else(|| fallback.to_string()))
+        Some(configured.unwrap_or_else(|| {
+            self.runner_of(id).map_or_else(
+                || id.to_string(),
+                |runner| runner.default_program().to_string(),
+            )
+        }))
     }
 
     /// Providers to probe: `claude` first, then every other configured one but `fake`.

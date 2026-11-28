@@ -3,6 +3,7 @@ use crate::models::enums::PermissionMode;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
 use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// Pause between two probes of a held child's release flag.
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
@@ -73,58 +74,6 @@ fn validate_permission_mode_error_names_all_values() {
     for v in PERMISSION_MODES {
         assert!(e.contains(v), "{e}");
     }
-}
-
-#[test]
-fn validate_claude_session_id_rejects_metacharacters() {
-    assert!(validate_claude_session_id("0b7c2e6a-1d2f-4c7e-9a2b-3c4d5e6f7a8b").is_ok());
-    assert!(validate_claude_session_id("x\" & calc").is_err());
-}
-
-#[test]
-fn claude_command_uses_aidp_claude_bin_not_cmd() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("claude.cmd");
-    std::fs::write(&bin, "@echo off\r\n").unwrap();
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
-    let cmd = claude_command(&["-p".to_string()], dir.path().to_str().unwrap(), &[]).unwrap();
-    let prog = cmd.get_program().to_string_lossy().to_string();
-    assert!(prog.ends_with("claude.cmd"), "{prog}");
-    assert!(prog != "cmd" && prog != "cmd.exe");
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().to_string())
-        .collect();
-    assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("/C")));
-    assert_eq!(args.first().map(String::as_str), Some("-p"));
-}
-
-#[test]
-fn claude_command_without_claude_errors_naming_escape_hatch() {
-    let empty = tempfile::tempdir().unwrap();
-    let p = empty.path().to_str().unwrap();
-    let _g = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None), ("PATH", Some(p))]);
-    let e = claude_command(&[], p, &[]).unwrap_err().to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
-}
-
-#[test]
-fn claude_command_rejects_non_file_aidp_claude_bin() {
-    let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("nope.cmd");
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing.to_str().unwrap());
-    let e = claude_command(&[], dir.path().to_str().unwrap(), &[])
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
-}
-
-#[test]
-fn claude_command_rejects_relative_aidp_claude_bin() {
-    // `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
-    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "Cargo.toml");
-    let e = claude_command(&[], ".", &[]).unwrap_err().to_string();
-    assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
 }
 
 /// A fully-populated record so tests don't have to spell out every field.
@@ -586,82 +535,6 @@ fn inherit_budget_prefers_request_then_parent() {
     assert_eq!(inherit_budget(Some(5.0), Some(2.0)), Some(2.0));
     assert_eq!(inherit_budget(Some(5.0), None), Some(5.0));
     assert_eq!(inherit_budget(None, None), None);
-}
-
-/// Delay the waiter may take before the test thread must get the lock.
-const LOCK_ACQUIRE_DEADLINE: Duration = Duration::from_millis(500);
-/// Delay the waiter may take to return once its child is killed.
-const WAITER_RETURN_DEADLINE: Duration = Duration::from_secs(2);
-/// Pause between two lock or completion probes in these tests.
-const PROBE_INTERVAL: Duration = Duration::from_millis(10);
-
-/// A child that sleeps for a minute, far longer than any test deadline.
-fn long_running_child() -> Child {
-    let mut command = if cfg!(windows) {
-        let mut powershell = Command::new("powershell");
-        powershell.args(["-NoProfile", "-Command", "Start-Sleep 60"]);
-        powershell
-    } else {
-        let mut sleep = Command::new("sleep");
-        sleep.arg("60");
-        sleep
-    };
-    command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn long-running child")
-}
-
-/// A child that exits with code 0 right away.
-fn instantly_successful_child() -> Child {
-    let mut command = if cfg!(windows) {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "exit 0"]);
-        cmd
-    } else {
-        Command::new("true")
-    };
-    command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn instantly successful child")
-}
-
-#[test]
-fn it_wait_for_exit_releases_the_child_lock_between_polls() {
-    let child = Arc::new(Mutex::new(long_running_child()));
-    let waited_child = child.clone();
-    let (done_sender, done_receiver) = std::sync::mpsc::channel();
-    let waiter = thread::spawn(move || {
-        let code = wait_for_exit(&waited_child);
-        let _ = done_sender.send(());
-        code
-    });
-
-    let lock_deadline = std::time::Instant::now() + LOCK_ACQUIRE_DEADLINE;
-    let mut acquired = None;
-    while acquired.is_none() && std::time::Instant::now() < lock_deadline {
-        acquired = child.try_lock().ok();
-        if acquired.is_none() {
-            thread::sleep(PROBE_INTERVAL);
-        }
-    }
-    let mut guard = acquired.expect("the waiter must not hold the child lock across the wait");
-    guard.kill().expect("kill the long-running child");
-    drop(guard);
-
-    done_receiver
-        .recv_timeout(WAITER_RETURN_DEADLINE)
-        .expect("the waiter must return once its child is killed");
-    waiter.join().expect("waiter thread must not panic");
-}
-
-#[test]
-fn it_wait_for_exit_returns_the_exit_code_of_a_successful_child() {
-    let child = Mutex::new(instantly_successful_child());
-    assert_eq!(wait_for_exit(&child), Some(0));
 }
 
 #[test]
@@ -1752,46 +1625,73 @@ fn tail_keeps_the_last_chars_on_char_boundaries() {
     assert_eq!(tail("abc", 3), "abc");
 }
 
-fn command_env(cmd: &Command, name: &str) -> Option<Option<String>> {
-    cmd.get_envs()
-        .find(|(key, _)| *key == std::ffi::OsStr::new(name))
-        .map(|(_, value)| value.map(|v| v.to_string_lossy().to_string()))
+const OLD_CLAUDE_RECORD: &str = include_str!("../fixtures/session_ids/claude_record.json");
+const OLD_GEMINI_RECORD: &str = include_str!("../fixtures/session_ids/gemini_record.json");
+const OLDEST_RECORD: &str = include_str!("../fixtures/session_ids/unprovidered_record.json");
+const CLAUDE_KEY: &str = "claudeSessionId";
+const PROVIDER_KEY: &str = "providerSessionId";
+const CLAUDE_SESSION: &str = "0b7c2e6a-1d2f-4c7e-9a2b-3c4d5e6f7a8b";
+const GEMINI_SESSION: &str = "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60";
+
+#[test]
+fn an_old_record_keeps_the_key_it_was_stored_under() {
+    let claude: SessionRecord = serde_json::from_str(OLD_CLAUDE_RECORD).unwrap();
+    assert_eq!(claude.provider_session(), Some(CLAUDE_SESSION));
+    let written = serde_json::to_value(&claude).unwrap();
+    assert_eq!(written[CLAUDE_KEY], CLAUDE_SESSION);
+    assert!(written.get(PROVIDER_KEY).is_none());
+    let gemini: SessionRecord = serde_json::from_str(OLD_GEMINI_RECORD).unwrap();
+    assert_eq!(gemini.provider_session(), Some(GEMINI_SESSION));
+    let written = serde_json::to_value(&gemini).unwrap();
+    assert_eq!(written[PROVIDER_KEY], GEMINI_SESSION);
+    assert!(written.get(CLAUDE_KEY).is_none());
 }
 
 #[test]
-fn claude_command_keeps_provider_credentials_and_drops_host_auth() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("claude.cmd");
-    std::fs::write(&bin, "@echo off\r\n").unwrap();
-    let _g = aidp_testkit::EnvGuard::with(&[
-        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
-        (ALLOW_API_KEY_ENV, None),
-    ]);
-    let provider_env = [(
-        ANTHROPIC_AUTH_TOKEN_ENV.to_string(),
-        "provider-token".to_string(),
-    )];
-    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &provider_env).unwrap();
-    assert_eq!(
-        command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV),
-        Some(Some("provider-token".to_string()))
-    );
-    for host_var in HOST_AUTH_ENV {
-        assert_eq!(command_env(&cmd, host_var), Some(None), "{host_var}");
+fn storing_a_session_id_uses_one_key_and_clears_the_other() {
+    let mut record: SessionRecord = serde_json::from_str(OLD_GEMINI_RECORD).unwrap();
+    record.set_provider_session(CLAUDE_SESSION.to_string(), true);
+    assert_eq!(record.claude_session_id.as_deref(), Some(CLAUDE_SESSION));
+    assert_eq!(record.provider_session_id, None);
+    record.set_provider_session(GEMINI_SESSION.to_string(), false);
+    assert_eq!(record.provider_session_id.as_deref(), Some(GEMINI_SESSION));
+    assert_eq!(record.claude_session_id, None);
+    assert_eq!(record.provider_session(), Some(GEMINI_SESSION));
+}
+
+#[test]
+fn old_records_in_the_database_load_and_resume_on_their_provider() {
+    let workspace = TempWorkspace::new("gateway-session-id-compat");
+    let manager = manager_in(&workspace);
+    let provider = manager
+        .provider_for("claude")
+        .expect("the built-in provider builds");
+    let project = crate::projects::Project {
+        id: "fixture-project".to_string(),
+        name: "fixture".to_string(),
+        path: workspace.path().to_string_lossy().to_string(),
+        runs_count: 0,
+        test_checkout: None,
+    };
+    for (text, expected) in [
+        (OLD_CLAUDE_RECORD, CLAUDE_SESSION),
+        (OLD_GEMINI_RECORD, GEMINI_SESSION),
+        (OLDEST_RECORD, "legacy-id"),
+    ] {
+        let record: SessionRecord = serde_json::from_str(text).unwrap();
+        crate::session_db::save(&manager.database, &record).unwrap();
+        let loaded = crate::session_db::get(&manager.database, &record.id).unwrap();
+        assert_eq!(loaded.provider_session(), Some(expected));
+        let request = StartRequest {
+            resume_from: Some(record.id.clone()),
+            ..StartRequest::default()
+        };
+        assert_eq!(
+            manager
+                .resume_session_id(&provider, &request, &project)
+                .unwrap()
+                .as_deref(),
+            Some(expected)
+        );
     }
-}
-
-#[test]
-fn claude_command_without_provider_credentials_strips_inherited_keys_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("claude.cmd");
-    std::fs::write(&bin, "@echo off\r\n").unwrap();
-    let _g = aidp_testkit::EnvGuard::with(&[
-        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
-        (ALLOW_API_KEY_ENV, None),
-    ]);
-    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &[]).unwrap();
-    assert_eq!(command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV), Some(None));
-    assert_eq!(command_env(&cmd, ANTHROPIC_API_KEY_ENV), Some(None));
-    assert_eq!(command_env(&cmd, HOST_AUTH_ENV[0]), None);
 }

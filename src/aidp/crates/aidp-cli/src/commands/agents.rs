@@ -375,7 +375,7 @@ fn run_delegated(
 ) -> anyhow::Result<String> {
     let reply_path = reply_path();
     let mut command = match launch.runner {
-        ProviderRunner::Claude => aidp_gateway::sessions::claude_command(
+        ProviderRunner::Claude => aidp_gateway::claude_provider::claude_command(
             &launch.arguments,
             &cwd.to_string_lossy(),
             &launch.environment,

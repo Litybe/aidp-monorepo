@@ -12,7 +12,7 @@ use aidp_agents::config::GEMINI_PROGRAM;
 use aidp_agents::models::constants::permission_mode;
 use aidp_agents::{
     AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason, GeminiApprovalMode, UnenforcedRules,
+    ExitReason, GeminiApprovalMode, ProviderRunner, UnenforcedRules,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use anyhow::anyhow;
@@ -31,6 +31,7 @@ use crate::models::exit_signal::ExitSignal;
 use crate::models::gemini_control::GeminiControl;
 use crate::models::gemini_translator::GeminiTranslator;
 pub use crate::models::GeminiProvider;
+use crate::models::{ProviderBuild, RunnerRegistration};
 use crate::sync::lock;
 
 /// The `gemini` executable: `AIDP_GEMINI_BIN` when set, else the first match on `PATH`.
@@ -49,6 +50,12 @@ pub fn resolve_gemini_program() -> anyhow::Result<PathBuf> {
         None => aidp_integrations::resolve_program(GEMINI_PROGRAM)
             .ok_or_else(|| anyhow!(NOT_FOUND_MESSAGE)),
     }
+}
+
+/// The command that runs a `gemini` process description built by this provider.
+fn gemini_process_command(spec: &ProcessSpec) -> std::io::Result<Command> {
+    let executable = resolve_gemini_program().map_err(std::io::Error::other)?;
+    Ok(crate::agent_process_runner::piped_command(executable, spec))
 }
 
 /// The command of a `gemini` task run outside the daemon; a custom `program` is used as given.
@@ -240,6 +247,32 @@ impl GeminiProvider {
             program: program.to_string(),
             fixed_args,
             unenforced_rules,
+        }
+    }
+
+    fn from_build(build: &ProviderBuild) -> Self {
+        let program = build
+            .entry
+            .program
+            .clone()
+            .unwrap_or_else(|| ProviderRunner::Gemini.default_program().to_string());
+        Self::new(
+            build.runner.clone(),
+            &build.id,
+            &program,
+            build.entry.args.clone(),
+            build.entry.unenforced_rules,
+        )
+    }
+
+    /// How the registry builds Gemini providers: from the entry that declares the runner.
+    pub fn registration() -> RunnerRegistration {
+        RunnerRegistration {
+            runner: ProviderRunner::Gemini,
+            default_id: None,
+            program: GEMINI_PROGRAM,
+            factory: Arc::new(|build| Arc::new(Self::from_build(build))),
+            command: Arc::new(gemini_process_command),
         }
     }
 

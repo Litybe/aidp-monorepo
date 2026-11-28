@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::constants::routing::ENDPOINT_ENV_KEYS;
 use super::enums::provider_runner::ProviderRunner;
 use super::enums::unenforced_rules::UnenforcedRules;
 
@@ -22,4 +23,13 @@ pub struct ProviderEntry {
     /// What a runner that cannot enforce a deny rule does with a launch carrying one.
     #[serde(default, skip_serializing_if = "UnenforcedRules::is_refuse")]
     pub unenforced_rules: UnenforcedRules,
+}
+
+impl ProviderEntry {
+    /// True when the entry gives its sessions an endpoint or credential of their own.
+    pub fn overrides_endpoint(&self) -> bool {
+        ENDPOINT_ENV_KEYS
+            .iter()
+            .any(|key| self.env.contains_key(*key))
+    }
 }
