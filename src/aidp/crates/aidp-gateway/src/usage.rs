@@ -298,6 +298,7 @@ mod tests {
             resumed_from: None,
             resumed: false,
             cost_usd: args.cost_usd,
+            cost_base_usd: None,
             turns: args.turns,
             last_text: None,
             pending_question: None,

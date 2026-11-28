@@ -128,11 +128,12 @@ fn session_event_codes_are_pinned() {
         (SessionEvent::Cancel, 6),
         (SessionEvent::DaemonRestarted { resumable: false }, 7),
         (SessionEvent::LaunchFailed, 8),
+        (SessionEvent::TurnCompleted, 9),
     ];
     for (event, code) in pinned {
         assert_eq!(event.code(), code);
         assert_eq!(SessionEvent::tag_of_code(code), Some(event.tag()));
     }
     assert_eq!(SessionEvent::tag_of_code(0), None);
-    assert_eq!(SessionEvent::tag_of_code(9), None);
+    assert_eq!(SessionEvent::tag_of_code(10), None);
 }

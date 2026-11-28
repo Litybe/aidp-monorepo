@@ -219,6 +219,9 @@ pub struct SessionRecord {
     /// The CLI's cost *estimate* — informational on a subscription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// `costUsd` when the daemon last relaunched the session: the CLI reports its cost per process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_base_usd: Option<f64>,
     #[serde(default)]
     pub turns: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2015,11 +2018,11 @@ impl SessionManager {
                 duration_ms,
             } => {
                 live.last_turn_error.store(is_error, Ordering::SeqCst);
-                let auto_close = self
+                let (auto_close, relaunched) = self
                     .update(id, |r| {
                         r.turns += 1;
                         if let Some(c) = cost_usd {
-                            r.cost_usd = Some(c);
+                            r.cost_usd = Some(r.cost_base_usd.unwrap_or(0.0) + c);
                         }
                         if let Some(u) = &usage {
                             let acc = r.usage.get_or_insert_with(TokenUsage::default);
@@ -2035,9 +2038,12 @@ impl SessionManager {
                                 r.last_text = Some(format!("[{s}]"));
                             }
                         }
-                        r.auto_close && r.pending_question.is_none()
+                        (r.auto_close && r.pending_question.is_none(), r.resumed)
                     })
-                    .unwrap_or(false);
+                    .unwrap_or_default();
+                if relaunched && !is_error {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnCompleted, |_| {});
+                }
                 self.push_event(
                     id,
                     live,
@@ -3071,6 +3077,7 @@ impl SessionManager {
             resumed_from: req.resume_from.clone(),
             resumed: false,
             cost_usd: None,
+            cost_base_usd: None,
             turns: 0,
             last_text: None,
             pending_question: None,
@@ -3155,6 +3162,7 @@ impl SessionManager {
             let keep_stored = resuming.is_some();
             let launched = self.transition(&id, SessionEvent::Launch, |stored| {
                 if keep_stored {
+                    stored.cost_base_usd = stored.cost_usd;
                     return;
                 }
                 let (prompt, inputs, title) = (

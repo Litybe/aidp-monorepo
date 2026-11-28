@@ -55,6 +55,13 @@ impl Machine for SessionMachine {
                     ended(Orphaned)
                 }
             }
+            (Running | WaitingUser, E::TurnCompleted) => (
+                SessionMachineState {
+                    resumed: false,
+                    ..state
+                },
+                Vec::new(),
+            ),
             (Queued, E::DaemonRestarted { .. }) => moved(Queued),
             _ if state.status.is_final() => return Err(SessionReject::Terminal),
             _ => return Err(SessionReject::Illegal),
