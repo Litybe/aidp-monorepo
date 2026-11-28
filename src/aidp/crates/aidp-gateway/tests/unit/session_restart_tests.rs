@@ -18,6 +18,13 @@ const CRON_KIND: &str = "cron";
 const API_KIND: &str = "api";
 const UI_KIND: &str = "ui";
 const ENGINE_V7: &str = "v7";
+const PRESET_KIND: &str = "preset";
+const CI_KIND: &str = "ci";
+const REVIEW_KIND: &str = "review";
+const FREE_STANDING: &str = "free-standing interactive";
+const RESUMED_CHILD: &str = "interactive resumed from a session";
+const CHAINED_CHILD: &str = "interactive chained from a session";
+const REQUEUED: [&str; 3] = [FREE_STANDING, RESUMED_CHILD, CHAINED_CHILD];
 
 struct ExitingControl(ExitReason);
 
@@ -44,7 +51,36 @@ fn record_of(origin_kind: &str, edit: impl FnOnce(&mut SessionRecord)) -> Sessio
 /// Every session shape a restart meets, with the owner that recovers it, if any.
 fn categories() -> Vec<(&'static str, SessionRecord)> {
     vec![
-        ("free-standing interactive", record_of(UI_KIND, |_| {})),
+        (FREE_STANDING, record_of(UI_KIND, |_| {})),
+        (
+            RESUMED_CHILD,
+            record_of(UI_KIND, |record| {
+                record.resumed_from = Some("parent-session".to_string())
+            }),
+        ),
+        (
+            CHAINED_CHILD,
+            record_of(UI_KIND, |record| {
+                record.context_from = Some("parent-session".to_string())
+            }),
+        ),
+        (
+            "interactive that captured a workflow run",
+            record_of(UI_KIND, |record| {
+                record.workflow_run_id = Some("run-captured".to_string())
+            }),
+        ),
+        (
+            "interactive that closes itself",
+            record_of(UI_KIND, |record| record.auto_close = true),
+        ),
+        (
+            "interactive headless",
+            record_of(UI_KIND, |record| record.headless = true),
+        ),
+        ("preset", record_of(PRESET_KIND, |_| {})),
+        ("ci", record_of(CI_KIND, |_| {})),
+        ("review", record_of(REVIEW_KIND, |_| {})),
         (
             "native run stage",
             record_of(RUN_KIND, |record| {
@@ -260,8 +296,9 @@ fn project_in(workspace: &TempWorkspace, manager: &SessionManager) -> String {
     manager.projects.add(directory.to_str().unwrap()).id
 }
 
-/// A clean stop leaves only the free-standing category queued; every owned one still ends orphaned,
-/// even with a stored request and a resumable provider session.
+/// A clean stop leaves only the free-standing categories queued, a `ui` child made by `resumeFrom` or
+/// `contextFrom` included (the user launched it and it is interactive); every owned one still ends
+/// orphaned, even with a stored request and a resumable provider session.
 #[test]
 fn a_clean_shutdown_requeues_only_the_free_standing_category() {
     for (name, record) in categories() {
@@ -287,7 +324,7 @@ fn a_clean_shutdown_requeues_only_the_free_standing_category() {
         )
         .unwrap();
         manager.try_shutdown().unwrap();
-        let expected = if name == "free-standing interactive" {
+        let expected = if REQUEUED.contains(&name) {
             SessionStatus::Queued
         } else {
             SessionStatus::Orphaned
