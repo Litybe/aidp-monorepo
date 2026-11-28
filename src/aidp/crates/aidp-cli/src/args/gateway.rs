@@ -49,6 +49,7 @@ pub fn parse_workspace_spec(spec: &str) -> Result<WorkspaceRequest, String> {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Op {
     /// Run the gateway daemon (sessions, automations, HTTP API + SSE).
     Serve {
