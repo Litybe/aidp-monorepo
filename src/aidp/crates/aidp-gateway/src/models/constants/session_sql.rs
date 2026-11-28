@@ -24,14 +24,14 @@ pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 /// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
 pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
-pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT rowid, ?2, ?3 FROM sessions WHERE id = ?1";
-pub const SELECT_SESSION_COLD: &str = "SELECT prompt, inputs FROM session_cold WHERE session = (SELECT rowid FROM sessions WHERE id = ?1)";
+pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT num, ?2, ?3 FROM sessions WHERE id = ?1";
+pub const SELECT_SESSION_COLD: &str = "SELECT prompt, inputs FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const DELETE_SESSION_COLD: &str =
-    "DELETE FROM session_cold WHERE session = (SELECT rowid FROM sessions WHERE id = ?1)";
-pub const SELECT_SESSION: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.rowid WHERE s.id = ?1";
+    "DELETE FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.num WHERE s.id = ?1";
 pub const SESSION_EXISTS: &str = "SELECT 1 FROM sessions WHERE id = ?1";
 pub const DELETE_SESSION: &str = "DELETE FROM sessions WHERE id = ?1";
-pub const SELECT_OPEN_SESSIONS: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.rowid WHERE s.is_final = 0 ORDER BY s.started_at";
+pub const SELECT_OPEN_SESSIONS: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.num WHERE s.is_final = 0 ORDER BY s.started_at";
 pub const COUNT_SESSIONS: &str = "SELECT COUNT(*) FROM sessions";
 pub const SELECT_ORPHANED_IDS: &str =
     "SELECT id FROM sessions WHERE status = 'orphaned' ORDER BY id";
@@ -41,12 +41,13 @@ pub const WORKSPACE_IN_USE: &str =
 /// `kind` of the journal rows written for sessions.
 pub const TRANSITION_KIND_SESSION: i64 = 1;
 pub const INSERT_TRANSITION: &str = "INSERT INTO transitions (kind, entity, seq, event, to_state, at_ms) \
-SELECT ?1, rowid, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND entity = sessions.rowid), 0) + 1, ?3, ?4, ?5 FROM sessions WHERE id = ?2";
-pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2) ORDER BY seq";
-pub const DELETE_TRANSITIONS: &str = "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2)";
+SELECT ?1, num, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND entity = sessions.num), 0) + 1, ?3, ?4, ?5 FROM sessions WHERE id = ?2";
+pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2) ORDER BY seq";
+pub const DELETE_TRANSITIONS: &str =
+    "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2)";
 /// Days after `ended_at` before a final session loses its prompt, inputs, journal and events.
 pub const SESSION_DETAIL_RETENTION_DAYS: i64 = 30;
 /// Most sessions whose detail one start purges.
 pub const SESSION_PURGE_BATCH: usize = 200;
 /// Final, unpinned sessions ended before `?1` that still hold cold detail, oldest first; `started_at` bounds the scan with `sessions_recent`.
-pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE started_at < ?1 AND is_final = 1 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 AND EXISTS (SELECT 1 FROM session_cold WHERE session = sessions.rowid) ORDER BY started_at LIMIT ?2";
+pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE started_at < ?1 AND is_final = 1 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 AND EXISTS (SELECT 1 FROM session_cold WHERE session = sessions.num) ORDER BY started_at LIMIT ?2";
