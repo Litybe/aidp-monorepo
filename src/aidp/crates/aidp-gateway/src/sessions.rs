@@ -3613,5 +3613,9 @@ mod session_fake_provider_tests;
 mod session_shutdown_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/session_restart_tests.rs"]
+mod session_restart_tests;
+
+#[cfg(test)]
 #[path = "../tests/unit/session_agent_contract_tests.rs"]
 mod session_agent_contract_tests;
