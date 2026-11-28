@@ -120,3 +120,7 @@ impl ProcessRunner for ClaudeProcessRunner {
         Ok(Box::new(ClaudeSpawnedChild::new(child)))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_runner_tests.rs"]
+mod claude_runner_tests;
