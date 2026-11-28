@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
@@ -53,6 +53,7 @@ type Decide = dyn Fn(&Call) -> Behaviour + Send + Sync;
 
 /// Provider that plays [`Behaviour`] per launch and records every [`Call`].
 pub struct ScriptedProvider {
+    me: Weak<ScriptedProvider>,
     decide: Box<Decide>,
     plan_json: Option<String>,
     plans_by_label: BTreeMap<String, String>,
@@ -66,7 +67,8 @@ impl ScriptedProvider {
         plan_json: Option<&str>,
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Arc::new(ScriptedProvider {
+        Arc::new_cyclic(|me| ScriptedProvider {
+            me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
             plans_by_label: BTreeMap::new(),
@@ -89,7 +91,8 @@ impl ScriptedProvider {
         plans_by_label: &[(&str, &str)],
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Arc::new(ScriptedProvider {
+        Arc::new_cyclic(|me| ScriptedProvider {
+            me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
             plans_by_label: plans_by_label
@@ -182,18 +185,21 @@ impl AgentProvider for ScriptedProvider {
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
-        let call = self.record(&spec.prompt);
-        let mut behaviour = (self.decide)(&call);
+        let provider = self.me.upgrade().expect("the provider outlives its agents");
         let asked = spec.permission_mode.as_wire_str().to_string();
-        let refusal = self
-            .refusal
-            .lock()
-            .expect("refusal lock")
-            .clone()
-            .filter(|refusal| !refusal.bypass_only || asked == BYPASS_MODE);
-        let reported = refusal.map_or(asked.clone(), |refusal| refusal.shown);
-        behaviour.hang |= reported != asked && asked == BYPASS_MODE;
-        FakeProvider::new(self.script_for(&call, &behaviour, &reported)).start(spec)
+        FakeProvider::new(FakeScript::new()).start_on_prompt(spec, move |prompt| {
+            let call = provider.record(prompt);
+            let mut behaviour = (provider.decide)(&call);
+            let refusal = provider
+                .refusal
+                .lock()
+                .expect("refusal lock")
+                .clone()
+                .filter(|refusal| !refusal.bypass_only || asked == BYPASS_MODE);
+            let reported = refusal.map_or(asked.clone(), |refusal| refusal.shown);
+            behaviour.hang |= reported != asked && asked == BYPASS_MODE;
+            provider.script_for(&call, &behaviour, &reported)
+        })
     }
 }
 

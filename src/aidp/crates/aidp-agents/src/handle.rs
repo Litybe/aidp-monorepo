@@ -19,6 +19,11 @@ pub trait AgentControl: Send + Sync {
         Err(AgentError::UnsupportedControl)
     }
 
+    /// Sends the session's first user message; a plain message unless the provider words it differently.
+    fn send_prompt(&self, text: &str) -> Result<(), AgentError> {
+        self.send_message(text, &[])
+    }
+
     /// Interrupts the current turn, keeping the session alive.
     fn interrupt(&self) -> Result<(), AgentError> {
         Err(AgentError::UnsupportedControl)

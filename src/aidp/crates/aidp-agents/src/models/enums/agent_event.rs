@@ -44,6 +44,11 @@ pub enum AgentEvent {
         id: String,
         questions: serde_json::Value,
     },
+    /// The same question raised again as a request answerable by `id`; the host attaches it to a pending question or asks it.
+    QuestionRequest {
+        id: String,
+        questions: serde_json::Value,
+    },
     /// The agent's whole task list after a change.
     TasksChanged {
         tasks: Vec<AgentTask>,

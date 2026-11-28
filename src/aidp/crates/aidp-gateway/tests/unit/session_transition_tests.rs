@@ -186,6 +186,7 @@ fn question() -> PendingQuestion {
         tool_use_id: QUESTION_TOOL_USE_ID.to_string(),
         questions: json!([]),
         permission_request_id: None,
+        control_request_id: None,
     }
 }
 

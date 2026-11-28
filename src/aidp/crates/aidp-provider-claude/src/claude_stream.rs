@@ -250,26 +250,16 @@ impl ClaudeStreamNormalizer {
             events.push(AgentEvent::PermissionRequest { id, tool, input });
             return events;
         }
-        let mut pending = lock(&self.questions);
-        match pending
-            .iter_mut()
-            .rev()
-            .find(|state| state.control_request_id.is_none())
-        {
-            Some(state) => state.control_request_id = Some(id),
-            None => {
-                let questions = input
-                    .get(FIELD_QUESTIONS)
-                    .cloned()
-                    .unwrap_or_else(|| json!([]));
-                pending.push(ClaudeQuestionState {
-                    id: id.clone(),
-                    control_request_id: Some(id.clone()),
-                    questions: questions.clone(),
-                });
-                events.push(AgentEvent::Question { id, questions });
-            }
-        }
+        let questions = input
+            .get(FIELD_QUESTIONS)
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        lock(&self.questions).push(ClaudeQuestionState {
+            id: id.clone(),
+            control_request_id: Some(id.clone()),
+            questions: questions.clone(),
+        });
+        events.push(AgentEvent::QuestionRequest { id, questions });
         events
     }
 
@@ -284,11 +274,17 @@ impl ClaudeStreamNormalizer {
     }
 
     fn events_for_message(&mut self, message: &Value) -> Vec<AgentEvent> {
+        if let Value::String(line) = message {
+            return vec![AgentEvent::Log { line: line.clone() }];
+        }
         match field_as(message, FIELD_TYPE) {
             Some(StreamMessageType::System) => system_events(message),
             Some(StreamMessageType::Assistant) => self.assistant_events(message),
             Some(StreamMessageType::User) => self.user_events(message),
-            Some(StreamMessageType::Result) => vec![result_event(message)],
+            Some(StreamMessageType::Result) => {
+                lock(&self.questions).clear();
+                vec![result_event(message)]
+            }
             Some(StreamMessageType::RateLimitEvent) => rate_limit_events(message),
             Some(StreamMessageType::ControlRequest) => self.control_request_events(message),
             _ => vec![AgentEvent::Raw(message.clone())],

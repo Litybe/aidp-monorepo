@@ -63,6 +63,7 @@ const FIELD_REUSED: &str = "reused";
 const FEATURE_INPUT: &str = "feature";
 const AUTO_TITLE_MAX_CHARS: usize = 60;
 const INPUT_CLOSED: &str = "session input closed";
+const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
 const ATTACHMENTS_FIELD: &str = "attachments";
 const MISSING_RESUME_ID_MESSAGE: &str = "resumeFrom is required when external is true";
 /// Bus event published once a ticket worktree is ready for a session.
@@ -162,6 +163,9 @@ pub struct PendingQuestion {
     pub questions: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_request_id: Option<String>,
+    /// The request of an `AskUserQuestion` asked through the permission channel: its answers reply to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_request_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -352,6 +356,7 @@ fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnswer> {
                 other => vec![other.as_str().unwrap_or_default().to_string()],
             };
             Some(AgentAnswer {
+                index,
                 question: text.to_string(),
                 labels,
                 note: reply["note"].as_str().map(str::to_string),
@@ -903,15 +908,21 @@ fn build_prompt(req: &StartRequest, engine: &str, generation: &str) -> String {
 }
 
 /// The requested mode, else `default`; a headless launch runs `dontAsk` instead of `default`.
-fn launch_permission_mode(requested: Option<&str>, headless: bool) -> PermissionMode {
-    let requested = requested
-        .filter(|mode| !mode.is_empty())
-        .and_then(PermissionMode::parse);
-    if headless {
+fn launch_permission_mode(
+    requested: Option<&str>,
+    headless: bool,
+) -> anyhow::Result<PermissionMode> {
+    let requested = match requested.filter(|mode| !mode.is_empty()) {
+        Some(mode) => {
+            Some(PermissionMode::parse(mode).ok_or_else(|| invalid_permission_mode(mode))?)
+        }
+        None => None,
+    };
+    Ok(if headless {
         PermissionMode::headless(requested)
     } else {
         requested.unwrap_or_default()
-    }
+    })
 }
 
 /// Permission modes a launch may request.
@@ -935,10 +946,14 @@ pub const EFFORTS: &[&str] = &[
 
 /// Reject a `permissionMode` outside [`PERMISSION_MODES`].
 pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
-    if PermissionMode::parse(v).is_some() {
-        return Ok(());
+    match PermissionMode::parse(v) {
+        Some(_) => Ok(()),
+        None => Err(invalid_permission_mode(v)),
     }
-    bail!(
+}
+
+fn invalid_permission_mode(v: &str) -> anyhow::Error {
+    anyhow!(
         "permissionMode must be one of: {} (got {:?})",
         PERMISSION_MODES.join(", "),
         v
@@ -1343,6 +1358,10 @@ impl SessionManager {
                     tool,
                     input,
                 }) => self.queue_permission_request(id, live, request_id, tool, input),
+                Ok(AgentEvent::QuestionRequest {
+                    id: request_id,
+                    questions,
+                }) => self.queue_question_request(id, live, request_id, questions),
                 Ok(event) => {
                     summary_stale |= self.apply_agent_event(id, live, event);
                     if summary_stale && renames_task {
@@ -1359,13 +1378,17 @@ impl SessionManager {
         }
     }
 
-    /// Asks the live agent to stop; a no-op once it has exited.
+    /// Ends the live agent's input; a provider that cannot is cancelled instead.
     fn close_input(live: &Live) {
         if let Some(handle) = lock(&live.handle).as_ref() {
-            let _ = handle.close_input();
+            if let Err(error) = handle.close_input() {
+                warn!("cannot close the agent input, cancelling the agent instead: {error}");
+                let _ = handle.cancel();
+            }
         }
     }
 
+    /// Asks the live agent to stop; a no-op once it has exited.
     fn cancel_agent(live: &Live) -> anyhow::Result<()> {
         if let Some(handle) = lock(&live.handle).as_ref() {
             handle.cancel()?;
@@ -1637,6 +1660,47 @@ impl SessionManager {
         }
     }
 
+    /// Attaches a question raised as a request to the one already pending, else asks it.
+    fn queue_question_request(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        request_id: String,
+        questions: Value,
+    ) {
+        let known = self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.is_some());
+        if known {
+            self.update(id, |record| {
+                if let Some(question) = record.pending_question.as_mut() {
+                    question.control_request_id = Some(request_id.clone());
+                }
+            });
+            return;
+        }
+        let asked = self.ask_question(
+            id,
+            PendingQuestion {
+                tool_use_id: request_id.clone(),
+                questions: questions.clone(),
+                permission_request_id: None,
+                control_request_id: Some(request_id.clone()),
+            },
+        );
+        if !asked {
+            return;
+        }
+        self.push_event(
+            id,
+            live,
+            json!({ "kind": SessionEventKind::Question, "toolUseId": request_id, "questions": questions }),
+        );
+        if let Some(record) = self.snapshot(id) {
+            self.bus.emit(EVENT_QUESTION, Self::summary(&record));
+        }
+    }
+
     fn queue_permission_request(
         self: &Arc<Self>,
         id: &str,
@@ -1702,6 +1766,7 @@ impl SessionManager {
                 tool_use_id: request.id.clone(),
                 questions: questions.clone(),
                 permission_request_id: Some(request.id.clone()),
+                control_request_id: None,
             },
         );
         if !asked {
@@ -1831,6 +1896,7 @@ impl SessionManager {
                         tool_use_id: tool_id.clone(),
                         questions: questions.clone(),
                         permission_request_id: None,
+                        control_request_id: None,
                     },
                 );
                 if !asked {
@@ -1970,7 +2036,9 @@ impl SessionManager {
             AgentEvent::Raw(raw) => {
                 self.push_event(id, live, json!({ "kind": SessionEventKind::Raw, "raw": raw }))
             }
-            AgentEvent::PermissionRequest { .. } | AgentEvent::Exited { .. } => {}
+            AgentEvent::PermissionRequest { .. }
+            | AgentEvent::QuestionRequest { .. }
+            | AgentEvent::Exited { .. } => {}
         }
         false
     }
@@ -2541,6 +2609,13 @@ impl SessionManager {
         mut req: StartRequest,
         existing: Option<QueuedLaunch>,
     ) -> anyhow::Result<Launch> {
+        AgentSpec {
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            ..AgentSpec::default()
+        }
+        .validate_policy()?;
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
                 let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
@@ -2561,24 +2636,6 @@ impl SessionManager {
         let mcp_configuration = self
             .mcp_configurations
             .resolve(req.mcp_config_id.as_deref())?;
-        let (provider, launch_model) = self.resolve_launch_provider(
-            req.model.as_deref().filter(|m| !m.is_empty()),
-            req.provider.as_deref().filter(|p| !p.is_empty()),
-        )?;
-        let profile = SessionProfile::from_env(&req.env);
-        let allowed_push_branch = req
-            .env
-            .get(ALLOWED_PUSH_BRANCH_ENV)
-            .filter(|_| profile == SessionProfile::Autonomous)
-            .cloned();
-        provider.validate_spec(&AgentSpec {
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
-            autonomous: profile == SessionProfile::Autonomous,
-            allowed_push_branch: allowed_push_branch.clone(),
-            ..AgentSpec::default()
-        })?;
         let project = self.projects.get(&req.project_id).ok_or_else(|| {
             crate::session_error::SessionError::NotFound("project not found".to_string())
         })?;
@@ -2622,6 +2679,10 @@ impl SessionManager {
         if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
             validate_model(m)?;
         }
+        let (provider, launch_model) = self.resolve_launch_provider(
+            req.model.as_deref().filter(|m| !m.is_empty()),
+            req.provider.as_deref().filter(|p| !p.is_empty()),
+        )?;
         let resume_session_id = self.resume_session_id(&provider, &req, &project)?;
 
         let id = existing
@@ -2691,8 +2752,22 @@ impl SessionManager {
         } else {
             format!("{prompt}\n\n{chain_block}")
         };
-        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless);
+        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless)?;
         let mode = permission_mode.as_wire_str().to_string();
+        let profile = SessionProfile::from_env(&req.env);
+        let allowed_push_branch = req
+            .env
+            .get(ALLOWED_PUSH_BRANCH_ENV)
+            .filter(|_| profile == SessionProfile::Autonomous)
+            .cloned();
+        provider.validate_spec(&AgentSpec {
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch: allowed_push_branch.clone(),
+            ..AgentSpec::default()
+        })?;
         let origin = req
             .origin
             .clone()
@@ -2887,7 +2962,6 @@ impl SessionManager {
             mcp_configuration,
             additional_mcp_configuration,
             work_dir: workspace.path.clone(),
-            prompt: prompt.clone(),
             model: launch_model,
             effort: req.effort.clone(),
             env: extra_env.iter().cloned().collect(),
@@ -2956,7 +3030,15 @@ impl SessionManager {
                 mgr.finish(&id2, &live2, code);
             });
         }
+        self.send_initial_prompt(&id, &live, &prompt);
         Ok(Launch::Started(Box::new(rec)))
+    }
+
+    /// Sends the first prompt once the session is live; a failure becomes an error event.
+    fn send_initial_prompt(&self, id: &str, live: &Live, prompt: &str) {
+        if let Err(error) = Self::with_agent(live, |handle| handle.send_prompt(prompt)) {
+            self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("{INITIAL_PROMPT_FAILED}: {error}") }));
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<SessionRecord> {
@@ -3255,8 +3337,9 @@ impl SessionManager {
             body.get("answers").filter(|a| a.is_object()),
         ) {
             let answered = agent_answers(&pq.questions, answers);
+            let answered_id = pq.control_request_id.as_deref().unwrap_or(&pq.tool_use_id);
             Self::with_agent(&live, |handle| {
-                handle.answer_question(&pq.tool_use_id, &answered)
+                handle.answer_question(answered_id, &answered)
             })?;
             self.push_event(
                 id,
@@ -3305,12 +3388,10 @@ impl SessionManager {
             }
             return self.cancel_unlaunched(id);
         };
+        Self::close_input(&live);
         let effects = match self.transition_best_effort(id, SessionEvent::Cancel, |_| {}) {
             Some(Ok(effects)) => effects,
-            _ => {
-                Self::close_input(&live);
-                return Ok(());
-            }
+            _ => return Ok(()),
         };
         if kills_agent(&effects) {
             let attached = lock(&live.handle).is_some();
@@ -3319,8 +3400,6 @@ impl SessionManager {
                 let exited = SessionEvent::Exited { success: false };
                 let _ = self.transition_best_effort(id, exited, |_| {});
             }
-        } else {
-            Self::close_input(&live);
         }
         self.emit_updated(id);
         Ok(())
@@ -3501,3 +3580,7 @@ mod session_fake_provider_tests;
 #[cfg(test)]
 #[path = "../tests/unit/session_shutdown_tests.rs"]
 mod session_shutdown_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_agent_contract_tests.rs"]
+mod session_agent_contract_tests;

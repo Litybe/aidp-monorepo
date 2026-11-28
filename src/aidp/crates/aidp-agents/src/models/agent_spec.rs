@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::constants::launch_policy::{
+    DENY_ALL_TOOLS, INVALID_DENY_RULE, PLAIN_RULE_PUNCTUATION, UNSUPPORTED_MCP_DEFINITIONS,
+};
+use super::enums::agent_error::AgentError;
 use super::enums::permission_mode::PermissionMode;
 
 /// Everything a provider needs to start one agent, in provider-neutral terms.
 #[derive(Debug, Clone, Default)]
 pub struct AgentSpec {
     pub work_dir: PathBuf,
-    /// The first user message; sent once the agent is up.
-    pub prompt: String,
     /// System-prompt additions.
     pub persona: Option<String>,
     /// The resolved model id.
@@ -38,4 +40,42 @@ pub struct AgentSpec {
     pub autonomous: bool,
     /// The one branch an autonomous agent may push.
     pub allowed_push_branch: Option<String>,
+}
+
+fn is_plain_rule(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || PLAIN_RULE_PUNCTUATION.contains(&character)
+        })
+}
+
+impl AgentSpec {
+    /// Refuses MCP server definitions and deny rules carrying permission-pattern syntax, for any provider.
+    pub fn validate_policy(&self) -> Result<(), AgentError> {
+        if self
+            .mcp_servers
+            .as_ref()
+            .is_some_and(|servers| !servers.is_empty())
+        {
+            return Err(AgentError::Config(UNSUPPORTED_MCP_DEFINITIONS.to_string()));
+        }
+        let denied_mcp_tool = |server: &String, tools: &Vec<String>| {
+            !is_plain_rule(server)
+                || tools
+                    .iter()
+                    .any(|tool| tool != DENY_ALL_TOOLS && !is_plain_rule(tool))
+        };
+        if self
+            .denied_shell_commands
+            .iter()
+            .any(|command| !is_plain_rule(command))
+            || self
+                .denied_mcp_tools
+                .iter()
+                .any(|(server, tools)| denied_mcp_tool(server, tools))
+        {
+            return Err(AgentError::Config(INVALID_DENY_RULE.to_string()));
+        }
+        Ok(())
+    }
 }
