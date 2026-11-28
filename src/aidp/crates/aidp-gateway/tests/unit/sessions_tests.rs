@@ -1920,6 +1920,9 @@ fn the_dequeued_launch_starts_the_queued_session_itself() {
     );
     assert_eq!(queue_rows(&manager), 0);
     assert_eq!(manager.queue_depth(), 0);
+    until("the dequeued event", || {
+        !dequeued_events(&manager).is_empty()
+    });
     let events = dequeued_events(&manager);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["queueId"], queued_id.as_str());
