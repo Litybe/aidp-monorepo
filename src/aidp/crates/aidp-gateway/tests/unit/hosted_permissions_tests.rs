@@ -242,6 +242,9 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
                 AgentEvent::PermissionRequest { id, tool, input } => {
                     manager.queue_permission_request(&session_id, &live, id, tool, input)
                 }
+                AgentEvent::QuestionRequest { id, questions } => {
+                    manager.queue_question_request(&session_id, &live, id, questions)
+                }
                 other => {
                     manager.apply_agent_event(&session_id, &live, other);
                 }

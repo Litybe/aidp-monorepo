@@ -4,12 +4,15 @@ use std::thread::JoinHandle;
 
 use aidp_agents::{AgentControl, AgentError, AgentImage, ExitReason};
 
+/// What a scripted agent does with each message it receives.
+pub(crate) type MessageHook = Box<dyn Fn(&str) + Send + Sync>;
+
 /// Controls of a scripted agent: cancel flag and worker thread.
 pub(crate) struct FakeControl {
     pub(crate) cancelled: Arc<AtomicBool>,
     pub(crate) worker: Mutex<Option<JoinHandle<ExitReason>>>,
     pub(crate) outcome: Mutex<Option<ExitReason>>,
-    pub(crate) on_message: Option<Box<dyn Fn(&str) + Send + Sync>>,
+    pub(crate) on_message: Option<MessageHook>,
 }
 
 impl AgentControl for FakeControl {
