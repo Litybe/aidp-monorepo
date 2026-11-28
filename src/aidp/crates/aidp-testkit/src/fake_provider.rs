@@ -13,7 +13,6 @@ use crate::fake_provider_script::FakeStep;
 use crate::models::fake_control::{FakeControl, MessageHook};
 pub use crate::models::fake_provider::FakeProvider;
 
-const PROVIDER_ID: &str = "fake";
 const CANCEL_POLL: Duration = Duration::from_millis(5);
 
 /// Sleeps in short slices; returns false when cancelled meanwhile.
@@ -80,7 +79,7 @@ fn finish(sender: &Sender<AgentEvent>, code: Option<i32>, reason: ExitReason) ->
 
 impl AgentProvider for FakeProvider {
     fn id(&self) -> &str {
-        PROVIDER_ID
+        &self.id
     }
 
     fn capabilities(&self) -> Capabilities {
