@@ -43,7 +43,7 @@ fn view(run_id: &str, status: &str) -> NativeColumns {
         is_final: status != "running",
         ended_at: None,
         json: format!(
-            "{{\"runId\":\"{run_id}\",\"status\":\"{status}\",\"assumptions\":[{{\"a\":1}}],\"stages\":[{{\"name\":\"plan\",\"signals\":{{\"big\":true}}}}],\"request\":{{\"projectId\":\"p\",\"templateId\":\"dev\"}}}}"
+            "{{\"runId\":\"{run_id}\",\"status\":\"{status}\",\"assumptions\":[{{\"a\":1}}],\"stages\":[{{\"name\":\"plan\",\"signals\":{{\"big\":true}}}}],\"request\":{{\"projectId\":\"p\",\"templateId\":\"dev\",\"ticket\":\"AB-1\",\"target\":\"AB-2\",\"provider\":\"codex\",\"permissionMode\":\"plan\",\"headless\":true,\"model\":\"big\",\"mcpServers\":[{{\"name\":\"x\"}}],\"inputs\":{{\"route\":\"art\",\"feature\":\"F-1\",\"prompt\":\"long text\"}}}}}}"
         ),
     }
 }
@@ -171,8 +171,12 @@ fn a_purged_run_keeps_its_summary_stage_rows_and_costs_and_loses_its_detail() {
     let view: serde_json::Value = serde_json::from_str(record.native.as_deref().unwrap()).unwrap();
     assert_eq!(view["detailPurged"], true);
     assert_eq!(view["status"], "done");
-    assert!(view.get("assumptions").is_none() && view.get("request").is_none());
-    assert!(view["stages"][0].get("signals").is_none());
+    assert!(view.get("assumptions").is_none());
+    assert_eq!(view["stages"][0]["signals"]["big"], true);
+    assert_eq!(
+        view["request"],
+        serde_json::json!({"projectId":"p","templateId":"dev","ticket":"AB-1","target":"AB-2","provider":"codex","permissionMode":"plan","headless":true,"inputs":{"route":"art","feature":"F-1"}})
+    );
     let counts: (i64, i64, i64) = database
         .read(|connection| {
             Ok(connection.query_row(
@@ -182,7 +186,7 @@ fn a_purged_run_keeps_its_summary_stage_rows_and_costs_and_loses_its_detail() {
             )?)
         })
         .unwrap();
-    assert_eq!(counts, (0, 1, 0));
+    assert_eq!(counts, (1, 1, 0));
 }
 
 #[test]
@@ -219,7 +223,28 @@ fn a_write_never_brings_the_cold_row_of_a_purged_run_back() {
             )?)
         })
         .unwrap();
-    assert_eq!(cold, 0);
+    assert_eq!(cold, 1);
+}
+
+#[test]
+fn purging_bumps_the_revision_and_the_update_instant() {
+    let database = database_with_runs();
+    let read = || -> (i64, i64) {
+        database
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT revision, updated_at_ms FROM runs WHERE run_id = ?1",
+                    [OLD],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .unwrap()
+    };
+    let before = read();
+    purge_details(&database, CUTOFF_MS, 10).unwrap();
+    let after = read();
+    assert_eq!(after.0, before.0 + 1);
+    assert!(after.1 > before.1);
 }
 
 #[test]

@@ -52,3 +52,28 @@ pub fn stored_state_json(anchor: &Path, run_id: &str) -> serde_json::Value {
         .expect("the run is stored");
     serde_json::to_value(&record.state).expect("serialize the run state")
 }
+
+/// The daemon view `view_json` of a done run as the listing returns it after the run's detail was purged.
+pub fn purged_view_json(view_json: &str) -> anyhow::Result<String> {
+    let database = aidp_state::StateDb::open_in_memory()?;
+    let run_id = serde_json::from_str::<serde_json::Value>(view_json)?["runId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let state = RunState {
+        run_id,
+        ..Default::default()
+    };
+    let columns = NativeColumns {
+        status: "done".into(),
+        is_final: true,
+        ended_at: Some("2020-01-01T00:00:00Z".into()),
+        json: view_json.to_string(),
+    };
+    save_in(&database, &state, Some(&columns))?;
+    super::purge_details(&database, i64::MAX, 1)?;
+    super::list_summaries(&database, &Default::default())?
+        .into_iter()
+        .find_map(|summary| summary.native)
+        .ok_or_else(|| anyhow::anyhow!("the purged run has no view"))
+}
