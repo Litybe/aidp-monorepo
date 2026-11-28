@@ -402,13 +402,9 @@ impl TicketStore {
         self.database.write(|transaction| {
             let keys: Vec<String> = {
                 let mut statement = transaction.prepare_cached(SELECT_ARCHIVABLE)?;
-                let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
-                let mut keys = Vec::new();
-                for data in rows {
-                    if let Ok(ticket) = serde_json::from_str::<Ticket>(&data?) {
-                        keys.push(ticket.key);
-                    }
-                }
+                let keys = statement
+                    .query_map([cutoff], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
                 keys
             };
             let mut archived = 0usize;
@@ -555,3 +551,7 @@ mod store_tests;
 #[cfg(test)]
 #[path = "../tests/unit/ticket_storage_tests.rs"]
 mod ticket_storage_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_plan_tests.rs"]
+mod ticket_plan_tests;
