@@ -72,7 +72,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
     let legacy_runs = aidp_core::run::database_for(None, workspace_root)
         .ok()
         .and_then(|database| {
-            aidp_core::run::list(
+            aidp_core::run::list_summaries(
                 &database,
                 &aidp_core::models::run_record::RunFilter {
                     workspace_root: Some(workspace_root.to_string_lossy().into_owned()),
@@ -84,7 +84,7 @@ pub fn collect_vault_status(workspace_root: &Path, explicit: Option<&Path>) -> V
         .map_or(0, |found| {
             found
                 .iter()
-                .filter(|record| record.state.vault_root.is_none())
+                .filter(|record| record.vault_root.is_none())
                 .count()
         });
 

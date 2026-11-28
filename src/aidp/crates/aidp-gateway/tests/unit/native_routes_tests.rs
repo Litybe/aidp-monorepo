@@ -354,3 +354,39 @@ fn the_run_listings_and_the_detail_answer_with_the_views_the_stores_hold() {
         .collect();
     assert_eq!(settled, vec![expected[0].clone()]);
 }
+
+#[test]
+fn the_run_listings_and_the_detail_do_not_read_the_stored_state_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let first = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let expected = serde_json::to_value(first.view()).unwrap();
+    manager
+        .deps()
+        .database()
+        .unwrap()
+        .write(|transaction| Ok(transaction.execute("UPDATE runs SET data = 'unreadable'", [])?))
+        .unwrap();
+
+    assert_eq!(manager.list().len(), 2);
+    assert_eq!(manager.list_unsettled().open.len(), 2);
+    let read = handle(
+        &manager,
+        &Method::Get,
+        "/api/runs/20260101-000000-aaaa",
+        &Value::Null,
+    )
+    .unwrap();
+    assert_eq!(read.body, expected);
+}
