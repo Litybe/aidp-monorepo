@@ -1,4 +1,4 @@
-//! `GET /api/claude-sessions` and `/api/projects/:id/claude-sessions` over a fixture home.
+//! `GET /api/external-sessions` and `/api/projects/:id/external-sessions`, plus their `claude-sessions` aliases, over a fixture home.
 
 use aidp_gateway::http::{serve_on, HttpConfig};
 use aidp_testkit::{EnvGuard, TempWorkspace};
@@ -99,6 +99,7 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
         json!([
             {
                 "id": "new",
+                "provider": "claude",
                 "cwd": other,
                 "gitBranch": "main",
                 "firstPrompt": "second",
@@ -110,6 +111,7 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
             },
             {
                 "id": "old",
+                "provider": "claude",
                 "cwd": project,
                 "gitBranch": "main",
                 "firstPrompt": "first",
@@ -123,7 +125,14 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
     );
     assert_eq!(
         get(port, &format!("/api/projects/{id}/claude-sessions")),
-        json!([{ "id": "old", "firstPrompt": "first", "modified": OLD_MODIFIED }])
+        json!([{ "id": "old", "firstPrompt": "first", "modified": OLD_MODIFIED, "provider": "claude" }])
     );
+    for neutral in [
+        "/api/external-sessions".to_string(),
+        format!("/api/projects/{id}/external-sessions"),
+    ] {
+        let legacy = neutral.replace("external-sessions", "claude-sessions");
+        assert_eq!(get(port, &neutral), get(port, &legacy));
+    }
     handle.stop();
 }

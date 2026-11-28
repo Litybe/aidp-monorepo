@@ -700,7 +700,10 @@ fn provider_session_id_reads_the_legacy_key_and_writes_both() {
     let mut value = serde_json::to_value(sample_record()).expect("serialize");
     value[LEGACY_SESSION_ID_KEY] = SESSION_ID_VALUE.into();
     let old: SessionRecord = serde_json::from_value(value).expect("old row");
-    assert_eq!(old.session_id_for_resume().as_deref(), Some(SESSION_ID_VALUE));
+    assert_eq!(
+        old.session_id_for_resume().as_deref(),
+        Some(SESSION_ID_VALUE)
+    );
     let mut rec = sample_record();
     rec.provider_session_id = Some(SESSION_ID_VALUE.to_string());
     rec.claude_session_id = Some(SESSION_ID_VALUE.to_string());
