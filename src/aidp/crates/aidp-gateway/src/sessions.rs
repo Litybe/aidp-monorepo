@@ -2434,6 +2434,8 @@ impl SessionManager {
         })
     }
 
+    /// try_shutdown kills the agent then marks it orphaned, and this races that mark.
+    /// Only an unsuccessful exit during shutdown orphans; a successful one stays done.
     fn finish(self: &Arc<Self>, id: &str, live: &Live, code: Option<i32>) {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
@@ -2443,7 +2445,7 @@ impl SessionManager {
             r.ended_at.get_or_insert_with(now_iso);
             r.pending_question = None;
         };
-        let ended = if self.shutting_down.load(Ordering::SeqCst) {
+        let ended = if !success && self.shutting_down.load(Ordering::SeqCst) {
             SessionEvent::DaemonRestarted { resumable: false }
         } else {
             SessionEvent::Exited { success }
