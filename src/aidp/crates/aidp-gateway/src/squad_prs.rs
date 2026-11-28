@@ -414,7 +414,7 @@ pub fn active_phases(flows: Option<&FlowEngine>) -> BTreeMap<String, String> {
     flows
         .map(|engine| {
             engine
-                .list(None, None)
+                .list_active()
                 .into_iter()
                 .filter(|entry| !entry.status.is_terminal())
                 .map(|entry| {

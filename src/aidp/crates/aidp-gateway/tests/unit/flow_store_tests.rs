@@ -394,6 +394,7 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
 const CUTOFF: &str = "2026-02-01T00:00:00Z";
 const LONG_AGO: &str = "2026-01-01T00:00:00Z";
 const RECENT: &str = "2026-03-01T00:00:00Z";
+const PLAN_SQL_PREFIX: &str = "EXPLAIN QUERY PLAN ";
 
 fn journal_line(text: &str) -> JournalLine {
     JournalLine {
@@ -402,6 +403,20 @@ fn journal_line(text: &str) -> JournalLine {
         actor: None,
         id: None,
     }
+}
+
+fn plan_of(store: &FlowStore, sql: &str) -> String {
+    store
+        .database()
+        .unwrap()
+        .read(|connection| {
+            let mut statement = connection.prepare(&format!("{PLAN_SQL_PREFIX}{sql}"))?;
+            let details = statement
+                .query_map(params![CUTOFF, 10], |row| row.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(details.join(" | "))
+        })
+        .unwrap()
 }
 
 #[test]
@@ -492,4 +507,27 @@ fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_def
     store.save_state(REPO, &rerun, RECENT).unwrap();
     assert!(!store.detail_purged(KEY));
     assert_eq!(store.load_state(REPO, KEY).unwrap(), rerun);
+}
+
+#[test]
+fn the_active_and_purge_reads_use_their_partial_indexes() {
+    let root = TempWorkspace::new("flow-store-plans");
+    let store = store(&root);
+    store
+        .save_state(REPO, &state(KEY, FlowStatus::Running), NOW)
+        .unwrap();
+    assert!(plan_of(&store, SELECT_PURGEABLE_FLOWS).contains("flows_purgeable"));
+    let active = store
+        .database()
+        .unwrap()
+        .read(|connection| {
+            let mut statement =
+                connection.prepare(&format!("{PLAN_SQL_PREFIX}{SELECT_ACTIVE_FLOWS}"))?;
+            let details = statement
+                .query_map([], |row| row.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(details.join(" | "))
+        })
+        .unwrap();
+    assert!(active.contains("flows_active"), "{active}");
 }
