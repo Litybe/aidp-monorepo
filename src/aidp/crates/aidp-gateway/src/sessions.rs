@@ -35,7 +35,7 @@ use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::{
     resolve_provider, AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
-    ProviderOrigin, ProvidersConfig, ResolveRequest,
+    ProvidersConfig, ResolveRequest,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -1275,6 +1275,14 @@ impl SessionManager {
         lock(&self.providers).values().cloned().collect()
     }
 
+    /// The directories the registered providers keep inside a repository or worktree.
+    pub fn workspace_dirs(&self) -> Vec<String> {
+        self.providers()
+            .iter()
+            .filter_map(|provider| provider.workspace_dir())
+            .collect()
+    }
+
     /// Whether the default provider lets an autonomous session push `branch`.
     pub fn validate_push_branch(&self, branch: &str) -> Result<(), String> {
         let provider = self.default_provider().map_err(|error| error.to_string())?;
@@ -1314,7 +1322,7 @@ impl SessionManager {
             .cloned()
             .ok_or(AgentError::UnknownProvider {
                 name: resolved.provider,
-                origin: ProviderOrigin::ConfigDefault,
+                origin: resolved.origin,
             })?;
         Ok((provider, resolved.model))
     }
@@ -2210,6 +2218,7 @@ impl SessionManager {
             &thread::sleep,
             Path::new(&project.path),
             workspace,
+            &self.workspace_dirs(),
         ) {
             warn!(session = %record.id, %error, "cannot release scratch workspace");
         }

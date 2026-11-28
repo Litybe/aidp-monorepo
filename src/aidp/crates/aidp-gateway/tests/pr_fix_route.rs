@@ -195,6 +195,10 @@ impl PrFixHost for FakeSessions {
         self.holder.clone()
     }
 
+    fn workspace_dirs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn validate_push_branch(&self, _branch: &str) -> Result<(), String> {
         Ok(())
     }

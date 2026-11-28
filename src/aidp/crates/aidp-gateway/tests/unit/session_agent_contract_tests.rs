@@ -420,3 +420,24 @@ fn answers_follow_the_position_of_the_question() {
         ]
     );
 }
+
+/// A built-in id nobody registered is refused with the origin that named it.
+#[test]
+fn an_unregistered_builtin_provider_reports_where_it_was_named() {
+    let rig = Rig::new("contract_unregistered", true, false);
+    let error = rig
+        .manager
+        .start(StartRequest {
+            provider: Some(aidp_agents::config::FAKE_PROVIDER.to_string()),
+            ..rig.request()
+        })
+        .err()
+        .expect("the launch is refused");
+    assert!(matches!(
+        error.downcast_ref::<AgentError>(),
+        Some(AgentError::UnknownProvider {
+            origin: aidp_agents::ProviderOrigin::LaunchOverride,
+            ..
+        })
+    ));
+}
