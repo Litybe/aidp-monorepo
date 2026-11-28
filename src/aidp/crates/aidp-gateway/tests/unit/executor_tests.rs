@@ -44,6 +44,7 @@ const STEP_DEVELOP: &str = "develop";
 const STEP_COOLDOWN: &str = "cooldown";
 const STEP_APPROVE: &str = "approve";
 const RUN_DONE: &str = "done";
+const PURGE_CUTOFF: &str = "9999-01-01T00:00:00Z";
 const RUN_WAITING_GATE: &str = "waiting_gate";
 const RUN_UNKNOWN: &str = "mystery";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -200,6 +201,37 @@ fn it_execution_request_is_idempotent_concurrently_after_completion_and_restart(
     let mut changed = request;
     changed.policy.as_mut().unwrap().autonomous = true;
     assert!(conflict_of(&restarted.start_request(changed).unwrap_err()));
+}
+
+#[test]
+fn a_retried_start_of_a_purged_flow_conflicts_and_its_view_says_purged() {
+    let harness = Harness::new("executor_purged_replay");
+    let engine = harness.engine();
+    let request = execution_request(false, true);
+    engine.start_request(request.clone()).unwrap();
+    wait_step(
+        &engine,
+        EXECUTION_KEY,
+        STEP_APPROVE,
+        StepStatus::WaitingHuman,
+    );
+    engine.approve(EXECUTION_KEY, STEP_APPROVE, ACTOR).unwrap();
+    wait_for(RUN_DONE, || {
+        run_status(&engine, EXECUTION_KEY) == FlowStatus::Done
+    });
+    wait_for(RUN_DONE, || engine.executor().is_idle());
+    assert!(engine.view(EXECUTION_KEY).unwrap()["detailPurged"].is_null());
+    let purged = engine
+        .executor()
+        .store()
+        .purge_details(PURGE_CUTOFF, 10)
+        .unwrap();
+    assert_eq!(purged, vec![EXECUTION_KEY.to_string()]);
+
+    let error = engine.start_request(request).unwrap_err();
+
+    assert!(conflict_of(&error), "{error}");
+    assert_eq!(engine.view(EXECUTION_KEY).unwrap()["detailPurged"], true);
 }
 
 #[test]

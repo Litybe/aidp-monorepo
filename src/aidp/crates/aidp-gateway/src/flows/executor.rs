@@ -337,11 +337,8 @@ impl Executor {
         }
     }
 
-    pub(super) fn deliver_locked(
-        self: &Arc<Self>,
-        key: &str,
-        event: Event,
-    ) -> anyhow::Result<FlowState> {
+    /// A conflict when the detail of the final flow `key` was purged: it can no longer be replayed or advanced.
+    pub(super) fn refuse_purged(&self, key: &str) -> anyhow::Result<()> {
         if self.store.detail_purged(key) {
             return Err(FlowEngineError::Conflict {
                 message: format!("the detail of flow `{key}` was purged: start a new run"),
@@ -349,6 +346,15 @@ impl Executor {
             }
             .into());
         }
+        Ok(())
+    }
+
+    pub(super) fn deliver_locked(
+        self: &Arc<Self>,
+        key: &str,
+        event: Event,
+    ) -> anyhow::Result<FlowState> {
+        self.refuse_purged(key)?;
         let (repo, state) = self.load(key)?;
         self.raise_ceiling_on_approval(&state, &event);
         let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
