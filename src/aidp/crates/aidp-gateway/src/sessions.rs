@@ -303,6 +303,11 @@ impl SessionRecord {
             && !self.headless
     }
 
+    /// True once the session did real work: it has a provider session id, a completed turn or a restart relaunch.
+    pub fn has_run(&self) -> bool {
+        self.resumed || self.turns > 0 || self.session_id_for_resume().is_some()
+    }
+
     /// `Free` for a prompt session started from the viewer, `None` otherwise.
     pub fn kind(&self) -> Option<SessionKind> {
         (self.engine == ENGINE_PROMPT && self.origin.is(OriginKind::Ui))
@@ -2699,10 +2704,48 @@ impl SessionManager {
         self.queue.promote(id).map(|q| q.public())
     }
 
-    /// Cancels a waiting launch: its session never started, so the session is deleted with its rows.
-    /// Holds the admission gate so it never lands between a launch's queueing and its index entry.
+    /// Cancels a waiting launch: a session that never started is deleted with its rows, one that
+    /// already ran (a restart requeued it) ends `cancelled` and keeps its record and events.
     pub fn queue_cancel(&self, id: &str) -> anyhow::Result<Option<Value>> {
         let _gate = lock(&self.admission);
+        if self.snapshot(id).is_some_and(|record| record.has_run()) {
+            return self.end_queued(id);
+        }
+        self.discard_queue_entry(id)
+    }
+
+    /// [`Self::queue_cancel`] that deletes the session whatever it did before.
+    fn queue_discard(&self, id: &str) -> anyhow::Result<Option<Value>> {
+        let _gate = lock(&self.admission);
+        self.discard_queue_entry(id)
+    }
+
+    /// Ends the queued session `id` that already ran as `cancelled`; the admission gate is held.
+    fn end_queued(&self, id: &str) -> anyhow::Result<Option<Value>> {
+        let Some(entry) = self.queue.take(id) else {
+            return Ok(None);
+        };
+        if !matches!(
+            self.transition(id, SessionEvent::Cancel, |_| {}),
+            Some(Ok(_))
+        ) {
+            self.queue.requeue(entry);
+            bail!(LAUNCH_NOT_SAVED);
+        }
+        self.bus.emit(
+            EVENT_DEQUEUED,
+            json!({
+                "queueId": entry.id,
+                "projectId": entry.project_id,
+                "reason": DEQUEUE_CANCELLED,
+            }),
+        );
+        self.emit_updated(id);
+        Ok(Some(entry.public()))
+    }
+
+    /// Deletes the never-started session of queue entry `id` with its rows; the admission gate is held.
+    fn discard_queue_entry(&self, id: &str) -> anyhow::Result<Option<Value>> {
         let Some(cancelled) = self.queue.cancel(id)? else {
             return Ok(None);
         };
@@ -3569,7 +3612,7 @@ impl SessionManager {
             if self.queue_cancel(id)?.is_some() {
                 return Ok(());
             }
-            return self.cancel_unlaunched(id);
+            return self.cancel_unlaunched(id, true);
         };
         let effects = match self.transition_best_effort(id, SessionEvent::Cancel, |_| {}) {
             Some(Ok(effects)) => effects,
@@ -3588,16 +3631,27 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Cancels a session with no live agent: a queued one whose launch was claimed is deleted, one
-    /// stuck starting ends cancelled. The gate keeps the launch from spawning while it decides.
-    fn cancel_unlaunched(&self, id: &str) -> anyhow::Result<()> {
+    /// Cancels a session with no live agent: a queued one whose launch was claimed is deleted (or
+    /// ended `cancelled` when `keep_run` and it already ran), one stuck starting ends cancelled.
+    /// The gate keeps the launch from spawning while it decides.
+    fn cancel_unlaunched(&self, id: &str, keep_run: bool) -> anyhow::Result<()> {
         let gate = lock(&self.admission);
         if self.is_running(id) {
             drop(gate);
             return self.cancel(id);
         }
         match self.snapshot(id) {
-            Some(record) if record.status == SessionStatus::Queued => self.discard_queued(&record),
+            Some(record) if record.status == SessionStatus::Queued => {
+                if keep_run && record.has_run() {
+                    let cancelled = self.transition_best_effort(id, SessionEvent::Cancel, |_| {});
+                    drop(gate);
+                    if matches!(cancelled, Some(Ok(_))) {
+                        self.emit_updated(id);
+                    }
+                    return Ok(());
+                }
+                self.discard_queued(&record)
+            }
             Some(record) if record.status == SessionStatus::Starting => {
                 let exited = SessionEvent::Exited { success: false };
                 let _ = self.transition_best_effort(id, SessionEvent::Cancel, |_| {});
@@ -3615,7 +3669,7 @@ impl SessionManager {
 
     pub fn delete(&self, id: &str) -> bool {
         if !self.is_running(id) {
-            match self.queue_cancel(id) {
+            match self.queue_discard(id) {
                 Ok(Some(_)) => return true,
                 Ok(None) => {}
                 Err(error) => {
@@ -3631,7 +3685,7 @@ impl SessionManager {
             };
             match unlaunched {
                 Some(SessionStatus::Starting) => return false,
-                Some(SessionStatus::Queued) => return self.cancel_unlaunched(id).is_ok(),
+                Some(SessionStatus::Queued) => return self.cancel_unlaunched(id, false).is_ok(),
                 _ => {}
             }
         }

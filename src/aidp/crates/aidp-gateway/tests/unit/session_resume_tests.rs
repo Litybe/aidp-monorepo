@@ -352,3 +352,58 @@ fn a_resumed_session_drops_the_question_that_died_with_its_agent() {
     assert_eq!(stopped.status, SessionStatus::Queued);
     assert!(stopped.pending_question.is_none());
 }
+
+/// Stops a started session cleanly and boots again: the session waits queued under its own id.
+fn requeued(world: &World) -> (Boot, String) {
+    let first = boot(world, FakeProvider::new(script(true)));
+    let id = started(world, &first, true);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    let second = boot(world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
+    assert_eq!(second.manager.queue_depth(), 1);
+    (second, id)
+}
+
+fn assert_cancelled_with_its_record(second: &Boot, id: &str) {
+    let cancelled = second.manager.get(id).unwrap();
+    assert_eq!(cancelled.status, SessionStatus::Cancelled);
+    assert!(cancelled.ended_at.is_some());
+    assert_eq!(cancelled.prompt, PROMPT);
+    assert_eq!(second.manager.queue_depth(), 0);
+    assert!(second.manager.events_file(id).exists());
+    assert_eq!(second.manager.list(None, None, 10).len(), 1);
+}
+
+/// Cancelling a requeued session through the queue keeps what it did and only ends it.
+#[test]
+fn a_queue_cancel_of_a_requeued_session_keeps_the_record() {
+    let world = world();
+    let (second, id) = requeued(&world);
+    assert!(second.manager.queue_cancel(&id).unwrap().is_some());
+    assert_cancelled_with_its_record(&second, &id);
+    assert_eq!(
+        events_of(&second, DEQUEUED).pop().unwrap()["data"]["reason"],
+        "cancelled"
+    );
+}
+
+/// The session cancel of a requeued session ends it cancelled rather than deleting it.
+#[test]
+fn a_cancel_of_a_requeued_session_keeps_the_record() {
+    let world = world();
+    let (second, id) = requeued(&world);
+    second.manager.cancel(&id).unwrap();
+    assert_cancelled_with_its_record(&second, &id);
+}
+
+/// An explicit delete of a requeued session still removes it with its rows.
+#[test]
+fn a_delete_of_a_requeued_session_removes_it() {
+    let world = world();
+    let (second, id) = requeued(&world);
+    assert!(second.manager.delete(&id));
+    assert!(second.manager.get(&id).is_none());
+    assert!(!second.manager.events_file(&id).exists());
+    assert_eq!(second.manager.queue_depth(), 0);
+}
