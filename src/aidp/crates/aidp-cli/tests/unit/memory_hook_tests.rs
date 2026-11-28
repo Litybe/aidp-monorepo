@@ -18,3 +18,32 @@ fn the_deadline_never_exceeds_the_hard_cap() {
         Duration::MAX
     ));
 }
+
+#[test]
+fn it_ask_model_pipes_the_prompt_to_claude_and_returns_its_text_reply() {
+    let workspace = aidp_testkit::TempWorkspace::new("ask-model");
+    let shim = aidp_testkit::ProcShim::new("claude", &workspace);
+    shim.set_stdout("distilled reply");
+    let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
+    let scratch = workspace.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+
+    let reply = super::ask_model("note text", &scratch).unwrap();
+
+    assert_eq!(reply, "distilled reply");
+    let argv = shim.argv();
+    assert_eq!(argv[0], "-p");
+    assert_eq!(
+        &argv[3..],
+        [
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "project",
+            "--output-format",
+            "text"
+        ]
+    );
+}
