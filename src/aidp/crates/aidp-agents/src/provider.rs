@@ -1,7 +1,13 @@
+use std::process::Command;
+
 use crate::handle::AgentHandle;
 use crate::models::agent_spec::AgentSpec;
 use crate::models::capabilities::Capabilities;
+use crate::models::completion_request::CompletionRequest;
 use crate::models::enums::agent_error::AgentError;
+use crate::models::external_session::ExternalSession;
+use crate::models::external_session_summary::ExternalSessionSummary;
+use crate::models::probe_command::ProbeCommand;
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {
@@ -29,6 +35,46 @@ pub trait AgentProvider: Send + Sync {
     /// The id of a session this provider ran outside the gateway, for `project_path`.
     fn find_session(&self, _project_path: &str, _session_id: &str) -> Result<String, AgentError> {
         Err(AgentError::UnsupportedControl)
+    }
+
+    /// The sessions this provider stored outside the gateway for `project_path`, newest first.
+    fn list_external_sessions(&self, _project_path: &str) -> Vec<ExternalSession> {
+        Vec::new()
+    }
+
+    /// Every interactive session this provider stored outside the gateway, newest first.
+    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+        Vec::new()
+    }
+
+    /// The command whose success and output tell whether the user is logged in, when it has one.
+    fn login_probe_command(&self) -> Option<ProbeCommand> {
+        None
+    }
+
+    /// The command that serves this provider's remote control for `work_dir`, named `name`.
+    fn remote_control_command(&self, _name: &str, _work_dir: &str) -> Result<Command, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
+    }
+
+    /// The remote-control URL announced on one output line, if any.
+    fn remote_control_url(&self, _line: &str) -> Option<String> {
+        None
+    }
+
+    /// Repository-relative patterns copied from a checkout into each new worktree.
+    fn workspace_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The directory the provider keeps its own files in, inside a repository or worktree.
+    fn workspace_dir(&self) -> Option<String> {
+        None
+    }
+
+    /// Runs one prompt to completion and returns the reply text.
+    fn complete(&self, _request: &CompletionRequest) -> Result<String, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
     }
 
     /// Starts the agent, sends `spec.prompt`, and returns its event stream and controls.
