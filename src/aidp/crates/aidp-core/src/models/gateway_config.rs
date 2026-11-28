@@ -34,7 +34,7 @@ pub struct GatewayConfig {
     /// Seconds a Unity refresh flow action may run.
     #[serde(default = "GatewayConfig::default_unity_refresh_timeout_seconds")]
     pub unity_refresh_timeout_seconds: u64,
-    /// Days a final session, flow, run, legacy import or archived ticket keeps its detail; `0` never purges. Read at daemon start.
+    /// Days a final session, flow, run, legacy import or archived ticket keeps its detail; `0` never purges. Read at each purge pass.
     #[serde(default = "GatewayConfig::default_detail_retention_days")]
     pub detail_retention_days: u32,
 }

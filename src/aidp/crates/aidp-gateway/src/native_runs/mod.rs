@@ -849,21 +849,27 @@ impl NativeRunManager {
         self.spawn(live)
     }
 
-    /// Drops the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none), and the legacy import texts of that age; their summary rows stay. Call once at daemon start.
-    pub fn purge_old_details(&self) {
+    /// Drops, in one batch, the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none) and the legacy import texts of that age; their summary rows stay. Returns the larger of the two counts.
+    pub fn purge_old_details(&self) -> usize {
         let Ok(database) = self.deps.database() else {
-            return;
+            return 0;
         };
         let Some(cutoff) = crate::retention::detail_cutoff() else {
-            return;
+            return 0;
         };
         let cutoff = cutoff.timestamp_millis();
-        match run::purge_legacy_documents(&database, cutoff, SESSION_PURGE_BATCH) {
-            Ok(0) => {}
-            Ok(count) => tracing::info!("purged {count} old legacy import document(s)"),
-            Err(error) => tracing::warn!("old legacy import documents not purged: {error:#}"),
-        }
-        match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
+        let legacy = match run::purge_legacy_documents(&database, cutoff, SESSION_PURGE_BATCH) {
+            Ok(0) => 0,
+            Ok(count) => {
+                tracing::info!("purged {count} old legacy import document(s)");
+                count
+            }
+            Err(error) => {
+                tracing::warn!("old legacy import documents not purged: {error:#}");
+                0
+            }
+        };
+        let runs = match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {
                     crate::purge_paths::remove_dir(
@@ -875,9 +881,14 @@ impl NativeRunManager {
                 if !purged.is_empty() {
                     tracing::info!("purged the detail of {} old run(s)", purged.len());
                 }
+                purged.len()
             }
-            Err(error) => tracing::warn!("old run detail not purged: {error:#}"),
-        }
+            Err(error) => {
+                tracing::warn!("old run detail not purged: {error:#}");
+                0
+            }
+        };
+        legacy.max(runs)
     }
 
     /// Resumes the runs that were executing when the daemon stopped. Call once at daemon start.

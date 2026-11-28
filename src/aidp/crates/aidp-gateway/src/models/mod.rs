@@ -313,6 +313,7 @@ pub mod pr_workspace_holder;
 pub mod pr_write_state;
 pub mod provider_question;
 pub mod provider_question_option;
+pub mod purge_timing;
 pub mod runtime_environment;
 pub mod session_outcome;
 pub mod setting_field;

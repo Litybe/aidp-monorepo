@@ -164,10 +164,10 @@ impl FlowEngine {
         &self.executor
     }
 
-    /// Drops the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Call once, when the daemon starts.
-    pub fn purge_old_details(&self) {
+    /// Drops, in one batch, the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Returns how many.
+    pub fn purge_old_details(&self) -> usize {
         let Some(cutoff) = crate::retention::detail_cutoff() else {
-            return;
+            return 0;
         };
         let cutoff = cutoff.to_rfc3339();
         match self
@@ -175,11 +175,16 @@ impl FlowEngine {
             .store
             .purge_details(&cutoff, SESSION_PURGE_BATCH)
         {
-            Ok(keys) if !keys.is_empty() => {
-                tracing::info!("purged the detail of {} old flow(s)", keys.len());
+            Ok(keys) => {
+                if !keys.is_empty() {
+                    tracing::info!("purged the detail of {} old flow(s)", keys.len());
+                }
+                keys.len()
             }
-            Ok(_) => {}
-            Err(error) => tracing::warn!("old flow detail not purged: {error:#}"),
+            Err(error) => {
+                tracing::warn!("old flow detail not purged: {error:#}");
+                0
+            }
         }
     }
 

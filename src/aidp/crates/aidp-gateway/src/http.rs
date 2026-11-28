@@ -567,6 +567,7 @@ pub struct ServeHandle {
     accept_thread: Option<std::thread::JoinHandle<()>>,
     flows_background: Option<crate::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
+    purge_thread: Option<std::thread::JoinHandle<()>>,
     _daemon_lock: crate::daemon_lock::DaemonLock,
 }
 
@@ -611,6 +612,9 @@ impl ServeHandle {
         }
         if let Some(doctor) = self.doctor_thread.take() {
             let _ = doctor.join();
+        }
+        if let Some(purge) = self.purge_thread.take() {
+            let _ = purge.join();
         }
         if let Some(flows) = &self.app.flows {
             flows.shutdown()?;
@@ -986,12 +990,13 @@ fn serve_locked(
     daemon_lock: crate::daemon_lock::DaemonLock,
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
+    let mut purge_database = None;
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
         aidp_tickets::config::apply_system_settings(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
-        crate::retention::purge_archived_tickets(&database);
+        purge_database = Some(database.clone());
         let backfill_database = database;
         std::thread::spawn(move || {
             match crate::pixellab_usage::backfill_runs(&backfill_database) {
@@ -1080,9 +1085,13 @@ fn serve_locked(
         dispatcher.attach_flows(engine.clone());
     }
 
-    native_runs.purge_old_details();
     native_runs.resume_all();
     sessions.drain_resumed();
+    let purge_thread = crate::purge_loop::spawn(
+        purge_steps(&native_runs, &sessions, flows.as_ref(), purge_database),
+        Default::default(),
+        shutdown.clone(),
+    );
 
     let squad_prs = crate::squad_prs::SquadPrsCache::persisted(
         Box::new(aidp_core::clock::SystemClock),
@@ -1189,6 +1198,7 @@ fn serve_locked(
         accept_thread: Some(accept_thread),
         flows_background,
         doctor_thread,
+        purge_thread: Some(purge_thread),
         _daemon_lock: daemon_lock,
     })
 }
@@ -1349,7 +1359,6 @@ fn start_flow_engine(
             ..Default::default()
         },
     );
-    engine.purge_old_details();
     crate::flows::recovery::resume_all(&engine);
     let background = crate::flows::recovery::spawn_background(
         &engine,
@@ -1357,6 +1366,30 @@ fn start_flow_engine(
         crate::flows::recovery::TICK_INTERVAL,
     );
     Some((engine, background))
+}
+
+/// The purges the resident loop runs, in order: runs, sessions, flows, archived tickets.
+fn purge_steps(
+    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    sessions: &Arc<SessionManager>,
+    flows: Option<&Arc<crate::flows::FlowEngine>>,
+    database: Option<Arc<aidp_state::StateDb>>,
+) -> Vec<crate::purge_loop::PurgeStep> {
+    let mut steps: Vec<crate::purge_loop::PurgeStep> = Vec::new();
+    let native_runs = native_runs.clone();
+    steps.push(Box::new(move || native_runs.purge_old_details()));
+    let sessions = sessions.clone();
+    steps.push(Box::new(move || sessions.purge_old_details()));
+    if let Some(engine) = flows {
+        let engine = engine.clone();
+        steps.push(Box::new(move || engine.purge_old_details()));
+    }
+    if let Some(database) = database {
+        steps.push(Box::new(move || {
+            crate::retention::purge_archived_tickets(&database)
+        }));
+    }
+    steps
 }
 
 /// Builds the pipeline doctor over the flow engine and the native runs. Its thread starts

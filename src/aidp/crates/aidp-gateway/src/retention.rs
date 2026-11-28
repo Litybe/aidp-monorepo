@@ -10,16 +10,23 @@ pub fn detail_cutoff() -> Option<DateTime<Utc>> {
     (days > 0).then(|| Utc::now() - Duration::days(i64::from(days)))
 }
 
-/// Drops the body, extra keys and journal of the tickets archived over the retention period ago; their rows stay.
-pub fn purge_archived_tickets(database: &aidp_state::StateDb) {
+/// Drops, in one batch, the body, extra keys and journal of the tickets archived over the retention period ago; their rows stay. Returns how many.
+pub fn purge_archived_tickets(database: &aidp_state::StateDb) -> usize {
     let Some(cutoff) = detail_cutoff() else {
-        return;
+        return 0;
     };
     let limit = crate::models::constants::session_sql::SESSION_PURGE_BATCH;
     match aidp_tickets::ticket_purge::purge_details(database, cutoff.timestamp_millis(), limit) {
-        Ok(0) => {}
-        Ok(count) => tracing::info!("purged the detail of {count} archived ticket(s)"),
-        Err(error) => tracing::warn!("archived ticket detail not purged: {error:#}"),
+        Ok(count) => {
+            if count > 0 {
+                tracing::info!("purged the detail of {count} archived ticket(s)");
+            }
+            count
+        }
+        Err(error) => {
+            tracing::warn!("archived ticket detail not purged: {error:#}");
+            0
+        }
     }
 }
 
