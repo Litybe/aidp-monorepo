@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::constants::policy::{
-    CLASSIFIER_CODE_REVIEW, CODE_REVIEW_FAIL, CODE_REVIEW_PASS,
+    CLASSIFIER_CODE_REVIEW, CLASSIFIER_DIFF, CODE_REVIEW_FAIL, CODE_REVIEW_PASS, POLICY_FILE_NAMES,
+    PROTECTED_PATTERNS,
 };
 use crate::models::enums::FileChange;
 use crate::models::PolicyAccount;
@@ -16,6 +17,29 @@ const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
 const AUTHOR: &str = "ana-acme";
 const REVIEWER: &str = "ben-acme";
 const CODE_FILE: &str = "Assets/Scripts/Player.cs";
+const APPROVED: &str = "Approved by Claude";
+const PASSED: &str = "Passed; no approval from Claude";
+const WAITING: &str = "(observe mode) Waiting on human review (1/2)";
+const BLOCKED: &str = "Blocked by policy";
+const NO_RESULT: &str = "A classifier had no result";
+const OBSERVED_APPROVED: &str = "(observe mode) Approved by Claude";
+const LEGACY_APPROVES_KEY: &str = "claude_approves";
+const LEGACY_RULE_KEY: &str = "claude";
+const REVIEW_CHECK: &str = "claude/code_review";
+const DIFF_CHECK: &str = "claude/diff";
+const POLICY_FILES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
+const PROTECTED: [&str; 10] = [
+    ".claude/approvals.yml",
+    ".claude/approvals.yaml",
+    "**/.claude/approvals.yml",
+    "**/.claude/approvals.yaml",
+    ".claude/classifiers/**",
+    "REVIEW.md",
+    ".gitmodules",
+    ".gitattributes",
+    "CODEOWNERS",
+    "**/CODEOWNERS",
+];
 
 fn facts(paths: &[&str], review: Option<&str>) -> PullRequestFacts {
     PullRequestFacts {
@@ -226,4 +250,34 @@ fn the_decision_serializes_in_snake_case() {
     assert_eq!(json["mode"], "enforce");
     assert_eq!(json["auto_merge"], true);
     assert_eq!(json["rules"][0]["claude"], "approves");
+}
+
+#[test]
+fn titles_and_the_legacy_keys_are_pinned() {
+    let approved = decide(SOLO, &facts(&[CODE_FILE], Some(CODE_REVIEW_PASS)));
+    assert_eq!(approved.title, APPROVED);
+    assert_eq!(decide(SOLO, &facts(&[CODE_FILE], None)).title, PASSED);
+    let observed = decide(STARTER, &facts(&[CODE_FILE], Some(CODE_REVIEW_PASS)));
+    assert_eq!(observed.title, OBSERVED_APPROVED);
+    let waiting = decide(STARTER, &facts(&[CODE_FILE], Some(CODE_REVIEW_FAIL)));
+    assert_eq!(waiting.title, WAITING);
+    assert_eq!(
+        decide(CONDITIONS, &facts(&["a", "b", "c"], None)).title,
+        BLOCKED
+    );
+    assert_eq!(
+        decide(RULE_CLASSIFIER, &facts(&[CODE_FILE], None)).title,
+        NO_RESULT
+    );
+    let json = serde_json::to_value(&approved).expect("serializes");
+    assert_eq!(json[LEGACY_APPROVES_KEY], true);
+    assert_eq!(json["rules"][0][LEGACY_RULE_KEY], "approves");
+}
+
+#[test]
+fn the_default_names_and_paths_are_pinned() {
+    assert_eq!(CLASSIFIER_CODE_REVIEW, REVIEW_CHECK);
+    assert_eq!(CLASSIFIER_DIFF, DIFF_CHECK);
+    assert_eq!(POLICY_FILE_NAMES, POLICY_FILES);
+    assert_eq!(PROTECTED_PATTERNS, PROTECTED);
 }
