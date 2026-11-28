@@ -413,6 +413,14 @@ impl FlowEngine {
         entries
     }
 
+    /// The runs that still own their ticket (everything but done or aborted), most recently updated first, read through the activity index.
+    pub fn list_active(&self) -> Vec<IndexEntry> {
+        let mut entries: Vec<IndexEntry> =
+            self.executor.store.index_active().into_values().collect();
+        entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        entries
+    }
+
     /// True while a run still owns `key`: starting a new one would be refused.
     pub fn has_active_run(&self, key: &str) -> bool {
         self.executor

@@ -54,7 +54,7 @@ pub const INSERT_JOURNAL: &str =
 pub const SELECT_JOURNAL: &str =
     "SELECT at, line, actor, entry_id FROM flow_journal WHERE key = ?1 ORDER BY seq";
 pub const SELECT_ALL_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE state IS NOT NULL ORDER BY key";
-pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1 ORDER BY key";
+pub const SELECT_ACTIVE_FLOWS: &str = "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE is_active = 1";
 pub const SELECT_ONE_FLOW: &str =
     "SELECT key, repo, service, flow, status, current_step, updated_at FROM flows WHERE key = ?1";
 pub const SELECT_EXPORT: &str = "SELECT f.state, c.def, c.ticket, f.flow, f.runtime FROM flows f LEFT JOIN flow_cold c ON c.flow = f.num WHERE f.key = ?1 AND f.state IS NOT NULL";
