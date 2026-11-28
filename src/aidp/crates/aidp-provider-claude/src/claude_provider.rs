@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -11,15 +12,16 @@ use std::time::Duration;
 
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
-    AgentSpec, Capabilities, ExitReason, PermissionPolicy,
+    AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
+    ExternalSessionSummary, PermissionPolicy, ProbeCommand,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
 use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
-pub use crate::models::claude_code_provider::SessionFinder;
 use crate::models::claude_control::ClaudeControl;
+use crate::models::constants::claude_workspace::{LOCAL_SETTINGS_FILE, WORKSPACE_DIR};
 use crate::models::enums::{
     ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
     TextBlockType,
@@ -57,10 +59,10 @@ const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DENY_MESSAGE: &str = "denied by the gateway";
 const DISPLAY_NAME: &str = "Claude";
+const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
 const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
 const INVALID_SESSION_ID: &str =
     "cannot resume: stored claude session id is not a valid identifier";
-const NO_SESSION_FINDER: &str = "this Claude provider has no session store to search";
 const ANSWERS_HEADING: &str = "User answers:";
 const ANSWER_ARROW: &str = "→";
 const ANSWER_NOTE_LABEL: &str = "note:";
@@ -627,14 +629,7 @@ impl ClaudeCodeProvider {
             runner,
             program: CLAUDE_PROGRAM.to_string(),
             args: Vec::new(),
-            session_finder: None,
         }
-    }
-
-    /// The lookup `find_session` delegates to: the project path and session id, the stored id.
-    pub fn with_session_finder(mut self, finder: SessionFinder) -> Self {
-        self.session_finder = Some(finder);
-        self
     }
 
     /// The provider running `program` (default `claude`) with `args` before its own flags.
@@ -679,10 +674,45 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn find_session(&self, project_path: &str, session_id: &str) -> Result<String, AgentError> {
-        match &self.session_finder {
-            Some(find) => find(project_path, session_id),
-            None => Err(AgentError::Config(NO_SESSION_FINDER.to_string())),
-        }
+        let home = aidp_core::vault::home_dir()
+            .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
+        crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
+    }
+
+    fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::claude_sessions::list(&home, project_path))
+            .unwrap_or_default()
+    }
+
+    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::claude_sessions::list_all(&home))
+            .unwrap_or_default()
+    }
+
+    fn login_probe_command(&self) -> Option<ProbeCommand> {
+        Some(crate::claude_login::login_probe_command())
+    }
+
+    fn remote_control_command(&self, name: &str, work_dir: &str) -> Result<Command, AgentError> {
+        crate::claude_remote::remote_control_command(name, work_dir)
+    }
+
+    fn remote_control_url(&self, line: &str) -> Option<String> {
+        crate::claude_remote::extract_url(line)
+    }
+
+    fn workspace_files(&self) -> Vec<String> {
+        vec![LOCAL_SETTINGS_FILE.to_string()]
+    }
+
+    fn workspace_dir(&self) -> Option<String> {
+        Some(WORKSPACE_DIR.to_string())
+    }
+
+    fn complete(&self, request: &CompletionRequest) -> Result<String, AgentError> {
+        crate::claude_oneshot::complete(request)
     }
 
     /// Starts the session and sends `spec.prompt` as its first user message.

@@ -1255,6 +1255,32 @@ impl SessionManager {
         self
     }
 
+    /// Every registered provider, by id.
+    pub fn providers(&self) -> Vec<Arc<dyn AgentProvider>> {
+        lock(&self.providers).values().cloned().collect()
+    }
+
+    /// Whether the default provider lets an autonomous session push `branch`.
+    pub fn validate_push_branch(&self, branch: &str) -> Result<(), String> {
+        let provider = self.default_provider().map_err(|error| error.to_string())?;
+        provider
+            .validate_spec(&AgentSpec {
+                autonomous: true,
+                allowed_push_branch: Some(branch.to_string()),
+                ..AgentSpec::default()
+            })
+            .map_err(|error| match error {
+                AgentError::Config(message) => message,
+                other => other.to_string(),
+            })
+    }
+
+    /// The provider a launch that names none runs on.
+    pub fn default_provider(&self) -> anyhow::Result<Arc<dyn AgentProvider>> {
+        self.resolve_launch_provider(None, None)
+            .map(|(provider, _)| provider)
+    }
+
     /// The provider and concrete model a launch with model tier `tier` runs on.
     fn resolve_launch_provider(
         &self,

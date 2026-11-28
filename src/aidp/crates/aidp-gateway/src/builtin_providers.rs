@@ -3,25 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use aidp_agents::{AgentError, AgentProvider, ProvidersConfig};
+use aidp_agents::{AgentProvider, ProvidersConfig};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_ID};
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
-
-use crate::session_error::SessionError;
-
-const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
-
-/// The stored Claude transcript of `session_id` under `project_path`, read from `~/.claude/projects`.
-fn find_claude_session(project_path: &str, session_id: &str) -> Result<String, AgentError> {
-    let home = aidp_core::vault::home_dir()
-        .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-    match crate::claude_sessions::find(&home, project_path, session_id) {
-        Ok(found) => Ok(found.id),
-        Err(SessionError::NotFound(message)) => Err(AgentError::NotFound(message)),
-        Err(error) => Err(AgentError::Config(error.to_string())),
-    }
-}
 
 /// The built-in providers by id, each running the `program` and `args` its config entry sets.
 pub fn builtin_providers(
@@ -33,13 +18,28 @@ pub fn builtin_providers(
         .get(CLAUDE_PROVIDER_ID)
         .map(|entry| entry.args.clone())
         .unwrap_or_default();
-    let claude = ClaudeCodeProvider::new(runner)
-        .with_entry(config.program_for(CLAUDE_PROVIDER_ID), args)
-        .with_session_finder(Arc::new(find_claude_session));
+    let claude =
+        ClaudeCodeProvider::new(runner).with_entry(config.program_for(CLAUDE_PROVIDER_ID), args);
     BTreeMap::from([(
         CLAUDE_PROVIDER_ID.to_string(),
         Arc::new(claude) as Arc<dyn AgentProvider>,
     )])
+}
+
+/// The built-in provider `providers.default` of `~/.aidp/config.json` names, claude when unset.
+pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
+    let config = aidp_core::vault::home_dir()
+        .and_then(|home| ProvidersConfig::load(&home).ok())
+        .unwrap_or_default();
+    builtin_providers(production_runner(), &config).remove(config.default_id())
+}
+
+/// The directories the built-in providers keep inside a repository or worktree.
+pub fn workspace_dirs() -> Vec<String> {
+    builtin_providers(production_runner(), &ProvidersConfig::default())
+        .values()
+        .filter_map(|provider| provider.workspace_dir())
+        .collect()
 }
 
 /// The runner that spawns real agent processes.

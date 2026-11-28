@@ -6,8 +6,6 @@ pub const ENV_PIPELINE_RUN: &str = "AIDP_RUN";
 pub const ENV_DISTILLING: &str = "AIDP_MEMORY_DISTILLING";
 /// Value of `ENV_DISTILLING`.
 pub const ENV_DISTILLING_VALUE: &str = "1";
-/// Delay between two looks at the extraction process, in milliseconds.
-pub const DISTILL_POLL_MS: u64 = 500;
 /// Step of the hook deadline watcher.
 pub const DEADLINE_POLL_MS: u64 = 50;
 /// Hard upper bound of the hook deadline, whatever the settings say.
@@ -18,8 +16,8 @@ pub const DISTILL_LEDGER_FILE: &str = "distilled.json";
 pub const DISTILL_LOG_FILE: &str = "distill.log";
 /// Work folders of the extractions, under the memory folder.
 pub const DISTILL_SCRATCH_DIR: &str = "distill-tmp";
-/// File the model reply is written to.
-pub const DISTILL_REPLY_FILE: &str = "reply.txt";
+/// The extraction found no agent provider to ask.
+pub const NO_PROVIDER: &str = "no agent provider to extract with";
 /// Folder that marks a git repository.
 pub const GIT_DIR: &str = ".git";
 /// Field of a hook reply that names the event.

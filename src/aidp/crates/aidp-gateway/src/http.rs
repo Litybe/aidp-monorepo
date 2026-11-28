@@ -206,7 +206,7 @@ const READ_ONLY_TRUE_VALUES: &[&str] = &["1", "true", "yes", "on"];
 pub struct App {
     pub bus: Arc<Bus>,
     pub projects: Arc<Projects>,
-    /// The `claude remote-control` servers this daemon spawned.
+    /// The remote-control servers this daemon spawned.
     pub remote_sessions: crate::remote_sessions::RemoteSessions,
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
@@ -752,39 +752,43 @@ fn pr_action<R: serde::de::DeserializeOwned>(
     pr_reply(handler(&ctx, request))
 }
 
-/// Every interactive Claude Code session on this machine, newest first.
-fn list_all_claude_sessions(vault: &Path) -> Reply {
-    match aidp_core::vault::home_dir() {
-        Some(home) => {
-            let mut sessions = crate::claude_sessions::list_all(&home);
-            sessions.retain(|session| {
-                session.cwd.is_empty()
-                    || !crate::claude_sessions::hidden_session_cwd(&session.cwd, vault)
-            });
-            Reply::Json(HTTP_OK, json!(sessions))
-        }
-        None => api_err(ApiError {
+/// Every interactive session the registered providers stored on this machine, per provider newest first.
+fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path) -> Reply {
+    if aidp_core::vault::home_dir().is_none() {
+        return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
-        }),
+        });
     }
+    let mut listed: Vec<_> = sessions
+        .providers()
+        .iter()
+        .flat_map(|provider| provider.list_all_external_sessions())
+        .collect();
+    listed.retain(|session| {
+        session.cwd.is_empty()
+            || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
+    });
+    Reply::Json(HTTP_OK, json!(listed))
 }
 
-/// The Claude Code transcripts recorded for a project path, newest first.
-fn list_claude_sessions(project_path: &str, vault: &Path) -> Reply {
-    if crate::claude_sessions::hidden_session_cwd(project_path, vault) {
+/// The transcripts the registered providers recorded for a project path, per provider newest first.
+fn list_claude_sessions(sessions: &SessionManager, project_path: &str, vault: &Path) -> Reply {
+    if crate::session_visibility::hidden_session_cwd(project_path, vault) {
         return Reply::Json(HTTP_OK, json!([]));
     }
-    match aidp_core::vault::home_dir() {
-        Some(home) => Reply::Json(
-            HTTP_OK,
-            json!(crate::claude_sessions::list(&home, project_path)),
-        ),
-        None => api_err(ApiError {
+    if aidp_core::vault::home_dir().is_none() {
+        return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
-        }),
+        });
     }
+    let listed: Vec<_> = sessions
+        .providers()
+        .iter()
+        .flat_map(|provider| provider.list_external_sessions(project_path))
+        .collect();
+    Reply::Json(HTTP_OK, json!(listed))
 }
 
 fn api_err(e: impl Into<ApiError>) -> Reply {
@@ -1080,7 +1084,7 @@ fn serve_locked(
     memory.spawn_listener(native_runs.clone(), projects.clone());
     memory.spawn_catch_up(projects.clone());
     let app = Arc::new(App {
-        remote_sessions: crate::remote_sessions::RemoteSessions::production(),
+        remote_sessions: crate::remote_sessions::RemoteSessions::default(),
         bus,
         projects,
         sessions: sessions.clone(),
@@ -2611,10 +2615,11 @@ fn ensure_worktree(
             });
         }
     }
-    let copy: Vec<String> = crate::worktrees::DEFAULT_COPY
-        .iter()
-        .map(|pattern| pattern.to_string())
-        .collect();
+    let provider = app.sessions.default_provider().map_err(|error| ApiError {
+        status: ApiStatus::Config,
+        message: error.to_string(),
+    })?;
+    let copy = crate::worktrees::default_copy(provider.as_ref());
     let base = crate::worktrees::ticket_base(store, key);
     let ensured = crate::worktrees::ensure_based(
         &OsProcessRunner,
@@ -3244,7 +3249,10 @@ fn route(
                 let fetched = found.len();
                 found.retain(|record| {
                     record.cwd.is_empty()
-                        || !crate::claude_sessions::hidden_session_cwd(&record.cwd, &app.vault_root)
+                        || !crate::session_visibility::hidden_session_cwd(
+                            &record.cwd,
+                            &app.vault_root,
+                        )
                 });
                 if found.len() >= want || fetched < fetch {
                     found.truncate(want);
@@ -3497,12 +3505,21 @@ fn route(
         (Method::Post, ["remote-sessions"]) => {
             let request: crate::models::remote_session_request::RemoteSessionRequest =
                 serde_json::from_value(body)?;
-            match app.projects.get(&request.project_id) {
-                Some(project) => Reply::Json(
+            match (
+                app.projects.get(&request.project_id),
+                app.sessions.default_provider(),
+            ) {
+                (Some(project), Ok(provider)) => Reply::Json(
                     HTTP_OK,
-                    json!(app.remote_sessions.start(&project, request.name.as_deref())),
+                    json!(app
+                        .remote_sessions
+                        .start(&provider, &project, request.name.as_deref())),
                 ),
-                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+                (Some(_), Err(error)) => api_err(ApiError {
+                    status: ApiStatus::Config,
+                    message: error.to_string(),
+                }),
+                (None, _) => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["remote-sessions", id]) => {
@@ -3521,7 +3538,7 @@ fn route(
             Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
         }
         (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
-            list_all_claude_sessions(&app.vault_root)
+            list_all_claude_sessions(&app.sessions, &app.vault_root)
         }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
@@ -3529,7 +3546,9 @@ fn route(
         },
         (Method::Get, ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
             match app.projects.get(id) {
-                Some(project) => list_claude_sessions(&project.path, &app.vault_root),
+                Some(project) => {
+                    list_claude_sessions(&app.sessions, &project.path, &app.vault_root)
+                }
                 None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
@@ -3748,7 +3767,16 @@ fn route(
             app.route_caches.worktrees.clear();
             let request: crate::models::worktree_create_request::WorktreeCreateRequest =
                 serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
-            match crate::worktrees::create_branch_worktree(&OsProcessRunner, &request) {
+            let provider_dir = app
+                .sessions
+                .default_provider()
+                .ok()
+                .and_then(|provider| provider.workspace_dir());
+            match crate::worktrees::create_branch_worktree(
+                &OsProcessRunner,
+                &request,
+                provider_dir.as_deref(),
+            ) {
                 Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
                 Err(message) => err(HTTP_BAD_REQUEST, message),
             }

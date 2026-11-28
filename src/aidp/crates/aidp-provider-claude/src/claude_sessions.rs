@@ -1,14 +1,12 @@
 //! Lists the Claude Code transcripts stored under `~/.claude/projects/<slug>/`.
 
-use crate::models::claude_session_summary::ClaudeSessionSummary;
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
 use crate::models::enums::content_part_type::ContentPartType;
-use crate::models::external_session::ExternalSession;
+use crate::models::enums::StreamMessageType;
 use crate::models::transcript_line::TranscriptLine;
 use crate::models::transcript_message::TranscriptMessage;
 use crate::models::transcript_part::TranscriptPart;
-use crate::session_error::SessionError;
-use aidp_provider_claude::models::enums::StreamMessageType;
+use aidp_agents::{AgentError, ExternalSession, ExternalSessionSummary};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
@@ -31,46 +29,6 @@ const COST_RECORD: &str = "cost-state";
 const MAX_ID_LEN: usize = 64;
 const INVALID_ID_MESSAGE: &str = "invalid session id";
 const UNKNOWN_SESSION_MESSAGE: &str = "external session not found";
-
-const APPDATA_ENV: &str = "APPDATA";
-const LOCALAPPDATA_ENV: &str = "LOCALAPPDATA";
-
-fn path_components(path: &str) -> Vec<String> {
-    let plain = aidp_state::plain_path_str(path);
-    plain
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            if cfg!(windows) {
-                part.to_lowercase()
-            } else {
-                part.to_string()
-            }
-        })
-        .collect()
-}
-
-/// True when `cwd` is one of `roots` or inside it, compared by path components.
-pub fn is_under_any(cwd: &str, roots: &[&Path]) -> bool {
-    let cwd = path_components(cwd);
-    roots.iter().any(|root| {
-        let root = path_components(&root.to_string_lossy());
-        !root.is_empty() && cwd.starts_with(&root)
-    })
-}
-
-/// True for a session whose `cwd` lives in the vault or in `%APPDATA%` / `%LOCALAPPDATA%`.
-/// An empty `cwd` is kept.
-pub fn hidden_session_cwd(cwd: &str, vault: &Path) -> bool {
-    let app_dirs: Vec<PathBuf> = [APPDATA_ENV, LOCALAPPDATA_ENV]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .collect();
-    let mut roots: Vec<&Path> = app_dirs.iter().map(PathBuf::as_path).collect();
-    roots.push(vault);
-    is_under_any(cwd, &roots)
-}
 
 /// Claude Code's directory name for a project path: non-alphanumerics become `-`.
 pub fn slug_for(project_path: &str) -> String {
@@ -211,13 +169,13 @@ pub fn list(home: &Path, project_path: &str) -> Vec<ExternalSession> {
 }
 
 /// One transcript by id; an invalid or unknown id is `NotFound`.
-pub fn find(home: &Path, project_path: &str, id: &str) -> Result<ExternalSession, SessionError> {
+pub fn find(home: &Path, project_path: &str, id: &str) -> Result<ExternalSession, AgentError> {
     if !valid_id(id) {
-        return Err(SessionError::NotFound(INVALID_ID_MESSAGE.to_string()));
+        return Err(AgentError::NotFound(INVALID_ID_MESSAGE.to_string()));
     }
     let file = slug_dir(home, project_path).join(format!("{id}.{TRANSCRIPT_EXT}"));
     if !file.is_file() {
-        return Err(SessionError::NotFound(UNKNOWN_SESSION_MESSAGE.to_string()));
+        return Err(AgentError::NotFound(UNKNOWN_SESSION_MESSAGE.to_string()));
     }
     Ok(describe(&file, id.to_string()).1)
 }
@@ -262,7 +220,7 @@ fn read_tail_record(file: &Path) -> Option<HeadRecord> {
 }
 
 /// The summary of one transcript, or `None` for a headless, sub-agent or user-less file.
-fn summarize(file: &Path, modified: String) -> Option<ClaudeSessionSummary> {
+fn summarize(file: &Path, modified: String) -> Option<ExternalSessionSummary> {
     let id = file.file_stem()?.to_str()?.to_string();
     let mut first: Option<HeadRecord> = None;
     let mut prompt = None;
@@ -297,7 +255,7 @@ fn summarize(file: &Path, modified: String) -> Option<ClaudeSessionSummary> {
         return None;
     }
     let tail = read_tail_record(file);
-    Some(ClaudeSessionSummary {
+    Some(ExternalSessionSummary {
         id,
         cwd: head.cwd.unwrap_or_default(),
         git_branch: head.git_branch,
@@ -310,7 +268,7 @@ fn summarize(file: &Path, modified: String) -> Option<ClaudeSessionSummary> {
     })
 }
 
-type CacheEntry = (SystemTime, u64, Option<ClaudeSessionSummary>);
+type CacheEntry = (SystemTime, u64, Option<ExternalSessionSummary>);
 
 /// Parsed transcripts keyed by path, valid while mtime and size are unchanged.
 #[derive(Default)]
@@ -324,11 +282,11 @@ pub struct SessionScan {
 
 impl SessionScan {
     /// Every interactive session under `home/.claude/projects/*/`, newest first.
-    pub fn list_all(&mut self, home: &Path) -> Vec<ClaudeSessionSummary> {
+    pub fn list_all(&mut self, home: &Path) -> Vec<ExternalSessionSummary> {
         let started = Instant::now();
         self.parsed = 0;
         self.scanned = 0;
-        let mut found: Vec<(SystemTime, ClaudeSessionSummary)> = Vec::new();
+        let mut found: Vec<(SystemTime, ExternalSessionSummary)> = Vec::new();
         let projects = fs::read_dir(home.join(CLAUDE_DIR).join(PROJECTS_DIR));
         for folder in projects.into_iter().flatten().filter_map(Result::ok) {
             let Ok(files) = fs::read_dir(folder.path()) else {
@@ -373,7 +331,7 @@ impl SessionScan {
 }
 
 /// Every interactive Claude Code session on this machine, through the process-wide cache.
-pub fn list_all(home: &Path) -> Vec<ClaudeSessionSummary> {
+pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
     static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
     let mut scan = SCAN
         .get_or_init(Mutex::default)

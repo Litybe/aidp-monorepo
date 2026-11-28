@@ -1,6 +1,7 @@
-//! URL extraction and the spawn, run, fail and stop lifecycle against a fake program.
+//! The spawn, run, fail and stop lifecycle of the remote-control servers against fake programs.
 
 use super::*;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 const URL: &str = "https://claude.ai/code/session_abc";
@@ -16,12 +17,65 @@ fn project() -> Project {
     }
 }
 
-fn manager(script: &'static str) -> RemoteSessions {
-    RemoteSessions::new(Box::new(move |_, _| {
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
+struct ScriptProvider {
+    program: &'static str,
+    script: &'static str,
+}
+
+impl AgentProvider for ScriptProvider {
+    fn id(&self) -> &str {
+        "script"
+    }
+
+    fn capabilities(&self) -> aidp_agents::Capabilities {
+        aidp_agents::Capabilities::default()
+    }
+
+    fn remote_control_command(&self, _name: &str, _work_dir: &str) -> Result<Command, AgentError> {
+        let mut command = Command::new(self.program);
+        command.args(["-c", self.script]);
         Ok(command)
-    }))
+    }
+
+    fn remote_control_url(&self, line: &str) -> Option<String> {
+        line.split_whitespace()
+            .find(|word| word.starts_with("https://claude.ai"))
+            .map(str::to_string)
+    }
+
+    fn start(&self, _spec: aidp_agents::AgentSpec) -> Result<aidp_agents::AgentHandle, AgentError> {
+        Err(AgentError::UnsupportedControl)
+    }
+}
+
+struct Manager {
+    sessions: RemoteSessions,
+    provider: Arc<dyn AgentProvider>,
+}
+
+impl Manager {
+    fn start(&self, name: Option<&str>) -> RemoteSession {
+        self.sessions.start(&self.provider, &project(), name)
+    }
+}
+
+impl std::ops::Deref for Manager {
+    type Target = RemoteSessions;
+
+    fn deref(&self) -> &RemoteSessions {
+        &self.sessions
+    }
+}
+
+fn manager_running(program: &'static str, script: &'static str) -> Manager {
+    Manager {
+        sessions: RemoteSessions::default(),
+        provider: Arc::new(ScriptProvider { program, script }),
+    }
+}
+
+fn manager(script: &'static str) -> Manager {
+    manager_running("sh", script)
 }
 
 fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> RemoteSession {
@@ -36,31 +90,9 @@ fn wait_for(manager: &RemoteSessions, done: impl Fn(&RemoteSession) -> bool) -> 
 }
 
 #[test]
-fn extracts_the_claude_url_from_a_line() {
-    assert_eq!(
-        extract_url(&format!("Open {URL} now")),
-        Some(URL.to_string())
-    );
-    assert_eq!(
-        extract_url(&format!("\u{1b}[1m{URL}\u{1b}[0m")),
-        Some(URL.to_string())
-    );
-    assert_eq!(
-        extract_url("see https://example.com then https://claude.ai/code/x"),
-        Some("https://claude.ai/code/x".to_string())
-    );
-}
-
-#[test]
-fn ignores_lines_without_a_claude_url() {
-    assert_eq!(extract_url("https://example.com/a"), None);
-    assert_eq!(extract_url("claude.ai without scheme"), None);
-}
-
-#[test]
 fn url_flips_starting_to_running_then_stop_removes_it() {
     let manager = manager("echo https://claude.ai/code/session_abc; sleep 30");
-    let created = manager.start(&project(), None);
+    let created = manager.start(None);
     assert_eq!(created.name, "game");
     let running = wait_for(&manager, |s| s.status == RemoteSessionStatus::Running);
     assert_eq!(running.url.as_deref(), Some(URL));
@@ -72,21 +104,21 @@ fn url_flips_starting_to_running_then_stop_removes_it() {
 #[test]
 fn clean_exit_is_exited_and_nonzero_is_failed_with_output() {
     let exited = manager("echo hi");
-    exited.start(&project(), Some("custom"));
+    exited.start(Some("custom"));
     let done = wait_for(&exited, |s| s.status == RemoteSessionStatus::Exited);
     assert_eq!(done.name, "custom");
     assert!(done.ended_at.is_some());
 
     let failed = manager("echo boom >&2; exit 3");
-    failed.start(&project(), None);
+    failed.start(None);
     let done = wait_for(&failed, |s| s.status == RemoteSessionStatus::Failed);
     assert_eq!(done.error.as_deref(), Some("boom"));
 }
 
 #[test]
 fn spawn_error_is_a_failed_session() {
-    let manager = RemoteSessions::new(Box::new(|_, _| Ok(Command::new("/nonexistent/claude"))));
-    let session = manager.start(&project(), None);
+    let manager = manager_running("/nonexistent/claude", "");
+    let session = manager.start(None);
     assert_eq!(session.status, RemoteSessionStatus::Failed);
     assert!(session
         .error
@@ -98,8 +130,8 @@ fn spawn_error_is_a_failed_session() {
 #[test]
 fn list_is_newest_first() {
     let manager = manager("sleep 30");
-    let first = manager.start(&project(), None);
-    let second = manager.start(&project(), None);
+    let first = manager.start(None);
+    let second = manager.start(None);
     let ids: Vec<String> = manager.list().into_iter().map(|s| s.id).collect();
     assert_eq!(ids, vec![second.id, first.id]);
     manager.stop_all();
@@ -111,8 +143,13 @@ fn it_production_spawns_claude_remote_control_with_the_name() {
     let shim = aidp_testkit::ProcShim::new("claude", &workspace);
     shim.set_stdout(&format!("{URL}\n"));
     let _env = aidp_testkit::EnvGuard::unset("AIDP_CLAUDE_BIN");
-    let manager = RemoteSessions::production();
-    manager.start(&project(), Some("named"));
+    let provider = crate::builtin_providers::builtin_providers(
+        crate::builtin_providers::production_runner(),
+        &aidp_agents::ProvidersConfig::default(),
+    )["claude"]
+        .clone();
+    let manager = RemoteSessions::default();
+    manager.start(&provider, &project(), Some("named"));
     let done = wait_for(&manager, |s| s.status == RemoteSessionStatus::Exited);
     assert_eq!(done.url.as_deref(), Some(URL));
     assert_eq!(done.name, "named");
