@@ -1,0 +1,609 @@
+{
+  "bus": [
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": null,
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "running",
+        "target": null,
+        "tasks": [],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.started"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 0,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "running",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "pending",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.updated"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 0,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "running",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "pending",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.updated"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 0,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "questions": [
+          "Which one?"
+        ],
+        "sessionId": "<SESSION>",
+        "status": "waiting_user",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.question"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 0,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "waiting_user",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.updated"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 1,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "engine": "prompt",
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "waiting_user",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false
+      },
+      "type": "session.updated"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 1,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "costUsd": 0.02,
+        "engine": "prompt",
+        "isError": true,
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "waiting_user",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false,
+        "usage": {
+          "cacheCreate": 1,
+          "cacheRead": 3,
+          "input": 4,
+          "output": 2
+        }
+      },
+      "type": "session.turn_end"
+    },
+    {
+      "data": {
+        "fiveHour": 0.5,
+        "isUsingOverage": true,
+        "sevenDay": 0.25,
+        "status": "allowed_warning"
+      },
+      "type": "gateway.rate_limit"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 1,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "costUsd": 0.05,
+        "engine": "prompt",
+        "isError": false,
+        "kind": null,
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "waiting_user",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "unread": false,
+        "usage": {
+          "cacheCreate": 2,
+          "cacheRead": 5,
+          "input": 14,
+          "output": 7
+        }
+      },
+      "type": "session.turn_end"
+    },
+    {
+      "data": {
+        "archived": false,
+        "automationId": null,
+        "automationRunId": null,
+        "context": {
+          "compactions": 1,
+          "percent": 0.1,
+          "tokens": 160,
+          "window": 200000
+        },
+        "costUsd": 0.05,
+        "engine": "prompt",
+        "exitCode": 0,
+        "kind": null,
+        "lastText": "All done.",
+        "origin": {
+          "kind": "api"
+        },
+        "pinned": false,
+        "projectName": "project",
+        "sessionId": "<SESSION>",
+        "status": "done",
+        "target": null,
+        "tasks": [
+          {
+            "status": "in_progress",
+            "subject": "First"
+          },
+          {
+            "status": "pending",
+            "subject": "Second"
+          },
+          {
+            "status": "completed",
+            "subject": "Third"
+          }
+        ],
+        "templateId": null,
+        "title": "hello from the provider test",
+        "turns": 2,
+        "unread": false,
+        "usage": {
+          "cacheCreate": 2,
+          "cacheRead": 5,
+          "input": 14,
+          "output": 7
+        }
+      },
+      "type": "session.ended"
+    }
+  ],
+  "rateLimit": {
+    "fiveHour": {
+      "resetsAt": 1700000000,
+      "utilization": 0.5
+    },
+    "isUsingOverage": true,
+    "sevenDay": {
+      "resetsAt": 1700600000,
+      "utilization": 0.25
+    },
+    "status": "allowed_warning"
+  },
+  "record": {
+    "autoClose": true,
+    "claudeSessionId": "full-session-id",
+    "context": {
+      "compactions": 1,
+      "percent": 0.1,
+      "tokens": 160,
+      "window": 200000
+    },
+    "costUsd": 0.05,
+    "effectivePermissionMode": "acceptEdits",
+    "eventCount": 20,
+    "lastText": "All done.",
+    "model": "claude-sonnet-5",
+    "pendingQuestion": null,
+    "status": "done",
+    "tasks": [
+      {
+        "id": "1",
+        "status": "in_progress",
+        "subject": "First"
+      },
+      {
+        "id": "2",
+        "status": "pending",
+        "subject": "Second"
+      },
+      {
+        "id": "3",
+        "status": "completed",
+        "subject": "Third"
+      }
+    ],
+    "turns": 2,
+    "usage": {
+      "cacheCreate": 2,
+      "cacheRead": 5,
+      "input": 14,
+      "output": 7
+    },
+    "workflowRunId": null
+  },
+  "storedEvents": [
+    {
+      "kind": "system",
+      "model": "claude-sonnet-5",
+      "permissionMode": "acceptEdits",
+      "sessionId": "full-session-id",
+      "subtype": "init",
+      "tools": [
+        "Bash",
+        "TodoWrite"
+      ]
+    },
+    {
+      "kind": "system",
+      "model": null,
+      "sessionId": "full-session-id",
+      "subtype": "hook_started",
+      "tools": null
+    },
+    {
+      "kind": "system",
+      "model": null,
+      "sessionId": null,
+      "subtype": "info",
+      "tools": null
+    },
+    {
+      "kind": "text",
+      "text": "Plan the work."
+    },
+    {
+      "kind": "thinking",
+      "text": "Considering options."
+    },
+    {
+      "input": {
+        "todos": [
+          {
+            "content": "First",
+            "status": "in_progress"
+          },
+          {
+            "content": "Second",
+            "status": "pending"
+          }
+        ]
+      },
+      "kind": "tool_use",
+      "name": "TodoWrite",
+      "toolUseId": "toolu_todo"
+    },
+    {
+      "input": {
+        "subject": "Third"
+      },
+      "kind": "tool_use",
+      "name": "TaskCreate",
+      "toolUseId": "toolu_create"
+    },
+    {
+      "content": "Task #3 created successfully",
+      "isError": false,
+      "kind": "tool_result",
+      "toolUseId": "toolu_create"
+    },
+    {
+      "kind": "text",
+      "text": "Sub agent talking."
+    },
+    {
+      "input": {
+        "status": "completed",
+        "taskId": "3"
+      },
+      "kind": "tool_use",
+      "name": "TaskUpdate",
+      "toolUseId": "toolu_update"
+    },
+    {
+      "input": {
+        "scriptPath": "x"
+      },
+      "kind": "tool_use",
+      "name": "Workflow",
+      "toolUseId": "toolu_workflow"
+    },
+    {
+      "kind": "question",
+      "questions": [
+        {
+          "header": "Pick",
+          "multiSelect": false,
+          "options": [
+            {
+              "description": "a",
+              "label": "A"
+            }
+          ],
+          "question": "Which one?"
+        }
+      ],
+      "toolUseId": "toolu_ask"
+    },
+    {
+      "content": "plain result",
+      "isError": false,
+      "kind": "tool_result",
+      "toolUseId": "toolu_workflow"
+    },
+    {
+      "content": "[{\"text\":\"array result\",\"type\":\"text\"}]",
+      "isError": true,
+      "kind": "tool_result",
+      "toolUseId": "toolu_other"
+    },
+    {
+      "kind": "system",
+      "model": null,
+      "sessionId": "full-session-id",
+      "subtype": "compact_boundary",
+      "tools": null
+    },
+    {
+      "costUsd": 0.02,
+      "durationMs": 30,
+      "isError": true,
+      "kind": "turn_end",
+      "result": "",
+      "subtype": "error_max_turns"
+    },
+    {
+      "kind": "raw",
+      "raw": {
+        "event": {
+          "kind": "unknown"
+        },
+        "type": "stream_event"
+      }
+    },
+    {
+      "kind": "log",
+      "text": "this line is not json"
+    },
+    {
+      "kind": "raw",
+      "raw": {
+        "request": {
+          "subtype": "hook_callback"
+        },
+        "request_id": "hook-1",
+        "type": "control_request"
+      }
+    },
+    {
+      "costUsd": 0.05,
+      "durationMs": 12,
+      "isError": false,
+      "kind": "turn_end",
+      "result": "All done.",
+      "subtype": "success"
+    }
+  ]
+}
