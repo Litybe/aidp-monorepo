@@ -1428,13 +1428,13 @@ impl SessionManager {
         }
     }
 
-    /// Asks the live agent to stop; a no-op once it has exited.
-    fn cancel_agent(live: &Live) -> anyhow::Result<()> {
-        if let Some(handle) = Self::agent(live) {
-            handle.cancel()?;
-            handle.wait()?;
-        }
-        Ok(())
+    /// Stops the live agent and waits for its exit; the reason it reported, `None` when it had already exited.
+    fn cancel_agent(live: &Live) -> anyhow::Result<Option<ExitReason>> {
+        let Some(handle) = Self::agent(live) else {
+            return Ok(None);
+        };
+        handle.cancel()?;
+        Ok(Some(handle.wait()?))
     }
 
     fn events_file(&self, id: &str) -> PathBuf {
@@ -2388,10 +2388,8 @@ impl SessionManager {
             r.pending_question = None;
         };
         let shutting_down = self.shutting_down.load(Ordering::SeqCst);
-        if !success && shutting_down && self.requeue_for_restart(id) {
-            lock(&self.live).remove(id);
-            lock(&self.session_writer_groups).remove(id);
-            self.evict_if_idle(id);
+        if shutting_down && self.requeue_for_restart(id, cancelled) {
+            self.release_live(id);
             return;
         }
         let ended = if !success && shutting_down {
@@ -2400,13 +2398,18 @@ impl SessionManager {
             SessionEvent::Exited { success }
         };
         let moved = self.transition_best_effort(id, ended, record_exit);
-        if matches!(moved, Some(Err(_))) {
-            self.update(id, record_exit);
+        match moved {
+            Some(Err(SessionReject::Illegal)) => {
+                self.release_live(id);
+                return;
+            }
+            Some(Err(_)) => {
+                self.update(id, record_exit);
+            }
+            _ => {}
         }
         let rec = self.snapshot(id);
-        lock(&self.live).remove(id);
-        lock(&self.session_writer_groups).remove(id);
-        self.evict_if_idle(id);
+        self.release_live(id);
         if let Some(rec) = rec {
             let mut d = Self::summary(&rec);
             d["exitCode"] = json!(code);
@@ -2418,6 +2421,13 @@ impl SessionManager {
             self.run_end_hook(&rec);
             self.dequeue_next(&workspace_key_of(&rec), &rec.project_id);
         }
+    }
+
+    /// Forgets the live state of session `id` once its agent thread is done with it.
+    fn release_live(&self, id: &str) {
+        lock(&self.live).remove(id);
+        lock(&self.session_writer_groups).remove(id);
+        self.evict_if_idle(id);
     }
 
     /// Takes and runs the hook registered for `rec`, outside every lock.
@@ -2457,9 +2467,9 @@ impl SessionManager {
         }
     }
 
-    /// Moves the live session `id`, whose agent has exited, to `queued` with its replay row so the next start
-    /// relaunches it; false, changing nothing, when it is not eligible.
-    fn requeue_for_restart(&self, id: &str) -> bool {
+    /// Moves the live session `id` to `queued` with its replay row so the next start relaunches it.
+    /// False, changing nothing, unless the shutdown killed its agent (`killed`) and it is eligible.
+    fn requeue_for_restart(&self, id: &str, killed: bool) -> bool {
         let providers = lock(&self.providers).clone();
         let requeued = {
             let mut idx = lock(&self.index);
@@ -2468,6 +2478,9 @@ impl SessionManager {
             };
             if rec.resumed && rec.status == SessionStatus::Queued {
                 return true;
+            }
+            if !killed {
+                return false;
             }
             let Some(request) = crate::session_resume::relaunch_request(
                 &self.database,
@@ -3684,8 +3697,9 @@ impl SessionManager {
             for (id, live) in &lives {
                 let failures = &failures;
                 scope.spawn(move || match Self::cancel_agent(live) {
-                    Ok(()) => {
-                        if !self.requeue_for_restart(id) {
+                    Ok(stopped) => {
+                        let killed = stopped == Some(ExitReason::Cancelled);
+                        if !self.requeue_for_restart(id, killed) {
                             let event = SessionEvent::DaemonRestarted { resumable: false };
                             let orphaned = self.transition_best_effort(id, event, |_| {});
                             if matches!(orphaned, Some(Ok(_))) {

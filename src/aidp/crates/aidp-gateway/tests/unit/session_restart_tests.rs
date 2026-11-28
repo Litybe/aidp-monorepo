@@ -19,14 +19,14 @@ const API_KIND: &str = "api";
 const UI_KIND: &str = "ui";
 const ENGINE_V7: &str = "v7";
 
-struct ExitingControl;
+struct ExitingControl(ExitReason);
 
 impl AgentControl for ExitingControl {
     fn cancel(&self) -> Result<(), AgentError> {
         Ok(())
     }
     fn wait(&self) -> Result<ExitReason, AgentError> {
-        Ok(ExitReason::Cancelled)
+        Ok(self.0)
     }
     fn reply_permission(&self, _: &str, _: bool) -> Result<(), AgentError> {
         Err(AgentError::UnsupportedControl)
@@ -107,13 +107,22 @@ fn load(workspace: &TempWorkspace) -> Arc<SessionManager> {
     )
 }
 
-fn live_session(manager: &SessionManager, mut record: SessionRecord, status: SessionStatus) {
+fn live_session(manager: &SessionManager, record: SessionRecord, status: SessionStatus) {
+    live_session_exiting(manager, record, status, ExitReason::Cancelled);
+}
+
+fn live_session_exiting(
+    manager: &SessionManager,
+    mut record: SessionRecord,
+    status: SessionStatus,
+    reason: ExitReason,
+) {
     record.status = status;
     crate::session_db::save(&manager.database, &record).unwrap();
     let id = record.id.clone();
     lock(&manager.index).insert(id.clone(), record);
     let live = Arc::new(Live {
-        handle: Mutex::new(Some(Arc::new(ExitingControl))),
+        handle: Mutex::new(Some(Arc::new(ExitingControl(reason)))),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -343,4 +352,109 @@ fn a_boot_after_a_crash_orphans_a_session_that_would_have_resumed() {
         SessionStatus::Orphaned
     );
     assert_eq!(restarted.queue_depth(), 0);
+}
+
+const SESSION_ENDED: &str = "session.ended";
+
+fn eligible_session(
+    workspace: &TempWorkspace,
+    manager: &SessionManager,
+    reason: ExitReason,
+) -> String {
+    let mut record = record_of(UI_KIND, |_| {});
+    record.cwd = workspace.path().display().to_string();
+    record.project_id = project_in(workspace, manager);
+    let request = StartRequest {
+        project_id: record.project_id.clone(),
+        ..StartRequest::default()
+    };
+    let id = record.id.clone();
+    live_session_exiting(manager, record, SessionStatus::Running, reason);
+    crate::session_db::save_launch_request(
+        &manager.database,
+        &id,
+        &serde_json::to_value(request).unwrap(),
+    )
+    .unwrap();
+    id
+}
+
+fn environment(workspace: &TempWorkspace) -> EnvGuard {
+    EnvGuard::with(&[
+        (HOME, Some(workspace.path().to_str().unwrap())),
+        (USERPROFILE, Some(workspace.path().to_str().unwrap())),
+        (VAULT, Some(OFF)),
+    ])
+}
+
+/// An agent that exited on its own before the stop killed anything is orphaned, never relaunched.
+#[test]
+fn a_stop_never_requeues_an_agent_that_exited_on_its_own() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = environment(&workspace);
+    let manager = load(&workspace);
+    let id = eligible_session(&workspace, &manager, ExitReason::Completed);
+    manager.try_shutdown().unwrap();
+    let stopped = manager.get(&id).unwrap();
+    assert_eq!(stopped.status, SessionStatus::Orphaned);
+    assert!(!stopped.resumed);
+    assert_eq!(manager.queue_depth(), 0);
+}
+
+/// A finish that lands after the stop requeued the session changes nothing and announces no end.
+#[test]
+fn a_late_finish_leaves_a_requeued_session_untouched() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = environment(&workspace);
+    let manager = load(&workspace);
+    let id = eligible_session(&workspace, &manager, ExitReason::Cancelled);
+    let live = manager.live_of(&id).unwrap();
+    manager.try_shutdown().unwrap();
+    assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Queued);
+    manager.finish(&id, &live, Some(0), false);
+    let queued = manager.get(&id).unwrap();
+    assert_eq!(queued.status, SessionStatus::Queued);
+    assert!(queued.resumed && queued.ended_at.is_none() && queued.exit_code.is_none());
+    let ended = manager
+        .bus
+        .recent(1000, 0)
+        .into_iter()
+        .filter(|event| event["type"] == SESSION_ENDED)
+        .count();
+    assert_eq!(ended, 0);
+    assert!(lock(&manager.live).is_empty());
+    drop(manager);
+    assert_eq!(load(&workspace).queue_depth(), 1);
+}
+
+/// A finish that sees the kill first requeues once; the stop that follows keeps it queued.
+#[test]
+fn a_finish_that_sees_the_kill_first_requeues_and_the_stop_agrees() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = environment(&workspace);
+    let manager = load(&workspace);
+    let id = eligible_session(&workspace, &manager, ExitReason::Cancelled);
+    let live = manager.live_of(&id).unwrap();
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.finish(&id, &live, None, true);
+    manager.try_shutdown().unwrap();
+    let queued = manager.get(&id).unwrap();
+    assert_eq!(queued.status, SessionStatus::Queued);
+    assert!(queued.ended_at.is_none());
+    drop(manager);
+    assert_eq!(load(&workspace).queue_depth(), 1);
+}
+
+/// A stream that ends with no exit event proves nothing about the process, so the stop orphans.
+#[test]
+fn a_stream_that_ends_without_an_exit_is_orphaned_not_requeued() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = environment(&workspace);
+    let manager = load(&workspace);
+    let id = eligible_session(&workspace, &manager, ExitReason::Cancelled);
+    let live = manager.live_of(&id).unwrap();
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.finish(&id, &live, None, false);
+    assert_eq!(manager.get(&id).unwrap().status, SessionStatus::Orphaned);
+    assert_eq!(manager.queue_depth(), 0);
 }
