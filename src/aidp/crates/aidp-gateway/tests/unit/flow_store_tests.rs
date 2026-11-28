@@ -7,6 +7,7 @@ const REPO: &str = "game";
 const KEY: &str = "GH-1";
 const OTHER_KEY: &str = "GH-2";
 const NOW: &str = "2026-01-01T00:00:00Z";
+const LATER: &str = "2026-01-02T00:00:00Z";
 
 fn store(root: &TempWorkspace) -> FlowStore {
     FlowStore::new(root.child("vault"), root.child("state"))
@@ -46,6 +47,42 @@ fn state_runtime_and_journal_round_trip_through_the_database() {
     assert_eq!(store.index_get(KEY).unwrap().repo, REPO);
     assert!(!root.child("vault").exists());
     assert!(!root.child("state").join("flows").exists());
+}
+
+fn changes_made(store: &FlowStore) -> i64 {
+    store
+        .database()
+        .unwrap()
+        .read(|connection| Ok(connection.total_changes() as i64))
+        .unwrap()
+}
+
+#[test]
+fn saving_an_unchanged_state_or_runtime_writes_no_row() {
+    let root = TempWorkspace::new("flow-store-unchanged");
+    let store = store(&root);
+    let mut runtime = Runtime::default();
+    runtime
+        .sessions
+        .insert("step".to_string(), "session-1".to_string());
+    store
+        .save_state(REPO, &state(KEY, FlowStatus::Running), NOW)
+        .unwrap();
+    store.save_runtime(REPO, KEY, &runtime).unwrap();
+    let written = changes_made(&store);
+
+    store
+        .save_state(REPO, &state(KEY, FlowStatus::Running), LATER)
+        .unwrap();
+    store.save_runtime(REPO, KEY, &runtime).unwrap();
+
+    assert_eq!(changes_made(&store), written);
+    assert_eq!(store.index_get(KEY).unwrap().updated_at, NOW);
+    store
+        .save_state(REPO, &state(KEY, FlowStatus::Done), LATER)
+        .unwrap();
+    assert_eq!(changes_made(&store), written + 1);
+    assert_eq!(store.index_get(KEY).unwrap().updated_at, LATER);
 }
 
 #[test]

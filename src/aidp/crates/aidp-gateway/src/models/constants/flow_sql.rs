@@ -35,12 +35,13 @@ pub const REPORT_EXTENSION: &str = "md";
 pub const FLOW_COLUMNS: &str = "key, repo, service, flow, status, current_step, updated_at";
 pub const UPSERT_FLOW: &str = "INSERT INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, state) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state";
+ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, service = excluded.service, flow = excluded.flow, status = excluded.status, current_step = excluded.current_step, is_active = excluded.is_active, updated_at = excluded.updated_at, state = excluded.state \
+WHERE flows.state IS NOT excluded.state OR flows.repo IS NOT excluded.repo";
 pub const INSERT_IMPORTED_FLOW: &str = "INSERT OR IGNORE INTO flows (key, repo, service, flow, status, current_step, is_active, updated_at, report_count, state, runtime) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
 pub const SELECT_STATE: &str = "SELECT state FROM flows WHERE key = ?1 AND state IS NOT NULL";
 pub const SELECT_RUNTIME: &str = "SELECT runtime FROM flows WHERE key = ?1 AND state IS NOT NULL";
-pub const UPSERT_RUNTIME: &str = "INSERT INTO flows (key, repo, runtime) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET runtime = excluded.runtime";
+pub const UPSERT_RUNTIME: &str = "INSERT INTO flows (key, repo, runtime) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET runtime = excluded.runtime WHERE flows.runtime IS NOT excluded.runtime";
 pub const BUMP_REPORT_COUNT: &str =
     "UPDATE flows SET report_count = report_count + 1 WHERE key = ?1 RETURNING report_count";
 pub const INSERT_JOURNAL: &str =
