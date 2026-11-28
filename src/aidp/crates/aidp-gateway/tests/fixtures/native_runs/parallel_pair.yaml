@@ -1,0 +1,22 @@
+version: 5
+id: native-parallel-pair
+kind: pipeline
+description: Two independent stages run side by side, then a closing stage, by the native executor with a scripted provider.
+inputs:
+  feature: { required: false, kind: string, default: native-parallel }
+stages:
+  - name: left
+    description: Write the left half.
+    agent: analyzer
+    outputs: [left.md]
+
+  - name: right
+    description: Write the right half.
+    agent: analyzer
+    outputs: [right.md]
+
+  - name: close
+    description: Write the closing note.
+    agent: analyzer
+    needs: [left, right]
+    outputs: [close.md]
