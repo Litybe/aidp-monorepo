@@ -552,3 +552,7 @@ mod live_listing_tests;
 #[cfg(test)]
 #[path = "../tests/unit/store_tests.rs"]
 mod store_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_storage_tests.rs"]
+mod ticket_storage_tests;
