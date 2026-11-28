@@ -470,7 +470,10 @@ fn negative_cache_ttl(misses: u32) -> Duration {
 
 /// Sleep up to `total`, waking every ~200ms to check the shutdown flag.
 /// Returns false when interrupted, true when the full duration elapsed.
-fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: std::time::Duration) -> bool {
+pub(crate) fn sleep_unless_stopped(
+    shutdown: &crate::shutdown::Shutdown,
+    total: std::time::Duration,
+) -> bool {
     let mut elapsed = std::time::Duration::ZERO;
     let slice = std::time::Duration::from_millis(200);
     while elapsed < total {

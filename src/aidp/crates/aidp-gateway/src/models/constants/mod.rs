@@ -38,6 +38,7 @@ pub mod pr_status_keys;
 pub mod pr_workspace_holder;
 pub mod process;
 pub mod project_checkout;
+pub mod purge_loop;
 pub mod question_reply;
 pub mod rag_mcp;
 pub mod remote_sessions;

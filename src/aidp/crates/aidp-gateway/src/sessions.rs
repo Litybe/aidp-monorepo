@@ -1230,14 +1230,13 @@ impl SessionManager {
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
         });
-        manager.purge_old_details();
         Ok(manager)
     }
 
-    /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `gateway.detail_retention_days` ago (`0`: none); the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call.
-    fn purge_old_details(&self) {
+    /// Drops the prompt, inputs, journal and event file of unpinned sessions that ended over `gateway.detail_retention_days` ago (`0`: none); the summary row stays. Bounded to `SESSION_PURGE_BATCH` per call, returns how many.
+    pub fn purge_old_details(&self) -> usize {
         let Some(cutoff) = crate::retention::detail_cutoff() else {
-            return;
+            return 0;
         };
         let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
@@ -1248,8 +1247,12 @@ impl SessionManager {
                 if !ids.is_empty() {
                     info!("purged the detail of {} old session(s)", ids.len());
                 }
+                ids.len()
             }
-            Err(error) => warn!("old session detail not purged: {error:#}"),
+            Err(error) => {
+                warn!("old session detail not purged: {error:#}");
+                0
+            }
         }
     }
 
