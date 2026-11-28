@@ -4,29 +4,42 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aidp_agents::{AgentProvider, ProvidersConfig};
+use aidp_agents::{AgentProvider, ProviderRunner, ProvidersConfig};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::usage_reader::UsageReader;
 use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_ID};
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
 use aidp_provider_claude::models::ClaudeUsageReader;
 
-/// The built-in providers by id, each running the `program` and `args` its config entry sets.
+/// One provider per runnable id: `claude`, then every config entry declaring a runner. An alias
+/// reports its own id and launches with its entry's program, args and environment.
 pub fn builtin_providers(
     runner: Arc<dyn ProcessRunner>,
     config: &ProvidersConfig,
 ) -> BTreeMap<String, Arc<dyn AgentProvider>> {
-    let args = config
-        .entries
-        .get(CLAUDE_PROVIDER_ID)
-        .map(|entry| entry.args.clone())
-        .unwrap_or_default();
-    let claude =
-        ClaudeCodeProvider::new(runner).with_entry(config.program_for(CLAUDE_PROVIDER_ID), args);
-    BTreeMap::from([(
-        CLAUDE_PROVIDER_ID.to_string(),
-        Arc::new(claude) as Arc<dyn AgentProvider>,
-    )])
+    std::iter::once(CLAUDE_PROVIDER_ID)
+        .chain(config.entries.keys().map(String::as_str))
+        .filter_map(|id| {
+            let entry = config.entries.get(id).cloned().unwrap_or_default();
+            let provider = match config.runner_of(id)? {
+                ProviderRunner::Claude => {
+                    let claude = ClaudeCodeProvider::new(runner.clone())
+                        .with_entry(config.program_for(id), entry.args.clone());
+                    if id == CLAUDE_PROVIDER_ID {
+                        claude
+                    } else {
+                        claude.with_alias(id, &entry)
+                    }
+                }
+            };
+            Some((id.to_string(), Arc::new(provider) as Arc<dyn AgentProvider>))
+        })
+        .collect()
+}
+
+/// The provider `id` of `config` on the production runner; `None` when it has no runner.
+pub fn provider_for(config: &ProvidersConfig, id: &str) -> Option<Arc<dyn AgentProvider>> {
+    builtin_providers(production_runner(), config).remove(id)
 }
 
 /// The built-in provider `providers.default` of `~/.aidp/config.json` names, claude when unset.

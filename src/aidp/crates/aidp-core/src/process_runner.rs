@@ -79,6 +79,9 @@ fn build_command(spec: &ProcessSpec) -> Command {
     for (k, v) in &spec.envs {
         cmd.env(k, v);
     }
+    for name in &spec.env_remove {
+        cmd.env_remove(name);
+    }
     cmd
 }
 

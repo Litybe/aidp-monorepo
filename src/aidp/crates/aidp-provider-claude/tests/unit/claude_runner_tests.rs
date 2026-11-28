@@ -152,3 +152,32 @@ fn claude_program_keeps_an_absolute_program_and_looks_a_name_up_on_path() {
     assert_eq!(claude_program(bin.to_str().unwrap()).unwrap(), bin);
     assert_eq!(claude_program("claude").unwrap(), bin);
 }
+
+/// `claude_command_removing` applies the extra environment first and removes exactly the named variables.
+#[test]
+fn claude_command_removing_keeps_what_it_is_not_told_to_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = EnvGuard::with(&[(CLAUDE_BIN_KEY, Some(bin.to_str().unwrap()))]);
+    let command = super::claude_command_removing(
+        PROGRAM,
+        &[],
+        dir.path().to_str().unwrap(),
+        &[("ANTHROPIC_AUTH_TOKEN".to_string(), "own".to_string())],
+        &["CLAUDE_CODE_OAUTH_TOKEN".to_string()],
+    )
+    .unwrap();
+    let envs: BTreeMap<String, Option<String>> = command
+        .get_envs()
+        .map(|(key, value)| {
+            (
+                key.to_string_lossy().to_string(),
+                value.map(|value| value.to_string_lossy().to_string()),
+            )
+        })
+        .collect();
+    assert_eq!(envs["ANTHROPIC_AUTH_TOKEN"].as_deref(), Some("own"));
+    assert_eq!(envs["CLAUDE_CODE_OAUTH_TOKEN"], None);
+    assert!(!envs.contains_key("ANTHROPIC_API_KEY"));
+}

@@ -10,6 +10,8 @@ pub struct ProcessSpec {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub envs: BTreeMap<String, String>,
+    /// Variables removed from the child environment after `envs` is applied.
+    pub env_remove: Vec<String>,
     pub piped_stdin: bool,
     pub piped_stdout: bool,
     pub piped_stderr: bool,

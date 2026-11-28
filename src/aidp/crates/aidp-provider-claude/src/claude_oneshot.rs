@@ -8,22 +8,33 @@ use std::time::{Duration, Instant};
 
 use aidp_agents::{AgentError, CompletionRequest};
 
-use crate::claude_runner::claude_command;
+use crate::claude_runner::claude_command_removing;
 use crate::models::constants::claude_oneshot::{
     DID_NOT_ANSWER, EXITED_WITH, FLAGS_AFTER_MODEL, MODEL_FLAG, NOT_STARTED, POLL_MS, PROMPT_FLAG,
     REPLY_FILE,
 };
 
 /// Runs `program -p` in `request.work_dir` with no tools and no session, and returns its text reply.
-pub fn complete(program: &str, request: &CompletionRequest) -> Result<String, AgentError> {
+/// `removals` are the variables dropped from the child environment.
+pub fn complete(
+    program: &str,
+    request: &CompletionRequest,
+    removals: &[String],
+) -> Result<String, AgentError> {
     let arguments: Vec<String> = [PROMPT_FLAG, MODEL_FLAG, request.model.as_str()]
         .into_iter()
         .chain(FLAGS_AFTER_MODEL)
         .map(str::to_string)
         .collect();
     let reply_path = Path::new(&request.work_dir).join(REPLY_FILE);
-    let mut command = claude_command(program, &arguments, &request.work_dir, &request.env)
-        .map_err(|error| AgentError::Spawn(error.to_string()))?;
+    let mut command = claude_command_removing(
+        program,
+        &arguments,
+        &request.work_dir,
+        &request.env,
+        removals,
+    )
+    .map_err(|error| AgentError::Spawn(error.to_string()))?;
     command
         .stdout(Stdio::from(File::create(&reply_path)?))
         .stderr(Stdio::null());

@@ -13,7 +13,8 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, PermissionMode, PermissionPolicy, ProbeCommand, ProviderLayout,
+    ExternalSessionSummary, PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry,
+    ProviderLayout,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -623,9 +624,32 @@ impl ClaudeCodeProvider {
     pub fn new(runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
             runner,
+            id: CLAUDE_PROVIDER_ID.to_string(),
             program: CLAUDE_PROGRAM.to_string(),
             args: Vec::new(),
+            alias: None,
         }
+    }
+
+    /// The provider of the alias `id`: it reports that id and launches with the entry's environment.
+    pub fn with_alias(mut self, id: &str, entry: &ProviderEntry) -> Self {
+        self.id = id.to_string();
+        self.alias = Some(entry.clone());
+        self
+    }
+
+    /// The environment of the entry for this launch: `env` plus the `env_from` variables read now.
+    fn provider_env(&self) -> Result<BTreeMap<String, String>, AgentError> {
+        match &self.alias {
+            Some(entry) => entry.resolved_env(&self.id, |name| std::env::var(name).ok()),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    fn own_endpoint(&self) -> bool {
+        self.alias
+            .as_ref()
+            .is_some_and(|entry| crate::claude_credentials::overrides_endpoint(entry.env_names()))
     }
 
     /// The provider running `program` (default `claude`) with `args` before its own flags.
@@ -640,11 +664,14 @@ impl ClaudeCodeProvider {
 
 impl AgentProvider for ClaudeCodeProvider {
     fn id(&self) -> &str {
-        CLAUDE_PROVIDER_ID
+        &self.id
     }
 
     fn display_name(&self) -> String {
-        DISPLAY_NAME.to_string()
+        match &self.alias {
+            Some(_) => self.id.clone(),
+            None => DISPLAY_NAME.to_string(),
+        }
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -659,6 +686,7 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
+        self.provider_env()?;
         validate_policy_spec(spec)
     }
 
@@ -676,18 +704,27 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession> {
+        if self.alias.is_some() {
+            return Vec::new();
+        }
         aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list(&home, project_path))
             .unwrap_or_default()
     }
 
     fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+        if self.alias.is_some() {
+            return Vec::new();
+        }
         aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list_all(&home))
             .unwrap_or_default()
     }
 
     fn login_probe_command(&self) -> Option<ProbeCommand> {
+        if self.own_endpoint() {
+            return None;
+        }
         Some(crate::claude_login::login_probe_command(&self.program))
     }
 
@@ -720,13 +757,19 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn complete(&self, request: &CompletionRequest) -> Result<String, AgentError> {
-        crate::claude_oneshot::complete(&self.program, request)
+        let provider_env = self.provider_env()?;
+        let removals = crate::claude_credentials::removals(&provider_env, self.own_endpoint());
+        let mut request = request.clone();
+        request.env.extend(provider_env);
+        crate::claude_oneshot::complete(&self.program, &request, &removals)
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let mut args = self.args.clone();
         args.extend(claude_session_args(&spec)?);
+        let provider_env = self.provider_env()?;
         let mut environment = spec.env.clone();
+        environment.extend(provider_env.clone());
         if let Some(configuration) = &spec.mcp_configuration {
             let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
@@ -737,7 +780,9 @@ impl AgentProvider for ClaudeCodeProvider {
             args.extend([crate::models::constants::mcp::CONFIG_FLAG.to_string(), json]);
             environment.extend(variables);
         }
-        let process = claude_process_spec(&self.program, args, &spec.work_dir, &environment);
+        let mut process = claude_process_spec(&self.program, args, &spec.work_dir, &environment);
+        process.env_remove =
+            crate::claude_credentials::removals(&provider_env, self.own_endpoint());
         let mut child = self.runner.spawn(&process).map_err(|error| {
             if spec.mcp_configuration.is_some() {
                 AgentError::Spawn(crate::models::constants::mcp::CONFIGURATION_ERROR.to_string())
