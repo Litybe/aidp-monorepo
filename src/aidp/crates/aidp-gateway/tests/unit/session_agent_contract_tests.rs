@@ -26,7 +26,10 @@ struct Calls {
     prompts: Vec<String>,
     cancels: usize,
     closes: usize,
+    status_at_first_cancel: Option<SessionStatus>,
 }
+
+type ManagerSlot = Arc<Mutex<Option<Arc<SessionManager>>>>;
 
 struct ContractControl {
     calls: Arc<Mutex<Calls>>,
@@ -34,11 +37,21 @@ struct ContractControl {
     close_supported: bool,
     prompt_fails: bool,
     prompt_gate: Option<(Sender<()>, Mutex<Receiver<()>>)>,
+    manager: ManagerSlot,
 }
 
 impl AgentControl for ContractControl {
     fn cancel(&self) -> Result<(), AgentError> {
-        lock(&self.calls).cancels += 1;
+        let status = lock(&self.manager).as_ref().and_then(|manager| {
+            manager
+                .list(None, None, 1)
+                .first()
+                .map(|record| record.status)
+        });
+        let mut calls = lock(&self.calls);
+        calls.cancels += 1;
+        calls.status_at_first_cancel.get_or_insert(status.unwrap());
+        drop(calls);
         if let Some((release, _)) = &self.prompt_gate {
             let _ = release.send(());
         }
@@ -80,6 +93,7 @@ struct ContractProvider {
     close_supported: bool,
     prompt_fails: bool,
     prompt_blocks: bool,
+    manager: ManagerSlot,
 }
 
 impl AgentProvider for ContractProvider {
@@ -99,6 +113,7 @@ impl AgentProvider for ContractProvider {
             close_supported: self.close_supported,
             prompt_fails: self.prompt_fails,
             prompt_gate: self.prompt_blocks.then(|| (release, Mutex::new(released))),
+            manager: self.manager.clone(),
         };
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
@@ -134,12 +149,14 @@ impl Rig {
         let project = projects.add(project_dir.to_str().unwrap());
         let calls = Arc::new(Mutex::new(Calls::default()));
         let events = Arc::new(Mutex::new(None));
+        let slot = ManagerSlot::default();
         let provider = ContractProvider {
             calls: calls.clone(),
             events: events.clone(),
             close_supported,
             prompt_fails,
             prompt_blocks,
+            manager: slot.clone(),
         };
         let manager = SessionManager::load_with_runner(
             &state,
@@ -148,6 +165,7 @@ impl Rig {
             Arc::new(ScriptedProcessRunner::new()),
         )
         .with_provider(PROVIDER_ID, Arc::new(provider));
+        *lock(&slot) = Some(manager.clone());
         Self {
             manager,
             project_id: project.id,
@@ -261,6 +279,18 @@ fn cancel_closes_the_input_then_falls_back_to_killing_the_agent() {
     rig.manager.cancel(&id).unwrap();
     assert!(lock(&rig.calls).closes >= 1);
     assert!(lock(&rig.calls).cancels >= 1);
+}
+
+/// The session is marked cancelling before the agent is told to stop, so its exit ends it cancelled.
+#[test]
+fn cancel_marks_the_session_before_it_stops_the_agent() {
+    let rig = Rig::new("contract_cancel_order", false, false);
+    let id = rig.launch(rig.request());
+    rig.manager.cancel(&id).unwrap();
+    assert_eq!(
+        lock(&rig.calls).status_at_first_cancel,
+        Some(SessionStatus::Cancelling)
+    );
 }
 
 /// A prompt write that never returns must not stop a cancel from killing the agent.

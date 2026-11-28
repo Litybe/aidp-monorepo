@@ -3419,11 +3419,11 @@ impl SessionManager {
             }
             return self.cancel_unlaunched(id);
         };
-        Self::close_input(&live);
         let effects = match self.transition_best_effort(id, SessionEvent::Cancel, |_| {}) {
             Some(Ok(effects)) => effects,
             _ => return Ok(()),
         };
+        Self::close_input(&live);
         if kills_agent(&effects) {
             let attached = lock(&live.handle).is_some();
             Self::cancel_agent(&live)?;
