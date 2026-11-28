@@ -22,6 +22,7 @@ pub mod hosted_permission;
 pub mod launch_policy;
 pub mod legacy_archive;
 pub mod native_permissions;
+pub mod native_reject;
 pub mod native_shutdown;
 pub mod pixellab;
 pub mod plan_slots;
