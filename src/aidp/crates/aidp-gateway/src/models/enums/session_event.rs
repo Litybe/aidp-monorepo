@@ -26,4 +26,31 @@ impl SessionEvent {
             SessionEvent::DaemonRestarted { .. } => "daemon_restarted",
         }
     }
+
+    /// The stable journal number of the event tag; never renumber.
+    pub const fn code(self) -> u8 {
+        match self {
+            SessionEvent::Launch => 1,
+            SessionEvent::Started => 2,
+            SessionEvent::QuestionAsked => 3,
+            SessionEvent::QuestionAnswered => 4,
+            SessionEvent::Exited { .. } => 5,
+            SessionEvent::Cancel => 6,
+            SessionEvent::DaemonRestarted { .. } => 7,
+        }
+    }
+
+    /// The serde tag journaled under `code`, if any.
+    pub const fn tag_of_code(code: u8) -> Option<&'static str> {
+        match code {
+            1 => Some("launch"),
+            2 => Some("started"),
+            3 => Some("question_asked"),
+            4 => Some("question_answered"),
+            5 => Some("exited"),
+            6 => Some("cancel"),
+            7 => Some("daemon_restarted"),
+            _ => None,
+        }
+    }
 }

@@ -33,7 +33,9 @@ pub const SELECT_ORPHANED_IDS: &str =
 pub const WORKSPACE_IN_USE: &str =
     "SELECT 1 FROM sessions WHERE workspace_key = ?1 AND archived = 0 AND id != ?2 LIMIT 1";
 
-/// `entity_kind` of the journal rows written for sessions.
-pub const TRANSITION_ENTITY_SESSION: &str = "session";
-pub const INSERT_TRANSITION: &str = "INSERT INTO transitions (entity_kind, entity_id, from_state, event, to_state, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
-pub const SELECT_TRANSITIONS: &str = "SELECT from_state, event, to_state FROM transitions WHERE entity_kind = ?1 AND entity_id = ?2 ORDER BY id";
+/// `kind` of the journal rows written for sessions.
+pub const TRANSITION_KIND_SESSION: i64 = 1;
+pub const INSERT_TRANSITION: &str = "INSERT INTO transitions (kind, entity, seq, event, to_state, at_ms) \
+SELECT ?1, rowid, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND entity = sessions.rowid), 0) + 1, ?3, ?4, ?5 FROM sessions WHERE id = ?2";
+pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2) ORDER BY seq";
+pub const DELETE_TRANSITIONS: &str = "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2)";
