@@ -100,7 +100,7 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
-    manager.finish(&id, &live, Some(0));
+    manager.finish(&id, &live, Some(0), false);
     assert_eq!(status_of(&manager, &id), SessionStatus::Done);
     let before = crate::session_db::transitions_of(&manager.database, &id);
     lock(&manager.live).insert(id.clone(), live);
@@ -127,7 +127,7 @@ fn an_exit_during_shutdown_orphans_the_session() {
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
-    manager.finish(&id, &live, Some(1));
+    manager.finish(&id, &live, Some(1), false);
     assert_eq!(status_of(&manager, &id), SessionStatus::Orphaned);
 }
 
@@ -146,10 +146,29 @@ fn a_successful_exit_during_shutdown_stays_done() {
     });
     lock(&manager.live).insert(id.clone(), live.clone());
     manager.shutting_down.store(true, Ordering::SeqCst);
-    manager.finish(&id, &live, Some(0));
+    manager.finish(&id, &live, Some(0), false);
     assert_eq!(status_of(&manager, &id), SessionStatus::Done);
     let journal = crate::session_db::transitions_of(&manager.database, &id);
     assert_eq!(journal, vec![(None, EXITED_TAG, SessionStatus::Done)]);
+}
+
+/// A cancelled agent that exits 0 during shutdown was killed by it, so the session is orphaned.
+#[test]
+fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = Arc::new(Live {
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(id.clone(), live.clone());
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.finish(&id, &live, Some(0), true);
+    assert_eq!(status_of(&manager, &id), SessionStatus::Orphaned);
 }
 
 /// A transition on an unknown session reports no session and journals nothing.
@@ -247,7 +266,7 @@ fn exit_while_waiting_ends_without_pending_question() {
     let live = idle_live();
     lock(&manager.live).insert(id.clone(), live.clone());
     assert!(manager.ask_question(&id, question()));
-    manager.finish(&id, &live, Some(0));
+    manager.finish(&id, &live, Some(0), false);
     assert_eq!(status_of(&manager, &id), SessionStatus::Done);
     assert_invariant(&manager, &id);
 }

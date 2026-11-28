@@ -397,7 +397,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
                     manager.get(&session_id).unwrap().status,
                     SessionStatus::Cancelling
                 );
-                manager.finish(&session_id, &live, None);
+                manager.finish(&session_id, &live, None, false);
             }
         });
         assert_eq!(

@@ -35,7 +35,7 @@ use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::{
     resolve_provider, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
-    ProvidersConfig, ResolveRequest,
+    ExitReason, ProvidersConfig, ResolveRequest,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -1328,18 +1328,18 @@ impl SessionManager {
         Ok((provider, resolved.model))
     }
 
-    /// Feeds agent events into the session until it exits; returns the exit code.
+    /// Feeds agent events into the session until it exits; returns the exit code and whether it was cancelled.
     fn pump_agent_events(
         self: &Arc<Self>,
         id: &str,
         live: &Arc<Live>,
         events: Receiver<AgentEvent>,
-    ) -> Option<i32> {
+    ) -> (Option<i32>, bool) {
         let mut summary_stale = false;
         let mut after_result = false;
         loop {
             if lock(&live.handle).is_none() {
-                return None;
+                return (None, false);
             }
             let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
             let renames_task =
@@ -1359,9 +1359,9 @@ impl SessionManager {
                 self.emit_updated(id);
             }
             match received {
-                Ok(AgentEvent::Exited { code, .. }) => {
+                Ok(AgentEvent::Exited { code, reason }) => {
                     lock(&live.handle).take();
-                    return code;
+                    return (code, reason == ExitReason::Cancelled);
                 }
                 Ok(AgentEvent::PermissionRequest {
                     id: request_id,
@@ -1382,7 +1382,7 @@ impl SessionManager {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     lock(&live.handle).take();
-                    return None;
+                    return (None, false);
                 }
             }
         }
@@ -2341,11 +2341,11 @@ impl SessionManager {
     }
 
     /// try_shutdown kills the agent then marks it orphaned, and this races that mark.
-    /// Only an unsuccessful exit during shutdown orphans; a successful one stays done.
-    fn finish(self: &Arc<Self>, id: &str, live: &Live, code: Option<i32>) {
+    /// Only an unsuccessful or cancelled exit during shutdown orphans; a successful one stays done.
+    fn finish(self: &Arc<Self>, id: &str, live: &Live, code: Option<i32>, cancelled: bool) {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
-        let success = code == Some(0) && !err;
+        let success = code == Some(0) && !err && !cancelled;
         let record_exit = |r: &mut SessionRecord| {
             r.exit_code = code;
             r.ended_at.get_or_insert_with(now_iso);
@@ -3038,8 +3038,8 @@ impl SessionManager {
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
             thread::spawn(move || {
-                let code = mgr.pump_agent_events(&id2, &live2, events);
-                mgr.finish(&id2, &live2, code);
+                let (code, cancelled) = mgr.pump_agent_events(&id2, &live2, events);
+                mgr.finish(&id2, &live2, code, cancelled);
             });
         }
         Ok(Launch::Started(Box::new(rec)))
