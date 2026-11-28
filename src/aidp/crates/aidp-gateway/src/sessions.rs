@@ -3011,14 +3011,16 @@ impl SessionManager {
             .get(ALLOWED_PUSH_BRANCH_ENV)
             .filter(|_| profile == SessionProfile::Autonomous)
             .cloned();
-        provider.validate_spec(&AgentSpec {
+        let checked_spec = AgentSpec {
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),
             denied_mcp_tools: req.denied_mcp_tools.clone(),
             autonomous: profile == SessionProfile::Autonomous,
             allowed_push_branch: allowed_push_branch.clone(),
             ..AgentSpec::default()
-        })?;
+        };
+        provider.validate_spec(&checked_spec)?;
+        let unenforced = provider.unenforced_restrictions(&checked_spec);
         let origin = req
             .origin
             .clone()
@@ -3090,6 +3092,12 @@ impl SessionManager {
             ));
         }
 
+        let mut warnings = resolved.warnings;
+        for rule in unenforced {
+            if !warnings.contains(&rule) {
+                warnings.push(rule);
+            }
+        }
         let mut rec = SessionRecord {
             mcp_config_id: req.mcp_config_id.clone(),
             id: id.clone(),
@@ -3135,7 +3143,7 @@ impl SessionManager {
             context_from: req.context_from.clone(),
             chain_depth,
             workspace: Some(workspace.clone()),
-            warnings: resolved.warnings,
+            warnings,
             headless: req.headless,
             context: None,
             tasks: Vec::new(),

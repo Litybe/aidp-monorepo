@@ -40,8 +40,7 @@ const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
 
 const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
-const CLAUDE_PROVIDER_CRATE: &str = "aidp_provider_claude";
-/// The only source allowed to name the Claude provider crate: the registry that launches it.
+const PROVIDER_CRATES: &[&str] = &["aidp_provider_claude", "aidp_provider_gemini"];
 const NEUTRAL_SRC_DIRS: &[&str] = &[
     "crates/aidp-core/src",
     "crates/aidp-tickets/src",
@@ -66,7 +65,8 @@ const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-cli/src/args/gh.rs",
     "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
 ];
-const CLAUDE_PROVIDER_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
+/// The only source allowed to name a provider crate: the registry that launches them.
+const PROVIDER_CRATE_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
 const FOREIGN_ENTRIES: &[&str] = &[
@@ -425,14 +425,18 @@ fn ureq_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
-/// No gateway or cli source outside [`CLAUDE_PROVIDER_ALLOWLIST`] may name the Claude provider crate.
+/// No gateway or cli source outside [`PROVIDER_CRATE_ALLOWLIST`] may name a provider crate.
 fn provider_isolation_rule(sources: &[SourceFile]) -> Vec<String> {
     sources
         .iter()
         .filter(|source| PROVIDER_FENCED_DIRS.iter().any(|dir| under(source, dir)))
-        .filter(|source| source.content.contains(CLAUDE_PROVIDER_CRATE))
         .filter(|source| {
-            !CLAUDE_PROVIDER_ALLOWLIST
+            PROVIDER_CRATES
+                .iter()
+                .any(|name| source.content.contains(name))
+        })
+        .filter(|source| {
+            !PROVIDER_CRATE_ALLOWLIST
                 .iter()
                 .any(|allowed| source.relative == Path::new(allowed))
         })
@@ -605,17 +609,32 @@ fn ureq_rule_reports_a_free_function_and_excludes_only_crate_level_unit_tests() 
 
 #[test]
 fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
-    let import = format!("use {CLAUDE_PROVIDER_CRATE}::claude_provider;\n");
-    let registry = fake(CLAUDE_PROVIDER_ALLOWLIST[0], &import);
+    let import = format!("use {}::claude_provider;\n", PROVIDER_CRATES[0]);
+    let gemini_import = format!("use {}::gemini_provider;\n", PROVIDER_CRATES[1]);
+    let registry = fake(
+        PROVIDER_CRATE_ALLOWLIST[0],
+        &format!("{import}{gemini_import}"),
+    );
     let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
+    let gemini_session_layer = fake("crates/aidp-gateway/src/launcher.rs", &gemini_import);
     let cli_command = fake("crates/aidp-cli/src/commands/memory_hook.rs", &import);
+    let gemini_cli_command = fake("crates/aidp-cli/src/commands/agents.rs", &gemini_import);
     let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
-    let found = provider_isolation_rule(&[registry, session_layer, cli_command, integration_test]);
+    let found = provider_isolation_rule(&[
+        registry,
+        session_layer,
+        gemini_session_layer,
+        cli_command,
+        gemini_cli_command,
+        integration_test,
+    ]);
     assert_eq!(
         found,
         vec![
             "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
-            "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string()
+            "[provider-isolation] crates/aidp-gateway/src/launcher.rs".to_string(),
+            "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string(),
+            "[provider-isolation] crates/aidp-cli/src/commands/agents.rs".to_string()
         ]
     );
 }

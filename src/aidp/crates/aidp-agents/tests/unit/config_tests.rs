@@ -182,3 +182,61 @@ fn env_from_resolves_and_names_a_missing_source() {
         );
     }
 }
+
+const GEMINI_FIXTURE: &str = include_str!("../fixtures/providers_config_gemini.json");
+const GEMINI_PROVIDER: &str = "gemini";
+const GEMINI_CUSTOM_PROVIDER: &str = "pro-router";
+const GEMINI_CUSTOM_PROGRAM: &str = "gemini-nightly";
+
+/// Port of THEIRS `gemini_runner_marks_its_entries_only` and `gemini_entry_has_its_program_environment_and_probe`.
+#[test]
+fn gemini_entries_run_the_gemini_runner_with_their_program_and_env() {
+    let config = config_from(GEMINI_FIXTURE);
+    assert_eq!(
+        config.runner_of(GEMINI_PROVIDER),
+        Some(ProviderRunner::Gemini)
+    );
+    assert_eq!(
+        config.runner_of(GEMINI_CUSTOM_PROVIDER),
+        Some(ProviderRunner::Gemini)
+    );
+    assert_eq!(config.runner_of(OTHER_PROVIDER), None);
+    assert_eq!(
+        config.runner_of(CLAUDE_PROVIDER),
+        Some(ProviderRunner::Claude)
+    );
+    assert_eq!(
+        config.program_for(GEMINI_PROVIDER).as_deref(),
+        Some(GEMINI_PROVIDER)
+    );
+    assert_eq!(
+        config.program_for(GEMINI_CUSTOM_PROVIDER).as_deref(),
+        Some(GEMINI_CUSTOM_PROGRAM)
+    );
+    assert_eq!(
+        config.entries[GEMINI_PROVIDER].env["GOOGLE_GENAI_USE_GCA"],
+        "true"
+    );
+    assert!(config
+        .providers_to_probe()
+        .contains(&(GEMINI_PROVIDER.to_string(), GEMINI_PROVIDER.to_string())));
+}
+
+/// New: `unenforced_rules` refuses by default, `allow` is read, and the default is not written back.
+#[test]
+fn unenforced_rules_default_to_refuse_and_round_trip() {
+    use crate::models::enums::unenforced_rules::UnenforcedRules;
+    let config = config_from(GEMINI_FIXTURE);
+    assert_eq!(
+        config.entries[GEMINI_PROVIDER].unenforced_rules,
+        UnenforcedRules::Refuse
+    );
+    assert_eq!(
+        config.entries[GEMINI_CUSTOM_PROVIDER].unenforced_rules,
+        UnenforcedRules::Allow
+    );
+    let written = serde_json::to_value(&config.entries[GEMINI_PROVIDER]).unwrap();
+    assert!(written.get("unenforced_rules").is_none());
+    let written = serde_json::to_value(&config.entries[GEMINI_CUSTOM_PROVIDER]).unwrap();
+    assert_eq!(written["unenforced_rules"], "allow");
+}

@@ -1,0 +1,9 @@
+{
+  "default": "claude",
+  "gemini": {
+    "runner": "gemini",
+    "env": { "GOOGLE_GENAI_USE_GCA": "true" },
+    "models": { "sonnet": "pro" },
+    "unenforced_rules": "allow"
+  }
+}
