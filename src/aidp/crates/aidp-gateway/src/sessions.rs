@@ -1401,13 +1401,6 @@ impl SessionManager {
         self.dir.join(format!("{id}.events.jsonl"))
     }
 
-    /// Loads the launch prompt and inputs of `records` from cold storage.
-    pub fn fill_cold(&self, records: &mut [SessionRecord]) {
-        for record in records {
-            crate::session_db::fill_cold(&self.database, record);
-        }
-    }
-
     fn save(&self, rec: &SessionRecord) {
         if let Err(e) = crate::session_db::save(&self.database, rec) {
             error!("cannot save session {}: {e:#}", rec.id);

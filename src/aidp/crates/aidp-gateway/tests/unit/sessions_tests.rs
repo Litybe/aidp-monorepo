@@ -1926,3 +1926,20 @@ fn pinned_sessions_never_starve_the_purge_and_a_purged_one_is_not_selected_again
         .unwrap();
     assert!(plan.contains(PURGE_INDEX), "{plan}");
 }
+
+#[test]
+fn the_list_carries_no_cold_detail_and_the_detail_read_does() {
+    let workspace = TempWorkspace::new("session-list-cold");
+    let manager = SessionManager::load_with_runner(
+        &workspace.child("state"),
+        Arc::new(Bus::new()),
+        Arc::new(Projects::load(&workspace.child("state"))),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    );
+    detail_session(&manager, "one", SessionStatus::Done, 1, false);
+    let listed = manager.search(None, None, None, 10);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].prompt.is_empty() && listed[0].inputs.is_none());
+    let detail = manager.get("one").unwrap();
+    assert!(!detail.prompt.is_empty());
+}
