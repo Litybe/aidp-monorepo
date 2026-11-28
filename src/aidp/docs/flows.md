@@ -169,8 +169,13 @@ Flow state lives in the SQLite state database (`<state_dir>/state.db`), never in
 
 | Table | Content |
 |---|---|
-| `flows` | One row per ticket key: repo, service, flow, status, current step, activity flag, update time, report counter, the state JSON (the frozen definition with its version, step states, outputs, iterations, timestamps, `effects_applied`; written before each effect) and the runtime JSON (sessions, waits, inbox). The active runs are read through a partial index. |
+| `flows` | One row per ticket key, with a stable integer `num`: repo, service, flow, status, current step, activity flag, update time, report counter, the hot state JSON (step states, outputs, iterations, timestamps, `effects_applied`; written before each effect) and the runtime JSON (sessions, waits, inbox). The active runs are read through a partial index. |
+| `flow_cold` | One row per flow, keyed by `flows.num`: the frozen definition with its version and the ticket snapshot, written when the run starts. `GET /api/flows/<KEY>` joins them back, so the run keeps its shape; the list reads never touch it. |
 | `flow_journal` | One row per transition: step, from, to, reason, actor, time. |
+
+A save writes nothing when the state, the runtime or the cold row is the same as the stored one. One transition saves its state, its marks and its journal lines in one transaction.
+
+A final run (`done` or `aborted`) last changed over 30 days ago, the retention of [sessions](gateway-api.md#the-session-record), loses its stored definition, its `flow_journal` rows and its `reports/<n>.md` files at the next gateway start (200 runs at most per start). Its row, its ticket snapshot and its runtime stay: it still lists and loads, with a definition reduced to its `id`, no steps and an empty journal. Events sent to it (manual launch included) answer `409`; starting a new run of the ticket stores a definition again. The `failed` and `escalated` runs wait for a retry and are never purged.
 
 Agents and operators read a run with `aidp flow status <KEY>` (the stored state, JSON) or `GET /api/flows/<KEY>` and `GET /api/flows/<KEY>/journal`. Under `<vault>/Pipelines/<repo>/<KEY>/flow/` only documents remain: `reports/<n>.md` (numbered by the counter of the `flows` row) and `inputs/`.
 

@@ -19,7 +19,7 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `D:\AIDP\src\aidp-e2e`.
 | `schema/` | JSON schemas `aidp` embeds and validates against |
 | `fixtures/` | Test inputs: the frozen skill (`skill/`), mock answers (`mocks/`), template inputs |
 | `scripts/`, `bootstrap.*` | Toolchain on D: (`setup-gamedev-toolchain.ps1`); build, install into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`), PATH |
-| `docs/` | `PLAN-GAMEDEV.md`, `development.md`, `gateway-api.md`, `tickets.md`, `flows.md`, `approvals.md`, `providers.md`, `run-state.md`, `legacy-archive.md`, `native-execution.md`, `exit-codes.md`, `memory.md`, `doctor.md`, `adr/` |
+| `docs/` | `PLAN-GAMEDEV.md`, `development.md`, `gateway-api.md`, `tickets.md`, `flows.md`, `approvals.md`, `providers.md`, `run-state.md`, `legacy-archive.md`, `native-execution.md`, `state-machines.md`, `exit-codes.md`, `memory.md`, `doctor.md`, `adr/` |
 
 ## Rust commands
 
@@ -82,7 +82,7 @@ Run from the repository root.
 ## Invariants the gate checks
 
 - No `clap` in `aidp-integrations`, `aidp-gateway`, `aidp-tickets`; no `derive(Subcommand)` there.
-- `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`.
+- `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`; the leaf `aidp-fsm` (the `Machine` trait) is allowed.
 - No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
 - `cargo deny check` and `cargo hakari verify` pass.
 - `aidp-agents` depends on no other workspace crate (leaf). `aidp-provider-claude` implements its traits and never depends on `aidp-gateway`; in the gateway only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name it.
