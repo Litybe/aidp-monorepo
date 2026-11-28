@@ -380,7 +380,9 @@ fn the_job_serializes_with_the_camel_case_wire_names() {
 fn the_repair_prompt_is_the_initial_prompt_then_the_heading_and_the_instruction() {
     let dir = tempfile::tempdir().unwrap();
     let board = AgentBoard::default();
-    board.ensure_open(dir.path()).unwrap();
+    board
+        .ensure_open(dir.path(), crate::time::now_ms())
+        .unwrap();
     let published = board
         .publish_or_attach(
             STAGE_NAME,

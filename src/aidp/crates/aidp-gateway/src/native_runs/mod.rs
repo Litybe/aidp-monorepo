@@ -267,7 +267,9 @@ impl LiveRun {
 
     /// The agent board of the run, loaded from its directory on first use.
     fn open_board(&self) -> anyhow::Result<&agent_board::AgentBoard> {
-        self.control.board.ensure_open(&self.store.run_dir())?;
+        self.control
+            .board
+            .ensure_open(&self.store.run_dir(), crate::time::now_ms())?;
         Ok(&self.control.board)
     }
 

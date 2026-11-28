@@ -50,7 +50,7 @@ pub fn external_attempts(
     attach_session: &dyn Fn(&str) -> anyhow::Result<()>,
     spec: ExternalSpec<'_>,
 ) -> anyhow::Result<SessionRun> {
-    board.ensure_open(spec.run_dir)?;
+    board.ensure_open(spec.run_dir, crate::time::now_ms())?;
     let reply_file = spec.template.io.reply_file.clone();
     let published = board.publish_or_attach(
         spec.label,

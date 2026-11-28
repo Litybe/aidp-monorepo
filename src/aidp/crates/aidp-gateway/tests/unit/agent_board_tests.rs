@@ -17,7 +17,7 @@ const SESSION_ID: &str = "ada:3f2a";
 
 fn open_board(dir: &Path) -> AgentBoard {
     let board = AgentBoard::default();
-    board.ensure_open(dir).unwrap();
+    board.ensure_open(dir, NOW).unwrap();
     board
 }
 
@@ -705,14 +705,14 @@ fn a_job_file_is_compact_and_an_unchanged_job_is_not_written_again() {
     assert!(!persist(&mut lock(&board.inner), 1).unwrap());
     let claimed = claim(&board, &published.job_id, NOW);
     assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    let claimed_text = std::fs::read_to_string(&file).unwrap();
     board
         .heartbeat(&published.job_id, &claimed.claim_token, NOW + SECOND)
         .unwrap();
-    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
     board
         .heartbeat(&published.job_id, &claimed.claim_token, NOW + 2 * SECOND)
         .unwrap();
-    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), claimed_text);
 }
 
 #[test]
@@ -756,9 +756,147 @@ fn reopening_the_board_for_another_run_writes_its_first_job_again() {
     let second = tempfile::tempdir().unwrap();
     let board = open_board(first.path());
     publish(&board, LABEL, first.path());
-    board.ensure_open(second.path()).unwrap();
+    board.ensure_open(second.path(), NOW).unwrap();
 
     publish(&board, LABEL, first.path());
 
     assert!(second.path().join(AGENT_JOBS_DIR).join("1.json").is_file());
+}
+
+const HEARTBEATS: i64 = 20;
+const HEARTBEAT_STEP_MS: i64 = 30 * SECOND;
+const EXPECTED_JOB_FILE_WRITES: usize = 3;
+
+fn file_changes(file: &Path, last: &mut String) -> usize {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let changed = text != *last;
+    *last = text;
+    usize::from(changed)
+}
+
+#[test]
+fn a_claimed_job_that_heartbeats_twenty_times_writes_its_file_only_for_real_state_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    write_reply(dir.path(), VALID_REPLY);
+    let board = open_board(dir.path());
+    let file = dir.path().join(AGENT_JOBS_DIR).join("1.json");
+    let mut last = String::new();
+    let published = publish(&board, LABEL, dir.path());
+    let mut writes = file_changes(&file, &mut last);
+    let claimed = claim(&board, &published.job_id, NOW);
+    writes += file_changes(&file, &mut last);
+    for beat in 1..=HEARTBEATS {
+        board
+            .heartbeat(
+                &published.job_id,
+                &claimed.claim_token,
+                NOW + beat * HEARTBEAT_STEP_MS,
+            )
+            .unwrap();
+        writes += file_changes(&file, &mut last);
+    }
+    board
+        .deliver(
+            &published.job_id,
+            &result(&claimed.claim_token, OUTCOME_COMPLETED, None),
+            NOW + (HEARTBEATS + 1) * HEARTBEAT_STEP_MS,
+        )
+        .unwrap();
+    writes += file_changes(&file, &mut last);
+
+    assert_eq!(writes, EXPECTED_JOB_FILE_WRITES);
+}
+
+const MINUTE: i64 = 60 * SECOND;
+const LEASE_MS: i64 = LEASE_SECONDS as i64 * SECOND;
+
+fn restarted_at(dir: &Path, now: i64) -> AgentBoard {
+    let board = AgentBoard::default();
+    board.ensure_open(dir, now).unwrap();
+    board
+}
+
+fn claimed_job(dir: &Path) -> (AgentBoard, String, AgentClaim) {
+    let board = open_board(dir);
+    let published = publish(&board, LABEL, dir);
+    let claimed = claim(&board, &published.job_id, NOW);
+    (board, published.job_id, claimed)
+}
+
+#[test]
+fn a_host_alive_across_a_long_restart_keeps_its_job_by_heartbeating_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, job_id, claimed) = claimed_job(dir.path());
+    let restart = NOW + 10 * MINUTE;
+    let after = restarted_at(dir.path(), restart);
+
+    assert!(!after.sweep(restart + LEASE_MS - 1).unwrap());
+    after
+        .heartbeat(&job_id, &claimed.claim_token, restart + LEASE_MS - SECOND)
+        .unwrap();
+
+    let record = after.record(&job_id).unwrap();
+    assert_eq!(
+        (record.state, record.resumed),
+        (AgentJobState::Claimed, false)
+    );
+}
+
+#[test]
+fn a_host_dead_before_or_during_a_restart_is_detected_one_lease_after_the_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, job_id, _) = claimed_job(dir.path());
+    let restart = NOW + 10 * MINUTE;
+    let after = restarted_at(dir.path(), restart);
+
+    assert!(!after.sweep(restart + LEASE_MS - 1).unwrap());
+    assert!(after.sweep(restart + LEASE_MS).unwrap());
+
+    let record = after.record(&job_id).unwrap();
+    assert_eq!(
+        (record.state, record.resumed),
+        (AgentJobState::Pending, true)
+    );
+}
+
+#[test]
+fn a_second_restart_gives_a_new_full_lease_and_a_dead_host_still_fails_the_job_twice_interrupted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, job_id, _) = claimed_job(dir.path());
+    let first = NOW + MINUTE;
+    drop(restarted_at(dir.path(), first));
+    let second = first + MINUTE;
+    let after = restarted_at(dir.path(), second);
+
+    assert!(!after.sweep(second + LEASE_MS - 1).unwrap());
+    assert!(after.sweep(second + LEASE_MS).unwrap());
+    assert_eq!(after.record(&job_id).unwrap().state, AgentJobState::Pending);
+    let reclaimed = claim(&after, &job_id, second + LEASE_MS);
+    assert!(reclaimed.resumed);
+    assert!(after.sweep(second + 2 * LEASE_MS).unwrap());
+    let record = after.record(&job_id).unwrap();
+    assert_eq!(record.state, AgentJobState::Done);
+    assert_eq!(
+        record.verdict,
+        Some(AgentVerdict::Failed(REASON_INTERRUPTED_TWICE.to_string()))
+    );
+}
+
+#[test]
+fn a_job_past_its_session_limit_at_restart_is_re_pended_as_before_not_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, job_id, _) = claimed_job(dir.path());
+    let limit =
+        i64::from(sample_job(LABEL, dir.path()).timeout_minutes) * MINUTE + SESSION_GRACE_MS;
+    let restart = NOW + limit + SECOND;
+    let after = restarted_at(dir.path(), restart);
+
+    assert!(after.sweep(restart).unwrap());
+
+    let record = after.record(&job_id).unwrap();
+    assert_eq!(
+        (record.state, record.resumed),
+        (AgentJobState::Pending, true)
+    );
+    assert_eq!(record.verdict, None);
 }
