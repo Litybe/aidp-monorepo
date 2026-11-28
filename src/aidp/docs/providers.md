@@ -2,9 +2,10 @@
 
 ## Overview
 
-A provider runs agent conversations and streams their events. Claude Code is the only provider built
-in; `fake`, from `aidp-testkit`, replays scripted events in tests. The native Rust executor and the
-legacy Workflow execution both run on Claude Code.
+A provider runs agent conversations and streams their events. Claude Code is the only runner built
+in; `fake`, from `aidp-testkit`, replays scripted events in tests. A config entry can declare an
+[alias](#claude-aliases) of it: the same runner on another endpoint, under its own id. The native Rust
+executor and the legacy Workflow execution both run on Claude Code.
 
 `aidp-agents` is a leaf crate: it depends on no other workspace crate, and the repository gate fails
 if that changes. The Claude Code provider lives in `aidp-provider-claude`, which implements the
@@ -21,6 +22,7 @@ trait AgentProvider {
     fn capabilities(&self) -> Capabilities;
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError>;     // default: Ok
     fn validate_session_id(&self, id: &str) -> Result<(), AgentError>;       // default: Ok
+    fn executable(&self) -> Result<PathBuf, AgentError>;                     // default: Unsupported
     fn find_session(&self, project_path: &str, id: &str) -> Result<String, AgentError>; // default: unsupported
     fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession>;      // default: empty
     fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary>;               // default: empty
@@ -86,7 +88,7 @@ and sends no prompt. The gateway assumes `TurnEnded.cost_usd` is cumulative for 
 
 Implementations:
 
-- `ClaudeCodeProvider` in `aidp-gateway` builds the `claude` argv and env, writes the stream-json lines and applies the Claude deny rules. Argv, env and stdin lines are pinned by golden tests.
+- `ClaudeCodeProvider` in `aidp-provider-claude` builds the `claude` argv and env, writes the stream-json lines and applies the Claude deny rules. Argv, env and stdin lines are pinned by golden tests.
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
 ## Config
@@ -101,6 +103,12 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
       "program": "claude",
       "args": [],
       "models": { "opus": "claude-opus-5-5" }
+    },
+    "free": {
+      "runner": "claude",
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
+      "models": { "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
     }
   }
 }
@@ -109,8 +117,79 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 - `default` names the provider used when nothing else selects one.
 - `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch (`AIDP_CLAUDE_BIN` still wins over `program`). Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
+- `runner` (`claude`) makes the entry an alias of that runner (see below). An entry with no `runner` is refused at launch.
+- `env` adds literal variables to every session of the id. `env_from` maps a child variable to the name
+  of a variable of the daemon's environment, read at each launch; use it for tokens. The same variable
+  in both is refused.
+- `claude` and `fake` are built-in ids: their entries take no `runner`, `env` or `env_from`; declare an alias under its own id.
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape.
+
+## Claude aliases
+
+An entry with `runner: "claude"` launches the same Claude Code sessions as the built-in provider, with
+the entry's `env` and `models`, under its own id. Typical use: a local router of free models that speaks
+the Anthropic Messages API, while `claude` keeps the CLI login.
+
+Example: [`nejib1/Free-LLM`](https://github.com/nejib1/Free-LLM) serves `http://127.0.0.1:4000`; its key
+sits in `$FREE_LLM_HOME/config.json` (default `~/.free-llm`). Export it in the daemon's environment
+(`FREE_LLM_KEY`), then:
+
+```json
+{
+  "providers": {
+    "free": {
+      "runner": "claude",
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
+      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+    }
+  }
+}
+```
+
+Never run `free-llm setup claude`: it rewrites the Claude Code login settings, and `claude` would stop
+using the subscription.
+
+- The endpoint must speak the Anthropic Messages API. The model ids are the endpoint's own.
+- Put tokens in `env_from`, not in `env`: `config.json` then holds no secret. A missing or empty source
+  variable refuses the launch with an error naming it, never an empty token. Neither the values of `env`
+  nor of `env_from` are logged, echoed in errors, stored in the session record, the stored request, the
+  journal or an event: they exist only in the environment of the child.
+- Credentials: an entry that sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`
+  keeps its own `ANTHROPIC_*` values regardless of `AIDP_ALLOW_API_KEY`, loses the other inherited
+  `ANTHROPIC_*` key, and loses the variables a host Claude Code session exports (`CLAUDE_CODE_OAUTH_TOKEN`,
+  `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_ORGANIZATION_UUID`,
+  `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`), which would override them. `claude`, and an alias
+  that sets none of those three, strip the inherited API keys unless `AIDP_ALLOW_API_KEY=1`.
+- The session record, the events and the API carry the alias id (`free`); a resume and a restart stay on
+  it. Tiers map through the alias's own `models`.
+- The transcripts are Claude Code's: they are listed under `claude`, not under the alias. An alias on its
+  own endpoint has no login to probe. Remote control uses the CLI login.
+- Costs come from the CLI: a model id the price grid does not know costs zero.
+
+A pipeline selects the alias like any provider: `provider: free` on a stage, or
+`settings.providers.<role>: free` on the template. A session takes it with
+`aidp gateway start --provider free` or the `provider` field of `POST /api/sessions`.
+The choice is per session. In Workflow mode every sub-agent shares the endpoint of the driver session.
+
+## Delegating a task
+
+`aidp agents run` runs one task on a provider outside the daemon and prints the reply of the agent's
+first turn. A session calls it through its shell to hand bounded work to an agent of another provider:
+
+```
+aidp agents run --provider free --agent executor --prompt-file task.md
+```
+
+- `--provider` is any entry with a runner. `--model` is a tier or an id, mapped through the provider's
+  `models` (default `sonnet`).
+- `--agent <name>` appends the body of the registered agent file (the provider's agents directory) as the system prompt.
+- The task is `--prompt`, `--prompt-file`, else stdin. The agent runs headless in the current directory
+  with `--permission-mode` (default `acceptEdits`) and is stopped after `--timeout-secs` (default 1800).
+- Stdout is the reply alone. A failed turn, an early exit or a timeout exits non-zero with the tail of the output.
+- The task does not go through the daemon: no session record, no queue, no cost line. The `env_from`
+  variables are read from the environment of the `aidp` process.
 
 ## Resolution
 
@@ -122,10 +201,10 @@ The provider for a stage is the first of:
 4. `providers.default`,
 5. `claude`.
 
-Only `claude` is built in (and `fake`, registered by tests). Any other id, `codex` and `copilot`
-included, is refused with a message that names it: by the config loader for `providers.default`,
-by `aidp validate` for the template fields, and at launch for a stage, a session or a native run.
-An id declared under `providers` without an implementation passes validation and is refused at launch.
+Only `claude` is built in (and `fake`, registered by tests), plus every [alias](#claude-aliases). Any
+other id, `codex` and `copilot` included, is refused with a message that names it: by the config loader
+for `providers.default`, by `aidp validate` for the template fields, and at launch for a stage, a session
+or a native run. An id declared under `providers` without a `runner` passes validation and is refused at launch.
 
 Both template fields are optional and declared in `schema/pipeline.schema.json`. No shipped template uses them.
 
@@ -135,7 +214,8 @@ Sessions of an autonomous native run use the `autonomous` profile: `AskUserQuest
 
 ## Health
 
-- `aidp doctor` has a `providers` check: for each configured provider, the binary is found and answers `--version`.
+- `aidp doctor` has a `providers` check: for each configured provider, the executable a launch of it runs
+  (`AIDP_CLAUDE_BIN`, the `program`, `PATH`; an alias without `program` runs `claude`) is found and answers `--version`.
 - `GET /api/diagnostics` returns a `providers` array of `{id, program, found, version}`. See [gateway-api.md](gateway-api.md).
 
 ## Testing with FakeProvider
