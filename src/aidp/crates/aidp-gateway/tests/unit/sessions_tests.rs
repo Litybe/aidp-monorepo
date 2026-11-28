@@ -1384,7 +1384,8 @@ fn an_explicit_workspace_on_an_unrelated_path_is_still_refused() {
 }
 
 #[test]
-fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
+fn startup_keeps_no_final_session_in_memory_orphans_the_running_and_fails_a_queued_one_without_a_row(
+) {
     let ws = TempWorkspace::new("gateway-session-startup");
     let state_dir = ws.path().join("state");
     let sessions_dir = state_dir.join("sessions");
@@ -1406,8 +1407,9 @@ fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
     let mgr = SessionManager::load(&state_dir, Arc::new(Bus::new()), projects);
 
     let resident: Vec<String> = lock(&mgr.index).keys().cloned().collect();
-    assert_eq!(resident, vec!["waiting".to_string()]);
+    assert!(resident.is_empty());
     assert_eq!(mgr.total(), 4);
+    assert_eq!(mgr.get("waiting").unwrap().status, SessionStatus::Failed);
     assert_eq!(mgr.get("past-a").unwrap().status, SessionStatus::Done);
     assert_eq!(
         mgr.get("was-running").unwrap().status,
@@ -1421,7 +1423,7 @@ fn startup_keeps_only_open_sessions_in_memory_and_orphans_the_running_ones() {
         std::fs::read(sessions_dir.join("was-running.json")).unwrap(),
         before
     );
-    assert!(lock(&mgr.index).len() == 1, "reads never fill the index");
+    assert!(lock(&mgr.index).is_empty(), "reads never fill the index");
 }
 
 #[test]
@@ -2500,4 +2502,125 @@ fn a_patch_made_while_queued_survives_the_launch() {
     assert_eq!(record.title.as_deref(), Some("mine"));
     assert!(record.pinned);
     manager.cancel(&queued_id).ok();
+}
+
+#[test]
+fn an_import_skips_a_bad_entry_and_still_imports_the_rest() {
+    let workspace = TempWorkspace::new("gw-queue-import-bad");
+    let state_dir = workspace.path().join("state");
+    let project_dir = workspace.path().join("project");
+    ensure_dir(&state_dir);
+    ensure_dir(&project_dir);
+    let database = open_database(&state_dir).unwrap();
+    run_sql(
+        &database,
+        "CREATE TRIGGER refuse_queue BEFORE INSERT ON session_queue WHEN NEW.priority = 99 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    let entries = [
+        legacy_entry("good-a", &project, 0, "2026-01-01T00:00:00.000Z"),
+        legacy_entry("bad", &project, 99, "2026-01-01T00:00:01.000Z"),
+        legacy_entry("good-c", &project, 0, "garbage"),
+    ];
+    std::fs::write(
+        state_dir.join(QUEUE_FILE_NAME),
+        serde_json::to_string(&entries).unwrap(),
+    )
+    .unwrap();
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(HeldRunner::default()),
+    );
+    assert!(state_dir.join(QUEUE_IMPORTED_NAME).exists());
+    assert!(manager.get("bad").is_none());
+    let order: Vec<String> = manager
+        .queue_list(None)
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(order, ["good-a", "good-c"]);
+}
+
+fn restarted(workspace: &TempWorkspace) -> Arc<SessionManager> {
+    let state_dir = workspace.path().join("state");
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(HeldRunner::default()),
+    )
+}
+
+#[test]
+fn a_restart_fails_a_queued_session_whose_replay_row_is_missing_or_corrupt() {
+    for (label, sql) in [
+        ("missing", "DELETE FROM session_queue"),
+        ("corrupt", "UPDATE session_queue SET request = '{broken'"),
+    ] {
+        let (workspace, manager, _running_id, queued_id) =
+            queue_behind_a_running_session(&format!("gw-queued-boot-{label}"));
+        manager.shutdown();
+        run_sql(&manager.database, sql);
+        drop(manager);
+        let manager = restarted(&workspace);
+        let record = manager.get(&queued_id).unwrap();
+        assert_eq!(record.status, SessionStatus::Failed, "{label}");
+        assert!(record
+            .last_text
+            .is_some_and(|text| text == QUEUE_ROW_UNUSABLE));
+        assert_eq!(manager.queue_depth(), 0);
+        assert_eq!(queue_rows(&manager), 0);
+    }
+}
+
+#[test]
+fn a_restart_deletes_replay_rows_no_readable_session_backs() {
+    let (workspace, manager, _running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-boot-orphan");
+    manager.shutdown();
+    run_sql(
+        &manager.database,
+        "INSERT INTO session_queue (session, priority, queued_at_ms, request) VALUES (987654, 0, 0, '{}')",
+    );
+    let unreadable = format!("UPDATE sessions SET data = '{{' WHERE id = '{queued_id}'");
+    manager
+        .database
+        .write(|transaction| Ok(transaction.execute_batch(&unreadable)?))
+        .unwrap();
+    drop(manager);
+    let manager = restarted(&workspace);
+    assert_eq!(manager.queue_depth(), 0);
+    let rows: i64 = manager
+        .database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM session_queue", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_queued_session_without_a_cold_row_survives_a_restart() {
+    let (workspace, manager, project_id, _runner) = held_manager("gw-queued-no-cold");
+    let project = manager.projects.get(&project_id).expect("project");
+    let mut record = sample_record();
+    record.id = "no-cold".to_string();
+    record.project_id = project_id.clone();
+    record.project_name = project.name.clone();
+    record.prompt = String::new();
+    record.inputs = None;
+    record.status = SessionStatus::Queued;
+    let entry = legacy_entry("no-cold", &project, 0, &now_iso());
+    manager.queue.enqueue(entry, &record).unwrap();
+    drop(manager);
+    let manager = restarted(&workspace);
+    assert_eq!(
+        manager.get("no-cold").unwrap().status,
+        SessionStatus::Queued
+    );
+    assert_eq!(manager.queue_depth(), 1);
 }

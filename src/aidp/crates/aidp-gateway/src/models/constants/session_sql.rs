@@ -58,3 +58,7 @@ pub const DELETE_SESSION_QUEUE: &str =
     "DELETE FROM session_queue WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const UPDATE_QUEUE_PRIORITY: &str = "UPDATE session_queue SET priority = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const SELECT_SESSION_QUEUE: &str = "SELECT s.data, q.priority, q.queued_at_ms, q.workspace_key, q.reason, q.request FROM session_queue q JOIN sessions s ON s.num = q.session";
+pub const DELETE_ORPHAN_QUEUE_ROWS: &str =
+    "DELETE FROM session_queue WHERE session NOT IN (SELECT num FROM sessions)";
+pub const SELECT_QUEUE_ROW_IDS: &str =
+    "SELECT s.id FROM session_queue q JOIN sessions s ON s.num = q.session";

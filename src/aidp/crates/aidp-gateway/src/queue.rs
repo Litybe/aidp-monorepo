@@ -153,6 +153,10 @@ pub fn queue_reason(read_only: bool) -> QueueReason {
     }
 }
 
+fn queued_instant(entry: &QueuedLaunch) -> i64 {
+    crate::session_db::queued_at_millis(&entry.queued_at).unwrap_or(i64::MAX)
+}
+
 pub struct Queue {
     database: Arc<aidp_state::StateDb>,
     list: Mutex<Vec<QueuedLaunch>>,
@@ -175,12 +179,12 @@ impl Queue {
         }
     }
 
-    /// Dispatch order: `priority` descending, then `queuedAt` ascending.
+    /// Dispatch order: `priority` descending, then the `queuedAt` instant ascending.
     fn sorted(mut list: Vec<QueuedLaunch>) -> Vec<QueuedLaunch> {
         list.sort_by(|a, b| {
             b.priority
                 .cmp(&a.priority)
-                .then_with(|| a.queued_at.cmp(&b.queued_at))
+                .then_with(|| queued_instant(a).cmp(&queued_instant(b)))
         });
         list
     }

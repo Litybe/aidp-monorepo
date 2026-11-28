@@ -1267,6 +1267,7 @@ for that project. Returns the updated entry. `404` (`"queue entry not found"`) o
 
 Drops the entry and deletes its never-started session with every row it has. Returns `{"ok": true}`;
 `DELETE /api/sessions/:id` and a cancel of the session id do the same. Same `404` (`"queue entry not found"`) on an unknown id.
+A failed database delete leaves the entry queued and answers `500`. `DELETE /api/sessions/:id` on a session that is starting answers `404`.
 
 ### `GET /api/gateway/status`
 
