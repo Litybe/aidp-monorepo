@@ -136,6 +136,25 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape.
 
+## Editing the providers
+
+A running daemon reads and rewrites the `providers` and `routing` keys through
+[`/api/settings/providers`](gateway-api.md#provider-settings--apisettingsproviders); Studio and aidp-desk
+show them as a Fournisseurs card. A save is validated as the daemon loads the file, written
+atomically (`config.json.bak` keeps the previous copy, secrets included, with the permissions of the
+file) and takes effect with no restart:
+
+- A launch started after the save resolves its provider, model mapping, environment and routing from the new config.
+- A session already running keeps the provider and the credentials it started with. A queued launch is
+  resolved when it starts: if its provider was removed it fails, it never runs on another provider.
+- A session of a provider that left the config is not resumed after a restart.
+- The cooldown and the rate-limit snapshot of a removed provider are dropped.
+- A hand edit of `config.json` is read at the next daemon start or the next save from the settings page.
+
+A literal `env` value whose name holds `TOKEN`, `KEY`, `SECRET` or `PASSWORD` is never returned by the API and is
+accepted from the machine of the daemon only. Put tokens in `env_from` instead: the config then holds a variable
+name, which any address may edit, and the secret stays in the environment of the daemon.
+
 ## Claude aliases
 
 An entry with `runner: "claude"` launches the same Claude Code sessions as the built-in provider, with
