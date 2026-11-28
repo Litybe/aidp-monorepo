@@ -11,6 +11,7 @@ use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
 use crate::models::constants::gemini_launch::DISPLAY_NAME;
 use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
+use crate::models::constants::gemini_quota::QUOTA_MARKERS;
 use crate::models::exit_signal::ExitSignal;
 pub use crate::models::GeminiProvider;
 use crate::models::{GeminiControl, GeminiSession};
@@ -56,6 +57,10 @@ impl AgentProvider for GeminiProvider {
             resume: true,
             cost_reporting: false,
         }
+    }
+
+    fn quota_markers(&self) -> &'static [&'static str] {
+        QUOTA_MARKERS
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
