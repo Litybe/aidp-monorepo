@@ -9,4 +9,5 @@ pub mod permission_mode;
 pub mod permission_policy;
 pub mod provider_origin;
 pub mod provider_runner;
+pub mod route_kind;
 pub mod unenforced_rules;

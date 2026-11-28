@@ -210,6 +210,7 @@ fn build_stack(tag: &str) -> Stack {
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
         entries: BTreeMap::from([(PROVIDER_ID.to_string(), ProviderEntry::default())]),
+        ..ProvidersConfig::default()
     };
     write_providers_config(&home, &config);
     let sessions =
