@@ -34,7 +34,7 @@ use crate::worktrees;
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::{
-    resolve_provider, AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
+    resolve_provider, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
     ProvidersConfig, ResolveRequest,
 };
 use aidp_core::models::enums::AgentRole;
@@ -48,6 +48,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -479,7 +480,7 @@ fn load_providers_config() -> ProvidersConfig {
 
 struct Live {
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
-    handle: Mutex<Option<AgentHandle>>,
+    handle: Mutex<Option<Arc<dyn AgentControl>>>,
     events: Mutex<crate::models::EventWindow>,
     last_turn_error: AtomicBool,
     /// Workflow run ids already tailed, so a resume never spawns a second watcher.
@@ -1328,11 +1329,12 @@ impl SessionManager {
     }
 
     /// Feeds agent events into the session until it exits; returns the exit code.
-    fn pump_agent_events(self: &Arc<Self>, id: &str, live: &Arc<Live>) -> Option<i32> {
-        let events = match lock(&live.handle).as_mut() {
-            Some(handle) => handle.take_events(),
-            None => return None,
-        };
+    fn pump_agent_events(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        events: Receiver<AgentEvent>,
+    ) -> Option<i32> {
         let mut summary_stale = false;
         let mut after_result = false;
         loop {
@@ -1388,7 +1390,7 @@ impl SessionManager {
 
     /// Ends the live agent's input; a provider that cannot is cancelled instead.
     fn close_input(live: &Live) {
-        if let Some(handle) = lock(&live.handle).as_ref() {
+        if let Some(handle) = Self::agent(live) {
             if let Err(error) = handle.close_input() {
                 warn!("cannot close the agent input, cancelling the agent instead: {error}");
                 let _ = handle.cancel();
@@ -1398,7 +1400,7 @@ impl SessionManager {
 
     /// Asks the live agent to stop; a no-op once it has exited.
     fn cancel_agent(live: &Live) -> anyhow::Result<()> {
-        if let Some(handle) = lock(&live.handle).as_ref() {
+        if let Some(handle) = Self::agent(live) {
             handle.cancel()?;
             handle.wait()?;
         }
@@ -1778,9 +1780,8 @@ impl SessionManager {
             },
         );
         if !asked {
-            let denied = lock(&live.handle)
-                .as_ref()
-                .map(|handle| handle.reply_permission(&request.id, false));
+            let denied =
+                Self::agent(live).map(|handle| handle.reply_permission(&request.id, false));
             drop(denied);
             requests.pop_front();
             return;
@@ -3006,8 +3007,9 @@ impl SessionManager {
             }
         }
         rec.status = SessionStatus::Running;
+        let (events, control) = handle.split();
         let live = Arc::new(Live {
-            handle: Mutex::new(Some(handle)),
+            handle: Mutex::new(Some(control)),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
             workflow_runs: Mutex::new(HashSet::new()),
@@ -3036,7 +3038,7 @@ impl SessionManager {
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
             thread::spawn(move || {
-                let code = mgr.pump_agent_events(&id2, &live2);
+                let code = mgr.pump_agent_events(&id2, &live2, events);
                 mgr.finish(&id2, &live2, code);
             });
         }
@@ -3276,14 +3278,18 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("session not running"))
     }
 
+    /// The live agent, cloned out of its mutex so a blocking call never holds the lock `cancel` needs.
+    fn agent(live: &Live) -> Option<Arc<dyn AgentControl>> {
+        lock(&live.handle).clone()
+    }
+
     /// Runs `send` on the live agent of `live`; a session whose agent has exited has no input left.
     fn with_agent<T>(
         live: &Live,
-        send: impl FnOnce(&AgentHandle) -> Result<T, AgentError>,
+        send: impl FnOnce(&dyn AgentControl) -> Result<T, AgentError>,
     ) -> anyhow::Result<T> {
-        let handle = lock(&live.handle);
-        let handle = handle.as_ref().ok_or_else(|| anyhow!(INPUT_CLOSED))?;
-        Ok(send(handle)?)
+        let handle = Self::agent(live).ok_or_else(|| anyhow!(INPUT_CLOSED))?;
+        Ok(send(handle.as_ref())?)
     }
 
     /// `{ text }` for a free message, `{ answers: { "<question>": { answer, note? } } }` for a pending gate.
@@ -3321,9 +3327,7 @@ impl SessionManager {
                 hosted_permission::DENY => false,
                 _ => return Err(AgentError::Config(wording.invalid_answer()).into()),
             };
-            let handle = lock(&live.handle);
-            handle
-                .as_ref()
+            Self::agent(&live)
                 .ok_or_else(|| anyhow!(wording.invalid_request()))?
                 .reply_permission(request_id, allow)?;
             {
@@ -3381,7 +3385,7 @@ impl SessionManager {
     /// Interrupt the current turn, keeping the session alive.
     pub fn interrupt(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
-        Self::with_agent(&live, AgentHandle::interrupt)?;
+        Self::with_agent(&live, |handle| handle.interrupt())?;
         self.push_event(
             id,
             &live,
