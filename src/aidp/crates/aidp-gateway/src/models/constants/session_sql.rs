@@ -51,3 +51,10 @@ pub const SESSION_PURGE_BATCH: usize = 200;
 /// Final, unpinned sessions ended before `?1` whose detail is not purged yet, oldest first; `sessions_purgeable` serves it.
 pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE is_final = 1 AND detail_purged = 0 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 ORDER BY ended_at LIMIT ?2";
 pub const MARK_DETAIL_PURGED: &str = "UPDATE sessions SET detail_purged = 1 WHERE id = ?1";
+
+/// Replay data of a queued session: its dispatch order, wait reason and raw start request.
+pub const INSERT_SESSION_QUEUE: &str = "INSERT OR REPLACE INTO session_queue (session, priority, queued_at_ms, workspace_key, reason, request) SELECT num, ?2, ?3, ?4, ?5, ?6 FROM sessions WHERE id = ?1";
+pub const DELETE_SESSION_QUEUE: &str =
+    "DELETE FROM session_queue WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const UPDATE_QUEUE_PRIORITY: &str = "UPDATE session_queue SET priority = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION_QUEUE: &str = "SELECT s.data, q.priority, q.queued_at_ms, q.workspace_key, q.reason, q.request FROM session_queue q JOIN sessions s ON s.num = q.session";

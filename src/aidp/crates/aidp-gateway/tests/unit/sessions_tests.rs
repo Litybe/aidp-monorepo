@@ -664,6 +664,17 @@ fn it_wait_for_exit_returns_the_exit_code_of_a_successful_child() {
     assert_eq!(wait_for_exit(&child), Some(0));
 }
 
+/// Stores `launch` as a queued session with its replay row, as `start` does when it queues.
+fn enqueue_session(manager: &SessionManager, launch: QueuedLaunch) -> QueuedLaunch {
+    let mut record = sample_record();
+    record.id = launch.id.clone();
+    record.project_id = launch.project_id.clone();
+    record.project_name = launch.project_name.clone();
+    record.engine = launch.engine.clone();
+    record.status = SessionStatus::Queued;
+    manager.queue.enqueue(launch, &record).expect("enqueued")
+}
+
 #[test]
 fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
     let workspace = TempWorkspace::new("gateway-shutdown-dequeue-test");
@@ -678,21 +689,24 @@ fn dequeue_next_starts_nothing_once_shutdown_has_begun() {
     let projects = Arc::new(crate::projects::Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
     let manager = SessionManager::load(&state_dir, bus, projects);
-    manager.queue.enqueue(QueuedLaunch {
-        id: "queued-during-shutdown".to_string(),
-        project_id: project.id.clone(),
-        project_name: project.name.clone(),
-        template_id: None,
-        target: None,
-        engine: "prompt".to_string(),
-        priority: 0,
-        status: "queued".to_string(),
-        queued_at: now_iso(),
-        origin: Origin::new("api"),
-        workspace_key: None,
-        reason: None,
-        request: json!({ "projectId": project.id, "prompt": "hello" }),
-    });
+    enqueue_session(
+        &manager,
+        QueuedLaunch {
+            id: "queued-during-shutdown".to_string(),
+            project_id: project.id.clone(),
+            project_name: project.name.clone(),
+            template_id: None,
+            target: None,
+            engine: "prompt".to_string(),
+            priority: 0,
+            status: "queued".to_string(),
+            queued_at: now_iso(),
+            origin: Origin::new("api"),
+            workspace_key: None,
+            reason: None,
+            request: json!({ "projectId": project.id, "prompt": "hello" }),
+        },
+    );
 
     manager.shutdown();
     manager.dequeue_next(&project_workspace(&project.path).key(), &project.id);
@@ -1096,21 +1110,24 @@ fn a_queued_writer_is_dequeued_while_a_plan_session_runs_on_its_workspace() {
     assert!(matches!(plan, Launch::Started(_)));
     let project = manager.projects.get(&project_id).expect("project");
     let workspace_key = project_workspace(&project.path).key();
-    manager.queue.enqueue(QueuedLaunch {
-        id: "queued-writer".to_string(),
-        project_id: project_id.clone(),
-        project_name: project.name,
-        template_id: None,
-        target: None,
-        engine: ENGINE_PROMPT.to_string(),
-        priority: 0,
-        status: SessionStatus::Queued.as_str().to_string(),
-        queued_at: now_iso(),
-        origin: Origin::new("api"),
-        workspace_key: Some(workspace_key.clone()),
-        reason: None,
-        request: serde_json::to_value(prompt_request(&project_id, None)).expect("request"),
-    });
+    enqueue_session(
+        &manager,
+        QueuedLaunch {
+            id: "queued-writer".to_string(),
+            project_id: project_id.clone(),
+            project_name: project.name,
+            template_id: None,
+            target: None,
+            engine: ENGINE_PROMPT.to_string(),
+            priority: 0,
+            status: SessionStatus::Queued.as_str().to_string(),
+            queued_at: now_iso(),
+            origin: Origin::new("api"),
+            workspace_key: Some(workspace_key.clone()),
+            reason: None,
+            request: serde_json::to_value(prompt_request(&project_id, None)).expect("request"),
+        },
+    );
 
     manager.dequeue_next(&workspace_key, &project_id);
 

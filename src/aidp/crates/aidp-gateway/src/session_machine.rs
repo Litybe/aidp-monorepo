@@ -40,6 +40,7 @@ impl Machine for SessionMachine {
             (Cancelling, E::DaemonRestarted { .. }) => ended(Orphaned),
             (_, E::Exited { success }) if live => ended(if success { Done } else { Failed }),
             (Queued, E::Cancel) => ended(Cancelled),
+            (Queued | Starting, E::LaunchFailed) => ended(Failed),
             (_, E::Cancel) if live => (at(Cancelling, state), vec![SessionEffect::KillAgent]),
             (_, E::DaemonRestarted { resumable }) if live => {
                 if resumable && !state.resumed {

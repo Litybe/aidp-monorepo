@@ -1,16 +1,18 @@
-//! Launch queue: at most one session runs per workspace, extra launches wait here.
-//! `SessionManager` replays them once the running session ends.
+//! Launch queue: at most one session runs per workspace, extra launches wait here as `queued`
+//! sessions. `SessionManager` launches them once the running session ends.
 
 use crate::bus::Bus;
 use crate::models::enums::queue_reason::QueueReason;
-use crate::store::{document_error_of, ensure_writable, load_list, write_json, UnreadableDocument};
+use crate::sessions::SessionRecord;
+use crate::store::{document_error_of, UnreadableDocument};
 use crate::sync::lock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const QUEUE_FILE: &str = "queue.json";
+/// The legacy JSON document the queue used to live in.
+pub const QUEUE_FILE: &str = "queue.json";
 const SESSION_QUEUED_EVENT: &str = "session.queued";
 const SESSION_DEQUEUED_EVENT: &str = "session.dequeued";
 const DEQUEUE_REASON_CANCELLED: &str = "cancelled";
@@ -152,35 +154,24 @@ pub fn queue_reason(read_only: bool) -> QueueReason {
 }
 
 pub struct Queue {
-    file: PathBuf,
-    load_error: Option<String>,
+    database: Arc<aidp_state::StateDb>,
     list: Mutex<Vec<QueuedLaunch>>,
     bus: Arc<Bus>,
 }
 
-/// The unreadable-document report of `queue.json` under `state_dir`, when it is one.
+/// The unreadable-document report of the legacy `queue.json` under `state_dir`, when it is one.
 pub fn document_error(state_dir: &Path) -> Option<UnreadableDocument> {
     document_error_of::<Vec<QueuedLaunch>>(state_dir, QUEUE_FILE)
 }
 
 impl Queue {
-    pub fn load(dir: &Path, bus: Arc<Bus>) -> Self {
-        let file = dir.join(QUEUE_FILE);
-        let (list, load_error): (Vec<QueuedLaunch>, _) = load_list(&file);
+    /// The queue stored in the `session_queue` table of `database`.
+    pub fn load(database: Arc<aidp_state::StateDb>, bus: Arc<Bus>) -> Self {
+        let list = crate::session_db::queued_launches(&database);
         Queue {
-            file,
-            load_error,
+            database,
             list: Mutex::new(list),
             bus,
-        }
-    }
-
-    fn save(&self, list: &[QueuedLaunch]) {
-        if ensure_writable(&self.file, self.load_error.as_deref()).is_err() {
-            return;
-        }
-        if let Err(e) = write_json(&self.file, &list) {
-            tracing::warn!(error = %e, "cannot save queue");
         }
     }
 
@@ -213,14 +204,21 @@ impl Queue {
         lock(&self.list).iter().find(|e| e.id == id).cloned()
     }
 
-    pub fn enqueue(&self, entry: QueuedLaunch) -> QueuedLaunch {
-        {
-            let mut l = lock(&self.list);
-            l.push(entry.clone());
-            self.save(&l);
-        }
+    /// Stores the queued session `record` with its replay row in one write, then lists `entry`.
+    pub fn enqueue(
+        &self,
+        entry: QueuedLaunch,
+        record: &SessionRecord,
+    ) -> anyhow::Result<QueuedLaunch> {
+        crate::session_db::save_queued(&self.database, record, &entry)?;
+        lock(&self.list).push(entry.clone());
         self.bus.emit(SESSION_QUEUED_EVENT, entry.public());
-        entry
+        Ok(entry)
+    }
+
+    /// Lists again a claimed entry whose launch went back to waiting; its rows never left the database.
+    pub fn requeue(&self, entry: QueuedLaunch) {
+        lock(&self.list).push(entry);
     }
 
     /// Sets priority to `1 + max` of its project's entries, making it next out.
@@ -236,18 +234,24 @@ impl Queue {
         let entry = l.iter_mut().find(|e| e.id == id)?;
         entry.priority = max_priority + 1;
         let updated = entry.clone();
-        self.save(&l);
+        if let Err(error) =
+            crate::session_db::set_queue_priority(&self.database, id, updated.priority)
+        {
+            tracing::warn!(%error, "cannot save queue priority");
+        }
         Some(updated)
     }
 
+    /// Deletes the never-started session of entry `id` with its rows in one write.
     pub fn cancel(&self, id: &str) -> Option<QueuedLaunch> {
         let removed = {
             let mut l = lock(&self.list);
             let pos = l.iter().position(|e| e.id == id)?;
-            let removed = l.remove(pos);
-            self.save(&l);
-            removed
+            l.remove(pos)
         };
+        if let Err(error) = crate::session_db::delete(&self.database, id) {
+            tracing::warn!(%error, "cannot delete cancelled queued session");
+        }
         self.bus.emit(
             SESSION_DEQUEUED_EVENT,
             json!({
@@ -259,16 +263,15 @@ impl Queue {
         Some(removed)
     }
 
-    /// Removes and returns the entry with queue id `id`. Emits nothing.
+    /// Unlists and returns the entry with queue id `id`. Emits nothing; its rows go with the
+    /// session's next transition.
     pub fn take(&self, id: &str) -> Option<QueuedLaunch> {
         let mut l = lock(&self.list);
         let pos = l.iter().position(|e| e.id == id)?;
-        let removed = l.remove(pos);
-        self.save(&l);
-        Some(removed)
+        Some(l.remove(pos))
     }
 
-    /// Removes and returns the first entry waiting on `workspace_key`, in dispatch order.
+    /// Unlists and returns the first entry waiting on `workspace_key`, in dispatch order.
     /// Emits nothing; the caller emits `session.dequeued`.
     pub fn take_next(&self, workspace_key: &str) -> Option<QueuedLaunch> {
         let mut l = lock(&self.list);
@@ -277,9 +280,7 @@ impl Queue {
             .into_iter()
             .find(|e| e.admission_key() == workspace_key)?;
         let pos = l.iter().position(|e| e.id == next.id)?;
-        let removed = l.remove(pos);
-        self.save(&l);
-        Some(removed)
+        Some(l.remove(pos))
     }
 }
 

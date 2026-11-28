@@ -143,7 +143,9 @@ const INTERRUPT_SUBTYPE: &str = "interrupt";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
 const NO_RESULT_TEXT: &str = "(no result text)";
-const REQUEUED_ERROR: &str = "re-queued instead of starting";
+/// Appended to `queue.json` once its entries became queued sessions.
+const QUEUE_IMPORTED_SUFFIX: &str = ".imported";
+const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -1120,6 +1122,61 @@ fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
     })
 }
 
+/// Turns each entry of a legacy `queue.json` into a queued session with its replay row, then renames
+/// the file `queue.json.imported`. An unreadable file is left in place and reported by
+/// `unreadable_documents`.
+fn import_queue_file(database: &aidp_state::StateDb, state_dir: &Path, projects: &Projects) {
+    let file = state_dir.join(crate::queue::QUEUE_FILE);
+    let entries = match crate::store::read_json_checked::<Vec<QueuedLaunch>>(&file) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return,
+        Err(error) => {
+            warn!("{} is left untouched: {error}", file.display());
+            return;
+        }
+    };
+    for entry in &entries {
+        if crate::session_db::exists(database, &entry.id) {
+            continue;
+        }
+        let request: StartRequest =
+            serde_json::from_value(entry.request.clone()).unwrap_or_default();
+        let cwd = projects
+            .get(&entry.project_id)
+            .map(|project| project.path)
+            .unwrap_or_default();
+        let record = serde_json::from_value::<SessionRecord>(json!({
+            "id": entry.id,
+            "projectId": entry.project_id,
+            "projectName": entry.project_name,
+            "cwd": cwd,
+            "engine": entry.engine,
+            "templateId": entry.template_id,
+            "target": entry.target,
+            "prompt": request.prompt.clone().unwrap_or_default(),
+            "permissionMode": request.permission_mode.clone().unwrap_or_default(),
+            "status": SessionStatus::Queued,
+            "startedAt": entry.queued_at,
+            "origin": entry.origin,
+            "title": resolve_title(&request),
+        }));
+        let saved = record
+            .map_err(anyhow::Error::from)
+            .and_then(|record| crate::session_db::save_queued(database, &record, entry));
+        if let Err(error) = saved {
+            warn!("queued launch {} not imported: {error:#}", entry.id);
+            return;
+        }
+    }
+    let imported = file.with_file_name(format!(
+        "{}{QUEUE_IMPORTED_SUFFIX}",
+        crate::queue::QUEUE_FILE
+    ));
+    if let Err(error) = std::fs::rename(&file, &imported) {
+        warn!("{} not renamed after its import: {error}", file.display());
+    }
+}
+
 /// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.
 /// `None` when the status is unreadable or has no code.
 pub(crate) fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
@@ -1179,6 +1236,7 @@ impl SessionManager {
             Ok(None) => {}
             Err(error) => warn!("legacy sessions not imported: {error:#}"),
         }
+        import_queue_file(&database, state_dir, &projects);
         let mut index = HashMap::new();
         for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
             if rec.status.is_live() {
@@ -1204,7 +1262,7 @@ impl SessionManager {
                 "no still-live 5h rate-limit window in history; utilization guard starts unarmed until the next rate_limit_event"
             }
         );
-        let queue = Arc::new(crate::queue::Queue::load(state_dir, bus.clone()));
+        let queue = Arc::new(crate::queue::Queue::load(database.clone(), bus.clone()));
         let claude_provider = Arc::new(ClaudeCodeProvider::new(runner.clone()));
         let default_provider: Arc<dyn AgentProvider> = claude_provider.clone();
         let providers = BTreeMap::from([(default_provider.id().to_string(), default_provider)]);
@@ -2440,26 +2498,14 @@ impl SessionManager {
         entry
     }
 
-    /// Starts one taken queue entry and emits its `session.dequeued` outcome.
+    /// Launches the queued session of one claimed entry and emits its `session.dequeued` outcome.
+    /// A launch the ceilings still refuse stays queued and emits nothing; a failed one ends `failed`.
     fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch) {
         let project_id = entry.project_id.clone();
-        let req = match serde_json::from_value::<StartRequest>(entry.request.clone()) {
-            Ok(r) => r,
-            Err(e) => {
-                warn!("queued launch {} has an unparseable request: {e}", entry.id);
-                self.bus.emit(
-                    EVENT_DEQUEUED,
-                    json!({
-                        "queueId": entry.id,
-                        "projectId": project_id,
-                        "reason": DEQUEUE_FAILED,
-                        "error": e.to_string(),
-                    }),
-                );
-                return;
-            }
-        };
-        match self.start(req) {
+        let outcome = serde_json::from_value::<StartRequest>(entry.request.clone())
+            .map_err(anyhow::Error::from)
+            .and_then(|req| self.launch(req, Some(entry.clone())));
+        match outcome {
             Ok(Launch::Started(rec)) => {
                 self.bus.emit(
                     EVENT_DEQUEUED,
@@ -2471,33 +2517,28 @@ impl SessionManager {
                     }),
                 );
             }
-            Ok(Launch::Queued(_)) => {
-                warn!(
-                    "queued launch {} for project {project_id} re-queued instead of starting",
-                    entry.id
-                );
-                self.bus.emit(
-                    EVENT_DEQUEUED,
-                    json!({
-                        "queueId": entry.id,
-                        "projectId": project_id,
-                        "reason": DEQUEUE_FAILED,
-                        "error": REQUEUED_ERROR,
-                    }),
-                );
+            Ok(Launch::Queued(_)) => self.queue.requeue(entry),
+            Err(error) if self.shutting_down.load(Ordering::SeqCst) => {
+                warn!(session = %entry.id, %error, "queued launch left queued at shutdown");
+                self.queue.requeue(entry);
             }
-            Err(e) => {
+            Err(error) => {
                 error!(
-                    "queued launch {} for project {project_id} failed to start: {e}",
+                    "queued launch {} for project {project_id} failed to start: {error}",
                     entry.id
                 );
+                let text = error.to_string();
+                let record_error =
+                    |record: &mut SessionRecord| record.last_text = Some(text.clone());
+                let _ = self.transition(&entry.id, SessionEvent::LaunchFailed, record_error);
+                self.emit_updated(&entry.id);
                 self.bus.emit(
                     EVENT_DEQUEUED,
                     json!({
                         "queueId": entry.id,
                         "projectId": project_id,
                         "reason": DEQUEUE_FAILED,
-                        "error": e.to_string(),
+                        "error": text,
                     }),
                 );
             }
@@ -2531,15 +2572,29 @@ impl SessionManager {
         self.queue.promote(id).map(|q| q.public())
     }
 
+    /// Cancels a waiting launch: its session never started, so the session is deleted with its rows.
     pub fn queue_cancel(&self, id: &str) -> Option<Value> {
-        self.queue.cancel(id).map(|q| q.public())
+        let cancelled = self.queue.cancel(id)?;
+        lock(&self.index).remove(id);
+        let _ = std::fs::remove_file(self.events_file(id));
+        Some(cancelled.public())
     }
 
+    pub fn start(self: &Arc<Self>, req: StartRequest) -> anyhow::Result<Launch> {
+        self.launch(req, None)
+    }
+
+    /// Starts `req`, or queues it as a `queued` session. With `existing`, a claimed queue entry,
+    /// launches that entry's session instead of creating one; it comes back as `Launch::Queued` when the ceilings still refuse it.
     #[tracing::instrument(
         skip_all,
         fields(run_id = tracing::field::Empty, ticket_key = tracing::field::Empty, session_id = tracing::field::Empty)
     )]
-    pub fn start(self: &Arc<Self>, mut req: StartRequest) -> anyhow::Result<Launch> {
+    fn launch(
+        self: &Arc<Self>,
+        mut req: StartRequest,
+        existing: Option<QueuedLaunch>,
+    ) -> anyhow::Result<Launch> {
         crate::claude_provider::validate_policy_spec(&AgentSpec {
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),
@@ -2614,7 +2669,9 @@ impl SessionManager {
             validate_claude_session_id(id)?;
         }
 
-        let id = new_id();
+        let id = existing
+            .as_ref()
+            .map_or_else(new_id, |entry| entry.id.clone());
         let span = tracing::Span::current();
         span.record(FIELD_SESSION_ID, id.as_str());
         if let Some(ticket_key) = req.origin.as_ref().and_then(|o| o.r#ref.as_deref()) {
@@ -2762,6 +2819,56 @@ impl SessionManager {
             ));
         }
 
+        let mut rec = SessionRecord {
+            mcp_config_id: req.mcp_config_id.clone(),
+            id: id.clone(),
+            provider: Some(provider.id().to_string()),
+            provider_session_id: None,
+            project_id: project.id.clone(),
+            project_name: project.name.clone(),
+            cwd: workspace.path.to_string_lossy().to_string(),
+            engine: engine.clone(),
+            template_id: req.template_id.clone(),
+            target: req.target.clone(),
+            inputs: req.inputs.clone(),
+            prompt: prompt.clone(),
+            permission_mode: mode.clone(),
+            effective_permission_mode: None,
+            model: req.model.clone(),
+            effort: req.effort.clone(),
+            max_budget_usd: resolved_max_budget_usd,
+            status: SessionStatus::Queued,
+            started_at: now_iso(),
+            ended_at: None,
+            exit_code: None,
+            claude_session_id: None,
+            resumed_from: req.resume_from.clone(),
+            cost_usd: None,
+            turns: 0,
+            last_text: None,
+            pending_question: None,
+            origin: origin.clone(),
+            automation_id: req.automation_id.clone(),
+            automation_run_id: req.automation_run_id.clone(),
+            workflow_run_id: None,
+            event_count: 0,
+            auto_close,
+            usage: None,
+            title: resolve_title(&req),
+            pinned: false,
+            archived: false,
+            unread: false,
+            start_sha,
+            context_from: req.context_from.clone(),
+            chain_depth,
+            workspace: Some(workspace.clone()),
+            warnings: resolved.warnings,
+            headless: req.headless,
+            context: None,
+            tasks: Vec::new(),
+        };
+        rec.use_plain_paths();
+
         let one_session_per_project_gate = lock(&self.admission);
         if self.shutting_down.load(Ordering::SeqCst) {
             drop(one_session_per_project_gate);
@@ -2784,18 +2891,21 @@ impl SessionManager {
             || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
                 == Admission::Queue
         {
-            drop(one_session_per_project_gate);
+            if let Some(entry) = existing {
+                drop(one_session_per_project_gate);
+                return Ok(Launch::Queued(Box::new(entry)));
+            }
             let entry = QueuedLaunch {
-                id: new_id(),
-                project_id: project.id.clone(),
-                project_name: project.name,
+                id: id.clone(),
+                project_id: rec.project_id.clone(),
+                project_name: rec.project_name.clone(),
                 template_id: req.template_id.clone(),
                 target: req.target.clone(),
-                engine,
+                engine: rec.engine.clone(),
                 priority: req.priority.unwrap_or(0),
                 status: SessionStatus::Queued.as_str().to_string(),
-                queued_at: now_iso(),
-                origin,
+                queued_at: rec.started_at.clone(),
+                origin: rec.origin.clone(),
                 workspace_key: Some(workspace_key),
                 reason: Some(if lane_busy {
                     crate::queue::queue_reason(read_only)
@@ -2804,7 +2914,23 @@ impl SessionManager {
                 }),
                 request: serde_json::to_value(&req)?,
             };
-            return Ok(Launch::Queued(Box::new(self.queue.enqueue(entry))));
+            let entry = self.queue.enqueue(entry, &rec)?;
+            lock(&self.index).insert(id, rec);
+            drop(one_session_per_project_gate);
+            return Ok(Launch::Queued(Box::new(entry)));
+        }
+        if existing.is_some() {
+            let mut launching = rec.clone();
+            launching.status = SessionStatus::Starting;
+            let launched = self.transition(&id, SessionEvent::Launch, |stored| {
+                let (prompt, inputs) = (std::mem::take(&mut stored.prompt), stored.inputs.take());
+                *stored = launching;
+                stored.prompt = prompt;
+                stored.inputs = inputs;
+            });
+            if !matches!(launched, Some(Ok(_))) {
+                bail!(QUEUED_SESSION_GONE);
+            }
         }
 
         let additional_mcp_configuration = req
@@ -2831,56 +2957,10 @@ impl SessionManager {
             ..AgentSpec::default()
         };
         let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
-
-        let mut rec = SessionRecord {
-            mcp_config_id: req.mcp_config_id.clone(),
-            id: id.clone(),
-            provider: Some(provider.id().to_string()),
-            provider_session_id: None,
-            project_id: project.id.clone(),
-            project_name: project.name,
-            cwd: workspace.path.to_string_lossy().to_string(),
-            engine,
-            template_id: req.template_id.clone(),
-            target: req.target.clone(),
-            inputs: req.inputs.clone(),
-            prompt: prompt.clone(),
-            permission_mode: mode,
-            effective_permission_mode: None,
-            model: req.model.clone(),
-            effort: req.effort.clone(),
-            max_budget_usd: resolved_max_budget_usd,
-            status: SessionStatus::Running,
-            started_at: now_iso(),
-            ended_at: None,
-            exit_code: None,
-            claude_session_id: None,
-            resumed_from: req.resume_from.clone(),
-            cost_usd: None,
-            turns: 0,
-            last_text: None,
-            pending_question: None,
-            origin,
-            automation_id: req.automation_id.clone(),
-            automation_run_id: req.automation_run_id.clone(),
-            workflow_run_id: None,
-            event_count: 0,
-            auto_close,
-            usage: None,
-            title: resolve_title(&req),
-            pinned: false,
-            archived: false,
-            unread: false,
-            start_sha,
-            context_from: req.context_from.clone(),
-            chain_depth,
-            workspace: Some(workspace),
-            warnings: resolved.warnings,
-            headless: req.headless,
-            context: None,
-            tasks: Vec::new(),
-        };
-        rec.use_plain_paths();
+        if existing.is_some() {
+            let _ = self.transition(&id, SessionEvent::Started, |_| {});
+        }
+        rec.status = SessionStatus::Running;
         let live = Arc::new(Live {
             stdin: Mutex::new(None),
             handle: Mutex::new(Some(handle)),
@@ -3361,6 +3441,9 @@ impl SessionManager {
     }
 
     pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
+        if self.queue_cancel(id).is_some() {
+            return Ok(());
+        }
         let live = self.live_of(id)?;
         drop(lock(&live.stdin).take());
         let effects = match self.transition(id, SessionEvent::Cancel, |_| {}) {
@@ -3380,6 +3463,9 @@ impl SessionManager {
     }
 
     pub fn delete(&self, id: &str) -> bool {
+        if self.queue_cancel(id).is_some() {
+            return true;
+        }
         if self.is_running(id) {
             let _ = self.cancel(id);
         }

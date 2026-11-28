@@ -4,7 +4,7 @@ use SessionEvent as E;
 
 const FINAL: [SessionStatus; 4] = [Done, Failed, Cancelled, Orphaned];
 const LIVE: [SessionStatus; 3] = [Starting, Running, WaitingUser];
-const EVENTS: [SessionEvent; 8] = [
+const EVENTS: [SessionEvent; 9] = [
     E::Launch,
     E::Started,
     E::QuestionAsked,
@@ -13,6 +13,7 @@ const EVENTS: [SessionEvent; 8] = [
     E::Cancel,
     E::DaemonRestarted { resumable: true },
     E::DaemonRestarted { resumable: false },
+    E::LaunchFailed,
 ];
 
 fn state(status: SessionStatus, resumed: bool) -> SessionMachineState {
@@ -47,6 +48,8 @@ fn every_listed_transition_matches_the_table() {
             vec![NotifyEnded(Orphaned)],
         ),
         (Queued, E::Cancel, Cancelled, vec![NotifyEnded(Cancelled)]),
+        (Queued, E::LaunchFailed, Failed, vec![NotifyEnded(Failed)]),
+        (Starting, E::LaunchFailed, Failed, vec![NotifyEnded(Failed)]),
         (
             Queued,
             E::DaemonRestarted { resumable: true },
