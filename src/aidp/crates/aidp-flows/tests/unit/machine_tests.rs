@@ -825,12 +825,17 @@ fn pipeline_run_that_is_not_done_escalates_or_fails() {
     let cases = [
         (PipelineRunStatus::Failed, StepStatus::Failed),
         (PipelineRunStatus::Paused, StepStatus::Escalated),
+        (PipelineRunStatus::WaitingGate, StepStatus::Escalated),
+        (
+            PipelineRunStatus::Other("mystery".to_string()),
+            StepStatus::Escalated,
+        ),
     ];
 
     for (run_status, expected) in cases {
         let event = Event::PipelineFinished {
             effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
-            run_status,
+            run_status: run_status.clone(),
             outputs: BTreeMap::new(),
             at: AT.to_string(),
         };
@@ -944,14 +949,24 @@ fn pipeline_run_statuses_have_stable_wire_strings_and_parse_back() {
         (PipelineRunStatus::Pending, "pending"),
         (PipelineRunStatus::Running, "running"),
         (PipelineRunStatus::Paused, "paused"),
+        (PipelineRunStatus::Skipped, "skipped"),
+        (PipelineRunStatus::WaitingGate, "waiting_gate"),
+        (PipelineRunStatus::InProgress, "in_progress"),
+        (PipelineRunStatus::AwaitingGate, "awaiting_gate"),
     ];
     assert_eq!(expected.len(), PipelineRunStatus::ALL.len());
     for (status, text) in expected {
         assert_eq!(status.as_str(), text);
-        assert_wire(status, text);
+        assert_wire(status.clone(), text);
         assert_eq!(PipelineRunStatus::parse(text), Some(status));
     }
     assert_eq!(PipelineRunStatus::parse("unknown"), None);
+    let other = PipelineRunStatus::Other("mystery".to_string());
+    assert_wire(other.clone(), "mystery");
+    assert_eq!(
+        serde_json::from_value::<PipelineRunStatus>(json!("mystery")).unwrap(),
+        other
+    );
 }
 
 #[test]
@@ -1132,7 +1147,7 @@ fn manual_pipeline_publishes_only_done_with_opt_in() {
                 restored,
                 Event::PipelineFinished {
                     effect_id: effect_id(MANUAL_LABEL, 0, EffectName::StartPipeline.as_str()),
-                    run_status: status,
+                    run_status: status.clone(),
                     outputs: BTreeMap::new(),
                     at: LATER.to_string(),
                 },
@@ -1636,9 +1651,10 @@ fn a_pipeline_finished_event_keeps_its_old_serialized_shape() {
 }
 
 #[test]
-fn an_unknown_pipeline_run_status_does_not_deserialize() {
+fn an_unknown_pipeline_run_status_is_kept_verbatim() {
     let text = OLD_SHAPE_PIPELINE_FINISHED.replace("paused", "exploded");
-    assert!(serde_json::from_str::<Event>(&text).is_err());
+    let event: Event = serde_json::from_str(&text).unwrap();
+    assert_eq!(serde_json::to_string(&event).unwrap(), text);
 }
 
 #[test]
