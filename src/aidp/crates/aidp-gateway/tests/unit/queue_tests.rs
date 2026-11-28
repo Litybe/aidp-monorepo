@@ -406,3 +406,17 @@ fn a_failed_database_delete_keeps_the_entry_listed() {
     assert_eq!(queue.depth(), 1);
     assert_eq!(reloaded(&queue).depth(), 1);
 }
+
+#[test]
+fn dispatch_order_compares_instants_not_timestamp_texts() {
+    let workspace = temp_dir("order-instants");
+    let queue = queue_in(&workspace);
+    let whole_second = entry("p1", 0, "2026-01-01T00:00:00Z");
+    let half_second = entry("p1", 0, "2026-01-01T00:00:00.500Z");
+    enqueue(&queue, half_second.clone());
+    enqueue(&queue, whole_second.clone());
+
+    let order: Vec<String> = queue.list(None).into_iter().map(|e| e.id).collect();
+
+    assert_eq!(order, vec![whole_second.id, half_second.id]);
+}

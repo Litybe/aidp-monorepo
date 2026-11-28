@@ -104,15 +104,21 @@ pub fn save_transition(
     })
 }
 
+/// The epoch milliseconds a `queuedAt` text names; `None` when it is not an RFC 3339 timestamp.
+pub fn queued_at_millis(text: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|instant| instant.timestamp_millis())
+}
+
 /// Upserts the queued `record` and its replay row in one write.
 pub fn save_queued(
     database: &StateDb,
     record: &SessionRecord,
     queued: &QueuedLaunch,
 ) -> anyhow::Result<()> {
-    let queued_at_ms = chrono::DateTime::parse_from_rfc3339(&queued.queued_at)
-        .map(|instant| instant.timestamp_millis())
-        .unwrap_or_default();
+    let queued_at_ms = queued_at_millis(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     database.write(|transaction| {
         write_row(transaction, UPSERT_SESSION, record)?;
         transaction.execute(
@@ -162,6 +168,14 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
         .filter_map(
             |(data, priority, queued_at_ms, workspace_key, reason, request)| {
                 let record = decode(data, StoredCold::default())?;
+                if record.status != SessionStatus::Queued {
+                    return None;
+                }
+                let request = serde_json::from_str(&request)
+                    .map_err(|error| {
+                        tracing::warn!(session_id = %record.id, %error, "queued request unreadable")
+                    })
+                    .ok()?;
                 let queued_at = chrono::DateTime::from_timestamp_millis(queued_at_ms)?
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
                 Some(QueuedLaunch {
@@ -177,11 +191,37 @@ pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
                     origin: record.origin,
                     workspace_key,
                     reason: reason.and_then(QueueReason::from_code),
-                    request: serde_json::from_str(&request).unwrap_or_default(),
+                    request,
                 })
             },
         )
         .collect()
+}
+
+/// Deletes the replay rows no session row backs; returns how many went.
+pub fn delete_orphan_queue_rows(database: &StateDb) -> anyhow::Result<usize> {
+    database.write(|transaction| Ok(transaction.execute(DELETE_ORPHAN_QUEUE_ROWS, [])?))
+}
+
+/// Deletes the replay row of session `id`, leaving the session row alone.
+pub fn delete_queue_row(database: &StateDb, id: &str) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        transaction.execute(DELETE_SESSION_QUEUE, [id])?;
+        Ok(())
+    })
+}
+
+/// The ids of the sessions that have a replay row, usable or not.
+pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
+    database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_QUEUE_ROW_IDS)?;
+            let ids = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+        .unwrap_or_default()
 }
 
 /// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.

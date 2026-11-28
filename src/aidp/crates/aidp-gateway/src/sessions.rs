@@ -147,6 +147,7 @@ const NO_RESULT_TEXT: &str = "(no result text)";
 /// Appended to `queue.json` once its entries became queued sessions.
 const QUEUE_IMPORTED_SUFFIX: &str = ".imported";
 const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
+const QUEUE_ROW_UNUSABLE: &str = "the queued launch has no usable replay data";
 const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1139,8 +1140,17 @@ fn import_queue_file(database: &aidp_state::StateDb, state_dir: &Path, projects:
     };
     for entry in &entries {
         if crate::session_db::exists(database, &entry.id) {
+            warn!(
+                "queued launch {} not imported: a session has that id",
+                entry.id
+            );
             continue;
         }
+        let mut entry = entry.clone();
+        if crate::session_db::queued_at_millis(&entry.queued_at).is_none() {
+            entry.queued_at = now_iso();
+        }
+        let entry = &entry;
         let request: StartRequest =
             serde_json::from_value(entry.request.clone()).unwrap_or_default();
         let cwd = projects
@@ -1167,7 +1177,6 @@ fn import_queue_file(database: &aidp_state::StateDb, state_dir: &Path, projects:
             .and_then(|record| crate::session_db::save_queued(database, &record, entry));
         if let Err(error) = saved {
             warn!("queued launch {} not imported: {error:#}", entry.id);
-            return;
         }
     }
     let imported = file.with_file_name(format!(
@@ -1239,8 +1248,27 @@ impl SessionManager {
             Err(error) => warn!("legacy sessions not imported: {error:#}"),
         }
         import_queue_file(&database, state_dir, &projects);
+        let usable: HashSet<String> = crate::session_db::queued_launches(&database)
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
         let mut index = HashMap::new();
         for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
+            if rec.status == SessionStatus::Queued && !usable.contains(&rec.id) {
+                error!(
+                    "queued session {} failed at boot: {QUEUE_ROW_UNUSABLE}",
+                    rec.id
+                );
+                rec.last_text = Some(QUEUE_ROW_UNUSABLE.to_string());
+                if apply_machine(&mut rec, SessionEvent::LaunchFailed).is_ok() {
+                    let event = SessionEvent::LaunchFailed;
+                    if let Err(error) = crate::session_db::save_transition(&database, &rec, event) {
+                        error!("cannot save session {}: {error:#}", rec.id);
+                    }
+                    bus.emit(EVENT_UPDATED, Self::summary(&rec));
+                }
+                continue;
+            }
             if rec.status.is_live() {
                 let event = SessionEvent::DaemonRestarted { resumable: false };
                 if apply_machine(&mut rec, event).is_ok() {
@@ -1253,6 +1281,17 @@ impl SessionManager {
                 continue;
             }
             index.insert(rec.id.clone(), rec);
+        }
+        match crate::session_db::delete_orphan_queue_rows(&database) {
+            Ok(0) => {}
+            Ok(count) => warn!("{count} queue row(s) without a session deleted at boot"),
+            Err(error) => warn!("orphan queue rows not deleted: {error:#}"),
+        }
+        for id in crate::session_db::queue_row_ids(&database) {
+            if !usable.contains(&id) {
+                warn!("queue row of session {id} deleted at boot: its session is not queued or unreadable");
+                let _ = crate::session_db::delete_queue_row(&database, &id);
+            }
         }
         info!("{} open session(s) loaded", index.len());
         let rate_limit = crate::usage::latest_live_snapshot(state_dir, now_ms());
