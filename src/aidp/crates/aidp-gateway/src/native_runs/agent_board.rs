@@ -34,7 +34,6 @@ use aidp_core::models::enums::agent_role::AgentRole;
 use aidp_fsm::Machine;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::warn;
@@ -53,7 +52,7 @@ pub struct Published {
 struct BoardState {
     run_dir: Option<PathBuf>,
     records: BTreeMap<u32, AgentJobRecord>,
-    written: BTreeMap<u32, u64>,
+    written: BTreeMap<u32, String>,
 }
 
 /// The agent jobs of a run, shared by its executor threads and the HTTP handlers.
@@ -125,17 +124,17 @@ fn persist(state: &mut BoardState, seq: u32) -> anyhow::Result<bool> {
         return Ok(false);
     };
     let text = serde_json::to_string(record)?;
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    let fingerprint = hasher.finish();
-    if state.written.get(&seq) == Some(&fingerprint) {
+    if state.written.get(&seq) == Some(&text) {
         return Ok(false);
     }
     let file = run_dir
         .join(AGENT_JOBS_DIR)
         .join(format!("{seq}.{JOB_FILE_EXTENSION}"));
-    write_text(&file, &text)?;
-    state.written.insert(seq, fingerprint);
+    if let Err(error) = write_text(&file, &text) {
+        state.written.remove(&seq);
+        return Err(error);
+    }
+    state.written.insert(seq, text);
     Ok(true)
 }
 
@@ -356,6 +355,7 @@ impl AgentBoard {
             return Ok(());
         }
         state.records = load(&run_dir.join(AGENT_JOBS_DIR));
+        state.written.clear();
         state.run_dir = Some(run_dir.to_path_buf());
         Ok(())
     }

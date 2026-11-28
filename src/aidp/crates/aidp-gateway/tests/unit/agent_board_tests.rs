@@ -749,3 +749,16 @@ fn a_compact_file_reloads_like_a_pretty_one() {
     let reloaded = open_board(dir.path());
     assert_eq!(reloaded.record(&published.job_id), Some(record));
 }
+
+#[test]
+fn reopening_the_board_for_another_run_writes_its_first_job_again() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let board = open_board(first.path());
+    publish(&board, LABEL, first.path());
+    board.ensure_open(second.path()).unwrap();
+
+    publish(&board, LABEL, first.path());
+
+    assert!(second.path().join(AGENT_JOBS_DIR).join("1.json").is_file());
+}

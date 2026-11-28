@@ -119,10 +119,8 @@ fn unique_tmp_path(file: &Path) -> PathBuf {
 }
 
 /// tmp + rename so a crash never leaves a half-written document; the temp
-/// name is unique per call, and a failed rename removes it. Windows rename
-/// does not overwrite, so the target is removed first: the short window
-/// where the file is absent is known and deliberate, since closing it
-/// would need an unsafe platform call.
+/// name is unique per call, and a failed rename removes it. `std::fs::rename`
+/// replaces an existing target on every platform, Windows included.
 pub fn write_json<T: Serialize>(file: &Path, data: &T) -> anyhow::Result<()> {
     write_text(file, &serde_json::to_string_pretty(data)?)
 }
@@ -134,9 +132,6 @@ pub fn write_text(file: &Path, text: &str) -> anyhow::Result<()> {
     }
     let tmp = unique_tmp_path(file);
     fs::write(&tmp, text)?;
-    if file.exists() {
-        let _ = fs::remove_file(file);
-    }
     if let Err(rename_error) = fs::rename(&tmp, file) {
         let _ = fs::remove_file(&tmp);
         return Err(rename_error.into());
