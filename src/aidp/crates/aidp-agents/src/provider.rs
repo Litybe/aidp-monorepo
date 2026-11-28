@@ -5,11 +5,13 @@ use crate::handle::AgentHandle;
 use crate::models::agent_spec::AgentSpec;
 use crate::models::capabilities::Capabilities;
 use crate::models::completion_request::CompletionRequest;
+use crate::models::constants::routing::GENERIC_QUOTA_MARKERS;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
+use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {
@@ -23,6 +25,22 @@ pub trait AgentProvider: Send + Sync {
 
     /// Features this provider supports.
     fn capabilities(&self) -> Capabilities;
+
+    /// True when this provider's launches draw on a subscription whose rate-limit windows it reports.
+    fn on_subscription(&self) -> bool {
+        false
+    }
+
+    /// Lowercase fragments, beyond the generic ones, of this provider's quota or rate-limit failures.
+    fn quota_markers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// True when `text`, the error a launch ended with, reports an exhausted quota or rate limit.
+    fn is_quota_failure(&self, text: &str) -> bool {
+        has_quota_marker(text, &GENERIC_QUOTA_MARKERS)
+            || has_quota_marker(text, self.quota_markers())
+    }
 
     /// Refuses a spec the provider cannot run, before anything is queued or spawned.
     fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), AgentError> {

@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
+use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
     HOME_AGENTS_DIR, HOME_COMMANDS_DIR, HOME_SETTINGS_FILE, HOME_SKILLS_DIR, HOME_TRANSCRIPTS_DIR,
     LOCAL_SETTINGS_FILE, TRANSCRIPTS_ENV, WORKSPACE_DIR,
@@ -685,6 +686,14 @@ impl AgentProvider for ClaudeCodeProvider {
         }
     }
 
+    fn on_subscription(&self) -> bool {
+        !self.own_endpoint()
+    }
+
+    fn quota_markers(&self) -> &'static [&'static str] {
+        QUOTA_MARKERS
+    }
+
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
         self.provider_env()?;
         validate_policy_spec(spec)
@@ -827,3 +836,7 @@ mod claude_permissions_tests;
 #[cfg(test)]
 #[path = "../tests/unit/claude_layout_tests.rs"]
 mod claude_layout_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_quota_tests.rs"]
+mod claude_quota_tests;

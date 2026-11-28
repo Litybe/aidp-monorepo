@@ -151,3 +151,17 @@ fn a_missing_cli_fails_at_start() {
         .expect("no cli");
     assert!(error.to_string().contains(GEMINI_BIN_ENV), "{error}");
 }
+
+/// A Gemini quota error is recognised by its own marker and the generic ones; an ordinary failure is not.
+#[test]
+fn gemini_quota_failures_are_recognised() {
+    let provider = provider();
+    assert!(!provider.on_subscription());
+    for text in [
+        "[API Error: 429 RESOURCE_EXHAUSTED]",
+        "You exceeded your current quota",
+    ] {
+        assert!(provider.is_quota_failure(text), "{text}");
+    }
+    assert!(!provider.is_quota_failure("tool call failed: no such file"));
+}
