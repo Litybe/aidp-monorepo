@@ -492,6 +492,9 @@ impl AgentControl for ClaudeControl {
     }
 
     fn send_prompt(&self, text: &str) -> Result<(), AgentError> {
+        if lock(&self.stdin).is_none() {
+            return Ok(());
+        }
         self.write(&user_message_line(text))
     }
 

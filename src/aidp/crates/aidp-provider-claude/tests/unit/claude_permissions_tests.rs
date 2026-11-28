@@ -359,6 +359,17 @@ impl aidp_core::process_runner::ProcessRunner for WriterRunner {
     }
 }
 
+/// A first prompt for an input that is already closed has nobody to reach and is not an error.
+#[test]
+fn send_prompt_on_a_closed_input_is_a_no_op() {
+    let writer = RecordingWriter::default();
+    let control = control_over(&writer);
+    control.close_input().unwrap();
+    control.send_prompt("hi").unwrap();
+    assert!(writer.0.lock().unwrap().is_empty());
+    assert!(control.send_message("hi", &[]).is_err());
+}
+
 /// Starting a session writes nothing: the first prompt is the caller's to send.
 #[test]
 fn start_writes_no_prompt() {

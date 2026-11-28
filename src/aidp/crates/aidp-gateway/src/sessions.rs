@@ -3032,6 +3032,7 @@ impl SessionManager {
 
         self.bus.emit(EVENT_STARTED, Self::summary(&rec));
 
+        self.send_initial_prompt(&id, &live, &prompt);
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
             thread::spawn(move || {
@@ -3039,11 +3040,10 @@ impl SessionManager {
                 mgr.finish(&id2, &live2, code);
             });
         }
-        self.send_initial_prompt(&id, &live, &prompt);
         Ok(Launch::Started(Box::new(rec)))
     }
 
-    /// Sends the first prompt once the session is live; a failure becomes an error event.
+    /// Sends the first prompt once the session is live, before its events are read; a failure becomes an error event.
     fn send_initial_prompt(&self, id: &str, live: &Live, prompt: &str) {
         if let Err(error) = Self::with_agent(live, |handle| handle.send_prompt(prompt)) {
             self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("{INITIAL_PROMPT_FAILED}: {error}") }));

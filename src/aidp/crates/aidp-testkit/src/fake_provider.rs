@@ -10,7 +10,7 @@ use aidp_agents::{
 
 use crate::fake_provider_script::FakeScript;
 use crate::fake_provider_script::FakeStep;
-use crate::models::fake_control::FakeControl;
+use crate::models::fake_control::{FakeControl, MessageHook};
 pub use crate::models::fake_provider::FakeProvider;
 
 const PROVIDER_ID: &str = "fake";
@@ -113,7 +113,7 @@ impl FakeProvider {
         let (sender, receiver) = channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let (script_sender, script_receiver) = channel();
-        let on_message: Option<Box<dyn Fn(&str) + Send + Sync>> = match source {
+        let on_message: Option<MessageHook> = match source {
             ScriptSource::Fixed(script) => {
                 let _ = script_sender.send(script);
                 None
