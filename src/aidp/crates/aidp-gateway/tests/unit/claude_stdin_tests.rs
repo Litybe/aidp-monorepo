@@ -287,7 +287,7 @@ fn asked(tag: &str, stream: &str, lines: usize, reply: Value) -> Scenario {
             .manager
             .get(&running.id)
             .and_then(|record| record.pending_question)
-            .is_some()
+            .is_some_and(|question| question.control_request_id.is_some() == (lines > 1))
     });
     running.manager.reply(&running.id, &reply).unwrap();
     running.finish()
