@@ -180,3 +180,39 @@ fn a_checkpoint_empties_the_write_ahead_log_of_a_file_database() {
     assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
     StateDb::open_in_memory().unwrap().checkpoint().unwrap();
 }
+
+const COLD_MIGRATION_INDEX: usize = 11;
+const SEED_SESSION: &str = "INSERT INTO sessions (id, project_id, project_name, status, started_at, origin_kind, workspace_key, data) VALUES (?1, 'p', 'p', 'done', 't', 'ui', 'w', ?2)";
+const SELECT_COLD: &str = "SELECT c.prompt, c.inputs, s.data FROM sessions s JOIN session_cold c ON c.session = s.rowid WHERE s.id = ?1";
+const FULL_DATA: &str = r#"{"id":"a","prompt":"do it","inputs":{"k":"v"},"turns":2}"#;
+const BARE_DATA: &str = r#"{"id":"b","turns":0}"#;
+
+#[test]
+fn cold_migration_moves_prompt_and_inputs_out_of_sessions_data() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..COLD_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, COLD_MIGRATION_INDEX)
+        .unwrap();
+    connection.execute(SEED_SESSION, ["a", FULL_DATA]).unwrap();
+    connection.execute(SEED_SESSION, ["b", BARE_DATA]).unwrap();
+    migrate(&mut connection).unwrap();
+    let read = |id: &str| -> (String, String, String) {
+        connection
+            .query_row(SELECT_COLD, [id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+    };
+    let (prompt, inputs, data) = read("a");
+    assert_eq!(
+        (prompt.as_str(), inputs.as_str()),
+        ("do it", r#"{"k":"v"}"#)
+    );
+    assert_eq!(data, r#"{"id":"a","turns":2}"#);
+    let (prompt, inputs, data) = read("b");
+    assert_eq!((prompt.as_str(), inputs.as_str()), ("", "null"));
+    assert_eq!(data, BARE_DATA);
+}

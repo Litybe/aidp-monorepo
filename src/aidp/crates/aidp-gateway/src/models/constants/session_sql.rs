@@ -22,11 +22,16 @@ ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, project_name = e
 WHERE sessions.is_final = 0 OR excluded.is_final = 1";
 pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
-pub const SELECT_SESSION: &str = "SELECT data FROM sessions WHERE id = ?1";
+/// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
+pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
+pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT rowid, ?2, ?3 FROM sessions WHERE id = ?1";
+pub const SELECT_SESSION_COLD: &str = "SELECT prompt, inputs FROM session_cold WHERE session = (SELECT rowid FROM sessions WHERE id = ?1)";
+pub const DELETE_SESSION_COLD: &str =
+    "DELETE FROM session_cold WHERE session = (SELECT rowid FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.rowid WHERE s.id = ?1";
 pub const SESSION_EXISTS: &str = "SELECT 1 FROM sessions WHERE id = ?1";
 pub const DELETE_SESSION: &str = "DELETE FROM sessions WHERE id = ?1";
-pub const SELECT_OPEN_SESSIONS: &str =
-    "SELECT data FROM sessions WHERE is_final = 0 ORDER BY started_at";
+pub const SELECT_OPEN_SESSIONS: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.rowid WHERE s.is_final = 0 ORDER BY s.started_at";
 pub const COUNT_SESSIONS: &str = "SELECT COUNT(*) FROM sessions";
 pub const SELECT_ORPHANED_IDS: &str =
     "SELECT id FROM sessions WHERE status = 'orphaned' ORDER BY id";

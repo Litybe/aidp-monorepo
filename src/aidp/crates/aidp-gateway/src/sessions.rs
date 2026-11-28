@@ -226,6 +226,7 @@ pub struct SessionRecord {
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<BTreeMap<String, String>>,
+    #[serde(default)]
     pub prompt: String,
     pub permission_mode: String,
     /// The permission mode claude reported in its init message; it can differ from `permission_mode`.
@@ -1377,6 +1378,13 @@ impl SessionManager {
 
     fn events_file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.events.jsonl"))
+    }
+
+    /// Loads the launch prompt and inputs of `records` from cold storage.
+    pub fn fill_cold(&self, records: &mut [SessionRecord]) {
+        for record in records {
+            crate::session_db::fill_cold(&self.database, record);
+        }
     }
 
     fn save(&self, rec: &SessionRecord) {
