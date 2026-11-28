@@ -696,3 +696,23 @@ fn a_workspace_that_is_no_repository_gives_no_project_and_a_repository_keys_by_i
         Some(STANDALONE_REPO.to_string())
     );
 }
+
+#[test]
+fn a_purged_run_still_gives_its_issue_and_pull_request() {
+    let view = json!({
+        "runId": "r1", "templateId": "dev", "status": "done", "workspace": ".", "runDir": ".",
+        "startedAt": "2026-01-01T00:00:00Z", "stages": [],
+        "request": {"projectId": "p", "templateId": "dev", "ticket": "AB-9", "inputs": {"pr": "https://x/y/pull/7", "prompt": "long"}},
+    });
+    let purged: NativeRunView = serde_json::from_str(
+        &aidp_core::run::testing::purged_view_json(&view.to_string()).unwrap(),
+    )
+    .unwrap();
+    let facts = facts_of(&purged);
+    assert_eq!(
+        facts.issue,
+        facts_of(&serde_json::from_value(view).unwrap()).issue
+    );
+    assert!(facts.issue.is_some());
+    assert_eq!(facts.pr, Some(7));
+}
