@@ -45,8 +45,8 @@ pub const UPDATE_SERVICE: &str =
 /// Marks a ticket archived.
 pub const MARK_ARCHIVED: &str =
     "UPDATE tickets SET archived = 1, revision = revision + 1 WHERE key = ?1 AND archived = 0";
-/// Tickets the archive sweep may archive.
-pub const SELECT_ARCHIVABLE: &str = "SELECT key FROM tickets WHERE archived = 0 AND status IN ('done', 'cancelled') AND updated_at_ms < ?1";
+/// Tickets the archive sweep may archive: a row whose `data` is not JSON is skipped.
+pub const SELECT_ARCHIVABLE: &str = "SELECT key FROM tickets WHERE archived = 0 AND status IN ('done', 'cancelled') AND updated_at_ms < ?1 AND json_valid(data)";
 /// Appends one journal event.
 pub const INSERT_EVENT: &str = "INSERT INTO ticket_events (at_ms, ticket_key, from_status, to_status, actor, reason, session_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 /// Appends one journal event unless an identical one (same instant, key, transition, actor,
