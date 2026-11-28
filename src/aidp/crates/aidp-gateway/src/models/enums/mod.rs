@@ -1,6 +1,10 @@
 pub mod action_error_kind;
 pub mod agent_executor;
+pub mod agent_job_effect;
+pub mod agent_job_event;
 pub mod agent_job_kind;
+pub mod agent_job_phase;
+pub mod agent_job_reject;
 pub mod agent_job_state;
 pub mod agent_outcome;
 pub mod agent_verdict;
@@ -65,7 +69,11 @@ pub mod workspace_kind;
 
 pub use action_error_kind::ActionErrorKind;
 pub use agent_executor::AgentExecutor;
+pub use agent_job_effect::AgentJobEffect;
+pub use agent_job_event::AgentJobEvent;
 pub use agent_job_kind::AgentJobKind;
+pub use agent_job_phase::AgentJobPhase;
+pub use agent_job_reject::AgentJobReject;
 pub use agent_job_state::AgentJobState;
 pub use agent_outcome::AgentOutcome;
 pub use agent_verdict::AgentVerdict;
