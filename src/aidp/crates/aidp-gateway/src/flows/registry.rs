@@ -834,7 +834,11 @@ impl SessionPort for ManagerSessions {
             return SessionState::Gone;
         };
         match record.status {
-            SessionStatus::Running | SessionStatus::Queued => SessionState::Running,
+            SessionStatus::Running
+            | SessionStatus::Queued
+            | SessionStatus::Starting
+            | SessionStatus::WaitingUser
+            | SessionStatus::RateLimited => SessionState::Running,
             SessionStatus::Orphaned => SessionState::Gone,
             _ => match self.run_outcome(session_id) {
                 Some((run_status, outputs)) => SessionState::Ended {

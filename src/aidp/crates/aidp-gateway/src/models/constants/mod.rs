@@ -45,6 +45,7 @@ pub mod runtime_api;
 pub mod session_context;
 pub mod session_events;
 pub mod session_profile;
+pub mod session_reject;
 pub mod session_resume;
 pub mod session_sql;
 pub mod skill_paths;

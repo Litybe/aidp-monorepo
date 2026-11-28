@@ -1,0 +1,13 @@
+[package]
+name = "aidp-fsm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aidp state machine kernel: the pure Machine trait"
+
+[lints]
+workspace = true
+
+[dependencies]
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }

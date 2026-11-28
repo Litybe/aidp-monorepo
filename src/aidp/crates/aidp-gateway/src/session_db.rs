@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// True for a status no live process or queue entry is waiting on.
 pub fn is_final(status: SessionStatus) -> bool {
-    !matches!(status, SessionStatus::Queued | SessionStatus::Running)
+    status.is_final()
 }
 
 fn write_row(

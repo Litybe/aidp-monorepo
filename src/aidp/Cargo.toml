@@ -11,6 +11,7 @@ members = [
   "crates/aidp-agents",
   "crates/aidp-memory",
   "crates/aidp-state",
+  "crates/aidp-fsm",
   "crates/aidp-workspace-hack",
 ]
 
