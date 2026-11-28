@@ -1,6 +1,7 @@
 # Approvals policy
 
-`aidp` reads the approvals policy of a repository, `.claude/approvals.yml`, and decides from it
+`aidp` reads the approvals policy of a repository, `.aidp/approvals.yml` (or the legacy
+`.claude/approvals.yml`, still read), and decides from it
 whether a flow may merge a pull request without a person. The file format is the one of Claude
 Approvals ([policy reference](https://code.claude.com/docs/en/approvals-policy)); `aidp` is the
 evaluator, so the policy works without the hosted product.
@@ -21,24 +22,24 @@ The command is a read. It exits 0 whatever the decision and prints:
 
 | Field | Meaning |
 |---|---|
-| `found`, `path` | Whether the default branch holds a policy file, and which one. |
+| `found`, `path` | Whether the default branch holds a policy file, and which one. `.aidp/approvals.yml` and `.aidp/approvals.yaml` are read first, then `.claude/approvals.yml` and `.claude/approvals.yaml`; when both locations exist the neutral file wins and a warning says the legacy one is ignored. |
 | `head_sha` | The head commit the decision is about. |
 | `error` | Why the policy file was refused. Nothing is approved then. |
 | `mode` | `enforce`, or `observe` when the file or a rule that applies is in observe mode. |
 | `check` | `pass`, `waiting` (a seat is empty) or `fail` (a rule blocks, or a condition has no answer). |
-| `claude_approves` | What an enforced policy decides. |
-| `auto_merge` | `claude_approves` under an enforced policy. The only field that authorizes a merge. |
-| `title` | The check title, as Claude Approvals words it. |
-| `rules`, `seats` | What each rule did and how far each seat set is filled. |
+| `ai_reviewer_approves` | What an enforced policy decides. `claude_approves` carries the same value, kept for existing readers. |
+| `auto_merge` | `ai_reviewer_approves` under an enforced policy. The only field that authorizes a merge. |
+| `title` | The check title, as Claude Approvals words it: `Approved by <reviewer name>`. |
+| `rules`, `seats` | What each rule did and how far each seat set is filled. A rule carries its verdict as `ai_review`, and as `claude` with the same value. |
 | `uncovered`, `protected` | Changed files no rule covers, and protected files the pull request changes. |
 
 `auto_merge` is true only when all of this holds:
 
 - the policy file of the **default branch** parses (a pull request never brings its own policy);
 - no rule that applies is in observe mode;
-- every rule that applies says `claude: approves`, after its overrides;
+- every rule that applies says `ai_review: approves` (or the legacy `claude: approves`), after its overrides;
 - every seat is filled, and every changed file is covered by a rule with a verdict;
-- the pull request changes no protected file: a policy file, `.claude/classifiers/**`, `REVIEW.md`,
+- the pull request changes no protected file: a policy file, `.aidp/classifiers/**`, `.claude/classifiers/**`, `REVIEW.md`,
   `.gitmodules`, `.gitattributes`, a `CODEOWNERS`.
 
 A policy file that cannot be read (anything but a 404) fails the command instead of deciding.
@@ -52,7 +53,7 @@ Every key of the reference is accepted, and an unknown key refuses the file. Wha
 | `version`, `mode` (file and rule), `rules`, `locals`, `use` | Yes. |
 | `purpose`, `paths` (`*`, `**`, `?`, `[ab]`, `{a,b}`, `!pattern`) | Yes. |
 | `if`, `override` | Yes: the facts below, `AND`, `OR`, parentheses, `ANY` and `ALL`. |
-| `verdict.claude`, `verdict.seats` | Yes. |
+| `verdict.ai_review`, `verdict.seats` | Yes. `claude` is the legacy spelling of `ai_review`, accepted forever with the same values and rules (`seats` is refused beside `blocks`); writing both in one verdict refuses the file. |
 | `verdict.max_age`, `reuse`, `findings`, `advisory`, `run` | Accepted, not applied: a decision is computed afresh from the live pull request each time. |
 | `nested` | Accepted. Only the policy file at the repository root is read. |
 
@@ -66,14 +67,32 @@ Seats: the approvers a set admits fill it, and one author it admits fills one se
 approving. A team (`org/team`) names nobody: team membership is not read, so a seat that only a
 team can fill stays empty.
 
+## The AI reviewer
+
+Who the AI reviewer is comes from the `ai_reviewer` key of `~/.aidp/config.json`; every field is
+optional and the defaults are the historical reviewer:
+
+```json
+{ "ai_reviewer": { "logins": ["claude"], "name": "Claude",
+  "code_review_check": "claude/code_review", "diff_check": "claude/diff" } }
+```
+
+- `logins`: the accounts that are the reviewer. They never fill a `humans` seat, and `bot:<login>`
+  names them.
+- `name`: used in the titles, `Approved by <name>` and `Passed; no approval from <name>`.
+- `code_review_check`: the classifier `--code-review` answers. `diff_check`: the classifier ordered
+  `trivial`, `same_intent`, `different`. A policy names them in its `if`, so rename them there too.
+
+A key that is malformed (an unknown field, a wrong type) is ignored: the default reviewer applies.
+
 ## Classifiers
 
 A classifier is an answer the caller gives; `aidp` runs none by itself.
 
-- `claude/code_review` is `pass` or `fail`, given with `--code-review`. In a flow it is the verdict
+- `claude/code_review` (the `code_review_check` of the reviewer) is `pass` or `fail`, given with `--code-review`. In a flow it is the verdict
   of the review step of the run: `done` is `pass`, `need-fix` is `fail`. With `--reviewed-sha`, the
   answer counts only when that commit is the head of the pull request.
-- Any other name is given with `--classifier NAME=VALUE`. `claude/diff` is ordered
+- Any other name is given with `--classifier NAME=VALUE`. `claude/diff` (`diff_check`) is ordered
   (`trivial`, `same_intent`, `different`); a numeric answer compares as a number.
 
 A classifier with no answer has no result: in a rule's `if` the check fails, in an `override` the

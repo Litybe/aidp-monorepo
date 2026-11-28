@@ -159,8 +159,9 @@ pub enum Op {
         #[arg(long)]
         repo: Option<String>,
     },
-    /// What the approvals policy of the default branch (`.claude/approvals.yml`) decides on a PR.
-    /// Emits {found, path, head_sha, error, mode, check, claude_approves, auto_merge, title,
+    /// What the approvals policy of the default branch (`.aidp/approvals.yml`, else the legacy
+    /// `.claude/approvals.yml`) decides on a PR. Emits {found, path, head_sha, error, mode, check,
+    /// ai_reviewer_approves (also as claude_approves), auto_merge, title,
     /// rules[], seats[], uncovered[], protected[]}; the exit code is 0 whatever the decision.
     PrPolicy {
         /// Pull request number.
@@ -168,7 +169,7 @@ pub enum Op {
         /// Repository as `owner/name`; defaults to the current repository.
         #[arg(long)]
         repo: Option<String>,
-        /// Answer of the review of this PR, read by `claude/code_review`; no result when omitted.
+        /// Answer of the review of this PR, read by the reviewer's review check (`claude/code_review`); no result when omitted.
         #[arg(long, value_enum)]
         code_review: Option<CodeReviewArg>,
         /// Commit the review read; its answer is ignored when the PR head is another commit.
