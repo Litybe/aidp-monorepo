@@ -83,6 +83,8 @@ const MANAGER_TICKET_KEY: &str = "TEST-21";
 const STORAGE_PROBE_SQL: &str = "CREATE TEMP TABLE storage_log (tbl TEXT NOT NULL, row_bytes INTEGER NOT NULL, state_bytes INTEGER NOT NULL, runtime_bytes INTEGER NOT NULL, state_same INTEGER NOT NULL, runtime_same INTEGER NOT NULL); \
 CREATE TEMP TRIGGER storage_flows_insert AFTER INSERT ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), 0, 0); END; \
 CREATE TEMP TRIGGER storage_flows_update AFTER UPDATE ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), new.state IS old.state, new.runtime IS old.runtime); END; \
+CREATE TEMP TRIGGER storage_cold_insert AFTER INSERT ON main.flow_cold BEGIN INSERT INTO storage_log VALUES ('flow_cold', COALESCE(length(CAST(new.def AS BLOB)), 0) + length(CAST(new.ticket AS BLOB)), 0, 0, 0, 0); END; \
+CREATE TEMP TRIGGER storage_cold_update AFTER UPDATE ON main.flow_cold BEGIN INSERT INTO storage_log VALUES ('flow_cold', COALESCE(length(CAST(new.def AS BLOB)), 0) + length(CAST(new.ticket AS BLOB)), 0, 0, 0, 0); END; \
 CREATE TEMP TRIGGER storage_journal_insert AFTER INSERT ON main.flow_journal BEGIN INSERT INTO storage_log VALUES ('flow_journal', length(new.line) + length(new.at) + length(new.key), 0, 0, 0, 0); END;";
 const STORAGE_REPORT_SQL: &str = "SELECT tbl, count(*), sum(row_bytes), sum(state_bytes), sum(runtime_bytes), sum(state_same), sum(runtime_same) FROM storage_log GROUP BY tbl ORDER BY tbl";
 const STORAGE_FLOW_KEY: &str = "LOC-60";
@@ -797,6 +799,16 @@ fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
             "flow storage: {table}: {writes} row writes, {bytes} bytes (state {state}, runtime {runtime}), {state_same} unchanged state writes, {runtime_same} unchanged runtime writes"
         );
     }
+    let finished = engine.get(STORAGE_FLOW_KEY).unwrap();
+    println!(
+        "flow storage: final state {} bytes: stack {}, steps {}, effects_applied {}, def {}, ticket {}",
+        serde_json::to_string(&finished).unwrap().len(),
+        serde_json::to_string(&finished.stack).unwrap().len(),
+        serde_json::to_string(&finished.steps).unwrap().len(),
+        serde_json::to_string(&finished.effects_applied).unwrap().len(),
+        serde_json::to_string(&finished.def).unwrap().len(),
+        serde_json::to_string(&finished.ticket).unwrap().len(),
+    );
     assert!(transactions > 0);
     assert!(rows.iter().any(|row| row.0 == "flows"));
     assert!(rows.iter().any(|row| row.0 == "flow_journal"));
