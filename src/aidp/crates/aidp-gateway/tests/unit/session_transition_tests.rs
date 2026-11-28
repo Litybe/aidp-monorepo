@@ -76,6 +76,9 @@ fn cancel_without_live_agent_ends_cancelled() {
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -94,6 +97,9 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -120,6 +126,9 @@ fn an_exit_during_shutdown_orphans_the_session() {
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -139,6 +148,9 @@ fn a_successful_exit_during_shutdown_stays_done() {
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -160,6 +172,9 @@ fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
     let live = Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
@@ -228,6 +243,9 @@ fn idle_live() -> Arc<Live> {
     Arc::new(Live {
         handle: Mutex::new(None),
         events: Mutex::new(crate::models::EventWindow::default()),
+        log: Mutex::new(crate::models::event_log::EventLog::new(
+            std::path::PathBuf::new(),
+        )),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),

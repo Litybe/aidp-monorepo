@@ -511,8 +511,8 @@ column holds the record without `prompt` and `inputs`, which are written once in
 `transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
 integer codes (kind 1 is a session, `entity` is the `sessions.num`); the `from` state is the previous
 row's `to_state`. A final session that ended over `gateway.detail_retention_days` ago (default 30; `0` never purges; read at each purge pass, so a change applies at the next pass) and is not pinned loses its `session_cold`
-row, its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
-per start); its summary row stays, with an empty prompt, no inputs and no events.
+row, its journal and its `sessions/<id>.events.jsonl` in the purge loop that runs after recovery (200 sessions at most
+per batch); its summary row stays, with an empty prompt, no inputs and no events.
 
 **Compatibility rule.** Every field is either required-since-day-one or carries a serde default
 (`#[serde(default)]` / `Option`), so a JSON file written before this Lot still deserializes into a

@@ -138,7 +138,7 @@ run reaching a final status) and by `aidp knowledge index`; they read the `Knowl
 The same database holds the flow runs (`flows`, `flow_journal`), the sessions (`sessions`) and the
 dispatcher state (the `dispatcher_state` row of `meta`). The daemon loads only the queued and running
 sessions into memory; past sessions are read with SQL (status, project, ticket, time range, text,
-limit). A session's event log, `sessions/<id>.events.jsonl`, stays an append-only file read on demand.
+limit). A session's event log, `sessions/<id>.events.jsonl`, stays an append-only file read on demand. A live session keeps one buffered append handle on it (`EventLog`) instead of opening the file per event: the buffer is written at a turn end, a question or an error, every 64 events, when an append finds the last write 2 s old, before any read of the file, when the session is released and at daemon shutdown. A crash loses at most the events buffered since the last write (under 64, and the events of the last 2 s of an active turn); a torn last line is skipped by both readers.
 The legacy `flows/`, `sessions/<id>.json` and `dispatcher.json` files are imported once and never
 modified or deleted. The three 60 s loops (dispatcher, flow recovery, doctor) do indexed reads only
 and write nothing while the system is idle; `StateDb::io_counts` lets a test prove it.
