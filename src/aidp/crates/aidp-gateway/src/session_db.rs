@@ -1,8 +1,10 @@
 //! The `sessions` table of the state database: where session records live once written.
 
 use crate::models::constants::session_sql::*;
+use crate::models::enums::queue_reason::QueueReason;
 use crate::models::enums::{SessionEvent, SessionStatus};
 use crate::models::SessionQuery;
+use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
 use aidp_state::{import_state, StateDb};
@@ -95,8 +97,91 @@ pub fn save_transition(
                 chrono::Utc::now().timestamp_millis()
             ],
         )?;
+        if record.status != SessionStatus::Queued {
+            transaction.execute(DELETE_SESSION_QUEUE, [&record.id])?;
+        }
         Ok(())
     })
+}
+
+/// Upserts the queued `record` and its replay row in one write.
+pub fn save_queued(
+    database: &StateDb,
+    record: &SessionRecord,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = chrono::DateTime::parse_from_rfc3339(&queued.queued_at)
+        .map(|instant| instant.timestamp_millis())
+        .unwrap_or_default();
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        transaction.execute(
+            INSERT_SESSION_QUEUE,
+            params![
+                record.id,
+                queued.priority,
+                queued_at_ms,
+                queued.workspace_key,
+                queued.reason.map(QueueReason::code),
+                serde_json::to_string(&queued.request)?
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Sets the dispatch priority stored for queued session `id`.
+pub fn set_queue_priority(database: &StateDb, id: &str, priority: i32) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        transaction.execute(UPDATE_QUEUE_PRIORITY, params![id, priority])?;
+        Ok(())
+    })
+}
+
+/// Every launch waiting in the queue, rebuilt from its session row and replay row.
+pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
+    let rows = database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_SESSION_QUEUE)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i32>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<u8>>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(
+            |(data, priority, queued_at_ms, workspace_key, reason, request)| {
+                let record = decode(data, StoredCold::default())?;
+                let queued_at = chrono::DateTime::from_timestamp_millis(queued_at_ms)?
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                Some(QueuedLaunch {
+                    id: record.id,
+                    project_id: record.project_id,
+                    project_name: record.project_name,
+                    template_id: record.template_id,
+                    target: record.target,
+                    engine: record.engine,
+                    priority,
+                    status: SessionStatus::Queued.as_str().to_string(),
+                    queued_at,
+                    origin: record.origin,
+                    workspace_key,
+                    reason: reason.and_then(QueueReason::from_code),
+                    request: serde_json::from_str(&request).unwrap_or_default(),
+                })
+            },
+        )
+        .collect()
 }
 
 /// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.
@@ -177,6 +262,7 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
     database.write(|transaction| {
         transaction.execute(DELETE_SESSION_COLD, [id])?;
+        transaction.execute(DELETE_SESSION_QUEUE, [id])?;
         transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
         Ok(transaction.execute(DELETE_SESSION, [id])? > 0)
     })
