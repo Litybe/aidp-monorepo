@@ -58,7 +58,7 @@ fn main() {
                 print!("{}", std::fs::read_to_string(stdout_file).unwrap_or_default());
             }
             if code != 0 {
-                eprintln!("refused");
+                eprintln!("refused {}", std::fs::read_to_string(stdout_file).unwrap_or_default());
             }
             std::process::exit(code);
         }

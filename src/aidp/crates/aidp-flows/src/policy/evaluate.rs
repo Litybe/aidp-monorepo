@@ -4,6 +4,7 @@
 use super::condition::ConditionScope;
 use super::glob::matches_any;
 use super::people::admits;
+use crate::models::constants::ai_reviewer::LEGACY_PROTECTED_PATTERNS;
 use crate::models::constants::policy::{
     NOTE_CONDITION_FALSE, NOTE_NO_FILE, NOTE_NO_RESULT, NOTE_NO_VERDICT, PROTECTED_PATTERNS,
     TITLE_BLOCKED, TITLE_NO_RESULT, TITLE_OBSERVE_PREFIX, TITLE_WAITING,
@@ -153,6 +154,7 @@ pub fn evaluate(
         .collect();
     let protected_patterns: Vec<String> = PROTECTED_PATTERNS
         .iter()
+        .chain(LEGACY_PROTECTED_PATTERNS.iter())
         .map(|pattern| pattern.to_string())
         .collect();
     let protected: Vec<String> = paths()

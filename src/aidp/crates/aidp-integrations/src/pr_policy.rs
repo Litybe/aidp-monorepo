@@ -17,6 +17,7 @@ use crate::models::constants::pr_policy::{
 use crate::models::constants::squad::{CONFIG_FILE_DIR, CONFIG_FILE_NAME};
 use crate::models::pr_policy_inputs::PrPolicyInputs;
 use crate::IntegrationError;
+use aidp_flows::models::constants::ai_reviewer::LEGACY_POLICY_FILE_NAMES;
 use aidp_flows::models::constants::policy::POLICY_FILE_NAMES;
 use aidp_flows::models::enums::FileChange;
 use aidp_flows::models::{AiReviewer, ChangedFile, PolicyAccount, PullRequestFacts};
@@ -180,20 +181,39 @@ fn is_not_found(message: &str) -> bool {
     message.contains(NOT_FOUND_MARKER)
 }
 
-/// Reads the policy file of `branch`: the first of the known names that exists.
-fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, IntegrationError> {
-    for path in POLICY_FILE_NAMES {
+/// Reads the first of `names` that exists on `branch`.
+fn first_policy(
+    slug: &str,
+    branch: &str,
+    names: &[&'static str],
+) -> Result<Option<(&'static str, String)>, IntegrationError> {
+    for path in names {
         let endpoint = format!("repos/{slug}/contents/{path}?ref={branch}");
         match gh_stdout(
             POLICY_LABEL,
             &[API_COMMAND, HEADER_FLAG, RAW_ACCEPT_HEADER, &endpoint],
         ) {
-            Ok(text) => return Ok(Some((path.to_string(), text))),
+            Ok(text) => return Ok(Some((path, text))),
             Err(error) if is_not_found(&error.to_string()) => {}
             Err(error) => return Err(upstream(error)),
         }
     }
     Ok(None)
+}
+
+/// Reads the policy file of `branch`: the neutral names first, then the legacy ones. When both
+/// exist the neutral file wins and a warning says so.
+fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, IntegrationError> {
+    if let Some((path, text)) = first_policy(slug, branch, &POLICY_FILE_NAMES)? {
+        if let Some((ignored, _)) = first_policy(slug, branch, &LEGACY_POLICY_FILE_NAMES)? {
+            tracing::warn!(
+                "{path} and {ignored} both exist: {path} is used and {ignored} is ignored"
+            );
+        }
+        return Ok(Some((path.to_string(), text)));
+    }
+    Ok(first_policy(slug, branch, &LEGACY_POLICY_FILE_NAMES)?
+        .map(|(path, text)| (path.to_string(), text)))
 }
 
 /// The AI reviewer of the current user: the `ai_reviewer` key of `~/.aidp/config.json`,

@@ -108,15 +108,15 @@ pub const CODE_REVIEW_FAIL: &str = "fail";
 /// Answers of the diff classifier, least first.
 pub const DIFF_VALUES: [&str; 3] = ["trivial", "same_intent", "different"];
 
-/// File names of the policy, in reading order.
-pub const POLICY_FILE_NAMES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
+/// File names of the policy, in reading order; the legacy names come after.
+pub const POLICY_FILE_NAMES: [&str; 2] = [".aidp/approvals.yml", ".aidp/approvals.yaml"];
 /// Files only a person can approve, whatever the rules say.
 pub const PROTECTED_PATTERNS: [&str; 10] = [
-    ".claude/approvals.yml",
-    ".claude/approvals.yaml",
-    "**/.claude/approvals.yml",
-    "**/.claude/approvals.yaml",
-    ".claude/classifiers/**",
+    ".aidp/approvals.yml",
+    ".aidp/approvals.yaml",
+    "**/.aidp/approvals.yml",
+    "**/.aidp/approvals.yaml",
+    ".aidp/classifiers/**",
     "REVIEW.md",
     ".gitmodules",
     ".gitattributes",
