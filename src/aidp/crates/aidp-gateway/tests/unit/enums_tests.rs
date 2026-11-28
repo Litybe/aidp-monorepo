@@ -1,23 +1,5 @@
-use super::{
-    Engine, MessageRole, SessionEvent, SessionEventKind, SessionStatus, StreamMessageType,
-};
+use super::{Engine, SessionEvent, SessionEventKind, SessionStatus};
 use serde_json::json;
-
-#[test]
-fn stream_message_type_user_serializes_to_user() {
-    assert_eq!(
-        serde_json::to_value(StreamMessageType::User).unwrap(),
-        json!("user")
-    );
-}
-
-#[test]
-fn message_role_user_serializes_to_user() {
-    assert_eq!(
-        serde_json::to_value(MessageRole::User).unwrap(),
-        json!("user")
-    );
-}
 
 #[test]
 fn session_event_kind_variants_serialize_to_their_snake_case_string() {

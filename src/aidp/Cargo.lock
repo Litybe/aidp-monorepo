@@ -50,6 +50,7 @@ dependencies = [
  "aidp-gateway",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-provider-claude",
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
@@ -127,6 +128,7 @@ dependencies = [
  "aidp-fsm",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-provider-claude",
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
@@ -204,6 +206,22 @@ dependencies = [
  "tracing",
  "ureq",
  "walkdir",
+]
+
+[[package]]
+name = "aidp-provider-claude"
+version = "7.14.0"
+dependencies = [
+ "aidp-agents",
+ "aidp-core",
+ "aidp-testkit",
+ "aidp-workspace-hack",
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

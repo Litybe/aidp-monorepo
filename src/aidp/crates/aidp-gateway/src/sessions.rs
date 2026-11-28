@@ -32,6 +32,7 @@ use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_agents::config::LEGACY_PROVIDER;
+use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::{
     resolve_provider, AgentAnswer, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec,
     ProviderOrigin, ProvidersConfig, ResolveRequest,
@@ -46,7 +47,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -933,16 +933,6 @@ pub const EFFORTS: &[&str] = &[
     EFFORT_MAX,
 ];
 
-/// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, without a regex crate.
-pub(crate) fn is_safe_identifier(v: &str) -> bool {
-    let mut chars = v.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    v.len() <= 64 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
-
 /// Reject a `permissionMode` outside [`PERMISSION_MODES`].
 pub fn validate_permission_mode(v: &str) -> anyhow::Result<()> {
     if PermissionMode::parse(v).is_some() {
@@ -974,24 +964,6 @@ pub fn validate_model(v: &str) -> anyhow::Result<()> {
     }
     bail!("model may only contain letters, digits, '.', '_' and '-' (max 64 chars); got {v:?}")
 }
-
-/// Kill the whole process tree: on Windows a `.cmd` shim spawns `node`, hence `taskkill /T`.
-pub(crate) fn kill_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x0800_0000)
-            .status();
-    }
-    let _ = child.kill();
-}
-
-/// How long the stdout reader sleeps between two exit polls of its child.
-const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The state database of `state_dir`; an error naming the file when it cannot be opened.
 fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
@@ -1064,19 +1036,6 @@ fn import_queue_file(database: &aidp_state::StateDb, state_dir: &Path, projects:
     ));
     if let Err(error) = std::fs::rename(&file, &imported) {
         warn!("{} not renamed after its import: {error}", file.display());
-    }
-}
-
-/// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.
-/// `None` when the status is unreadable or has no code.
-pub(crate) fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
-    loop {
-        let polled = lock(child).try_wait();
-        match polled {
-            Ok(Some(status)) => return status.code(),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
     }
 }
 
@@ -1871,7 +1830,7 @@ impl SessionManager {
                 output,
                 is_error,
             } => {
-                let content = crate::claude_stream::output_text(&output);
+                let content = aidp_agents::output_text(&output);
                 self.push_event(
                     id,
                     live,

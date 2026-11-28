@@ -19,6 +19,7 @@ pub mod hermetic;
 pub mod models;
 pub mod normalize;
 pub mod proc_shim;
+pub mod recording_writer;
 pub mod snapshot_tree;
 pub mod temp_workspace;
 
@@ -28,5 +29,6 @@ pub use fake_provider::FakeProvider;
 pub use git_fixture::GitFixture;
 pub use normalize::normalize;
 pub use proc_shim::ProcShim;
+pub use recording_writer::RecordingWriter;
 pub use snapshot_tree::{snapshot_tree, tree_stamps};
 pub use temp_workspace::{bound_tempdir, BoundTempDir, TempWorkspace};

@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::constants::claude_profile::{DENY_RULES, PERMISSIONS_FILE};
+use crate::models::constants::claude_profile::DENY_RULES;
 use crate::models::enums::permission_policy::PermissionPolicy;
 use serde::Deserialize;
 
@@ -62,18 +62,6 @@ fn permissions_serialize_policy_as_allow() {
     assert_eq!(value[POLICY_KEY], POLICY_ALLOW_WIRE);
 }
 
-#[test]
-fn autonomous_session_writes_permissions_file_to_the_state_dir() {
-    let state_dir = tempfile::tempdir().expect("tempdir");
-    write_permissions(SessionProfile::Autonomous, state_dir.path()).expect("write");
-    let written: SessionPermissions = serde_json::from_str(
-        &std::fs::read_to_string(state_dir.path().join(PERMISSIONS_FILE)).expect("read"),
-    )
-    .expect("parse");
-    assert_eq!(written, fixture().permissions);
-    assert_eq!(written.policy, PermissionPolicy::Allow);
-}
-
 const PR_FIX_FIXTURE: &str = include_str!("../fixtures/claude_argv/autonomous_pr_fix_session.json");
 const INVALID_BRANCHES: &[&str] = &["", "a b", "a\tb", "a..b", "-x", "a*", "a)b"];
 
@@ -127,11 +115,4 @@ fn invalid_push_branch_names_are_rejected() {
         assert!(push_branch_allow_rules(branch).is_err());
         assert!(permissions_for_push_branch(Some(branch)).is_err());
     }
-}
-
-#[test]
-fn interactive_session_writes_no_permissions_file() {
-    let state_dir = tempfile::tempdir().expect("tempdir");
-    write_permissions(SessionProfile::Interactive, state_dir.path()).expect("write");
-    assert!(!state_dir.path().join(PERMISSIONS_FILE).exists());
 }

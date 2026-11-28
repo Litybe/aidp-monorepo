@@ -3,12 +3,12 @@
 use crate::models::claude_session_summary::ClaudeSessionSummary;
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
 use crate::models::enums::content_part_type::ContentPartType;
-use crate::models::enums::stream_message_type::StreamMessageType;
 use crate::models::external_session::ExternalSession;
 use crate::models::transcript_line::TranscriptLine;
 use crate::models::transcript_message::TranscriptMessage;
 use crate::models::transcript_part::TranscriptPart;
 use crate::session_error::SessionError;
+use aidp_provider_claude::models::enums::StreamMessageType;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;

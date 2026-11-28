@@ -1,6 +1,9 @@
 //! The stream-json messages `claude` writes, turned into provider-neutral [`AgentEvent`]s.
 
-use aidp_agents::{AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage};
+use aidp_agents::{
+    output_text, AgentEvent, AgentTask, AgentTaskStatus, RateLimitWindow, TokenUsage,
+};
+use aidp_core::sync::lock;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -21,7 +24,6 @@ use crate::models::constants::claude_stream::{
 };
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
 use crate::models::ClaudeQuestionState;
-use crate::sync::lock;
 
 fn content_blocks(message: &Value) -> Vec<&Value> {
     message
@@ -51,15 +53,6 @@ fn optional_text(block: &Value, field: &str) -> Option<String> {
 
 fn token_count(usage: &Value, field: &str) -> u64 {
     usage.get(field).and_then(Value::as_u64).unwrap_or(0)
-}
-
-/// A tool result content as text: a string as is, nothing as empty, any other value as JSON.
-pub(crate) fn output_text(output: &Value) -> String {
-    match output {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
 }
 
 fn scalar_text(value: &Value) -> String {
@@ -376,10 +369,12 @@ impl ClaudeStreamNormalizer {
                 });
             }
             if self.workflow_tool_uses.contains(&id) {
-                if let Some(launch) = crate::workflow_progress::parse_workflow_launch(&content) {
+                if let Some((run_id, transcript_dir)) =
+                    crate::workflow_launch::parse_workflow_launch(&content)
+                {
                     events.push(AgentEvent::BackgroundRunStarted {
-                        run_id: launch.run_id,
-                        transcript_dir: launch.transcript_dir,
+                        run_id,
+                        transcript_dir,
                     });
                 }
             }

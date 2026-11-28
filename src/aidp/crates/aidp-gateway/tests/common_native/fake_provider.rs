@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
-use aidp_gateway::claude_stream::ClaudeStreamNormalizer;
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use serde_json::Value;

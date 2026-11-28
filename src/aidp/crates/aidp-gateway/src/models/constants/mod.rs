@@ -4,9 +4,6 @@ pub mod agent_jobs;
 pub mod aidp;
 pub mod autonomy;
 pub mod catalog;
-pub mod claude_permissions;
-pub mod claude_profile;
-pub mod claude_stream;
 pub mod daemon_lock;
 pub mod dispatcher_pause;
 pub mod doctor;
@@ -60,7 +57,6 @@ pub mod ticket_cost;
 pub mod ticket_flow;
 pub mod ticket_text;
 
-pub mod mcp;
 pub mod mcp_configuration;
 pub mod model_service;
 

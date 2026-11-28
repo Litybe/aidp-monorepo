@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
+use aidp_core::models::constants::skills::SKILL_ROOT_ENV;
+use aidp_core::process_runner::{kill_tree, wait_for_exit};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::sync::lock;
 use anyhow::{anyhow, bail};
 
 use crate::claude_provider::CLAUDE_PROGRAM;
 use crate::models::constants::process::CLAUDE_BIN_ENV;
-use crate::sessions::{kill_tree, wait_for_exit};
-use crate::sync::lock;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
 const DEFAULT_CWD: &str = ".";
@@ -20,7 +21,6 @@ const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
 const ALLOW_API_KEY_ENABLED: &str = "1";
 const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
-const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 
 /// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
 /// API-key env vars are stripped unless `AIDP_ALLOW_API_KEY=1`, to ride the Max subscription.
@@ -50,7 +50,7 @@ fn program_command(
             PathBuf::from(bin)
         }
         None if Path::new(program).is_absolute() => PathBuf::from(program),
-        None => aidp_integrations::resolve_program(program).ok_or_else(|| {
+        None => aidp_core::program::resolve_program(program).ok_or_else(|| {
             anyhow!(
                 "{program} not found on PATH; set {CLAUDE_BIN_ENV} to the claude executable (e.g. .../claude.cmd on Windows)"
             )
@@ -62,7 +62,7 @@ fn program_command(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(root) = crate::paths::skill_root() {
+    if let Some(root) = aidp_core::skills::skill_root() {
         cmd.env(SKILL_ROOT_ENV, root);
     }
     for (k, v) in extra_env {

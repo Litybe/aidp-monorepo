@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::bus::Bus;
-use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
 use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::TempWorkspace;

@@ -2,7 +2,9 @@
 
 pub mod config;
 pub mod handle;
+pub mod identifier;
 pub mod models;
+pub mod output_text;
 pub mod provider;
 pub mod resolve;
 
@@ -27,5 +29,6 @@ pub use models::provider_entry::ProviderEntry;
 pub use models::rate_limit_window::RateLimitWindow;
 pub use models::resolve_request::ResolveRequest;
 pub use models::token_usage::TokenUsage;
+pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};

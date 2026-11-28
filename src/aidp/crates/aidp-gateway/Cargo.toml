@@ -16,6 +16,7 @@ tracing-appender = { workspace = true }
 aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
+aidp-provider-claude = { path = "../aidp-provider-claude" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
 aidp-state = { path = "../aidp-state" }

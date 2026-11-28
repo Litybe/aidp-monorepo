@@ -1,0 +1,24 @@
+[package]
+name = "aidp-provider-claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aidp Claude Code provider: argv, stdin lines, control, stream normalizer and launch rules behind the aidp-agents contract"
+
+[lints]
+workspace = true
+
+[dependencies]
+aidp-agents = { path = "../aidp-agents" }
+aidp-core = { path = "../aidp-core" }
+serde.workspace = true
+serde_json.workspace = true
+tracing = { workspace = true }
+anyhow.workspace = true
+uuid = { version = "1", features = ["v4"] }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-testkit.workspace = true
+tempfile.workspace = true

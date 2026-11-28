@@ -1,17 +1,18 @@
 use super::*;
-use crate::claude_provider::QuestionCell;
-use crate::models::claude_control::ClaudeControl;
 use crate::models::constants::hosted_permission;
-use crate::models::exit_signal::ExitSignal;
 use crate::models::HostedPermissionWording;
-use crate::recording_writer::RecordingWriter;
 use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_provider_claude::claude_provider::QuestionCell;
+use aidp_provider_claude::models::claude_control::ClaudeControl;
+use aidp_provider_claude::models::exit_signal::ExitSignal;
+use aidp_testkit::RecordingWriter;
 use aidp_testkit::TempWorkspace;
 use std::sync::Condvar;
 
 const PROVIDER_LABEL: &str = "Claude";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
-const REQUEST: &str = include_str!("../fixtures/claude_permissions/request.json");
+const REQUEST: &str =
+    include_str!("../../../aidp-provider-claude/tests/fixtures/claude_permissions/request.json");
 const REPLY: &str = include_str!("../fixtures/claude_permissions/reply.json");
 const EXIT_WAIT_SECONDS: u64 = 5;
 const TEST_NAME: &str = "hosted-claude-permissions";
@@ -233,7 +234,8 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
-    let mut normalizer = crate::claude_stream::ClaudeStreamNormalizer::with_questions(questions);
+    let mut normalizer =
+        aidp_provider_claude::claude_stream::ClaudeStreamNormalizer::with_questions(questions);
     for line in stream.lines() {
         for event in normalizer.events_for_line(line) {
             match event {

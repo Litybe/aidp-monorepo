@@ -1,18 +1,14 @@
-//! The Claude rules of an autonomous session: deny list, push-branch rules and `permissions.json`.
-
-use std::path::Path;
+//! The Claude rules of an autonomous session: deny list and push-branch rules.
 
 use aidp_agents::AgentError;
 
 use crate::models::constants::claude_profile::{
     ALLOWED_TOOLS_FLAG, ALLOW_PUSH_HEAD_PREFIX, ALLOW_PUSH_ORIGIN_PREFIX, ALLOW_PUSH_TRACKING,
     ASK_USER_QUESTION_TOOL, BRANCH_DOUBLE_DOT, BRANCH_FORBIDDEN_CHARS, BRANCH_FORBIDDEN_LEADING,
-    DENY_RULES, DISALLOWED_TOOLS_FLAG, INVALID_PUSH_BRANCH_MESSAGE, PERMISSIONS_FILE,
-    PUSH_BRANCH_DENY_RULES, RULE_SUFFIX,
+    DENY_RULES, DISALLOWED_TOOLS_FLAG, INVALID_PUSH_BRANCH_MESSAGE, PUSH_BRANCH_DENY_RULES,
+    RULE_SUFFIX,
 };
-use crate::models::enums::SessionProfile;
 use crate::models::session_permissions::SessionPermissions;
-use crate::store::write_json;
 
 /// Rejects empty names, whitespace, `..`, a leading `-` and rule glob characters.
 pub fn validate_push_branch(branch: &str) -> anyhow::Result<()> {
@@ -74,26 +70,6 @@ pub(crate) fn autonomous_tail(
         );
     }
     Ok(tail)
-}
-
-/// Writes `permissions.json` (atomic) into `state_dir` for autonomous sessions; a no-op otherwise.
-pub fn write_permissions(profile: SessionProfile, state_dir: &Path) -> anyhow::Result<()> {
-    write_permissions_for_push_branch(profile, state_dir, None)
-}
-
-/// Writes `permissions.json` with the push-branch deny rules; a no-op unless autonomous.
-pub fn write_permissions_for_push_branch(
-    profile: SessionProfile,
-    state_dir: &Path,
-    branch: Option<&str>,
-) -> anyhow::Result<()> {
-    if profile != SessionProfile::Autonomous {
-        return Ok(());
-    }
-    write_json(
-        &state_dir.join(PERMISSIONS_FILE),
-        &permissions_for_push_branch(branch)?,
-    )
 }
 
 #[cfg(test)]

@@ -14,9 +14,11 @@ use aidp_agents::{
     AgentSpec, Capabilities, ExitReason, PermissionPolicy,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_core::sync::lock;
 use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
+pub use crate::models::claude_code_provider::SessionFinder;
 use crate::models::claude_control::ClaudeControl;
 use crate::models::enums::{
     ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
@@ -30,7 +32,6 @@ use crate::models::{
     QuestionAnswersInput, ReplyContent, TextBlock, ToolResultBlock, UserMessageBody,
     UserStreamMessage,
 };
-use crate::sync::lock;
 
 /// Provider id of the Claude Code CLI.
 pub const CLAUDE_PROVIDER_ID: &str = "claude";
@@ -59,7 +60,7 @@ const DISPLAY_NAME: &str = "Claude";
 const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt";
 const INVALID_SESSION_ID: &str =
     "cannot resume: stored claude session id is not a valid identifier";
-const NO_HOME_MESSAGE: &str = "cannot locate the home directory";
+const NO_SESSION_FINDER: &str = "this Claude provider has no session store to search";
 const ANSWERS_HEADING: &str = "User answers:";
 const ANSWER_ARROW: &str = "→";
 const ANSWER_NOTE_LABEL: &str = "note:";
@@ -67,13 +68,14 @@ const NO_ANSWER: &str = "(no answer)";
 const LABEL_SEPARATOR: &str = ", ";
 const UNKNOWN_QUESTION: &str = "the question is no longer pending";
 
-pub(crate) type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
-pub(crate) type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
-pub(crate) type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
-pub(crate) type QuestionCell = Arc<Mutex<Vec<ClaudeQuestionState>>>;
+pub type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
+pub type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+pub type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
+pub type QuestionCell = Arc<Mutex<Vec<ClaudeQuestionState>>>;
 
 pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
-    use crate::models::constants::{flow_execution, launch_policy};
+    use crate::models::constants::launch_policy;
+    use aidp_agents::models::constants::launch_policy::UNSUPPORTED_MCP_DEFINITIONS;
     if let Some(branch) = spec
         .allowed_push_branch
         .as_deref()
@@ -90,9 +92,7 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
         .as_ref()
         .is_some_and(|servers| !servers.is_empty())
     {
-        return Err(AgentError::Config(
-            flow_execution::UNSUPPORTED_MCP_DEFINITIONS.to_string(),
-        ));
+        return Err(AgentError::Config(UNSUPPORTED_MCP_DEFINITIONS.to_string()));
     }
     let safe = |value: &str| {
         !value.trim().is_empty()
@@ -122,7 +122,7 @@ fn headless_persona(persona: Option<&str>, headless: bool) -> Option<String> {
     if !headless {
         return persona.map(str::to_string);
     }
-    let guidance = crate::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
+    let guidance = aidp_agents::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
     Some(match persona {
         Some(persona) => format!(
             "{persona}
@@ -149,7 +149,7 @@ fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
         args.push(crate::models::constants::launch_policy::STRICT_MCP_FLAG.to_string());
     }
     let headless_denied: &[&str] = if headless {
-        crate::models::constants::launch_policy::HEADLESS_DENIED_COMMANDS
+        aidp_agents::models::constants::launch_policy::HEADLESS_DENIED_COMMANDS
     } else {
         &[]
     };
@@ -510,7 +510,7 @@ impl AgentControl for ClaudeControl {
     fn interrupt(&self) -> Result<(), AgentError> {
         let request = InterruptRequestLine {
             message_type: StreamMessageType::ControlRequest,
-            request_id: crate::ids::new_id(),
+            request_id: uuid::Uuid::new_v4().to_string(),
             request: InterruptRequestBody {
                 subtype: ControlSubtype::Interrupt,
             },
@@ -627,7 +627,14 @@ impl ClaudeCodeProvider {
             runner,
             program: CLAUDE_PROGRAM.to_string(),
             args: Vec::new(),
+            session_finder: None,
         }
+    }
+
+    /// The lookup `find_session` delegates to: the project path and session id, the stored id.
+    pub fn with_session_finder(mut self, finder: SessionFinder) -> Self {
+        self.session_finder = Some(finder);
+        self
     }
 
     /// The provider running `program` (default `claude`) with `args` before its own flags.
@@ -665,21 +672,16 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn validate_session_id(&self, session_id: &str) -> Result<(), AgentError> {
-        if crate::sessions::is_safe_identifier(session_id) {
+        if aidp_agents::identifier::is_safe_identifier(session_id) {
             return Ok(());
         }
         Err(AgentError::Config(INVALID_SESSION_ID.to_string()))
     }
 
     fn find_session(&self, project_path: &str, session_id: &str) -> Result<String, AgentError> {
-        let home = aidp_core::vault::home_dir()
-            .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
-        match crate::claude_sessions::find(&home, project_path, session_id) {
-            Ok(found) => Ok(found.id),
-            Err(crate::session_error::SessionError::NotFound(message)) => {
-                Err(AgentError::NotFound(message))
-            }
-            Err(error) => Err(AgentError::Config(error.to_string())),
+        match &self.session_finder {
+            Some(find) => find(project_path, session_id),
+            None => Err(AgentError::Config(NO_SESSION_FINDER.to_string())),
         }
     }
 
@@ -737,13 +739,5 @@ impl AgentProvider for ClaudeCodeProvider {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/claude_argv_golden_tests.rs"]
-mod claude_argv_golden_tests;
-
-#[cfg(test)]
 #[path = "../tests/unit/claude_permissions_tests.rs"]
 mod claude_permissions_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/claude_stdin_tests.rs"]
-mod claude_stdin_tests;
