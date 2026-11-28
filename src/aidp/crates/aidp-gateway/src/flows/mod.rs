@@ -64,6 +64,7 @@ pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2
 const FLOW_EXTENSION: &str = "yaml";
 const TICKET_KEY: &str = "key";
 const VIEW_REPO: &str = "repo";
+const VIEW_DETAIL_PURGED: &str = "detailPurged";
 const VIEW_INBOX: &str = "inbox";
 const INBOX_URGENCY: u8 = 0;
 const SETTINGS_NOT_OBJECT: &str = "settings must be a JSON object";
@@ -236,6 +237,7 @@ impl FlowEngine {
         };
         let runtime = self.executor.store.load_runtime(&existing.repo, key);
         if runtime.start_request.as_ref() == Some(request) {
+            self.executor.refuse_purged(key)?;
             let state = self.get(key)?;
             if state.is_fresh() {
                 return self
@@ -396,6 +398,9 @@ impl FlowEngine {
         view[VIEW_INBOX] = json!(open);
         view[VIEW_SESSIONS] = json!(runtime.sessions);
         view[VIEW_PR] = json!(facts::pull_request(&state));
+        if self.executor.store.detail_purged(key) {
+            view[VIEW_DETAIL_PURGED] = json!(true);
+        }
         Ok(view)
     }
 
