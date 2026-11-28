@@ -1078,6 +1078,7 @@ fn serve_locked(
     }
 
     native_runs.resume_all();
+    sessions.drain_resumed();
 
     let squad_prs = crate::squad_prs::SquadPrsCache::persisted(
         Box::new(aidp_core::clock::SystemClock),

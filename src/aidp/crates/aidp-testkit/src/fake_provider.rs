@@ -85,7 +85,7 @@ impl AgentProvider for FakeProvider {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            resume: true,
+            resume: self.resume,
             ..Capabilities::default()
         }
     }
@@ -141,6 +141,7 @@ impl FakeProvider {
             worker: Mutex::new(Some(worker)),
             outcome: Mutex::new(None),
             on_message,
+            messages: Arc::clone(&self.messages),
         };
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
