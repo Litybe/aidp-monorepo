@@ -5,7 +5,7 @@ use std::path::Path;
 
 use aidp_testkit::EnvGuard;
 
-use super::claude_command;
+use super::{claude_command, claude_program};
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
 const FIXTURE: &str = "tests/fixtures/claude_argv/command_env.json";
@@ -15,6 +15,7 @@ const ALLOW_API_KEY: &str = "AIDP_ALLOW_API_KEY";
 const BIN_PLACEHOLDER: &str = "<claude-bin>";
 const SKILL_ROOT: &str = "/skill-root";
 const WORK_DIR: &str = ".";
+const PROGRAM: &str = "claude";
 
 fn recorded(allow_api_key: Option<&str>) -> serde_json::Value {
     let bin = std::env::current_exe().unwrap();
@@ -24,6 +25,7 @@ fn recorded(allow_api_key: Option<&str>) -> serde_json::Value {
         (ALLOW_API_KEY, allow_api_key),
     ]);
     let command = claude_command(
+        PROGRAM,
         &["-p".to_string(), "--verbose".to_string()],
         WORK_DIR,
         &[("EXTRA".to_string(), "value".to_string())],
@@ -69,7 +71,13 @@ fn claude_command_uses_aidp_claude_bin_not_cmd() {
     let bin = dir.path().join("claude.cmd");
     std::fs::write(&bin, "@echo off\r\n").unwrap();
     let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
-    let cmd = claude_command(&["-p".to_string()], dir.path().to_str().unwrap(), &[]).unwrap();
+    let cmd = claude_command(
+        PROGRAM,
+        &["-p".to_string()],
+        dir.path().to_str().unwrap(),
+        &[],
+    )
+    .unwrap();
     let prog = cmd.get_program().to_string_lossy().to_string();
     assert!(prog.ends_with("claude.cmd"), "{prog}");
     assert!(prog != "cmd" && prog != "cmd.exe");
@@ -86,7 +94,9 @@ fn claude_command_without_claude_errors_naming_escape_hatch() {
     let empty = tempfile::tempdir().unwrap();
     let p = empty.path().to_str().unwrap();
     let _g = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None), ("PATH", Some(p))]);
-    let e = claude_command(&[], p, &[]).unwrap_err().to_string();
+    let e = claude_command(PROGRAM, &[], p, &[])
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
 }
 
@@ -95,7 +105,7 @@ fn claude_command_rejects_non_file_aidp_claude_bin() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nope.cmd");
     let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", missing.to_str().unwrap());
-    let e = claude_command(&[], dir.path().to_str().unwrap(), &[])
+    let e = claude_command(PROGRAM, &[], dir.path().to_str().unwrap(), &[])
         .unwrap_err()
         .to_string();
     assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
@@ -105,6 +115,40 @@ fn claude_command_rejects_non_file_aidp_claude_bin() {
 fn claude_command_rejects_relative_aidp_claude_bin() {
     // `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
     let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "Cargo.toml");
-    let e = claude_command(&[], ".", &[]).unwrap_err().to_string();
+    let e = claude_command(PROGRAM, &[], ".", &[])
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
+}
+
+/// `AIDP_CLAUDE_BIN` wins over the configured program, whatever that program is.
+#[test]
+fn claude_program_prefers_aidp_claude_bin_over_the_configured_program() {
+    let bin = std::env::current_exe().unwrap();
+    let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
+    assert_eq!(claude_program("./bin/claude").unwrap(), bin);
+}
+
+/// A configured program with a separator is taken from the daemon's directory, as given.
+#[test]
+fn claude_program_anchors_a_relative_program_in_the_working_directory() {
+    let _g = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
+    assert_eq!(
+        claude_program("./bin/claude").unwrap(),
+        std::env::current_dir().unwrap().join("./bin/claude")
+    );
+}
+
+/// An absolute configured program is kept; a bare name is looked up on `PATH`.
+#[test]
+fn claude_program_keeps_an_absolute_program_and_looks_a_name_up_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude");
+    std::fs::write(&bin, "").unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_CLAUDE_BIN", None),
+        ("PATH", Some(dir.path().to_str().unwrap())),
+    ]);
+    assert_eq!(claude_program(bin.to_str().unwrap()).unwrap(), bin);
+    assert_eq!(claude_program("claude").unwrap(), bin);
 }

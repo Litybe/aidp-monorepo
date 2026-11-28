@@ -9,10 +9,15 @@ use crate::models::constants::claude_remote::{
     NAME_FLAG, REMOTE_CONTROL_ARG, URL_HOST_MARKER, URL_SCHEME,
 };
 
-/// `claude remote-control --name <name>`, run in `work_dir`.
-pub fn remote_control_command(name: &str, work_dir: &str) -> Result<Command, AgentError> {
+/// `<program> remote-control --name <name>`, run in `work_dir`.
+pub fn remote_control_command(
+    program: &str,
+    name: &str,
+    work_dir: &str,
+) -> Result<Command, AgentError> {
     let args = [REMOTE_CONTROL_ARG, NAME_FLAG, name].map(str::to_string);
-    claude_command(&args, work_dir, &[]).map_err(|error| AgentError::Spawn(error.to_string()))
+    claude_command(program, &args, work_dir, &[])
+        .map_err(|error| AgentError::Spawn(error.to_string()))
 }
 
 /// The first `https://` URL on `https://claude.ai` hosts found in `line`.

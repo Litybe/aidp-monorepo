@@ -2,24 +2,16 @@
 
 use aidp_agents::ProbeCommand;
 
-use crate::claude_provider::CLAUDE_PROGRAM;
+use crate::claude_runner::claude_program;
 use crate::models::constants::claude_workspace::AUTH_ARGS;
-use crate::models::constants::process::CLAUDE_BIN_ENV;
 
-/// The `claude` program to probe: a non-blank `AIDP_CLAUDE_BIN` value, else `claude`.
-fn claude_program(configured: Option<&str>) -> String {
-    configured
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(CLAUDE_PROGRAM)
-        .to_string()
-}
-
-/// `claude auth status`, run from `AIDP_CLAUDE_BIN` when it is set.
-pub fn login_probe_command() -> ProbeCommand {
-    let configured = std::env::var(CLAUDE_BIN_ENV).ok();
+/// `<program> auth status`, run from `AIDP_CLAUDE_BIN` when it is set.
+pub fn login_probe_command(program: &str) -> ProbeCommand {
     ProbeCommand {
-        program: claude_program(configured.as_deref()),
+        program: claude_program(program).map_or_else(
+            |_| program.to_string(),
+            |path| path.to_string_lossy().to_string(),
+        ),
         args: AUTH_ARGS.map(str::to_string).to_vec(),
     }
 }

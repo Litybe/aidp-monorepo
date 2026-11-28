@@ -23,3 +23,16 @@ fn ignores_lines_without_a_claude_url() {
     assert_eq!(extract_url("https://example.com/a"), None);
     assert_eq!(extract_url("claude.ai without scheme"), None);
 }
+
+/// Remote control runs the configured program, or `AIDP_CLAUDE_BIN` when that is set.
+#[test]
+fn remote_control_runs_the_configured_program() {
+    let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
+    let command = remote_control_command("/opt/bin/claude", "name", ".").unwrap();
+    assert_eq!(command.get_program(), "/opt/bin/claude");
+    drop(_env);
+    let bin = std::env::current_exe().unwrap();
+    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
+    let command = remote_control_command("/opt/bin/claude", "name", ".").unwrap();
+    assert_eq!(command.get_program(), bin.as_os_str());
+}

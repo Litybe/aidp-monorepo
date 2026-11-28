@@ -1,9 +1,17 @@
 use super::*;
 
+/// The probe runs the program every Claude command runs: `AIDP_CLAUDE_BIN`, else the configured one.
 #[test]
-fn claude_program_uses_the_override_only_when_not_blank() {
-    assert_eq!(claude_program(None), "claude");
-    assert_eq!(claude_program(Some("")), "claude");
-    assert_eq!(claude_program(Some("  \t ")), "claude");
-    assert_eq!(claude_program(Some(" /opt/bin/claude ")), "/opt/bin/claude");
+fn the_probe_runs_the_resolved_program() {
+    let bin = std::env::current_exe().unwrap();
+    let _env = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", bin.to_str().unwrap());
+    assert_eq!(
+        login_probe_command("./bin/claude").program,
+        bin.to_string_lossy()
+    );
+    drop(_env);
+    let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
+    let probe = login_probe_command("/opt/bin/claude");
+    assert_eq!(probe.program, "/opt/bin/claude");
+    assert_eq!(probe.args, AUTH_ARGS.map(str::to_string).to_vec());
 }
