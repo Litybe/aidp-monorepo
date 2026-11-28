@@ -32,11 +32,10 @@ pub fn remove_dir(path: &Path, name: &str, absolute: bool) -> bool {
 /// Removes the file `path` when its name is `<id>` followed by `suffix` with a plain, non-empty `id`; logs and skips otherwise.
 pub fn remove_file(path: &Path, id: &str, suffix: &str) -> bool {
     let plain = !id.is_empty() && !id.contains(['/', '\\']) && id != "." && id != "..";
-    if !plain
-        || !path
-            .file_name()
-            .is_some_and(|last| last == format!("{id}{suffix}").as_str())
-    {
+    let named = path
+        .file_name()
+        .is_some_and(|last| last == format!("{id}{suffix}").as_str());
+    if !plain || !named {
         tracing::warn!(path = %path.display(), "purge refused to delete a file outside its expected shape");
         return false;
     }
