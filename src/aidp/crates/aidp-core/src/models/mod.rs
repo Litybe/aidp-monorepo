@@ -32,6 +32,7 @@ pub mod prompt_form;
 pub mod rule_violation;
 pub mod run_import_progress;
 pub mod run_import_report;
+pub mod run_journal_entry;
 pub mod run_record;
 pub mod run_state;
 pub mod scope;
