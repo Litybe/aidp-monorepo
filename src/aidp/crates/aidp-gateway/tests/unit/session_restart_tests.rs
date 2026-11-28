@@ -244,3 +244,103 @@ fn a_record_that_was_never_resumed_has_no_resumed_key() {
         .get("resumed")
         .is_none());
 }
+
+fn project_in(workspace: &TempWorkspace, manager: &SessionManager) -> String {
+    let directory = workspace.child("project");
+    std::fs::create_dir_all(&directory).unwrap();
+    manager.projects.add(directory.to_str().unwrap()).id
+}
+
+/// A clean stop leaves only the free-standing category queued; every owned one still ends orphaned,
+/// even with a stored request and a resumable provider session.
+#[test]
+fn a_clean_shutdown_requeues_only_the_free_standing_category() {
+    for (name, record) in categories() {
+        let workspace = TempWorkspace::new(TEST_NAME);
+        let _environment = EnvGuard::with(&[
+            (HOME, Some(workspace.path().to_str().unwrap())),
+            (USERPROFILE, Some(workspace.path().to_str().unwrap())),
+            (VAULT, Some(OFF)),
+        ]);
+        let manager = load(&workspace);
+        let mut stored = record.clone();
+        stored.cwd = workspace.path().display().to_string();
+        stored.project_id = project_in(&workspace, &manager);
+        live_session(&manager, stored, SessionStatus::Running);
+        let request = StartRequest {
+            project_id: record.project_id.clone(),
+            ..StartRequest::default()
+        };
+        crate::session_db::save_launch_request(
+            &manager.database,
+            &record.id,
+            &serde_json::to_value(request).unwrap(),
+        )
+        .unwrap();
+        manager.try_shutdown().unwrap();
+        let expected = if name == "free-standing interactive" {
+            SessionStatus::Queued
+        } else {
+            SessionStatus::Orphaned
+        };
+        let ended = manager.get(&record.id).unwrap();
+        assert_eq!(ended.status, expected, "{name}");
+        assert_eq!(ended.resumed, expected == SessionStatus::Queued, "{name}");
+        assert_eq!(
+            ended.ended_at.is_none(),
+            expected == SessionStatus::Queued,
+            "{name}"
+        );
+        drop(manager);
+        let restarted = load(&workspace);
+        let reloaded = restarted.get(&record.id).unwrap();
+        assert_eq!(reloaded.status, expected, "{name}");
+        assert_eq!(
+            restarted.queue_depth(),
+            usize::from(expected == SessionStatus::Queued),
+            "{name}"
+        );
+    }
+}
+
+/// A session found live at a boot with no clean stop before it is orphaned, whatever else qualifies:
+/// nothing proves its agent process is gone.
+#[test]
+fn a_boot_after_a_crash_orphans_a_session_that_would_have_resumed() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let _environment = EnvGuard::with(&[
+        (HOME, Some(workspace.path().to_str().unwrap())),
+        (USERPROFILE, Some(workspace.path().to_str().unwrap())),
+        (VAULT, Some(OFF)),
+    ]);
+    let manager = load(&workspace);
+    let mut record = record_of(UI_KIND, |_| {});
+    record.cwd = workspace.path().display().to_string();
+    record.project_id = project_in(&workspace, &manager);
+    record.status = SessionStatus::Running;
+    crate::session_db::save(&manager.database, &record).unwrap();
+    let request = StartRequest {
+        project_id: record.project_id.clone(),
+        ..StartRequest::default()
+    };
+    crate::session_db::save_launch_request(
+        &manager.database,
+        &record.id,
+        &serde_json::to_value(request).unwrap(),
+    )
+    .unwrap();
+    assert!(crate::session_resume::relaunch_request(
+        &manager.database,
+        &lock(&manager.providers),
+        &manager.projects,
+        &record
+    )
+    .is_some());
+    drop(manager);
+    let restarted = load(&workspace);
+    assert_eq!(
+        restarted.get(&record.id).unwrap().status,
+        SessionStatus::Orphaned
+    );
+    assert_eq!(restarted.queue_depth(), 0);
+}

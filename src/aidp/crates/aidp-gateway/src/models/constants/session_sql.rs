@@ -24,6 +24,11 @@ pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 /// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
 pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
+/// The start request a restart replays to relaunch a session, kept beside its prompt.
+pub const SET_SESSION_REQUEST: &str =
+    "UPDATE session_cold SET request = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION_REQUEST: &str =
+    "SELECT c.request FROM session_cold c JOIN sessions s ON s.num = c.session WHERE s.id = ?1";
 pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT num, ?2, ?3 FROM sessions WHERE id = ?1";
 pub const DELETE_SESSION_COLD: &str =
     "DELETE FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
