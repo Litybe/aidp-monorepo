@@ -8,6 +8,7 @@
 //!
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
+pub mod agent_job_machine;
 pub mod aidp_bin;
 pub mod art_assets;
 pub mod attachments;
