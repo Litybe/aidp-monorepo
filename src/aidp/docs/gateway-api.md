@@ -9,8 +9,8 @@ daemon started with `--ui-dir`: there a `GET` or `HEAD` outside `/api` belongs t
 
 State lives under `$AIDP_GATEWAY_DIR`, or `~/.aidp/gateway` when that variable is unset. Inside it:
 `sessions/` (one `<id>.json` meta file plus one `<id>.events.jsonl` per session), `projects.json`,
-`automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json` (the
-persisted queue entries, keyed by `projectId`), `rate-limit.jsonl` (the append-only rate-limit
+`automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json.imported` (the
+legacy queue file, renamed once its entries became queued sessions), `rate-limit.jsonl` (the append-only rate-limit
 change log behind `GET /api/usage/rate-limit`). The daemon seeds no default automation.
 `GET /api/diagnostics` reports this directory's path only; the daemon never walks it.
 
@@ -477,7 +477,7 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `starting` is defined but not emitted yet; `cancelling` is emitted between a cancel and the agent exit. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |
@@ -1228,8 +1228,12 @@ route, then the template's `model:`. The stage ids are `prepare`, `plan`, `imple
 ## Queue endpoints — Lot 4a
 
 The daemon runs at most one session per registered project, keyed on `projectId`; a launch that
-arrives while that project is busy becomes a queue entry instead of a session, and the
-highest-priority entry starts automatically when the running session ends.
+arrives while that project is busy becomes a session with status `queued` and a queue entry of the
+same id, and the highest-priority entry starts automatically when the running session ends: that
+same session goes `starting`, then `running`, and `session.dequeued` carries its id as both
+`queueId` and `sessionId`. The queue is stored in the state database (`session_queue`), survives a
+daemon restart (a queued session is never orphaned) and imports a legacy `queue.json` once. A launch
+that fails at dequeue leaves the session `failed`, its error in `lastText`.
 
 A queue entry:
 
@@ -1242,7 +1246,8 @@ A queue entry:
 ### `POST /api/sessions`
 
 Unchanged request shape, but the response now returns **either** a session record **or** a queue
-entry — always `200` in both cases, distinguishable by `status == "queued"`. Both shapes carry
+entry — always `200` in both cases, distinguishable by `status == "queued"`; the entry's `id` is
+the id of the queued session, readable at `GET /api/sessions/:id`. Both shapes carry
 `id`, `projectId`, `projectName`, `templateId`, `target`, which is what existing clients already
 read, so a client that ignores `status` keeps working for the non-queued path unchanged. The
 request body accepts a new optional `priority` (integer, default `0`); it is carried on the queue
@@ -1260,7 +1265,8 @@ for that project. Returns the updated entry. `404` (`"queue entry not found"`) o
 
 ### `POST /api/queue/:id/cancel`
 
-Drops the entry. Returns `{"ok": true}`. Same `404` (`"queue entry not found"`) on an unknown id.
+Drops the entry and deletes its never-started session with every row it has. Returns `{"ok": true}`;
+`DELETE /api/sessions/:id` and a cancel of the session id do the same. Same `404` (`"queue entry not found"`) on an unknown id.
 
 ### `GET /api/gateway/status`
 
@@ -2385,7 +2391,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `automation.skipped` | `{automationId, name, trigger, skipped}` | The scheduler found a due automation whose previous scheduled run is still in flight and did not start a second one. `trigger` is `cron`; `skipped` is `"already running"`. See [Automation endpoints](#automation-endpoints--lot-3a). |
 | `overflow` | `{stream, sessionId, capacity}` | An SSE client stopped reading and its stream was closed (see [Concurrency and resource bounds — LOC-29](#concurrency-and-resource-bounds--loc-29)). `stream` is `events` (`GET /api/events`, `sessionId` is `null`) or `session` (`GET /api/sessions/:id/stream`); `capacity` is the frame buffer size, `256`. Emitted once per closed stream. |
 | `webhook.received` | `{automationId, name}` | `POST /api/hooks/:id` matched an automation. |
-| `session.queued` | `{queueId, projectId, projectName, templateId, target, priority, queuedAt, origin}` | **Lot 4a.** Emitted when `POST /api/sessions` enqueues instead of starting. |
+| `session.queued` | `{queueId, projectId, projectName, templateId, target, priority, queuedAt, origin}` | **Lot 4a.** Emitted when `POST /api/sessions` enqueues instead of starting; `queueId` is the new session's id. |
 | `session.dequeued` | `{queueId, projectId, reason}` | **Lot 4a.** `reason` is `started` \| `cancelled` \| `failed`. Carries `sessionId` when `reason` is `started` and `error` when it is `failed`. |
 | `sessions.purged` | `{count, sessionIds}` | **Lot 5a.** Emitted by `POST /api/health/cleanup`. |
 | `ticket.created` | ticket record | **Lot 9a.** Emitted when `POST /api/tickets` creates a local ticket. |
@@ -2653,10 +2659,9 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **No CLI verb was added for automations in this Lot.** `POST /:id/run`, `POST /:id/test`,
   `GET /:id/runs` and `GET /automation-runs` are HTTP-only; the CLI verbs section above is
   unchanged.
-- **A queued launch is not a session.** No `SessionRecord`, no id in the session index, and above
-  all nothing in the live map — `running_count()` stays honest and no existing consumer that
-  filters on `status` had to be audited. The consequence for the viewer is that a queued launch
-  appears in `GET /api/queue`, not in `GET /api/sessions`.
+- **A queued launch is a session with status `queued`.** Its id is the queue entry's id, it appears in
+  `GET /api/sessions` and the session index, and it is never in the live map: `running_count()` and
+  the workspace admission ignore it.
 - **The queue lives inside `SessionManager`, not on the HTTP `App`.** `start()` stays the single
   entry point and decides under one admission mutex, so there is no check-then-spawn race between
   the route and the manager.
@@ -2713,7 +2718,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **`contextFrom` is offered on `Action::Launch` only, not on `Action::Prompt`.** A prompt action
   replies into a session that is already running; chaining injects context into a session's
   *opening* prompt, which only a launch has.
-- **The dispatcher never writes `queue.json`.** Its only write on that file is cancelling its own
+- **The dispatcher never writes the queue.** Its only write is cancelling its own
   entry after losing an admission race — everything else about the queue stays `queue::admit`'s job
   (see [Queue endpoints — Lot 4a](#queue-endpoints--lot-4a)).
 - **The dispatcher does not reimplement one-session-per-project.** `queue::admit` already owns that
