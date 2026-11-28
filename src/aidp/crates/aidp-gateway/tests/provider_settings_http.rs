@@ -199,7 +199,7 @@ fn get_on_an_empty_home_lists_claude_and_the_default_matrix() {
     assert_eq!(claude["cooldownUntil"], Value::Null);
     assert_eq!(
         view["routing"],
-        json!({ "default": [], "rules": [], "claudeMaxUtilization": 0.95, "cooldownMinutes": 30 })
+        json!({ "default": [], "rules": [], "maxUtilization": 0.95, "cooldownMinutes": 30 })
     );
     assert!(!daemon.config_path().exists());
 }
@@ -318,7 +318,7 @@ fn keep_preserves_the_stored_secret_and_the_second_write_leaves_a_backup() {
         stored["providers"]["free"]["env"]["ANTHROPIC_BASE_URL"],
         "http://127.0.0.1:4100"
     );
-    assert_eq!(stored["routing"]["claude_max_utilization"], 0.9);
+    assert_eq!(stored["routing"]["max_utilization"], 0.9);
     assert!(!view.to_string().contains(SECRET));
     let backup = fs::read_to_string(daemon.config_path().with_file_name(BACKUP_FILE)).unwrap();
     assert_eq!(backup, first);
@@ -341,7 +341,6 @@ fn a_refused_body_lists_path_ed_errors_and_writes_nothing() {
         .collect();
     assert!(paths.contains(&"providers.free.runner"));
     assert!(paths.contains(&"routing.rules.0.when.colour"));
-    assert!(paths.contains(&"default"));
     assert_eq!(daemon.config_text(), before);
     assert_eq!(daemon.change_events().len(), 1);
 }
@@ -570,4 +569,276 @@ fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
     assert_eq!(reply["code"], "secret_from_remote");
     assert!(!reply.to_string().contains(SECRET));
     assert!(!home.join(AIDP_DIRECTORY).join(CONFIG_FILE).exists());
+}
+
+const FREE_KEY_VARIABLE: &str = "AIDP_TEST_FREE_ROUTER_KEY";
+const FREE_KEY_SECRET: &str = "sk-daemon-env-secret";
+const LEAK_SENTINEL: &str = "sk-leak-sentinel-9f2c";
+
+fn body_with(provider: Value, default: Option<&str>) -> String {
+    json!({
+        "default": default,
+        "providers": [provider],
+        "routing": { "default": [], "rules": [] }
+    })
+    .to_string()
+}
+
+#[test]
+fn env_from_round_trips_with_names_only_and_reports_whether_the_daemon_defines_the_source() {
+    let _variable = EnvGuard::with(&[(FREE_KEY_VARIABLE, Some(FREE_KEY_SECRET))]);
+    let daemon = plain("provider-settings-env-from");
+    let body = body_with(
+        json!({
+            "id": "free", "runner": "claude",
+            "env": [{ "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }],
+            "envFrom": [
+                { "name": "ANTHROPIC_AUTH_TOKEN", "source": FREE_KEY_VARIABLE },
+                { "name": "OTHER_TOKEN", "source": "AIDP_TEST_UNDEFINED_SOURCE" }
+            ]
+        }),
+        None,
+    );
+    let (status, put) = daemon.put(PROVIDERS_PATH, &body);
+    assert_eq!(status, STATUS_OK);
+    let (_, get) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(put, get);
+    assert_eq!(
+        provider(&get, "free")["envFrom"],
+        json!([
+            { "name": "ANTHROPIC_AUTH_TOKEN", "source": FREE_KEY_VARIABLE, "defined": true },
+            { "name": "OTHER_TOKEN", "source": "AIDP_TEST_UNDEFINED_SOURCE", "defined": false }
+        ])
+    );
+    assert!(!get.to_string().contains(FREE_KEY_SECRET));
+    let stored: Value = serde_json::from_str(&daemon.config_text()).unwrap();
+    assert_eq!(
+        stored["providers"]["free"]["env_from"],
+        json!({ "ANTHROPIC_AUTH_TOKEN": FREE_KEY_VARIABLE, "OTHER_TOKEN": "AIDP_TEST_UNDEFINED_SOURCE" })
+    );
+    assert!(!daemon.config_text().contains(FREE_KEY_SECRET));
+}
+
+#[test]
+fn the_other_keys_of_the_file_and_its_permissions_survive_a_write() {
+    let daemon = boot(
+        "provider-settings-preserve",
+        Seed {
+            config: Some(
+                r#"{ "vault": "D:/vault", "vaults": { "a": { "path": "x" } }, "future_key": [1, 2] }"#,
+            ),
+            cooldowns: None,
+            read_only: false,
+        },
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(daemon.config_path(), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let stored: Value = serde_json::from_str(&daemon.config_text()).unwrap();
+    assert_eq!(stored["vaults"]["a"]["path"], "x");
+    assert_eq!(stored["future_key"], json!([1, 2]));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(daemon.config_path()), 0o600);
+        assert_eq!(
+            mode(daemon.config_path().with_file_name(BACKUP_FILE)),
+            0o600
+        );
+    }
+}
+
+#[test]
+fn a_config_the_daemon_would_refuse_is_a_400_naming_the_field_and_writes_nothing() {
+    let daemon = plain("provider-settings-semantic");
+    assert_eq!(daemon.put(PROVIDERS_PATH, REQUEST_FIRST).0, STATUS_OK);
+    let before = daemon.config_text();
+    for (body, field) in [
+        (
+            json!({ "providers": [], "routing": { "default": ["claude"], "maxUtilization": 1.5 } }),
+            "max_utilization",
+        ),
+        (
+            json!({ "providers": [], "routing": { "default": ["ghost"] } }),
+            "ghost",
+        ),
+        (
+            json!({ "default": "ghost", "providers": [], "routing": {} }),
+            "ghost",
+        ),
+        (
+            json!({ "providers": [{ "id": "auto", "runner": "claude" }], "routing": {} }),
+            "auto",
+        ),
+    ] {
+        let (status, reply) = daemon.put(PROVIDERS_PATH, &body.to_string());
+        assert_eq!(status, STATUS_BAD_REQUEST, "{body}");
+        assert_eq!(reply["code"], "invalid_settings");
+        assert!(
+            reply["errors"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(field),
+            "{reply}"
+        );
+    }
+    assert_eq!(daemon.config_text(), before);
+}
+
+#[test]
+fn removing_the_default_provider_is_refused_and_nothing_changes() {
+    let daemon = plain("provider-settings-default");
+    let with_default = body_with(json!({ "id": "free", "runner": "claude" }), Some("free"));
+    assert_eq!(daemon.put(PROVIDERS_PATH, &with_default).0, STATUS_OK);
+    let before = daemon.config_text();
+    let without = body_with(json!({ "id": "other", "runner": "claude" }), Some("free"));
+    let (status, reply) = daemon.put(PROVIDERS_PATH, &without);
+    assert_eq!(status, STATUS_BAD_REQUEST);
+    assert!(reply["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("free"));
+    assert_eq!(daemon.config_text(), before);
+}
+
+#[derive(Clone, Default)]
+struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_itself() {
+    let workspace = TempWorkspace::new("provider-settings-leak");
+    let home = workspace.child("home");
+    let state = workspace.child("state");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    let _environment = EnvGuard::with(&[
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+    ]);
+    let bus = Arc::new(Bus::new());
+    let manager = SessionManager::load_with_runner(
+        &state,
+        bus.clone(),
+        Arc::new(Projects::load(&state)),
+        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+    );
+    let secret_body = body_with(
+        json!({
+            "id": "free", "runner": "claude",
+            "env": [
+                { "name": "ANTHROPIC_AUTH_TOKEN", "value": LEAK_SENTINEL },
+                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }
+            ]
+        }),
+        None,
+    );
+    let keep_body = body_with(
+        json!({
+            "id": "free", "runner": "claude",
+            "env": [
+                { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true },
+                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4100" }
+            ]
+        }),
+        None,
+    );
+    let broken_body = body_with(
+        json!({
+            "id": "free", "runner": LEAK_SENTINEL,
+            "env": [{ "name": "ANTHROPIC_AUTH_TOKEN", "value": LEAK_SENTINEL }]
+        }),
+        Some(LEAK_SENTINEL),
+    );
+    let capture = LogCapture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let mut replies = Vec::new();
+    tracing::subscriber::with_default(subscriber, || {
+        for (body, writable) in [
+            (&secret_body, false),
+            (&secret_body, true),
+            (&keep_body, false),
+            (&broken_body, true),
+        ] {
+            let body: Value = serde_json::from_str(body).unwrap();
+            replies.push(match replace(&manager, &bus, &body, writable) {
+                Ok(_) => STATUS_OK.to_string(),
+                Err(failure) => failure.into_reply().1.to_string(),
+            });
+        }
+    });
+    assert!(replies[0].contains("secret_from_remote"));
+    assert_eq!(replies[1], STATUS_OK.to_string());
+    assert_eq!(replies[2], STATUS_OK.to_string());
+    assert!(replies[3].contains("invalid_settings"));
+    for reply in &replies {
+        assert!(!reply.contains(LEAK_SENTINEL), "{reply}");
+    }
+    assert!(!bus
+        .recent(1000, 0)
+        .iter()
+        .any(|event| event.to_string().contains(LEAK_SENTINEL)));
+    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(!logs.contains(LEAK_SENTINEL), "{logs}");
+    let file = home.join(AIDP_DIRECTORY).join(CONFIG_FILE);
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        stored["providers"]["free"]["env"]["ANTHROPIC_AUTH_TOKEN"],
+        LEAK_SENTINEL
+    );
+    assert_eq!(
+        stored["providers"]["free"]["env"]["ANTHROPIC_BASE_URL"],
+        "http://127.0.0.1:4100"
+    );
+    let backup = fs::read_to_string(file.with_file_name(BACKUP_FILE)).unwrap();
+    assert!(
+        backup.contains(LEAK_SENTINEL),
+        "the backup is a copy of the file, secrets included"
+    );
+}
+
+#[test]
+fn every_http_response_of_the_routes_is_free_of_a_stored_secret() {
+    let daemon = boot(
+        "provider-settings-scan",
+        Seed {
+            config: None,
+            cooldowns: Some(COOLDOWNS),
+            read_only: false,
+        },
+    );
+    let mut bodies = vec![
+        daemon.put(PROVIDERS_PATH, REQUEST_FIRST).1,
+        daemon.get(PROVIDERS_PATH).1,
+        daemon.post(PREVIEW_PATH, json!({ "prompt": "plan it" })).1,
+        daemon.delete(FREE_COOLDOWN_PATH).1,
+        daemon.delete(GHOST_COOLDOWN_PATH).1,
+        daemon.put(PROVIDERS_PATH, REQUEST_INVALID).1,
+        daemon
+            .put(PROVIDERS_PATH, r#"{"providers": "sk-first-secret"}"#)
+            .1,
+        daemon.get(EVENTS_PATH).1,
+    ];
+    bodies.push(daemon.get("/api/diagnostics").1);
+    for body in bodies {
+        assert!(!body.to_string().contains(SECRET), "{body}");
+    }
 }

@@ -1,5 +1,5 @@
 //! `~/.aidp/config.json` as one JSON document: read as is, rewritten whole with a `.bak` of the
-//! previous copy, every key but the ones the caller replaces left as they were.
+//! previous copy (secrets included, like the file), every key but the ones the caller replaces kept.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::models::constants::provider_settings::{BACKUP_SUFFIX, MESSAGE_NO_HOME};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
-use crate::settings_routes::{persist, read_text};
+use crate::settings_routes::read_text;
 
 const EMPTY_DOCUMENT: &str = "{}";
 
@@ -63,7 +63,8 @@ pub fn write_document(file: &Path, document: &Value) -> Result<(), Failure> {
     if permissions.is_some() {
         std::fs::copy(file, backup_path(file)).map_err(io)?;
     }
-    persist(file, &text)?;
+    crate::store::write_text(file, &text)
+        .map_err(|error| Failure::Api(ApiStatus::Io, error.to_string()))?;
     if let Some(permissions) = permissions {
         std::fs::set_permissions(file, permissions).map_err(io)?;
     }

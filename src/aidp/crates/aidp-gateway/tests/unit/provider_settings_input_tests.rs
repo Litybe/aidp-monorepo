@@ -65,12 +65,7 @@ fn a_secret_value_is_refused_off_loopback_and_keep_is_not() {
 
 #[test]
 fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
-    let prepared = prepare(
-        &RunnerRegistry::builtin(),
-        &request(REQUEST_VALID),
-        &current(),
-    )
-    .unwrap();
+    let prepared = prepare(&request(REQUEST_VALID), &current()).unwrap();
     let document = &prepared.document;
     assert_eq!(document["vault"], "D:/vault");
     assert_eq!(document["notifications"]["channel"], "general");
@@ -84,7 +79,7 @@ fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
         "http://127.0.0.1:4100"
     );
     assert_eq!(document["providers"]["gemini"]["runner"], "gemini");
-    assert_eq!(document["routing"]["claude_max_utilization"], 0.9);
+    assert_eq!(document["routing"]["max_utilization"], 0.9);
     assert_eq!(document["routing"]["cooldown_minutes"], 45);
     assert_eq!(
         document["routing"]["rules"][0]["when"],
@@ -99,20 +94,14 @@ fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
 
 #[test]
 fn keep_takes_the_stored_value_of_the_same_provider() {
-    let prepared = prepare(
-        &RunnerRegistry::builtin(),
-        &request(REQUEST_VALID),
-        &current(),
-    )
-    .unwrap();
+    let prepared = prepare(&request(REQUEST_VALID), &current()).unwrap();
     assert_eq!(
         prepared.document["providers"]["free"]["env"][TOKEN_NAME],
         STORED_SECRET
     );
     assert_eq!(
-        prepared
-            .config
-            .env_for("free")
+        prepared.config.entries["free"]
+            .env
             .get(TOKEN_NAME)
             .map(String::as_str),
         Some(STORED_SECRET)
@@ -123,7 +112,7 @@ fn keep_takes_the_stored_value_of_the_same_provider() {
 fn a_variable_left_out_is_removed() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[1].env.truncate(1);
-    let prepared = prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap();
+    let prepared = prepare(&sent, &current()).unwrap();
     assert!(prepared.document["providers"]["free"]["env"]
         .get(TOKEN_NAME)
         .is_none());
@@ -133,7 +122,7 @@ fn a_variable_left_out_is_removed() {
 fn an_empty_claude_entry_is_not_written() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[0].models.clear();
-    let prepared = prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap();
+    let prepared = prepare(&sent, &current()).unwrap();
     assert!(prepared.document["providers"].get("claude").is_none());
 }
 
@@ -142,7 +131,7 @@ fn keep_without_a_stored_value_is_refused_at_its_path() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[2].env[0].value = None;
     sent.providers[2].env[0].keep = true;
-    let issues = issues_of(prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap_err());
+    let issues = issues_of(prepare(&sent, &current()).unwrap_err());
     assert_eq!(
         issues,
         [SettingIssue::new(
@@ -154,36 +143,100 @@ fn keep_without_a_stored_value_is_refused_at_its_path() {
 
 #[test]
 fn a_refused_body_names_every_field_at_fault() {
-    let issues = issues_of(
-        prepare(
-            &RunnerRegistry::builtin(),
-            &request(REQUEST_INVALID),
-            &current(),
-        )
-        .unwrap_err(),
-    );
+    let issues = issues_of(prepare(&request(REQUEST_INVALID), &current()).unwrap_err());
     let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
     assert_eq!(
         paths,
         [
             "providers.0.id",
-            "providers.auto.id",
             "providers.free.runner",
             "providers.free.env.A B",
             "providers.gemini.id",
-            "default",
-            "routing.default",
-            "routing.claudeMaxUtilization",
             "routing.cooldownMinutes",
-            "routing.rules.0.use",
             "routing.rules.0.when.colour",
             "routing.rules.0.when.min_prompt_chars",
             "routing.rules.1.name",
-            "routing.rules.1.use",
         ]
     );
+    assert_eq!(issues[1].message, "unknown runner, use claude or gemini");
+}
+
+#[test]
+fn a_body_the_config_refuses_is_refused_with_the_config_message_and_no_echoed_value() {
+    for (patch, expected) in [
+        (serde_json::json!({ "default": "nope" }), "nope"),
+        (
+            serde_json::json!({ "routing": { "default": ["ghost"] } }),
+            "ghost",
+        ),
+        (
+            serde_json::json!({ "routing": { "default": ["claude"], "maxUtilization": 1.5 } }),
+            "max_utilization",
+        ),
+        (
+            serde_json::json!({ "routing": { "rules": [{ "name": "r", "use": [] }] } }),
+            "empty `use` chain",
+        ),
+        (
+            serde_json::json!({ "providers": [{ "id": "auto", "runner": "claude" }] }),
+            "reserved",
+        ),
+        (
+            serde_json::json!({ "providers": [{ "id": "claude", "env": [{ "name": "A", "value": "sk-leaky" }] }] }),
+            "built-in",
+        ),
+        (
+            serde_json::json!({ "providers": [{ "id": "x", "runner": "claude", "env": [{ "name": "A", "value": "sk-leaky" }], "envFrom": [{ "name": "A", "source": "B" }] }] }),
+            "`env` and `env_from`",
+        ),
+    ] {
+        let sent: ProviderSettingsRequest = serde_json::from_value(patch).unwrap();
+        let issues = issues_of(prepare(&sent, &current()).unwrap_err());
+        assert_eq!(issues.len(), 1, "{expected}");
+        assert!(issues[0].message.contains(expected), "{issues:?}");
+        assert!(!issues[0].message.contains("sk-leaky"));
+    }
+}
+
+#[test]
+fn env_from_is_written_in_the_file_shape_and_kept_when_the_body_leaves_it_out() {
+    let mut sent = request(REQUEST_VALID);
+    sent.providers[1].env.truncate(1);
+    sent.providers[1].env_from = Some(vec![
+        crate::models::provider_env_from_input::ProviderEnvFromInput {
+            name: TOKEN_NAME.to_string(),
+            source: "FREE_LLM_KEY".to_string(),
+        },
+    ]);
+    let prepared = prepare(&sent, &current()).unwrap();
     assert_eq!(
-        issues[2].message,
-        "unknown runner `codex`, use claude or gemini"
+        prepared.document["providers"]["free"]["env_from"],
+        serde_json::json!({ TOKEN_NAME: "FREE_LLM_KEY" })
+    );
+    let mut without = request(REQUEST_VALID);
+    without.providers[1].env.truncate(1);
+    let kept = prepare(&without, &prepared.document).unwrap();
+    assert_eq!(
+        kept.document["providers"]["free"]["env_from"],
+        serde_json::json!({ TOKEN_NAME: "FREE_LLM_KEY" })
+    );
+}
+
+#[test]
+fn a_bad_env_from_name_is_refused_at_its_path() {
+    let mut sent = request(REQUEST_VALID);
+    sent.providers[1].env_from = Some(vec![
+        crate::models::provider_env_from_input::ProviderEnvFromInput {
+            name: "A".to_string(),
+            source: "B C".to_string(),
+        },
+    ]);
+    let issues = issues_of(prepare(&sent, &current()).unwrap_err());
+    assert_eq!(
+        issues,
+        [SettingIssue::new(
+            "providers.free.envFrom.A",
+            "not a valid environment variable name"
+        )]
     );
 }

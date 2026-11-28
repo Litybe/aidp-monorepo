@@ -20,7 +20,7 @@
     "rules": [
       { "name": "big", "when": { "kinds": ["stage"], "min_prompt_chars": 60000, "tiers": null }, "use": ["gemini", "claude"] }
     ],
-    "claudeMaxUtilization": 0.9,
+    "maxUtilization": 0.9,
     "cooldownMinutes": 45
   }
 }

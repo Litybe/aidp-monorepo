@@ -185,7 +185,7 @@ fn todo_file(vault: &Path, name: &str) -> PathBuf {
         .join(name)
 }
 
-fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
+pub(crate) fn read_text(file: &Path, fallback: &str) -> Result<String, SettingsFailure> {
     match aidp_state::read_text_file(file) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fallback.to_string()),

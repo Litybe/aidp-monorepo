@@ -2,7 +2,6 @@
   "default": "nope",
   "providers": [
     { "id": "", "runner": "claude" },
-    { "id": "auto", "runner": "claude" },
     { "id": "free", "runner": "codex", "env": [ { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true }, { "name": "A B", "value": "x" } ] },
     { "id": "gemini", "runner": "gemini" },
     { "id": "gemini", "runner": "gemini" }
@@ -13,7 +12,7 @@
       { "name": "r", "when": { "roles": ["planner"], "colour": ["red"], "min_prompt_chars": "many" }, "use": ["gemini", "auto", "free"] },
       { "name": "", "use": [] }
     ],
-    "claudeMaxUtilization": 1.5,
+    "maxUtilization": 1.5,
     "cooldownMinutes": -3
   }
 }

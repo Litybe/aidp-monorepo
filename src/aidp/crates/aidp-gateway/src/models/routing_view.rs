@@ -7,6 +7,6 @@ use serde::Serialize;
 pub struct RoutingView {
     pub default: Vec<String>,
     pub rules: Vec<RoutingRule>,
-    pub claude_max_utilization: f64,
+    pub max_utilization: f64,
     pub cooldown_minutes: u64,
 }

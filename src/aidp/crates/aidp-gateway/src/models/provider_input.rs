@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::provider_env_from_input::ProviderEnvFromInput;
 use super::provider_env_input::ProviderEnvInput;
 
 /// One provider of a `PUT`; probe, cooldown and `builtin` fields sent back by a page are ignored.
@@ -14,6 +15,8 @@ pub struct ProviderInput {
     pub args: Vec<String>,
     pub models: BTreeMap<String, String>,
     pub env: Vec<ProviderEnvInput>,
+    #[serde(rename = "envFrom")]
+    pub env_from: Option<Vec<ProviderEnvFromInput>>,
     #[serde(rename = "unenforcedRules")]
     pub unenforced_rules: Option<String>,
 }
