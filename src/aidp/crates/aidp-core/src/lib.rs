@@ -48,6 +48,7 @@ pub mod sync;
 pub mod text;
 pub mod tokens;
 pub mod toolset;
+pub mod usage_reader;
 pub mod vault;
 pub mod vault_leak;
 pub mod verify;

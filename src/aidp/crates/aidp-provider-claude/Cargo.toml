@@ -17,6 +17,7 @@ serde_json.workspace = true
 tracing = { workspace = true }
 anyhow.workspace = true
 chrono.workspace = true
+regex.workspace = true
 uuid = { version = "1", features = ["v4"] }
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 

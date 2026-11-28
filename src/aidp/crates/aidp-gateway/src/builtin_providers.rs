@@ -1,12 +1,15 @@
 //! The providers the gateway ships with and the process runner they spawn through in production.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use aidp_agents::{AgentProvider, ProvidersConfig};
 use aidp_core::process_runner::ProcessRunner;
+use aidp_core::usage_reader::UsageReader;
 use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_ID};
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
+use aidp_provider_claude::models::ClaudeUsageReader;
 
 /// The built-in providers by id, each running the `program` and `args` its config entry sets.
 pub fn builtin_providers(
@@ -32,6 +35,11 @@ pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
         .and_then(|home| ProvidersConfig::load(&home).ok())
         .unwrap_or_default();
     builtin_providers(production_runner(), &config).remove(config.default_id())
+}
+
+/// The default provider's transcript usage reader, reading `projects_dir` or the provider's own location.
+pub fn usage_reader(projects_dir: Option<PathBuf>) -> Arc<dyn UsageReader> {
+    Arc::new(ClaudeUsageReader::new(projects_dir))
 }
 
 /// The runner that spawns real agent processes.

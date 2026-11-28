@@ -45,7 +45,7 @@ pub use init::{
 };
 pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
 pub use reconcile::{
-    carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_with,
+    carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_reading, reconcile_with,
     record_plan_schedules,
 };
 pub use render::{render_progress, render_summary};

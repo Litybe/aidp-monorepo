@@ -50,6 +50,12 @@ it: transcripts of sessions run outside the gateway, the login probe of `GET /ap
 remote control, the files copied into a new worktree and the one-shot completion of the memory
 hook. A provider without one gets an empty list, no probe, or `AgentError::Unsupported`.
 
+Reading a run's token usage is a provider capability too: `aidp-core` defines the `UsageReader` port
+(`RunPorts::usage`), and the provider implements it over its own transcripts, so core knows neither
+where they live nor their format. For Claude that is `ClaudeUsageReader` in `aidp-provider-claude`,
+which keeps the `AIDP_CLAUDE_PROJECTS_DIR` override; composition roots obtain it through
+`builtin_providers::usage_reader`. A run without a reader reports budget counters only.
+
 `start` sends nothing: once the session is live the gateway sends the first message with
 `send_prompt`, and records a failure as an `error` event. The gateway never writes provider wire
 messages: every write goes through `AgentControl`, and the provider chooses the wire form (for

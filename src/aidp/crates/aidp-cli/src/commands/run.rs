@@ -515,7 +515,11 @@ fn reconcile(ctx: &Ctx, run: &str, from: &str) -> anyhow::Result<CommandOutput> 
     let workspace = ctx.workspace();
     let mut run_state = load_run(ctx, &workspace, run)?;
     let result = read_result_source(from)?;
-    let anomalies = aidp_core::run::reconcile(&mut run_state, &result)?;
+    let anomalies = aidp_core::run::reconcile_reading(
+        &mut run_state,
+        &result,
+        aidp_gateway::builtin_providers::usage_reader(None).as_ref(),
+    )?;
     aidp_gateway::pixellab_usage::record_run(&run_state);
     clear_run_in_flight(&workspace);
     let mut diagnostics: Vec<String> = anomalies.iter().map(|a| format!("warning: {a}")).collect();
@@ -610,8 +614,8 @@ fn stage_tokens(
         None => home_path(ctx, provider_layout().transcripts_dir)
             .ok_or_else(|| anyhow::anyhow!("cannot determine home directory"))?,
     };
-    let jsonl = aidp_core::tokens::find_agent_jsonl(&projects_dir, session_id, agent_id)?;
-    let usage = aidp_core::tokens::extract_from_agent_jsonl(&jsonl)?;
+    let usage = aidp_gateway::builtin_providers::usage_reader(Some(projects_dir))
+        .agent_tokens(session_id, agent_id)?;
     Ok(CommandOutput::text(serde_json::to_string_pretty(&usage)?))
 }
 

@@ -245,7 +245,9 @@ fn append_ledger_rows(
     }
     rotate_ledger_if_needed(dest);
     let agents: Vec<aidp_core::tokens::AgentUsage> = match transcripts_dir(ctx) {
-        Some(dir) => aidp_core::tokens::scan_run_agents(&dir, workspace, &run_state.run_id),
+        Some(dir) => aidp_gateway::builtin_providers::usage_reader(Some(dir))
+            .run_agents(workspace, &run_state.run_id, None)
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let prices = aidp_core::cost::PriceTable::from_env_or_embedded();

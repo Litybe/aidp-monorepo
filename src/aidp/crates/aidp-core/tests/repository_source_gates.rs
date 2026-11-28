@@ -55,7 +55,6 @@ const NEUTRAL_SRC_DIRS: &[&str] = &[
 const PROVIDER_LITERALS: &[&str] = &[".claude", "ANTHROPIC_", "\"claude\""];
 const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-agents/src/config.rs",
-    "crates/aidp-core/src/models/constants/cost.rs",
     "crates/aidp-core/src/models/constants/skills.rs",
     "crates/aidp-core/src/skills.rs",
     "crates/aidp-core/src/toolset.rs",
