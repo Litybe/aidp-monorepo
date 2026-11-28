@@ -151,13 +151,17 @@ Every status change of a native run goes through two pure machines (`native_run_
 | `Started` | `pending`, `running`, `waiting_gate` | `running` |
 | `Resumed` (retry, retry-failed, retry-from, skip) | `paused` | `running` |
 | `GateReached` | `running`, `waiting_gate` | `waiting_gate` |
-| `GateApproved` | `waiting_gate`, `running` | `running` |
+| `GateApproved` | `waiting_gate`, `running`, `paused` | `running` |
 | `Halted` (a stage failed, a loop did not converge) | `running`, `waiting_gate`, `paused` | `paused` |
 | `Finished` | `running` | `done` |
 | `Failed` (executor error or panic) | `pending`, `running`, `waiting_gate`, `paused` | `failed` |
 | `Cancelled` | `pending`, `running`, `waiting_gate`, `paused` | `cancelled` |
 
 A final run (`done`, `failed`, `cancelled`) refuses every event with `native_run_terminal`; any other refused move is `native_run_event_illegal` (HTTP 409 at the retry, skip, approve and cancel routes). Stage rows follow the same pattern (`native_stage_event_illegal`): `Began` (`pending`, `running` to `running`), `Settled` (`running` to `done`), `Failed`, `Cancelled`, `Skipped`, `Completed` (a loop container), `Reset` (any to `pending`) and `DaemonRestarted` (a `running` row goes back to `pending` once, a second interruption fails it with `interrupted twice`).
+
+Parallel stages and user actions reach the machines at the same time. The walk of a parallel group never crosses a gate (a gated stage is a step of its own), so a gate is only reached by the one thread that runs. A stage failing beside a running sibling pauses the run (`Halted` is legal from `paused`), the sibling goes on and its reply settles normally. `retry`, `retry-failed`, `retry-from` and `skip` refuse a run whose executor still runs (HTTP 409 `still executing`) before they touch a row; once it is idle they reset or skip the rows and apply `Resumed` in one transaction, so a refused move changes nothing. `approve` of a paused run that still holds a pending gate (for instance after a restart, which does not resume `paused` runs) sets the gate approved and the run `running` in one transaction, then starts the executor. A late reply, failure or cancel of a row that was reset or skipped meanwhile is dropped with a warning; its usage still counts. A second cancel of a run the executor just cancelled answers success; one of a run that finished answers 409 `already ended`.
+
+A move that leaves the state as it is (`Reset` of a `pending` row, `Started` of a `running` run) is applied but not journaled.
 
 Journal rows are `(kind, entity, seq, event, to_state, at_ms)` with integer codes: kind `2` is a run (entity `runs.num`), kind `3` a stage row (entity `runs.num * 1048576 + row index in the daemon view`). Status codes, run events (`Started` 1 to `Cancelled` 8) and stage events (`Began` 1 to `DaemonRestarted` 8) are pinned by tests and never renumbered. Deleting a run deletes its journal rows (trigger `runs_journal_cleanup`).
 
