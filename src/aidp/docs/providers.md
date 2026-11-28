@@ -13,33 +13,51 @@ legacy Workflow execution both run on Claude Code.
 ```rust
 trait AgentProvider {
     fn id(&self) -> &str;
+    fn display_name(&self) -> String;            // default: id
     fn capabilities(&self) -> Capabilities;
-    fn start(&self, spec: AgentSpec) -> AgentHandle;
+    fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError>;     // default: Ok
+    fn validate_session_id(&self, id: &str) -> Result<(), AgentError>;       // default: Ok
+    fn find_session(&self, project_path: &str, id: &str) -> Result<String, AgentError>; // default: unsupported
+    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
+}
+
+trait AgentControl {
+    fn cancel(&self) -> Result<(), AgentError>;
+    fn reply_permission(&self, id: &str, allow: bool) -> Result<(), AgentError>;
+    fn wait(&self) -> Result<ExitReason, AgentError>;
+    fn send_message(&self, text: &str, images: &[AgentImage]) -> Result<(), AgentError>;   // default: UnsupportedControl
+    fn interrupt(&self) -> Result<(), AgentError>;                                         // default: UnsupportedControl
+    fn answer_question(&self, id: &str, answers: &[AgentAnswer]) -> Result<(), AgentError>; // default: UnsupportedControl
+    fn close_input(&self) -> Result<(), AgentError>;                                       // default: UnsupportedControl
 }
 ```
 
-`AgentSpec` carries everything a provider needs to start:
+`start` sends `AgentSpec.prompt` as the first message. The gateway never writes provider wire
+messages: every write goes through `AgentControl`, and the provider chooses the wire form (for
+`answer_question`, a control response or a tool result).
 
-- `work_dir`, the directory the agent runs in.
-- `prompt`, the user prompt.
-- `persona`, passed as the system prompt.
-- the resolved model id and the effort.
-- allowed and denied tools, taken from `toolset.rs`.
-- environment: `AIDP_RUN`, `AIDP_STAGE`, `AIDP_BIN`.
-- the permission policy, a timeout and a budget.
+`AgentSpec` is the whole launch description, provider-neutral:
 
-`AgentHandle` is a synchronous event stream with session controls:
+- `work_dir`, `prompt`, `persona` (system-prompt additions), `env`.
+- `model` (resolved id), `effort`, `max_budget_usd`.
+- `permission_mode` (`PermissionMode`: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` on the wire; `as_wire_str` and `parse`) and `headless`; `PermissionMode::policy(headless)` gives the `PermissionPolicy`.
+- `resume_session_id`.
+- `allowed_tools` (rules in the provider's syntax), `denied_shell_commands`, `denied_mcp_tools`, `add_dirs`.
+- `strict_mcp_config`, `mcp_servers`, `mcp_configuration`, `additional_mcp_configuration`.
+- `ask_questions`: the agent may ask its owner.
+- `autonomous` and `allowed_push_branch`: the provider applies its own deny rules.
 
-- Events include text, tools, usage, permission requests, raw stream-json lines and the exit.
-- `cancel()` stops the agent.
-- `reply_permission()` answers a `PermissionRequest`.
-- `wait()` blocks until the agent exits.
+`AgentHandle` is a synchronous event stream plus the controls above. Events (`AgentEvent`):
+`SessionStarted`, `Notice`, `Text`, `Thinking`, `ToolUse`, `ToolResult`, `Question`, `TasksChanged`,
+`ContextUsage`, `Compacted`, `BackgroundRunStarted`, `TurnEnded`, `RateLimit`, `PermissionRequest`,
+`Log`, `Raw`, `Exited`.
 
-`Capabilities` tells the engine what a provider can do: native skills, hooks, permission host, structured output, session resume, cost reporting. The engine adapts to what is declared instead of assuming Claude behaviour.
+`Capabilities` has six flags. The gateway reads `resume`: a resume on a provider without it is
+refused with a clear error. The other flags are declared for callers and not read yet.
 
 Implementations:
 
-- `ClaudeCodeProvider` in `aidp-gateway` wraps the existing `ClaudeProcessRunner` and `ProcessRunner`. The `claude` argv it builds is pinned by a golden test and is unchanged.
+- `ClaudeCodeProvider` in `aidp-gateway` builds the `claude` argv and env, writes the stream-json lines and applies the Claude deny rules. Argv, env and stdin lines are pinned by golden tests.
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
 ## Config
@@ -60,7 +78,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 ```
 
 - `default` names the provider used when nothing else selects one.
-- `program` and `args` give the executable and its extra arguments.
+- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch (`AIDP_CLAUDE_BIN` still wins over `program`).
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
 
 Check `crates/aidp-agents/src/config.rs` for the exact shape.
