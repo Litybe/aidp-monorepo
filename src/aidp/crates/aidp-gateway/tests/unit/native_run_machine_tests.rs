@@ -18,6 +18,8 @@ fn table() -> Vec<Row> {
     rows.push((Paused, E::Resumed, Running, vec![]));
     for from in [Running, WaitingGate] {
         rows.push((from, E::GateReached, WaitingGate, vec![]));
+    }
+    for from in [Running, WaitingGate, Paused] {
         rows.push((from, E::GateApproved, Running, vec![]));
     }
     for from in [Running, WaitingGate, Paused] {

@@ -675,7 +675,15 @@ impl NativeRunManager {
                 live.pipe.clone(),
                 live.control.clone(),
             );
-            exec.cancel_idle()?;
+            if let Err(error) = exec.cancel_idle() {
+                return match live.store.status() {
+                    NativeRunStatus::Cancelled => Ok(()),
+                    status if status.is_terminal() => {
+                        Err(conflict(format!("run {run_id} already ended")))
+                    }
+                    _ => Err(error),
+                };
+            }
         }
         Ok(())
     }
@@ -703,8 +711,7 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("stage `{stage}` has nothing to retry")));
         }
-        live.store.reset(&rows)?;
-        live.store.transition(RunMachineEvent::Resumed, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -730,8 +737,7 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("run `{run_id}` has nothing to retry")));
         }
-        live.store.reset(&rows)?;
-        live.store.transition(RunMachineEvent::Resumed, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -760,8 +766,7 @@ impl NativeRunManager {
             })
             .map(|row| row.name.clone())
             .collect();
-        live.store.reset(&rows)?;
-        live.store.transition(RunMachineEvent::Resumed, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -802,19 +807,20 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("stage `{stage}` has nothing to skip")));
         }
-        for row in rows {
-            live.store
-                .skip(&row, NativeReason::SkippedByUser.as_str())?;
-        }
-        live.store.transition(RunMachineEvent::Resumed, None)?;
+        live.store
+            .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())?;
         self.spawn(live)
     }
 
+    /// Paused and idle: a sibling stage still executing blocks the change before it touches a row.
     fn require_paused(&self, live: &LiveRun, run_id: &str) -> anyhow::Result<()> {
-        if live.store.status() == NativeRunStatus::Paused {
-            return Ok(());
+        if live.store.status() != NativeRunStatus::Paused {
+            return Err(conflict(format!("run {run_id} is not paused")));
         }
-        Err(conflict(format!("run {run_id} is not paused")))
+        if self.deps.lock.is_busy(&run_lock_key(run_id)) {
+            return Err(conflict(format!("run {run_id} is still executing")));
+        }
+        Ok(())
     }
 
     /// Approves the gate the run waits at; the run goes on from there.
@@ -831,8 +837,7 @@ impl NativeRunManager {
             live.control.wake();
             return Ok(());
         }
-        live.store.transition(RunMachineEvent::GateApproved, None)?;
-        live.store.approve_gate(stage)?;
+        live.store.approve_and_resume(stage)?;
         self.spawn(live)
     }
 
