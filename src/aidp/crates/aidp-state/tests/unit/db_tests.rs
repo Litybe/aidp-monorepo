@@ -784,3 +784,34 @@ fn runs_gain_the_purge_flag_and_its_partial_index_without_losing_a_row() {
         .unwrap();
     assert_eq!(rows, 1);
 }
+
+#[test]
+fn legacy_documents_get_their_partial_purge_index_and_keep_their_rows() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, MIGRATIONS.len() - 1)
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES ('run', 'a', 'run-state.json', 'not json', 5)",
+            [],
+        )
+        .unwrap();
+    migrate(&mut connection).unwrap();
+    let found: i64 = connection
+        .query_row(INDEX_EXISTS, ["legacy_documents_purgeable"], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(found, 1);
+    connection.execute_batch("VACUUM").unwrap();
+    let rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM legacy_documents", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 1);
+}

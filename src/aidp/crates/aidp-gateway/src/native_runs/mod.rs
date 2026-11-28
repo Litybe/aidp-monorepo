@@ -847,7 +847,7 @@ impl NativeRunManager {
         self.spawn(live)
     }
 
-    /// Drops the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none); their summary rows stay. Call once at daemon start.
+    /// Drops the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none), and the legacy import texts of that age; their summary rows stay. Call once at daemon start.
     pub fn purge_old_details(&self) {
         let Ok(database) = self.deps.database() else {
             return;
@@ -856,6 +856,11 @@ impl NativeRunManager {
             return;
         };
         let cutoff = cutoff.timestamp_millis();
+        match run::purge_legacy_documents(&database, cutoff, SESSION_PURGE_BATCH) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!("purged {count} old legacy import document(s)"),
+            Err(error) => tracing::warn!("old legacy import documents not purged: {error:#}"),
+        }
         match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {

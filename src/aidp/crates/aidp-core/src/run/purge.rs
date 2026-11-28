@@ -84,6 +84,20 @@ pub fn purge_details(
     })
 }
 
+/// Deletes up to `limit` original legacy file texts imported before `cutoff_ms`; nothing reads them after the import.
+pub fn purge_legacy_documents(
+    database: &StateDb,
+    cutoff_ms: i64,
+    limit: usize,
+) -> anyhow::Result<usize> {
+    database.write(|transaction| {
+        Ok(transaction.execute(
+            DELETE_OLD_LEGACY_DOCUMENTS,
+            params![cutoff_ms, limit as i64],
+        )?)
+    })
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/run_purge_tests.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-//! SQL and JSON keys of the purge of the detail of old final daemon runs.
+//! SQL and JSON keys of the purge of the detail of old final daemon runs and of old legacy imports.
 
 /// Final daemon runs ended before `?1` whose detail is not purged yet, oldest first; `runs_purgeable` serves it.
 pub const SELECT_PURGEABLE_RUNS: &str = "SELECT num, run_id, run_dir, data, native FROM runs WHERE is_final = 1 AND detail_purged = 0 AND native IS NOT NULL AND status IN ('done', 'failed', 'cancelled') AND ended_at_ms > 0 AND ended_at_ms < ?1 ORDER BY ended_at_ms LIMIT ?2";
@@ -36,3 +36,5 @@ pub const STATE_STAGES_KEY: &str = "stages";
 /// Why a purged run refuses every action that needs its detail.
 pub const DETAIL_PURGED_REFUSAL: &str =
     "the detail of this run was purged after its retention period";
+/// Deletes up to `?2` legacy imports dated before `?1`, oldest first; rows with no positive date are never selected, `legacy_documents_purgeable` serves it.
+pub const DELETE_OLD_LEGACY_DOCUMENTS: &str = "DELETE FROM legacy_documents WHERE (kind, key, name) IN (SELECT kind, key, name FROM legacy_documents WHERE imported_at_ms > 0 AND imported_at_ms < ?1 ORDER BY imported_at_ms LIMIT ?2)";
