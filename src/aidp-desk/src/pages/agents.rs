@@ -169,7 +169,7 @@ fn agent_of(cx: &mut Cx, r: &SessionRow, now: f64) -> Agent {
 }
 
 fn resume_button(ui: &mut Ui, cx: &mut Cx, r: &SessionRow, key: Option<&str>) {
-    if let (false, Some(cid)) = (is_live(&r.status), r.claude_session_id.as_deref()) {
+    if let (false, Some(cid)) = (is_live(&r.status), r.resume_id()) {
         let cwd = r.cwd.as_deref().unwrap_or("");
         let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
         if ui::ghost_button(ui, "Reprendre en terminal").clicked() {

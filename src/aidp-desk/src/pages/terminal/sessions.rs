@@ -10,12 +10,22 @@ pub struct DSession {
     pub status: String,
     pub cwd: String,
     pub model: String,
+    pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
     pub started_at: String,
     pub template_id: String,
     pub pending_question: Option<Value>,
     #[serde(alias = "issueKey")]
     pub ticket_key: Option<String>,
+}
+
+impl DSession {
+    /// The provider session id: the neutral key, else an older daemon's `claudeSessionId`.
+    pub fn resume_id(&self) -> Option<&str> {
+        self.provider_session_id
+            .as_deref()
+            .or(self.claude_session_id.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -82,18 +92,14 @@ pub fn merge(
                 .join(" · "),
             status: s.status.clone(),
             cwd: s.cwd.strip_prefix("\\\\?\\").unwrap_or(&s.cwd).to_string(),
-            claude_id: s.claude_session_id.clone(),
+            claude_id: s.resume_id().map(str::to_owned),
             driven: !resume_allowed(&s.status),
             ticket: s.ticket_key.clone(),
             when: s.started_at.clone(),
         })
         .collect();
     if status.is_empty() {
-        let known = |id: &str| {
-            daemon
-                .iter()
-                .any(|s| s.claude_session_id.as_deref() == Some(id))
-        };
+        let known = |id: &str| daemon.iter().any(|s| s.resume_id() == Some(id));
         rows.extend(local.iter().filter(|t| !known(&t.id)).map(|t| Row {
             title: if t.first_prompt.is_empty() {
                 t.id.clone()
@@ -129,6 +135,15 @@ pub fn filter_worktrees<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_id_prefers_the_neutral_key_then_the_legacy_one() {
+        let both: DSession =
+            serde_json::from_str(r#"{"providerSessionId":"p","claudeSessionId":"c"}"#).unwrap();
+        let old: DSession = serde_json::from_str(r#"{"claudeSessionId":"c"}"#).unwrap();
+        assert_eq!(both.resume_id(), Some("p"));
+        assert_eq!(old.resume_id(), Some("c"));
+    }
 
     fn d(id: &str, status: &str, cid: Option<&str>, at: &str) -> DSession {
         DSession {

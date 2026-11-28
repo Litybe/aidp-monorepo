@@ -193,6 +193,7 @@ pub struct SessionRec {
     pub model: Option<String>,
     pub template_id: Option<String>,
     pub cwd: Option<String>,
+    pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -280,4 +281,13 @@ pub struct DoctorIncident {
 #[serde(default)]
 pub struct FlowDoctor {
     pub incidents: Vec<DoctorIncident>,
+}
+
+impl SessionRec {
+    /// The provider session id: the neutral key, else an older daemon's `claudeSessionId`.
+    pub fn resume_id(&self) -> Option<&str> {
+        self.provider_session_id
+            .as_deref()
+            .or(self.claude_session_id.as_deref())
+    }
 }

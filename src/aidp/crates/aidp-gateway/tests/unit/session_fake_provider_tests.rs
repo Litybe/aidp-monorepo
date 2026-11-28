@@ -437,6 +437,7 @@ const RECORD_KEYS: &[&str] = &[
     "context",
     "effectivePermissionMode",
     "claudeSessionId",
+    "providerSessionId",
     "model",
     "pendingQuestion",
     "workflowRunId",

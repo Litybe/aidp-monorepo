@@ -357,7 +357,7 @@ fn session_card(
             }
             ui::session_meter::task_checklist(ui, &r.tasks);
             ui.horizontal_wrapped(|ui| {
-                if let (false, Some(cid)) = (is_live(&r.status), r.claude_session_id.as_deref()) {
+                if let (false, Some(cid)) = (is_live(&r.status), r.resume_id()) {
                     let cwd = r.cwd.as_deref().unwrap_or("");
                     let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
                     if ui.button("Reprendre en terminal").clicked() {
