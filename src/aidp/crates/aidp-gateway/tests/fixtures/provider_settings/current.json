@@ -1,0 +1,21 @@
+{
+  "vault": "D:/vault",
+  "notifications": { "channel": "general" },
+  "providers": {
+    "default": "claude",
+    "free": {
+      "runner": "claude",
+      "env": {
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+        "ANTHROPIC_AUTH_TOKEN": "stored-secret-value"
+      },
+      "models": { "sonnet": "auto:coding" }
+    }
+  },
+  "routing": {
+    "default": ["free", "claude"],
+    "rules": [
+      { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "free"] }
+    ]
+  }
+}

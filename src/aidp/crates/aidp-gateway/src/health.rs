@@ -453,12 +453,20 @@ fn probe_provider_version(
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
 }
 
-/// The provider report read from the user config, reused for `PROBE_CACHE_TTL`.
-fn cached_providers_json() -> Value {
+/// Drops the cached provider report, so the next read probes the providers again.
+pub fn invalidate_provider_probe() {
+    *lock(&providers_slot().value) = None;
+}
+
+/// The cached provider report as typed rows.
+pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
+    serde_json::from_value(cached_providers_json(sessions)).unwrap_or_default()
+}
+
+/// The provider report of the running config, reused for `PROBE_CACHE_TTL`.
+fn cached_providers_json(sessions: &SessionManager) -> Value {
     cached(providers_slot(), PROBE_CACHE_TTL, || {
-        let config = aidp_core::vault::home_dir()
-            .and_then(|home| aidp_agents::ProvidersConfig::load(&home).ok())
-            .unwrap_or_default();
+        let config = sessions.providers_config();
         providers_value(&config, |id, program| {
             probe_provider_version(&config, id, program)
         })
@@ -664,7 +672,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
             "orphaned": orphaned,
         },
         AIDP_BINARY_KEY: aidp_binary,
-        PROVIDERS_KEY: cached_providers_json(),
+        PROVIDERS_KEY: cached_providers_json(sessions),
         WORKTREES_REMOVE_FAILED_KEY: worktree_remove_failures(),
         THREADS_KEY: crate::threads::snapshot(),
     })

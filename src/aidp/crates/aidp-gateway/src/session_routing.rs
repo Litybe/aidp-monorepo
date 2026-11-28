@@ -61,6 +61,17 @@ impl SessionManager {
         );
     }
 
+    /// Drops the cooldown and the rate-limit snapshot of every provider in `removed`.
+    pub(super) fn forget_routing_of(&self, removed: &[String]) {
+        let mut routing = lock(&self.routing);
+        let before = routing.cooldowns.len();
+        routing.cooldowns.retain(|id, _| !removed.contains(id));
+        routing.rate_limits.retain(|id, _| !removed.contains(id));
+        if routing.cooldowns.len() != before {
+            crate::routing::save_cooldowns(&self.state_dir, &routing.cooldowns);
+        }
+    }
+
     /// Keeps the last rate-limit snapshot `provider` reported.
     pub(super) fn note_provider_rate_limit(&self, provider: &str, info: &RateLimitInfo) {
         lock(&self.routing)

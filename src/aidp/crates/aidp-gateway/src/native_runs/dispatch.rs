@@ -23,7 +23,7 @@ use crate::models::session_run::SessionRun;
 use crate::models::WorkspaceRequest;
 use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest};
+use aidp_agents::{resolve_provider, ResolveRequest, RouteKind, RouteRequest};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
 use aidp_core::models::constants::cost::UNKNOWN_TIER;
@@ -592,10 +592,7 @@ impl Dispatcher {
                 .or_else(|| view.request.provider.clone()),
             tier: Some(stage.model.as_str().to_string()),
         };
-        let config = aidp_core::vault::home_dir()
-            .map(|home| ProvidersConfig::load(&home).unwrap_or_default())
-            .unwrap_or_default();
-        Ok(resolve_provider(&request, &config)?.provider)
+        Ok(resolve_provider(&request, &self.deps.sessions.providers_config())?.provider)
     }
 
     /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`.
