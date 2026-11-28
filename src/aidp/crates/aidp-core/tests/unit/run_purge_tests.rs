@@ -237,3 +237,69 @@ fn the_purge_query_is_served_by_the_partial_index() {
     assert!(plan.contains("USING INDEX runs_purgeable"), "{plan}");
     assert!(!plan.contains("USE TEMP B-TREE"), "{plan}");
 }
+
+const LEGACY_DATES: [(&str, i64); 5] = [
+    ("old-1", CUTOFF_MS - 2 * AGE_MS),
+    ("old-2", CUTOFF_MS - AGE_MS),
+    ("fresh", CUTOFF_MS + AGE_MS),
+    ("undated", 0),
+    ("negative", -5),
+];
+
+fn database_with_legacy_documents() -> StateDb {
+    let database = StateDb::open_in_memory().unwrap();
+    database
+        .write(|transaction| {
+            for (key, imported_at_ms) in LEGACY_DATES {
+                transaction.execute(
+                    "INSERT INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES ('run', ?1, 'run-state.json', '{}', ?2)",
+                    params![key, imported_at_ms],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    database
+}
+
+fn legacy_keys(database: &StateDb) -> Vec<String> {
+    database
+        .read(|connection| {
+            let mut select = connection.prepare("SELECT key FROM legacy_documents ORDER BY key")?;
+            let rows = select.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn only_dated_legacy_documents_older_than_the_cutoff_go_oldest_first_within_the_batch() {
+    let database = database_with_legacy_documents();
+    assert_eq!(purge_legacy_documents(&database, CUTOFF_MS, 1).unwrap(), 1);
+    assert_eq!(
+        legacy_keys(&database),
+        ["fresh", "negative", "old-2", "undated"]
+    );
+    assert_eq!(purge_legacy_documents(&database, CUTOFF_MS, 10).unwrap(), 1);
+    assert_eq!(purge_legacy_documents(&database, CUTOFF_MS, 10).unwrap(), 0);
+    assert_eq!(legacy_keys(&database), ["fresh", "negative", "undated"]);
+}
+
+#[test]
+fn the_legacy_purge_is_served_by_the_partial_index() {
+    let database = StateDb::open_in_memory().unwrap();
+    let plan: String = database
+        .read(|connection| {
+            let mut statement =
+                connection.prepare(&format!("EXPLAIN QUERY PLAN {DELETE_OLD_LEGACY_DOCUMENTS}"))?;
+            let rows =
+                statement.query_map(params![CUTOFF_MS, 10], |row| row.get::<_, String>(3))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.join(" | "))
+        })
+        .unwrap();
+    assert!(
+        plan.contains("USING INDEX legacy_documents_purgeable"),
+        "{plan}"
+    );
+    assert!(!plan.contains("SCAN legacy_documents"), "{plan}");
+}

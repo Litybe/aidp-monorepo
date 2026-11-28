@@ -438,11 +438,26 @@ fn an_old_final_run_keeps_its_summary_and_refuses_every_action_that_needs_its_de
                 "UPDATE runs SET ended_at_ms = ended_at_ms - ?1 WHERE run_id IN (?2, ?3)",
                 rusqlite::params![OLD_MS, "20260101-000000-aaaa", "20260103-000000-cccc"],
             )?;
+            for (key, imported_at_ms) in [("old", 1_i64), ("new", i64::MAX)] {
+                transaction.execute(
+                    "INSERT INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES ('run', ?1, 'run-state.json', '{}', ?2)",
+                    rusqlite::params![key, imported_at_ms],
+                )?;
+            }
             Ok(())
         })
         .unwrap();
 
     manager.purge_old_details();
+
+    let legacy_left: Vec<String> = database
+        .read(|connection| {
+            let mut select = connection.prepare("SELECT key FROM legacy_documents")?;
+            let rows = select.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(legacy_left, ["new"]);
 
     let read = |run_id: &str| {
         handle(
