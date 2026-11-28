@@ -5,6 +5,7 @@ use super::store::{is_active, Runtime};
 use crate::models::constants::flow_sql::*;
 use crate::models::JournalLine;
 use crate::store::{read_json, read_jsonl};
+use crate::time::now_iso;
 use aidp_flows::FlowState;
 use aidp_state::{import_state, StateDb};
 use rusqlite::{params, OptionalExtension};
@@ -245,7 +246,7 @@ fn write_flow(
         .get(&state.key)
         .cloned()
         .or_else(|| state.started_at.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(now_iso);
     let service = state
         .ticket
         .get(TICKET_SERVICE)

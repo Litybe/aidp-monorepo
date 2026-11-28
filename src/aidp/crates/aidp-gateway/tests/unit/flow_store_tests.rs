@@ -459,6 +459,32 @@ fn only_old_final_flows_lose_their_definition_journal_and_reports() {
     assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
 }
 
+#[test]
+fn a_flow_without_a_known_time_or_without_a_state_is_never_purged() {
+    let root = TempWorkspace::new("flow-store-purge-untimed");
+    let flow_dir = root
+        .child("vault/Pipelines")
+        .join(REPO)
+        .join(KEY)
+        .join("flow");
+    std::fs::create_dir_all(&flow_dir).unwrap();
+    std::fs::write(
+        flow_dir.join("state.json"),
+        serde_json::to_string(&state(KEY, FlowStatus::Done)).unwrap(),
+    )
+    .unwrap();
+    let store = store(&root);
+    store
+        .save_runtime(REPO, OTHER_KEY, &Runtime::default())
+        .unwrap();
+    store.index_get(KEY).unwrap();
+
+    assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
+    assert!(!store.detail_purged(KEY));
+    assert!(!store.detail_purged(OTHER_KEY));
+    assert!(!store.index_get(KEY).unwrap().updated_at.is_empty());
+}
+
 fn store_status(key: &str) -> FlowStatus {
     if key == "OLD-DONE" {
         FlowStatus::Done
