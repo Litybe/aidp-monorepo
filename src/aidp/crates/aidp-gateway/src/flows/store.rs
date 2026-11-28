@@ -225,6 +225,17 @@ impl FlowStore {
     /// Upserts the flow row: state, status, current step and activity flag; the definition and
     /// ticket snapshot go to the cold row, rewritten only when they differ.
     pub fn save_state(&self, repo: &str, state: &FlowState, now: &str) -> anyhow::Result<()> {
+        self.save_state_with_journal(repo, state, now, &[])
+    }
+
+    /// [`Self::save_state`] and the journal lines the transition produced, in one transaction.
+    pub fn save_state_with_journal(
+        &self,
+        repo: &str,
+        state: &FlowState,
+        now: &str,
+        lines: &[JournalLine],
+    ) -> anyhow::Result<()> {
         let _guard = lock(&IO_GUARD);
         self.require_writable()?;
         let split = split_state(state)?;
@@ -244,7 +255,14 @@ impl FlowStore {
                     split.hot
                 ],
             )?;
-            write_cold(transaction, &state.key, &split)
+            write_cold(transaction, &state.key, &split)?;
+            for line in lines {
+                transaction.execute(
+                    INSERT_JOURNAL,
+                    params![state.key, line.at, line.line, line.actor, line.id],
+                )?;
+            }
+            Ok(())
         })
     }
 
