@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
@@ -6,6 +6,9 @@ import { mockApi, renderPage } from '../../test/harness'
 import { linesOfEvent } from '../issue/stream'
 import SessionPage, { permissionOf } from './SessionPage'
 import SessionsPage from './SessionsPage'
+import { SessionStatusPill } from './SessionStatus'
+import { isFinal, isLive } from './sessionState'
+import { livenessOf } from '../issue/liveness'
 
 const recorded = (event: Record<string, unknown>) => ({ type: 'event', event: { ts: 1, ...event } })
 
@@ -181,5 +184,35 @@ describe('SessionPage', () => {
     open(session({ status: 'done' }))
     expect(await screen.findByLabelText('Message à Claude')).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull()
+  })
+
+  it.each([
+    ['waiting_user', false, 'Votre message…'],
+    ['starting', true, 'Session en démarrage…'],
+    ['cancelling', true, 'Annulation en cours…'],
+    ['orphaned', true, 'Session terminée'],
+  ])('reply box for %s', async (status, locked, placeholder) => {
+    open(session({ status }))
+    const box = await screen.findByLabelText('Message à Claude')
+    expect(box.hasAttribute('disabled')).toBe(locked)
+    expect(box).toHaveAttribute('placeholder', placeholder)
+  })
+})
+
+describe('session status helpers', () => {
+  it('splits live from final, new statuses included', () => {
+    for (const status of ['starting', 'running', 'waiting_user', 'cancelling']) expect([status, isLive(status), isFinal(status)]).toEqual([status, true, false])
+    for (const status of ['done', 'failed', 'cancelled', 'orphaned']) expect([status, isLive(status), isFinal(status)]).toEqual([status, false, true])
+    expect([isLive('queued'), isFinal('queued'), isLive(undefined)]).toEqual([false, false, false])
+  })
+
+  it('labels the new statuses', () => {
+    render(<>{['starting', 'waiting_user', 'cancelling'].map((status) => <SessionStatusPill key={status} status={status} />)}</>)
+    for (const label of ['Démarrage', 'En attente de réponse', 'Annulation…']) expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('reads the new statuses in liveness', () => {
+    const live = (status: string) => livenessOf({ status, awaitingReply: false, lastEventAt: null, now: 0 })
+    expect([live('starting'), live('waiting_user'), live('cancelling'), live('orphaned'), live('mystery')]).toEqual(['queued', 'awaiting', 'unknown', 'failed', 'unknown'])
   })
 })

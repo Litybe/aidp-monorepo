@@ -10,6 +10,7 @@ import { Icon } from '../../components/ui/Icon'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
+import { canReply, isFinal } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`models/constants/claude_permissions.rs`). */
@@ -65,7 +66,15 @@ const Message = memo(function Message({ line }: { line: StreamLine }) {
   }
 })
 
-function Composer({ sessionId, running, busy }: { sessionId: string; running: boolean; busy: boolean }) {
+/** Why the reply box is locked. */
+function placeholderOf(status: string): string {
+  if (status === 'starting') return 'Session en démarrage…'
+  if (status === 'cancelling') return 'Annulation en cours…'
+  return isFinal(status) ? 'Session terminée' : 'Session en attente'
+}
+
+function Composer({ sessionId, status, busy }: { sessionId: string; status: string; busy: boolean }) {
+  const replyable = canReply(status)
   const [text, setText] = useState('')
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(sessionId)))
@@ -74,7 +83,7 @@ function Composer({ sessionId, running, busy }: { sessionId: string; running: bo
       className="shrink-0 space-y-1"
       onSubmit={(event) => {
         event.preventDefault()
-        if (running && text.trim() !== '') {
+        if (replyable && text.trim() !== '') {
           reply.run({ text: text.trim() })
           setText('')
         }
@@ -85,8 +94,8 @@ function Composer({ sessionId, running, busy }: { sessionId: string; running: bo
           aria-label="Message à Claude"
           className={`${INPUT} min-h-11 min-w-0 flex-1`}
           rows={2}
-          disabled={!running}
-          placeholder={running ? 'Votre message…' : 'Session terminée'}
+          disabled={!replyable}
+          placeholder={replyable ? 'Votre message…' : placeholderOf(status)}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
@@ -95,7 +104,7 @@ function Composer({ sessionId, running, busy }: { sessionId: string; running: bo
             Interrompre
           </button>
         ) : null}
-        <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={!running || text.trim() === '' || reply.feedback.pending}>
+        <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={!replyable || text.trim() === '' || reply.feedback.pending}>
           Envoyer
         </button>
       </div>
@@ -124,9 +133,8 @@ export default function SessionPage() {
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
-  const running = session.status === 'running'
   const lastKind = stream.lines.at(-1)?.kind
-  const busy = running && !questions && lastKind !== 'result' && lastKind !== 'done'
+  const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
     <div className="mx-auto flex h-full max-w-3xl flex-col gap-2">
       <header className="flex shrink-0 items-center gap-2">
@@ -164,7 +172,7 @@ export default function SessionPage() {
       ) : questions ? (
         <QuestionForm sessionId={id} questions={questions} />
       ) : null}
-      <Composer sessionId={id} running={running} busy={busy} />
+      <Composer sessionId={id} status={session.status} busy={busy} />
     </div>
   )
 }
