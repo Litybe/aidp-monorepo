@@ -1,6 +1,8 @@
 use super::*;
 use crate::models::agent_session_report::AgentSessionReport;
-use crate::models::constants::agent_jobs::REASON_REPLY_REJECTED;
+use crate::models::constants::agent_jobs::{
+    REASON_HOST_TIMEOUT, REASON_INTERRUPTED_TWICE, REASON_NO_HOST, REASON_REPLY_REJECTED,
+};
 use crate::native_runs::agent_job_builder::fixture::{sample_job, RUN_ID, VALID_REPLY};
 use crate::native_runs::reply::REPLY_FILE;
 
@@ -691,4 +693,59 @@ fn cancelling_a_job_whose_claim_expired_and_a_claim_after_cancel_both_conflict()
     assert!(matches!(session_error(&error), SessionError::Conflict(_)));
     assert!(!board.has_claimed());
     assert!(!board.sweep(NOW + 2 * CLAIM_TIMEOUT_MS).unwrap());
+}
+
+#[test]
+fn a_job_file_is_compact_and_an_unchanged_job_is_not_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = open_board(dir.path());
+    let published = publish(&board, LABEL, dir.path());
+    let file = dir.path().join(AGENT_JOBS_DIR).join("1.json");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains('\n'));
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    let claimed = claim(&board, &published.job_id, NOW);
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    board
+        .heartbeat(&published.job_id, &claimed.claim_token, NOW + SECOND)
+        .unwrap();
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    board
+        .heartbeat(&published.job_id, &claimed.claim_token, NOW + 2 * SECOND)
+        .unwrap();
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+}
+
+#[test]
+fn consuming_twice_or_a_job_that_is_not_done_leaves_the_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    write_reply(dir.path(), VALID_REPLY);
+    let board = open_board(dir.path());
+    let published = publish(&board, LABEL, dir.path());
+    board.consume(&published.job_id).unwrap();
+    assert!(!board.record(&published.job_id).unwrap().consumed);
+    let claimed = claim(&board, &published.job_id, NOW);
+    board
+        .deliver(
+            &published.job_id,
+            &result(&claimed.claim_token, OUTCOME_COMPLETED, None),
+            NOW,
+        )
+        .unwrap();
+    board.consume(&published.job_id).unwrap();
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    board.consume(&published.job_id).unwrap();
+    assert!(!persist(&mut lock(&board.inner), 1).unwrap());
+    assert!(board.record(&published.job_id).unwrap().consumed);
+}
+
+#[test]
+fn a_compact_file_reloads_like_a_pretty_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let board = open_board(dir.path());
+    let published = publish(&board, LABEL, dir.path());
+    let file = dir.path().join(AGENT_JOBS_DIR).join("1.json");
+    let record = board.record(&published.job_id).unwrap();
+    std::fs::write(&file, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+    let reloaded = open_board(dir.path());
+    assert_eq!(reloaded.record(&published.job_id), Some(record));
 }

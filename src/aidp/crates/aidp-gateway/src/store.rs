@@ -124,11 +124,16 @@ fn unique_tmp_path(file: &Path) -> PathBuf {
 /// where the file is absent is known and deliberate, since closing it
 /// would need an unsafe platform call.
 pub fn write_json<T: Serialize>(file: &Path, data: &T) -> anyhow::Result<()> {
+    write_text(file, &serde_json::to_string_pretty(data)?)
+}
+
+/// Writes `text` to `file` the way [`write_json`] does: tmp + rename.
+pub fn write_text(file: &Path, text: &str) -> anyhow::Result<()> {
     if let Some(dir) = file.parent() {
         ensure_dir(dir);
     }
     let tmp = unique_tmp_path(file);
-    fs::write(&tmp, serde_json::to_string_pretty(data)?)?;
+    fs::write(&tmp, text)?;
     if file.exists() {
         let _ = fs::remove_file(file);
     }
