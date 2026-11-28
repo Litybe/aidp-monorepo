@@ -1178,7 +1178,7 @@ impl SessionManager {
         }
         let mut index = HashMap::new();
         for mut rec in crate::session_db::open_records(&database).unwrap_or_default() {
-            if rec.status == SessionStatus::Running {
+            if rec.status.is_live() {
                 let from = rec.status;
                 let event = SessionEvent::DaemonRestarted { resumable: false };
                 if apply_machine(&mut rec, event).is_ok() {
@@ -2987,6 +2987,17 @@ impl SessionManager {
         found
     }
 
+    /// Every session with an agent process, newest first; see [`SessionStatus::is_live`].
+    pub fn live(&self) -> Vec<SessionRecord> {
+        let mut found: Vec<SessionRecord> = lock(&self.index)
+            .values()
+            .filter(|rec| rec.status.is_live())
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        found
+    }
+
     /// A paged, re-readable view of the sessions matching `query`; see [`SessionManager::paged`].
     pub fn stream(&self, query: SessionQuery) -> crate::models::SessionStream<'_> {
         crate::models::SessionStream {
@@ -3305,7 +3316,12 @@ impl SessionManager {
             _ => return Ok(()),
         };
         if kills_agent(&effects) {
+            let attached = lock(&live.handle).is_some();
             Self::cancel_agent(&live)?;
+            if !attached {
+                let exited = SessionEvent::Exited { success: false };
+                let _ = self.transition(id, exited, |_| {});
+            }
         }
         self.emit_updated(id);
         Ok(())

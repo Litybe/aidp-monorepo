@@ -3,7 +3,7 @@
 #[cfg(test)]
 use crate::models::constants::session_reject::{SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE};
 use crate::models::enums::SessionStatus::{
-    Cancelled, Done, Failed, Orphaned, Queued, RateLimited, Running, Starting, WaitingUser,
+    Cancelled, Cancelling, Done, Failed, Orphaned, Queued, Running, Starting, WaitingUser,
 };
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject, SessionStatus};
 use crate::models::SessionMachineState;
@@ -27,7 +27,7 @@ impl Machine for SessionMachine {
         event: SessionEvent,
     ) -> Result<(SessionMachineState, Vec<SessionEffect>), SessionReject> {
         use SessionEvent as E;
-        let live = matches!(state.status, Starting | Running | WaitingUser | RateLimited);
+        let live = matches!(state.status, Starting | Running | WaitingUser);
         let ended = |status| (at(status, state), vec![SessionEffect::NotifyEnded(status)]);
         let moved = |status| (at(status, state), Vec::new());
         let outcome = match (state.status, event) {
@@ -35,15 +35,12 @@ impl Machine for SessionMachine {
             (Starting, E::Started) => moved(Running),
             (Running | WaitingUser, E::QuestionAsked) => moved(WaitingUser),
             (WaitingUser, E::QuestionAnswered) => moved(Running),
-            (Running | RateLimited, E::RateLimited) => moved(RateLimited),
-            (RateLimited, E::RateLimitCleared) => moved(Running),
+            (Cancelling, E::Exited { .. }) => ended(Cancelled),
+            (Cancelling, E::Cancel) => (at(Cancelling, state), vec![SessionEffect::KillAgent]),
+            (Cancelling, E::DaemonRestarted { .. }) => ended(Orphaned),
             (_, E::Exited { success }) if live => ended(if success { Done } else { Failed }),
             (Queued, E::Cancel) => ended(Cancelled),
-            (_, E::Cancel) if live => {
-                let (next, mut effects) = ended(Cancelled);
-                effects.insert(0, SessionEffect::KillAgent);
-                (next, effects)
-            }
+            (_, E::Cancel) if live => (at(Cancelling, state), vec![SessionEffect::KillAgent]),
             (_, E::DaemonRestarted { resumable }) if live => {
                 if resumable && !state.resumed {
                     (

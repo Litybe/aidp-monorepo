@@ -1154,7 +1154,7 @@ impl Dispatcher {
         store: &TicketStore,
         in_progress: Option<Vec<aidp_tickets::model::Ticket>>,
     ) -> BuiltPlan {
-        let running_records = self.sessions.list(Some(SessionStatus::Running), None, 0);
+        let running_records = self.sessions.live();
 
         let running_slots: Vec<plan::RunningSlot> = running_records
             .iter()
@@ -1840,7 +1840,7 @@ impl Dispatcher {
         reason: &str,
         key: &str,
     ) -> Option<Value> {
-        let running_records = self.sessions.list(Some(SessionStatus::Running), None, 0);
+        let running_records = self.sessions.live();
         let slots_used = running_records
             .iter()
             .filter(|rec| rec.origin.kind == DISPATCHER_ORIGIN_KIND)
@@ -1910,7 +1910,7 @@ impl Dispatcher {
     /// The dispatcher-owned `RunningEntry` rows for `dispatcher.json`, read fresh from running sessions.
     /// Shared so the forced paths need not rebuild the whole plan.
     fn running_entries(&self) -> Vec<RunningEntry> {
-        Self::running_entries_from(&self.sessions.list(Some(SessionStatus::Running), None, 0))
+        Self::running_entries_from(&self.sessions.live())
     }
 
     fn running_entries_from(
@@ -2566,7 +2566,7 @@ impl Dispatcher {
     fn sweep_orphans(&self, store: &TicketStore) {
         let running_ids: HashSet<String> = self
             .sessions
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .into_iter()
             .map(|r| r.id)
             .chain(self.live_native_run_ids())
@@ -3000,7 +3000,7 @@ impl Dispatcher {
 
         let concurrency = self
             .sessions
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .iter()
             .filter(|r| dispatcher_ticket_key(&r.origin).is_some())
             .count() as f64

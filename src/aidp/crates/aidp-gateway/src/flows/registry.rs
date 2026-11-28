@@ -834,11 +834,8 @@ impl SessionPort for ManagerSessions {
             return SessionState::Gone;
         };
         match record.status {
-            SessionStatus::Running
-            | SessionStatus::Queued
-            | SessionStatus::Starting
-            | SessionStatus::WaitingUser
-            | SessionStatus::RateLimited => SessionState::Running,
+            SessionStatus::Queued => SessionState::Running,
+            status if status.is_live() => SessionState::Running,
             SessionStatus::Orphaned => SessionState::Gone,
             _ => match self.run_outcome(session_id) {
                 Some((run_status, outputs)) => SessionState::Ended {
@@ -863,7 +860,7 @@ impl SessionPort for ManagerSessions {
             return Some(found);
         }
         self.manager
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .iter()
             .filter(|record| {
                 record.origin.is(OriginKind::Run)

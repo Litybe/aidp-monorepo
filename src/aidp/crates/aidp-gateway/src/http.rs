@@ -2294,10 +2294,7 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
         let mut cursor = crate::models::EventCursor::default();
         let mut last_write = Instant::now();
         loop {
-            let running = app
-                .sessions
-                .get(&id)
-                .map(|rec| (rec.status == SessionStatus::Running, rec));
+            let running = app.sessions.get(&id).map(|rec| (rec.status.is_live(), rec));
             loop {
                 let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
                 if page.is_empty() {
