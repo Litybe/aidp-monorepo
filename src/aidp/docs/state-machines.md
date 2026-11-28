@@ -49,6 +49,7 @@ and writes the status itself. `lifecycle.rs` runs `guard` as a backstop on each 
 - A machine returns effects; it never performs them. Journal codes of `transitions` are integers and
   are never renumbered.
 - A move that leaves the state as it is is applied but not journaled (sessions, native runs and rows).
+- The quota relaunch of an `auto` stage adds no transition to any machine: the stage row stays `running` and the new session is another attempt.
 - The details of each machine: [native-execution.md](native-execution.md) (runs, rows, agent jobs),
   [gateway-api.md](gateway-api.md) (sessions), [flows.md](flows.md) (flow runs),
   [tickets.md](tickets.md) (ticket statuses).

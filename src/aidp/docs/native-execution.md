@@ -53,6 +53,13 @@ Each stage is one daemon session: engine `stage`, origin `{kind: run, ref: <run_
 
 On a failed check the stage is relaunched once with the error. The relaunch resumes the failed session (`claude --resume`) and sends only the error and the instruction to rewrite the reply, so the agent does not redo the stage. When the failed session has no known Claude session id, or the resume launch or session fails, the relaunch is a fresh session with the full stage prompt and the error. A second failure marks the stage `failed`. Host-run jobs (`agentExecutor: external`) always relaunch fresh.
 
+A stage routed by `auto` whose session fails on a quota error of its provider is launched once more,
+fresh, on the next available provider of its chain (see [providers.md](providers.md#automatic-routing)).
+The row stays `running` across both sessions: no machine move, the row only counts another attempt and
+another session id, as a repair does. The first session's usage is added to the stage once, a cancel
+between the two ends the run `cancelled` before the second launch, and a stage pinned to a provider,
+a failure that is not a quota error and a second quota error fail the stage as before.
+
 ### The rag tool
 
 When the pipeline sets `settings.knowledge`, every stage session also gets the `rag_search` tool

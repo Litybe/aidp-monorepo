@@ -11,7 +11,8 @@ State lives under `$AIDP_GATEWAY_DIR`, or `~/.aidp/gateway` when that variable i
 `sessions/` (one `<id>.json` meta file plus one `<id>.events.jsonl` per session), `projects.json`,
 `automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json.imported` (the
 legacy queue file, renamed once its entries became queued sessions), `rate-limit.jsonl` (the append-only rate-limit
-change log behind `GET /api/usage/rate-limit`). The daemon seeds no default automation.
+change log behind `GET /api/usage/rate-limit`), `provider-cooldowns.json` and `routing-decisions.jsonl` (see
+[Automatic routing](providers.md#automatic-routing)). The daemon seeds no default automation.
 `GET /api/diagnostics` reports this directory's path only; the daemon never walks it.
 
 `GET /api/gateway/status` reports `vault` as an absolute, normalized path, or `null` when the vault is
@@ -642,6 +643,8 @@ names the allowed values:
   unknown to the providers config fails the launch with `400`. A provider [alias](providers.md#claude-aliases)
   is selected like any id (`aidp gateway start --provider <id>`); the session record, its events and the
   API carry that id, and a launch whose `env_from` variable is unset fails naming the variable.
+  `auto` lets the [routing matrix](providers.md#automatic-routing) choose when the launch really
+  starts (a queued one is routed when it replays); the session record carries the chosen id, never `auto`.
 - `resumeFrom` — the stored claude session id it resumes is checked against the same allow-list.
 - `503 {"code": "config"}` — the `aidp` binary cannot be resolved (invalid `AIDP_BIN`, or no
   current executable). The launch is refused before anything is queued or spawned; see
@@ -2431,6 +2434,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
+| `routing.decided` | the `decision` line of `routing-decisions.jsonl` | A launch routed by `auto` is about to start. |
 | `preset.saved` | `{presetId, name}` | **Lot 1a.** Emitted by `POST /api/presets` (create or update). |
 | `automation.saved` | `{automationId, name, enabled}` | An automation was created/updated. |
 | `automation.run` | `{automationId, name, runId, status, reason, sessionId?, note?}` | An automation fired. |
