@@ -6,6 +6,8 @@
 //! - impure calls: only the port files call the wall clock, `git` or spawn a process
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
+//! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
+//! - agents leaf: `aidp-agents` depends on no other workspace crate
 
 use regex::Regex;
 use std::fs;
@@ -30,6 +32,24 @@ const RULE_PANIC_NET: &str = "panic-net";
 const RULE_IMPURE_CALLS: &str = "impure-calls";
 const RULE_PORT_TRAITS: &str = "port-traits";
 const RULE_UREQ: &str = "ureq-free-functions";
+const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
+const RULE_AGENTS_LEAF: &str = "agents-leaf";
+
+const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
+const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
+
+const GATEWAY_SRC_DIR: &str = "crates/aidp-gateway/src";
+const CLAUDE_PROVIDER_CRATE: &str = "aidp_provider_claude";
+/// The gateway files allowed to name the Claude provider crate: the registry that launches it,
+/// then the callers of Claude helpers (binary probe, spawn, transcripts, push-branch rules).
+const CLAUDE_PROVIDER_ALLOWLIST: &[&str] = &[
+    "crates/aidp-gateway/src/builtin_providers.rs",
+    "crates/aidp-gateway/src/claude_sessions.rs",
+    "crates/aidp-gateway/src/health.rs",
+    "crates/aidp-gateway/src/models/transcript_line.rs",
+    "crates/aidp-gateway/src/pr_fix.rs",
+    "crates/aidp-gateway/src/remote_sessions.rs",
+];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
 const FOREIGN_ENTRIES: &[&str] = &[
@@ -388,6 +408,36 @@ fn ureq_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
+/// No gateway source outside [`CLAUDE_PROVIDER_ALLOWLIST`] may name the Claude provider crate.
+fn provider_isolation_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| under(source, GATEWAY_SRC_DIR))
+        .filter(|source| source.content.contains(CLAUDE_PROVIDER_CRATE))
+        .filter(|source| {
+            !CLAUDE_PROVIDER_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
+        .map(|source| {
+            violation_line(
+                RULE_PROVIDER_ISOLATION,
+                source.relative.display().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `aidp-agents` stays a leaf: no manifest line may depend on another `aidp-*` crate.
+fn agents_leaf_rule(manifest: &str) -> Vec<String> {
+    manifest
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with(WORKSPACE_CRATE_PREFIX) && line.contains('='))
+        .map(|line| violation_line(RULE_AGENTS_LEAF, line.to_string()))
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -402,6 +452,10 @@ fn repository_sources_respect_every_gate() {
     violations.extend(impure_calls_rule(&sources));
     violations.extend(port_traits_rule(&sources));
     violations.extend(ureq_rule(&sources));
+    violations.extend(provider_isolation_rule(&sources));
+    violations.extend(agents_leaf_rule(
+        &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
+    ));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -505,4 +559,28 @@ fn ureq_rule_reports_a_free_function_and_excludes_only_crate_level_unit_tests() 
     assert!(found
         .iter()
         .all(|line| line.starts_with("[ureq-free-functions]")));
+}
+
+#[test]
+fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
+    let import = format!("use {CLAUDE_PROVIDER_CRATE}::claude_provider;\n");
+    let registry = fake(CLAUDE_PROVIDER_ALLOWLIST[0], &import);
+    let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
+    let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
+    let found = provider_isolation_rule(&[registry, session_layer, integration_test]);
+    assert_eq!(
+        found,
+        vec!["[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string()]
+    );
+}
+
+#[test]
+fn agents_leaf_rule_reports_a_workspace_dependency() {
+    let manifest =
+        "[dependencies]\nserde.workspace = true\naidp-core = { path = \"../aidp-core\" }\n";
+    assert_eq!(
+        agents_leaf_rule(manifest),
+        vec!["[agents-leaf] aidp-core = { path = \"../aidp-core\" }".to_string()]
+    );
+    assert!(agents_leaf_rule("[dependencies]\nserde.workspace = true\n").is_empty());
 }

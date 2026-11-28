@@ -15,7 +15,7 @@ through `AIDP_SKILL_ROOT`. End-to-end tests live in `D:\AIDP\src\aidp-e2e`.
 
 | Path | Holds |
 |---|---|
-| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon), `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
+| `crates/` | `aidp-cli` (only crate that parses args and prints), `aidp-core`, `aidp-gateway` (daemon), `aidp-integrations`, `aidp-tickets`, `aidp-memory` (RAG + memory), `aidp-flows` (pure), `aidp-agents` (leaf), `aidp-provider-claude` (Claude Code provider), `aidp-testkit` (dev only), `aidp-workspace-hack` (cargo hakari) |
 | `schema/` | JSON schemas `aidp` embeds and validates against |
 | `fixtures/` | Test inputs: the frozen skill (`skill/`), mock answers (`mocks/`), template inputs |
 | `scripts/`, `bootstrap.*` | Toolchain on D: (`setup-gamedev-toolchain.ps1`); build, install into `AIDP_INSTALL_DIR` (`D:\AIDP\bin`), PATH |
@@ -85,6 +85,7 @@ Run from the repository root.
 - `aidp-flows` depends on none of `clap`, `aidp-core`, `aidp-integrations`.
 - No `tokio` in the dependency tree (`cargo tree -i tokio` prints nothing).
 - `cargo deny check` and `cargo hakari verify` pass.
+- `aidp-agents` depends on no other workspace crate (leaf). `aidp-provider-claude` implements its traits and never depends on `aidp-gateway`; in the gateway only `builtin_providers.rs` and the allowlist of `repository_sources_respect_every_gate` name it.
 - Every crate inherits workspace lints and has `license.workspace = true`.
 
 ## Changing schemas or behavior

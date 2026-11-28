@@ -6,7 +6,11 @@ A provider runs agent conversations and streams their events. Claude Code is the
 in; `fake`, from `aidp-testkit`, replays scripted events in tests. The native Rust executor and the
 legacy Workflow execution both run on Claude Code.
 
-`aidp-agents` is a leaf crate. It does not depend on `aidp-core`.
+`aidp-agents` is a leaf crate: it depends on no other workspace crate, and the repository gate fails
+if that changes. The Claude Code provider lives in `aidp-provider-claude`, which implements the
+traits below and depends on `aidp-agents` and `aidp-core`, never on `aidp-gateway`. The gateway
+registers it in `builtin_providers.rs`; the gate fails when any other gateway source (outside its
+allowlist) names the crate.
 
 ## Contract
 
