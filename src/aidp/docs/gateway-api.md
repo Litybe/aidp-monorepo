@@ -477,12 +477,13 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `providerSessionId` | string? | The provider's own session id — what the resume needs. |
 | `claudeSessionId` | string? | Same value as `providerSessionId`, kept for older clients; old stored rows carry only this key. |
 | `resumedFrom` | string? | Gateway session id this one was resumed from. |
+| `resumed` | bool? | `true` once the daemon relaunched this session itself after a restart; omitted otherwise. The `session.updated` summary carries it too. |
 | `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription). |
 | `turns` | number | Completed turns. |
 | `lastText` | string? | Last 400 characters of assistant text or turn result — a cheap sidebar preview. |
@@ -509,7 +510,7 @@ column holds the record without `prompt` and `inputs`, which are written once in
 `transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
 integer codes (kind 1 is a session, `entity` is the `sessions.num`); the `from` state is the previous
 row's `to_state`. A final session that ended over 30 days ago and is not pinned loses its `session_cold`
-row, its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
+row (which also keeps the start request a restart replays), its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
 per start); its summary row stays, with an empty prompt, no inputs and no events.
 
 **Compatibility rule.** Every field is either required-since-day-one or carries a serde default
@@ -1251,6 +1252,28 @@ same session goes `starting`, then `running`, and `session.dequeued` carries its
 `queueId` and `sessionId`. The queue is stored in the state database (`session_queue`), survives a
 daemon restart (a queued session is never orphaned) and imports a legacy `queue.json` once. A launch
 that fails at dequeue leaves the session `failed`, its error in `lastText`.
+
+### Restart and automatic resume
+
+A clean stop (`aidp stop`, a gateway shutdown) kills every agent and waits for its exit. A session that
+nothing else owns then goes back to `queued` under the same id, with its stored start request as the
+queue entry, and `session.updated` carries `status: "queued"` and `resumed: true`. The next start
+relaunches it through the normal queue: `queued`, `starting`, `running`, with `session.started` and
+`session.dequeued` (`reason: "started"`). The provider is asked to resume its own session id; no prompt
+is sent, so the agent waits for the next message. A launch that cannot start (the workspace is gone)
+ends the session `failed`, the reason in `lastText`.
+
+A session resumes only when all of these hold:
+
+- it is a prompt session launched with origin `ui` and not auto-closing or headless, with no `automationId`, `automationRunId` or `workflowRunId`; runs, flows, automations, `pr-fix`, the dispatcher and one-shot launches stay owned by their own recovery and end `orphaned`;
+- it was `starting`, `running` or `waiting_user`, never `cancelling`, and was not resumed before (`resumed` is false);
+- its provider reports `resume`, the record has a `providerSessionId` and the provider accepts it;
+- its project and workspace directory still exist, and the stored start request is readable.
+
+The workspace is reused as it was. A busy workspace or a full `maxLiveSessions` keeps the session
+`queued` until a slot frees. A session already resumed once ends `orphaned` at the next stop. A boot
+that finds a session still `running` or `waiting_user` (the daemon crashed) orphans it: nothing proves
+its agent process is gone, so it is never relaunched.
 
 A queue entry:
 

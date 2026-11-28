@@ -80,7 +80,9 @@ pending. When `close_input` fails or is unsupported the gateway cancels the agen
 `Log`, `Raw`, `Exited`.
 
 `Capabilities` has six flags. The gateway reads `resume`: a resume on a provider without it is
-refused with a clear error. The other flags are declared for callers and not read yet.
+refused with a clear error, and a clean daemon stop orphans, instead of relaunching, a session whose
+provider lacks it. A relaunch passes `AgentSpec.resume_session_id` (checked by `validate_session_id`)
+and sends no prompt. The other flags are declared for callers and not read yet.
 
 Implementations:
 
