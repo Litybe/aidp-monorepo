@@ -129,6 +129,7 @@ dependencies = [
  "aidp-integrations",
  "aidp-memory",
  "aidp-provider-claude",
+ "aidp-provider-gemini",
  "aidp-state",
  "aidp-testkit",
  "aidp-tickets",
