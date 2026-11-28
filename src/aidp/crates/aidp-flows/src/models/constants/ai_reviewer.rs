@@ -15,7 +15,7 @@ pub const LEGACY_RULE_KEY: &str = "claude";
 
 /// Legacy policy file names: read after the neutral ones, which win when both exist.
 pub const LEGACY_POLICY_FILE_NAMES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
-/// Legacy protected paths, protected as long as the legacy files are read.
+/// Legacy protected paths: always protected, whichever policy file is read.
 pub const LEGACY_PROTECTED_PATTERNS: [&str; 5] = [
     ".claude/approvals.yml",
     ".claude/approvals.yaml",

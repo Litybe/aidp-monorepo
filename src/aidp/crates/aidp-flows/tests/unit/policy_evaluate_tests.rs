@@ -136,6 +136,26 @@ fn a_protected_file_is_never_approved_by_claude() {
 }
 
 #[test]
+fn the_neutral_policy_and_classifier_paths_are_protected_like_the_legacy_ones() {
+    let policy = "version: 1\nrules:\n  - { purpose: \"p\", paths: [\"**\"], verdict: { ai_review: approves, seats: 0 } }\n";
+    let pairs = [
+        (".claude/approvals.yml", ".aidp/approvals.yml"),
+        (".claude/approvals.yaml", ".aidp/approvals.yaml"),
+        ("svc/.claude/approvals.yml", "svc/.aidp/approvals.yml"),
+        ("a/b/.claude/approvals.yaml", "a/b/.aidp/approvals.yaml"),
+        (".claude/classifiers/x", ".aidp/classifiers/x"),
+    ];
+    for (legacy, neutral) in pairs {
+        for path in [legacy, neutral] {
+            let decision = decide(policy, &facts(&[CODE_FILE, path], None));
+            assert!(!decision.ai_reviewer_approves, "{path}");
+            assert!(!decision.auto_merge, "{path}");
+            assert_eq!(decision.protected, vec![path.to_string()], "{path}");
+        }
+    }
+}
+
+#[test]
 fn observe_mode_reports_and_never_merges() {
     let mut facts = facts(&[CODE_FILE], Some(CODE_REVIEW_PASS));
     facts.approved_by = vec![PolicyAccount::new(REVIEWER, false)];
