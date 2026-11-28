@@ -312,9 +312,9 @@ impl SessionRecord {
             .is_some_and(|max| self.cost_usd.unwrap_or(0.0) >= max)
     }
 
-    /// True once the session did real work: it has a provider session id, a completed turn or a restart relaunch.
+    /// True when a restart requeued a session that already ran: only then does a queued record carry real work.
     pub fn has_run(&self) -> bool {
-        self.resumed || self.turns > 0 || self.session_id_for_resume().is_some()
+        self.resumed
     }
 
     /// `Free` for a prompt session started from the viewer, `None` otherwise.
