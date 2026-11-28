@@ -5,7 +5,6 @@ use crate::embedder::Embedder;
 use crate::embedding_index::embed_pending;
 use crate::error::Result;
 use crate::indexer::{delete_chunks, insert_chunks};
-use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::constants::tickets::{
     TICKET_PATH_EXTENSION, TICKET_PATH_PATTERN, TICKET_PATH_PREFIX, TICKET_TITLE_SEPARATOR,
 };
@@ -37,7 +36,8 @@ fn document_of(ticket: &TicketText) -> String {
         "{HEADING_PREFIX}{}{TICKET_TITLE_SEPARATOR}{}\n\n{}",
         ticket.key, ticket.summary, ticket.body
     );
-    let limit = usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX);
+    let limit = usize::try_from(aidp_core::settings::current().memory.max_file_bytes())
+        .unwrap_or(usize::MAX);
     if text.len() > limit {
         let mut end = limit;
         while !text.is_char_boundary(end) {

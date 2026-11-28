@@ -32,7 +32,7 @@ fn the_template_is_the_last_resort() {
 
 #[test]
 fn an_unknown_route_value_falls_through() {
-    let ticket = json!({ "route": "audio", "template": "dev-unity" });
+    let ticket = json!({ "route": "video", "template": "dev-unity" });
     assert_eq!(route_of_value(&ticket), Some(BudgetRoute::Code));
 }
 
@@ -45,4 +45,12 @@ fn the_stage_templates_of_the_game_flows_have_a_route() {
         Some(BudgetRoute::Code)
     );
     assert_eq!(route_of_template("unity-review"), Some(BudgetRoute::Code));
+}
+
+#[test]
+fn the_audio_route_is_read_from_a_label_and_from_the_template() {
+    let ticket = json!({ "labels": ["route:audio"], "template": "dev-unity" });
+    assert_eq!(route_of_value(&ticket), Some(BudgetRoute::Audio));
+    assert_eq!(route_of_template("audio-produce"), Some(BudgetRoute::Audio));
+    assert_eq!(BudgetRoute::parse("audio"), Some(BudgetRoute::Audio));
 }

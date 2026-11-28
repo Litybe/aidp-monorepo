@@ -45,7 +45,7 @@ function Layout() {
   }, [pathname])
   if (loginRequired) return <LoginPage />
   return (
-    <div className="flex h-dvh flex-col bg-canvas text-sm text-ink md:flex-row">
+    <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar onSearch={() => setPalette(true)} />
@@ -89,6 +89,8 @@ const pages = [
   createRoute({ getParentRoute: () => rootRoute, path: '/board', component: lazyRouteComponent(PAGE_LOADERS['/board']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/issue/$key', component: lazyRouteComponent(PAGE_LOADERS['/issue/$key']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: lazyRouteComponent(PAGE_LOADERS['/inbox']) }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/sessions', component: lazyRouteComponent(PAGE_LOADERS['/sessions']) }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/sessions/$id', component: lazyRouteComponent(PAGE_LOADERS['/sessions/$id']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/unity', component: lazyRouteComponent(PAGE_LOADERS['/unity']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/budget', component: lazyRouteComponent(PAGE_LOADERS['/budget']) }),
   createRoute({ getParentRoute: () => rootRoute, path: '/memory', component: lazyRouteComponent(PAGE_LOADERS['/memory']) }),

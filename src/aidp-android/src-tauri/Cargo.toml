@@ -1,0 +1,18 @@
+[package]
+name = "aidp-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not a member of src/aidp.
+[workspace]
+
+[lib]
+name = "aidp_android_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

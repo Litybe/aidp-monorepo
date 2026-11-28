@@ -1,0 +1,12 @@
+version: 1
+locals:
+  payments_owner: { count: 1, from: [acme/payments, "!pr/authors"] }
+  strict:
+    verdict: { claude: comments, seats: [{ count: 2, from: humans }, "@payments_owner"] }
+rules:
+  - purpose: "The payments API takes two people, one of them a payments owner."
+    paths: ["services/payments/api/**"]
+    use: ["@strict"]
+  - purpose: "Everything else takes two people."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 2 }

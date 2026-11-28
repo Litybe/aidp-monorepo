@@ -233,3 +233,7 @@ The skill root (`AIDP_SKILL_ROOT`) holds only the pipeline templates and flows.
 ## Testing on a copy of a vault
 
 A copied `config.yaml` carries `github.repos`, `github.sync_minutes` and the label write-back of the original. Start the daemon and the CLI of a test copy with `AIDP_OFFLINE=1`: no `gh` process is spawned, `git push`, `git fetch` and `git pull` are refused, no label, comment, sync or PR action reaches GitHub, and the daemon logs `AIDP_OFFLINE is set: ...` once at startup. Also point `AIDP_GATEWAY_DIR` at a scratch state directory so the copy never shares the real database. On Windows, a `config.yaml` saved with a BOM or in UTF-16 is read normally; one that does not parse pauses the dispatcher and is left untouched (see `docs/tickets.md`, "Reading the file").
+
+## Vendored tiny_http
+
+`tiny_http` 0.12.0 (the daemon's HTTP server) is vendored in `vendor/tiny_http/` and wired in through `[patch.crates-io]` in the workspace `Cargo.toml`. It carries the patches `vendor/tiny_http/AIDP_PATCH.md` lists: the task-pool condition (its thread pool could leave an accepted connection without a worker thread while another connection held the only idle one, hanging that request), a lint allow, and the removed dev-dependencies. The bug, the changes and how to drop the patch are in that file. A path-patched crate is no longer matched by `cargo deny` advisories: watch the RUSTSEC entries for `tiny_http` by hand.

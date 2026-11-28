@@ -81,6 +81,7 @@ export function HeaderLiveness({ activity }: { activity: Activity }) {
 const FOLLOW_SLACK_PX = 24
 
 const LINE_STYLE = {
+  user: 'text-sky-300',
   text: 'text-ink',
   tool: 'text-accent',
   question: 'text-amber-300',

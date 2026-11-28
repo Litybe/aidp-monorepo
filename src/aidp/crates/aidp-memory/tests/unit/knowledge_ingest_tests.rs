@@ -1,6 +1,7 @@
 use super::*;
 use crate::embedder::Embedder;
 use crate::indexer::Indexer;
+use crate::models::constants::limits::MAX_FILE_BYTES;
 use crate::models::index_options::IndexOptions;
 use crate::models::index_root::IndexRoot;
 use crate::models::project_ref::ProjectRef;
@@ -395,6 +396,15 @@ fn a_file_is_read_from_disk() {
 }
 
 #[test]
+fn an_oversized_file_is_refused_before_reading() {
+    let fixture = Fixture::new(&[]);
+    let file = fixture.workspace.path().join("big.json");
+    std::fs::write(&file, vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+    let error = fixture.ingestor().ingest_file(&file, "manual").unwrap_err();
+    assert!(error.to_string().contains("exceeds 1000000 bytes"));
+}
+
+#[test]
 fn the_report_adds_up() {
     let mut total = KnowledgeIngestReport::default();
     let fixture = Fixture::new(&[]);
@@ -508,4 +518,21 @@ fn evidence_text_is_kept_on_one_line() {
     let written = fixture.read("Knowledge/Mini/notes/unity/new-rule.md");
     assert_eq!(crate::note_text::evidence_of(&written).len(), 1);
     assert_eq!(written.matches("## Evidence").count(), 2);
+}
+
+/// Below the default cap and at the floor the settings accept.
+const LOWERED_FILE_CAP: u64 = 65_536;
+
+#[test]
+fn the_file_cap_follows_the_setting() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.memory.max_file_bytes = LOWERED_FILE_CAP;
+    aidp_core::settings::install(settings);
+    let fixture = Fixture::new(&[]);
+    let file = fixture.workspace.path().join("small.json");
+    std::fs::write(&file, vec![b' '; LOWERED_FILE_CAP as usize + 1]).unwrap();
+    let error = fixture.ingestor().ingest_file(&file, "manual").unwrap_err();
+    assert!(error
+        .to_string()
+        .contains(&format!("exceeds {LOWERED_FILE_CAP} bytes")));
 }

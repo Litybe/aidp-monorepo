@@ -9,6 +9,7 @@ pub mod github_asset;
 pub mod github_rate_limit;
 pub mod mock;
 pub mod notifications;
+pub mod pr_policy;
 pub mod process;
 pub mod review_post;
 pub mod squad;

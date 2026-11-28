@@ -5,7 +5,7 @@ tags: [abilities, progression, upgrades, rhythm, metroidvania]
 agents: [planner, analyzer, reviewer]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 ---
 
@@ -17,7 +17,7 @@ source: doc:Docs/GameDesign/research/metroidvania_best_practices.md
 
 ## Espacement (hourglass)
 
-Une capacité toutes les environ 1-2 h ; la première dans les 15-30 premières minutes ; les dernières rapprochées en endgame (dense au début, espacé au milieu, serré à la fin). Par salles : capacité majeure toutes les 8-15 salles, upgrade mineur toutes les 3-6 salles.
+Une capacité majeure toutes les environ 1-2 h ; la capacité d'onboarding (de base) dans les 5 premières minutes après le spawn, la première capacité majeure dans les 15-30 premières minutes ; les dernières rapprochées en endgame (dense au début, espacé au milieu, serré à la fin). Par salles : capacité majeure toutes les 8-15 salles, upgrade mineur toutes les 3-6 salles.
 
 ## Ce que doit faire une capacité
 

@@ -5,7 +5,7 @@ tags: [lifecycle, awake, update, fixedupdate, execution-order]
 agents: [unity-issue-implementer, unity-pr-reviewer, unity-review-fixer, unity-playtester]
 status: active
 importance: 0.75
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:unity-csharp-dev
 ---
 
@@ -27,7 +27,7 @@ Mouvement indépendant du framerate : `* Time.deltaTime` dans `Update`, `Time.fi
 
 ## Interaction avec l'injection
 
-Avec VContainer, `[Inject] Construct` passe avant `Awake` pour un objet créé par `IObjectResolver.Instantiate`. Pour un objet déjà dans la scène, l'ordre dépend du Script Execution Order : utiliser la dépendance injectée dans `Construct` ou à partir de `Start`, jamais dans `Awake`. Un singleton de jeu très précoce utilise `[DefaultExecutionOrder(-10000)]`.
+Avec VContainer, `[Inject] Construct` passe avant `Awake` pour un objet créé par `IObjectResolver.Instantiate`. Pour un objet déjà dans la scène, l'ordre dépend du Script Execution Order : utiliser la dépendance injectée dans `Construct` ou à partir de `Start`, jamais dans `Awake`. Pas de singleton statique de jeu forcé très tôt via `[DefaultExecutionOrder(-10000)]` : anti-pattern legacy, utiliser un service VContainer (cf. vcontainer-lifetime-scopes).
 
 ## Logique par frame hors MonoBehaviour
 
@@ -42,7 +42,7 @@ La logique par frame qui n'est pas de l'affichage va dans un `ITickable` VContai
 
 ## Scènes
 
-Les noms de scènes sont des constantes (`SceneNames.Game`) ou des références de scène. Chargement async (`SceneManager.LoadSceneAsync` ou Addressables). Un test qui a besoin de plusieurs scènes les ouvre une par une et relève les données avant de fermer la scène : deux scènes ouvertes ensemble dupliquent leurs `Light2D` globales (erreur URP "More than one global light").
+Les noms de scènes sont des constantes (`SceneNameConstants.Game`) ou des références de scène. Chargement async (`SceneManager.LoadSceneAsync` ou Addressables). Un test qui a besoin de plusieurs scènes les ouvre une par une et relève les données avant de fermer la scène : deux scènes ouvertes ensemble dupliquent leurs `Light2D` globales (erreur URP "More than one global light").
 
 ## Gameplay et physique
 

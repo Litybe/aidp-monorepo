@@ -7,6 +7,7 @@ import { BUTTON_SOFT } from '../../components/ui/classes'
 import { useSessionStream } from './stream'
 
 const KIND_STYLE = {
+  user: 'text-sky-300',
   text: 'text-ink',
   tool: 'text-accent',
   question: 'text-amber-300',

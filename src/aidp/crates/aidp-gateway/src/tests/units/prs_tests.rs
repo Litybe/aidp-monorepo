@@ -109,7 +109,10 @@ fn rules_are_cached_for_an_hour() {
         BranchRules::default()
     };
     cache.rules(REPO, BASE, fetch);
-    time.fetch_add(RULES_TTL_MS - 1, Ordering::SeqCst);
+    time.fetch_add(
+        aidp_core::models::constants::settings_caches::DEFAULT_PR_RULES_TTL_MS - 1,
+        Ordering::SeqCst,
+    );
     cache.rules(REPO, BASE, fetch);
     assert_eq!(calls.get(), 1);
     time.fetch_add(2, Ordering::SeqCst);
@@ -220,4 +223,21 @@ fn pr_url_number_is_parsed() {
         Some(42)
     );
     assert_eq!(number_from_pr_url("https://github.com/a/b/pull/x"), None);
+}
+
+#[test]
+fn the_status_ttl_comes_from_the_settings() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.caches.pr_status_ttl_ms = 60_000;
+    aidp_core::settings::install(settings);
+    let (cache, time) = cache_with_time();
+    let calls = Cell::new(0);
+    let fetch = || {
+        calls.set(calls.get() + 1);
+        Ok(json!({}))
+    };
+    cache.get(REPO, NUMBER, false, fetch).unwrap();
+    time.fetch_add(BEYOND_TTL_MS, Ordering::SeqCst);
+    cache.get(REPO, NUMBER, false, fetch).unwrap();
+    assert_eq!(calls.get(), 1);
 }

@@ -8,7 +8,7 @@ use crate::pixellab_usage::RunPixellabUsage;
 use crate::sessions::SessionRecord;
 use crate::ticket_cost::{session_tokens, ticket_of, TokenTotals};
 use aidp_core::cost::repricing::reprice_counters;
-use aidp_core::cost::{tier, PriceTable};
+use aidp_core::cost::PriceTable;
 use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::{RunState, StageUsage};
 use serde::{Deserialize, Serialize};
@@ -126,7 +126,7 @@ fn stage_cost_usd(usage: &StageUsage, table: &PriceTable) -> f64 {
     let Some(model) = usage.model.as_deref() else {
         return 0.0;
     };
-    let price = table.price(tier(model).as_str());
+    let price = table.price(table.tier_key(model));
     reprice_counters(
         usage.input,
         usage.output,

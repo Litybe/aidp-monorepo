@@ -217,6 +217,61 @@ class MetaTests(unittest.TestCase):
         guids = [c["guid"] for c in summary["created"]]
         self.assertEqual(len(guids), len(set(guids)))
 
+    def test_cs_and_json_get_neutral_metas(self):
+        write(self.root, "Assets/Scripts/A.cs")
+        write(self.root, "Assets/Scripts/b.json")
+        self.commit_changes()
+        summary = self.go()
+        self.assertEqual(summary["errors"], [])
+        self.assertEqual(summary["skipped"], [])
+        cs, js = self.read("Assets/Scripts/A.cs.meta"), self.read("Assets/Scripts/b.json.meta")
+        self.assertEqual(cs, unity_meta.CS_META.format(guid=re.search(r"guid: (\w+)", cs).group(1)))
+        self.assertEqual(js, unity_meta.JSON_META.format(guid=re.search(r"guid: (\w+)", js).group(1)))
+        self.assertIn("MonoImporter:\n  externalObjects: {}\n  serializedVersion: 2\n  defaultReferences: []\n  executionOrder: 0\n"
+                      "  icon: {instanceID: 0}\n", cs)
+        self.assertIn("TextScriptImporter:\n  externalObjects: {}\n  userData: \n", js)
+        self.assertEqual(len({c["guid"] for c in summary["created"]}), 3)  # + dossier Scripts
+
+    def test_guid_avoids_every_guid_of_the_tree(self):
+        used = unity_meta.existing_guids(self.root)
+        self.assertEqual(used, {"1" * 32, "2" * 32, "b" * 32, "c" * 32})
+        self.assertNotIn(unity_meta.new_guid(used), {"1" * 32, "2" * 32, "b" * 32, "c" * 32})
+
+    def test_all_mode_covers_missing_metas_and_ignores_unity_hidden_names(self):
+        png(self.root, "Assets/Sprites/Near/new.png")
+        write(self.root, "Assets/Sprites/Near/keep.png.meta", PNG_MODEL.replace("aaaa", "7777"))
+        png(self.root, "Assets/Sprites/Near/keep.png")
+        write(self.root, "Assets/Code/Deep/X.cs")
+        write(self.root, "Assets/Code/.hidden.cs")
+        write(self.root, "Assets/Code/tmp~/Y.cs")
+        write(self.root, "Assets/Code/notes.txt")
+        write(self.root, "Assets/Solo/Z.cs")
+        write(self.root, "Assets/Solo/Z.cs.meta", unity_meta.CS_META.format(guid="5" * 32))
+        self.commit_changes()
+        keep = self.read("Assets/Sprites/Near/keep.png.meta")
+        summary = unity_meta.run(self.root, None, "HEAD", {"spriteMode": None, "pivot": None, "slice": None}, {}, False,
+                                 seed=7, all_mode=True)
+        self.assertEqual(summary["errors"], [])
+        self.assertEqual(sorted(c["path"] for c in summary["created"]),
+                         ["Assets/Code.meta", "Assets/Code/Deep.meta", "Assets/Code/Deep/X.cs.meta",
+                          "Assets/Other.meta", "Assets/Solo.meta", "Assets/Sprites/Near/new.png.meta"])
+        self.assertEqual([s["path"] for s in summary["skipped"]], ["Assets/Code/notes.txt"])
+        self.assertEqual(self.read("Assets/Sprites/Near/keep.png.meta"), keep)
+        self.assertEqual(summary["checked"], [])
+        for hidden in ("Assets/Code/.hidden.cs.meta", "Assets/Code/tmp~.meta", "Assets/Code/tmp~/Y.cs.meta"):
+            self.assertFalse(os.path.exists(os.path.join(self.root, hidden)), hidden)
+        guids = [c["guid"] for c in summary["created"]]
+        self.assertEqual(len(guids), len(set(guids)))
+
+    def test_cli_all_needs_no_base(self):
+        write(self.root, "Assets/Code/X.cs")
+        self.commit_changes()
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unity_meta.py")
+        done = subprocess.run([sys.executable, script, "--repo", self.root, "--all"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.root, "Assets/Code/X.cs.meta")))
+        self.assertEqual(subprocess.run([sys.executable, script, "--repo", self.root], capture_output=True).returncode, 2)
+
     def test_second_run_creates_nothing(self):
         png(self.root, "Assets/Sprites/Near/new.png")
         self.commit_changes()

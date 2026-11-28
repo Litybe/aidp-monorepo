@@ -370,7 +370,7 @@ fn launch_to_json_exposes_id_and_status_for_both_variants() {
     let started = Launch::Started(Box::new(rec.clone()));
     assert_eq!(started.id(), "sess-launch");
     assert_eq!(started.status(), "running");
-    assert_eq!(started.record().map(|r| r.id.clone()), Some(rec.id.clone()));
+    assert_eq!(started.record().map(|r| r.id.clone()), Some(rec.id));
     let started_json = started.to_json();
     assert_eq!(started_json["id"], json!("sess-launch"));
     assert_eq!(started_json["status"], json!("running"));
@@ -390,7 +390,7 @@ fn launch_to_json_exposes_id_and_status_for_both_variants() {
         reason: None,
         request: json!({ "secret": "do-not-expose" }),
     };
-    let launch = Launch::Queued(Box::new(queued.clone()));
+    let launch = Launch::Queued(Box::new(queued));
     assert_eq!(launch.id(), "q-1");
     assert_eq!(launch.status(), "queued");
     assert!(launch.record().is_none());
@@ -721,7 +721,7 @@ fn start_refuses_a_new_launch_once_shutdown_has_begun() {
 
     manager.shutdown();
     let result = manager.start(StartRequest {
-        project_id: project.id.clone(),
+        project_id: project.id,
         prompt: Some("hello".to_string()),
         ..Default::default()
     });
@@ -1098,7 +1098,7 @@ fn a_queued_writer_is_dequeued_while_a_plan_session_runs_on_its_workspace() {
     manager.queue.enqueue(QueuedLaunch {
         id: "queued-writer".to_string(),
         project_id: project_id.clone(),
-        project_name: project.name.clone(),
+        project_name: project.name,
         template_id: None,
         target: None,
         engine: ENGINE_PROMPT.to_string(),
@@ -1767,4 +1767,56 @@ fn a_session_import_failing_three_times_the_same_way_is_given_up_until_a_retry()
     assert!(crate::session_db::import_directory(&database, dir.path())
         .unwrap()
         .is_some());
+}
+
+#[test]
+fn tail_keeps_the_last_chars_on_char_boundaries() {
+    assert_eq!(tail("héllo wörld", 5), "wörld");
+    assert_eq!(tail("abc", 5), "abc");
+    assert_eq!(tail("abc", 0), "");
+    assert_eq!(tail("abc", 3), "abc");
+}
+
+fn command_env(cmd: &Command, name: &str) -> Option<Option<String>> {
+    cmd.get_envs()
+        .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+        .map(|(_, value)| value.map(|v| v.to_string_lossy().to_string()))
+}
+
+#[test]
+fn claude_command_keeps_provider_credentials_and_drops_host_auth() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
+        (ALLOW_API_KEY_ENV, None),
+    ]);
+    let provider_env = [(
+        ANTHROPIC_AUTH_TOKEN_ENV.to_string(),
+        "provider-token".to_string(),
+    )];
+    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &provider_env).unwrap();
+    assert_eq!(
+        command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV),
+        Some(Some("provider-token".to_string()))
+    );
+    for host_var in HOST_AUTH_ENV {
+        assert_eq!(command_env(&cmd, host_var), Some(None), "{host_var}");
+    }
+}
+
+#[test]
+fn claude_command_without_provider_credentials_strips_inherited_keys_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude.cmd");
+    std::fs::write(&bin, "@echo off\r\n").unwrap();
+    let _g = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_CLAUDE_BIN", Some(bin.to_str().unwrap())),
+        (ALLOW_API_KEY_ENV, None),
+    ]);
+    let cmd = claude_command(&[], dir.path().to_str().unwrap(), &[]).unwrap();
+    assert_eq!(command_env(&cmd, ANTHROPIC_AUTH_TOKEN_ENV), Some(None));
+    assert_eq!(command_env(&cmd, ANTHROPIC_API_KEY_ENV), Some(None));
+    assert_eq!(command_env(&cmd, HOST_AUTH_ENV[0]), None);
 }

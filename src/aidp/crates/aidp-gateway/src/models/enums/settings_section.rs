@@ -4,6 +4,7 @@ pub enum SettingsSection {
     Routing,
     Budget,
     Models,
+    System,
 }
 
 impl SettingsSection {
@@ -13,6 +14,7 @@ impl SettingsSection {
             SettingsSection::Routing => "routing",
             SettingsSection::Budget => "budget",
             SettingsSection::Models => "models",
+            SettingsSection::System => "system",
         }
     }
 
@@ -22,6 +24,7 @@ impl SettingsSection {
             SettingsSection::Routing,
             SettingsSection::Budget,
             SettingsSection::Models,
+            SettingsSection::System,
         ]
         .into_iter()
         .find(|section| section.as_str() == segment)

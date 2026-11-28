@@ -8,10 +8,10 @@ use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
-    DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_MODEL, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
-    DISTILL_SCRATCH_DIR, DISTILL_TIMEOUT_SECS, ENV_DISTILLING, ENV_DISTILLING_VALUE,
-    ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR,
-    HOOK_DEADLINE_SECS, POWERSHELL_PROGRAM,
+    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
+    DISTILL_SCRATCH_DIR, ENV_DISTILLING, ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN,
+    EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, HOOK_DEADLINE_CAP,
+    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
@@ -20,12 +20,12 @@ use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
 use aidp_memory::distill::{distill_prompt, proposals_from_reply, should_distill};
-use aidp_memory::models::constants::knowledge::HOOK_MAX_CHARS;
 use aidp_memory::models::constants::paths::{MEMORY_DIR, PROPOSALS_FILE};
 use aidp_memory::models::constants::sessions::JOURNAL_DIR;
 use aidp_memory::models::enums::DistillTrigger;
 use aidp_memory::models::session_journal::SessionJournal;
-use aidp_memory::session_journal::read_transcript;
+use aidp_memory::models::transcript_cursor::TranscriptCursor;
+use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
 use anyhow::{bail, Context};
@@ -35,6 +35,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// True once `elapsed` has reached `deadline`: a locked database must never hold a session.
+pub(super) fn deadline_passed(elapsed: Duration, deadline: Duration) -> bool {
+    elapsed >= deadline.min(HOOK_DEADLINE_CAP)
+}
+
 /// Answers one hook event; silent on any failure and inside pipelines.
 pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     if [ENV_PIPELINE_RUN, ENV_DISTILLING]
@@ -43,12 +48,18 @@ pub fn run(ctx: &Ctx, event: MemoryHookEvent) -> CommandOutput {
     {
         return CommandOutput::empty();
     }
-    // A locked or slow memory database must never hold a session: leave silent after the deadline.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(HOOK_DEADLINE_SECS));
-        tracing::warn!("memory hook deadline reached");
-        std::process::exit(0);
+    let started = Instant::now();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(DEADLINE_POLL_MS));
+        if deadline_passed(
+            started.elapsed(),
+            aidp_core::settings::current().agents.hook_deadline(),
+        ) {
+            tracing::warn!("memory hook deadline reached");
+            std::process::exit(0);
+        }
     });
+    ctx.apply_vault_settings();
     match handle(ctx, event) {
         Ok(Some((name, context))) => match serde_json::to_value(HookReply::new(name, context)) {
             Ok(reply) => CommandOutput::json(Some(Format::JsonCompact), reply),
@@ -119,7 +130,7 @@ fn subagent_knowledge(
         agent_type,
         prompt,
         route,
-        HOOK_MAX_CHARS,
+        aidp_core::settings::current().memory.hook_max_chars(),
     )?;
     Ok((!context.is_empty()).then_some((EVENT_SUBAGENT_START, context)))
 }
@@ -136,7 +147,14 @@ fn record_session(
     if !opened.known_root || !opened.project.root.join(GIT_DIR).exists() {
         return Ok(());
     }
-    let journal = read_transcript(Path::new(transcript))?;
+    let cursor_path = memory_dir()?
+        .join(TRANSCRIPT_CURSOR_DIR)
+        .join(format!("{}.json", short_hash(transcript)));
+    let previous: Option<TranscriptCursor> = std::fs::read_to_string(&cursor_path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok());
+    let cursor = read_transcript_from(Path::new(transcript), previous)?;
+    let journal = &cursor.journal;
     if !journal.worth_keeping() {
         return Ok(());
     }
@@ -148,7 +166,30 @@ fn record_session(
         std::fs::create_dir_all(parent)?;
     }
     write_whole(&target, journal.render(&opened.project.key).as_bytes())?;
-    launch_distill_if_due(payload, &journal, &target, trigger)
+    if let Some(parent) = cursor_path.parent() {
+        std::fs::create_dir_all(parent)?;
+        prune_stale_cursors(parent);
+    }
+    write_whole(&cursor_path, &serde_json::to_vec(&cursor)?)?;
+    launch_distill_if_due(payload, journal, &target, trigger)
+}
+
+/// Deletes the transcript cursors untouched for [`TRANSCRIPT_CURSOR_MAX_AGE`]; errors are ignored.
+fn prune_stale_cursors(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > TRANSCRIPT_CURSOR_MAX_AGE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Writes through a temporary file and a rename, so the deadline exit never leaves half a file.
@@ -204,7 +245,7 @@ fn detached_distill_command(session: &str, note: &Path, cwd: &str) -> anyhow::Re
         quoted(&std::env::current_exe()?.to_string_lossy()),
         quoted(&arguments)
     );
-    let mut command = Command::new(POWERSHELL_PROGRAM);
+    let mut command = Command::new(aidp_core::settings::current().programs.powershell());
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW);
@@ -272,7 +313,7 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
     let arguments: Vec<String> = [
         "-p",
         "--model",
-        DISTILL_MODEL,
+        aidp_core::settings::current().agents.distill_model(),
         "--tools",
         "",
         "--no-session-persistence",
@@ -298,7 +339,8 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes())?;
     }
-    let deadline = Instant::now() + Duration::from_secs(DISTILL_TIMEOUT_SECS);
+    let timeout = aidp_core::settings::current().agents.distill_timeout();
+    let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
@@ -308,8 +350,12 @@ fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            bail!("claude did not answer within {DISTILL_TIMEOUT_SECS} s");
+            bail!("claude did not answer within {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(DISTILL_POLL_MS));
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/memory_hook_tests.rs"]
+mod tests;

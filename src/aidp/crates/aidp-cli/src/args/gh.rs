@@ -1,5 +1,6 @@
 //! The `aidp gh` subcommand tree: GitHub verbs, run through the `gh` CLI.
 
+use crate::models::enums::code_review_arg::CodeReviewArg;
 use crate::models::enums::diff_side_arg::DiffSideArg;
 use crate::models::enums::review_event_arg::ReviewEventArg;
 use crate::models::BotsArg;
@@ -60,6 +61,9 @@ pub enum Op {
         /// instead of failing.
         #[arg(long)]
         report_conflict: bool,
+        /// Merge even when checks fail or still run; for a merge a person approved.
+        #[arg(long)]
+        ignore_checks: bool,
     },
     /// Migrate a repository's labels to the aidp vocabulary: create the missing
     /// labels, `aidp:need-fix` to `aidp:fixing`, `aidp:done` with an open PR to
@@ -154,6 +158,25 @@ pub enum Op {
         /// Repository as `owner/name`; defaults to the current repository.
         #[arg(long)]
         repo: Option<String>,
+    },
+    /// What the approvals policy of the default branch (`.claude/approvals.yml`) decides on a PR.
+    /// Emits {found, path, head_sha, error, mode, check, claude_approves, auto_merge, title,
+    /// rules[], seats[], uncovered[], protected[]}; the exit code is 0 whatever the decision.
+    PrPolicy {
+        /// Pull request number.
+        pr: u64,
+        /// Repository as `owner/name`; defaults to the current repository.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Answer of the review of this PR, read by `claude/code_review`; no result when omitted.
+        #[arg(long, value_enum)]
+        code_review: Option<CodeReviewArg>,
+        /// Commit the review read; its answer is ignored when the PR head is another commit.
+        #[arg(long, value_name = "SHA")]
+        reviewed_sha: Option<String>,
+        /// Answer of another classifier, as `name=value`; repeatable.
+        #[arg(long = "classifier", value_name = "NAME=VALUE")]
+        classifiers: Vec<String>,
     },
     /// The squad's repositories. Emits {repos, degraded}.
     SquadRepos,

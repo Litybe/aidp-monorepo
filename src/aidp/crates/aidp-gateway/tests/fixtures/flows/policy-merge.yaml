@@ -1,0 +1,13 @@
+id: policy-merge
+version: 1
+steps:
+  - id: policy
+    kind: action
+    use: approvals.check
+  - id: approve
+    kind: human
+    prompt: Merge the pull request?
+    choices: [approve, reject]
+  - id: merge
+    kind: action
+    use: gh.merge

@@ -1,7 +1,7 @@
 //! The SQLite database: one writer connection, WAL, versioned migrations.
 
 use crate::error::{MemoryError, Result};
-use crate::models::constants::limits::{BUSY_TIMEOUT_MS, PRUNE_BATCH, RETIRED_RUN_SOURCE};
+use crate::models::constants::limits::{PRUNE_BATCH, RETIRED_RUN_SOURCE};
 use crate::models::constants::paths::{DB_FILE, MEMORY_DIR};
 use crate::models::constants::schema::MIGRATIONS;
 use crate::models::constants::sessions::JOURNAL_DIR;
@@ -56,7 +56,7 @@ impl MemoryStore {
     }
 
     fn prepare(connection: Connection, path: Option<PathBuf>) -> Result<Self> {
-        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        connection.busy_timeout(aidp_core::settings::current().memory.busy_timeout())?;
         Self::enable_wal(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
@@ -73,7 +73,8 @@ impl MemoryStore {
     /// Switches to WAL; SQLite reports `SQLITE_BUSY` without waiting when two connections convert
     /// a brand-new file at once, so the switch is retried for as long as the busy timeout.
     fn enable_wal(connection: &Connection) -> Result<()> {
-        let deadline = std::time::Instant::now() + Duration::from_millis(BUSY_TIMEOUT_MS);
+        let deadline =
+            std::time::Instant::now() + aidp_core::settings::current().memory.busy_timeout();
         loop {
             match connection.pragma_update(None, "journal_mode", "WAL") {
                 Err(rusqlite::Error::SqliteFailure(error, _))
@@ -171,7 +172,7 @@ impl MemoryStore {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        connection.busy_timeout(aidp_core::settings::current().memory.busy_timeout())?;
         Ok(connection)
     }
 

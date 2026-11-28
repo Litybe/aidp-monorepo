@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-19T18:21:41Z
-updated: 2026-11-19T18:21:41Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Étape human fix_approval : répondre par verdict ok/ko, pas par « reject »

@@ -190,7 +190,12 @@ fn pipeline_view(
     let name = run.template_id.as_deref().unwrap_or(run_id);
     ui::card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
+        let mut m = vec![dur(run.started_at.as_deref(), run.ended_at.as_deref(), now)];
+        if let Some(c) = run_cost(stages) {
+            m.push(usd(c));
+        }
+        m.push(format!("{settled}/{total} phases"));
+        row(ui, m, |ui| {
             status_dot(ui, run_icon(run.status.as_deref()));
             ui.label(
                 RichText::new("PIPELINE")
@@ -200,16 +205,6 @@ fn pipeline_view(
             );
             ui.label(RichText::new(name).monospace().strong());
             ui::muted(ui, run_label(run.status.as_deref().unwrap_or("")));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui::muted(
-                    ui,
-                    &dur(run.started_at.as_deref(), run.ended_at.as_deref(), now),
-                );
-                if let Some(c) = run_cost(stages) {
-                    ui::muted(ui, &usd(c));
-                }
-                ui::muted(ui, &format!("{settled}/{total} phases"));
-            });
         });
         if let Some(r) = &run.reason {
             lines_warn(ui, r, t.failure);
@@ -225,7 +220,11 @@ fn pipeline_view(
                 .copied()
                 .unwrap_or_else(|| stage_default_open(s, run.pending_gate.as_deref()));
             let icon = stage_icon(s, run.pending_gate.as_deref());
-            ui.horizontal(|ui| {
+            let mut m = vec![dur(s.started_at.as_deref(), s.finished_at.as_deref(), now)];
+            if let Some(c) = s.cost_usd {
+                m.push(usd(c));
+            }
+            row(ui, m, |ui| {
                 if s.name.contains('#') {
                     ui.add_space(16.0);
                 }
@@ -235,8 +234,10 @@ fn pipeline_view(
                         egui::Button::new(
                             RichText::new(format!("{} {}", chevron(open), s.name)).monospace(),
                         )
-                        .frame(false),
+                        .frame(false)
+                        .truncate(),
                     )
+                    .on_hover_text(&s.name)
                     .clicked()
                 {
                     st.open.insert(key.clone(), !open);
@@ -248,15 +249,6 @@ fn pipeline_view(
                     badge(ui, &format!("{} tentatives", s.attempts), Tone::Muted);
                 }
                 ui::muted(ui, icon.label());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui::muted(
-                        ui,
-                        &dur(s.started_at.as_deref(), s.finished_at.as_deref(), now),
-                    );
-                    if let Some(c) = s.cost_usd {
-                        ui::muted(ui, &usd(c));
-                    }
-                });
             });
             if open {
                 stage_detail(ui, cx, ast, s);
@@ -356,13 +348,15 @@ fn step_detail(
                 lines_warn(ui, &format!("! {w}"), t.running);
             }
             if !outputs.is_empty() {
-                egui::Grid::new(("outputs", step.step.id)).show(ui, |ui| {
-                    for (k, v) in &outputs {
-                        lines_warn(ui, k, t.ink_faint);
-                        lines_warn(ui, &show_value(v), t.ink_soft);
-                        ui.end_row();
-                    }
-                });
+                egui::Grid::new(("outputs", step.step.id))
+                    .max_col_width((ui.available_width() - 120.0).max(160.0))
+                    .show(ui, |ui| {
+                        for (k, v) in &outputs {
+                            lines_warn(ui, k, t.ink_faint);
+                            lines_warn(ui, &show_value(v), t.ink_soft);
+                            ui.end_row();
+                        }
+                    });
             }
             if let Some(s) = state.and_then(|s| s.started_at.as_deref()) {
                 let end = state
@@ -407,7 +401,16 @@ fn step_list(
                 .unwrap_or_else(|| default_open(step, current));
             let human = is_human_step(step) && !matches!(step.status, "done" | "skipped");
             let show_iter = step.iteration > 1 || (js.children > 0 && step.iteration > 0);
-            ui.horizontal(|ui| {
+            let s = step.state;
+            let mut m = vec![dur(
+                s.and_then(|s| s.started_at.as_deref()),
+                s.and_then(|s| s.finished_at.as_deref()),
+                now,
+            )];
+            if let Some(n) = step.tokens {
+                m.push(tokens(n));
+            }
+            row(ui, m, |ui| {
                 if js.parent.is_some() {
                     ui.add_space(16.0);
                 }
@@ -416,7 +419,11 @@ fn step_list(
                 if Some(step.id) == current {
                     title = title.strong();
                 }
-                if ui.add(egui::Button::new(title).frame(false)).clicked() {
+                if ui
+                    .add(egui::Button::new(title).frame(false).truncate())
+                    .on_hover_text(step.id)
+                    .clicked()
+                {
                     st.open.insert(step.id.to_string(), !open);
                 }
                 if js.children > 0 {
@@ -434,20 +441,6 @@ fn step_list(
                 if !matches!(step.status, "done" | "pending") {
                     ui::muted(ui, step_label(step.status));
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let s = step.state;
-                    ui::muted(
-                        ui,
-                        &dur(
-                            s.and_then(|s| s.started_at.as_deref()),
-                            s.and_then(|s| s.finished_at.as_deref()),
-                            now,
-                        ),
-                    );
-                    if let Some(n) = step.tokens {
-                        ui::muted(ui, &tokens(n));
-                    }
-                });
             });
             if is_step_unblockable(&flow.status, Some(step.status)) {
                 ui.horizontal(|ui| {
@@ -463,6 +456,33 @@ fn step_list(
     });
     let _ = t;
 }
+
+/// Width from which a row's metrics are right-aligned (`BP_COMPACT`); below it they wrap inline.
+/// `items` are given rightmost first. Wide: metrics are laid out first, then `left` wraps in the remaining space.
+pub(super) fn row(ui: &mut Ui, items: Vec<String>, left: impl FnOnce(&mut Ui)) {
+    if ui.available_width() >= theme::BP_COMPACT {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                for m in &items {
+                    ui::muted(ui, m);
+                }
+                ui.with_layout(
+                    Layout::left_to_right(Align::Center).with_main_wrap(true),
+                    left,
+                );
+            });
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            left(ui);
+            for m in items.iter().rev() {
+                ui::muted(ui, m);
+            }
+        });
+    }
+}
+
+const SUMMARY_W: f32 = 210.0;
 
 fn job_duration(job: &Job, now: f64) -> String {
     dur(job.started_at, job.ended_at, now)
@@ -493,20 +513,27 @@ pub fn timeline(
         return;
     };
     let t = theme::get();
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(210.0);
-            ui::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    status_dot(ui, flow_icon(&flow.status));
-                    ui.label(
-                        RichText::new(flow_label(&flow.status)).family(crate::theme::bold_family()),
-                    );
-                });
-                let total: usize = jobs.iter().map(|j| j.steps.len()).sum();
-                let finished: usize = jobs.iter().map(|j| j.finished).sum();
-                egui::Grid::new("flow-summary").show(ui, |ui| {
+    // Below `BP_NARROW` the summary sidebar stacks above the step list.
+    let stacked = ui.available_width() < theme::BP_NARROW;
+    let side = |ui: &mut Ui, st: &mut TimelineState| {
+        ui.set_width(if stacked {
+            ui.available_width()
+        } else {
+            SUMMARY_W.min(ui.available_width())
+        });
+        ui::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                status_dot(ui, flow_icon(&flow.status));
+                ui.label(
+                    RichText::new(flow_label(&flow.status)).family(crate::theme::bold_family()),
+                );
+            });
+            let total: usize = jobs.iter().map(|j| j.steps.len()).sum();
+            let finished: usize = jobs.iter().map(|j| j.finished).sum();
+            egui::Grid::new("flow-summary")
+                .num_columns(2)
+                .show(ui, |ui| {
                     for (k, v) in [
                         ("Flow", flow.def.id.clone()),
                         ("Étapes", format!("{finished}/{total}")),
@@ -521,58 +548,69 @@ pub fn timeline(
                         ui.end_row();
                     }
                 });
-                ui.separator();
-                ui.label(
-                    RichText::new("JOBS")
-                        .small()
-                        .family(crate::theme::bold_family())
-                        .color(t.ink_faint),
-                );
-                for j in &jobs {
-                    ui.horizontal(|ui| {
+            ui.separator();
+            ui.label(
+                RichText::new("JOBS")
+                    .small()
+                    .family(crate::theme::bold_family())
+                    .color(t.ink_faint),
+            );
+            for j in &jobs {
+                ui.horizontal(|ui| {
+                    status_dot(ui, j.status);
+                    if ui.selectable_label(j.id == selected, &j.id).clicked() {
+                        st.picked = Some(j.id.clone());
+                    }
+                    ui::muted(ui, &job_duration(j, now));
+                });
+            }
+        });
+    };
+    let main = |ui: &mut Ui, cx: &mut Cx, st: &mut TimelineState, ast: &mut ActivityState| {
+        egui::ScrollArea::horizontal()
+            .id_salt("job-graph")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, j) in jobs.iter().enumerate() {
+                        if i > 0 {
+                            let c = if jobs[i - 1].status == IconStatus::Success {
+                                t.success
+                            } else {
+                                t.line_strong
+                            };
+                            ui.label(RichText::new("->").color(c));
+                        }
                         status_dot(ui, j.status);
-                        if ui.selectable_label(j.id == selected, &j.id).clicked() {
+                        let text =
+                            format!("{}\n{}  {}", j.id, j.status.label(), job_duration(j, now));
+                        if ui
+                            .add(
+                                egui::Button::new(text)
+                                    .selected(j.id == selected)
+                                    .min_size(egui::vec2(150.0, 0.0)),
+                            )
+                            .clicked()
+                        {
                             st.picked = Some(j.id.clone());
                         }
-                        ui::muted(ui, &job_duration(j, now));
-                    });
-                }
-            });
-        });
-        ui.vertical(|ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt("job-graph")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for (i, j) in jobs.iter().enumerate() {
-                            if i > 0 {
-                                let c = if jobs[i - 1].status == IconStatus::Success {
-                                    t.success
-                                } else {
-                                    t.line_strong
-                                };
-                                ui.label(RichText::new("->").color(c));
-                            }
-                            status_dot(ui, j.status);
-                            let text =
-                                format!("{}\n{}  {}", j.id, j.status.label(), job_duration(j, now));
-                            if ui
-                                .add(
-                                    egui::Button::new(text)
-                                        .selected(j.id == selected)
-                                        .min_size(egui::vec2(150.0, 0.0)),
-                                )
-                                .clicked()
-                            {
-                                st.picked = Some(j.id.clone());
-                            }
-                        }
-                    });
+                    }
                 });
+            });
+        ui.add_space(theme::GAP);
+        step_list(ui, cx, st, ast, flow, job, now);
+    };
+    if stacked {
+        ui.vertical(|ui| {
+            side(ui, st);
             ui.add_space(theme::GAP);
-            step_list(ui, cx, st, ast, flow, job, now);
+            main(ui, cx, st, ast);
         });
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| side(ui, st));
+            ui.vertical(|ui| main(ui, cx, st, ast));
+        });
+    }
 }
 
 // ---------- doctor ----------

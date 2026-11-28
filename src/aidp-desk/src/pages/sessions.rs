@@ -484,9 +484,12 @@ impl SessionsPage {
         }
         self.running = self.term.running_ids();
         let q = cx.get::<List<ClaudeSession>>(KEY, "/claude-sessions");
+        let avail = ui.available_width();
         egui::SidePanel::left(ui.id().with("sessions_side"))
             .resizable(true)
-            .default_width(460.0)
+            .default_width((avail * 0.4).clamp(200.0, 460.0))
+            .min_width(180.0_f32.min(avail * 0.5))
+            .max_width(avail * 0.6)
             .frame(egui::Frame::new())
             .show_inside(ui, |ui| self.left(ui, cx, &q));
         egui::CentralPanel::default()
@@ -541,7 +544,7 @@ impl SessionsPage {
             .inner_margin(egui::Margin::symmetric(16, 0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let w = ui.available_width().max(80.0);
+                    let w = ui.available_width();
                     if ui::search_field(ui, &mut self.q, "Titre, prompt, dossier, branche", w)
                         .changed()
                     {
@@ -584,7 +587,11 @@ impl SessionsPage {
         for (id, title, alive) in self.term.claude_tabs() {
             if !listed.iter().any(|s| s.id == id) {
                 let mark = if alive { "\u{25cf}" } else { "\u{25cb}" };
-                if ui.button(format!("{mark} {title} (nouvelle)")).clicked() {
+                if ui
+                    .add(egui::Button::new(format!("{mark} {title} (nouvelle)")).truncate())
+                    .on_hover_text(&title)
+                    .clicked()
+                {
                     self.term.activate_resume(cx.ctx, &id);
                 }
             }
@@ -637,7 +644,7 @@ impl SessionsPage {
             ui.label("Dossier de travail");
             egui::ComboBox::from_id_salt("sess_folder")
                 .selected_text("Dossiers connus…")
-                .width(380.0)
+                .width(380.0_f32.min(ui.available_width()))
                 .show_ui(ui, |ui| {
                     for f in &known {
                         if ui.selectable_label(d.folder == *f, f).clicked() {
@@ -683,7 +690,7 @@ impl SessionsPage {
                 ui.label("Branche de base");
                 egui::ComboBox::from_id_salt("sess_base")
                     .selected_text(&d.base)
-                    .width(380.0)
+                    .width(380.0_f32.min(ui.available_width()))
                     .show_ui(ui, |ui| {
                         for b in &branches {
                             ui.selectable_value(&mut d.base, b.clone(), b);
@@ -984,23 +991,20 @@ impl SessionsPage {
         let pin_w = if meta.pinned { 18.0 } else { 0.0 };
         let tx = fill.left() + 24.0;
         let col = if hov || open { th.ink } else { th.ink_soft };
-        let tg = galley(
-            ui,
-            &title,
-            SIZE_BODY,
-            col,
-            (right - 10.0 - pin_w - tx).max(20.0),
-        );
-        let tw = tg.size().x;
-        p.galley(egui::pos2(tx, cy - tg.size().y / 2.0), tg, col);
-        if meta.pinned {
-            p.text(
-                egui::pos2(tx + tw + 5.0, cy),
-                Align2::LEFT_CENTER,
-                PUSH_PIN,
-                crate::theme::icon(12.0),
-                th.ink_muted,
-            );
+        let avail = right - 10.0 - pin_w - tx;
+        if avail >= 12.0 {
+            let tg = galley(ui, &title, SIZE_BODY, col, avail);
+            let tw = tg.size().x;
+            p.galley(egui::pos2(tx, cy - tg.size().y / 2.0), tg, col);
+            if meta.pinned {
+                p.text(
+                    egui::pos2(tx + tw + 5.0, cy),
+                    Align2::LEFT_CENTER,
+                    PUSH_PIN,
+                    crate::theme::icon(12.0),
+                    th.ink_muted,
+                );
+            }
         }
         resp.context_menu(|ui| {
             for st in STATUSES {
@@ -1041,6 +1045,7 @@ impl SessionsPage {
         }
         resp.on_hover_ui(|ui| {
             ui.set_max_width(420.0);
+            ui.label(&title);
             ui.label(meta.status.map_or("sans statut", |st| st.label()));
             if let Some(b) = s.git_branch.as_deref().filter(|b| !b.is_empty()) {
                 ui::muted(ui, &format!("branche {b}"));

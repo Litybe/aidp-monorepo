@@ -97,7 +97,7 @@ export function renderPage(Page: ComponentType, options: RenderOptions = {}) {
   const root = createRootRoute({ component: Outlet })
   const stub = (path: string) => createRoute({ getParentRoute: () => root, path, component: () => <p>{path}</p> })
   const children = [createRoute({ getParentRoute: () => root, path: pattern, component: () => <Page /> })]
-  for (const path of ['/issue/$key', '/board', '/inbox']) if (path !== pattern) children.push(stub(path))
+  for (const path of ['/issue/$key', '/board', '/inbox', '/sessions', '/sessions/$id']) if (path !== pattern) children.push(stub(path))
   const router = createRouter({
     routeTree: root.addChildren(children),
     history: createMemoryHistory({ initialEntries: [options.url ?? '/'] }),

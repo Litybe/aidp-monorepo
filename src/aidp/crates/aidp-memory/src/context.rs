@@ -90,7 +90,7 @@ impl MemoryManager<'_> {
             .is_some_and(|text| !text.trim().is_empty())
             || request.stage.is_some()
         {
-            let mut query = SearchQuery::new(request.project.clone(), query_text.clone());
+            let mut query = SearchQuery::new(request.project.clone(), query_text);
             query.k = EXCERPT_K;
             query.domains = request.domains.clone();
             query.agent_type = request.agent_type.clone();

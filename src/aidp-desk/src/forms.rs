@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const TRACKS: [&str; 4] = ["quick", "standard", "deep", "bug"];
-pub const ROUTES: [&str; 4] = ["code", "art", "map", "doc"];
+pub const ROUTES: [&str; 5] = ["code", "art", "map", "doc", "audio"];
 pub const MODEL_IDS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 pub const STAGE_IDS: [&str; 16] = [
     "prepare",
@@ -376,6 +376,9 @@ pub fn route_of(t: &Ticket) -> String {
         if ["doc", "bible", "documentation"].contains(&l.as_str()) {
             return "doc".into();
         }
+        if ["audio", "sfx", "music"].contains(&l.as_str()) {
+            return "audio".into();
+        }
     }
     "code".into()
 }
@@ -477,16 +480,19 @@ mod tests {
     #[test]
     fn route_inference_and_add_flows() {
         assert_eq!(infer_route("game-art"), Some("art"));
+        assert_eq!(infer_route("game-audio"), Some("audio"));
         assert_eq!(infer_route("game-test-code"), Some("code"));
         assert_eq!(infer_route("custom"), None);
         let mut r = Routing::default();
-        r.add_flows(&["game-art".into(), "custom".into()]);
+        r.add_flows(&["game-art".into(), "game-audio".into(), "custom".into()]);
         assert_eq!(r.repos["game-art"]["route"], "art");
+        assert_eq!(r.repos["game-audio"]["route"], "audio");
         assert!(!r.repos["custom"].contains_key("route"));
-        assert_eq!(r.rules.len(), 1);
+        assert_eq!(r.rules.len(), 2);
         assert_eq!(r.rules[0].labels, "aidp:art");
+        assert_eq!(r.rules[1].labels, "aidp:audio");
         r.add_flows(&["game-art".into()]);
-        assert_eq!(r.rules.len(), 1, "no duplicate");
+        assert_eq!(r.rules.len(), 2, "no duplicate");
         assert_eq!(r.missing_flows(&["game-art".into(), "x".into()]), vec!["x"]);
     }
 

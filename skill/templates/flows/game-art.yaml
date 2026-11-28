@@ -1,8 +1,8 @@
 # Game art development lane: pixel art asset issue to the `awaiting-merge` status ("A merge"). Claim, worktree and branch,
 # art-produce, devil's advocate art-review, then a human fix_approval gate (ok = art-fix, ko = keep the sprite). Then the PR
-# is marked ready, the issue gets the `aidp:awaiting-merge` label and the human step merge_approval waits (the board's merge
+# is marked ready (after `art-meta`, which creates the missing Unity .meta on the PR branch), the issue gets the `aidp:awaiting-merge` label and the human step merge_approval waits (the board's merge
 # button); approve runs `gh.merge` (merge-conflict fallback, `blocked` after settings.max_merge_rounds), then the issue gets
-# `aidp:done`, the worktree is removed and the flow ends `done`. No Unity test lane: no `game-test-art`, no art-headless.
+# `aidp:done`, the worktree is removed and the flow ends `done`. No Unity test lane: no `game-test-art`, no art-headless; the `.meta` come from `art-meta` (step `meta`) before `ready`.
 # Workspace: the default one, a worktree per ticket (several dev flows run in parallel, up to `dispatcher.slots`).
 # Labels `aidp:*` are set by gh.issue_label, every review is commented on the issue (gh.issue_comment). A loop that runs out
 # of rounds never blocks nor fails the run: the remaining findings stay open, commented on the issue (art dead-end rule). Loop `max` is a literal (the schema wants
@@ -10,7 +10,7 @@
 # open-findings comment runs (a loop ended by `max` alone escalates the run at once, nothing after it runs).
 # Start with POST /api/tickets/:key/flow {"flow": "game-art"}; the ticket track (`bug` writes the repro test first) reaches the pipelines by itself.
 id: game-art
-version: 1
+version: 3
 inputs:
   ticket: { required: true }
 settings:
@@ -78,9 +78,17 @@ steps:
     with: { body: "Fix de la revue refusé par l'humain : le sprite de la production est gardé, les constats restent ouverts. La PR passe à merge." }
     when: "steps.fix_approval.outputs.ok == false"
     on_error: warn
+  # The art route has no test lane, so nothing else creates the Unity .meta: art-meta makes the missing ones on the PR branch
+  # BEFORE the PR is marked ready. A failure is a warning: the repository's .meta CI check stays the safety net.
+  - { id: meta, kind: pipeline, use: art-meta, pushes: true, on_error: warn, phase: Merge }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve] }
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.policy.outputs.auto_merge != true" }
   # Merge with a conflict fallback, as in game-test-art: `gh.merge` reports `conflict: true` instead of failing; the next round
   # runs `merge-conflict` and merges again. Still not merged after settings.max_merge_rounds: label `blocked`, run escalated.
   # Loop `max` is a literal: keep it equal to settings.max_merge_rounds.

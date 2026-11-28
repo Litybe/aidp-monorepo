@@ -471,9 +471,23 @@ fn knowledge_size_check(knowledge_dir: &Path) -> DoctorCheck {
 fn external_binaries_check() -> DoctorCheck {
     let resolved: Vec<String> = EXTERNAL_BINARIES
         .iter()
-        .map(|name| match aidp_core::program::resolve_program(name) {
-            Some(p) => format!("{name} -> {}", p.display()),
-            None => format!("{name} -> NOT FOUND on PATH"),
+        .map(|name| {
+            let program = aidp_core::program::configured_now(name);
+            let configured = std::path::Path::new(&program);
+            if configured.is_absolute() {
+                return if configured.is_file() {
+                    format!("{name} -> {}", configured.display())
+                } else {
+                    format!(
+                        "{name} -> configured path {} is missing or not a file",
+                        configured.display()
+                    )
+                };
+            }
+            match aidp_core::program::resolve_program(&program) {
+                Some(p) => format!("{name} -> {}", p.display()),
+                None => format!("{name} -> NOT FOUND on PATH"),
+            }
         })
         .collect();
     DoctorCheck::new(
@@ -524,10 +538,19 @@ fn providers_check_from(
     )
 }
 
+/// The file `program` launches: the launch resolver for `gemini`, else a `PATH` x `PATHEXT` lookup.
+fn provider_executable(program: &str) -> Option<std::path::PathBuf> {
+    if program == aidp_agents::config::GEMINI_PROGRAM {
+        return aidp_gateway::gemini_provider::resolve_gemini_program().ok();
+    }
+    aidp_core::program::resolve_program(program)
+}
+
 /// First line of `<program> --version`, `None` when the program is absent from PATH or fails.
 fn probe_provider_version(ctx: &Ctx, program: &str) -> Option<String> {
-    aidp_core::program::resolve_program(program)?;
-    let spec = aidp_core::models::process::ProcessSpec::new(program).args([PROVIDER_VERSION_ARG]);
+    let executable = provider_executable(program)?;
+    let spec = aidp_core::models::process::ProcessSpec::new(executable.to_string_lossy())
+        .args([PROVIDER_VERSION_ARG]);
     let output = ctx.runner.output(&spec).ok()?;
     if !output.status.success() {
         return None;

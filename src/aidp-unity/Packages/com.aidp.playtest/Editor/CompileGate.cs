@@ -19,6 +19,7 @@ namespace Aidp.Playtest.Editor
         private const double TimeoutSeconds = 590;
         private const double StartGraceSeconds = 3;
         private const double ReloadGraceSeconds = 5;
+        private const double PollIntervalSeconds = 0.25;
         private const string PlayModeMessage = "editor is in play mode: exit play mode before compiling";
         private const string TimeoutMessage = "compilation did not finish in time";
         private const string FailedWithoutMessage = "script compilation failed (see the Unity console)";
@@ -82,6 +83,8 @@ namespace Aidp.Playtest.Editor
             };
         }
 
+        private static double _lastPollAt;
+
         private static void Subscribe()
         {
             EditorApplication.update -= Tick;
@@ -134,6 +137,10 @@ namespace Aidp.Playtest.Editor
 
         private static void Tick()
         {
+            double clock = EditorApplication.timeSinceStartup;
+            if (clock - _lastPollAt < PollIntervalSeconds)
+                return;
+            _lastPollAt = clock;
             CompileGateState state = EditorSessionJson.Load<CompileGateState>(StateKey);
             if (state == null)
             {

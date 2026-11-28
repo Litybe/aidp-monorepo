@@ -37,7 +37,7 @@ fn real_claude_question_is_detected_answered_and_the_agent_continues() {
     let manager = SessionManager::load(&state, Arc::new(Bus::new()), projects);
     let launch = manager
         .start(StartRequest {
-            project_id: project.id.clone(),
+            project_id: project.id,
             engine: Some("prompt".to_string()),
             prompt: Some(PROMPT.to_string()),
             permission_mode: Some("bypassPermissions".to_string()),

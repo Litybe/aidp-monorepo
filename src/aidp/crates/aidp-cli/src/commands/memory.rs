@@ -501,7 +501,7 @@ pub(super) fn open(ctx: &Ctx, argument: &ProjectArg, strict: bool) -> anyhow::Re
         },
         Err(error) => return Err(error.into()),
     };
-    if let Some(vault) = ctx.vault_override() {
+    if let Some(vault) = ctx.apply_vault_settings() {
         glossary::install_from_dir(&vault.root.join(KNOWLEDGE_PREFIX));
     }
     Ok(Opened {

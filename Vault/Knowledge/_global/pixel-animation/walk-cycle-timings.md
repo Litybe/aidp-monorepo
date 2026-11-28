@@ -5,7 +5,7 @@ tags: [walk-cycle, timing, contact, passing]
 agents: [pixel-animator, pixel-art-director, pixel-reviewer]
 status: active
 importance: 0.8
-updated: 2026-11-11
+updated: 2026-11-24
 source: skill:pixel-animation
 ---
 
@@ -13,7 +13,7 @@ source: skill:pixel-animation
 
 ## Cycle par défaut
 
-Le cycle de marche side-view d'un personnage de 24-32 px dure environ 800 ms et boucle sur 8 frames de 100 ms (Slynyrd : 80 ms par pose sur 8 frames, 160 ms sur 4, soit la même durée de cycle). Les amplitudes se divisent par 2 environ à 16 px et se multiplient par 1,5-2 à 48-64 px. `dy` est le décalage vertical du torse et de la tête par rapport à la pose neutre (négatif = vers le haut).
+Le cycle de marche side-view d'un personnage de 24-32 px dure environ 800 ms et boucle sur 8 frames de 100 ms (référence Slynyrd : 80 ms par pose sur 8 frames, soit 640 ms, ou 160 ms par pose sur 4 frames, soit aussi 640 ms ; un cycle un peu plus court que le défaut de 800 ms). Les amplitudes se divisent par 2 environ à 16 px et se multiplient par 1,5-2 à 48-64 px. `dy` est le décalage vertical du torse et de la tête par rapport à la pose neutre (négatif = vers le haut).
 
 | # | Pose | dy | Jambes | Bras |
 |---|---|---|---|---|
@@ -40,7 +40,7 @@ Le cycle de marche side-view d'un personnage de 24-32 px dure environ 800 ms et 
 | 3 | Contact D, Pass, Contact G |
 | 2 | Contact D, Contact G |
 
-**Contact et Pass ne s'enlèvent jamais.** Sous contrainte de frames, garder les poses extrêmes et compenser avec les durées : hold plus long sur l'impact, transitions courtes.
+**Contact et Pass ne s'enlèvent jamais**, sauf réduction extrême à 2 frames (Contact D / Contact G, où Pass disparaît). Sous contrainte de frames, garder les poses extrêmes et compenser avec les durées : hold plus long sur le contact, transitions courtes.
 
 ## Boucle et tags
 

@@ -14,9 +14,11 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T17:36:50Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-11-25T16:13:20Z
 ---
 
 # Créer et merger la PR une fois les vérifications passées (AIDP)
 
-Quand la vérification est OK, l'utilisateur veut que je crée la PR et que je la merge sur main, sans étape de validation supplémentaire. Il l'a demandé explicitement sur cette session. Ne pas l'étendre aux merges sans vérification préalable.
+Règle permanente sur aidp : vérifier, corriger si besoin, puis créer la PR et la merger sur main quand tout est vert, sans redemander ni étape de validation supplémentaire.
+
+Pourquoi : l'utilisateur l'a demandé explicitement et en a fait une règle valable pour toutes les modifications (elle remplace l'ancienne règle « demander avant de créer la PR et de merger »).

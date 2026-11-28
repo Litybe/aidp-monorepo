@@ -3,7 +3,7 @@ import type { FlowRun } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
 import IssuePage from './IssuePage'
 import { Markdown, parseMarkdown } from './markdown'
-import { linesOfEvent, STREAM_CAPACITY, StreamBuffer } from './stream'
+import { linesOfEvent, SseParser, STREAM_CAPACITY, StreamBuffer } from './stream'
 import { agoLabel, livenessOf, SILENT_MAX_MS, WORKING_MAX_MS } from './liveness'
 import { summariseTool } from './stream'
 import { buildTimeline, runIdsOf, sessionOfStep } from './flowTimeline'
@@ -70,6 +70,16 @@ describe('session stream buffer', () => {
     expect(linesOfEvent(assistant).map((line) => line.kind)).toEqual(['text', 'tool', 'question'])
     expect(linesOfEvent({ type: 'done', status: 'done' })[0]?.kind).toBe('done')
     expect(linesOfEvent('nope')).toEqual([])
+  })
+})
+
+describe('SseParser', () => {
+  it('rebuilds events cut anywhere, several per chunk, and ignores comments', () => {
+    const parser = new SseParser()
+    expect(parser.push(': connected\n\ndata: {"a"')).toEqual([])
+    expect(parser.push(':1}\n\ndata: {"b":2}\n\n: ping\n\ndata: {"ty')).toEqual(['{"a":1}', '{"b":2}'])
+    expect(parser.push('pe":"done"}\r\n\r\n')).toEqual(['{"type":"done"}'])
+    expect(linesOfEvent(JSON.parse('{"type":"done","status":"done"}'))[0]?.kind).toBe('done')
   })
 })
 
@@ -222,15 +232,7 @@ describe('IssuePage', () => {
   })
 })
 
-class IdleSource {
-  onmessage: unknown = null
-  onerror: unknown = null
-  close() {}
-}
-
 describe('ticket tabs', () => {
-  beforeEach(() => vi.stubGlobal('EventSource', IdleSource))
-  afterEach(() => vi.unstubAllGlobals())
   const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
   it('lists the tabs, opens Résumé by default and keeps the gate above them', async () => {

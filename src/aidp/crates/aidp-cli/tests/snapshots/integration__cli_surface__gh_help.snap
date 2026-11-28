@@ -20,6 +20,7 @@ Commands:
   pr-resolve             Resolve the PR in play: the argument, else the current branch PR. Emits {number, url, title, state, head_ref, base_ref, head_sha, is_draft, repo} or {found:false}
   pr-checks              Every check run on a PR, bucketed. Emits {conclusion, failing[], pending[], all[]}
   pr-status              Merge readiness of a PR: checks, review, threads and a gate verdict. Emits the status document; the exit code is 0 whatever the verdict
+  pr-policy              What the approvals policy of the default branch (`.claude/approvals.yml`) decides on a PR. Emits {found, path, head_sha, error, mode, check, claude_approves, auto_merge, title, rules[], seats[], uncovered[], protected[]}; the exit code is 0 whatever the decision
   squad-repos            The squad's repositories. Emits {repos, degraded}
   squad-prs              Open pull requests of the squad with their lanes and my review state. Emits {fetched_at, me, repos, prs, degraded}
   pr-review-threads      Unresolved review threads on a PR, with the GraphQL node IDs a reply needs. Emits {total, unresolved, threads[]} with startLine, comments[], lastBy, addressed and waitingOnReviewer per thread

@@ -2,7 +2,7 @@
 
 use crate::embedder::Embedder;
 use crate::error::{MemoryError, Result};
-use crate::models::constants::embedding::{EMBED_BATCH, EMBED_MAX_CHARS};
+use crate::models::constants::embedding::{EMBED_BATCH, EMBED_MAX_CHARS, EMBED_MAX_EXTRA_SWEEPS};
 use crate::models::enums::Source;
 use crate::store::MemoryStore;
 use crate::vectors::encode_vector;
@@ -28,12 +28,27 @@ pub fn embed_pending(
 ) -> Result<usize> {
     let source_filter = source.map(|source| source.as_str());
     let mut embedded = 0;
+    let mut last_rowid = 0_i64;
+    let mut sweep_embedded = 0;
+    let mut extra_sweeps = 0;
     loop {
-        let batch =
-            store.read(|connection| pending_batch(connection, embedder, project, source_filter))?;
+        let batch = store.read(|connection| {
+            pending_batch(connection, embedder, project, source_filter, last_rowid)
+        })?;
         if batch.is_empty() {
-            return Ok(embedded);
+            let again = sweep_embedded > 0
+                && extra_sweeps < EMBED_MAX_EXTRA_SWEEPS
+                && store
+                    .read(|connection| any_pending(connection, embedder, project, source_filter))?;
+            if !again {
+                return Ok(embedded);
+            }
+            extra_sweeps += 1;
+            sweep_embedded = 0;
+            last_rowid = 0;
+            continue;
         }
+        last_rowid = batch.last().map_or(last_rowid, |(chunk_id, _)| *chunk_id);
         let texts: Vec<&str> = batch.iter().map(|(_, text)| text.as_str()).collect();
         let vectors = embedder.embed(&texts)?;
         check_vectors(embedder, &vectors, batch.len())?;
@@ -52,6 +67,7 @@ pub fn embed_pending(
             Ok(())
         })?;
         embedded += batch.len();
+        sweep_embedded += batch.len();
     }
 }
 
@@ -98,17 +114,34 @@ pub fn embed_projects(
     Ok(total)
 }
 
+fn any_pending(
+    connection: &Connection,
+    embedder: &dyn Embedder,
+    project: &str,
+    source: Option<&str>,
+) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM chunks c \
+         LEFT JOIN chunk_vectors v ON v.chunk_id = c.rowid \
+         WHERE c.project = ?1 AND (?2 IS NULL OR c.source = ?2) \
+         AND (v.chunk_id IS NULL OR v.model != ?3 OR v.dim != ?4))",
+        params![project, source, embedder.model_id(), embedder.dim() as i64],
+        |row| row.get(0),
+    )?)
+}
+
 fn pending_batch(
     connection: &Connection,
     embedder: &dyn Embedder,
     project: &str,
     source: Option<&str>,
+    after_rowid: i64,
 ) -> Result<Vec<(i64, String)>> {
     let mut statement = connection.prepare_cached(
         "SELECT c.rowid, c.title, c.text FROM chunks c \
          LEFT JOIN chunk_vectors v ON v.chunk_id = c.rowid \
          WHERE c.project = ?1 AND (?2 IS NULL OR c.source = ?2) \
-         AND (v.chunk_id IS NULL OR v.model != ?3 OR v.dim != ?4) \
+         AND (v.chunk_id IS NULL OR v.model != ?3 OR v.dim != ?4) AND c.rowid > ?6 \
          ORDER BY c.rowid LIMIT ?5",
     )?;
     let rows = statement.query_map(
@@ -117,7 +150,8 @@ fn pending_batch(
             source,
             embedder.model_id(),
             embedder.dim() as i64,
-            EMBED_BATCH as i64
+            EMBED_BATCH as i64,
+            after_rowid
         ],
         |row| {
             let title: String = row.get(1)?;

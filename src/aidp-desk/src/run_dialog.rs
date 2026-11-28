@@ -111,7 +111,7 @@ impl RunDialog {
         let resp = egui::Modal::new(egui::Id::new("run-dialog"))
             .frame(crate::ui::modal_frame(ctx))
             .show(ctx, |ui| {
-                ui.set_width(440.0);
+                ui.set_width(440.0_f32.min(ctx.screen_rect().width() - 32.0));
                 crate::ui::modal_title(ui, "Nouveau run");
                 ui.add_space(theme::GAP);
                 let list = templates.data.as_deref().map(|l| &l.0[..]);
@@ -133,7 +133,7 @@ impl RunDialog {
                 let inputs = forms::inputs_of(&sel.inputs);
                 ui.label("Pipeline *");
                 egui::ComboBox::from_id_salt("rd-template")
-                    .width(380.0)
+                    .width(380.0_f32.min(ui.available_width()))
                     .selected_text(sel.name.clone().unwrap_or(sel_id.clone()))
                     .show_ui(ui, |ui| {
                         for t in list {
@@ -162,7 +162,7 @@ impl RunDialog {
                     .unwrap_or_default();
                 ui.label("Projet");
                 egui::ComboBox::from_id_salt("rd-project")
-                    .width(380.0)
+                    .width(380.0_f32.min(ui.available_width()))
                     .selected_text(
                         plist
                             .iter()
@@ -307,7 +307,7 @@ impl RunDialog {
         let resp = egui::Modal::new(egui::Id::new("run-dialog"))
             .frame(crate::ui::modal_frame(ctx))
             .show(ctx, |ui| {
-                ui.set_width(440.0);
+                ui.set_width(440.0_f32.min(ctx.screen_rect().width() - 32.0));
                 crate::ui::modal_title(ui, &format!("Lancer un run — {number}"));
                 if let Some(t) = ticket {
                     ui::muted(ui, &t.summary);
@@ -320,7 +320,7 @@ impl RunDialog {
                 if self.flow_mode {
                     ui.label("Flow *");
                     egui::ComboBox::from_id_salt("rd-flow")
-                        .width(380.0)
+                        .width(380.0_f32.min(ui.available_width()))
                         .selected_text(if flow.is_empty() {
                             "— choisir —".into()
                         } else {
@@ -345,7 +345,7 @@ impl RunDialog {
                 } else {
                     ui.label("Pipeline *");
                     egui::ComboBox::from_id_salt("rd-template")
-                        .width(380.0)
+                        .width(380.0_f32.min(ui.available_width()))
                         .selected_text(template.clone())
                         .show_ui(ui, |ui| {
                             for t in tlist {
@@ -447,7 +447,7 @@ fn input_ui(ui: &mut egui::Ui, i: &TInput, values: &mut BTreeMap<String, Value>)
     let changed = if !i.options.is_empty() {
         let mut ch = false;
         egui::ComboBox::from_id_salt(("rd-in", &i.name))
-            .width(380.0)
+            .width(380.0_f32.min(ui.available_width()))
             .selected_text(if text.is_empty() {
                 "—"
             } else {

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-pub const CEILING_KEYS: [&str; 5] = ["code", "art", "map", "doc", "default"];
+pub const CEILING_KEYS: [&str; 6] = ["code", "art", "map", "audio", "doc", "default"];
 const NOT_A_NUMBER: &str = "nombre attendu";
 pub const SAVE_ID: &str = "budget:save";
 
@@ -287,7 +287,7 @@ pub fn show(
     for key in CEILING_KEYS {
         let path = format!("budget.per_ticket.{key}");
         let e = form.errors(err, &path);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(key).color(t.ink_soft));
             field(ui, form.ceilings.get_mut(key).expect("key"), None);
             errs(ui, &e);
@@ -296,20 +296,20 @@ pub fn show(
     ui.add_space(theme::GAP);
     ui.label(RichText::new("Crédits Pixellab").small().color(t.ink_muted));
     let e = form.errors(err, "budget.pixellab.min_reserve");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Réserve minimale");
         field(ui, &mut form.min_reserve, None);
         errs(ui, &e);
     });
     let e = form.errors(err, "budget.pixellab.per_ticket");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Générations par issue");
         field(ui, &mut form.generations, None);
         errs(ui, &e);
     });
     ui.add_space(theme::GAP);
     let e = form.errors(err, "dispatcher.slots");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Places de dev");
         field(ui, &mut form.slots, None);
         errs(ui, &e);
@@ -327,7 +327,7 @@ pub fn show(
             v.extend(form.local.get(path).cloned());
             v
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(label);
             match value {
                 Some(s) => field(ui, s, None),
@@ -339,7 +339,7 @@ pub fn show(
     ui.add_space(theme::GAP);
     ui.label(RichText::new("Mode nuit").small().color(t.ink_muted));
     let e = form.errors(err, "dispatcher.night.enabled");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(
             &mut form.night.enabled,
             "Mode nuit (runs lourds dans la fenêtre de nuit)",
@@ -348,7 +348,7 @@ pub fn show(
     });
     let mut e = form.errors(err, "dispatcher.night.start");
     e.extend(form.errors(err, "dispatcher.night.end"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("De");
         ui.add(
             TextEdit::singleline(&mut form.night.start)
@@ -364,7 +364,7 @@ pub fn show(
         errs(ui, &e);
     });
     let e = form.errors(err, "dispatcher.night.heavy_after_reset");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(
             &mut form.night.heavy_after_reset,
             "Runs lourds seulement juste après un reset de la fenêtre 5 h",
@@ -372,21 +372,21 @@ pub fn show(
         errs(ui, &e);
     });
     let e = form.errors(err, "dispatcher.night.heavy_window_minutes");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Minutes qui comptent comme « juste après »");
         field(ui, &mut form.window_minutes, None);
         errs(ui, &e);
     });
     ui.add_space(theme::GAP);
     let e = form.errors(err, "dispatcher.stop_at_7d_percent");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Arrêt à");
         field(ui, &mut form.stop, None);
         ui.label("% de la fenêtre 7 j (vide = pas d’arrêt)");
         errs(ui, &e);
     });
     ui.add_space(theme::GAP);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let pending = cx.action_state(SAVE_ID) == crate::actions::ActionState::Pending;
         if ui
             .add_enabled(!pending, egui::Button::new("Enregistrer"))

@@ -184,6 +184,7 @@ fn route_tone(route: &str) -> (&'static str, Tone) {
         "art" => ("Art", Tone::Human),
         "map" => ("Map", Tone::Ok),
         "doc" => ("Doc", Tone::Warn),
+        "audio" => ("Audio", Tone::Accent),
         _ => ("Code", Tone::Muted),
     }
 }

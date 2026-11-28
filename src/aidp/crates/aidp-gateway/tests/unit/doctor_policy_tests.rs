@@ -227,7 +227,7 @@ fn restoring_the_test_infrastructure_pushes_a_commit_so_it_needs_seven_tenths() 
     assert!(!DoctorAction::RestoreTestInfra.is_reversible());
     assert_eq!(
         required_confidence(DoctorAction::RestoreTestInfra),
-        crate::models::constants::doctor::MIN_CONFIDENCE
+        aidp_core::models::constants::settings_doctor::DEFAULT_MIN_CONFIDENCE
     );
     assert_eq!(
         DoctorAction::parse("restore_test_infra"),
@@ -309,4 +309,20 @@ fn a_real_defect_summary_falls_back_on_the_cause_and_says_what_is_unknown() {
     let summary = real_defect_summary(&bare);
     assert!(summary.contains("the cause is written"), "{summary}");
     assert_eq!(summary.matches("inconnu").count(), 2, "{summary}");
+}
+
+#[test]
+fn the_confidence_floor_follows_the_setting() {
+    let mut settings = aidp_core::models::system_settings::SystemSettings::default();
+    settings.doctor_tuning.min_confidence = 0.95;
+    aidp_core::settings::install(settings);
+    assert_eq!(required_confidence(DoctorAction::RestoreTestInfra), 0.95);
+    assert!(matches!(
+        decide(&diagnosis(
+            DoctorAction::RestoreTestInfra.as_str(),
+            ALLOWED_CONFIDENCE,
+            false
+        )),
+        Decision::NeedsHuman(_)
+    ));
 }

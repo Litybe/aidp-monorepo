@@ -20,6 +20,8 @@ pub const PERSONA_FLAG: &str = "--append-system-prompt";
 pub const AGENT_EXTENSION: &str = "md";
 /// Line opening and closing the front matter of a registered agent file.
 pub const FRONT_MATTER_FENCE: &str = "---";
+/// Characters of a failed agent's output kept in the error message.
+pub const FAILURE_TAIL_CHARS: usize = 600;
 /// Prefix of the file the reply of a delegated agent is collected in.
 pub const REPLY_FILE_PREFIX: &str = "aidp-agent-reply";
 /// Approval-mode flag of the gemini CLI.

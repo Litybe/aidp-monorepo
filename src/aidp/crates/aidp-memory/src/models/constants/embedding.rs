@@ -1,5 +1,6 @@
-/// Model used when the caller names none.
-pub const DEFAULT_MODEL_NAME: &str = "potion-multilingual-128M";
+/// Default of the setting; see `aidp_core::settings`.
+pub const DEFAULT_MODEL_NAME: &str =
+    aidp_core::models::constants::settings_agents::DEFAULT_EMBEDDING_MODEL;
 /// Folder of the embedding models under `<gateway>/memory`.
 pub const MODELS_DIR: &str = "models";
 /// Files a Model2Vec model folder must hold.
@@ -8,6 +9,8 @@ pub const MODEL_FILES: [&str; 3] = ["model.safetensors", "tokenizer.json", "conf
 pub const RRF_K: f64 = 60.0;
 /// Chunks embedded per call to the model.
 pub const EMBED_BATCH: usize = 64;
+/// Full re-sweeps `embed_pending` may add for chunks that became pending behind its cursor.
+pub const EMBED_MAX_EXTRA_SWEEPS: usize = 3;
 /// Longest text sent to the model per chunk, in characters.
 pub const EMBED_MAX_CHARS: usize = 2000;
 /// Candidates the vector side contributes, as a multiple of `k`.

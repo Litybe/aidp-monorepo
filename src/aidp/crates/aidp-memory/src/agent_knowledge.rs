@@ -3,7 +3,7 @@
 use crate::agent_roles::{agent_name, domains_for_route};
 use crate::error::Result;
 use crate::models::constants::knowledge::{
-    DOMAIN_WORD_SEPARATOR, HOOK_K, HOOK_QUERY_MAX_CHARS, KNOWLEDGE_HEADING,
+    DOMAIN_WORD_SEPARATOR, HOOK_QUERY_MAX_CHARS, KNOWLEDGE_HEADING,
 };
 use crate::models::enums::{Domain, Route, Source};
 use crate::models::hit::Hit;
@@ -42,7 +42,7 @@ pub fn agent_knowledge(
     };
     let mut query = SearchQuery::new(project, text);
     query.sources = vec![Source::Knowledge];
-    query.k = HOOK_K;
+    query.k = aidp_core::settings::current().memory.hook_k();
     query.domains = domains;
     query.agent_type = Some(agent_type.to_string());
     let hits = retriever.search(&query)?;

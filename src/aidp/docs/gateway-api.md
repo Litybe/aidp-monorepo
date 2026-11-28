@@ -267,7 +267,9 @@ arm having to remember it. Rules, evaluated in order:
    An **unset** `AIDP_UI_TOKEN` therefore makes every route 401 for off-loopback callers.
 5. A loopback caller always passes, by design: the viewer proxies `/api/*` with no token until
    Lot 5b's login page exists, and `aidp gateway <cmd>` is itself a loopback client. A peer address
-   `tiny_http` reports as `None` counts as non-loopback, not loopback.
+   `tiny_http` reports as `None` counts as non-loopback, not loopback. The exemption also needs a
+   `Host` header naming `localhost`, a loopback address or the host of an allowed origin: any other
+   `Host` (a DNS-rebound page) or a missing one is handled as a non-loopback caller.
 
 The token is read from `Authorization: Bearer <t>`, else `X-Aidp-Token`. The `?token=` query
 fallback was removed by LOC-26 (see [Access policy — LOC-26](#access-policy--loc-26)). It is
@@ -411,9 +413,14 @@ answers the next request itself, without spawning a handler thread:
   override or the fallback.
 - This `503` is not LOC-25's `413`: the `413` rejects one request that is too large, the `503`
   rejects a request because too many others are running. The `503` carries no CORS headers and
-  does not drain the body, to keep the saturated path cheap.
-- An SSE connection (`GET /api/events`, `GET /api/sessions/:id/stream`) holds its slot for as long
-  as it stays open.
+  is answered without the body; a refusal for a request that has a body is answered on its own thread, which then drains it.
+- An SSE stream (`GET /api/events`, `GET /api/sessions/:id/stream`) has its own budget of
+  `gateway.max_open_streams` (default `64`, `config.yaml`) concurrent streams and does not consume request slots; past it a new
+  stream gets `503`.
+- At most `gateway.max_live_sessions` (default `32`, `config.yaml`) sessions run at once. Further starts are queued exactly like a
+  busy workspace and replayed when a session ends and on each dispatcher tick, a paused dispatcher included (a pause only stops new claims), never at daemon start.
+  Native-run parallelism (`settings.max_parallel` of a pipeline) is capped by the same `gateway.max_live_sessions`.
+- One-use SSE tokens are capped at `MAX_SSE_TOKENS` (`1024`); minting past it answers `503`.
 - A slot is released when its handler thread finishes, even if the handler panics.
 
 **Bounded bus subscriptions.** Each bus subscriber gets a queue of `SUBSCRIBER_CAPACITY` (`1024`)
@@ -692,9 +699,11 @@ project's Claude transcripts (see `GET /api/projects/:id/claude-sessions`) and s
 `400` if `resumeFrom` is missing, `404` if the id is unknown.
 
 **Read-only plan lane.** Sessions with `permissionMode: "plan"` are admitted on a separate lane that does
-not count against writers: up to 3 run at once (`read-only-ceiling`), even beside a writer on the same
-workspace. A writer launch on a busy workspace is queued with reason `workspace-busy`; a plan launch over
-the ceiling is queued with reason `read-only-ceiling`. The reason is the `reason` field of the queue entry.
+not count against writers: up to `gateway.read_only_sessions` (default 3) run at once (`read-only-ceiling`),
+even beside a writer on the same workspace. A writer launch on a busy workspace is queued with reason
+`workspace-busy`; a plan launch over the ceiling is queued with reason `read-only-ceiling`; a launch the
+lane admits while `gateway.max_live_sessions` sessions already run is queued with reason `global-ceiling`.
+The reason is the `reason` field of the queue entry.
 
 ### `PUT /api/projects/:id`
 
@@ -1008,7 +1017,7 @@ The bucket `key` depends on `groupBy`:
 | `ticket` | the session's `origin.ref`, which is the ticket key (`GH-<n>`) for the sessions of a flow | The literal `"unknown"` for a session with no `origin.ref`. |
 | `model` | the session's `model` | The literal `"unknown"` when the session pinned none. |
 | `stage` | the stage name of the pipeline runs of the tickets that have a session in range | Read from the `run_stages` rows of the runs of the ticket (`runs.feature`); a stage bucket counts stage rows, not sessions. |
-| `route` | the route of the ticket (`code`, `art`, `map`, `doc`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
+| `route` | the route of the ticket (`code`, `art`, `map`, `doc`, `audio`) | The `route` field of the ticket note, else a `route:<name>` label, else guessed from the template id; `"unknown"` otherwise. |
 
 Ordering: `day` buckets sort ascending by key; every other grouping sorts by `totalTokens`
 descending, then by key ascending. A session with no `usage` still counts as one session and still
@@ -1205,7 +1214,7 @@ models:
 (`model_policy.rs`): `aidp run start --stage-model STAGE=TIER` first, then the policy of the ticket's
 route, then the template's `model:`. The stage ids are `prepare`, `plan`, `implement`, `repro`,
 `review`, `verdict`, `fix`, `test`, `report`, `brief`, `generate`, `animate`, `import`, `graph`,
-`rooms`, `write`; the routes `code`, `art`, `map`, `doc`.
+`rooms`, `write`; the routes `code`, `art`, `map`, `doc`, `audio`.
 
 ## Queue endpoints — Lot 4a
 
@@ -1262,7 +1271,7 @@ Gains `sessions.queued` — the total queue depth across every project — along
 |---|---|
 | `GET /api/tickets?status=&service=&source=` | Bare array of public ticket frontmatter (no body), in dequeue order. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` carries `flowSummary` as in the list. |
-| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
+| `GET /api/tickets?status=&service=&source=&limit=&include_done=` | By default the tickets with status `done` or `cancelled`, or carrying the done state label (`aidp:done`), are left out before the `limit` (default 200) is applied, and their notes are not parsed. `include_done=true` returns every ticket as before. A `status` filter naming `done` or `cancelled` also returns them. `GET /api/tickets/:key` still reads a done ticket. Bare array of public ticket frontmatter (no body), in dequeue order. Each element also carries `githubNumber` and `url` (null for a local ticket); `labels` (GitHub labels), `milestone` (`{title, number?, due_on?}`), `route` (`code`, `art`, `map`, `doc`, `audio`) and `flow` are frontmatter fields. `phase` (`dev`, `to-test`, `testing`) and `branch` come from `autopilot`. The tickets in phase `to-test` appear in the order the test lane takes them (manual promotion first, then the oldest), each in a position a `to-test` ticket already had. |
 | `GET /api/tickets/:key` | `{ ticket, body }`; `ticket` has the same fields as a list element. |
 | `POST /api/tickets/sync?source=github` | Mirrors the open issues of `github.repos` now: the work of `aidp ticket sync`. Optional `repo=owner/name`, `limit=N`, `dry_run=1`. `200` the report `{source, repos, created, updated, cancelled, unrouted, triaged, unchanged, labels_pushed, errors, labels_seen, dry_run, duration_ms}`; `400` an unknown `source` or no configured repository; `503` no vault. The daemon also runs it every `github.sync_minutes` and writes the state labels back after each dispatcher tick. |
 | `POST /api/tickets` | Create a local ticket — the body of `aidp ticket new`. |
@@ -1661,6 +1670,8 @@ The ticket workflow engine; see [flows.md](flows.md). One flow run per ticket `K
 | `POST /api/flows/:key/external/:jobId/claim` | `{actor?, hostId?}` | `200` the claimed agent job with its lease. `404` and `409` as in [Agent jobs](#agent-jobs-run-by-a-host). |
 | `POST /api/flows/:key/external/:jobId/heartbeat` | `{claimToken}` | `200` `{leaseExpiresAt, cancelRequested}`. `404` and `409` as in [Agent jobs](#agent-jobs-run-by-a-host). |
 | `POST /api/flows/:key/manual` | `{action, with?}` or `{pipeline, with?, publish?}` | `200`. Runs one extra action or pipeline. `publish` defaults to `false`; non-booleans return `400`. A `done` pipeline with `publish: true` emits `git.push`. |
+
+Each open `inbox[]` item may carry `context?: { from_step, verdict?, spec_issues?, blocked_reason?, escalations?: [{id, decision, reason, stage?}], findings?, summary?, follow_ups? }`: the allow-listed outputs of the latest finished step that has any of them (`from_step` is its id), telling the user why the gate asks and what it fixes. Absent when no such step exists, on budget-held steps and on agent-question items.
 
 A rejected human gate remains current and escalated, including expanded block IDs. Retry creates a fresh inbox entry; Skip returns `409`.
 See [rejected gates](flows.md#rejected-gates).
@@ -2830,9 +2841,9 @@ Published on every change of the holder or of the waiters:
 
 `holder` is `null` when `held` is false.
 
-## Settings — `/api/settings/{routing,budget,models}`
+## Settings — `/api/settings/{routing,budget,models,system}`
 
-The three routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
+The four routes read and write `routing.yaml` (state directory) and `config.yaml` (state directory) of the vault as JSON. **Unlike the rest of the API, the JSON keys are the YAML keys, `snake_case`**, so the page and the files speak the same names; only the reply flags (`reloadRequired`, `changed`) are camelCase. A missing file reads as the defaults; `503 config` when the daemon has no vault.
 
 `PUT` takes a partial body. Every value is checked first: the keys and types against the daemon's own config types, the ranges, the times, the regular expressions and the route, track and tier names. Refused values are reported together, nothing is written, and the answer is `400`:
 
@@ -2843,7 +2854,7 @@ The three routes read and write `routing.yaml` (state directory) and `config.yam
 
 `path` is dotted, with `[i]` for a list index (`rules[2].match.summary_regex`, `repos.pixelhood-art.route`, `models.code.report`). A file that exists but is not valid YAML answers `409 conflict` and is left alone; `GET` answers the same `409` (never the defaults) for the file it reads: `config.yaml` for `budget` and `models`, `routing.yaml` for `routing`.
 
-On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is always `false`: the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" }`. `PUT` is refused in read-only mode (`403`).
+On success the answer is `200` with the same body as `GET`, plus `"reloadRequired": false` and `"changed"` (`false` when the body changed nothing: the file is then not rewritten). `reloadRequired` is `false` for every section but `system` (see below): the dispatcher rereads `config.yaml` on every tick, the model policy is frozen into each run when it starts, and the routing file is read by each sync. A change publishes the SSE event `settings.changed` with `{ "section": "routing" | "budget" | "models" | "system" }`. `PUT` is refused in read-only mode (`403`).
 
 The write is atomic (a `.settings-tmp` file in the same directory, then a rename) and serialized with the other settings writes. `budget` edits patch the lines of `config.yaml` in place, so comments, order and the other sections survive; `routing` and `models` replace only the sections the body carries (`defaults`, `rules`, `repos` / the `models:` block), keep the rest of the file, and lose the comments inside a replaced section. A section whose content is unchanged is not touched.
 
@@ -2875,13 +2886,101 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 ```json
 {
   "models": { "code": { "report": "haiku", "review": "sonnet" }, "art": { "review": "sonnet" } },
-  "routes": ["code", "art", "map", "doc"],
+  "routes": ["code", "art", "map", "doc", "audio"],
   "stages": ["prepare", "plan", "implement", "repro", "review", "verdict", "fix", "test", "report", "brief", "generate", "animate", "import", "graph", "rooms", "write"],
   "tiers": ["haiku", "sonnet", "opus", "fable"]
 }
 ```
 
 `routes`, `stages` and `tiers` list the usual words and are read-only. `PUT` body: `{ "models": { "<route>": { "<stageId>": "<tier>" } } }`; it replaces the whole policy (an empty object or `null` removes the `models:` block). The route must be one of `routes`, a stage id any `[A-Za-z0-9_-]+` name, the tier one of `tiers`.
+
+### `GET /api/settings/system`
+
+```json
+{ "system": <effective settings: the file after clamping>, "defaults": <the built-in defaults, same shape>, "limits": {...}, "unknown": ["gateway.max_live_sesions"] }
+```
+
+`system` and `defaults` have the seven top-level keys of `config.yaml` that tune the daemon, each an object of scalar fields (`memory.source_weights` is one nested object of numbers): `programs`, `network`, `gateway`, `agents`, `doctor_tuning`, `memory`, `caches`. Both objects are identical on a vault whose `config.yaml` sets none of them:
+
+```json
+{
+  "agents": {
+    "distill_model": "haiku",
+    "distill_timeout_seconds": 180,
+    "embedding_model": "potion-multilingual-128M",
+    "hook_deadline_seconds": 8,
+    "pr_fix_model": "sonnet"
+  },
+  "caches": {
+    "catalog_ttl_seconds": 30,
+    "memory_ttl_seconds": 10,
+    "merge_probe_interval_ms": 600000,
+    "pr_rules_ttl_ms": 3600000,
+    "pr_status_ttl_ms": 20000,
+    "squad_ttl_ms": 120000,
+    "swr_max_entries": 256,
+    "template_catalog_refresh_ms": 300000,
+    "ticket_pr_ttl_seconds": 30,
+    "worktrees_ttl_seconds": 20
+  },
+  "doctor_tuning": {
+    "investigation_retry_delay_ms": 900000,
+    "max_investigation_failures": 2,
+    "max_transient_retries": 2,
+    "max_transient_retries_per_ticket": 6,
+    "min_confidence": 0.7,
+    "retry_backoff_base_ms": 120000,
+    "tick_seconds": 60,
+    "unity_heartbeat_stale_seconds": 300,
+    "waiting_external_minutes": 30
+  },
+  "gateway": {
+    "action_timeout_seconds": 300,
+    "agent_job_timeout_minutes": 90,
+    "git_push_timeout_seconds": 900,
+    "max_live_sessions": 32,
+    "max_open_streams": 64,
+    "read_only_sessions": 3,
+    "unity_refresh_timeout_seconds": 660
+  },
+  "memory": {
+    "busy_timeout_ms": 5000,
+    "code_max_chars": 1800,
+    "dedup_similarity": 0.55,
+    "hook_k": 12,
+    "hook_max_chars": 9000,
+    "markdown_max_chars": 1200,
+    "markdown_overlap_chars": 150,
+    "max_file_bytes": 1000000,
+    "mmr_lambda": 0.7,
+    "source_weights": {
+      "bible": 1.2,
+      "code": 1.0,
+      "doc": 1.0,
+      "knowledge": 0.9,
+      "memory": 1.5,
+      "ticket": 0.7
+    },
+    "stale_after_days": 60,
+    "vector_cache_idle_minutes": 10,
+    "vector_cache_max_bytes": 268435456,
+    "vector_cache_max_matrices": 4
+  },
+  "network": {
+    "connect_timeout_seconds": 10,
+    "long_read_timeout_seconds": 900,
+    "read_timeout_seconds": 30,
+    "write_timeout_seconds": 30
+  },
+  "programs": {
+    "gh": "gh",
+    "git": "git",
+    "powershell": "powershell"
+  }
+}
+```
+
+`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` when the update changed a `network.*` field (read only when the daemon starts) or `agents.embedding_model` (held by the running embedding service): restart the daemon. The settings are installed at once after the write; a manual edit of `config.yaml` is picked up at the next dispatcher tick, and an invalid file keeps the last valid system settings. `system` in the answers is the effective value: the file passed through the accessors, so a stored `max_live_sessions: 0` reads `1`. `unknown` lists the keys of the system sections of `config.yaml` that no setting has (`["gateway.max_live_sesions"]`, `[]` when none); they are ignored and logged once per edit. The `programs` section is read-only over HTTP: a `PUT` whose `programs` values differ from the current ones is refused with `400`, one issue per key at path `programs.<key>` and message `read-only over HTTP: edit config.yaml` (an unchanged `programs` object may be echoed back). Values are validated before anything is written, `400` with path `<section>.<field>`: every number must be finite and >= 0 (`memory.source_weights.*` included), at least its minimum, refused with `must be at least <min>`, and at most its maximum, refused with `must be at most <max>` (see `limits`); `memory.markdown_overlap_chars` must be smaller than the `markdown_max_chars` of the merged result, refused at path `memory.markdown_overlap_chars` with `must be smaller than markdown_max_chars`; `doctor_tuning.min_confidence`, `memory.mmr_lambda` and `memory.dedup_similarity` must lie in 0..=1; `agents.pr_fix_model` and `agents.distill_model` must be non-empty, without whitespace or control characters and must not start with `-`; `agents.embedding_model` follows the same rules and is a folder name: no `/`, `\`, `:`, and not `.` or `..`. `programs.*` apply to every git / gh / powershell spawn of the daemon and the CLI, at the next apply of `config.yaml`; they are read-only over HTTP and there is no integrity boundary against a process that can write the state directory. Every CLI command applies the vault's settings early (from `AIDP_VAULT` or the `~/.aidp/config.json` pointer); `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`. `GET` and the `PUT` answer carry a third object `limits`, shaped like `system` with `{ "min": <n>, "max": <n> }` in place of every numeric field (text fields and `programs` are absent), e.g. `"limits": { "gateway": { "action_timeout_seconds": { "min": 5, "max": 604800 } }, "agents": { "hook_deadline_seconds": { "min": 1, "max": 30 } }, "memory": { "source_weights": { "ticket": { "min": 0.0, "max": 1000.0 } } } }`. Minimums: 1, except `memory.max_file_bytes` 65536, `memory.markdown_max_chars` / `code_max_chars` / `hook_max_chars` 200, `memory.busy_timeout_ms` 100, `memory.vector_cache_max_bytes` 1048576, `network.connect_timeout_seconds` 2, `network.read_timeout_seconds` / `write_timeout_seconds` 5, `network.long_read_timeout_seconds` 30, `gateway.action_timeout_seconds` / `git_push_timeout_seconds` / `unity_refresh_timeout_seconds` 5, `agents.distill_timeout_seconds` 5; 0 for the two retry counts, `markdown_overlap_chars`, ratios and weights. Maxima: `*_seconds` 604800 (`agents.hook_deadline_seconds` 30), `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500, counts 10000, `*_chars` / `*_bytes` 1099511627776, weights 1000; a stored value above its maximum is clamped when read.
 
 ### `GET /api/settings/routing`
 
@@ -2899,7 +2998,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 }
 ```
 
-Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
+Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`, `audio`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
 
 ## Provider settings — `/api/settings/providers`
 

@@ -48,9 +48,9 @@ Un seul compte par fournisseur : ne pas aider a en creer plusieurs chez le meme 
 1. Annoncer puis `free-llm service install` (demarrage a l'ouverture de session, Windows supporte). Controler : `free-llm status` ; `free-llm models` doit lister des modeles prets. Dashboard : `http://localhost:4000`. Sans service : `free-llm start --daemon`.
 2. Test de la chaine Claude Code -> routeur, dans un terminal jetable, sans afficher la cle :
 ```powershell
-$env:ANTHROPIC_BASE_URL='http://127.0.0.1:4000'; $env:ANTHROPIC_AUTH_TOKEN=(Get-Content "$env:USERPROFILE\.free-llm\config.json" -Raw | ConvertFrom-Json).api_key; claude -p "bonjour"; Remove-Item Env:ANTHROPIC_BASE_URL, Env:ANTHROPIC_AUTH_TOKEN
+$env:ANTHROPIC_BASE_URL='http://127.0.0.1:4000'; $h=if($env:FREE_LLM_HOME){$env:FREE_LLM_HOME}else{"$env:USERPROFILE\.free-llm"}; $env:ANTHROPIC_AUTH_TOKEN=(Get-Content "$h\config.json" -Raw | ConvertFrom-Json).api_key; claude -p "bonjour"; Remove-Item Env:ANTHROPIC_BASE_URL, Env:ANTHROPIC_AUTH_TOKEN
 ```
-Une reponse = OK. (La cle du routeur `fllm-...` est aussi visible avec `free-llm config` : ne pas la relayer dans le chat.)
+Une reponse = OK. (Le routeur lit `FREE_LLM_HOME` s'il est defini, sinon `~/.free-llm`.) (La cle du routeur `fllm-...` est aussi visible avec `free-llm config` : ne pas la relayer dans le chat.)
 
 ## Phase 4 - Gemini CLI
 
@@ -80,8 +80,9 @@ Procedure : 1) lancer le script ci-dessous avec `$Apply=$false` (montre ce qui s
 $ErrorActionPreference = 'Stop'
 $Apply = $false; $Replace = $false
 $cfgPath = Join-Path $env:USERPROFILE '.aidp\config.json'
-$key = (Get-Content (Join-Path $env:USERPROFILE '.free-llm\config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).api_key
-if (-not $key) { throw 'api_key introuvable dans ~/.free-llm/config.json' }
+$h = if ($env:FREE_LLM_HOME) { $env:FREE_LLM_HOME } else { Join-Path $env:USERPROFILE '.free-llm' }
+$key = (Get-Content (Join-Path $h 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).api_key
+if (-not $key) { throw "api_key introuvable dans $h\config.json" }
 $raw = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw -Encoding UTF8 } else { '' }
 $cfg = if ($raw -and $raw.Trim()) { $raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 function Put($o, $n, $v) { if ($o.PSObject.Properties[$n]) { $o.$n = $v } else { Add-Member -InputObject $o -NotePropertyName $n -NotePropertyValue $v } }

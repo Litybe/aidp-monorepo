@@ -25,7 +25,7 @@ use std::path::PathBuf;
 fn stage_name_strategy() -> impl Strategy<Value = String> {
     prop::string::string_regex("[a-z][a-z0-9_]{0,11}")
         .expect("regex is valid")
-        .prop_map(|name| name.to_string())
+        .prop_map(|name| name)
 }
 
 /// Create a stage with a given name and default fields.
