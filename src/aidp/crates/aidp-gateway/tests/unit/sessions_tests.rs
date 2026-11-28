@@ -1832,3 +1832,49 @@ fn prompt_and_inputs_live_in_cold_storage_and_leave_with_the_session() {
         .unwrap();
     assert_eq!(cold, 0);
 }
+
+fn detail_session(
+    manager: &SessionManager,
+    id: &str,
+    status: SessionStatus,
+    ended_days_ago: i64,
+    pinned: bool,
+) {
+    let mut record = sample_record();
+    record.id = id.to_string();
+    record.status = status;
+    record.pinned = pinned;
+    let ended = chrono::Utc::now() - chrono::Duration::days(ended_days_ago);
+    record.started_at = ended.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    record.ended_at = status
+        .is_final()
+        .then(|| ended.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    crate::session_db::save(&manager.database, &record).unwrap();
+    std::fs::write(manager.events_file(id), "{}\n").unwrap();
+}
+
+#[test]
+fn old_final_sessions_lose_their_detail_but_stay_listed() {
+    let workspace = TempWorkspace::new("session-retention");
+    let manager = SessionManager::load_with_runner(
+        &workspace.child("state"),
+        Arc::new(Bus::new()),
+        Arc::new(Projects::load(&workspace.child("state"))),
+        Arc::new(aidp_core::process_runner::ScriptedProcessRunner::new()),
+    );
+    let old = SESSION_DETAIL_RETENTION_DAYS + 1;
+    detail_session(&manager, "old", SessionStatus::Done, old, false);
+    detail_session(&manager, "recent", SessionStatus::Done, 1, false);
+    detail_session(&manager, "live", SessionStatus::Running, old, false);
+    detail_session(&manager, "pinned", SessionStatus::Done, old, true);
+    manager.purge_old_details();
+    let purged = crate::session_db::get(&manager.database, "old").unwrap();
+    assert!(purged.prompt.is_empty() && purged.inputs.is_none());
+    assert!(!manager.events_file("old").exists());
+    assert_eq!(manager.query(&SessionQuery::default()).len(), 4);
+    for kept in ["recent", "live", "pinned"] {
+        let record = crate::session_db::get(&manager.database, kept).unwrap();
+        assert!(!record.prompt.is_empty(), "{kept}");
+        assert!(manager.events_file(kept).exists(), "{kept}");
+    }
+}

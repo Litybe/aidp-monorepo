@@ -44,3 +44,9 @@ pub const INSERT_TRANSITION: &str = "INSERT INTO transitions (kind, entity, seq,
 SELECT ?1, rowid, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND entity = sessions.rowid), 0) + 1, ?3, ?4, ?5 FROM sessions WHERE id = ?2";
 pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2) ORDER BY seq";
 pub const DELETE_TRANSITIONS: &str = "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT rowid FROM sessions WHERE id = ?2)";
+/// Days after `ended_at` before a final session loses its prompt, inputs, journal and events.
+pub const SESSION_DETAIL_RETENTION_DAYS: i64 = 30;
+/// Most sessions whose detail one start purges.
+pub const SESSION_PURGE_BATCH: usize = 200;
+/// Final, unpinned sessions ended before `?1` that still hold cold detail, oldest first; `started_at` bounds the scan with `sessions_recent`.
+pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE started_at < ?1 AND is_final = 1 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 AND EXISTS (SELECT 1 FROM session_cold WHERE session = sessions.rowid) ORDER BY started_at LIMIT ?2";

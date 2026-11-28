@@ -199,6 +199,25 @@ pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
     })
 }
 
+/// Drops the cold row and the journal of up to `limit` final, unpinned sessions ended before `cutoff`, keeping their `sessions` rows; returns their ids.
+pub fn purge_details(
+    database: &StateDb,
+    cutoff: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<String>> {
+    database.write(|transaction| {
+        let ids = transaction
+            .prepare_cached(SELECT_PURGEABLE_SESSIONS)?
+            .query_map(params![cutoff, limit as i64], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in &ids {
+            transaction.execute(DELETE_SESSION_COLD, [id])?;
+            transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
+        }
+        Ok(ids)
+    })
+}
+
 pub fn count(database: &StateDb) -> usize {
     database
         .read(
