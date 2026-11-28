@@ -412,7 +412,7 @@
       "window": 200000
     },
     "costUsd": 0.05,
-    "effectivePermissionMode": "acceptEdits",
+    "effectivePermissionMode": "accept_edits",
     "eventCount": 20,
     "lastText": "All done.",
     "model": "claude-sonnet-5",
@@ -449,7 +449,7 @@
     {
       "kind": "system",
       "model": "claude-sonnet-5",
-      "permissionMode": "acceptEdits",
+      "permissionMode": "accept_edits",
       "sessionId": "full-session-id",
       "subtype": "init",
       "tools": [

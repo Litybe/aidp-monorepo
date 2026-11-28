@@ -57,14 +57,14 @@ const ASK_STAGE: &str = "ask";
 const AFTER_STAGE: &str = "after";
 const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
 const AUTONOMOUS_ENABLED: &str = "1";
-const BYPASS_MODE: &str = "bypassPermissions";
+const BYPASS_MODE: &str = "bypass";
 const AUTO_MODE: &str = "auto";
-const DEFAULT_MODE: &str = "default";
+const DEFAULT_MODE: &str = "ask";
 const EXPLICIT_PERMISSIONS_TEST: &str = "native-permissions-explicit";
 const REFUSED_OVERRIDE_TEST: &str = "native-permissions-explicit-refused";
 const MODEL_OVERRIDE_TEST: &str = "native-model-effort-overrides";
 const HEADLESS_TEST: &str = "native-permissions-headless";
-const DONT_ASK_MODE: &str = "dontAsk";
+const DONT_ASK_MODE: &str = "deny_unlisted";
 const MALFORMED_REPLY: &str = "not json";
 const FAILED_DRAFT_SESSIONS: usize = 2;
 const SESSIONS_FROM_THE_RETRY: usize = 3;
@@ -1162,7 +1162,7 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
     }
 }
 
-/// A headless run asks `dontAsk` with the vault root added, through a restart and a retry.
+/// A headless run asks `deny_unlisted` with the vault root added, through a restart and a retry.
 #[test]
 fn permissions_a_headless_run_never_prompts_through_a_restart_and_a_retry() {
     let draft_sessions = Arc::new(AtomicUsize::new(0));

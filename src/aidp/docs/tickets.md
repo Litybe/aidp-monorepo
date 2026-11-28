@@ -303,7 +303,7 @@ dispatcher:
   test_slots: 1     # test lane: test flows at once per project (main checkout, Unity editor)
   bug_slots: 1      # bug lane: bug tickets at once, beside the dev lane (never a dev slot)
   tick_seconds: 60
-  permission_mode: acceptEdits
+  permission_mode: accept_edits
   auto_approve_gates: [pr]       # "*" for all; other gates block the ticket (gate:<stage>)
   max_attempts: 2
   gate_timeout_hours: 12

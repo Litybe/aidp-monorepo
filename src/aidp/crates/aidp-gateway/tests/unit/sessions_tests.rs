@@ -70,6 +70,20 @@ fn validate_effort_error_names_all_values() {
     }
 }
 
+/// The pre-neutral spellings still validate and launch the same mode, recorded under the neutral name.
+#[test]
+fn legacy_permission_mode_spellings_validate_and_resolve() {
+    for (legacy, mode) in [
+        ("default", PermissionMode::Default),
+        ("acceptEdits", PermissionMode::AcceptEdits),
+        ("bypassPermissions", PermissionMode::Bypass),
+        ("dontAsk", PermissionMode::DontAsk),
+    ] {
+        assert!(validate_permission_mode(legacy).is_ok(), "{legacy}");
+        assert_eq!(launch_permission_mode(Some(legacy), false).unwrap(), mode);
+    }
+}
+
 #[test]
 fn validate_permission_mode_error_names_all_values() {
     let e = validate_permission_mode("turbo").unwrap_err().to_string();

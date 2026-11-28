@@ -408,7 +408,7 @@ The frozen launch request makes retries idempotent across gateway restarts.
 The ticket snapshot supplies project lookup and action context without requiring a local ticket note.
 Worktrees and branches use the execution key; the PR is resolved from the original ticket key.
 A flow policy applies to each pipeline step, including human questions and gate approvals.
-With `policy.headless: true`, every session the flow starts runs without a permission prompt, retries and native stage sessions included: Claude runs `dontAsk` unless the policy names another mode.
+With `policy.headless: true`, every session the flow starts runs without a permission prompt, retries and native stage sessions included: Claude runs `deny_unlisted` (`dontAsk`) unless the policy names another mode.
 A tool call the provider's allowlist does not grant is denied at once instead of waiting for a human; see the [host API contract](gateway-api.md#host-integration).
 Native runs waiting at a gate remain active from the flow's perspective until a human resolves that gate.
 See the [host API contract](gateway-api.md#host-integration).

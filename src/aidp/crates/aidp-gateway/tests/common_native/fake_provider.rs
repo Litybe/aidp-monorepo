@@ -32,7 +32,7 @@ const STREAM: &str = include_str!("../fixtures/fake_provider/stream.jsonl");
 const SUMMARY: &str = "Scripted reply.";
 const OUTPUT_CONTENT: &str = "scripted output\n";
 const HANG: Duration = Duration::from_secs(600);
-const BYPASS_MODE: &str = "bypassPermissions";
+const BYPASS_MODE: &str = "bypass";
 const PERMISSION_MODE_FIELD: &str = "permissionMode";
 
 #[path = "behaviour.rs"]

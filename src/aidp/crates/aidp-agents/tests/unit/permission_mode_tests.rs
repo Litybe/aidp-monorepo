@@ -1,6 +1,14 @@
 use super::*;
 
 const WIRE_STRINGS: [&str; 6] = [
+    "ask",
+    "accept_edits",
+    "plan",
+    "bypass",
+    "deny_unlisted",
+    "auto",
+];
+const LEGACY_STRINGS: [&str; 6] = [
     "default",
     "acceptEdits",
     "plan",
@@ -19,6 +27,17 @@ fn parse_accepts_exactly_the_wire_strings() {
         assert_eq!(serde_json::to_value(mode).unwrap(), wire);
     }
     assert_eq!(PermissionMode::parse(UNKNOWN_MODE), None);
+}
+
+/// Each legacy spelling parses and deserializes to its mode, which then emits the neutral name.
+#[test]
+fn legacy_strings_are_accepted_as_aliases() {
+    for (mode, legacy) in PermissionMode::ALL.into_iter().zip(LEGACY_STRINGS) {
+        assert_eq!(mode.legacy_wire_str(), legacy);
+        assert_eq!(PermissionMode::parse(legacy), Some(mode));
+        let parsed: PermissionMode = serde_json::from_value(legacy.into()).unwrap();
+        assert_eq!(parsed, mode);
+    }
 }
 
 /// Only a non-headless default or acceptEdits asks; a headless dontAsk refuses.

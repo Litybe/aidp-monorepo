@@ -101,7 +101,7 @@ pub enum Op {
         inputs: Vec<String>,
         #[arg(long)]
         prompt: Option<String>,
-        /// default | acceptEdits | bypassPermissions | plan
+        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
         #[arg(long)]
         permission_mode: Option<String>,
         #[arg(long)]

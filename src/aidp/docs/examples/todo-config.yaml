@@ -5,7 +5,7 @@
 dispatcher:
   slots: 5                      # tickets in-progress at once, across every service
   tick_seconds: 60
-  permission_mode: bypassPermissions
+  permission_mode: bypass
   model: claude-sonnet-5
   auto_approve_gates: [pr]      # "*" approves every gate; anything else blocks the ticket (blocked: gate:<stage>)
   max_attempts: 2

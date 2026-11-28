@@ -56,18 +56,14 @@ pub struct Dispatcher {
 
 /// True when claude reported another permission mode than the preferred one that was asked.
 pub fn permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    asked == PermissionMode::STAGE_PREFERRED
-        && observed.is_some_and(|mode| mode != asked.as_wire_str())
+    asked == PermissionMode::STAGE_PREFERRED && observed.is_some_and(|mode| !asked.is_named(mode))
 }
 
 fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<PermissionMode>> {
     requested
         .map(|requested| {
             crate::sessions::validate_permission_mode(requested)?;
-            PermissionMode::ALL
-                .into_iter()
-                .find(|mode| mode.as_wire_str() == requested)
-                .ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
+            PermissionMode::parse(requested).ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
         })
         .transpose()
 }
@@ -95,13 +91,13 @@ pub fn stage_add_dirs(run_dir: &Path, vault_root: Option<&Path>, headless: bool)
 }
 
 fn explicit_permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    observed.is_some_and(|mode| mode != asked.as_wire_str())
+    observed.is_some_and(|mode| !asked.is_named(mode))
 }
 
 /// What to append to a failure reason when claude ran a session under another mode than asked.
 pub fn permission_note(asked: PermissionMode, observed: Option<&str>) -> String {
     match observed {
-        Some(mode) if mode != asked.as_wire_str() => format!(
+        Some(mode) if !asked.is_named(mode) => format!(
             " (claude ran the session in `{mode}` permission mode instead of `{}`: check the permission policy that applies to claude)",
             asked.as_wire_str()
         ),
