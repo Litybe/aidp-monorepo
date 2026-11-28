@@ -156,6 +156,14 @@ fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
     let stopped = first.manager.get(&id).unwrap();
     assert_eq!(stopped.status, SessionStatus::Queued);
     assert!(stopped.resumed && stopped.ended_at.is_none());
+    wait_until(
+        || {
+            events_of(&first, UPDATED)
+                .iter()
+                .any(|event| event["data"]["status"] == "queued")
+        },
+        "the queued update",
+    );
     let update = events_of(&first, UPDATED).pop().unwrap();
     assert_eq!(update["data"]["status"], "queued");
     assert_eq!(update["data"]["resumed"], true);
