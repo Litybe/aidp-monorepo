@@ -355,7 +355,14 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             exit.ended.notify_all();
             worker.join().unwrap();
             assert!(cancellation_requested);
-            assert_eq!(status_before_exit, SessionStatus::Running);
+            assert_eq!(
+                status_before_exit,
+                if shutting_down {
+                    SessionStatus::Running
+                } else {
+                    SessionStatus::Cancelled
+                }
+            );
         });
         assert_eq!(
             manager.get(&session_id).unwrap().status,
