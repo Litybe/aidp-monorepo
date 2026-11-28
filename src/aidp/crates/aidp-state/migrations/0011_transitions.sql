@@ -16,7 +16,8 @@ CREATE TABLE sessions_new (
     ticket_key TEXT,
     workspace_key TEXT NOT NULL,
     cost_usd REAL,
-    data TEXT NOT NULL
+    data TEXT NOT NULL,
+    detail_purged INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT INTO sessions_new (num, id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) SELECT rowid, id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data FROM sessions;
@@ -29,6 +30,7 @@ CREATE INDEX sessions_project ON sessions (project_id, started_at DESC);
 CREATE INDEX sessions_ticket ON sessions (ticket_key, started_at DESC) WHERE ticket_key IS NOT NULL;
 CREATE INDEX sessions_open ON sessions (started_at DESC) WHERE is_final = 0;
 CREATE INDEX sessions_workspace ON sessions (workspace_key) WHERE archived = 0;
+CREATE INDEX sessions_purgeable ON sessions (ended_at) WHERE is_final = 1 AND detail_purged = 0;
 
 CREATE TABLE transitions (
     kind INTEGER NOT NULL,

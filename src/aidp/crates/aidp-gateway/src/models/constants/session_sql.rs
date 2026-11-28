@@ -49,5 +49,6 @@ pub const DELETE_TRANSITIONS: &str =
 pub const SESSION_DETAIL_RETENTION_DAYS: i64 = 30;
 /// Most sessions whose detail one start purges.
 pub const SESSION_PURGE_BATCH: usize = 200;
-/// Final, unpinned sessions ended before `?1` that still hold cold detail, oldest first; `started_at` bounds the scan with `sessions_recent`.
-pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE started_at < ?1 AND is_final = 1 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 AND EXISTS (SELECT 1 FROM session_cold WHERE session = sessions.num) ORDER BY started_at LIMIT ?2";
+/// Final, unpinned sessions ended before `?1` whose detail is not purged yet, oldest first; `sessions_purgeable` serves it.
+pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE is_final = 1 AND detail_purged = 0 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 ORDER BY ended_at LIMIT ?2";
+pub const MARK_DETAIL_PURGED: &str = "UPDATE sessions SET detail_purged = 1 WHERE id = ?1";
