@@ -199,7 +199,9 @@ fn a_cli_handle_and_a_daemon_handle_see_each_others_run_writes() {
 
     let unsettled = list_unsettled(&daemon).unwrap();
     assert_eq!(unsettled.len(), 1);
-    assert_eq!(unsettled[0].state.pending_gate.as_deref(), Some("plan"));
+    assert_eq!(unsettled[0].run_id, RUN_ID);
+    let stored = find(&daemon, RUN_ID).unwrap().unwrap();
+    assert_eq!(stored.state.pending_gate.as_deref(), Some("plan"));
     assert_eq!(revision(&daemon, RUN_ID).unwrap().unwrap(), before + 1);
 }
 
@@ -801,5 +803,231 @@ fn every_listing_returns_the_stored_runs_with_their_views_and_columns() {
             .as_deref()
             .map(|text| json_of(Some(text))["request"]["projectId"].clone()),
         Some(serde_json::json!("p"))
+    );
+}
+
+const RUNS_BYTES_PROBE: &str = "CREATE TEMP TABLE runs_log (tbl TEXT NOT NULL, bytes INTEGER NOT NULL); \
+CREATE TEMP TRIGGER runs_log_insert AFTER INSERT ON main.runs BEGIN INSERT INTO runs_log VALUES ('runs', length(CAST(new.data AS BLOB)) + COALESCE(length(CAST(new.native AS BLOB)), 0)); END; \
+CREATE TEMP TRIGGER runs_log_update AFTER UPDATE ON main.runs BEGIN INSERT INTO runs_log VALUES ('runs', length(CAST(new.data AS BLOB)) + COALESCE(length(CAST(new.native AS BLOB)), 0)); END";
+const RUNS_BYTES_REPORT: &str = "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM runs_log";
+
+#[test]
+fn a_native_run_with_launch_data_writes_few_bytes_to_the_runs_table_per_stage_change() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let mut run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    run.stages = (0..6)
+        .map(|index| StageState {
+            name: format!("stage{index}"),
+            ..Default::default()
+        })
+        .collect();
+    let launch = format!(
+        "{{\"runId\":\"{RUN_ID}\",\"status\":\"running\",\"request\":{{\"projectId\":\"p\",\"templateId\":\"dev\",\"inputs\":{{\"prompt\":\"{}\"}}}}}}",
+        "y".repeat(8000)
+    );
+    save_in(
+        &database,
+        &run,
+        Some(&NativeColumns {
+            status: "running".into(),
+            is_final: false,
+            ended_at: None,
+            json: launch.clone(),
+        }),
+    )
+    .unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute_batch(RUNS_BYTES_PROBE)?))
+        .unwrap();
+    for index in 0..6 {
+        update_native(&database, RUN_ID, |fresh, view| {
+            fresh.stages[index].status = StageStatus::Success;
+            let mut next = json_of(view);
+            next["done"] = serde_json::json!(index);
+            Ok((
+                NativeColumns {
+                    status: "running".into(),
+                    is_final: false,
+                    ended_at: None,
+                    json: next.to_string(),
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+    let (writes, bytes): (i64, i64) =
+        database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(RUNS_BYTES_REPORT, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
+            })
+            .unwrap();
+
+    assert_eq!(writes, 6);
+    assert!(bytes < 8000, "{bytes} bytes written to runs");
+    let found = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(
+        json_of(found.native.as_deref())["request"]["inputs"]["prompt"],
+        "y".repeat(8000)
+    );
+    assert_eq!(
+        found.state.inputs["prompt"],
+        serde_json::json!("x".repeat(2000))
+    );
+}
+
+const HOT_TEXT: &str = "SELECT data, native FROM runs WHERE run_id = ?1";
+const COLD_ROWS: &str = "SELECT COUNT(*) FROM run_cold";
+const COLD_TEXT: &str =
+    "SELECT request, state FROM run_cold c JOIN runs r ON r.num = c.run WHERE r.run_id = ?1";
+
+fn hot_text(database: &StateDb, run_id: &str) -> (String, Option<String>) {
+    database
+        .read(|connection| {
+            Ok(connection.query_row(HOT_TEXT, [run_id], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn the_launch_data_sits_in_the_cold_row_and_never_in_the_hot_columns() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    let native = native_with_request(RUN_ID, "running", false, 1);
+    save_in(&database, &run, Some(&native)).unwrap();
+
+    let (data, hot_native) = hot_text(&database, RUN_ID);
+    for cold_key in ["\"inputs\"", "\"plan\":[[", "\"init_warnings\""] {
+        assert!(!data.contains(cold_key), "{cold_key} stayed hot: {data}");
+    }
+    assert!(!hot_native.unwrap().contains("launch text"));
+    let (request, state): (String, String) = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    assert_eq!(json_of(Some(&request)), json_of(Some(LAUNCH_REQUEST)));
+    assert_eq!(json_of(Some(&state))["init_warnings"][0], "warned");
+}
+
+#[test]
+fn a_plain_save_and_a_stage_change_keep_the_cold_request_and_write_it_once() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    save_in(
+        &database,
+        &run,
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute_batch(
+                "CREATE TEMP TABLE cold_writes (n INTEGER); CREATE TEMP TRIGGER cold_updated AFTER UPDATE ON main.run_cold BEGIN INSERT INTO cold_writes VALUES (1); END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    save_in(&database, &run, None).unwrap();
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.stages[0].status = StageStatus::Success;
+        let mut next = json_of(view);
+        next["marker"] = serde_json::json!(2);
+        Ok((
+            NativeColumns {
+                json: next.to_string(),
+                ..native_with_request(RUN_ID, "running", false, 2)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let writes: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM cold_writes", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(writes, 0);
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    let view = json_of(record.native.as_deref());
+    assert_eq!(view["marker"], 2);
+    assert_eq!(view["request"], json_of(Some(LAUNCH_REQUEST)));
+    assert_eq!(record.state.stages[0].status, StageStatus::Success);
+    assert_eq!(record.state.plan, run.plan);
+    assert_eq!(record.state.inputs, run.inputs);
+}
+
+#[test]
+fn a_changed_request_or_a_late_snapshot_rewrites_the_cold_row_and_deleting_a_run_drops_it() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &heavy_state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.knowledge_snapshot = Some(Default::default());
+        fresh.knowledge_snapshot.as_mut().unwrap().entries = vec!["note.md".into()];
+        let next = json_of(view).to_string().replace("\"dev\"", "\"changed\"");
+        Ok((
+            NativeColumns {
+                json: next,
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(
+        json_of(record.native.as_deref())["request"]["templateId"],
+        "changed"
+    );
+    assert_eq!(
+        record.state.knowledge_snapshot.unwrap().entries,
+        ["note.md"]
+    );
+    database
+        .write(|transaction| {
+            Ok(transaction.execute("DELETE FROM runs WHERE run_id = ?1", [RUN_ID])?)
+        })
+        .unwrap();
+    let rows: i64 = database
+        .read(|connection| Ok(connection.query_row(COLD_ROWS, [], |row| row.get(0))?))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_summary_listing_reads_no_state_document_and_still_shows_the_run() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &heavy_state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute("UPDATE runs SET data = 'not json'", [])?))
+        .unwrap();
+    assert!(list(&database, &RunFilter::default()).unwrap().is_empty());
+    let summaries = list_summaries(&database, &RunFilter::default()).unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].run_id, RUN_ID);
+    assert_eq!(summaries[0].status, "running");
+    assert_eq!(
+        json_of(summaries[0].native.as_deref())["request"]["templateId"],
+        "dev"
+    );
+    assert_eq!(
+        find_summary(&database, RUN_ID).unwrap().unwrap().run_id,
+        RUN_ID
     );
 }

@@ -24,10 +24,6 @@ pub const STATUS_FINAL_DONE: &str = "done";
 /// Native status written for a failed run row with no daemon view.
 pub const STATUS_FINAL_FAILED: &str = "failed";
 
-/// Columns read back for a run.
-pub const RUN_COLUMNS: &str =
-    "run_id, data, native, status, is_final, revision, updated_at_ms, pixellab, pixellab_balance";
-
 pub const UPSERT_RUN: &str = "INSERT INTO runs (run_id, pipeline_id, repo, feature, mode, route_input, run_dir, workspace_root, vault_root, status, is_final, workflow_run_id, started_at, started_at_ms, updated_at_ms, ended_at_ms, revision, cost_usd, tokens_billable, data, native) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17, ?18, ?19, ?20) \
 ON CONFLICT(run_id) DO UPDATE SET pipeline_id = excluded.pipeline_id, repo = excluded.repo, feature = excluded.feature, mode = excluded.mode, route_input = excluded.route_input, run_dir = excluded.run_dir, workspace_root = excluded.workspace_root, vault_root = excluded.vault_root, status = excluded.status, is_final = excluded.is_final, workflow_run_id = excluded.workflow_run_id, started_at = excluded.started_at, started_at_ms = excluded.started_at_ms, updated_at_ms = excluded.updated_at_ms, ended_at_ms = excluded.ended_at_ms, revision = runs.revision + 1, cost_usd = excluded.cost_usd, tokens_billable = excluded.tokens_billable, data = excluded.data, native = COALESCE(excluded.native, runs.native)";
@@ -67,11 +63,7 @@ pub const MARK_SETTLED_SEEN: &str =
 pub const UNSETTLED_CLAUSE: &str = "native IS NOT NULL AND (is_final = 0 OR settled_seen = 0)";
 /// Marks final runs of a listing as reported.
 pub const MARK_REPORTED: &str = "UPDATE runs SET settled_seen = 1 WHERE run_id = ?1";
-/// The stored state document of a run.
-pub const SELECT_RUN_DATA: &str = "SELECT data FROM runs WHERE run_id = ?1";
 /// `legacy_documents.kind` of the original files of an imported run.
 pub const LEGACY_KIND_RUN: &str = "run";
 /// Keeps the original text of a legacy file next to the row imported from it.
 pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";
-/// The stored state document and daemon view of a run.
-pub const SELECT_RUN_DATA_AND_NATIVE: &str = "SELECT data, native FROM runs WHERE run_id = ?1";
