@@ -18,7 +18,7 @@ transaction, then runs the effects. A refused event changes nothing.
 
 `DaemonRestarted { resumable }` on a live session that was not resumed moves it to `queued` with `resumed`
 set when `resumable` is true; a second time, or `resumable: false`, it ends `orphaned`. `SessionManager`
-feeds `resumable: true` only from a clean stop, once the agent has exited, and only for a free-standing
+feeds `resumable: true` only from a clean stop, once the stop itself killed the agent and saw it exit, and only for a free-standing
 session (`SessionRecord::is_free_standing`, `session_resume.rs`); the boot pass always feeds `false`. The
 `resumed` flag is stored on the record and survives restarts; `TurnCompleted`, fed after the first turn that
 completed without error since a relaunch, clears it, so a session that ran again can be relaunched at a later stop. Details: [gateway-api.md](gateway-api.md#restart-and-automatic-resume).
