@@ -2192,6 +2192,7 @@ impl Dispatcher {
             session_id: None,
         };
         ledger::append(store.vault_root(), &queued_event);
+        emit_ticket_status(&self.bus, &ticket.key, Status::Queued.as_str());
 
         let inputs_value = match &l.demand {
             plan::Demand::Issue { number } => {
@@ -2255,7 +2256,10 @@ impl Dispatcher {
                     Ok(event)
                 });
                 match requeued {
-                    Ok(Some(event)) => ledger::append(store.vault_root(), &event),
+                    Ok(Some(event)) => {
+                        ledger::append(store.vault_root(), &event);
+                        emit_ticket_status(&self.bus, &l.key, Status::Todo.as_str());
+                    }
                     Ok(None) => {}
                     Err(e) => error!("cannot save {} after queue-race: {e}", l.key),
                 }
