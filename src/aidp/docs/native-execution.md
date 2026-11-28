@@ -142,6 +142,27 @@ The run state (the `runs` table of the state database, printed by `aidp run show
 
 The budget guard waits when the token budget is exhausted. It never fails the run.
 
+### Run and stage machines
+
+Every status change of a native run goes through two pure machines (`native_run_machine.rs`, `native_stage_machine.rs`, trait `aidp_fsm::Machine`), applied by `RunStore::transition` for the run and by the stage helpers of `RunStore` for the rows. A move is validated, stored in the `runs` row and appended to the `transitions` journal in one transaction; a refused move changes nothing and logs its code.
+
+| Run event | From | To |
+|---|---|---|
+| `Started` | `pending`, `running`, `waiting_gate` | `running` |
+| `Resumed` (retry, retry-failed, retry-from, skip) | `paused` | `running` |
+| `GateReached` | `running`, `waiting_gate` | `waiting_gate` |
+| `GateApproved` | `waiting_gate`, `running` | `running` |
+| `Halted` (a stage failed, a loop did not converge) | `running`, `waiting_gate`, `paused` | `paused` |
+| `Finished` | `running` | `done` |
+| `Failed` (executor error or panic) | `pending`, `running`, `waiting_gate`, `paused` | `failed` |
+| `Cancelled` | `pending`, `running`, `waiting_gate`, `paused` | `cancelled` |
+
+A final run (`done`, `failed`, `cancelled`) refuses every event with `native_run_terminal`; any other refused move is `native_run_event_illegal` (HTTP 409 at the retry, skip, approve and cancel routes). Stage rows follow the same pattern (`native_stage_event_illegal`): `Began` (`pending`, `running` to `running`), `Settled` (`running` to `done`), `Failed`, `Cancelled`, `Skipped`, `Completed` (a loop container), `Reset` (any to `pending`) and `DaemonRestarted` (a `running` row goes back to `pending` once, a second interruption fails it with `interrupted twice`).
+
+Journal rows are `(kind, entity, seq, event, to_state, at_ms)` with integer codes: kind `2` is a run (entity `runs.num`), kind `3` a stage row (entity `runs.num * 1048576 + row index in the daemon view`). Status codes, run events (`Started` 1 to `Cancelled` 8) and stage events (`Began` 1 to `DaemonRestarted` 8) are pinned by tests and never renumbered. Deleting a run deletes its journal rows (trigger `runs_journal_cleanup`).
+
+A paused run is reported to its flow as failed on purpose: the flow takes its failure path, and the retried pipeline step resumes the paused run (`resume_paused`) instead of starting over.
+
 ## Autonomy
 
 A native run carries an immutable `autonomous` flag, fixed at launch. It defaults to true for ticket workflow and dispatcher launches; for a viewer launch the user chooses. Workflow mode (`workflow.js`) is unchanged.
