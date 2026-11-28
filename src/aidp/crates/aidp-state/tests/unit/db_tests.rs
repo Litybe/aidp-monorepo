@@ -785,14 +785,108 @@ fn runs_gain_the_purge_flag_and_its_partial_index_without_losing_a_row() {
     assert_eq!(rows, 1);
 }
 
+const LEGACY_PURGE_MIGRATION_INDEX: usize = 20;
+const TICKET_PURGE_MIGRATION_INDEX: usize = 21;
+const SEED_ARCHIVABLE_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, archived, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', 'done', 'local', 'Task', 2, ?2, 'sum', ?3, 1, 1)";
+const SELECT_ARCHIVE_COLUMNS: &str =
+    "SELECT num, revision, archived_at_ms, detail_purged FROM tickets WHERE key = ?1";
+const TICKET_PURGE_TRIGGERS: [&str; 3] = [
+    "tickets_archived_at_set",
+    "tickets_archived_at_cleared",
+    "tickets_archived_at_inserted",
+];
+
 #[test]
-fn legacy_documents_get_their_partial_purge_index_and_keep_their_rows() {
+fn old_tickets_get_their_archive_instant_backfilled_and_keep_rows_indexes_and_triggers() {
     let mut connection = Connection::open_in_memory().unwrap();
-    for script in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+    for script in &MIGRATIONS[..TICKET_PURGE_MIGRATION_INDEX] {
         connection.execute_batch(script).unwrap();
     }
     connection
-        .pragma_update(None, PRAGMA_USER_VERSION, MIGRATIONS.len() - 1)
+        .pragma_update(None, PRAGMA_USER_VERSION, TICKET_PURGE_MIGRATION_INDEX)
+        .unwrap();
+    for (key, archived, data) in [("A-1", 1, "not json"), ("B-2", 0, r#"{"key":"B-2"}"#)] {
+        connection
+            .execute(
+                SEED_ARCHIVABLE_TICKET,
+                rusqlite::params![key, archived, data],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO ticket_cold (ticket, body) SELECT num, 'body' FROM tickets WHERE key = 'A-1'",
+            [],
+        )
+        .unwrap();
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let nums: Vec<i64> = ["A-1", "B-2"]
+        .iter()
+        .map(|key| {
+            connection
+                .query_row("SELECT num FROM tickets WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        })
+        .collect();
+
+    migrate(&mut connection).unwrap();
+
+    let read = |key: &str| -> (i64, i64, i64, i64) {
+        connection
+            .query_row(SELECT_ARCHIVE_COLUMNS, [key], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+    };
+    let archived = read("A-1");
+    assert_eq!((archived.0, archived.1, archived.3), (nums[0], 1, 0));
+    assert!(archived.2 >= before, "{archived:?}");
+    assert_eq!(read("B-2"), (nums[1], 1, 0, 0));
+    let cold: String = connection
+        .query_row(
+            "SELECT body FROM ticket_cold WHERE ticket = ?1",
+            [nums[0]],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cold, "body");
+    for index in TICKET_INDEXES.iter().chain(&["tickets_purgeable"]) {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+    for trigger in TICKET_PURGE_TRIGGERS.iter().chain(&TICKET_TRIGGERS) {
+        let found: i64 = connection
+            .query_row(TRIGGER_EXISTS, [trigger], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{trigger}");
+    }
+    connection
+        .execute("UPDATE tickets SET archived = 1 WHERE key = 'B-2'", [])
+        .unwrap();
+    assert!(read("B-2").2 >= before);
+    connection
+        .execute("UPDATE tickets SET archived = 0 WHERE key = 'B-2'", [])
+        .unwrap();
+    assert_eq!(read("B-2").2, 0);
+    connection.execute_batch("VACUUM").unwrap();
+    assert_eq!(read("A-1").0, nums[0]);
+}
+
+#[test]
+fn legacy_documents_get_their_partial_purge_index_and_keep_their_rows() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..LEGACY_PURGE_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, LEGACY_PURGE_MIGRATION_INDEX)
         .unwrap();
     connection
         .execute(

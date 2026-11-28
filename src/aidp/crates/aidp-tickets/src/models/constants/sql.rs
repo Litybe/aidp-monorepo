@@ -26,7 +26,7 @@ pub const INSERT_TICKET: &str = "INSERT INTO tickets (key, key_prefix, key_numbe
 /// Insert used by the import: an existing row always wins.
 pub const IMPORT_TICKET: &str = "INSERT OR IGNORE INTO tickets (key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
 /// The stored `num` and hot columns of one ticket, in [`TICKET_HOT_COLUMNS`] order.
-pub const SELECT_TICKET_HOT: &str = "SELECT num, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms FROM tickets WHERE key = ?1";
+pub const SELECT_TICKET_HOT: &str = "SELECT num, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms, detail_purged FROM tickets WHERE key = ?1";
 /// Stores the body and extra keys of ticket `num`, touching the row only when one differs.
 pub const UPSERT_TICKET_COLD: &str = "INSERT INTO ticket_cold (ticket, body, extra) VALUES (?1, ?2, ?3) ON CONFLICT(ticket) DO UPDATE SET body = excluded.body, extra = excluded.extra WHERE ticket_cold.body IS NOT excluded.body OR ticket_cold.extra IS NOT excluded.extra";
 /// Bumps the write counter of ticket `num`.
@@ -86,3 +86,14 @@ pub const SELECT_TICKET_REVISION: &str = "SELECT revision FROM tickets WHERE key
 pub const SELECT_TICKET_ARCHIVED: &str = "SELECT archived FROM tickets WHERE key = ?1";
 /// How many notes have a recorded import hash.
 pub const COUNT_IMPORTED_NOTES: &str = "SELECT COUNT(*) FROM ticket_imported_notes";
+/// Whether the detail (body, extra keys, journal) of a ticket was purged.
+pub const SELECT_TICKET_PURGED: &str = "SELECT detail_purged FROM tickets WHERE key = ?1";
+/// Archived final tickets whose archive instant is before `?1` and whose detail is not purged yet, oldest first; `tickets_purgeable` serves it.
+pub const SELECT_PURGEABLE_TICKETS: &str = "SELECT num, key FROM tickets INDEXED BY tickets_purgeable WHERE archived = 1 AND detail_purged = 0 AND archived_at_ms > 0 AND archived_at_ms < ?1 AND status IN ('done', 'cancelled') ORDER BY archived_at_ms LIMIT ?2";
+/// Marks a ticket purged.
+pub const MARK_TICKET_PURGED: &str =
+    "UPDATE tickets SET detail_purged = 1, revision = revision + 1 WHERE num = ?1";
+/// Drops the body and extra keys of ticket `num`.
+pub const DELETE_TICKET_COLD: &str = "DELETE FROM ticket_cold WHERE ticket = ?1";
+/// Drops the journal of one ticket key.
+pub const DELETE_TICKET_EVENTS: &str = "DELETE FROM ticket_events WHERE ticket_key = ?1";

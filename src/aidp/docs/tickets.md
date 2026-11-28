@@ -44,8 +44,9 @@ produce. Nothing enumerates ticket files; there are none.
   `ticket_cold`, keyed by `tickets.num` and written only when they change, so a status change rewrites
   neither (the listings never read them). A save updates only the columns that differ, so only their
   indexes are rewritten, and an identical save writes nothing and keeps `revision`. Partial indexes serve
-  the live bugs and the PR lookup; one ticket's events are read through `ticket_events_key_at`. Ticket
-  history (`ticket_events`) and archived tickets are never purged: that needs an owner decision.
+  the live bugs and the PR lookup; one ticket's events are read through `ticket_events_key_at`. An
+  archived ticket keeps its row for ever but loses its body, extra keys and journal after the retention
+  period (see "Archived tickets: retention and purge").
   `aidp state vacuum` (daemon stopped) rebuilds the file and refreshes the query statistics.
 - **The CLI and the daemon share one file.** `aidp ticket …` resolves `state.db` from
   `$AIDP_GATEWAY_DIR`; the daemon binds the database of its `--state-dir` to its vault at startup, so
@@ -77,6 +78,43 @@ produce. Nothing enumerates ticket files; there are none.
   `TicketStore::update(key, closure)`, which re-reads the row and applies the closure in one IMMEDIATE
   transaction, so the daemon and several CLI processes never overwrite each other. `save` is only for
   creating a ticket.
+
+## Archived tickets: retention and purge
+
+`tickets.archived_at_ms` is the instant a ticket was archived (`0` when unknown). Triggers set it when
+`archived` flips to `1` (the archive sweep, `archive_entries`, an import or `restore` of an archived
+ticket) and clear it when a save reopens the ticket. Migration 0022 gave every ticket archived before it
+the migration instant, so each one lives one more full period; a row at `0` is never purged.
+
+At daemon start (after the legacy import, with the other purges) every ticket with `archived = 1`,
+`status` `done` or `cancelled`, `detail_purged = 0` and `archived_at_ms` older than
+`gateway.detail_retention_days` (default 30, `0` never purges, read at start) is purged, at most 200 per
+start, oldest first, served by the partial index `tickets_purgeable` (a test checks the query plan and
+the query is pinned to it with `INDEXED BY`). Purging sets `detail_purged = 1`, deletes the
+`ticket_cold` row (body, extra keys) and the `ticket_events` rows of the key. The `tickets` row (key,
+`summary`, status, type, service, dates, PR number, GitHub link, `data`) stays, so the ticket still lists
+and loads, with an empty body, no extra keys and an empty journal. `GET /api/tickets/:key` and
+`aidp ticket show --json` carry `detailPurged: true` in the ticket object (additive; absent otherwise).
+
+A purged ticket is read-only for text: any save that gives it a body or extra keys, or a status other than
+`done` / `cancelled` (reopening it), is refused with `TicketError::Conflict` ("the detail of this ticket
+was purged after its retention period"; `409` over HTTP); hot field edits (labels, summary, PR link) go
+through and never recreate a cold row. Nothing un-archives it and nothing restores its text from GitHub.
+
+| Reader | Where | On a purged ticket |
+|---|---|---|
+| `TicketStore::get` | `aidp-tickets/src/store.rs` | returns the row, empty body and extra keys |
+| `GET /api/tickets/:key` | `aidp-gateway/src/http.rs` 4119 | `{ticket: {..., detailPurged: true}, body: ""}` |
+| `POST /api/tickets/:key/start`, `POST /api/tickets/:key/flow` | http.rs 4100, 4130 | `409` before anything starts (a flow would build its inputs from an empty body) |
+| `aidp ticket show` | `aidp-tickets/src/cli.rs` 237 | JSON with the marker; the text form (frontmatter and body, a rewritable note) is refused with `Conflict` |
+| `aidp ticket render` | cli.rs 258 | refused with `Conflict`: an empty body must never be piped to `gh issue edit` or a file |
+| `aidp ticket edit --body`, bug rearm keys | cli.rs `edit`, `bug_ticket.rs` 406 | refused by the write guard in `ticket_rows::write` |
+| GitHub sync `apply_issue` | `github_sync.rs` 688 | skipped and counted `unchanged`, even when the issue is open again: the sync never rewrites a purged mirror. The GitHub port has no call that edits an issue body (it lists, views, labels, comments, creates, closes), so no purged body can reach GitHub; the label write-back and comments read no body |
+| Vault note import (`note_sync`, `import`) | `note_sync.rs` 65 | inserts with `INSERT OR IGNORE`: a note never rewrites an existing purged row |
+| Memory ticket-text feed | `aidp-gateway/src/ticket_text_feed.rs` 24, `PENDING_BATCH` | the missing cold row gives `text: None`, which the indexer skips and clears: the memory chunks of the old body stay as they are (decision: the knowledge of a finished ticket is kept; purging it from the memory index is a separate step). The purge itself queues nothing |
+| `note_text` (memory stage context, `aidp memory`, route lookup) | store.rs 178 | a note with the summary and an empty body |
+| Journal readers (`ledger::read`, `aidp events`) | `ledger.rs` | no event of that key |
+| Dispatcher, plan, `list_live` | `dispatcher.rs`, `plan.rs` | never see it: archived tickets are `done` / `cancelled` and listings exclude them |
 
 ## Stored text format
 

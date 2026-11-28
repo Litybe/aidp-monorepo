@@ -1,11 +1,13 @@
 //! Conversion between a [`Ticket`] and its `tickets` row, and the filtered queries over the table.
 
 use crate::model::{Status, Ticket};
+use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use crate::models::constants::sql::{
     ARCHIVED_COLUMN, BUMP_TICKET_REVISION, IMPORT_TICKET, INSERT_TICKET, SELECT_TICKET,
     SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
 };
 use crate::store::ListFilter;
+use crate::ticket_error::TicketError;
 use anyhow::Context;
 use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};
@@ -119,22 +121,28 @@ pub(crate) fn write(
             let columns = (1..=TICKET_HOT_COLUMNS.len())
                 .map(|index| row.get::<_, Value>(index))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((row.get::<_, i64>(0)?, columns))
+            let purged = row.get::<_, i64>(TICKET_HOT_COLUMNS.len() + 1)? != 0;
+            Ok((row.get::<_, i64>(0)?, columns, purged))
         })
         .optional()?;
-    let Some((num, stored)) = stored else {
+    let Some((num, stored, purged)) = stored else {
         return insert_row(connection, INSERT_TICKET, ticket, body, extra, archived);
     };
+    let finished = matches!(ticket.status, Status::Done | Status::Cancelled);
+    if purged && (!finished || !body.is_empty() || !extra.is_empty()) {
+        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+    }
     let mut values = hot_values(ticket, archived)?;
-    values[ARCHIVED_COLUMN] = if matches!(ticket.status, Status::Done | Status::Cancelled) {
+    values[ARCHIVED_COLUMN] = if finished {
         stored[ARCHIVED_COLUMN].clone()
     } else {
         Value::Integer(0)
     };
-    let cold_changed = connection.execute(
-        UPSERT_TICKET_COLD,
-        rusqlite::params![num, body, extra_text(extra)?],
-    )? > 0;
+    let cold_changed = !purged
+        && connection.execute(
+            UPSERT_TICKET_COLD,
+            rusqlite::params![num, body, extra_text(extra)?],
+        )? > 0;
     let changed: Vec<usize> = (0..values.len())
         .filter(|&index| values[index] != stored[index])
         .collect();

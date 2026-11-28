@@ -33,6 +33,7 @@ pub mod store;
 pub mod testing;
 pub mod ticket_error;
 pub mod ticket_machine;
+pub mod ticket_purge;
 pub mod ticket_route;
 mod ticket_rows;
 

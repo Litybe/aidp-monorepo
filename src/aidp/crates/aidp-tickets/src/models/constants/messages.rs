@@ -23,3 +23,7 @@ pub fn force_required(from: &str, to: &str, actor: &str) -> String {
 pub fn ticket_not_found(key: &str) -> String {
     format!("ticket `{key}` not found")
 }
+
+/// Why a purged ticket refuses every change that needs its body, extra keys or journal.
+pub const DETAIL_PURGED_REFUSAL: &str =
+    "the detail of this ticket was purged after its retention period";

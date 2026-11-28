@@ -7,7 +7,7 @@ use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
-    SELECT_BY_PR, SELECT_LATEST_UPDATE,
+    SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
@@ -159,6 +159,18 @@ impl TicketStore {
                 )
                 .into()
             })
+    }
+
+    /// True when the detail (body, extra keys, journal) of ticket `key` was purged.
+    pub fn detail_purged(&self, key: &str) -> bool {
+        self.database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(SELECT_TICKET_PURGED, [key], |row| row.get::<_, i64>(0))
+                    .optional()?
+                    .is_some_and(|purged| purged != 0))
+            })
+            .unwrap_or(false)
     }
 
     /// The ticket of `key` rendered as a note (frontmatter and body), for text and route retrieval.
@@ -555,3 +567,7 @@ mod ticket_storage_tests;
 #[cfg(test)]
 #[path = "../tests/unit/ticket_plan_tests.rs"]
 mod ticket_plan_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_purge_tests.rs"]
+mod ticket_purge_tests;
