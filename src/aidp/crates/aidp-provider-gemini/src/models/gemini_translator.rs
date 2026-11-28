@@ -1,0 +1,15 @@
+/// Turns the events of one Gemini process into neutral agent events.
+#[derive(Debug, Default)]
+pub struct GeminiTranslator {
+    pub(crate) pending_text: String,
+    pub(crate) last_reply: String,
+    pub(crate) result_seen: bool,
+    pub(crate) result_failed: bool,
+}
+
+impl GeminiTranslator {
+    /// True once a failed turn was reported, by the CLI or by its exit.
+    pub fn failed(&self) -> bool {
+        self.result_failed
+    }
+}

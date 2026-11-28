@@ -227,6 +227,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-provider-gemini"
+version = "7.14.0"
+dependencies = [
+ "aidp-agents",
+ "aidp-core",
+ "aidp-testkit",
+ "aidp-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "aidp-state"
 version = "7.14.0"
 dependencies = [
