@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-/// Final status of a pipeline run, as the executor reports it; a run that stops short of done,
-/// failed or cancelled (pending, running, paused) escalates the step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Final status of a pipeline run, as the executor reports it; every status but done and failed
+/// escalates the step. A text no variant names is kept in `Other`, so it round-trips verbatim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum PipelineRunStatus {
     Done,
     Failed,
@@ -12,11 +12,16 @@ pub enum PipelineRunStatus {
     Pending,
     Running,
     Paused,
+    Skipped,
+    WaitingGate,
+    InProgress,
+    AwaitingGate,
+    Other(String),
 }
 
 impl PipelineRunStatus {
-    /// Every status, in code order.
-    pub const ALL: [PipelineRunStatus; 7] = [
+    /// Every named status, in code order.
+    pub const ALL: [PipelineRunStatus; 11] = [
         Self::Done,
         Self::Failed,
         Self::Orphaned,
@@ -24,10 +29,14 @@ impl PipelineRunStatus {
         Self::Pending,
         Self::Running,
         Self::Paused,
+        Self::Skipped,
+        Self::WaitingGate,
+        Self::InProgress,
+        Self::AwaitingGate,
     ];
 
     /// The wire value, identical to the serialized form.
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             PipelineRunStatus::Done => "done",
             PipelineRunStatus::Failed => "failed",
@@ -36,6 +45,11 @@ impl PipelineRunStatus {
             PipelineRunStatus::Pending => "pending",
             PipelineRunStatus::Running => "running",
             PipelineRunStatus::Paused => "paused",
+            PipelineRunStatus::Skipped => "skipped",
+            PipelineRunStatus::WaitingGate => "waiting_gate",
+            PipelineRunStatus::InProgress => "in_progress",
+            PipelineRunStatus::AwaitingGate => "awaiting_gate",
+            PipelineRunStatus::Other(text) => text,
         }
     }
 
@@ -44,5 +58,20 @@ impl PipelineRunStatus {
         Self::ALL
             .into_iter()
             .find(|status| status.as_str() == value)
+    }
+}
+
+impl From<String> for PipelineRunStatus {
+    fn from(value: String) -> Self {
+        Self::parse(&value).unwrap_or(Self::Other(value))
+    }
+}
+
+impl From<PipelineRunStatus> for String {
+    fn from(status: PipelineRunStatus) -> Self {
+        match status {
+            PipelineRunStatus::Other(text) => text,
+            known => known.as_str().to_string(),
+        }
     }
 }

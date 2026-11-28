@@ -121,11 +121,6 @@ fn settle_light_effects(state: &mut FlowState, effects: &[Effect]) -> Vec<Journa
     lines
 }
 
-/// The run status a session port reported; a text no machine knows ends the step as failed.
-fn run_status_of(text: &str) -> PipelineRunStatus {
-    PipelineRunStatus::parse(text).unwrap_or(PipelineRunStatus::Failed)
-}
-
 /// Escapes every non-ASCII character as `\uXXXX`, so the file survives any shell or code page.
 pub fn ascii_json(value: &Value) -> String {
     let text = serde_json::to_string_pretty(value).unwrap_or_default();
@@ -1537,7 +1532,7 @@ impl Executor {
                 outputs,
             } => Event::PipelineFinished {
                 effect_id: effect,
-                run_status: run_status_of(&run_status),
+                run_status: PipelineRunStatus::from(run_status),
                 outputs,
                 at: self.now(),
             },
@@ -1723,7 +1718,7 @@ impl Executor {
                 SessionState::Ended {
                     run_status,
                     outputs,
-                } => (run_status_of(&run_status), outputs),
+                } => (PipelineRunStatus::from(run_status), outputs),
                 SessionState::Gone => (PipelineRunStatus::Orphaned, BTreeMap::new()),
             };
             let outcome = self.deliver_locked(

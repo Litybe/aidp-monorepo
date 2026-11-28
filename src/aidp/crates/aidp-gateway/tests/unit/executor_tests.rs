@@ -44,6 +44,8 @@ const STEP_DEVELOP: &str = "develop";
 const STEP_COOLDOWN: &str = "cooldown";
 const STEP_APPROVE: &str = "approve";
 const RUN_DONE: &str = "done";
+const RUN_WAITING_GATE: &str = "waiting_gate";
+const RUN_UNKNOWN: &str = "mystery";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 const WAIT_POLL: Duration = Duration::from_millis(10);
 const SHORT_LOCK_WAIT: Duration = Duration::from_millis(60);
@@ -737,6 +739,29 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
         .iter()
         .all(|expected| events.iter().any(|event| event == expected))
     });
+}
+
+#[test]
+fn a_run_ending_in_a_status_the_flow_does_not_know_escalates_the_step() {
+    for status in [RUN_WAITING_GATE, RUN_UNKNOWN] {
+        let harness = Harness::new("flows_unknown_run_status");
+        let engine = harness.engine();
+        engine
+            .start(ticket("LOC-1"), Some("test-flow"), None)
+            .unwrap();
+        wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
+        wait_for("the session", || harness.sessions.launch_count() == 1);
+        harness
+            .sessions
+            .finish(&harness.sessions.session_of(0), status);
+        tick(&engine);
+        wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Escalated);
+        let journal = engine.journal("LOC-1").unwrap();
+        assert!(
+            journal.iter().any(|line| line.line.contains(status)),
+            "{status}"
+        );
+    }
 }
 
 #[test]
