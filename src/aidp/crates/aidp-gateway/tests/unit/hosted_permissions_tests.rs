@@ -360,9 +360,17 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
                 if shutting_down {
                     SessionStatus::Running
                 } else {
-                    SessionStatus::Cancelled
+                    SessionStatus::Cancelling
                 }
             );
+            assert!(!status_before_exit.is_final());
+            if !shutting_down {
+                assert_eq!(
+                    manager.get(&session_id).unwrap().status,
+                    SessionStatus::Cancelling
+                );
+                manager.finish(&session_id, &live, None);
+            }
         });
         assert_eq!(
             manager.get(&session_id).unwrap().status,

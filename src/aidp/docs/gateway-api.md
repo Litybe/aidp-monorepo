@@ -477,7 +477,7 @@ Lot; every other field predates it.
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `rate_limited` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `starting`, `waiting_user` and `rate_limited` are defined but not emitted yet. Every status change goes through the session machine and is journaled in the `transitions` table (`entity_kind` `session`); a cancel or exit on an already final session is refused and changes nothing. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `starting`, `waiting_user` and `cancelling` (a cancel sent, the agent not yet exited) are defined but not emitted yet. Every status change goes through the session machine and is journaled in the `transitions` table (`entity_kind` `session`); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
 | `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |

@@ -13,9 +13,8 @@ pub enum SessionStatus {
     /// The agent asked a question and waits for the user.
     #[serde(rename = "waiting_user")]
     WaitingUser,
-    /// The agent is paused by a rate limit.
-    #[serde(rename = "rate_limited")]
-    RateLimited,
+    /// A cancel was requested; the agent process has not exited yet.
+    Cancelling,
     /// The process ended with a zero exit code.
     Done,
     /// The process ended with an error.
@@ -34,7 +33,7 @@ impl SessionStatus {
             SessionStatus::Starting => "starting",
             SessionStatus::Running => "running",
             SessionStatus::WaitingUser => "waiting_user",
-            SessionStatus::RateLimited => "rate_limited",
+            SessionStatus::Cancelling => "cancelling",
             SessionStatus::Done => "done",
             SessionStatus::Failed => "failed",
             SessionStatus::Cancelled => "cancelled",
@@ -53,6 +52,17 @@ impl SessionStatus {
         )
     }
 
+    /// True when an agent process exists or is being started or stopped.
+    pub const fn is_live(self) -> bool {
+        matches!(
+            self,
+            SessionStatus::Starting
+                | SessionStatus::Running
+                | SessionStatus::WaitingUser
+                | SessionStatus::Cancelling
+        )
+    }
+
     /// The variant whose wire value is `text`, if any.
     pub fn parse(text: &str) -> Option<Self> {
         [
@@ -60,7 +70,7 @@ impl SessionStatus {
             SessionStatus::Starting,
             SessionStatus::Running,
             SessionStatus::WaitingUser,
-            SessionStatus::RateLimited,
+            SessionStatus::Cancelling,
             SessionStatus::Done,
             SessionStatus::Failed,
             SessionStatus::Cancelled,

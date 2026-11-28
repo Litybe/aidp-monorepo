@@ -48,35 +48,83 @@ fn cancel_after_done_is_rejected_and_keeps_done() {
     );
 }
 
-/// An exit arriving after a cancel leaves the session cancelled.
+/// A cancel keeps the session cancelling until the agent exits, then it ends cancelled.
 #[test]
-fn exit_after_cancel_keeps_cancelled() {
+fn cancel_then_exit_journals_cancelling_then_cancelled() {
     let workspace = TempWorkspace::new(TEST_NAME);
     let (manager, id) = manager_with_session(&workspace);
     let moved = manager.transition(&id, SessionEvent::Cancel, |_| {});
-    assert_eq!(
-        moved,
-        Some(Ok(vec![
-            SessionEffect::KillAgent,
-            SessionEffect::NotifyEnded(SessionStatus::Cancelled)
-        ]))
-    );
+    assert_eq!(moved, Some(Ok(vec![SessionEffect::KillAgent])));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Cancelling);
+    assert!(manager.snapshot(&id).unwrap().ended_at.is_none());
     let exit = SessionEvent::Exited { success: true };
-    assert_eq!(
-        manager.transition(&id, exit, |_| {}),
-        Some(Err(SessionReject::Terminal))
-    );
+    assert!(matches!(manager.transition(&id, exit, |_| {}), Some(Ok(_))));
     assert_eq!(status_of(&manager, &id), SessionStatus::Cancelled);
     let journal = crate::session_db::transitions_of(&manager.database, &id);
     assert_eq!(
         journal,
-        vec![(
-            SessionStatus::Running.as_str().to_string(),
-            CANCEL_TAG.to_string(),
-            SessionStatus::Cancelled.as_str().to_string()
-        )]
+        vec![
+            (
+                SessionStatus::Running.as_str().to_string(),
+                CANCEL_TAG.to_string(),
+                SessionStatus::Cancelling.as_str().to_string()
+            ),
+            (
+                SessionStatus::Cancelling.as_str().to_string(),
+                EXITED_TAG.to_string(),
+                SessionStatus::Cancelled.as_str().to_string()
+            )
+        ]
     );
     assert!(manager.snapshot(&id).unwrap().ended_at.is_some());
+}
+
+/// A cancel on a session with no agent handle ends it cancelled at once.
+#[test]
+fn cancel_without_live_agent_ends_cancelled() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(id.clone(), live);
+    manager.cancel(&id).unwrap();
+    assert_eq!(status_of(&manager, &id), SessionStatus::Cancelled);
+}
+
+/// A cancel after the session finished keeps it done and journals no new row.
+#[test]
+fn cancel_after_finish_keeps_done_without_new_journal_row() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    });
+    lock(&manager.live).insert(id.clone(), live.clone());
+    manager.finish(&id, &live, Some(0));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+    let before = crate::session_db::transitions_of(&manager.database, &id);
+    lock(&manager.live).insert(id.clone(), live);
+    manager.cancel(&id).unwrap();
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+    assert_eq!(
+        crate::session_db::transitions_of(&manager.database, &id),
+        before
+    );
 }
 
 /// A transition on an unknown session reports no session and journals nothing.
