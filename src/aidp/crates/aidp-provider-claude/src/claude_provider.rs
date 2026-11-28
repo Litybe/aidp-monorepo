@@ -462,11 +462,14 @@ fn fallback_text(questions: &Value, answers: &[AgentAnswer]) -> String {
 impl AgentControl for ClaudeControl {
     fn cancel(&self) -> Result<(), AgentError> {
         self.cancelled.store(true, Ordering::SeqCst);
-        lock(&self.stdin).take();
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
         let killed = match lock(&self.child).as_mut() {
             Some(child) => child.kill(),
             None => Ok(()),
         };
+        lock(&self.stdin).take();
         Ok(killed?)
     }
 
@@ -551,7 +554,11 @@ impl AgentControl for ClaudeControl {
     }
 
     fn close_input(&self) -> Result<(), AgentError> {
-        lock(&self.stdin).take();
+        let mut stdin = self
+            .stdin
+            .try_lock()
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
+        stdin.take();
         Ok(())
     }
 }

@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 
 use crate::handle::AgentControl;
 use crate::models::agent_answer::AgentAnswer;
@@ -27,6 +28,11 @@ impl AgentHandle {
     /// Hands the event stream to its single consumer; `events()` is then a closed channel.
     pub fn take_events(&mut self) -> Receiver<AgentEvent> {
         std::mem::replace(&mut self.events, mpsc::channel().1)
+    }
+
+    /// Splits the handle into its event stream and its shareable controls.
+    pub fn split(self) -> (Receiver<AgentEvent>, Arc<dyn AgentControl>) {
+        (self.events, Arc::from(self.control))
     }
 
     /// Asks the agent to stop.

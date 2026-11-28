@@ -1,8 +1,9 @@
 use super::*;
+use aidp_agents::AgentHandle;
 use aidp_agents::{AgentControl, Capabilities, ExitReason};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 const VAULT: &str = "AIDP_VAULT";
@@ -32,11 +33,15 @@ struct ContractControl {
     events: Sender<AgentEvent>,
     close_supported: bool,
     prompt_fails: bool,
+    prompt_gate: Option<(Sender<()>, Mutex<Receiver<()>>)>,
 }
 
 impl AgentControl for ContractControl {
     fn cancel(&self) -> Result<(), AgentError> {
         lock(&self.calls).cancels += 1;
+        if let Some((release, _)) = &self.prompt_gate {
+            let _ = release.send(());
+        }
         let _ = self.events.send(AgentEvent::Exited {
             code: None,
             reason: ExitReason::Cancelled,
@@ -54,6 +59,10 @@ impl AgentControl for ContractControl {
             return Err(AgentError::Io(std::io::Error::other(PROMPT_FAILURE)));
         }
         lock(&self.calls).prompts.push(text.to_string());
+        if let Some((_, released)) = &self.prompt_gate {
+            let _ = lock(released).recv();
+            return Err(AgentError::Io(std::io::ErrorKind::BrokenPipe.into()));
+        }
         Ok(())
     }
     fn close_input(&self) -> Result<(), AgentError> {
@@ -70,6 +79,7 @@ struct ContractProvider {
     events: Arc<Mutex<Option<Sender<AgentEvent>>>>,
     close_supported: bool,
     prompt_fails: bool,
+    prompt_blocks: bool,
 }
 
 impl AgentProvider for ContractProvider {
@@ -82,11 +92,13 @@ impl AgentProvider for ContractProvider {
     fn start(&self, _spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let (sender, receiver) = std::sync::mpsc::channel();
         *lock(&self.events) = Some(sender.clone());
+        let (release, released) = std::sync::mpsc::channel();
         let control = ContractControl {
             calls: self.calls.clone(),
             events: sender,
             close_supported: self.close_supported,
             prompt_fails: self.prompt_fails,
+            prompt_gate: self.prompt_blocks.then(|| (release, Mutex::new(released))),
         };
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
@@ -103,6 +115,15 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str, close_supported: bool, prompt_fails: bool) -> Self {
+        Self::with_prompt_blocking(tag, close_supported, prompt_fails, false)
+    }
+
+    fn with_prompt_blocking(
+        tag: &str,
+        close_supported: bool,
+        prompt_fails: bool,
+        prompt_blocks: bool,
+    ) -> Self {
         let environment = EnvGuard::set(VAULT, OFF);
         let workspace = TempWorkspace::new(tag);
         let state = workspace.child("state");
@@ -118,6 +139,7 @@ impl Rig {
             events: events.clone(),
             close_supported,
             prompt_fails,
+            prompt_blocks,
         };
         let manager = SessionManager::load_with_runner(
             &state,
@@ -239,6 +261,26 @@ fn cancel_closes_the_input_then_falls_back_to_killing_the_agent() {
     rig.manager.cancel(&id).unwrap();
     assert!(lock(&rig.calls).closes >= 1);
     assert!(lock(&rig.calls).cancels >= 1);
+}
+
+/// A prompt write that never returns must not stop a cancel from killing the agent.
+#[test]
+fn cancel_is_not_blocked_by_a_stuck_initial_prompt_write() {
+    let rig = Rig::with_prompt_blocking("contract_cancel_stuck", false, false, true);
+    let request = rig.request();
+    let manager = rig.manager.clone();
+    let launcher = std::thread::spawn(move || manager.start(request).map(|_| ()));
+    rig.wait_for("the prompt write", |rig| {
+        !lock(&rig.calls).prompts.is_empty()
+    });
+    let id = rig.manager.list(None, None, 1)[0].id.clone();
+    rig.manager.cancel(&id).unwrap();
+    launcher.join().unwrap().unwrap();
+    rig.wait_for("the end of the session", |rig| !rig.manager.is_running(&id));
+    assert_eq!(
+        rig.manager.get(&id).unwrap().status,
+        SessionStatus::Cancelled
+    );
 }
 
 /// An unknown project is reported before an unknown provider.

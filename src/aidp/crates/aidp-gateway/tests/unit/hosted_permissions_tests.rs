@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::constants::hosted_permission;
 use crate::models::HostedPermissionWording;
+use aidp_agents::AgentHandle;
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_provider_claude::claude_provider::QuestionCell;
 use aidp_provider_claude::models::claude_control::ClaudeControl;
@@ -73,7 +74,9 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         questions: Arc::default(),
     };
     let live = Arc::new(Live {
-        handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
+        handle: Mutex::new(Some(
+            AgentHandle::new(receiver, Box::new(control)).split().1,
+        )),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -226,7 +229,9 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         questions: questions.clone(),
     };
     let live = Arc::new(Live {
-        handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
+        handle: Mutex::new(Some(
+            AgentHandle::new(receiver, Box::new(control)).split().1,
+        )),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
@@ -345,7 +350,9 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         let control_cancelled = control.cancelled.clone();
         let control_exit = control.exit.clone();
         let live = Arc::new(Live {
-            handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
+            handle: Mutex::new(Some(
+                AgentHandle::new(receiver, Box::new(control)).split().1,
+            )),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
             workflow_runs: Mutex::new(HashSet::new()),

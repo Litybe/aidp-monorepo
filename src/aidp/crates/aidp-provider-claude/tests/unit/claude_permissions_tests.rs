@@ -395,6 +395,58 @@ fn cancel_closes_stdin_then_kills() {
     assert!(control.stdin.lock().unwrap().is_none());
 }
 
+struct StuckWriter(std::sync::mpsc::Receiver<()>);
+
+impl Write for StuckWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.recv();
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ReleasingChild(std::sync::mpsc::Sender<()>);
+
+impl SpawnedChild for ReleasingChild {
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        None
+    }
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        None
+    }
+    fn id(&self) -> Option<u32> {
+        None
+    }
+    fn wait(&mut self) -> std::io::Result<i32> {
+        Ok(0)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+    fn kill(&mut self) -> std::io::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+/// A cancel kills the child even while a stdin write is stuck, which unblocks the write.
+#[test]
+fn cancel_kills_the_child_while_a_stdin_write_is_stuck() {
+    let (release, released) = std::sync::mpsc::channel();
+    let control = control_over(&RecordingWriter::default());
+    *control.stdin.lock().unwrap() = Some(Box::new(StuckWriter(released)));
+    *control.child.lock().unwrap() = Some(Box::new(ReleasingChild(release)));
+    let writer = control.clone();
+    let stuck = std::thread::spawn(move || writer.send_prompt("hello"));
+    while control.stdin.try_lock().is_ok() {
+        std::thread::yield_now();
+    }
+    control.cancel().unwrap();
+    assert!(stuck.join().unwrap().is_err());
+}
+
 fn answer(index: usize, label: &str) -> AgentAnswer {
     AgentAnswer {
         index,

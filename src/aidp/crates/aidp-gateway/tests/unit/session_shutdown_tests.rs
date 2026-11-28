@@ -57,14 +57,10 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
     let id = record.id.clone();
     lock(&manager.index).insert(id.clone(), record);
     let phase = Arc::new(AtomicUsize::new(0));
-    let (_, receiver) = std::sync::mpsc::channel();
     let live = Arc::new(Live {
-        handle: Mutex::new(Some(AgentHandle::new(
-            receiver,
-            Box::new(FailingControl {
-                phase: phase.clone(),
-            }),
-        ))),
+        handle: Mutex::new(Some(Arc::new(FailingControl {
+            phase: phase.clone(),
+        }))),
         events: Mutex::new(crate::models::EventWindow::default()),
         last_turn_error: AtomicBool::new(false),
         workflow_runs: Mutex::new(HashSet::new()),
