@@ -1467,6 +1467,25 @@ impl SessionManager {
         Some(Ok(outcome))
     }
 
+    /// Stores `question` and moves the session to waiting for the user; `false` when the machine refuses.
+    fn ask_question(&self, id: &str, question: PendingQuestion) -> bool {
+        let stored = self.transition(id, SessionEvent::QuestionAsked, |record| {
+            record.pending_question = Some(question)
+        });
+        matches!(stored, Some(Ok(_)))
+    }
+
+    /// Clears the pending question and moves back to running; a refused move still clears the field.
+    fn clear_question(&self, id: &str) {
+        let clear = |record: &mut SessionRecord| record.pending_question = None;
+        if !matches!(
+            self.transition(id, SessionEvent::QuestionAnswered, clear),
+            Some(Ok(_))
+        ) {
+            self.update(id, clear);
+        }
+    }
+
     /// Drops a final record that no live session uses from the in-memory index.
     fn evict_if_idle(&self, id: &str) {
         let mut idx = lock(&self.index);
@@ -1660,14 +1679,18 @@ impl SessionManager {
                 });
             } else {
                 let questions = input.get("questions").cloned().unwrap_or(json!([]));
-                self.update(id, |record| {
-                    record.pending_question = Some(PendingQuestion {
+                let asked = self.ask_question(
+                    id,
+                    PendingQuestion {
                         tool_use_id: request_id.clone(),
                         questions: questions.clone(),
                         permission_request_id: None,
                         control_request_id: Some(request_id.clone()),
-                    })
-                });
+                    },
+                );
+                if !asked {
+                    return;
+                }
                 self.push_event(
                     id,
                     live,
@@ -1691,7 +1714,7 @@ impl SessionManager {
 
     fn show_hosted_permission(&self, id: &str, live: &Arc<Live>) {
         use crate::models::constants::claude_permissions;
-        let requests = lock(&live.permission_requests);
+        let mut requests = lock(&live.permission_requests);
         let Some(request) = requests.front().cloned() else {
             return;
         };
@@ -1718,14 +1741,23 @@ impl SessionManager {
                 ],
             }])
             .unwrap_or(Value::Null);
-        self.update(id, |record| {
-            record.pending_question = Some(PendingQuestion {
+        let asked = self.ask_question(
+            id,
+            PendingQuestion {
                 tool_use_id: request.id.clone(),
                 questions: questions.clone(),
                 permission_request_id: Some(request.id.clone()),
                 control_request_id: None,
-            })
-        });
+            },
+        );
+        if !asked {
+            let denied = lock(&live.handle)
+                .as_ref()
+                .map(|handle| handle.reply_permission(&request.id, false));
+            drop(denied);
+            requests.pop_front();
+            return;
+        }
         self.push_event(id, live, json!({ "kind": SessionEventKind::Question, "toolUseId": request.id, "questions": questions }));
         if let Some(record) = self.snapshot(id) {
             self.bus.emit(EVENT_QUESTION, Self::summary(&record));
@@ -1813,14 +1845,18 @@ impl SessionManager {
                                     .unwrap_or_else(|| json!([]));
                                 let q2 = questions.clone();
                                 let tid = tool_id.clone();
-                                self.update(id, |r| {
-                                    r.pending_question = Some(PendingQuestion {
+                                let asked = self.ask_question(
+                                    id,
+                                    PendingQuestion {
                                         tool_use_id: tid,
                                         questions: q2,
                                         permission_request_id: None,
                                         control_request_id: None,
-                                    })
-                                });
+                                    },
+                                );
+                                if !asked {
+                                    continue;
+                                }
                                 self.push_event(
                                     id,
                                     live,
@@ -2970,7 +3006,7 @@ impl SessionManager {
     pub fn query(&self, query: &SessionQuery) -> Vec<SessionRecord> {
         let open_only = matches!(
             query.status,
-            Some(SessionStatus::Queued | SessionStatus::Running)
+            Some(SessionStatus::Queued | SessionStatus::Running | SessionStatus::WaitingUser)
         ) && query.from.is_none()
             && query.to.is_none()
             && query.ticket.is_none()
@@ -3184,7 +3220,7 @@ impl SessionManager {
             {
                 let mut requests = lock(&live.permission_requests);
                 requests.pop_front();
-                self.update(id, |record| record.pending_question = None);
+                self.clear_question(id);
             }
             self.push_event(id, &live, json!({ "kind": SessionEventKind::UserReply, "toolUseId": request_id, "answers": body["answers"] }));
             if let Some(record) = self.snapshot(id) {
@@ -3281,7 +3317,7 @@ impl SessionManager {
                 &live,
                 json!({ "kind": SessionEventKind::UserReply, "toolUseId": pq.tool_use_id, "answers": answers }),
             );
-            self.update(id, |r| r.pending_question = None);
+            self.clear_question(id);
             if let Some(rec) = self.snapshot(id) {
                 self.bus.emit(EVENT_ANSWERED, Self::summary(&rec));
             }

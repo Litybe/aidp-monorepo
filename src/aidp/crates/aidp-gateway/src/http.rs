@@ -10,6 +10,7 @@ use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
+use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -3227,7 +3228,12 @@ fn route(
             // Hide before truncating: widen the fetch until `want` visible rows or the end.
             let found = loop {
                 let mut found = app.sessions.search(
-                    qs(QUERY_STATUS).as_deref().and_then(SessionStatus::parse),
+                    qs(QUERY_STATUS)
+                        .map(|text| {
+                            SessionStatus::parse(&text)
+                                .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
+                        })
+                        .transpose()?,
                     qs(QUERY_PROJECT_ID).as_deref(),
                     qs(QUERY_TEXT).as_deref(),
                     fetch,
