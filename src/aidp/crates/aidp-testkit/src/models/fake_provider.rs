@@ -8,6 +8,8 @@ use crate::models::fake_script::FakeScript;
 pub struct FakeProvider {
     pub(crate) script: FakeScript,
     pub(crate) launched: Arc<Mutex<Vec<AgentSpec>>>,
+    pub(crate) messages: Arc<Mutex<Vec<String>>>,
+    pub(crate) resume: bool,
 }
 
 impl FakeProvider {
@@ -16,7 +18,20 @@ impl FakeProvider {
         Self {
             script,
             launched: Arc::new(Mutex::new(Vec::new())),
+            messages: Arc::new(Mutex::new(Vec::new())),
+            resume: true,
         }
+    }
+
+    /// Makes the provider report that it cannot resume a session.
+    pub fn without_resume(mut self) -> Self {
+        self.resume = false;
+        self
+    }
+
+    /// Messages sent to the agents it started, in order.
+    pub fn messages(&self) -> Vec<String> {
+        self.messages.lock().expect("messages lock").clone()
     }
 
     /// Specs received by `start`, in order.

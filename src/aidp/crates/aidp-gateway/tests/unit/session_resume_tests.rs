@@ -1,0 +1,346 @@
+use std::time::{Duration, Instant};
+
+use super::*;
+use aidp_agents::{AgentEvent, ProvidersConfig};
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::fake_provider::FakeProvider;
+use aidp_testkit::fake_provider_script::FakeScript;
+use aidp_testkit::{EnvGuard, TempWorkspace};
+
+const TEST_NAME: &str = "session-resume";
+const FAKE: &str = "fake";
+const PROVIDER_SESSION: &str = "22222222-2222-4222-8222-222222222222";
+const PROMPT: &str = "write the report";
+const HOME: &str = "HOME";
+const USERPROFILE: &str = "USERPROFILE";
+const VAULT: &str = "AIDP_VAULT";
+const OFF: &str = "off";
+const WAIT: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(20);
+const HOLD: Duration = Duration::from_secs(60);
+const DEQUEUED: &str = "session.dequeued";
+const STARTED: &str = "session.started";
+const UPDATED: &str = "session.updated";
+const LAUNCH_TAG: &str = "launch";
+const STARTED_TAG: &str = "started";
+const RESTARTED_TAG: &str = "daemon_restarted";
+
+struct World {
+    workspace: TempWorkspace,
+    _environment: EnvGuard,
+    project_id: String,
+    project_dir: PathBuf,
+}
+
+struct Boot {
+    manager: Arc<SessionManager>,
+    bus: Arc<Bus>,
+    provider: Arc<FakeProvider>,
+}
+
+fn world() -> World {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let environment = EnvGuard::with(&[
+        (HOME, Some(workspace.path().to_str().unwrap())),
+        (USERPROFILE, Some(workspace.path().to_str().unwrap())),
+        (VAULT, Some(OFF)),
+    ]);
+    let state = workspace.child("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let project_dir = workspace.child("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_id = Projects::load(&state).add(project_dir.to_str().unwrap()).id;
+    World {
+        workspace,
+        _environment: environment,
+        project_id,
+        project_dir,
+    }
+}
+
+fn script(with_session_id: bool) -> FakeScript {
+    let script = if with_session_id {
+        FakeScript::new().emit(AgentEvent::SessionStarted {
+            provider_session_id: Some(PROVIDER_SESSION.to_string()),
+            model: None,
+            permission_mode: None,
+            tools: json!([]),
+        })
+    } else {
+        FakeScript::new()
+    };
+    script.delay(HOLD)
+}
+
+fn boot(world: &World, provider: FakeProvider) -> Boot {
+    let state = world.workspace.child("state");
+    let bus = Arc::new(Bus::new());
+    let provider = Arc::new(provider);
+    let config = ProvidersConfig {
+        default: Some(FAKE.to_string()),
+        ..ProvidersConfig::default()
+    };
+    let manager = SessionManager::load_with_runner(
+        &state,
+        bus.clone(),
+        Arc::new(Projects::load(&state)),
+        Arc::new(ScriptedProcessRunner::new()),
+    )
+    .with_provider(FAKE, provider.clone())
+    .with_providers_config(config);
+    Boot {
+        manager,
+        bus,
+        provider,
+    }
+}
+
+fn request(world: &World) -> StartRequest {
+    StartRequest {
+        project_id: world.project_id.clone(),
+        engine: Some(ENGINE_PROMPT.to_string()),
+        prompt: Some(PROMPT.to_string()),
+        origin: Some(Origin::new("ui")),
+        env: BTreeMap::from([("RESUME_TEST".to_string(), "kept".to_string())]),
+        ..StartRequest::default()
+    }
+}
+
+fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(POLL);
+    }
+}
+
+fn status_of(manager: &SessionManager, id: &str) -> SessionStatus {
+    manager.get(id).unwrap().status
+}
+
+/// Starts a free-standing session and waits until its provider session id is on the record.
+fn started(world: &World, boot: &Boot, with_session_id: bool) -> String {
+    let Launch::Started(record) = boot.manager.start(request(world)).unwrap() else {
+        panic!("the launch must start");
+    };
+    if with_session_id {
+        wait_until(
+            || {
+                boot.manager
+                    .get(&record.id)
+                    .is_some_and(|found| found.provider_session_id.is_some())
+            },
+            "the provider session id",
+        );
+    }
+    record.id.clone()
+}
+
+fn events_of(boot: &Boot, kind: &str) -> Vec<Value> {
+    boot.bus
+        .recent(1000, 0)
+        .into_iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+/// A clean stop then start relaunches a free-standing session under its own id, asking the provider
+/// to resume its session and sending no prompt.
+#[test]
+fn a_clean_restart_resumes_a_free_standing_session_under_the_same_id() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    assert_eq!(first.provider.messages(), vec![PROMPT.to_string()]);
+    first.manager.try_shutdown().unwrap();
+    let stopped = first.manager.get(&id).unwrap();
+    assert_eq!(stopped.status, SessionStatus::Queued);
+    assert!(stopped.resumed && stopped.ended_at.is_none());
+    let update = events_of(&first, UPDATED).pop().unwrap();
+    assert_eq!(update["data"]["status"], "queued");
+    assert_eq!(update["data"]["resumed"], true);
+    drop(first);
+
+    let second = boot(&world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
+    assert_eq!(second.manager.queue_depth(), 1);
+    assert!(second.provider.launched().is_empty());
+    second.manager.drain_resumed();
+    wait_until(
+        || status_of(&second.manager, &id) == SessionStatus::Running,
+        "the resumed session to run",
+    );
+    let launched = second.provider.launched();
+    assert_eq!(launched.len(), 1);
+    assert_eq!(
+        launched[0].resume_session_id.as_deref(),
+        Some(PROVIDER_SESSION)
+    );
+    assert_eq!(
+        launched[0].env.get("RESUME_TEST").map(String::as_str),
+        Some("kept")
+    );
+    assert!(second.provider.messages().is_empty());
+    let resumed = second.manager.get(&id).unwrap();
+    assert!(resumed.resumed);
+    assert_eq!(resumed.prompt, PROMPT);
+    assert_eq!(
+        resumed.provider_session_id.as_deref(),
+        Some(PROVIDER_SESSION)
+    );
+    assert_eq!(second.manager.list(None, None, 10).len(), 1);
+    assert_eq!(second.manager.queue_depth(), 0);
+    assert_eq!(
+        events_of(&second, STARTED)[0]["data"]["sessionId"],
+        id.as_str()
+    );
+    let dequeued = events_of(&second, DEQUEUED);
+    assert_eq!(dequeued[0]["data"]["reason"], "started");
+    assert_eq!(dequeued[0]["data"]["sessionId"], id.as_str());
+    let journal = crate::session_db::transitions_of(&second.manager.database, &id);
+    let tags: Vec<_> = journal.iter().map(|(_, tag, to)| (*tag, *to)).collect();
+    assert_eq!(
+        tags[tags.len() - 3..],
+        [
+            (RESTARTED_TAG, SessionStatus::Queued),
+            (LAUNCH_TAG, SessionStatus::Starting),
+            (STARTED_TAG, SessionStatus::Running),
+        ]
+    );
+    second.manager.try_shutdown().unwrap();
+}
+
+/// A session resumed once ends orphaned at the next restart, never relaunched twice.
+#[test]
+fn a_second_restart_orphans_a_session_already_resumed() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    second.manager.drain_resumed();
+    wait_until(
+        || status_of(&second.manager, &id) == SessionStatus::Running,
+        "the resumed session to run",
+    );
+    second.manager.try_shutdown().unwrap();
+    let ended = second.manager.get(&id).unwrap();
+    assert_eq!(ended.status, SessionStatus::Orphaned);
+    assert!(ended.resumed && ended.ended_at.is_some());
+    drop(second);
+    let third = boot(&world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&third.manager, &id), SessionStatus::Orphaned);
+    assert_eq!(third.manager.queue_depth(), 0);
+    third.manager.drain_resumed();
+    assert!(third.provider.launched().is_empty());
+}
+
+/// A provider that cannot resume leaves the session orphaned by the stop.
+#[test]
+fn a_provider_without_resume_orphans_the_session() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)).without_resume());
+    let id = started(&world, &first, true);
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
+    assert_eq!(second.manager.queue_depth(), 0);
+}
+
+/// A stop before the provider reported its session id has nothing to resume.
+#[test]
+fn a_session_without_a_provider_session_id_is_orphaned() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(false)));
+    let id = started(&world, &first, false);
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+    assert!(first
+        .manager
+        .get(&id)
+        .unwrap()
+        .provider_session_id
+        .is_none());
+}
+
+/// A workspace that disappeared before the stop leaves the session orphaned.
+#[test]
+fn a_session_whose_workspace_is_gone_is_orphaned() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    std::fs::remove_dir_all(&world.project_dir).unwrap();
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+}
+
+/// A workspace that disappeared between the stop and the relaunch fails the queued launch visibly.
+#[test]
+fn a_workspace_lost_before_the_relaunch_fails_the_queued_session() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    std::fs::remove_dir_all(&world.project_dir).unwrap();
+    let second = boot(&world, FakeProvider::new(script(true)));
+    second.manager.drain_resumed();
+    let failed = second.manager.get(&id).unwrap();
+    assert_eq!(failed.status, SessionStatus::Failed);
+    assert!(failed
+        .last_text
+        .is_some_and(|text| text.contains("workspace")));
+    assert!(second.provider.launched().is_empty());
+}
+
+/// A busy workspace keeps the resumed session queued; it relaunches once the lane frees.
+#[test]
+fn a_busy_workspace_keeps_the_resumed_session_queued_until_it_drains() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    let Launch::Started(other) = second.manager.start(request(&world)).unwrap() else {
+        panic!("the lane is free: the resumed session is queued, not live");
+    };
+    second.manager.drain_resumed();
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
+    assert_eq!(second.manager.queue_depth(), 1);
+    assert_eq!(second.provider.launched().len(), 1);
+    second.manager.cancel(&other.id).unwrap();
+    wait_until(
+        || status_of(&second.manager, &id) == SessionStatus::Running,
+        "the resumed session to drain",
+    );
+    let launched = second.provider.launched();
+    assert_eq!(launched.len(), 2);
+    assert_eq!(
+        launched[1].resume_session_id.as_deref(),
+        Some(PROVIDER_SESSION)
+    );
+    second.manager.try_shutdown().unwrap();
+}
+
+/// A session that asked a question resumes with the stale question cleared.
+#[test]
+fn a_resumed_session_drops_the_question_that_died_with_its_agent() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    let question = PendingQuestion {
+        tool_use_id: "tool".to_string(),
+        questions: json!([]),
+        permission_request_id: None,
+        control_request_id: None,
+    };
+    assert!(first.manager.ask_question(&id, question));
+    first.manager.try_shutdown().unwrap();
+    let stopped = first.manager.get(&id).unwrap();
+    assert_eq!(stopped.status, SessionStatus::Queued);
+    assert!(stopped.pending_question.is_none());
+}

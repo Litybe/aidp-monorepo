@@ -2499,6 +2499,34 @@ impl SessionManager {
         requeued
     }
 
+    /// Launches the queued sessions the previous stop left to resume; a no-op when there is none.
+    pub fn drain_resumed(self: &Arc<Self>) {
+        let waiting = self.queue.list(None).into_iter().any(|entry| {
+            self.snapshot(&entry.id)
+                .is_some_and(|record| record.resumed)
+        });
+        if waiting {
+            self.drain_queue();
+        }
+    }
+
+    /// The provider session id a resumed session continues, after the provider agrees it can.
+    fn own_session_id(
+        provider: &Arc<dyn AgentProvider>,
+        record: &SessionRecord,
+    ) -> anyhow::Result<String> {
+        if !provider.capabilities().resume {
+            bail!(crate::models::constants::session_resume::RESUME_UNSUPPORTED);
+        }
+        let session_id = record
+            .session_id_for_resume()
+            .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?;
+        provider
+            .validate_session_id(&session_id)
+            .map_err(session_error)?;
+        Ok(session_id)
+    }
+
     /// Starts queued launches the ceilings admit without a session having ended; a no-op when the
     /// queue is empty or the manager is shutting down.
     pub fn drain_queue(self: &Arc<Self>) {
@@ -2711,6 +2739,15 @@ impl SessionManager {
             ..AgentSpec::default()
         }
         .validate_policy()?;
+        let resuming = existing
+            .as_ref()
+            .and_then(|entry| self.snapshot(&entry.id))
+            .filter(|record| record.resumed);
+        if let Some(record) = &resuming {
+            req.resume_from = None;
+            req.external = None;
+            req.provider = record.provider.clone();
+        }
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
                 let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
@@ -2778,7 +2815,10 @@ impl SessionManager {
             req.model.as_deref().filter(|m| !m.is_empty()),
             req.provider.as_deref().filter(|p| !p.is_empty()),
         )?;
-        let resume_session_id = self.resume_session_id(&provider, &req, &project)?;
+        let resume_session_id = match &resuming {
+            Some(record) => Some(Self::own_session_id(&provider, record)?),
+            None => self.resume_session_id(&provider, &req, &project)?,
+        };
 
         let id = existing
             .as_ref()
@@ -2875,8 +2915,20 @@ impl SessionManager {
         let allowed_tools =
             crate::rag_mcp::allowed_tools(&req.allowed_tools, req.rag_project.as_deref());
 
-        let resolved = self.resolve_workspace(&req, &origin, &project)?;
+        let resolved = match &resuming {
+            Some(record) => ResolvedWorkspace {
+                workspace: record
+                    .workspace
+                    .clone()
+                    .unwrap_or_else(|| project_workspace(&record.cwd)),
+                warnings: record.warnings.clone(),
+            },
+            None => self.resolve_workspace(&req, &origin, &project)?,
+        };
         let workspace = resolved.workspace;
+        if resuming.is_some() && !workspace.path.is_dir() {
+            bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
+        }
         let workspace_key = workspace.key();
         let start_sha = crate::changes::head(&workspace.path);
         let gates: Vec<&str> = req
@@ -3029,7 +3081,11 @@ impl SessionManager {
         if existing.is_some() {
             let mut launching = rec.clone();
             launching.status = SessionStatus::Starting;
+            let keep_stored = resuming.is_some();
             let launched = self.transition(&id, SessionEvent::Launch, |stored| {
+                if keep_stored {
+                    return;
+                }
                 let (prompt, inputs, title) = (
                     std::mem::take(&mut stored.prompt),
                     stored.inputs.take(),
@@ -3115,12 +3171,17 @@ impl SessionManager {
         } else if let Some(stored) = self.snapshot(&id) {
             rec = stored;
         }
+        if resuming.is_none() && rec.is_free_standing() {
+            self.keep_launch_request(&id, &req);
+        }
         lock(&self.live).insert(id.clone(), live.clone());
         drop(one_session_per_project_gate);
 
         self.bus.emit(EVENT_STARTED, Self::summary(&rec));
 
-        self.send_initial_prompt(&id, &live, &prompt);
+        if resuming.is_none() {
+            self.send_initial_prompt(&id, &live, &prompt);
+        }
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
             thread::spawn(move || {
@@ -3129,6 +3190,16 @@ impl SessionManager {
             });
         }
         Ok(Launch::Started(Box::new(rec)))
+    }
+
+    /// Keeps `req` so a clean restart can relaunch the session; a failure only makes it not resumable.
+    fn keep_launch_request(&self, id: &str, req: &StartRequest) {
+        let kept = serde_json::to_value(req)
+            .map_err(anyhow::Error::from)
+            .and_then(|value| crate::session_db::save_launch_request(&self.database, id, &value));
+        if !matches!(kept, Ok(true)) {
+            warn!(session = %id, "launch request not kept: the session cannot resume after a restart");
+        }
     }
 
     /// Sends the first prompt once the session is live, before its events are read; a failure becomes an error event.
@@ -3687,6 +3758,10 @@ mod session_shutdown_tests;
 #[cfg(test)]
 #[path = "../tests/unit/session_restart_tests.rs"]
 mod session_restart_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_resume_tests.rs"]
+mod session_resume_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/session_agent_contract_tests.rs"]

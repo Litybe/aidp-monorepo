@@ -13,6 +13,7 @@ pub(crate) struct FakeControl {
     pub(crate) worker: Mutex<Option<JoinHandle<ExitReason>>>,
     pub(crate) outcome: Mutex<Option<ExitReason>>,
     pub(crate) on_message: Option<MessageHook>,
+    pub(crate) messages: Arc<Mutex<Vec<String>>>,
 }
 
 impl AgentControl for FakeControl {
@@ -26,6 +27,10 @@ impl AgentControl for FakeControl {
     }
 
     fn send_message(&self, text: &str, _images: &[AgentImage]) -> Result<(), AgentError> {
+        self.messages
+            .lock()
+            .expect("messages lock")
+            .push(text.to_string());
         if let Some(on_message) = &self.on_message {
             on_message(text);
         }

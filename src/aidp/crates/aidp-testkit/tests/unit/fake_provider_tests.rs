@@ -102,3 +102,18 @@ fn cancel_mid_script_exits_cancelled() {
     );
     assert_eq!(handle.wait().expect("wait"), ExitReason::Cancelled);
 }
+
+#[test]
+fn records_messages_and_reports_whether_it_resumes() {
+    let provider = FakeProvider::new(FakeScript::new());
+    assert!(provider.capabilities().resume);
+    assert!(
+        !FakeProvider::new(FakeScript::new())
+            .without_resume()
+            .capabilities()
+            .resume
+    );
+    let handle = provider.start(AgentSpec::default()).expect("start");
+    handle.send_prompt("hello").expect("send");
+    assert_eq!(provider.messages(), vec!["hello".to_string()]);
+}
