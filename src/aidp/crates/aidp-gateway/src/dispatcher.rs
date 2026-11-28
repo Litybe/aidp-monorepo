@@ -2235,7 +2235,7 @@ impl Dispatcher {
         };
 
         match reconcile_launch(&launch, |id| {
-            self.sessions.queue_cancel(id);
+            let _ = self.sessions.queue_cancel(id);
         }) {
             LaunchOutcome::Started(session_id) => self.record_started(store, l, &session_id, None),
             LaunchOutcome::Requeued(queue_id) => {

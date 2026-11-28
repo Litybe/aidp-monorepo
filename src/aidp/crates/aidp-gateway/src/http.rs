@@ -4221,8 +4221,9 @@ fn route(
             None => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
         },
         (Method::Post, ["queue", id, "cancel"]) => match app.sessions.queue_cancel(id) {
-            Some(_) => ok(),
-            None => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Ok(Some(_)) => ok(),
+            Ok(None) => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
         },
 
         _ => err(HTTP_NOT_FOUND, ROUTE_NOT_FOUND),

@@ -816,7 +816,7 @@ impl SessionPort for ManagerSessions {
             LaunchedRun::Native { run_id } => Ok(SessionStart::Started(run_id)),
             LaunchedRun::Session(Launch::Started(record)) => Ok(SessionStart::Started(record.id)),
             LaunchedRun::Session(Launch::Queued(queued)) => {
-                self.manager.queue_cancel(&queued.id);
+                let _ = self.manager.queue_cancel(&queued.id);
                 Ok(SessionStart::Queued)
             }
         }

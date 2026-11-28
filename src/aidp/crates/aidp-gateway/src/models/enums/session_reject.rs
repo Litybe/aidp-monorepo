@@ -1,4 +1,6 @@
-use crate::models::constants::session_reject::{SESSION_ILLEGAL_CODE, SESSION_TERMINAL_CODE};
+use crate::models::constants::session_reject::{
+    SESSION_ILLEGAL_CODE, SESSION_NOT_SAVED_CODE, SESSION_TERMINAL_CODE,
+};
 
 /// Why the session machine refused an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,6 +9,8 @@ pub enum SessionReject {
     Terminal,
     /// The event is not allowed from this non-final status.
     Illegal,
+    /// The move was legal but its database write failed, so nothing changed.
+    NotSaved,
 }
 
 impl SessionReject {
@@ -15,6 +19,7 @@ impl SessionReject {
         match self {
             SessionReject::Terminal => SESSION_TERMINAL_CODE,
             SessionReject::Illegal => SESSION_ILLEGAL_CODE,
+            SessionReject::NotSaved => SESSION_NOT_SAVED_CODE,
         }
     }
 }

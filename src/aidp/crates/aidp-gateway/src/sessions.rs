@@ -138,6 +138,7 @@ const EVENT_ANSWERED: &str = "session.answered";
 const EVENT_PURGED: &str = "sessions.purged";
 const DEQUEUE_FAILED: &str = "failed";
 const DEQUEUE_STARTED: &str = "started";
+const DEQUEUE_CANCELLED: &str = "cancelled";
 const CONTROL_REQUEST: &str = "control_request";
 const INTERRUPT_SUBTYPE: &str = "interrupt";
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
@@ -146,6 +147,7 @@ const NO_RESULT_TEXT: &str = "(no result text)";
 /// Appended to `queue.json` once its entries became queued sessions.
 const QUEUE_IMPORTED_SUFFIX: &str = ".imported";
 const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
+const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -1493,12 +1495,32 @@ impl SessionManager {
     }
 
     /// Runs `event` through the session machine, then saves the record and journals the move under the index lock.
-    /// `None` when the session does not exist; a rejection changes nothing.
+    /// `None` when the session does not exist; a rejection, a failed write included, changes nothing.
     fn transition(
         &self,
         id: &str,
         event: SessionEvent,
         extra: impl FnOnce(&mut SessionRecord),
+    ) -> Option<Result<Vec<SessionEffect>, SessionReject>> {
+        self.apply_transition(id, event, extra, true)
+    }
+
+    /// [`Self::transition`] that logs a failed write and still moves the in-memory record.
+    fn transition_best_effort(
+        &self,
+        id: &str,
+        event: SessionEvent,
+        extra: impl FnOnce(&mut SessionRecord),
+    ) -> Option<Result<Vec<SessionEffect>, SessionReject>> {
+        self.apply_transition(id, event, extra, false)
+    }
+
+    fn apply_transition(
+        &self,
+        id: &str,
+        event: SessionEvent,
+        extra: impl FnOnce(&mut SessionRecord),
+        require_save: bool,
     ) -> Option<Result<Vec<SessionEffect>, SessionReject>> {
         let outcome = {
             let mut idx = lock(&self.index);
@@ -1515,6 +1537,9 @@ impl SessionManager {
             let saved = crate::session_db::save_transition(&self.database, &rec, event);
             if let Err(error) = saved {
                 error!("cannot save session {}: {error:#}", rec.id);
+                if require_save {
+                    return Some(Err(SessionReject::NotSaved));
+                }
             }
             if cached {
                 idx.insert(id.to_string(), rec);
@@ -1527,7 +1552,7 @@ impl SessionManager {
 
     /// Stores `question` and moves the session to waiting for the user; `false` when the machine refuses.
     fn ask_question(&self, id: &str, question: PendingQuestion) -> bool {
-        let stored = self.transition(id, SessionEvent::QuestionAsked, |record| {
+        let stored = self.transition_best_effort(id, SessionEvent::QuestionAsked, |record| {
             record.pending_question = Some(question)
         });
         matches!(stored, Some(Ok(_)))
@@ -1537,7 +1562,7 @@ impl SessionManager {
     fn clear_question(&self, id: &str) {
         let clear = |record: &mut SessionRecord| record.pending_question = None;
         if !matches!(
-            self.transition(id, SessionEvent::QuestionAnswered, clear),
+            self.transition_best_effort(id, SessionEvent::QuestionAnswered, clear),
             Some(Ok(_))
         ) {
             self.update(id, clear);
@@ -2379,7 +2404,7 @@ impl SessionManager {
             r.ended_at.get_or_insert_with(now_iso);
             r.pending_question = None;
         };
-        let moved = self.transition(id, SessionEvent::Exited { success }, record_exit);
+        let moved = self.transition_best_effort(id, SessionEvent::Exited { success }, record_exit);
         if matches!(moved, Some(Err(_))) {
             self.update(id, record_exit);
         }
@@ -2517,13 +2542,16 @@ impl SessionManager {
                 );
                 true
             }
-            Ok(Launch::Queued(_)) => {
-                self.queue.requeue(entry);
+            Ok(Launch::Queued(waiting)) => {
+                self.requeue_if_queued(*waiting);
                 false
             }
-            Err(error) if self.shutting_down.load(Ordering::SeqCst) => {
+            Err(error) if error.to_string() == QUEUED_SESSION_GONE => true,
+            Err(error)
+                if self.shutting_down.load(Ordering::SeqCst)
+                    && self.requeue_if_queued(entry.clone()) =>
+            {
                 warn!(session = %entry.id, %error, "queued launch left queued at shutdown");
-                self.queue.requeue(entry);
                 false
             }
             Err(error) => {
@@ -2534,7 +2562,11 @@ impl SessionManager {
                 let text = error.to_string();
                 let record_error =
                     |record: &mut SessionRecord| record.last_text = Some(text.clone());
-                let _ = self.transition(&entry.id, SessionEvent::LaunchFailed, record_error);
+                let _ = self.transition_best_effort(
+                    &entry.id,
+                    SessionEvent::LaunchFailed,
+                    record_error,
+                );
                 self.emit_updated(&entry.id);
                 self.bus.emit(
                     EVENT_DEQUEUED,
@@ -2548,6 +2580,18 @@ impl SessionManager {
                 true
             }
         }
+    }
+
+    /// Lists `entry` again when its session is still `queued`; false when it left that status or is gone.
+    fn requeue_if_queued(&self, entry: QueuedLaunch) -> bool {
+        let idx = lock(&self.index);
+        let queued = idx
+            .get(&entry.id)
+            .is_some_and(|record| record.status == SessionStatus::Queued);
+        if queued {
+            self.queue.requeue(entry);
+        }
+        queued
     }
 
     /// The launch that [`Self::dequeue_next`] would take: one waiting on the workspace, else on the project.
@@ -2578,11 +2622,34 @@ impl SessionManager {
     }
 
     /// Cancels a waiting launch: its session never started, so the session is deleted with its rows.
-    pub fn queue_cancel(&self, id: &str) -> Option<Value> {
-        let cancelled = self.queue.cancel(id)?;
+    /// Holds the admission gate so it never lands between a launch's queueing and its index entry.
+    pub fn queue_cancel(&self, id: &str) -> anyhow::Result<Option<Value>> {
+        let _gate = lock(&self.admission);
+        let Some(cancelled) = self.queue.cancel(id)? else {
+            return Ok(None);
+        };
         lock(&self.index).remove(id);
         let _ = std::fs::remove_file(self.events_file(id));
-        Some(cancelled.public())
+        Ok(Some(cancelled.public()))
+    }
+
+    /// Deletes the `queued` session `record` that no list holds any more (its launch was claimed); the admission gate is held.
+    fn discard_queued(&self, record: &SessionRecord) -> anyhow::Result<()> {
+        {
+            let mut idx = lock(&self.index);
+            crate::session_db::delete(&self.database, &record.id)?;
+            idx.remove(&record.id);
+        }
+        let _ = std::fs::remove_file(self.events_file(&record.id));
+        self.bus.emit(
+            EVENT_DEQUEUED,
+            json!({
+                "queueId": record.id,
+                "projectId": record.project_id,
+                "reason": DEQUEUE_CANCELLED,
+            }),
+        );
+        Ok(())
     }
 
     pub fn start(self: &Arc<Self>, req: StartRequest) -> anyhow::Result<Launch> {
@@ -2898,7 +2965,10 @@ impl SessionManager {
         {
             if let Some(entry) = existing {
                 drop(one_session_per_project_gate);
-                return Ok(Launch::Queued(Box::new(entry)));
+                return Ok(Launch::Queued(Box::new(QueuedLaunch {
+                    workspace_key: Some(workspace_key),
+                    ..entry
+                })));
             }
             let entry = QueuedLaunch {
                 id: id.clone(),
@@ -2928,13 +2998,22 @@ impl SessionManager {
             let mut launching = rec.clone();
             launching.status = SessionStatus::Starting;
             let launched = self.transition(&id, SessionEvent::Launch, |stored| {
-                let (prompt, inputs) = (std::mem::take(&mut stored.prompt), stored.inputs.take());
+                let (prompt, inputs, title) = (
+                    std::mem::take(&mut stored.prompt),
+                    stored.inputs.take(),
+                    stored.title.take(),
+                );
+                let (pinned, archived, unread) = (stored.pinned, stored.archived, stored.unread);
                 *stored = launching;
                 stored.prompt = prompt;
                 stored.inputs = inputs;
+                stored.title = title;
+                (stored.pinned, stored.archived, stored.unread) = (pinned, archived, unread);
             });
-            if !matches!(launched, Some(Ok(_))) {
-                bail!(QUEUED_SESSION_GONE);
+            match launched {
+                Some(Ok(_)) => {}
+                Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+                _ => bail!(QUEUED_SESSION_GONE),
             }
         }
 
@@ -2963,7 +3042,19 @@ impl SessionManager {
         };
         let (handle, stdin) = self.launch_agent(&provider, agent_spec)?;
         if existing.is_some() {
-            let _ = self.transition(&id, SessionEvent::Started, |_| {});
+            let started = self.transition(&id, SessionEvent::Started, |_| {});
+            if !matches!(started, Some(Ok(_))) {
+                let _ = handle.cancel();
+                let _ = handle.wait();
+                let exited = SessionEvent::Exited { success: false };
+                let _ = self.transition_best_effort(&id, exited, |_| {});
+                drop(one_session_per_project_gate);
+                self.emit_updated(&id);
+                match started {
+                    Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+                    _ => bail!(QUEUED_SESSION_GONE),
+                }
+            }
         }
         rec.status = SessionStatus::Running;
         let live = Arc::new(Live {
@@ -2983,11 +3074,15 @@ impl SessionManager {
         {
             lock(&self.session_writer_groups).insert(id.clone(), group.clone());
         }
-        lock(&self.index).insert(id.clone(), rec.clone());
+        if existing.is_none() {
+            self.save(&rec);
+            lock(&self.index).insert(id.clone(), rec.clone());
+        } else if let Some(stored) = self.snapshot(&id) {
+            rec = stored;
+        }
         lock(&self.live).insert(id.clone(), live.clone());
         drop(one_session_per_project_gate);
 
-        self.save(&rec);
         self.bus.emit(EVENT_STARTED, Self::summary(&rec));
 
         {
@@ -3446,12 +3541,14 @@ impl SessionManager {
     }
 
     pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
-        if self.queue_cancel(id).is_some() {
-            return Ok(());
-        }
-        let live = self.live_of(id)?;
+        let Ok(live) = self.live_of(id) else {
+            if self.queue_cancel(id)?.is_some() {
+                return Ok(());
+            }
+            return self.cancel_unlaunched(id);
+        };
         drop(lock(&live.stdin).take());
-        let effects = match self.transition(id, SessionEvent::Cancel, |_| {}) {
+        let effects = match self.transition_best_effort(id, SessionEvent::Cancel, |_| {}) {
             Some(Ok(effects)) => effects,
             _ => return Ok(()),
         };
@@ -3460,16 +3557,59 @@ impl SessionManager {
             Self::cancel_agent(&live)?;
             if !attached {
                 let exited = SessionEvent::Exited { success: false };
-                let _ = self.transition(id, exited, |_| {});
+                let _ = self.transition_best_effort(id, exited, |_| {});
             }
         }
         self.emit_updated(id);
         Ok(())
     }
 
+    /// Cancels a session with no live agent: a queued one whose launch was claimed is deleted, one
+    /// stuck starting ends cancelled. The gate keeps the launch from spawning while it decides.
+    fn cancel_unlaunched(&self, id: &str) -> anyhow::Result<()> {
+        let gate = lock(&self.admission);
+        if self.is_running(id) {
+            drop(gate);
+            return self.cancel(id);
+        }
+        match self.snapshot(id) {
+            Some(record) if record.status == SessionStatus::Queued => self.discard_queued(&record),
+            Some(record) if record.status == SessionStatus::Starting => {
+                let exited = SessionEvent::Exited { success: false };
+                let _ = self.transition_best_effort(id, SessionEvent::Cancel, |_| {});
+                let _ = self.transition_best_effort(id, exited, |_| {});
+                drop(gate);
+                self.emit_updated(id);
+                Ok(())
+            }
+            _ => {
+                drop(gate);
+                self.live_of(id).map(|_| ())
+            }
+        }
+    }
+
     pub fn delete(&self, id: &str) -> bool {
-        if self.queue_cancel(id).is_some() {
-            return true;
+        if !self.is_running(id) {
+            match self.queue_cancel(id) {
+                Ok(Some(_)) => return true,
+                Ok(None) => {}
+                Err(error) => {
+                    warn!(session = %id, "cannot delete queued session: {error:#}");
+                    return false;
+                }
+            }
+            let unlaunched = {
+                let _gate = lock(&self.admission);
+                self.snapshot(id)
+                    .filter(|_| !self.is_running(id))
+                    .map(|record| record.status)
+            };
+            match unlaunched {
+                Some(SessionStatus::Starting) => return false,
+                Some(SessionStatus::Queued) => return self.cancel_unlaunched(id).is_ok(),
+                _ => {}
+            }
         }
         if self.is_running(id) {
             let _ = self.cancel(id);
@@ -3535,7 +3675,7 @@ impl SessionManager {
                 scope.spawn(move || match Self::cancel_agent(live) {
                     Ok(()) => {
                         let event = SessionEvent::DaemonRestarted { resumable: false };
-                        if matches!(self.transition(id, event, |_| {}), Some(Ok(_))) {
+                        if matches!(self.transition_best_effort(id, event, |_| {}), Some(Ok(_))) {
                             self.emit_updated(id);
                         }
                         lock(&live.handle).take();

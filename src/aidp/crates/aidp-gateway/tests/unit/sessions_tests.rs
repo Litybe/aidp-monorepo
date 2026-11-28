@@ -2277,3 +2277,227 @@ fn a_session_ending_while_a_launch_is_being_queued_still_drains_it() {
     });
     manager.cancel(&entry.id).ok();
 }
+
+const JOURNAL_BLOCKED: &str = "blocked";
+
+fn block_journal(manager: &SessionManager, event: SessionEvent) {
+    let sql = format!(
+        "CREATE TRIGGER block_event BEFORE INSERT ON transitions WHEN NEW.event = {} \
+         BEGIN SELECT RAISE(ABORT, '{JOURNAL_BLOCKED}'); END",
+        event.code()
+    );
+    manager
+        .database
+        .write(|transaction| Ok(transaction.execute_batch(&sql)?))
+        .unwrap();
+}
+
+fn spawned(runner: &HeldRunner) -> usize {
+    lock(&runner.stdin_logs).len()
+}
+
+fn request_of(entry: &QueuedLaunch) -> StartRequest {
+    serde_json::from_value(entry.request.clone()).unwrap()
+}
+
+/// A manager whose queued launch was claimed (off the list, still `queued`) while its blocker ended.
+fn claimed_launch(
+    label: &str,
+) -> (
+    TempWorkspace,
+    Arc<SessionManager>,
+    Arc<HeldRunner>,
+    QueuedLaunch,
+) {
+    let (workspace, manager, project_id, runner) = held_manager(label);
+    let Launch::Started(running) = manager
+        .start(prompt_request(&project_id, None))
+        .expect("first")
+    else {
+        panic!("the first launch must start");
+    };
+    let Launch::Queued(queued) = manager
+        .start(prompt_request(&project_id, None))
+        .expect("second")
+    else {
+        panic!("the second launch must queue");
+    };
+    let entry = manager.queue.take(&queued.id).expect("claimed");
+    manager.cancel(&running.id).expect("cancel");
+    until("the blocker to end", || !manager.is_running(&running.id));
+    (workspace, manager, runner, entry)
+}
+
+#[test]
+fn a_launch_whose_journal_write_fails_never_spawns_the_agent() {
+    let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-launch-write");
+    block_journal(&manager, SessionEvent::Launch);
+    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    assert!(outcome.is_err());
+    assert_eq!(spawned(&runner), 1, "only the blocker was ever spawned");
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Queued
+    );
+    assert_eq!(queue_rows(&manager), 1);
+    assert!(manager.live().is_empty());
+}
+
+#[test]
+fn a_started_write_that_fails_kills_the_spawned_agent() {
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-started-write");
+    block_journal(&manager, SessionEvent::Started);
+    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    assert!(outcome.is_err());
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Failed
+    );
+    assert!(manager.live().is_empty());
+}
+
+#[test]
+fn a_failed_transition_write_changes_nothing_in_memory() {
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-no-change");
+    block_journal(&manager, SessionEvent::Launch);
+    let moved = manager.transition(&entry.id, SessionEvent::Launch, |_| {});
+    assert_eq!(moved, Some(Err(SessionReject::NotSaved)));
+    assert_eq!(
+        manager.snapshot(&entry.id).unwrap().status,
+        SessionStatus::Queued
+    );
+}
+
+#[test]
+fn cancelling_a_claimed_queued_session_is_not_lost() {
+    let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-cancel");
+    manager.cancel(&entry.id).expect("cancel");
+    assert!(manager.get(&entry.id).is_none());
+    assert_eq!(queue_rows(&manager), 0);
+    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
+    assert_eq!(spawned(&runner), 1);
+    assert_eq!(dequeued_events(&manager)[0]["reason"], DEQUEUED_CANCELLED);
+}
+
+#[test]
+fn cancelling_a_starting_session_without_an_agent_ends_it_cancelled() {
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-starting");
+    assert!(matches!(
+        manager.transition(&entry.id, SessionEvent::Launch, |_| {}),
+        Some(Ok(_))
+    ));
+    manager.cancel(&entry.id).expect("cancel");
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Cancelled
+    );
+}
+
+#[test]
+fn a_starting_session_is_not_deleted_but_a_claimed_queued_one_is() {
+    let (_workspace, manager, runner, entry) = claimed_launch("gw-claim-delete");
+    assert!(manager.delete(&entry.id));
+    assert!(manager.get(&entry.id).is_none());
+    let outcome = manager.launch(request_of(&entry), Some(entry.clone()));
+    assert_eq!(outcome.err().unwrap().to_string(), QUEUED_SESSION_GONE);
+    assert_eq!(spawned(&runner), 1);
+
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-delete-starting");
+    manager.transition(&entry.id, SessionEvent::Launch, |_| {});
+    assert!(!manager.delete(&entry.id));
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Starting
+    );
+}
+
+#[test]
+fn a_shutdown_after_the_launch_move_fails_the_session_and_lists_nothing() {
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-shutdown");
+    manager.transition(&entry.id, SessionEvent::Launch, |_| {});
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    assert!(manager.replay_queued(entry.clone()));
+    assert_eq!(manager.queue_depth(), 0);
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Failed
+    );
+}
+
+#[test]
+fn a_shutdown_with_a_deleted_session_requeues_nothing() {
+    let (_workspace, manager, _runner, entry) = claimed_launch("gw-claim-shutdown-gone");
+    assert!(manager.delete(&entry.id));
+    manager.shutting_down.store(true, Ordering::SeqCst);
+    manager.replay_queued(entry);
+    assert_eq!(manager.queue_depth(), 0);
+}
+
+#[test]
+fn a_cancel_between_listing_and_indexing_leaves_no_zombie() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gw-claim-zombie");
+    let project = manager.projects.get(&project_id).expect("project");
+    let entry = legacy_entry("zombie", &project, 0, &now_iso());
+    let mut record = sample_record();
+    record.id = entry.id.clone();
+    record.project_id = project_id;
+    record.status = SessionStatus::Queued;
+    let gate = lock(&manager.admission);
+    manager
+        .queue
+        .enqueue(entry.clone(), &record)
+        .expect("listed");
+    let (signal, signalled) = std::sync::mpsc::channel();
+    let canceller = {
+        let (manager, id) = (manager.clone(), entry.id.clone());
+        thread::spawn(move || {
+            signal.send(()).unwrap();
+            manager.queue_cancel(&id)
+        })
+    };
+    signalled.recv().unwrap();
+    thread::sleep(Duration::from_millis(100));
+    lock(&manager.index).insert(entry.id.clone(), record);
+    drop(gate);
+    assert!(canceller.join().unwrap().unwrap().is_some());
+    assert!(manager.get(&entry.id).is_none());
+    assert_eq!(queue_rows(&manager), 0);
+    assert_eq!(manager.queue_depth(), 0);
+}
+
+#[test]
+fn a_failed_database_delete_keeps_the_queued_launch_waiting() {
+    let (_workspace, manager, _running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-cancel-fails");
+    manager
+        .database
+        .write(|transaction| {
+            Ok(transaction.execute_batch(
+                "CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )?)
+        })
+        .unwrap();
+    assert!(manager.queue_cancel(&queued_id).is_err());
+    assert!(!manager.delete(&queued_id));
+    assert_eq!(manager.queue_depth(), 1);
+    assert_eq!(queue_rows(&manager), 1);
+    assert!(manager.get(&queued_id).is_some());
+}
+
+#[test]
+fn a_patch_made_while_queued_survives_the_launch() {
+    let (_workspace, manager, running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-patch");
+    manager.patch(&queued_id, &json!({ "title": "mine", "pinned": true }));
+    manager.cancel(&running_id).expect("cancel");
+    until("the queued session to run", || {
+        manager
+            .get(&queued_id)
+            .is_some_and(|rec| rec.status == SessionStatus::Running)
+    });
+    let record = manager.get(&queued_id).unwrap();
+    assert_eq!(record.title.as_deref(), Some("mine"));
+    assert!(record.pinned);
+    manager.cancel(&queued_id).ok();
+}
