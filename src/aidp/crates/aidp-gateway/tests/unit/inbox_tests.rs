@@ -37,6 +37,7 @@ fn mk_session(
         resumed_from: None,
         resumed: false,
         cost_usd: None,
+        cost_base_usd: None,
         turns: 0,
         last_text: None,
         pending_question: if pending {

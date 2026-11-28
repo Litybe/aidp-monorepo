@@ -42,6 +42,7 @@ fn session_started_at(started_at: &str) -> SessionRecord {
         resumed_from: None,
         resumed: false,
         cost_usd: None,
+        cost_base_usd: None,
         turns: 0,
         last_text: None,
         pending_question: None,

@@ -82,7 +82,7 @@ pending. When `close_input` fails or is unsupported the gateway cancels the agen
 `Capabilities` has six flags. The gateway reads `resume`: a resume on a provider without it is
 refused with a clear error, and a clean daemon stop orphans, instead of relaunching, a session whose
 provider lacks it. A relaunch passes `AgentSpec.resume_session_id` (checked by `validate_session_id`)
-and sends no prompt. The other flags are declared for callers and not read yet.
+and sends no prompt. The gateway assumes `TurnEnded.cost_usd` is cumulative for one agent process, not for the whole session: after a relaunch it adds the cost the record had at the relaunch, so no spend is lost (a provider that reports a session-wide total would be counted twice). The other flags are declared for callers and not read yet.
 
 Implementations:
 

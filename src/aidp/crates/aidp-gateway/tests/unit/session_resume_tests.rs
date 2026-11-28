@@ -24,6 +24,7 @@ const UPDATED: &str = "session.updated";
 const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 const ANCESTOR: &str = "ancestor-session";
 const ACCEPT_EDITS: &str = "acceptEdits";
+const PRIOR_SPEND: f64 = 0.5;
 const LAUNCH_TAG: &str = "launch";
 const STARTED_TAG: &str = "started";
 const RESTARTED_TAG: &str = "daemon_restarted";
@@ -513,4 +514,91 @@ fn a_relaunch_uses_the_effective_permission_mode() {
         second.provider.launched()[0].permission_mode,
         PermissionMode::AcceptEdits
     );
+}
+
+fn turn_script(cost_usd: f64, is_error: bool) -> FakeScript {
+    FakeScript::new()
+        .emit(AgentEvent::SessionStarted {
+            provider_session_id: Some(PROVIDER_SESSION.to_string()),
+            model: None,
+            permission_mode: None,
+            tools: json!([]),
+        })
+        .emit(AgentEvent::TurnEnded {
+            is_error,
+            subtype: None,
+            result: String::new(),
+            cost_usd: Some(cost_usd),
+            usage: None,
+            duration_ms: None,
+        })
+        .delay(HOLD)
+}
+
+fn cost_of(boot: &Boot, id: &str) -> f64 {
+    boot.manager.get(id).unwrap().cost_usd.unwrap()
+}
+
+/// A turn that failed after a relaunch proves nothing: the next stop still orphans the session.
+#[test]
+fn a_failed_turn_after_a_relaunch_keeps_the_guard() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
+    let id = started(&world, &first, true);
+    wait_until(
+        || first.manager.get(&id).unwrap().turns == 1,
+        "the first turn",
+    );
+    assert_eq!(cost_of(&first, &id), PRIOR_SPEND);
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+
+    let second = boot(&world, FakeProvider::new(turn_script(0.2, true)));
+    second.manager.drain_resumed();
+    wait_until(
+        || second.manager.get(&id).unwrap().turns == 2,
+        "the failed turn",
+    );
+    assert!((cost_of(&second, &id) - 0.7).abs() < 1e-9);
+    assert!(second.manager.get(&id).unwrap().resumed);
+    second.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
+}
+
+/// The CLI reports its cost per process: a relaunch adds it to what the session had spent, across
+/// every later restart, and the first completed turn after a relaunch lets the session resume again.
+#[test]
+fn a_relaunch_keeps_the_spend_and_a_completed_turn_clears_the_guard() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(turn_script(PRIOR_SPEND, false)));
+    let id = started(&world, &first, true);
+    wait_until(
+        || first.manager.get(&id).unwrap().turns == 1,
+        "the first turn",
+    );
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+
+    let second = boot(&world, FakeProvider::new(turn_script(0.2, false)));
+    second.manager.drain_resumed();
+    wait_until(
+        || {
+            let record = second.manager.get(&id).unwrap();
+            record.turns == 2 && !record.resumed
+        },
+        "the turn that clears the guard",
+    );
+    assert!((cost_of(&second, &id) - 0.7).abs() < 1e-9);
+    second.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Queued);
+    drop(second);
+
+    let third = boot(&world, FakeProvider::new(turn_script(0.1, false)));
+    third.manager.drain_resumed();
+    wait_until(
+        || third.manager.get(&id).unwrap().turns == 3,
+        "the third process turn",
+    );
+    assert!((cost_of(&third, &id) - 0.8).abs() < 1e-9);
+    third.manager.try_shutdown().unwrap();
 }

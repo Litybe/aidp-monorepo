@@ -483,8 +483,8 @@ Lot; every other field predates it.
 | `providerSessionId` | string? | The provider's own session id — what the resume needs. |
 | `claudeSessionId` | string? | Same value as `providerSessionId`, kept for older clients; old stored rows carry only this key. |
 | `resumedFrom` | string? | Gateway session id this one was resumed from. |
-| `resumed` | bool? | `true` once the daemon relaunched this session itself after a restart; omitted otherwise. The `session.updated` summary carries it too. |
-| `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription). |
+| `resumed` | bool? | `true` from the restart that requeued this session until its first turn that completed without error after the relaunch; omitted otherwise. The `session.updated` summary carries it too. |
+| `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription), summed over the agent processes of a relaunched session. |
 | `turns` | number | Completed turns. |
 | `lastText` | string? | Last 400 characters of assistant text or turn result — a cheap sidebar preview. |
 | `pendingQuestion` | object? | `{toolUseId, questions}` when an `AskUserQuestion` is awaiting a reply. |
@@ -1266,12 +1266,13 @@ ends the session `failed`, the reason in `lastText`.
 A session resumes only when all of these hold:
 
 - it is a prompt session launched with origin `ui` and not auto-closing or headless, with no `automationId`, `automationRunId` or `workflowRunId`; runs, flows, automations, `pr-fix`, the dispatcher and one-shot launches stay owned by their own recovery and end `orphaned`;
-- it was `starting`, `running` or `waiting_user`, never `cancelling`, and was not resumed before (`resumed` is false);
+- it was `starting`, `running` or `waiting_user`, never `cancelling`, its agent was killed by the stop itself (one that exited on its own, or whose stream ended with no exit, is not relaunched), and `resumed` is false: a relaunched session is not relaunched again until it completed a turn;
+- its `maxBudgetUsd`, when set, is not spent: the relaunch passes what is left, and the relaunched agent starts with the permission mode the previous one reported when it is known;
 - its provider reports `resume`, the record has a `providerSessionId` and the provider accepts it;
 - its project and workspace directory still exist, and the stored start request is readable.
 
 The workspace is reused as it was. A busy workspace or a full `maxLiveSessions` keeps the session
-`queued` until a slot frees. A session already resumed once ends `orphaned` at the next stop. A boot
+`queued` until a slot frees. A session relaunched and stopped again before it completed a turn ends `orphaned`. Cancelling a queued session that already ran ends it `cancelled` and keeps its record; only an explicit delete removes it. A boot
 that finds a session still `running` or `waiting_user` (the daemon crashed) orphans it: nothing proves
 its agent process is gone, so it is never relaunched.
 

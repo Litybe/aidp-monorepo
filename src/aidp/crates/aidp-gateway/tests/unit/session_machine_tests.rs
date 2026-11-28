@@ -4,7 +4,7 @@ use SessionEvent as E;
 
 const FINAL: [SessionStatus; 4] = [Done, Failed, Cancelled, Orphaned];
 const LIVE: [SessionStatus; 3] = [Starting, Running, WaitingUser];
-const EVENTS: [SessionEvent; 9] = [
+const EVENTS: [SessionEvent; 10] = [
     E::Launch,
     E::Started,
     E::QuestionAsked,
@@ -14,6 +14,7 @@ const EVENTS: [SessionEvent; 9] = [
     E::DaemonRestarted { resumable: true },
     E::DaemonRestarted { resumable: false },
     E::LaunchFailed,
+    E::TurnCompleted,
 ];
 
 fn state(status: SessionStatus, resumed: bool) -> SessionMachineState {
@@ -142,4 +143,31 @@ fn cancelling_is_live_and_not_final_and_rejects_other_events() {
             "{event:?}"
         );
     }
+}
+
+#[test]
+fn a_completed_turn_clears_the_resumed_guard_of_a_running_session() {
+    for status in [Running, WaitingUser] {
+        assert_eq!(
+            SessionMachine::advance(state(status, true), E::TurnCompleted),
+            Ok((state(status, false), vec![])),
+            "{status:?}"
+        );
+    }
+    for status in [Queued, Starting, Cancelling] {
+        assert_eq!(
+            SessionMachine::advance(state(status, true), E::TurnCompleted),
+            Err(SessionReject::Illegal),
+            "{status:?}"
+        );
+    }
+}
+
+#[test]
+fn a_session_whose_guard_was_cleared_resumes_again() {
+    let (cleared, _) = SessionMachine::advance(state(Running, true), E::TurnCompleted).unwrap();
+    assert_eq!(
+        SessionMachine::advance(cleared, E::DaemonRestarted { resumable: true }),
+        Ok((state(Queued, true), vec![]))
+    );
 }

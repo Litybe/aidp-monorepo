@@ -7,7 +7,7 @@ transaction, then runs the effects. A refused event changes nothing.
 
 | Entity | Machine | States | Events | Applied by | Journal | Persistence |
 |---|---|---|---|---|---|---|
-| Session | `SessionMachine` (`aidp-gateway/src/session_machine.rs`) | `queued`, `starting`, `running`, `waiting_user`, `cancelling`, `done`, `failed`, `cancelled`, `orphaned`; flag `resumed` | `Launch`, `Started`, `QuestionAsked`, `QuestionAnswered`, `Exited`, `Cancel`, `LaunchFailed`, `DaemonRestarted` | `SessionManager` (`sessions.rs`) | `transitions`, kind `1` | `sessions` row, launch data in `session_cold` |
+| Session | `SessionMachine` (`aidp-gateway/src/session_machine.rs`) | `queued`, `starting`, `running`, `waiting_user`, `cancelling`, `done`, `failed`, `cancelled`, `orphaned`; flag `resumed` | `Launch`, `Started`, `QuestionAsked`, `QuestionAnswered`, `Exited`, `Cancel`, `LaunchFailed`, `DaemonRestarted`, `TurnCompleted` | `SessionManager` (`sessions.rs`) | `transitions`, kind `1` | `sessions` row, launch data in `session_cold` |
 | Native run | `NativeRunMachine` (`native_run_machine.rs`) | `pending`, `running`, `waiting_gate`, `paused`, `done`, `failed`, `cancelled` | `Started`, `Resumed`, `GateReached`, `GateApproved`, `Halted`, `Finished`, `Failed`, `Cancelled` | `RunStore::transition` (`native_runs/state.rs`) | `transitions`, kind `2` | `runs` row, view in `runs.native` |
 | Native stage row | `NativeStageMachine` (`native_stage_machine.rs`) | `pending`, `running`, `done`, `failed`, `skipped`, `cancelled`; flag `resumed` | `Began`, `Settled`, `Failed`, `Cancelled`, `Skipped`, `Completed`, `Reset`, `DaemonRestarted` | stage helpers of `RunStore` | `transitions`, kind `3` | rows of `runs.native` |
 | Agent job | `AgentJobMachine` (`agent_job_machine.rs`) | `pending`, `claimed`, `done`, `consumed`, `cancelled`; counters `claims`, `resumed` | `Claimed`, `LeaseExpired`, `HostTimedOut`, `NoHost`, `Delivered`, `CancelRequested`, `Consumed` | `AgentBoard` (`native_runs/agent_board.rs`) | none | `<run_dir>/agent-jobs/<seq>.json` |
@@ -20,7 +20,8 @@ transaction, then runs the effects. A refused event changes nothing.
 set when `resumable` is true; a second time, or `resumable: false`, it ends `orphaned`. `SessionManager`
 feeds `resumable: true` only from a clean stop, once the agent has exited, and only for a free-standing
 session (`SessionRecord::is_free_standing`, `session_resume.rs`); the boot pass always feeds `false`. The
-`resumed` flag is stored on the record and survives restarts. Details: [gateway-api.md](gateway-api.md#restart-and-automatic-resume).
+`resumed` flag is stored on the record and survives restarts; `TurnCompleted`, fed after the first turn that
+completed without error since a relaunch, clears it, so a session that ran again can be relaunched at a later stop. Details: [gateway-api.md](gateway-api.md#restart-and-automatic-resume).
 
 ## Ticket status writes
 
