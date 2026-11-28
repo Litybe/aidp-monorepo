@@ -33,6 +33,7 @@ const RULE_IMPURE_CALLS: &str = "impure-calls";
 const RULE_PORT_TRAITS: &str = "port-traits";
 const RULE_UREQ: &str = "ureq-free-functions";
 const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
+const RULE_PROVIDER_LITERALS: &str = "provider-literals";
 const RULE_AGENTS_LEAF: &str = "agents-leaf";
 
 const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
@@ -41,6 +42,29 @@ const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
 const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
 const CLAUDE_PROVIDER_CRATE: &str = "aidp_provider_claude";
 /// The only source allowed to name the Claude provider crate: the registry that launches it.
+const NEUTRAL_SRC_DIRS: &[&str] = &[
+    "crates/aidp-core/src",
+    "crates/aidp-tickets/src",
+    "crates/aidp-memory/src",
+    "crates/aidp-integrations/src",
+    "crates/aidp-state/src",
+    "crates/aidp-fsm/src",
+    "crates/aidp-agents/src",
+    "crates/aidp-cli/src",
+];
+const PROVIDER_LITERALS: &[&str] = &[".claude", "ANTHROPIC_", "\"claude\""];
+const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
+    "crates/aidp-agents/src/config.rs",
+    "crates/aidp-core/src/models/constants/cost.rs",
+    "crates/aidp-core/src/models/constants/skills.rs",
+    "crates/aidp-core/src/skills.rs",
+    "crates/aidp-core/src/toolset.rs",
+    "crates/aidp-tickets/src/config.rs",
+    "crates/aidp-memory/src/context.rs",
+    "crates/aidp-memory/src/models/constants/paths.rs",
+    "crates/aidp-cli/src/args.rs",
+    "crates/aidp-cli/src/args/gh.rs",
+];
 const CLAUDE_PROVIDER_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
@@ -420,6 +444,30 @@ fn provider_isolation_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
+/// Neutral crates name no provider path or program outside [`PROVIDER_LITERAL_ALLOWLIST`].
+fn provider_literals_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| NEUTRAL_SRC_DIRS.iter().any(|dir| under(source, dir)))
+        .filter(|source| {
+            PROVIDER_LITERALS
+                .iter()
+                .any(|lit| source.content.contains(lit))
+        })
+        .filter(|source| {
+            !PROVIDER_LITERAL_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
+        .map(|source| {
+            violation_line(
+                RULE_PROVIDER_LITERALS,
+                source.relative.display().to_string(),
+            )
+        })
+        .collect()
+}
+
 /// `aidp-agents` stays a leaf: no manifest line may depend on another `aidp-*` crate.
 fn agents_leaf_rule(manifest: &str) -> Vec<String> {
     manifest
@@ -445,6 +493,7 @@ fn repository_sources_respect_every_gate() {
     violations.extend(port_traits_rule(&sources));
     violations.extend(ureq_rule(&sources));
     violations.extend(provider_isolation_rule(&sources));
+    violations.extend(provider_literals_rule(&sources));
     violations.extend(agents_leaf_rule(
         &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
     ));
@@ -567,6 +616,22 @@ fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
             "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
             "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string()
         ]
+    );
+}
+
+#[test]
+fn provider_literals_rule_reports_a_neutral_file_outside_the_allowlist() {
+    let literal = format!("let dir = \"{}/agents\";\n", PROVIDER_LITERALS[0]);
+    let allowed = fake(PROVIDER_LITERAL_ALLOWLIST[0], &literal);
+    let neutral = fake("crates/aidp-cli/src/commands/doctor.rs", &literal);
+    let provider = fake(
+        "crates/aidp-provider-claude/src/claude_provider.rs",
+        &literal,
+    );
+    let clean = fake("crates/aidp-core/src/lib.rs", "pub fn f() {}\n");
+    assert_eq!(
+        provider_literals_rule(&[allowed, neutral, provider, clean]),
+        vec!["[provider-literals] crates/aidp-cli/src/commands/doctor.rs".to_string()]
     );
 }
 
