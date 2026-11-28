@@ -51,6 +51,7 @@ const NEUTRAL_SRC_DIRS: &[&str] = &[
     "crates/aidp-fsm/src",
     "crates/aidp-agents/src",
     "crates/aidp-cli/src",
+    "crates/aidp-flows/src",
 ];
 const PROVIDER_LITERALS: &[&str] = &[".claude", "ANTHROPIC_", "\"claude\""];
 const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
@@ -63,6 +64,7 @@ const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/aidp-memory/src/models/constants/paths.rs",
     "crates/aidp-cli/src/args.rs",
     "crates/aidp-cli/src/args/gh.rs",
+    "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
 ];
 const CLAUDE_PROVIDER_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
 
@@ -627,10 +629,14 @@ fn provider_literals_rule_reports_a_neutral_file_outside_the_allowlist() {
         "crates/aidp-provider-claude/src/claude_provider.rs",
         &literal,
     );
+    let flows = fake("crates/aidp-flows/src/policy/parse.rs", &literal);
     let clean = fake("crates/aidp-core/src/lib.rs", "pub fn f() {}\n");
     assert_eq!(
-        provider_literals_rule(&[allowed, neutral, provider, clean]),
-        vec!["[provider-literals] crates/aidp-cli/src/commands/doctor.rs".to_string()]
+        provider_literals_rule(&[allowed, neutral, provider, flows, clean]),
+        vec![
+            "[provider-literals] crates/aidp-cli/src/commands/doctor.rs".to_string(),
+            "[provider-literals] crates/aidp-flows/src/policy/parse.rs".to_string(),
+        ]
     );
 }
 
