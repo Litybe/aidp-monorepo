@@ -1368,7 +1368,7 @@ fn start_flow_engine(
     Some((engine, background))
 }
 
-/// The purges the resident loop runs, in order: runs, sessions, flows, archived tickets.
+/// The purges the resident loop runs, in order: runs, sessions, routing log, flows, archived tickets.
 fn purge_steps(
     native_runs: &Arc<crate::native_runs::NativeRunManager>,
     sessions: &Arc<SessionManager>,
@@ -1379,7 +1379,9 @@ fn purge_steps(
     let native_runs = native_runs.clone();
     steps.push(Box::new(move || native_runs.purge_old_details()));
     let sessions = sessions.clone();
-    steps.push(Box::new(move || sessions.purge_old_details()));
+    let purged_sessions = sessions.clone();
+    steps.push(Box::new(move || purged_sessions.purge_old_details()));
+    steps.push(Box::new(move || sessions.purge_routing_log()));
     if let Some(engine) = flows {
         let engine = engine.clone();
         steps.push(Box::new(move || engine.purge_old_details()));

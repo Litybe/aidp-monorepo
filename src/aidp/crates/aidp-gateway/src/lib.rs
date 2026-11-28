@@ -74,6 +74,7 @@ pub mod remote_sessions;
 pub mod retention;
 pub mod route_caches;
 pub mod routes;
+pub mod routing;
 pub mod run_costs;
 pub mod run_files;
 pub mod runs;
