@@ -83,9 +83,10 @@ fn unmapped_tier_passes_through() {
 /// An alias maps tiers through its own `models`, not through the built-in's.
 #[test]
 fn alias_maps_tiers_through_its_own_models() {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/providers_config_claude_alias.json"))
-            .unwrap();
+    let json: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/providers_config_claude_alias.json"
+    ))
+    .unwrap();
     let config = ProvidersConfig::from_config_json(&json).unwrap();
     let mut asked = request(None, None, Some("free"));
     asked.tier = Some("sonnet".to_string());

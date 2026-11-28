@@ -1,0 +1,18 @@
+{
+  "default": "claude",
+  "free": {
+    "runner": "claude",
+    "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+    "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
+    "models": { "sonnet": "auto:coding" }
+  },
+  "literal": {
+    "runner": "claude",
+    "env": { "ANTHROPIC_AUTH_TOKEN": "literal-secret-value" }
+  },
+  "models_only": {
+    "runner": "claude",
+    "models": { "sonnet": "other-model" }
+  },
+  "other": { "program": "other-cli" }
+}

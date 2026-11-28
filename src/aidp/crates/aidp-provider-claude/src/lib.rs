@@ -1,5 +1,6 @@
 //! The Claude Code provider: argv, stdin lines, control and stream normalizer behind `aidp-agents`.
 
+pub mod claude_credentials;
 pub mod claude_login;
 pub mod claude_oneshot;
 pub mod claude_profile;

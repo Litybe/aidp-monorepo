@@ -16,10 +16,6 @@ use crate::models::constants::process::CLAUDE_BIN_ENV;
 
 const SPAWN_ERROR_PREFIX: &str = "cannot start claude";
 const DEFAULT_CWD: &str = ".";
-const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
-const ALLOW_API_KEY_ENABLED: &str = "1";
-const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
-const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 
 /// The executable a Claude command runs: `AIDP_CLAUDE_BIN` first, else `program`. An absolute
 /// `program` is kept, one with a separator is taken from the daemon's directory, a name from `PATH`.
@@ -54,6 +50,23 @@ pub fn claude_command(
     cwd: &str,
     extra_env: &[(String, String)],
 ) -> anyhow::Result<Command> {
+    claude_command_removing(
+        program,
+        args,
+        cwd,
+        extra_env,
+        &crate::claude_credentials::default_removals(),
+    )
+}
+
+/// [`claude_command`] removing exactly `removals` from the child environment, after `extra_env`.
+pub fn claude_command_removing(
+    program: &str,
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+    removals: &[String],
+) -> anyhow::Result<Command> {
     let program = claude_program(program)?;
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -67,9 +80,8 @@ pub fn claude_command(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
-        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
-        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
+    for name in removals {
+        cmd.env_remove(name);
     }
     #[cfg(windows)]
     {
@@ -79,14 +91,15 @@ pub fn claude_command(
     Ok(cmd)
 }
 
-/// Spawn `program` with the given args in `cwd` (see [`claude_command`]).
+/// Spawn `program` with the given args in `cwd` (see [`claude_command_removing`]).
 fn spawn_claude(
     program: &str,
     args: &[String],
     cwd: &str,
     extra_env: &[(String, String)],
+    removals: &[String],
 ) -> anyhow::Result<Child> {
-    claude_command(program, args, cwd, extra_env)?
+    claude_command_removing(program, args, cwd, extra_env, removals)?
         .spawn()
         .map_err(|e| anyhow!("{SPAWN_ERROR_PREFIX}: {e}"))
 }
@@ -164,8 +177,14 @@ impl ProcessRunner for ClaudeProcessRunner {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let child = spawn_claude(&spec.program, &spec.args, &cwd, &extra_env)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let child = spawn_claude(
+            &spec.program,
+            &spec.args,
+            &cwd,
+            &extra_env,
+            &spec.env_remove,
+        )
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
         Ok(Box::new(ClaudeSpawnedChild::new(child)))
     }
 }

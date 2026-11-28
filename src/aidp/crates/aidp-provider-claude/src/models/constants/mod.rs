@@ -1,3 +1,4 @@
+pub mod claude_credentials;
 pub mod claude_oneshot;
 pub mod claude_permissions;
 pub mod claude_profile;

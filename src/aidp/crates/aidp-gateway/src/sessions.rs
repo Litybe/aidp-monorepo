@@ -1328,10 +1328,13 @@ impl SessionManager {
 
     /// The directories the registered providers keep inside a repository or worktree.
     pub fn workspace_dirs(&self) -> Vec<String> {
-        self.providers()
-            .iter()
-            .filter_map(|provider| provider.workspace_dir())
-            .collect()
+        let mut dirs: Vec<String> = Vec::new();
+        for dir in self.providers().iter().filter_map(|p| p.workspace_dir()) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs
     }
 
     /// Whether the default provider lets an autonomous session push `branch`.
