@@ -13,8 +13,10 @@ const STATUS_EDITS: usize = 10;
 const NOOP_EDITS: usize = 10;
 const PR_NUMBER: u64 = 77;
 const STORAGE_PROBE_SQL: &str = "CREATE TEMP TABLE storage_log (tbl TEXT NOT NULL, row_bytes INTEGER NOT NULL); \
-CREATE TEMP TRIGGER storage_tickets_insert AFTER INSERT ON main.tickets BEGIN INSERT INTO storage_log VALUES ('tickets', length(CAST(new.data AS BLOB)) + length(CAST(new.body AS BLOB)) + length(CAST(new.extra AS BLOB))); END; \
-CREATE TEMP TRIGGER storage_tickets_update AFTER UPDATE ON main.tickets BEGIN INSERT INTO storage_log VALUES ('tickets', length(CAST(new.data AS BLOB)) + length(CAST(new.body AS BLOB)) + length(CAST(new.extra AS BLOB))); END;";
+CREATE TEMP TRIGGER storage_tickets_insert AFTER INSERT ON main.tickets BEGIN INSERT INTO storage_log VALUES ('tickets', length(CAST(new.data AS BLOB))); END; \
+CREATE TEMP TRIGGER storage_tickets_update AFTER UPDATE ON main.tickets BEGIN INSERT INTO storage_log VALUES ('tickets', length(CAST(new.data AS BLOB))); END; \
+CREATE TEMP TRIGGER storage_cold_insert AFTER INSERT ON main.ticket_cold BEGIN INSERT INTO storage_log VALUES ('ticket_cold', length(CAST(new.body AS BLOB)) + length(CAST(new.extra AS BLOB))); END; \
+CREATE TEMP TRIGGER storage_cold_update AFTER UPDATE ON main.ticket_cold BEGIN INSERT INTO storage_log VALUES ('ticket_cold', length(CAST(new.body AS BLOB)) + length(CAST(new.extra AS BLOB))); END;";
 const STORAGE_REPORT_SQL: &str =
     "SELECT tbl, count(*), sum(row_bytes) FROM storage_log GROUP BY tbl ORDER BY tbl";
 

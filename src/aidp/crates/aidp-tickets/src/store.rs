@@ -7,7 +7,7 @@ use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
-    SELECT_BY_PR, SELECT_LATEST_UPDATE, UPSERT_TICKET,
+    SELECT_BY_PR, SELECT_LATEST_UPDATE,
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
@@ -301,7 +301,7 @@ impl TicketStore {
             safe_name::check("service", &ticket.service)?;
             ticket.recompute_derived();
             ticket.updated = chrono::Utc::now();
-            ticket_rows::write(transaction, UPSERT_TICKET, &ticket, &body, &extra, false)?;
+            ticket_rows::write(transaction, &ticket, &body, &extra, false)?;
             Ok((ticket, result))
         })
     }
@@ -320,9 +320,8 @@ impl TicketStore {
         safe_name::check("service", &ticket.service)?;
         ticket.recompute_derived();
         ticket.updated = chrono::Utc::now();
-        self.database.write(|transaction| {
-            ticket_rows::write(transaction, UPSERT_TICKET, ticket, body, extra, false)
-        })
+        self.database
+            .write(|transaction| ticket_rows::write(transaction, ticket, body, extra, false))
     }
 
     /// Writes a ticket exactly as given, `updated` and derived fields included, archived or not.
@@ -337,7 +336,7 @@ impl TicketStore {
         safe_name::check("key", &ticket.key)?;
         safe_name::check("service", &ticket.service)?;
         self.database.write(|transaction| {
-            ticket_rows::write(transaction, UPSERT_TICKET, ticket, body, extra, archived)?;
+            ticket_rows::write(transaction, ticket, body, extra, archived)?;
             if archived {
                 transaction.execute(MARK_ARCHIVED, [&ticket.key])?;
             }

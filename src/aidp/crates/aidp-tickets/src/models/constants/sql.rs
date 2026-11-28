@@ -1,13 +1,37 @@
-/// Columns of `tickets` in the order every ticket statement binds them.
-pub const TICKET_COLUMNS: &str = "key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, body, extra, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms";
-/// Placeholders matching [`TICKET_COLUMNS`].
-pub const TICKET_PLACEHOLDERS: &str = "?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21";
-/// Upsert of one ticket; an archived ticket reopened by a save is live again.
-pub const UPSERT_TICKET: &str = "INSERT INTO tickets (key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, body, extra, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21) ON CONFLICT(key) DO UPDATE SET key_prefix = excluded.key_prefix, key_number = excluded.key_number, service = excluded.service, status = excluded.status, source = excluded.source, issue_type = excluded.issue_type, priority_rank = excluded.priority_rank, archived = CASE WHEN excluded.status IN ('done', 'cancelled') THEN tickets.archived ELSE 0 END, summary = excluded.summary, body = excluded.body, extra = excluded.extra, data = excluded.data, github_repo = excluded.github_repo, github_number = excluded.github_number, blocked_reason = excluded.blocked_reason, run_id = excluded.run_id, session_id = excluded.session_id, pr_number = excluded.pr_number, created_at_ms = excluded.created_at_ms, updated_at_ms = excluded.updated_at_ms, revision = tickets.revision + 1";
+/// Columns of `tickets` after the key, in the order every ticket write binds them.
+pub const TICKET_HOT_COLUMNS: [&str; 18] = [
+    "key_prefix",
+    "key_number",
+    "service",
+    "status",
+    "source",
+    "issue_type",
+    "priority_rank",
+    "archived",
+    "summary",
+    "data",
+    "github_repo",
+    "github_number",
+    "blocked_reason",
+    "run_id",
+    "session_id",
+    "pr_number",
+    "created_at_ms",
+    "updated_at_ms",
+];
+/// Position of `archived` in [`TICKET_HOT_COLUMNS`].
+pub const ARCHIVED_COLUMN: usize = 7;
+/// Inserts one new ticket row, key first.
+pub const INSERT_TICKET: &str = "INSERT INTO tickets (key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
 /// Insert used by the import: an existing row always wins.
-pub const IMPORT_TICKET: &str = "INSERT OR IGNORE INTO tickets (key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, body, extra, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)";
-/// One ticket by key.
-pub const SELECT_TICKET: &str = "SELECT data, body, extra FROM tickets WHERE key = ?1";
+pub const IMPORT_TICKET: &str = "INSERT OR IGNORE INTO tickets (key, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)";
+/// The stored `num` and hot columns of one ticket, in [`TICKET_HOT_COLUMNS`] order.
+pub const SELECT_TICKET_HOT: &str = "SELECT num, key_prefix, key_number, service, status, source, issue_type, priority_rank, archived, summary, data, github_repo, github_number, blocked_reason, run_id, session_id, pr_number, created_at_ms, updated_at_ms FROM tickets WHERE key = ?1";
+/// Stores the body and extra keys of ticket `num`, touching the row only when one differs.
+pub const UPSERT_TICKET_COLD: &str = "INSERT INTO ticket_cold (ticket, body, extra) VALUES (?1, ?2, ?3) ON CONFLICT(ticket) DO UPDATE SET body = excluded.body, extra = excluded.extra WHERE ticket_cold.body IS NOT excluded.body OR ticket_cold.extra IS NOT excluded.extra";
+/// Bumps the write counter of ticket `num`.
+pub const BUMP_TICKET_REVISION: &str = "UPDATE tickets SET revision = revision + 1 WHERE num = ?1";
+pub const SELECT_TICKET: &str = "SELECT t.data, COALESCE(c.body, ''), COALESCE(c.extra, '') FROM tickets t LEFT JOIN ticket_cold c ON c.ticket = t.num WHERE t.key = ?1";
 /// Whether a key exists.
 pub const TICKET_EXISTS: &str = "SELECT 1 FROM tickets WHERE key = ?1";
 /// Base of every filtered listing; conditions are appended.

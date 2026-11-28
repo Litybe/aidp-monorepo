@@ -501,3 +501,166 @@ fn vacuum_keeps_the_cold_rows_of_flows_with_their_flow() {
         assert_eq!(def.as_deref(), Some(key));
     }
 }
+
+const TICKET_COLD_MIGRATION_INDEX: usize = 15;
+const TICKET_INDEXES: [&str; 8] = [
+    "tickets_status_archived",
+    "tickets_service_archived",
+    "tickets_source_archived",
+    "tickets_github",
+    "tickets_key_number",
+    "tickets_run",
+    "tickets_session",
+    "tickets_source_updated",
+];
+const TICKET_TRIGGERS: [&str; 4] = [
+    "tickets_text_inserted",
+    "tickets_text_changed",
+    "ticket_cold_text_changed",
+    "tickets_cold_cleanup",
+];
+const TRIGGER_EXISTS: &str =
+    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?1";
+const SEED_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, body, extra, data, created_at_ms, updated_at_ms) VALUES (?1, 's', 'todo', 'local', 'Task', 2, 'sum', ?2, ?3, ?4, 1, 1)";
+const SEED_NEW_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, data, created_at_ms, updated_at_ms) VALUES (?1, 's', 'todo', 'local', 'Task', 2, 'sum', '{}', 1, 1)";
+const SELECT_TICKET_COLD: &str = "SELECT t.num, t.revision, t.data, c.body, c.extra FROM tickets t JOIN ticket_cold c ON c.ticket = t.num WHERE t.key = ?1";
+const DIRTY_KEYS: &str = "SELECT key FROM ticket_text_dirty ORDER BY key";
+
+fn dirty_keys(connection: &Connection) -> Vec<String> {
+    let mut statement = connection.prepare(DIRTY_KEYS).unwrap();
+    let rows = statement.query_map([], |row| row.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+#[test]
+fn old_tickets_table_is_rebuilt_moving_body_and_extra_to_the_cold_table() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..TICKET_COLD_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, TICKET_COLD_MIGRATION_INDEX)
+        .unwrap();
+    connection
+        .execute(SEED_TICKET, ["A-1", "body a", "k: v\n", r#"{"key":"A-1"}"#])
+        .unwrap();
+    connection
+        .execute(SEED_TICKET, ["B-2", "", "", "not json"])
+        .unwrap();
+    connection
+        .execute("UPDATE tickets SET revision = 4 WHERE key = 'A-1'", [])
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO ticket_events (at_ms, ticket_key, to_status, actor) VALUES (1, 'A-1', 'todo', 'cli')",
+            [],
+        )
+        .unwrap();
+    let rowids: Vec<i64> = ["A-1", "B-2"]
+        .iter()
+        .map(|key| {
+            connection
+                .query_row("SELECT rowid FROM tickets WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        })
+        .collect();
+    migrate(&mut connection).unwrap();
+    let read = |key: &str| -> (i64, i64, String, String, String) {
+        connection
+            .query_row(SELECT_TICKET_COLD, [key], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+    };
+    let (num, revision, data, body, extra) = read("A-1");
+    assert_eq!((num, revision), (rowids[0], 4));
+    assert_eq!(
+        (data.as_str(), body.as_str(), extra.as_str()),
+        (r#"{"key":"A-1"}"#, "body a", "k: v\n")
+    );
+    let (num, _, data, body, extra) = read("B-2");
+    assert_eq!(num, rowids[1]);
+    assert_eq!(
+        (data.as_str(), body.as_str(), extra.as_str()),
+        ("not json", "", "")
+    );
+    for index in TICKET_INDEXES {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+    for trigger in TICKET_TRIGGERS {
+        let found: i64 = connection
+            .query_row(TRIGGER_EXISTS, [trigger], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{trigger}");
+    }
+    let events: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM ticket_events WHERE ticket_key = 'A-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 1);
+}
+
+#[test]
+fn ticket_cold_triggers_queue_only_changed_text_and_vacuum_keeps_cold_rows() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate(&mut connection).unwrap();
+    for key in ["a", "b", "c", "d"] {
+        connection.execute(SEED_NEW_TICKET, [key]).unwrap();
+        connection
+            .execute(
+                "INSERT INTO ticket_cold (ticket, body, extra) SELECT num, ?2, '' FROM tickets WHERE key = ?1",
+                [key, key],
+            )
+            .unwrap();
+    }
+    connection
+        .execute("DELETE FROM ticket_text_dirty", [])
+        .unwrap();
+    connection
+        .execute("UPDATE ticket_cold SET extra = 'x'", [])
+        .unwrap();
+    assert!(dirty_keys(&connection).is_empty());
+    connection
+        .execute(
+            "UPDATE ticket_cold SET body = 'new' WHERE ticket = (SELECT num FROM tickets WHERE key = 'c')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(dirty_keys(&connection), ["c"]);
+    connection
+        .execute("DELETE FROM tickets WHERE key IN ('a', 'b')", [])
+        .unwrap();
+    let cold: i64 = connection
+        .query_row("SELECT COUNT(*) FROM ticket_cold", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(cold, 2);
+    connection.execute_batch("VACUUM").unwrap();
+    for (key, body) in [("c", "new"), ("d", "d")] {
+        let (_, _, _, found, _) = connection
+            .query_row(SELECT_TICKET_COLD, [key], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(found, body);
+    }
+}

@@ -1,9 +1,13 @@
 //! Conversion between a [`Ticket`] and its `tickets` row, and the filtered queries over the table.
 
 use crate::model::{Status, Ticket};
-use crate::models::constants::sql::{SELECT_TICKET, SELECT_TICKETS};
+use crate::models::constants::sql::{
+    ARCHIVED_COLUMN, BUMP_TICKET_REVISION, IMPORT_TICKET, INSERT_TICKET, SELECT_TICKET,
+    SELECT_TICKETS, SELECT_TICKET_HOT, TICKET_HOT_COLUMNS, UPSERT_TICKET_COLD,
+};
 use crate::store::ListFilter;
 use anyhow::Context;
+use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -28,8 +32,49 @@ fn split_key(key: &str) -> (Option<String>, Option<i64>) {
         })
 }
 
-/// Writes (inserts or replaces) one ticket row with the given statement.
-pub(crate) fn write(
+fn hot_values(ticket: &Ticket, archived: bool) -> anyhow::Result<Vec<Value>> {
+    let (prefix, number) = split_key(&ticket.key);
+    let github = ticket.github.as_ref();
+    let optional_text = |text: &Option<String>| text.clone().map_or(Value::Null, Value::Text);
+    let optional_number = |number: Option<i64>| number.map_or(Value::Null, Value::Integer);
+    Ok(vec![
+        prefix.map_or(Value::Null, Value::Text),
+        optional_number(number),
+        Value::Text(ticket.service.clone()),
+        Value::Text(ticket.status.as_str().to_string()),
+        Value::Text(ticket.source.as_str().to_string()),
+        Value::Text(wire(&ticket.r#type)),
+        Value::Integer(i64::from(ticket.priority_rank)),
+        Value::Integer(i64::from(archived)),
+        Value::Text(ticket.summary.clone()),
+        Value::Text(serde_json::to_string(ticket).context("serializing the ticket")?),
+        github.map_or(Value::Null, |meta| Value::Text(meta.repo.clone())),
+        optional_number(github.map(|meta| meta.number as i64)),
+        optional_text(&ticket.autopilot.blocked_reason),
+        optional_text(&ticket.autopilot.run_id),
+        optional_text(&ticket.autopilot.session_id),
+        optional_number(
+            ticket
+                .autopilot
+                .pr
+                .as_ref()
+                .and_then(|pr| pr.number)
+                .map(|number| number as i64),
+        ),
+        Value::Integer(ticket.created.timestamp_millis()),
+        Value::Integer(ticket.updated.timestamp_millis()),
+    ])
+}
+
+fn extra_text(extra: &serde_yaml::Mapping) -> anyhow::Result<String> {
+    if extra.is_empty() {
+        Ok(String::new())
+    } else {
+        serde_yaml::to_string(extra).context("serializing the extra frontmatter keys")
+    }
+}
+
+fn insert_row(
     connection: &Connection,
     statement: &str,
     ticket: &Ticket,
@@ -37,45 +82,80 @@ pub(crate) fn write(
     extra: &serde_yaml::Mapping,
     archived: bool,
 ) -> anyhow::Result<()> {
-    let (prefix, number) = split_key(&ticket.key);
-    let extra_text = if extra.is_empty() {
-        String::new()
-    } else {
-        serde_yaml::to_string(extra).context("serializing the extra frontmatter keys")?
+    let values = hot_values(ticket, archived)?;
+    let bound = std::iter::once(Value::Text(ticket.key.clone())).chain(values);
+    if connection.execute(statement, params_from_iter(bound))? > 0 {
+        connection.execute(
+            UPSERT_TICKET_COLD,
+            rusqlite::params![connection.last_insert_rowid(), body, extra_text(extra)?],
+        )?;
+    }
+    Ok(())
+}
+
+/// Inserts a ticket that is not stored yet; an existing row is left untouched.
+pub(crate) fn write_if_absent(
+    connection: &Connection,
+    ticket: &Ticket,
+    body: &str,
+    extra: &serde_yaml::Mapping,
+    archived: bool,
+) -> anyhow::Result<()> {
+    insert_row(connection, IMPORT_TICKET, ticket, body, extra, archived)
+}
+
+/// Inserts or updates one ticket. An existing row gets only the columns that differ (so only
+/// their indexes are rewritten) and its body and extra keys only when they differ; an identical
+/// save writes nothing. An archived ticket reopened by a save is live again.
+pub(crate) fn write(
+    connection: &Connection,
+    ticket: &Ticket,
+    body: &str,
+    extra: &serde_yaml::Mapping,
+    archived: bool,
+) -> anyhow::Result<()> {
+    let stored = connection
+        .query_row(SELECT_TICKET_HOT, [&ticket.key], |row| {
+            let columns = (1..=TICKET_HOT_COLUMNS.len())
+                .map(|index| row.get::<_, Value>(index))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((row.get::<_, i64>(0)?, columns))
+        })
+        .optional()?;
+    let Some((num, stored)) = stored else {
+        return insert_row(connection, INSERT_TICKET, ticket, body, extra, archived);
     };
-    let data = serde_json::to_string(ticket).context("serializing the ticket")?;
-    let github = ticket.github.as_ref();
-    connection.execute(
-        statement,
-        rusqlite::params![
-            ticket.key,
-            prefix,
-            number,
-            ticket.service,
-            ticket.status.as_str(),
-            ticket.source.as_str(),
-            wire(&ticket.r#type),
-            ticket.priority_rank,
-            archived,
-            ticket.summary,
-            body,
-            extra_text,
-            data,
-            github.map(|meta| meta.repo.clone()),
-            github.map(|meta| meta.number as i64),
-            ticket.autopilot.blocked_reason,
-            ticket.autopilot.run_id,
-            ticket.autopilot.session_id,
-            ticket
-                .autopilot
-                .pr
-                .as_ref()
-                .and_then(|pr| pr.number)
-                .map(|number| number as i64),
-            ticket.created.timestamp_millis(),
-            ticket.updated.timestamp_millis(),
-        ],
-    )?;
+    let mut values = hot_values(ticket, archived)?;
+    values[ARCHIVED_COLUMN] = if matches!(ticket.status, Status::Done | Status::Cancelled) {
+        stored[ARCHIVED_COLUMN].clone()
+    } else {
+        Value::Integer(0)
+    };
+    let cold_changed = connection.execute(
+        UPSERT_TICKET_COLD,
+        rusqlite::params![num, body, extra_text(extra)?],
+    )? > 0;
+    let changed: Vec<usize> = (0..values.len())
+        .filter(|&index| values[index] != stored[index])
+        .collect();
+    if changed.is_empty() {
+        if cold_changed {
+            connection.execute(BUMP_TICKET_REVISION, [num])?;
+        }
+        return Ok(());
+    }
+    let assignments = changed
+        .iter()
+        .enumerate()
+        .map(|(position, &index)| format!("{} = ?{}", TICKET_HOT_COLUMNS[index], position + 2))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("UPDATE tickets SET {assignments}, revision = revision + 1 WHERE num = ?1");
+    let bound = std::iter::once(Value::Integer(num))
+        .chain(changed.iter().map(|&index| values[index].clone()));
+    connection
+        .prepare_cached(&sql)?
+        .execute(params_from_iter(bound))?;
     Ok(())
 }
 

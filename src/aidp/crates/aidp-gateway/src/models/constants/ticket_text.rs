@@ -13,7 +13,7 @@ pub const TICKET_TEXT_MAX_ROUNDS: usize = 1000;
 /// Whether a ticket text waits to be indexed.
 pub const PENDING_EXISTS: &str = "SELECT 1 FROM ticket_text_dirty LIMIT 1";
 /// The oldest pending ticket texts with their current text; a deleted ticket has no text.
-pub const PENDING_BATCH: &str = "SELECT d.key, d.queued_at_ms, t.service, t.summary, t.body FROM ticket_text_dirty d LEFT JOIN tickets t ON t.key = d.key ORDER BY d.queued_at_ms, d.key LIMIT ?1";
+pub const PENDING_BATCH: &str = "SELECT d.key, d.queued_at_ms, t.service, t.summary, c.body FROM ticket_text_dirty d LEFT JOIN tickets t ON t.key = d.key LEFT JOIN ticket_cold c ON c.ticket = t.num ORDER BY d.queued_at_ms, d.key LIMIT ?1";
 /// Removes a pending entry unless the ticket text changed again since it was read.
 pub const CLEAR_PENDING: &str =
     "DELETE FROM ticket_text_dirty WHERE key = ?1 AND queued_at_ms = ?2";

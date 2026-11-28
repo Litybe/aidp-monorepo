@@ -230,6 +230,7 @@ fn a_note_that_failed_to_parse_is_kept_in_the_report_until_it_is_fixed() {
 }
 
 const LEGACY_SCHEMA_VERSION: usize = 8;
+const LEGACY_INSERT_TICKET: &str = "INSERT INTO tickets (key, service, status, source, issue_type, priority_rank, summary, body, extra, data, archived, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, 'Task', 2, ?5, ?6, ?7, ?8, ?9, 1, 1)";
 
 /// A state database of an earlier build: migrations 1 to 8 applied by hand, the notes imported
 /// with their hash recorded in the version 8 table (keyed by ticket key).
@@ -249,15 +250,26 @@ fn legacy_database_with_hashes(workspace: &TempWorkspace, vault: &Path) -> std::
     let transaction = connection.transaction().unwrap();
     for (path, archived) in legacy_notes(&vault.join("TODO")) {
         let (ticket, body, extra, text) = read_note(&path).unwrap();
-        crate::ticket_rows::write(
-            &transaction,
-            IMPORT_TICKET,
-            &ticket,
-            &body,
-            &extra,
-            archived,
-        )
-        .unwrap();
+        transaction
+            .execute(
+                LEGACY_INSERT_TICKET,
+                rusqlite::params![
+                    ticket.key,
+                    ticket.service,
+                    ticket.status.as_str(),
+                    ticket.source.as_str(),
+                    ticket.summary,
+                    body,
+                    if extra.is_empty() {
+                        String::new()
+                    } else {
+                        serde_yaml::to_string(&extra).unwrap()
+                    },
+                    serde_json::to_string(&ticket).unwrap(),
+                    archived,
+                ],
+            )
+            .unwrap();
         transaction
             .execute(
                 "INSERT INTO ticket_imported_notes (key, path, content_hash, archived, imported_at_ms) VALUES (?1, ?2, ?3, ?4, 1)",
