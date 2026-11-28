@@ -3,6 +3,7 @@ use crate::models::constants::session_sql::SELECT_PURGEABLE_SESSIONS;
 use crate::models::enums::PermissionMode;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
+use std::time::Instant;
 
 /// Pause between two probes of a held child's release flag.
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
@@ -1959,4 +1960,320 @@ fn the_list_carries_no_cold_detail_and_the_detail_read_does() {
     assert!(listed[0].prompt.is_empty() && listed[0].inputs.is_none());
     let detail = manager.get("one").unwrap();
     assert!(!detail.prompt.is_empty());
+}
+
+const QUEUE_WAIT: Duration = Duration::from_secs(10);
+const QUEUE_FILE_NAME: &str = "queue.json";
+const QUEUE_IMPORTED_NAME: &str = "queue.json.imported";
+const JOURNAL_LAUNCH: &str = "launch";
+const JOURNAL_STARTED: &str = "started";
+const DEQUEUED_CANCELLED: &str = "cancelled";
+
+fn until(what: &str, mut probe: impl FnMut() -> bool) {
+    let deadline = Instant::now() + QUEUE_WAIT;
+    while !probe() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(HELD_CHILD_POLL);
+    }
+}
+
+fn queue_rows(manager: &SessionManager) -> usize {
+    crate::session_db::queued_launches(&manager.database).len()
+}
+
+fn dequeued_events(manager: &SessionManager) -> Vec<Value> {
+    manager
+        .bus
+        .recent(1000, 0)
+        .into_iter()
+        .filter(|event| event["type"] == EVENT_DEQUEUED)
+        .map(|event| event["data"].clone())
+        .collect()
+}
+
+fn queue_behind_a_running_session(
+    label: &str,
+) -> (TempWorkspace, Arc<SessionManager>, String, String) {
+    let (workspace, manager, project_id, _runner) = held_manager(label);
+    let Launch::Started(running) = manager
+        .start(prompt_request(&project_id, None))
+        .expect("first")
+    else {
+        panic!("the first launch must start");
+    };
+    let Launch::Queued(queued) = manager
+        .start(prompt_request(&project_id, None))
+        .expect("second")
+    else {
+        panic!("the second launch must queue");
+    };
+    (workspace, manager, running.id.clone(), queued.id.clone())
+}
+
+#[test]
+fn a_refused_launch_is_a_queued_session_with_the_queue_entry_id() {
+    let (_workspace, manager, running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-id");
+    let record = manager
+        .get(&queued_id)
+        .expect("the queue id is a session id");
+    assert_eq!(record.status, SessionStatus::Queued);
+    assert_eq!(manager.queue_list(None)[0]["id"], queued_id.as_str());
+    assert_eq!(queue_rows(&manager), 1);
+    let listed = manager.list(Some(SessionStatus::Queued), None, 10);
+    assert_eq!(
+        listed.iter().map(|rec| rec.id.as_str()).collect::<Vec<_>>(),
+        [queued_id.as_str()]
+    );
+    assert_eq!(manager.live().len(), 1);
+    assert_eq!(manager.live()[0].id, running_id);
+    assert_eq!(manager.running_count(), 1);
+    assert!(manager.reply(&queued_id, &json!({ "text": "hi" })).is_err());
+    assert!(manager.interrupt(&queued_id).is_err());
+}
+
+#[test]
+fn the_dequeued_launch_starts_the_queued_session_itself() {
+    let (_workspace, manager, running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-start");
+    manager.cancel(&running_id).expect("cancel");
+    until("the queued session to run", || {
+        manager
+            .get(&queued_id)
+            .is_some_and(|rec| rec.status == SessionStatus::Running)
+    });
+    let journal = crate::session_db::transitions_of(&manager.database, &queued_id);
+    assert_eq!(
+        journal,
+        vec![
+            (None, JOURNAL_LAUNCH, SessionStatus::Starting),
+            (
+                Some(SessionStatus::Starting),
+                JOURNAL_STARTED,
+                SessionStatus::Running
+            )
+        ]
+    );
+    assert_eq!(queue_rows(&manager), 0);
+    assert_eq!(manager.queue_depth(), 0);
+    let events = dequeued_events(&manager);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["queueId"], queued_id.as_str());
+    assert_eq!(events[0]["sessionId"], queued_id.as_str());
+    assert_eq!(events[0]["reason"], DEQUEUE_STARTED);
+    manager.cancel(&queued_id).ok();
+}
+
+#[test]
+fn a_launch_that_fails_ends_its_session_failed() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gw-queued-failed");
+    let project = manager.projects.get(&project_id).expect("project");
+    let entry = enqueue_session(
+        &manager,
+        QueuedLaunch {
+            id: "queued-broken".to_string(),
+            project_id: project_id.clone(),
+            project_name: project.name,
+            template_id: None,
+            target: None,
+            engine: ENGINE_PROMPT.to_string(),
+            priority: 0,
+            status: SessionStatus::Queued.as_str().to_string(),
+            queued_at: now_iso(),
+            origin: Origin::new("api"),
+            workspace_key: None,
+            reason: None,
+            request: json!({ "projectId": 7 }),
+        },
+    );
+    manager.drain_queue();
+    let record = manager.get(&entry.id).expect("the session stays");
+    assert_eq!(record.status, SessionStatus::Failed);
+    assert!(record.last_text.is_some_and(|text| !text.is_empty()));
+    assert_eq!(queue_rows(&manager), 0);
+    let events = dequeued_events(&manager);
+    assert_eq!(events[0]["reason"], DEQUEUE_FAILED);
+    assert_eq!(events[0]["queueId"], entry.id.as_str());
+    assert!(events[0]["error"].is_string());
+}
+
+#[test]
+fn cancelling_a_queued_session_deletes_every_row() {
+    let (_workspace, manager, _running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-cancel");
+    manager.cancel(&queued_id).expect("cancel");
+    assert!(manager.get(&queued_id).is_none());
+    assert!(!crate::session_db::exists(&manager.database, &queued_id));
+    assert_eq!(queue_rows(&manager), 0);
+    assert_eq!(manager.queue_depth(), 0);
+    assert!(crate::session_db::transitions_of(&manager.database, &queued_id).is_empty());
+    let cold: i64 = manager
+        .database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM session_cold", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(cold, 1, "only the running session keeps a cold row");
+    let events = dequeued_events(&manager);
+    assert_eq!(events[0]["reason"], DEQUEUED_CANCELLED);
+    assert_eq!(events[0]["queueId"], queued_id.as_str());
+}
+
+#[test]
+fn a_restart_keeps_queued_sessions_queued_and_still_drains_them() {
+    let (workspace, manager, running_id, queued_id) =
+        queue_behind_a_running_session("gw-queued-restart");
+    manager.shutdown();
+    drop(manager);
+    let state_dir = workspace.path().join("state");
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let restarted = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(HeldRunner::default()),
+    );
+    assert_eq!(
+        restarted.get(&running_id).unwrap().status,
+        SessionStatus::Orphaned
+    );
+    assert_eq!(
+        restarted.get(&queued_id).unwrap().status,
+        SessionStatus::Queued
+    );
+    assert_eq!(restarted.queue_depth(), 1);
+    restarted.drain_queue();
+    assert_eq!(
+        restarted.get(&queued_id).unwrap().status,
+        SessionStatus::Running
+    );
+    assert_eq!(restarted.queue_depth(), 0);
+    restarted.cancel(&queued_id).ok();
+}
+
+fn legacy_entry(
+    id: &str,
+    project: &crate::projects::Project,
+    priority: i32,
+    queued_at: &str,
+) -> QueuedLaunch {
+    QueuedLaunch {
+        id: id.to_string(),
+        project_id: project.id.clone(),
+        project_name: project.name.clone(),
+        template_id: None,
+        target: None,
+        engine: ENGINE_PROMPT.to_string(),
+        priority,
+        status: SessionStatus::Queued.as_str().to_string(),
+        queued_at: queued_at.to_string(),
+        origin: Origin::new("api"),
+        workspace_key: None,
+        reason: None,
+        request: serde_json::to_value(prompt_request(&project.id, None)).unwrap(),
+    }
+}
+
+fn manager_with_queue_file(
+    label: &str,
+    content: Option<&dyn Fn(&crate::projects::Project) -> String>,
+) -> (TempWorkspace, Arc<SessionManager>, crate::projects::Project) {
+    let workspace = TempWorkspace::new(label);
+    let state_dir = workspace.path().join("state");
+    let project_dir = workspace.path().join("project");
+    ensure_dir(&state_dir);
+    ensure_dir(&project_dir);
+    let projects = Arc::new(crate::projects::Projects::load(&state_dir));
+    let project = projects.add(project_dir.to_str().unwrap());
+    if let Some(content) = content {
+        std::fs::write(state_dir.join(QUEUE_FILE_NAME), content(&project)).unwrap();
+    }
+    let manager = SessionManager::load_with_runner(
+        &state_dir,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(HeldRunner::default()),
+    );
+    (workspace, manager, project)
+}
+
+#[test]
+fn queue_json_is_imported_once_as_queued_sessions() {
+    let entries = |project: &crate::projects::Project| {
+        serde_json::to_string_pretty(&[
+            legacy_entry("legacy-a", project, 0, "2026-01-01T00:00:00.000Z"),
+            legacy_entry("legacy-b", project, 4, "2026-01-02T00:00:00.000Z"),
+        ])
+        .unwrap()
+    };
+    let (workspace, manager, project) = manager_with_queue_file("gw-queue-import", Some(&entries));
+    let state_dir = workspace.path().join("state");
+    assert!(!state_dir.join(QUEUE_FILE_NAME).exists());
+    assert!(state_dir.join(QUEUE_IMPORTED_NAME).exists());
+    let listed = manager.queue_list(Some(&project.id));
+    assert_eq!(listed[0]["id"], "legacy-b");
+    assert_eq!(listed[0]["priority"], 4);
+    assert_eq!(listed[1]["id"], "legacy-a");
+    assert_eq!(listed[1]["queuedAt"], "2026-01-01T00:00:00.000Z");
+    for id in ["legacy-a", "legacy-b"] {
+        assert_eq!(manager.get(id).unwrap().status, SessionStatus::Queued);
+    }
+    assert_eq!(queue_rows(&manager), 2);
+}
+
+#[test]
+fn a_corrupt_queue_json_is_reported_left_in_place_and_imports_nothing() {
+    let corrupt = |_: &crate::projects::Project| "[{ \"id\": \"broken".to_string();
+    let (workspace, manager, _project) =
+        manager_with_queue_file("gw-queue-corrupt", Some(&corrupt));
+    let state_dir = workspace.path().join("state");
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join(QUEUE_FILE_NAME)).unwrap(),
+        corrupt(&_project)
+    );
+    assert!(!state_dir.join(QUEUE_IMPORTED_NAME).exists());
+    assert_eq!(manager.queue_depth(), 0);
+    assert_eq!(manager.total(), 0);
+    let files: Vec<String> = crate::store::unreadable_documents(&state_dir)
+        .into_iter()
+        .map(|document| document.file)
+        .collect();
+    assert_eq!(files, vec![QUEUE_FILE_NAME.to_string()]);
+}
+
+#[test]
+fn a_session_ending_while_a_launch_is_being_queued_still_drains_it() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gw-queued-gate");
+    let Launch::Started(running) = manager
+        .start(prompt_request(&project_id, None))
+        .expect("first")
+    else {
+        panic!("the first launch must start");
+    };
+    let project = manager.projects.get(&project_id).expect("project");
+    let gate = lock(&manager.admission);
+    let canceller = {
+        let manager = manager.clone();
+        let id = running.id.clone();
+        thread::spawn(move || manager.cancel(&id))
+    };
+    until("the running session to end", || {
+        !manager.is_running(&running.id)
+    });
+    let entry = enqueue_session(
+        &manager,
+        legacy_entry("queued-late", &project, 0, &now_iso()),
+    );
+    assert_eq!(
+        manager.get(&entry.id).unwrap().status,
+        SessionStatus::Queued
+    );
+    drop(gate);
+    canceller.join().unwrap().expect("cancel");
+    until("the late launch to run", || {
+        manager
+            .get(&entry.id)
+            .is_some_and(|rec| rec.status == SessionStatus::Running)
+    });
+    manager.cancel(&entry.id).ok();
 }
