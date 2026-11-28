@@ -6,7 +6,9 @@ use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
 use crate::models::constants::hosted_permission;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
-use crate::models::constants::session_sql::{DEFAULT_SEARCH_LIMIT, SESSION_PURGE_BATCH};
+use crate::models::constants::session_sql::{
+    DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
+};
 pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
@@ -1241,7 +1243,7 @@ impl SessionManager {
         match crate::session_db::purge_details(&self.database, &cutoff, SESSION_PURGE_BATCH) {
             Ok(ids) => {
                 for id in &ids {
-                    let _ = std::fs::remove_file(self.events_file(id));
+                    crate::purge_paths::remove_file(&self.events_file(id), id, EVENTS_FILE_SUFFIX);
                 }
                 if !ids.is_empty() {
                     info!("purged the detail of {} old session(s)", ids.len());
@@ -1452,7 +1454,7 @@ impl SessionManager {
     }
 
     fn events_file(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.events.jsonl"))
+        self.dir.join(format!("{id}{EVENTS_FILE_SUFFIX}"))
     }
 
     fn save(&self, rec: &SessionRecord) {

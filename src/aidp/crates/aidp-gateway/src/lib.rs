@@ -66,6 +66,7 @@ pub mod pr_workspace_holder;
 pub mod presets;
 pub mod projects;
 pub mod prs;
+pub mod purge_paths;
 pub mod queue;
 mod rag_mcp;
 pub mod remote_sessions;

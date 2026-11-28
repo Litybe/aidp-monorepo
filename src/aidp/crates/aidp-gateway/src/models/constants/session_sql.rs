@@ -67,3 +67,5 @@ pub const DELETE_ORPHAN_QUEUE_ROWS: &str =
     "DELETE FROM session_queue WHERE session NOT IN (SELECT num FROM sessions)";
 pub const SELECT_QUEUE_ROW_IDS: &str =
     "SELECT s.id FROM session_queue q JOIN sessions s ON s.num = q.session";
+/// Suffix of the event file of a session, after its id.
+pub const EVENTS_FILE_SUFFIX: &str = ".events.jsonl";

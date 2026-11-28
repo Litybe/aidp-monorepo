@@ -866,8 +866,10 @@ impl NativeRunManager {
         match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
             Ok(purged) => {
                 for run in &purged {
-                    let _ = std::fs::remove_dir_all(
-                        std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
+                    crate::purge_paths::remove_dir(
+                        &std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
+                        AGENT_JOBS_DIR,
+                        true,
                     );
                 }
                 if !purged.is_empty() {
