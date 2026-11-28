@@ -2443,7 +2443,12 @@ impl SessionManager {
             r.ended_at.get_or_insert_with(now_iso);
             r.pending_question = None;
         };
-        let moved = self.transition_best_effort(id, SessionEvent::Exited { success }, record_exit);
+        let ended = if self.shutting_down.load(Ordering::SeqCst) {
+            SessionEvent::DaemonRestarted { resumable: false }
+        } else {
+            SessionEvent::Exited { success }
+        };
+        let moved = self.transition_best_effort(id, ended, record_exit);
         if matches!(moved, Some(Err(_))) {
             self.update(id, record_exit);
         }
