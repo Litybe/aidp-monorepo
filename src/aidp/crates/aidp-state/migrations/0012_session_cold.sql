@@ -5,7 +5,7 @@ CREATE TABLE session_cold (
 );
 
 INSERT INTO session_cold (session, prompt, inputs)
-SELECT rowid, COALESCE(json_extract(data, '$.prompt'), ''), COALESCE(json_extract(data, '$.inputs'), 'null')
+SELECT num, COALESCE(json_extract(data, '$.prompt'), ''), COALESCE(json_extract(data, '$.inputs'), 'null')
 FROM sessions;
 
 UPDATE sessions SET data = json_remove(data, '$.prompt', '$.inputs');

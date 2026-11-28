@@ -216,3 +216,72 @@ fn cold_migration_moves_prompt_and_inputs_out_of_sessions_data() {
     assert_eq!((prompt.as_str(), inputs.as_str()), ("", "null"));
     assert_eq!(data, BARE_DATA);
 }
+
+const NUM_MIGRATION_INDEX: usize = 10;
+const SESSION_INDEXES: [&str; 6] = [
+    "sessions_recent",
+    "sessions_status",
+    "sessions_project",
+    "sessions_ticket",
+    "sessions_open",
+    "sessions_workspace",
+];
+const INDEX_EXISTS: &str = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1";
+const SELECT_NUM: &str = "SELECT num FROM sessions WHERE id = ?1";
+const SEED_TRANSITION: &str =
+    "INSERT INTO transitions (kind, entity, seq, event, to_state, at_ms) VALUES (1, ?1, 1, 0, 0, 0)";
+const SEED_COLD: &str =
+    "INSERT INTO session_cold (session, prompt, inputs) VALUES (?1, ?2, 'null')";
+const OWN_ROWS: &str = "SELECT (SELECT COUNT(*) FROM transitions WHERE entity = s.num), (SELECT prompt FROM session_cold WHERE session = s.num) FROM sessions s WHERE s.id = ?1";
+
+#[test]
+fn old_sessions_table_is_rebuilt_with_a_stable_key_and_its_indexes() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..NUM_MIGRATION_INDEX] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, NUM_MIGRATION_INDEX)
+        .unwrap();
+    connection.execute(SEED_SESSION, ["a", BARE_DATA]).unwrap();
+    connection.execute(SEED_SESSION, ["b", BARE_DATA]).unwrap();
+    migrate(&mut connection).unwrap();
+    for id in ["a", "b"] {
+        connection
+            .query_row(SELECT_NUM, [id], |row| row.get::<_, i64>(0))
+            .unwrap();
+    }
+    for index in SESSION_INDEXES {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+}
+
+#[test]
+fn vacuum_keeps_journal_and_cold_rows_with_their_session() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate(&mut connection).unwrap();
+    let ids = ["a", "b", "c", "d"];
+    for id in ids {
+        connection.execute(SEED_SESSION, [id, BARE_DATA]).unwrap();
+        let num: i64 = connection
+            .query_row(SELECT_NUM, [id], |row| row.get(0))
+            .unwrap();
+        connection.execute(SEED_TRANSITION, [num]).unwrap();
+        connection
+            .execute(SEED_COLD, rusqlite::params![num, id])
+            .unwrap();
+    }
+    connection
+        .execute("DELETE FROM sessions WHERE id IN ('a', 'b')", [])
+        .unwrap();
+    connection.execute_batch("VACUUM").unwrap();
+    for id in ["c", "d"] {
+        let (journal, prompt): (i64, String) = connection
+            .query_row(OWN_ROWS, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        assert_eq!((journal, prompt.as_str()), (1, id));
+    }
+}
