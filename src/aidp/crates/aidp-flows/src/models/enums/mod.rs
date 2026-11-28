@@ -1,6 +1,6 @@
 mod action_outcome;
+mod ai_review_verdict;
 mod binary_op;
-mod claude_verdict;
 mod compare_op;
 mod condition_answer;
 mod duplicate_scope;
@@ -31,8 +31,8 @@ mod token;
 mod workspace_mode;
 
 pub use action_outcome::ActionOutcome;
+pub use ai_review_verdict::AiReviewVerdict;
 pub use binary_op::BinaryOp;
-pub use claude_verdict::ClaudeVerdict;
 pub use compare_op::CompareOp;
 pub use condition_answer::ConditionAnswer;
 pub(crate) use duplicate_scope::DuplicateScope;

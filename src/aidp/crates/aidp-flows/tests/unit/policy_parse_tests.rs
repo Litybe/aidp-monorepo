@@ -4,6 +4,11 @@ const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
 const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
 const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
 const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
+const NEUTRAL: &str = include_str!("../fixtures/policy/neutral.yaml");
+const BOTH_KEYS: &str = "rules[0].verdict: `ai_review` and `claude` are one key: write only one";
+const SEATS_BESIDE_BLOCKS_NEUTRAL: &str =
+    "rules[0].verdict: `seats` is refused beside `ai_review: blocks`";
+const BAD_NEUTRAL: &str = "rules[0].verdict: `ai_review` is `approves`, `comments` or `blocks`";
 const HEADER: &str = "version: 1\nrules:\n";
 const SEATS_BESIDE_BLOCKS: &str = "rules[0].verdict: `seats` is refused beside `claude: blocks`";
 const BAD_VERDICT: &str = "rules[0].verdict: `claude` is `approves`, `comments` or `blocks`";
@@ -22,7 +27,7 @@ fn reads_the_starter_policy() {
     assert_eq!(first.mode, PolicyMode::Observe);
     assert_eq!(first.condition, PolicyCondition::Literal(true));
     let verdict = first.verdict.as_ref().expect("verdict");
-    assert_eq!(verdict.claude, ClaudeVerdict::Comments);
+    assert_eq!(verdict.ai_review, AiReviewVerdict::Comments);
     assert_eq!(
         verdict.seats,
         vec![SeatSet {
@@ -34,7 +39,7 @@ fn reads_the_starter_policy() {
         .verdict
         .as_ref()
         .expect("override verdict");
-    assert_eq!(overridden.claude, ClaudeVerdict::Approves);
+    assert_eq!(overridden.ai_review, AiReviewVerdict::Approves);
     assert_eq!(overridden.seats[0].count, 1);
 }
 
@@ -159,18 +164,18 @@ fn refuses_locals_that_refer_to_each_other() {
     ));
 }
 
-fn verdict_of(spelling: &str) -> ClaudeVerdict {
+fn verdict_of(spelling: &str) -> AiReviewVerdict {
     let rules = format!("  - {{ purpose: \"p\", paths: [\"**\"], verdict: {{ {spelling} }} }}\n");
     let policy = parse_policy(&format!("{HEADER}{rules}")).expect("policy parses");
-    policy.rules[0].verdict.as_ref().expect("verdict").claude
+    policy.rules[0].verdict.as_ref().expect("verdict").ai_review
 }
 
 #[test]
 fn every_claude_form_is_read() {
-    assert_eq!(verdict_of("claude: approves"), ClaudeVerdict::Approves);
-    assert_eq!(verdict_of("claude: comments"), ClaudeVerdict::Comments);
-    assert_eq!(verdict_of("claude: blocks"), ClaudeVerdict::Blocks);
-    assert_eq!(verdict_of("seats: 1"), ClaudeVerdict::Comments);
+    assert_eq!(verdict_of("claude: approves"), AiReviewVerdict::Approves);
+    assert_eq!(verdict_of("claude: comments"), AiReviewVerdict::Comments);
+    assert_eq!(verdict_of("claude: blocks"), AiReviewVerdict::Blocks);
+    assert_eq!(verdict_of("seats: 1"), AiReviewVerdict::Comments);
 }
 
 #[test]
@@ -184,5 +189,37 @@ fn seats_beside_blocks_and_a_bad_value_say_why() {
         refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { claude: merges } }\n")
             .to_string(),
         BAD_VERDICT
+    );
+}
+
+#[test]
+fn the_neutral_key_reads_like_the_legacy_one() {
+    assert_eq!(verdict_of("ai_review: approves"), AiReviewVerdict::Approves);
+    assert_eq!(verdict_of("ai_review: comments"), AiReviewVerdict::Comments);
+    assert_eq!(verdict_of("ai_review: blocks"), AiReviewVerdict::Blocks);
+    let neutral = parse_policy(NEUTRAL).expect("neutral parses");
+    let legacy = parse_policy(include_str!("../fixtures/policy/solo.yaml")).expect("solo parses");
+    assert_eq!(neutral.rules[0].verdict, legacy.rules[0].verdict);
+    assert_eq!(neutral.rules[0].overrides, legacy.rules[0].overrides);
+}
+
+#[test]
+fn the_neutral_key_keeps_the_legacy_validation_and_both_spellings_clash() {
+    assert_eq!(
+        refused(
+            "  - { purpose: \"p\", paths: [\"**\"], verdict: { ai_review: blocks, seats: 1 } }\n"
+        )
+        .to_string(),
+        SEATS_BESIDE_BLOCKS_NEUTRAL
+    );
+    assert_eq!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { ai_review: merges } }\n")
+            .to_string(),
+        BAD_NEUTRAL
+    );
+    assert_eq!(
+        refused("  - { purpose: \"p\", paths: [\"**\"], verdict: { ai_review: approves, claude: approves } }\n")
+            .to_string(),
+        BOTH_KEYS
     );
 }

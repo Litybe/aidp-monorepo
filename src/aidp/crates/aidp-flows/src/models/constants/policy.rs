@@ -1,5 +1,7 @@
 //! Keys, fixed values and titles of the approvals policy file.
 
+use super::ai_reviewer::LEGACY_KEY_CLAUDE;
+
 /// Schema version the evaluator reads.
 pub const POLICY_VERSION: u64 = 1;
 pub const KEY_VERSION: &str = "version";
@@ -17,7 +19,7 @@ pub const KEY_ADVISORY: &str = "advisory";
 pub const KEY_REUSE: &str = "reuse";
 pub const KEY_FINDINGS: &str = "findings";
 pub const KEY_USE: &str = "use";
-pub const KEY_CLAUDE: &str = "claude";
+pub const KEY_AI_REVIEW: &str = "ai_review";
 pub const KEY_SEATS: &str = "seats";
 pub const KEY_MAX_AGE: &str = "max_age";
 pub const KEY_COUNT: &str = "count";
@@ -57,7 +59,7 @@ pub const OVERRIDE_KEYS: [&str; 6] = [
 ];
 /// Keys of an override of which at least one must be present.
 pub const OVERRIDE_EFFECT_KEYS: [&str; 3] = [KEY_VERDICT, KEY_REUSE, KEY_FINDINGS];
-pub const VERDICT_KEYS: [&str; 3] = [KEY_CLAUDE, KEY_SEATS, KEY_MAX_AGE];
+pub const VERDICT_KEYS: [&str; 4] = [KEY_AI_REVIEW, LEGACY_KEY_CLAUDE, KEY_SEATS, KEY_MAX_AGE];
 pub const SEAT_SET_KEYS: [&str; 2] = [KEY_COUNT, KEY_FROM];
 pub const NESTED_VALUES: [&str; 2] = ["overwrite", "inherit"];
 pub const RUN_VALUES: [&str; 2] = ["sequential", "parallel"];
