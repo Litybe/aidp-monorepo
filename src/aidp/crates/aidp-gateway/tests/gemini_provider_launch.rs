@@ -145,6 +145,9 @@ fn gemini_runner_launches_the_gemini_cli_and_the_session_completes() {
         Some(PROVIDER_SESSION_ID)
     );
     assert_eq!(session.claude_session_id, None);
+    let published = serde_json::to_value(&session).unwrap();
+    assert_eq!(published["providerSessionId"], PROVIDER_SESSION_ID);
+    assert!(published.get("claudeSessionId").is_none());
     assert_eq!(session.turns, 1);
     assert_eq!(session.last_text.as_deref(), Some("One file: README.md."));
     let usage = session.usage.expect("the result carries usage");

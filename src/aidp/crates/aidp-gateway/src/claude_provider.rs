@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -10,15 +11,23 @@ use std::thread;
 use std::time::Duration;
 
 use aidp_agents::{
-    AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason, PermissionPolicy, QuestionAnswer, UserMessage,
+    is_safe_session_id, AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider,
+    AgentSpec, Capabilities, ExitReason, PermissionPolicy, ProviderRunner, QuestionAnswer,
+    UserMessage,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use serde_json::Value;
 
 use crate::claude_events::{claude_line_events, permission_entry};
 use crate::claude_input::{answer_line, interrupt_line, message_line};
+use crate::launch_policy::validate_policy_spec;
 use crate::models::claude_control::ClaudeControl;
+use crate::models::constants::flow_execution::SKILL_ROOT_ENV;
+use crate::models::constants::host_auth::HOST_AUTH_ENV;
+use crate::models::constants::process::{
+    ALLOW_API_KEY_ENABLED, ALLOW_API_KEY_ENV, ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV,
+    CLAUDE_AUTH_STATUS_ARGS, CLAUDE_BIN_ENV, CLAUDE_NOT_FOUND_MESSAGE, DEFAULT_CWD,
+};
 use crate::models::enums::{
     ControlSubtype, MessageRole, PermissionBehavior, SessionProfile, StreamMessageType,
 };
@@ -28,6 +37,7 @@ use crate::models::{
     ControlResponseBody, ControlResponseLine, PermissionDecision, ReplyContent, UserMessageBody,
     UserStreamMessage,
 };
+use crate::models::{ProviderBuild, RunnerRegistration};
 use crate::sync::lock;
 
 /// Provider id of the Claude Code CLI.
@@ -48,6 +58,8 @@ const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
 const RESUME_FLAG: &str = "--resume";
 const PERSONA_FLAG: &str = "--append-system-prompt";
 const NO_STDOUT_MESSAGE: &str = "no stdout";
+const INVALID_SESSION_ID_MESSAGE: &str =
+    "cannot resume: stored claude session id is not a valid identifier";
 const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt: ";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -56,43 +68,6 @@ const DENY_MESSAGE: &str = "denied by the gateway";
 pub(crate) type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
 pub(crate) type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
 pub(crate) type PermissionCell = Arc<Mutex<BTreeMap<String, Value>>>;
-
-pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
-    use crate::models::constants::{flow_execution, launch_policy};
-    if let Some(configuration) = &spec.mcp_configuration {
-        configuration.validate()?;
-    }
-    if spec
-        .mcp_servers
-        .as_ref()
-        .is_some_and(|servers| !servers.is_empty())
-    {
-        return Err(AgentError::Config(
-            flow_execution::UNSUPPORTED_MCP_DEFINITIONS.to_string(),
-        ));
-    }
-    let safe = |value: &str| {
-        !value.trim().is_empty()
-            && value.chars().all(|character| {
-                character.is_ascii_alphanumeric()
-                    || matches!(character, ' ' | '-' | '_' | '.' | '/')
-            })
-    };
-    if spec
-        .denied_shell_commands
-        .iter()
-        .any(|command| !safe(command))
-        || spec.denied_mcp_tools.iter().any(|(server, tools)| {
-            // `*` alone denies every tool of the server.
-            !safe(server) || tools.iter().any(|tool| tool != "*" && !safe(tool))
-        })
-    {
-        return Err(AgentError::Config(
-            launch_policy::INVALID_DENY_RULE.to_string(),
-        ));
-    }
-    Ok(())
-}
 
 /// The persona of a session, followed by the denial guidance when the session is headless.
 fn headless_persona(persona: Option<&str>, headless: bool) -> Option<String> {
@@ -232,6 +207,80 @@ fn claude_session_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
         ]);
     }
     Ok(args)
+}
+
+/// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
+/// Inherited API-key vars are stripped unless `AIDP_ALLOW_API_KEY=1`; a provider's `extra_env` wins.
+pub fn claude_command(
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+) -> anyhow::Result<Command> {
+    let program = match std::env::var(CLAUDE_BIN_ENV).ok().filter(|v| !v.is_empty()) {
+        Some(bin) => {
+            if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
+                anyhow::bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
+            }
+            PathBuf::from(bin)
+        }
+        None => aidp_integrations::resolve_program(CLAUDE_PROGRAM)
+            .ok_or_else(|| anyhow::anyhow!(CLAUDE_NOT_FOUND_MESSAGE))?,
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(root) = crate::paths::skill_root() {
+        cmd.env(SKILL_ROOT_ENV, root);
+    }
+    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
+        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
+        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
+    }
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    if extra_env
+        .iter()
+        .any(|(k, _)| k == ANTHROPIC_API_KEY_ENV || k == ANTHROPIC_AUTH_TOKEN_ENV)
+    {
+        for host_var in HOST_AUTH_ENV {
+            cmd.env_remove(host_var);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::models::constants::process::CREATE_NO_WINDOW);
+    }
+    Ok(cmd)
+}
+
+/// The command that runs a `claude` process description built by this provider.
+fn claude_process_command(spec: &ProcessSpec) -> std::io::Result<Command> {
+    let cwd = spec
+        .cwd
+        .as_deref()
+        .and_then(Path::to_str)
+        .unwrap_or(DEFAULT_CWD);
+    let environment: Vec<(String, String)> = spec
+        .envs
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    claude_command(&spec.args, cwd, &environment)
+        .map_err(|error| std::io::Error::other(error.to_string()))
+}
+
+/// The `claude` program to probe: a non-blank `AIDP_CLAUDE_BIN` value, else `claude`.
+pub(crate) fn claude_program(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(CLAUDE_PROGRAM)
+        .to_string()
 }
 
 /// The process description handed to the runner: piped stdio, workspace cwd, extra environment.
@@ -438,14 +487,39 @@ fn pump(
 }
 
 impl ClaudeCodeProvider {
+    /// The built-in provider, id `claude`, on the subscription.
     pub fn new(runner: Arc<dyn ProcessRunner>) -> Self {
-        Self { runner }
+        Self {
+            runner,
+            id: CLAUDE_PROVIDER_ID.to_string(),
+            on_subscription: true,
+        }
+    }
+
+    /// The provider of a configured id: an alias keeps the subscription unless its entry sets an endpoint.
+    fn from_build(build: &ProviderBuild) -> Self {
+        Self {
+            runner: build.runner.clone(),
+            id: build.id.clone(),
+            on_subscription: !build.entry.overrides_endpoint(),
+        }
+    }
+
+    /// How the registry builds Claude providers, and the id that needs no entry.
+    pub fn registration() -> RunnerRegistration {
+        RunnerRegistration {
+            runner: ProviderRunner::Claude,
+            default_id: Some(CLAUDE_PROVIDER_ID),
+            program: CLAUDE_PROGRAM,
+            factory: Arc::new(|build| Arc::new(Self::from_build(build))),
+            command: Arc::new(claude_process_command),
+        }
     }
 }
 
 impl AgentProvider for ClaudeCodeProvider {
     fn id(&self) -> &str {
-        CLAUDE_PROVIDER_ID
+        &self.id
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -458,6 +532,47 @@ impl AgentProvider for ClaudeCodeProvider {
             cost_reporting: true,
             live_input: true,
         }
+    }
+
+    fn validate_session_id(&self, id: &str) -> Result<(), AgentError> {
+        if is_safe_session_id(id) {
+            Ok(())
+        } else {
+            Err(AgentError::InvalidSessionId(
+                INVALID_SESSION_ID_MESSAGE.to_string(),
+            ))
+        }
+    }
+
+    fn on_subscription(&self) -> bool {
+        self.on_subscription
+    }
+
+    fn legacy_session_key(&self) -> bool {
+        true
+    }
+
+    fn login_probe(&self) -> Option<Command> {
+        let configured = std::env::var(CLAUDE_BIN_ENV).ok();
+        let mut command = Command::new(claude_program(configured.as_deref()));
+        command.args(CLAUDE_AUTH_STATUS_ARGS);
+        Some(command)
+    }
+
+    fn find_external_session(
+        &self,
+        home: &Path,
+        project_path: &str,
+        id: &str,
+    ) -> Result<String, AgentError> {
+        crate::claude_sessions::find(home, project_path, id)
+            .map(|found| found.id)
+            .map_err(|error| match error {
+                crate::session_error::SessionError::NotFound(message) => {
+                    AgentError::NotFound(message)
+                }
+                other => AgentError::Config(other.to_string()),
+            })
     }
 
     /// Starts the session and sends `spec.prompt` as its first user message, keeping stdin open.
@@ -538,3 +653,7 @@ mod claude_launch_args_tests;
 #[cfg(test)]
 #[path = "../tests/unit/claude_permissions_tests.rs"]
 mod claude_permissions_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_command_tests.rs"]
+mod claude_command_tests;

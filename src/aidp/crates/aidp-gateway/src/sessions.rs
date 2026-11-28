@@ -1,15 +1,11 @@
-//! Sessions: each pipeline execution is a headless `claude -p` process speaking stream-json.
+//! Sessions: each pipeline execution is a headless agent process whose events are typed.
 //! Records persist across restarts; a session found `running` at boot is marked `orphaned`.
 
+use crate::agent_process_runner::AgentProcessRunner;
 use crate::bus::Bus;
-use crate::claude_provider::{ClaudeCodeProvider, CLAUDE_PROGRAM};
-use crate::claude_runner::ClaudeProcessRunner;
-use crate::gemini_provider::GeminiProvider;
 use crate::ids::new_id;
 use crate::models::constants::engine::ENGINE_WORKFLOW;
-use crate::models::constants::host_auth::HOST_AUTH_ENV;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
-use crate::models::constants::process::CLAUDE_BIN_ENV;
 use crate::models::constants::session_events::{INIT_EVENT_SUBTYPE, PERMISSION_MODE_KEY};
 use crate::models::constants::session_sql::DEFAULT_SEARCH_LIMIT;
 pub use crate::models::enums::OriginKind;
@@ -26,6 +22,7 @@ use crate::models::{
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
 use crate::projects::Projects;
+use crate::provider_registry::RunnerRegistry;
 use crate::queue::{Admission, QueuedLaunch, WriterLane};
 use crate::session_context::{
     apply_task_result, apply_task_tool_use, context_usage, record_compaction,
@@ -34,7 +31,6 @@ use crate::store::{append_jsonl, ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
-use aidp_agents::config::{CLAUDE_PROVIDER, GEMINI_PROGRAM};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::PermissionPolicy;
 use aidp_agents::{
@@ -52,7 +48,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -90,10 +85,6 @@ const EFFORT_HIGH: &str = "high";
 const EFFORT_XHIGH: &str = "xhigh";
 const EFFORT_MAX: &str = "max";
 const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
-const ALLOW_API_KEY_ENV: &str = "AIDP_ALLOW_API_KEY";
-const ALLOW_API_KEY_ENABLED: &str = "1";
-const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
-const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -192,6 +183,8 @@ pub struct SessionRecord {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// The provider session id as every other provider stores it; read it with
+    /// [`SessionRecord::provider_session`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_session_id: Option<String>,
     pub project_id: String,
@@ -221,7 +214,8 @@ pub struct SessionRecord {
     pub ended_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
-    /// Claude Code's own session id — what `claude --resume` needs.
+    /// The provider session id as providers that publish `claudeSessionId` store it; read it with
+    /// [`SessionRecord::provider_session`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -288,6 +282,25 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// The provider's own session id, what a resume needs: whichever key it was stored under.
+    pub fn provider_session(&self) -> Option<&str> {
+        self.provider_session_id
+            .as_deref()
+            .or(self.claude_session_id.as_deref())
+    }
+
+    /// Stores the provider's session id under the legacy `claudeSessionId` key when `legacy_key`,
+    /// else under `providerSessionId`; the other key is cleared.
+    pub fn set_provider_session(&mut self, id: String, legacy_key: bool) {
+        let (kept, cleared) = if legacy_key {
+            (&mut self.claude_session_id, &mut self.provider_session_id)
+        } else {
+            (&mut self.provider_session_id, &mut self.claude_session_id)
+        };
+        *kept = Some(id);
+        *cleared = None;
+    }
+
     /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
     pub fn use_plain_paths(&mut self) {
         self.cwd = aidp_state::plain_path_str(&self.cwd);
@@ -395,7 +408,7 @@ pub struct StartRequest {
     pub origin: Option<Origin>,
     pub automation_id: Option<String>,
     pub automation_run_id: Option<String>,
-    /// Gateway session id to resume (`claude --resume` on its claude session id).
+    /// Gateway session id to resume, on its provider's own session id.
     pub resume_from: Option<String>,
     /// End the process after the first completed turn with no pending question. Default: origin != "ui".
     pub auto_close: Option<bool>,
@@ -416,7 +429,7 @@ pub struct StartRequest {
     /// Label of the session; defaults to the first line of the prompt.
     #[serde(default)]
     pub title: Option<String>,
-    /// When true, `resume_from` is a Claude Code transcript id rather than a gateway session id.
+    /// When true, `resume_from` is the provider's own transcript id rather than a gateway session id.
     #[serde(default)]
     pub external: Option<bool>,
     /// Extra environment variables exported to the session's agent process.
@@ -512,11 +525,11 @@ pub struct SessionManager {
     end_hooks: Mutex<HashMap<String, SessionEndHook>>,
     /// Set once `shutdown` starts: `start` refuses launches and no queued launch replays.
     shutting_down: AtomicBool,
-    /// Source of `claude` child processes; tests inject a scripted runner.
+    /// Source of agent child processes; tests inject a scripted runner.
     runner: Arc<dyn ProcessRunner>,
-    /// The built-in provider; the only one whose stdin the manager drives directly.
-    claude_provider: Arc<ClaudeCodeProvider>,
-    /// Agent providers by id; `claude` is registered by default.
+    /// The runners providers are built from; the built-in id is the default of its runner.
+    registry: Mutex<RunnerRegistry>,
+    /// Providers registered under an id; they take precedence over the registry.
     providers: Mutex<BTreeMap<String, Arc<dyn AgentProvider>>>,
     /// Provider defaults and tier-to-model mapping; empty unless injected.
     providers_config: Mutex<ProvidersConfig>,
@@ -993,89 +1006,6 @@ pub fn validate_model(v: &str) -> anyhow::Result<()> {
     bail!("model may only contain letters, digits, '.', '_' and '-' (max 64 chars); got {v:?}")
 }
 
-/// Claude session ids are UUIDs: same allow-list as the model.
-pub fn validate_claude_session_id(v: &str) -> anyhow::Result<()> {
-    if is_safe_identifier(v) {
-        return Ok(());
-    }
-    bail!("cannot resume: stored claude session id is not a valid identifier")
-}
-
-/// Build the `claude` command without a shell; `AIDP_CLAUDE_BIN` overrides the PATH lookup.
-/// Inherited API-key vars are stripped unless `AIDP_ALLOW_API_KEY=1`; a provider's `extra_env` wins.
-pub fn claude_command(
-    args: &[String],
-    cwd: &str,
-    extra_env: &[(String, String)],
-) -> anyhow::Result<Command> {
-    let program = match std::env::var(CLAUDE_BIN_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(bin) => {
-            if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
-                bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
-            }
-            PathBuf::from(bin)
-        }
-        None => aidp_integrations::resolve_program(CLAUDE_PROGRAM).ok_or_else(|| {
-            anyhow!(
-                "claude not found on PATH; set AIDP_CLAUDE_BIN to the claude executable (e.g. .../claude.cmd on Windows)"
-            )
-        })?,
-    };
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(root) = skill_root() {
-        cmd.env(SKILL_ROOT_ENV, root);
-    }
-    if std::env::var(ALLOW_API_KEY_ENV).ok().as_deref() != Some(ALLOW_API_KEY_ENABLED) {
-        cmd.env_remove(ANTHROPIC_API_KEY_ENV);
-        cmd.env_remove(ANTHROPIC_AUTH_TOKEN_ENV);
-    }
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    if extra_env
-        .iter()
-        .any(|(k, _)| k == ANTHROPIC_API_KEY_ENV || k == ANTHROPIC_AUTH_TOKEN_ENV)
-    {
-        for host_var in HOST_AUTH_ENV {
-            cmd.env_remove(host_var);
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    Ok(cmd)
-}
-
-/// Kill the whole process tree: on Windows the `claude.cmd` shim spawns `node`, hence `taskkill /T`.
-/// Used by [`crate::claude_runner::ClaudeSpawnedChild`].
-pub(crate) fn kill_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x0800_0000)
-            .status();
-    }
-    let _ = child.kill();
-}
-
-/// How long the stdout reader sleeps between two exit polls of its child.
-const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
 /// The state database of `state_dir`; an error naming the file when it cannot be opened.
 fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
     let file = aidp_state::db_path(state_dir);
@@ -1087,31 +1017,21 @@ fn open_database(state_dir: &Path) -> anyhow::Result<Arc<aidp_state::StateDb>> {
     })
 }
 
-/// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.
-/// `None` when the status is unreadable or has no code.
-pub(crate) fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
-    loop {
-        let polled = lock(child).try_wait();
-        match polled {
-            Ok(Some(status)) => return status.code(),
-            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
-            Err(_) => return None,
-        }
-    }
-}
-
 impl SessionManager {
-    /// Load with the production [`ClaudeProcessRunner`] — spawns the real
-    /// `claude` CLI. Fails when the state database cannot be opened.
+    /// Load with the production [`AgentProcessRunner`] — spawns the real agent CLIs.
+    /// Fails when the state database cannot be opened.
     pub fn try_load(
         state_dir: &Path,
         bus: Arc<Bus>,
         projects: Arc<Projects>,
     ) -> anyhow::Result<Arc<Self>> {
-        Ok(
-            Self::try_load_with_runner(state_dir, bus, projects, Arc::new(ClaudeProcessRunner))?
-                .with_providers_config(load_providers_config()),
-        )
+        Ok(Self::try_load_with_runner(
+            state_dir,
+            bus,
+            projects,
+            Arc::new(AgentProcessRunner::new(&RunnerRegistry::builtin())),
+        )?
+        .with_providers_config(load_providers_config()))
     }
 
     /// [`SessionManager::try_load`] for callers with no way to report an error (tests);
@@ -1131,7 +1051,7 @@ impl SessionManager {
             .unwrap_or_else(|error| panic!("{error:#}"))
     }
 
-    /// Load with an injected [`ProcessRunner`], so a session runs with no `claude` on `PATH`.
+    /// Load with an injected [`ProcessRunner`], so a session runs with no agent CLI on `PATH`.
     pub fn try_load_with_runner(
         state_dir: &Path,
         bus: Arc<Bus>,
@@ -1171,9 +1091,6 @@ impl SessionManager {
             }
         );
         let queue = Arc::new(crate::queue::Queue::load(state_dir, bus.clone()));
-        let claude_provider = Arc::new(ClaudeCodeProvider::new(runner.clone()));
-        let default_provider: Arc<dyn AgentProvider> = claude_provider.clone();
-        let providers = BTreeMap::from([(default_provider.id().to_string(), default_provider)]);
         Ok(Arc::new(SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
@@ -1190,8 +1107,8 @@ impl SessionManager {
             end_hooks: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             runner,
-            claude_provider,
-            providers: Mutex::new(providers),
+            registry: Mutex::new(RunnerRegistry::builtin()),
+            providers: Mutex::new(BTreeMap::new()),
             providers_config: Mutex::new(ProvidersConfig::default()),
             routing: Mutex::new(RoutingState {
                 cooldowns: crate::routing::load_cooldowns(state_dir, now_ms()),
@@ -1248,10 +1165,21 @@ impl SessionManager {
         Ok(aidp_core::vault::resolve(Some(root), root))
     }
 
-    /// Registers `provider` under `id`, replacing any provider already there.
+    /// Registers `provider` under `id`; it takes precedence over the runner registry.
     pub fn with_provider(self: Arc<Self>, id: &str, provider: Arc<dyn AgentProvider>) -> Arc<Self> {
         lock(&self.providers).insert(id.to_string(), provider);
         self
+    }
+
+    /// Replaces the runners providers are built from.
+    pub fn with_registry(self: Arc<Self>, registry: RunnerRegistry) -> Arc<Self> {
+        *lock(&self.registry) = registry;
+        self
+    }
+
+    /// The runners providers are built from.
+    pub fn registry(&self) -> RunnerRegistry {
+        lock(&self.registry).clone()
     }
 
     /// Sets the provider defaults and the tier-to-model mapping used at launch.
@@ -1260,9 +1188,26 @@ impl SessionManager {
         self
     }
 
+    /// The command that checks the login of the first default provider that has one.
+    pub fn login_probe_command(&self) -> Option<std::process::Command> {
+        let registry = self.registry();
+        registry
+            .default_providers(&self.runner)
+            .into_iter()
+            .find_map(|provider| provider.login_probe())
+    }
+
+    /// The provider an id launches on: a registered one, else the one its runner builds.
+    fn provider_for(&self, id: &str) -> Option<Arc<dyn AgentProvider>> {
+        let registered = lock(&self.providers).get(id).cloned();
+        registered.or_else(|| {
+            let config = lock(&self.providers_config);
+            lock(&self.registry).build(id, &config, &self.runner)
+        })
+    }
+
     /// The provider a launch with model tier `tier` runs on, beside its resolved id, model and
-    /// environment. A configured alias of the claude runner launches on the built-in provider.
-    /// `auto` is resolved by the routing matrix, whose decision comes back with the provider.
+    /// environment. `auto` is resolved by the routing matrix, whose decision comes back with it.
     fn resolve_launch_provider(
         &self,
         tier: Option<&str>,
@@ -1275,52 +1220,16 @@ impl SessionManager {
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
-        let (resolved, decision, runs_on_claude, gemini) = {
+        let (resolved, decision) = {
             let config = lock(&self.providers_config);
-            let (resolved, decision) =
-                resolve_routed(&request, route, &config, &self.routing_signals())?;
-            let runs_on_claude = config.runs_on_claude(&resolved.provider);
-            let gemini = config.runs_on_gemini(&resolved.provider).then(|| {
-                let fixed_args = config
-                    .entries
-                    .get(&resolved.provider)
-                    .map(|entry| entry.args.clone())
-                    .unwrap_or_default();
-                let unenforced_rules = config
-                    .entries
-                    .get(&resolved.provider)
-                    .map(|entry| entry.unenforced_rules)
-                    .unwrap_or_default();
-                (
-                    config.program_for(&resolved.provider),
-                    fixed_args,
-                    unenforced_rules,
-                )
-            });
-            (resolved, decision, runs_on_claude, gemini)
+            resolve_routed(&request, route, &config, &self.routing_signals())?
         };
-        let registered = lock(&self.providers).get(&resolved.provider).cloned();
-        let provider = match (registered, gemini) {
-            (Some(provider), _) => provider,
-            (None, Some((program, fixed_args, unenforced_rules))) => Arc::new(GeminiProvider::new(
-                self.runner.clone(),
-                &resolved.provider,
-                &program.unwrap_or_else(|| GEMINI_PROGRAM.to_string()),
-                fixed_args,
-                unenforced_rules,
-            )),
-            (None, None) if runs_on_claude => {
-                let builtin: Arc<dyn AgentProvider> = self.claude_provider.clone();
-                builtin
-            }
-            (None, None) => {
-                return Err(AgentError::UnknownProvider {
-                    name: resolved.provider,
+        let provider =
+            self.provider_for(&resolved.provider)
+                .ok_or_else(|| AgentError::UnknownProvider {
+                    name: resolved.provider.clone(),
                     origin: ProviderOrigin::ConfigDefault,
-                }
-                .into())
-            }
-        };
+                })?;
         Ok((provider, resolved, decision))
     }
 
@@ -1787,12 +1696,16 @@ impl SessionManager {
         }
     }
 
-    /// True when the session of `id` runs on Claude Code: `claude`, an alias of it, or no provider.
-    fn record_runs_on_claude(&self, id: &str) -> bool {
-        let provider = self.snapshot(id).and_then(|record| record.provider);
-        provider
-            .as_deref()
-            .is_none_or(|provider| lock(&self.providers_config).runs_on_claude(provider))
+    /// True when the provider of the session `id` publishes its session id under the legacy
+    /// `claudeSessionId` key; a record with no provider ran on the default one.
+    fn record_uses_legacy_session_key(&self, id: &str) -> bool {
+        let provider_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider)
+            .or_else(|| lock(&self.registry).default_id().map(str::to_string));
+        provider_id
+            .and_then(|provider_id| self.provider_for(&provider_id))
+            .is_some_and(|provider| provider.legacy_session_key())
     }
 
     /// Applies one provider-neutral event to the session: its record, its event log and the bus.
@@ -1924,13 +1837,9 @@ impl SessionManager {
             r.effective_permission_mode = info.permission_mode.clone()
         });
         if let Some(provider_session_id) = &info.session_id {
-            let on_claude = self.record_runs_on_claude(id);
+            let legacy_key = self.record_uses_legacy_session_key(id);
             self.update(id, |r| {
-                if on_claude {
-                    r.claude_session_id = Some(provider_session_id.clone());
-                } else {
-                    r.provider_session_id = Some(provider_session_id.clone());
-                }
+                r.set_provider_session(provider_session_id.clone(), legacy_key);
                 if r.model.is_none() {
                     r.model = info.model.clone();
                 }
@@ -2128,9 +2037,10 @@ impl SessionManager {
         self.dequeue_next(workspace_key, "");
     }
 
-    /// The Claude transcript id to resume: a gateway session's, or an external one found on disk.
-    fn resume_claude_id(
+    /// The provider session id to resume: a gateway session's, or an external one the provider finds.
+    fn resume_session_id(
         &self,
+        provider: &Arc<dyn AgentProvider>,
         req: &StartRequest,
         project: &crate::projects::Project,
     ) -> anyhow::Result<Option<String>> {
@@ -2145,11 +2055,18 @@ impl SessionManager {
             let home = aidp_core::vault::home_dir().ok_or_else(|| {
                 crate::session_error::SessionError::Config(NO_HOME_MESSAGE.to_string())
             })?;
-            let found = crate::claude_sessions::find(&home, &project.path, resume_from)?;
-            return Ok(Some(found.id));
+            let found = provider
+                .find_external_session(&home, &project.path, resume_from)
+                .map_err(|error| match error {
+                    AgentError::NotFound(message) => {
+                        anyhow::Error::new(crate::session_error::SessionError::NotFound(message))
+                    }
+                    other => anyhow::Error::new(other),
+                })?;
+            return Ok(Some(found));
         }
         self.snapshot(resume_from)
-            .and_then(|record| record.provider_session_id.or(record.claude_session_id))
+            .and_then(|record| record.provider_session().map(str::to_string))
             .map(Some)
             .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))
     }
@@ -2593,7 +2510,7 @@ impl SessionManager {
         fields(run_id = tracing::field::Empty, ticket_key = tracing::field::Empty, session_id = tracing::field::Empty)
     )]
     pub fn start(self: &Arc<Self>, mut req: StartRequest) -> anyhow::Result<Launch> {
-        crate::claude_provider::validate_policy_spec(&AgentSpec {
+        crate::launch_policy::validate_policy_spec(&AgentSpec {
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),
             denied_mcp_tools: req.denied_mcp_tools.clone(),
@@ -2601,13 +2518,18 @@ impl SessionManager {
         })?;
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
-                let parent_provider = parent.provider.as_deref().unwrap_or(CLAUDE_PROVIDER);
-                if req.provider.as_deref().is_some_and(|provider| {
-                    provider != parent_provider && provider != AUTO_PROVIDER
-                }) {
-                    bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
+                let parent_provider = parent
+                    .provider
+                    .clone()
+                    .or_else(|| lock(&self.registry).default_id().map(str::to_string));
+                if let (Some(requested), Some(parent_provider)) =
+                    (req.provider.as_deref(), parent_provider.as_deref())
+                {
+                    if requested != parent_provider && requested != AUTO_PROVIDER {
+                        bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
+                    }
                 }
-                req.provider = Some(parent_provider.to_string());
+                req.provider = parent_provider;
                 if req.mcp_config_id.is_none() {
                     req.mcp_config_id = parent.mcp_config_id;
                 }
@@ -2659,10 +2581,6 @@ impl SessionManager {
         }
         if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
             validate_model(m)?;
-        }
-        let resume_claude_id = self.resume_claude_id(&req, &project)?;
-        if let Some(id) = resume_claude_id.as_deref() {
-            validate_claude_session_id(id)?;
         }
 
         let id = new_id();
@@ -2758,6 +2676,10 @@ impl SessionManager {
             req.provider.as_deref().filter(|p| !p.is_empty()),
             &route_request,
         )?;
+        let resume_session_id = self.resume_session_id(&provider, &req, &project)?;
+        if let Some(id) = resume_session_id.as_deref() {
+            provider.validate_session_id(id)?;
+        }
         let launch_model = resolved_launch.model;
         let launch_provider_id = resolved_launch.provider;
         let launch_provider_env = resolved_launch.env;
@@ -2883,7 +2805,7 @@ impl SessionManager {
             budget_usd: resolved_max_budget_usd,
             permission_mode: Some(mode.clone()),
             add_dirs: req.add_dirs.clone(),
-            session_id: resume_claude_id,
+            session_id: resume_session_id,
             strict_mcp_config: req.strict_mcp_config,
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),

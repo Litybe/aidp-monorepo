@@ -40,6 +40,6 @@ pub use models::session_info::SessionInfo;
 pub use models::token_usage::TokenUsage;
 pub use models::turn_report::TurnReport;
 pub use models::user_message::UserMessage;
-pub use provider::AgentProvider;
+pub use provider::{is_safe_session_id, AgentProvider};
 pub use resolve::{resolve_provider, Resolved};
 pub use routing::{is_quota_error, resolve_routed, route};

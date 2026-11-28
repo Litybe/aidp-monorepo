@@ -65,7 +65,12 @@ fn a_secret_value_is_refused_off_loopback_and_keep_is_not() {
 
 #[test]
 fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
-    let prepared = prepare(&request(REQUEST_VALID), &current()).unwrap();
+    let prepared = prepare(
+        &RunnerRegistry::builtin(),
+        &request(REQUEST_VALID),
+        &current(),
+    )
+    .unwrap();
     let document = &prepared.document;
     assert_eq!(document["vault"], "D:/vault");
     assert_eq!(document["notifications"]["channel"], "general");
@@ -94,7 +99,12 @@ fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
 
 #[test]
 fn keep_takes_the_stored_value_of_the_same_provider() {
-    let prepared = prepare(&request(REQUEST_VALID), &current()).unwrap();
+    let prepared = prepare(
+        &RunnerRegistry::builtin(),
+        &request(REQUEST_VALID),
+        &current(),
+    )
+    .unwrap();
     assert_eq!(
         prepared.document["providers"]["free"]["env"][TOKEN_NAME],
         STORED_SECRET
@@ -113,7 +123,7 @@ fn keep_takes_the_stored_value_of_the_same_provider() {
 fn a_variable_left_out_is_removed() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[1].env.truncate(1);
-    let prepared = prepare(&sent, &current()).unwrap();
+    let prepared = prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap();
     assert!(prepared.document["providers"]["free"]["env"]
         .get(TOKEN_NAME)
         .is_none());
@@ -123,7 +133,7 @@ fn a_variable_left_out_is_removed() {
 fn an_empty_claude_entry_is_not_written() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[0].models.clear();
-    let prepared = prepare(&sent, &current()).unwrap();
+    let prepared = prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap();
     assert!(prepared.document["providers"].get("claude").is_none());
 }
 
@@ -132,7 +142,7 @@ fn keep_without_a_stored_value_is_refused_at_its_path() {
     let mut sent = request(REQUEST_VALID);
     sent.providers[2].env[0].value = None;
     sent.providers[2].env[0].keep = true;
-    let issues = issues_of(prepare(&sent, &current()).unwrap_err());
+    let issues = issues_of(prepare(&RunnerRegistry::builtin(), &sent, &current()).unwrap_err());
     assert_eq!(
         issues,
         [SettingIssue::new(
@@ -144,7 +154,14 @@ fn keep_without_a_stored_value_is_refused_at_its_path() {
 
 #[test]
 fn a_refused_body_names_every_field_at_fault() {
-    let issues = issues_of(prepare(&request(REQUEST_INVALID), &current()).unwrap_err());
+    let issues = issues_of(
+        prepare(
+            &RunnerRegistry::builtin(),
+            &request(REQUEST_INVALID),
+            &current(),
+        )
+        .unwrap_err(),
+    );
     let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
     assert_eq!(
         paths,

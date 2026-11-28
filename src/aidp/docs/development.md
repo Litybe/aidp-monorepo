@@ -84,8 +84,8 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 a done result, then cost and save).
                         #                                 Tests: co-located pure tests, plus
                         #                                 tests/run_fs.rs and tests/run_git.rs
-                        #   aidp-gateway now depends on aidp-core; claude spawning lives in
-                        #   aidp-gateway/src/claude_runner.rs behind SessionManager::load_with_runner
+                        #   aidp-gateway now depends on aidp-core; agent spawning lives in
+                        #   aidp-gateway/src/agent_process_runner.rs behind SessionManager::load_with_runner
 ```
 
 ## 2. Formatting (`rustfmt.toml`)
