@@ -7,6 +7,8 @@ use super::provider_origin::ProviderOrigin;
 pub enum AgentError {
     #[error("this provider does not support the requested session control")]
     UnsupportedControl,
+    #[error("not supported by provider {0}")]
+    Unsupported(String),
     #[error("unknown agent provider `{name}` (from {origin})")]
     UnknownProvider {
         name: String,
