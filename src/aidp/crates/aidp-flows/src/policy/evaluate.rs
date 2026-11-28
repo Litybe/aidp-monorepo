@@ -9,7 +9,7 @@ use crate::models::constants::policy::{
     TITLE_APPROVED, TITLE_BLOCKED, TITLE_NO_RESULT, TITLE_OBSERVE_PREFIX, TITLE_PASSED_NO_APPROVAL,
     TITLE_WAITING,
 };
-use crate::models::enums::{ClaudeVerdict, ConditionAnswer, PolicyCheck, PolicyMode};
+use crate::models::enums::{AiReviewVerdict, ConditionAnswer, PolicyCheck, PolicyMode};
 use crate::models::{
     ApprovalPolicy, ChangedFile, FileCounts, PolicyDecision, PolicyRule, PolicyVerdict,
     PullRequestFacts, RuleOutcome, SeatOutcome, SeatSet,
@@ -54,21 +54,21 @@ fn effective_verdict<'a>(
 fn outcome(
     rule: &PolicyRule,
     files: usize,
-    claude: Option<ClaudeVerdict>,
+    ai_review: Option<AiReviewVerdict>,
     note: Option<&str>,
 ) -> RuleOutcome {
     RuleOutcome {
         purpose: rule.purpose.clone(),
         files,
-        applied: claude.is_some(),
-        claude,
+        applied: ai_review.is_some(),
+        ai_review,
         note: note.map(str::to_string),
     }
 }
 
 fn title(
     check: PolicyCheck,
-    claude_approves: bool,
+    ai_reviewer_approves: bool,
     no_result: bool,
     seats: &[SeatOutcome],
 ) -> String {
@@ -80,7 +80,7 @@ fn title(
             let found: u32 = seats.iter().map(|seat| seat.filled).sum();
             format!("{TITLE_WAITING} ({found}/{wanted})")
         }
-        PolicyCheck::Pass if claude_approves => TITLE_APPROVED.to_string(),
+        PolicyCheck::Pass if ai_reviewer_approves => TITLE_APPROVED.to_string(),
         PolicyCheck::Pass => TITLE_PASSED_NO_APPROVAL.to_string(),
     }
 }
@@ -91,7 +91,7 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
     let mut rules = Vec::new();
     let mut seats = Vec::new();
     let mut covered: BTreeSet<&str> = BTreeSet::new();
-    let mut strictest: Option<ClaudeVerdict> = None;
+    let mut strictest: Option<AiReviewVerdict> = None;
     let mut no_result = false;
     let mut observed = policy.mode == PolicyMode::Observe;
     for rule in &policy.rules {
@@ -133,13 +133,13 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
         };
         observed |= rule.mode == PolicyMode::Observe;
         covered.extend(matched.iter().map(|file| file.path.as_str()));
-        strictest = strictest.max(Some(verdict.claude));
+        strictest = strictest.max(Some(verdict.ai_review));
         seats.extend(verdict.seats.iter().map(|set| SeatOutcome {
             count: set.count,
             from: set.from.clone(),
             filled: filled(set, facts),
         }));
-        rules.push(outcome(rule, matched.len(), Some(verdict.claude), None));
+        rules.push(outcome(rule, matched.len(), Some(verdict.ai_review), None));
     }
     let paths = || facts.files.iter().map(|file| file.path.as_str());
     let uncovered: Vec<String> = paths()
@@ -154,15 +154,15 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
         .filter(|path| matches_any(&protected_patterns, path))
         .map(str::to_string)
         .collect();
-    let check = if no_result || strictest == Some(ClaudeVerdict::Blocks) {
+    let check = if no_result || strictest == Some(AiReviewVerdict::Blocks) {
         PolicyCheck::Fail
     } else if seats.iter().any(|seat| seat.filled < seat.count) {
         PolicyCheck::Waiting
     } else {
         PolicyCheck::Pass
     };
-    let claude_approves = check == PolicyCheck::Pass
-        && strictest == Some(ClaudeVerdict::Approves)
+    let ai_reviewer_approves = check == PolicyCheck::Pass
+        && strictest == Some(AiReviewVerdict::Approves)
         && uncovered.is_empty()
         && protected.is_empty();
     let mode = if observed {
@@ -170,12 +170,12 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
     } else {
         PolicyMode::Enforce
     };
-    let plain_title = title(check, claude_approves, no_result, &seats);
+    let plain_title = title(check, ai_reviewer_approves, no_result, &seats);
     PolicyDecision {
         mode,
         check,
-        claude_approves,
-        auto_merge: claude_approves && mode == PolicyMode::Enforce,
+        ai_reviewer_approves,
+        auto_merge: ai_reviewer_approves && mode == PolicyMode::Enforce,
         title: match mode {
             PolicyMode::Observe => format!("{TITLE_OBSERVE_PREFIX}{plain_title}"),
             PolicyMode::Enforce => plain_title,

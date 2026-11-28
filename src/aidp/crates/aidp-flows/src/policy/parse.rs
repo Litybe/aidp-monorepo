@@ -2,14 +2,15 @@
 //! the whole file, so a typo never loosens a rule.
 
 use super::condition::parse_condition;
+use crate::models::constants::ai_reviewer::LEGACY_KEY_CLAUDE;
 use crate::models::constants::policy::{
-    KEY_CLAUDE, KEY_COUNT, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_MODE, KEY_NESTED, KEY_OVERRIDE,
+    KEY_AI_REVIEW, KEY_COUNT, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_MODE, KEY_NESTED, KEY_OVERRIDE,
     KEY_PATHS, KEY_PURPOSE, KEY_RULES, KEY_RUN, KEY_SEATS, KEY_USE, KEY_VERDICT, KEY_VERSION,
     LOCAL_REFERENCE_PREFIX, MAX_SEATS, MAX_SEAT_SETS, NEGATION_PREFIX, NESTED_VALUES,
     OVERRIDE_EFFECT_KEYS, OVERRIDE_KEYS, PATH_SEPARATOR, PEOPLE_HUMANS, POLICY_VERSION,
     RULE_EFFECT_KEYS, RULE_KEYS, RUN_VALUES, SEAT_SET_KEYS, TOP_LEVEL_KEYS, VERDICT_KEYS,
 };
-use crate::models::enums::{ClaudeVerdict, PolicyCondition, PolicyError, PolicyMode};
+use crate::models::enums::{AiReviewVerdict, PolicyCondition, PolicyError, PolicyMode};
 use crate::models::{ApprovalPolicy, PolicyOverride, PolicyRule, PolicyVerdict, SeatSet};
 use serde_yaml::{Mapping, Value};
 
@@ -180,21 +181,35 @@ fn seats(value: &Value, at: &str) -> Result<Vec<SeatSet>, PolicyError> {
 fn verdict(value: &Value, at: &str) -> Result<PolicyVerdict, PolicyError> {
     let map = mapping(value, at)?;
     check_keys(map, &VERDICT_KEYS, at)?;
-    let claude = match map.get(KEY_CLAUDE) {
-        None => ClaudeVerdict::default(),
-        Some(found) => found
+    let spelled: Vec<(&str, &Value)> = [KEY_AI_REVIEW, LEGACY_KEY_CLAUDE]
+        .into_iter()
+        .filter_map(|key| map.get(key).map(|found| (key, found)))
+        .collect();
+    if spelled.len() > 1 {
+        return Err(invalid(
+            at,
+            format!("`{KEY_AI_REVIEW}` and `{LEGACY_KEY_CLAUDE}` are one key: write only one"),
+        ));
+    }
+    let key = spelled.first().map_or(KEY_AI_REVIEW, |(key, _)| key);
+    let ai_review = match spelled.first() {
+        None => AiReviewVerdict::default(),
+        Some((_, found)) => found
             .as_str()
-            .and_then(ClaudeVerdict::parse)
-            .ok_or_else(|| invalid(at, "`claude` is `approves`, `comments` or `blocks`"))?,
+            .and_then(AiReviewVerdict::parse)
+            .ok_or_else(|| invalid(at, format!("`{key}` is `approves`, `comments` or `blocks`")))?,
     };
     let seats = match map.get(KEY_SEATS) {
-        Some(_) if claude == ClaudeVerdict::Blocks => {
-            return Err(invalid(at, "`seats` is refused beside `claude: blocks`"));
+        Some(_) if ai_review == AiReviewVerdict::Blocks => {
+            return Err(invalid(
+                at,
+                format!("`{KEY_SEATS}` is refused beside `{key}: blocks`"),
+            ));
         }
         Some(found) => seats(found, at)?,
         None => Vec::new(),
     };
-    Ok(PolicyVerdict { claude, seats })
+    Ok(PolicyVerdict { ai_review, seats })
 }
 
 fn condition(value: &Value, at: &str) -> Result<PolicyCondition, PolicyError> {
