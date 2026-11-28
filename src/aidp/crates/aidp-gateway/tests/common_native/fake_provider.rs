@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities};
+use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
+use aidp_gateway::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use serde_json::Value;
@@ -196,12 +197,16 @@ impl AgentProvider for ScriptedProvider {
 /// The init, assistant and result messages of a Claude session, which the session manager reads.
 /// The init message reports `reported_mode` as the permission mode of the session.
 fn stream_script(reported_mode: &str) -> FakeScript {
+    let mut normalizer = ClaudeStreamNormalizer::default();
     STREAM.lines().fold(FakeScript::new(), |script, line| {
         let mut message: Value = serde_json::from_str(line).expect("stream line is json");
         if message.get("subtype").and_then(Value::as_str) == Some("init") {
             message[PERMISSION_MODE_FIELD] = Value::from(reported_mode);
         }
-        script.emit(AgentEvent::Raw(message))
+        normalizer
+            .events_for_line(&message.to_string())
+            .into_iter()
+            .fold(script, FakeScript::emit)
     })
 }
 

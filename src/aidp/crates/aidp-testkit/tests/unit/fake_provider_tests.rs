@@ -56,7 +56,14 @@ fn plays_three_turns_usage_output_and_exits_zero() {
             text("one"),
             text("two"),
             text("three"),
-            AgentEvent::Usage(USAGE),
+            AgentEvent::TurnEnded {
+                is_error: false,
+                subtype: None,
+                result: String::new(),
+                cost_usd: None,
+                usage: Some(USAGE),
+                duration_ms: None,
+            },
             AgentEvent::Exited {
                 code: Some(0),
                 reason: ExitReason::Completed

@@ -1,6 +1,7 @@
-use aidp_agents::{AgentEvent, McpConfiguration, PermissionPolicy, ProvidersConfig};
+use aidp_agents::{McpConfiguration, PermissionPolicy, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_gateway::bus::Bus;
+use aidp_gateway::claude_stream::ClaudeStreamNormalizer;
 use aidp_gateway::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
 use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
@@ -90,9 +91,12 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let project = Projects::load(&state_directory).add(project_directory.to_str().unwrap());
@@ -139,9 +143,12 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let bus = Arc::new(Bus::new());

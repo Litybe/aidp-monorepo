@@ -11,16 +11,14 @@ use std::time::Duration;
 
 use aidp_agents::{
     AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason, PermissionPolicy, TokenUsage,
+    ExitReason, PermissionPolicy,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
-use crate::models::enums::{
-    ContentBlockType, ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType,
-};
+use crate::models::enums::{ControlSubtype, MessageRole, PermissionBehavior, StreamMessageType};
 use crate::models::exit_signal::ExitSignal;
 pub use crate::models::{ClaudeCodeProvider, ClaudeLaunch, StdinGuard};
 use crate::models::{
@@ -50,24 +48,6 @@ const NO_STDOUT_MESSAGE: &str = "no stdout";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DENY_MESSAGE: &str = "denied by the gateway";
-const FIELD_TYPE: &str = "type";
-const FIELD_MESSAGE: &str = "message";
-const FIELD_CONTENT: &str = "content";
-const FIELD_USAGE: &str = "usage";
-const FIELD_REQUEST: &str = "request";
-const FIELD_REQUEST_ID: &str = "request_id";
-const FIELD_SUBTYPE: &str = "subtype";
-const FIELD_TOOL_NAME: &str = "tool_name";
-const FIELD_INPUT: &str = "input";
-const FIELD_ID: &str = "id";
-const FIELD_NAME: &str = "name";
-const FIELD_TEXT: &str = "text";
-const FIELD_TOOL_USE_ID: &str = "tool_use_id";
-const FIELD_IS_ERROR: &str = "is_error";
-const USAGE_INPUT: &str = "input_tokens";
-const USAGE_OUTPUT: &str = "output_tokens";
-const USAGE_CACHE_CREATION: &str = "cache_creation_input_tokens";
-const USAGE_CACHE_READ: &str = "cache_read_input_tokens";
 
 pub(crate) type ChildCell = Arc<Mutex<Option<Box<dyn SpawnedChild>>>>;
 pub(crate) type StdinCell = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
@@ -308,117 +288,6 @@ fn exit_reason(code: Option<i32>, cancelled: bool) -> ExitReason {
     }
 }
 
-fn content_blocks(message: &Value) -> Vec<&Value> {
-    message
-        .get(FIELD_MESSAGE)
-        .and_then(|inner| inner.get(FIELD_CONTENT))
-        .and_then(Value::as_array)
-        .map(|blocks| blocks.iter().collect())
-        .unwrap_or_default()
-}
-
-/// Reads `field` of `value` as the enum `T`, or `None` when absent or not a variant of `T`.
-fn field_as<T: DeserializeOwned>(value: &Value, field: &str) -> Option<T> {
-    serde_json::from_value(value.get(field)?.clone()).ok()
-}
-
-fn text_of(block: &Value, field: &str) -> String {
-    block
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn token_count(usage: &Value, field: &str) -> u64 {
-    usage.get(field).and_then(Value::as_u64).unwrap_or(0)
-}
-
-fn assistant_events(message: &Value) -> Vec<AgentEvent> {
-    content_blocks(message)
-        .into_iter()
-        .filter_map(
-            |block| match field_as::<ContentBlockType>(block, FIELD_TYPE)? {
-                ContentBlockType::Text => Some(AgentEvent::Text {
-                    text: text_of(block, FIELD_TEXT),
-                }),
-                ContentBlockType::ToolUse => Some(AgentEvent::ToolUse {
-                    id: text_of(block, FIELD_ID),
-                    name: text_of(block, FIELD_NAME),
-                    input: block.get(FIELD_INPUT).cloned().unwrap_or(Value::Null),
-                }),
-                ContentBlockType::ToolResult => None,
-            },
-        )
-        .collect()
-}
-
-fn user_events(message: &Value) -> Vec<AgentEvent> {
-    content_blocks(message)
-        .into_iter()
-        .filter(|block| field_as(block, FIELD_TYPE) == Some(ContentBlockType::ToolResult))
-        .map(|block| AgentEvent::ToolResult {
-            id: text_of(block, FIELD_TOOL_USE_ID),
-            output: block.get(FIELD_CONTENT).cloned().unwrap_or(Value::Null),
-            is_error: block
-                .get(FIELD_IS_ERROR)
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        })
-        .collect()
-}
-
-fn result_events(message: &Value) -> Vec<AgentEvent> {
-    message
-        .get(FIELD_USAGE)
-        .map(|usage| {
-            AgentEvent::Usage(TokenUsage {
-                input: token_count(usage, USAGE_INPUT),
-                output: token_count(usage, USAGE_OUTPUT),
-                cache_creation: token_count(usage, USAGE_CACHE_CREATION),
-                cache_read: token_count(usage, USAGE_CACHE_READ),
-            })
-        })
-        .into_iter()
-        .collect()
-}
-
-fn control_request_events(message: &Value) -> Vec<AgentEvent> {
-    let request = message.get(FIELD_REQUEST).unwrap_or(&Value::Null);
-    if field_as(request, FIELD_SUBTYPE) != Some(ControlSubtype::CanUseTool) {
-        return Vec::new();
-    }
-    vec![AgentEvent::PermissionRequest {
-        id: text_of(message, FIELD_REQUEST_ID),
-        tool: text_of(request, FIELD_TOOL_NAME),
-        input: request.get(FIELD_INPUT).cloned().unwrap_or(Value::Null),
-    }]
-}
-
-/// Normalized events of one stream-json message; empty for message types with no counterpart.
-pub(crate) fn normalized_events(message: &Value) -> Vec<AgentEvent> {
-    match field_as(message, FIELD_TYPE) {
-        Some(StreamMessageType::Assistant) => assistant_events(message),
-        Some(StreamMessageType::User) => user_events(message),
-        Some(StreamMessageType::Result) => result_events(message),
-        Some(StreamMessageType::ControlRequest) => control_request_events(message),
-        _ => Vec::new(),
-    }
-}
-
-/// Events of one stdout line: the raw message first, then its normalized form.
-/// A line that is not JSON becomes a raw string.
-fn events_for_line(line: &str) -> Vec<AgentEvent> {
-    match serde_json::from_str::<Value>(line) {
-        Ok(message) => {
-            let mut events = vec![AgentEvent::Raw(message.clone())];
-            events.extend(normalized_events(&message));
-            events
-        }
-        Err(_) => vec![AgentEvent::Raw(Value::String(line.to_string()))],
-    }
-}
-
 impl ExitSignal {
     fn new() -> Self {
         Self {
@@ -529,12 +398,13 @@ fn pump(
     permissions: PermissionCell,
     configuration: Option<Arc<aidp_agents::McpConfiguration>>,
 ) {
+    let mut normalizer = ClaudeStreamNormalizer::default();
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        for event in events_for_line(trimmed) {
+        for event in normalizer.events_for_line(trimmed) {
             if let AgentEvent::PermissionRequest { id, input, .. } = &event {
                 lock(&permissions).insert(id.clone(), input.clone());
             }

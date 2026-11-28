@@ -1,0 +1,153 @@
+use super::*;
+use crate::models::constants::claude_stream::MAX_AGENT_TASKS;
+use aidp_agents::AgentTaskStatus;
+use serde_json::json;
+
+fn events(lines: &[Value]) -> Vec<AgentEvent> {
+    let mut normalizer = ClaudeStreamNormalizer::default();
+    lines
+        .iter()
+        .flat_map(|line| normalizer.events_for_line(&line.to_string()))
+        .collect()
+}
+
+#[test]
+fn context_sums_input_and_cache_tokens_and_skips_sub_agents() {
+    let usage = json!({"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 7});
+    let main = json!({"type": "assistant", "parent_tool_use_id": null, "message": {"model": "m", "usage": usage}});
+    let sub =
+        json!({"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"usage": usage}});
+    assert_eq!(
+        events(&[main, sub, json!({"type": "assistant", "message": {}})]),
+        vec![AgentEvent::ContextUsage {
+            tokens: 107,
+            model: Some("m".to_string())
+        }]
+    );
+}
+
+#[test]
+fn system_messages_become_start_notice_and_compaction() {
+    let init = json!({"type": "system", "subtype": "init", "session_id": "s", "model": "m", "permissionMode": "plan", "tools": ["Bash"]});
+    let compact = json!({"type": "system", "subtype": "compact_boundary"});
+    let bare = json!({"type": "system"});
+    let produced = events(&[init, compact, bare]);
+    assert_eq!(produced.len(), 4);
+    assert!(
+        matches!(&produced[0], AgentEvent::SessionStarted { provider_session_id: Some(id), permission_mode: Some(mode), .. } if id == "s" && mode == "plan")
+    );
+    assert!(
+        matches!(&produced[1], AgentEvent::Notice { subtype, .. } if subtype == "compact_boundary")
+    );
+    assert_eq!(produced[2], AgentEvent::Compacted);
+    assert!(matches!(&produced[3], AgentEvent::Notice { subtype, .. } if subtype == "info"));
+}
+
+#[test]
+fn unknown_messages_stay_raw_and_plain_lines_become_logs() {
+    let unknown = json!({"type": "stream_event"});
+    let mut normalizer = ClaudeStreamNormalizer::default();
+    assert_eq!(
+        normalizer.events_for_line(&unknown.to_string()),
+        vec![AgentEvent::Raw(unknown)]
+    );
+    assert_eq!(
+        normalizer.events_for_line("plain"),
+        vec![AgentEvent::Log {
+            line: "plain".to_string()
+        }]
+    );
+}
+
+#[test]
+fn ask_user_question_and_task_tools_become_neutral_events() {
+    let assistant = json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {"questions": [{"question": "A?"}]}},
+        {"type": "tool_use", "id": "t", "name": "TaskCreate", "input": {"subject": "write"}}
+    ]}});
+    let result = json!({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": "Task #4 created"}
+    ]}});
+    let produced = events(&[assistant, result]);
+    assert!(matches!(&produced[0], AgentEvent::Question { id, .. } if id == "q"));
+    assert!(matches!(&produced[1], AgentEvent::TasksChanged { tasks } if tasks[0].id == "t"));
+    assert!(matches!(&produced[2], AgentEvent::ToolUse { name, .. } if name == "TaskCreate"));
+    assert!(matches!(&produced[3], AgentEvent::ToolResult { id, .. } if id == "t"));
+    assert!(matches!(&produced[4], AgentEvent::TasksChanged { tasks } if tasks[0].id == "4"));
+}
+
+#[test]
+fn todo_write_replaces_the_whole_list() {
+    let mut tasks = Vec::new();
+    let input = json!({"todos": [
+        {"content": "a", "status": "completed", "activeForm": "A"},
+        {"content": "b", "status": "in_progress", "activeForm": "B"},
+        {"content": "c", "status": "pending", "activeForm": "C"}
+    ]});
+    assert!(apply_task_tool_use(&mut tasks, "TodoWrite", "t1", &input));
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[1].status, AgentTaskStatus::InProgress);
+    assert_eq!(tasks[2].id, "3");
+    apply_task_tool_use(&mut tasks, "TodoWrite", "t2", &json!({"todos": []}));
+    assert!(tasks.is_empty());
+}
+
+#[test]
+fn task_create_takes_its_id_from_the_result_then_update_targets_it() {
+    let mut tasks = Vec::new();
+    apply_task_tool_use(
+        &mut tasks,
+        "TaskCreate",
+        "toolu_9",
+        &json!({"subject": "write"}),
+    );
+    assert_eq!(tasks[0].id, "toolu_9");
+    assert!(apply_task_result(
+        &mut tasks,
+        "toolu_9",
+        "Task #12 created successfully: write"
+    ));
+    assert_eq!(tasks[0].id, "12");
+    assert!(apply_task_tool_use(
+        &mut tasks,
+        "TaskUpdate",
+        "toolu_10",
+        &json!({"taskId": "12", "status": "in_progress"})
+    ));
+    assert_eq!(tasks[0].status, AgentTaskStatus::InProgress);
+    assert!(apply_task_tool_use(
+        &mut tasks,
+        "TaskUpdate",
+        "toolu_11",
+        &json!({"taskId": 12, "status": "deleted"})
+    ));
+    assert!(tasks.is_empty());
+}
+
+#[test]
+fn unknown_task_update_and_other_tools_change_nothing() {
+    let mut tasks = Vec::new();
+    assert!(!apply_task_tool_use(
+        &mut tasks,
+        "TaskUpdate",
+        "t",
+        &json!({"taskId": "1"})
+    ));
+    assert!(!apply_task_tool_use(&mut tasks, "Bash", "t", &json!({})));
+    assert!(!apply_task_result(&mut tasks, "t", "Task #1"));
+}
+
+#[test]
+fn the_list_keeps_only_the_last_tasks() {
+    let mut tasks = Vec::new();
+    for index in 0..(MAX_AGENT_TASKS + 5) {
+        apply_task_tool_use(
+            &mut tasks,
+            "TaskCreate",
+            &format!("id{index}"),
+            &json!({"subject": "s"}),
+        );
+    }
+    assert_eq!(tasks.len(), MAX_AGENT_TASKS);
+    assert_eq!(tasks[0].id, "id5");
+}

@@ -98,11 +98,19 @@ pub(crate) fn redact_event(
 ) -> aidp_agents::AgentEvent {
     use aidp_agents::AgentEvent;
     match &mut event {
-        AgentEvent::Text { text } => *text = redact(configuration, text),
+        AgentEvent::Text { text } | AgentEvent::Thinking { text } => {
+            *text = redact(configuration, text)
+        }
+        AgentEvent::Log { line } => *line = redact(configuration, line),
+        AgentEvent::TurnEnded { result, .. } => *result = redact(configuration, result),
+        AgentEvent::TasksChanged { tasks } => tasks
+            .iter_mut()
+            .for_each(|task| task.subject = redact(configuration, &task.subject)),
         AgentEvent::ToolUse { input, .. } | AgentEvent::PermissionRequest { input, .. } => {
             redact_value(configuration, input)
         }
         AgentEvent::ToolResult { output, .. } => redact_value(configuration, output),
+        AgentEvent::Question { questions, .. } => redact_value(configuration, questions),
         AgentEvent::Raw(value) => redact_protocol_value(configuration, value),
         _ => {}
     }
