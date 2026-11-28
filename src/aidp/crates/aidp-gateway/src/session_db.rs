@@ -63,6 +63,9 @@ fn write_row(
             ],
         )?;
     }
+    if is_final(record.status) {
+        transaction.execute(CLEAR_SESSION_REQUEST, [&record.id])?;
+    }
     Ok(changed)
 }
 
@@ -145,7 +148,7 @@ pub fn save_requeued(
     })
 }
 
-/// Keeps `request` beside the prompt of session `id`; false when the session has no cold row.
+/// Keeps `request` beside the prompt of session `id` until the session is final; false when it has no cold row.
 pub fn save_launch_request(
     database: &StateDb,
     id: &str,

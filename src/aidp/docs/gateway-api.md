@@ -507,10 +507,11 @@ Lot; every other field predates it.
 **Session storage.** Sessions live in the `sessions` table of `<state dir>/state.db`; the JSON `data`
 column holds the record without `prompt` and `inputs`, which are written once into `session_cold`
 (keyed by `sessions.num`) and joined back when one session is read. `GET /api/sessions` does not read it: its rows carry `prompt: ""` and no `inputs`; `GET /api/sessions/:id` carries both.
+`session_cold.request` holds the start request (environment and MCP servers included, without the prompt and inputs) of a free-standing session so a restart can relaunch it; it is set to `NULL` in the write that makes the session final, is never returned by any endpoint, and is dropped with the row at the purge.
 `transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
 integer codes (kind 1 is a session, `entity` is the `sessions.num`); the `from` state is the previous
 row's `to_state`. A final session that ended over 30 days ago and is not pinned loses its `session_cold`
-row (which also keeps the start request a restart replays), its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
+row, its journal and its `sessions/<id>.events.jsonl` at the next gateway start (200 sessions at most
 per start); its summary row stays, with an empty prompt, no inputs and no events.
 
 **Compatibility rule.** Every field is either required-since-day-one or carries a serde default

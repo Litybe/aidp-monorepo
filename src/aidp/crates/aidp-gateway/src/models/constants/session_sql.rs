@@ -27,6 +27,8 @@ pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
 /// The start request a restart replays to relaunch a session, kept beside its prompt.
 pub const SET_SESSION_REQUEST: &str =
     "UPDATE session_cold SET request = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+/// Drops the stored start request once its session is final: it can hold tokens and is never replayed again.
+pub const CLEAR_SESSION_REQUEST: &str = "UPDATE session_cold SET request = NULL WHERE request IS NOT NULL AND session = (SELECT num FROM sessions WHERE id = ?1)";
 pub const SELECT_SESSION_REQUEST: &str =
     "SELECT c.request FROM session_cold c JOIN sessions s ON s.num = c.session WHERE s.id = ?1";
 pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT num, ?2, ?3 FROM sessions WHERE id = ?1";
