@@ -1,0 +1,272 @@
+//! `/api/settings/providers`: the providers and the routing matrix of `~/.aidp/config.json`, read
+//! and replaced as one document. A write reloads the running daemon, so no restart is needed.
+
+use std::net::IpAddr;
+
+use aidp_agents::config::FAKE_PROVIDER;
+use aidp_agents::routing::unavailable_reason;
+use aidp_agents::{ProviderEntry, ProviderSignals, ProvidersConfig, RouteRequest};
+use serde_json::Value;
+use tiny_http::Method;
+
+use crate::bus::Bus;
+use crate::health::{cached_provider_health, invalidate_provider_probe};
+use crate::http::{shutdown_peer_allowed, App};
+use crate::models::constants::provider_settings::{
+    DEFAULT_PREVIEW_ROLE, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
+    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, TIERS,
+};
+use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
+use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
+use crate::models::provider_env_view::ProviderEnvView;
+use crate::models::provider_health::ProviderHealth;
+use crate::models::provider_settings_request::ProviderSettingsRequest;
+use crate::models::provider_settings_view::ProviderSettingsView;
+use crate::models::provider_view::ProviderView;
+use crate::models::route_preview_request::RoutePreviewRequest;
+use crate::models::routing_view::RoutingView;
+use crate::models::setting_issue::SettingIssue;
+use crate::models::settings_changed_event::SettingsChangedEvent;
+use crate::provider_config_file::{
+    config_file, load_document, require_config_file, write_document,
+};
+use crate::provider_registry::RunnerRegistry;
+use crate::provider_settings_input::{
+    is_secret_name, prepare, redact_quoted, refuse_remote_secrets,
+};
+use crate::sessions::SessionManager;
+use crate::sync::lock;
+
+const STATUS_OK: u16 = 200;
+const UNKNOWN_PROVIDER: &str = "unknown provider";
+const INVALID_PREVIEW: &str = "invalid route preview body";
+const INVALID_CONFIG: &str = "config.json holds providers or routing the daemon refuses";
+
+static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+type Failure = ProviderSettingsFailure;
+
+/// Answers `/api/settings/providers[...]`; `None` for any other route.
+pub fn handle(
+    app: &App,
+    method: &Method,
+    path: &str,
+    body: &Value,
+    peer: Option<IpAddr>,
+) -> Option<(u16, Value)> {
+    let segments: Vec<&str> = path
+        .trim_start_matches("/api")
+        .trim_matches('/')
+        .split('/')
+        .collect();
+    let [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, rest @ ..] = segments.as_slice() else {
+        return None;
+    };
+    let secrets_writable = shutdown_peer_allowed(peer);
+    let outcome = match (method, rest) {
+        (Method::Get, []) => read(app, secrets_writable),
+        (Method::Put, []) => replace(&app.sessions, &app.bus, body, secrets_writable)
+            .and_then(|config| render(app, &config, secrets_writable)),
+        (Method::Post, [SEGMENT_ROUTE_PREVIEW]) => preview(app, body),
+        (Method::Delete, [id, SEGMENT_COOLDOWN]) => clear_cooldown(app, id, secrets_writable),
+        _ => return None,
+    };
+    Some(match outcome {
+        Ok(value) => (STATUS_OK, value),
+        Err(failure) => failure.into_reply(),
+    })
+}
+
+fn to_value(value: &impl serde::Serialize) -> Result<Value, Failure> {
+    serde_json::to_value(value)
+        .map_err(|error| Failure::Api(ApiStatus::Internal, error.to_string()))
+}
+
+fn stored_config() -> Result<ProvidersConfig, Failure> {
+    let Some(file) = config_file() else {
+        return Ok(ProvidersConfig::default());
+    };
+    let document = load_document(&file)?;
+    ProvidersConfig::from_config_json(&document).map_err(|error| {
+        Failure::Api(
+            ApiStatus::Conflict,
+            format!("{INVALID_CONFIG}: {}", redact_quoted(&error.to_string())),
+        )
+    })
+}
+
+fn read(app: &App, secrets_writable: bool) -> Result<Value, Failure> {
+    render(app, &stored_config()?, secrets_writable)
+}
+
+fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result<Value, Failure> {
+    to_value(&build_view(
+        &app.sessions.registry(),
+        config,
+        &app.sessions.routing_signals(),
+        &cached_provider_health(),
+        secrets_writable,
+    ))
+}
+
+/// The settings page of `config`: its providers with their probe and availability, its matrix.
+pub fn build_view(
+    registry: &RunnerRegistry,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    health: &[ProviderHealth],
+    secrets_writable: bool,
+) -> ProviderSettingsView {
+    let builtin = registry.default_ids();
+    let configured = config
+        .entries
+        .keys()
+        .map(String::as_str)
+        .filter(|id| !builtin.contains(id) && *id != FAKE_PROVIDER);
+    let providers = builtin
+        .iter()
+        .copied()
+        .chain(configured)
+        .map(|id| provider_view(registry, config, signals, health, id))
+        .collect();
+    ProviderSettingsView {
+        default: config.default.clone(),
+        tiers: TIERS.iter().map(|tier| tier.to_string()).collect(),
+        runners: registry
+            .runners()
+            .iter()
+            .map(|runner| runner.as_str().to_string())
+            .collect(),
+        providers,
+        routing: RoutingView {
+            default: config.routing.default.clone(),
+            rules: config.routing.rules.clone(),
+            claude_max_utilization: config.routing.claude_max_utilization,
+            cooldown_minutes: config.routing.cooldown_minutes,
+        },
+        secrets_writable,
+    }
+}
+
+fn provider_view(
+    registry: &RunnerRegistry,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    health: &[ProviderHealth],
+    id: &str,
+) -> ProviderView {
+    let entry = config.entries.get(id).cloned().unwrap_or_default();
+    let ProviderEntry {
+        program,
+        args,
+        models,
+        runner,
+        env,
+        unenforced_rules,
+    } = entry;
+    let probe = health.iter().find(|row| row.id == id);
+    let cooldown_until = signals
+        .cooldowns
+        .get(id)
+        .filter(|until| **until > signals.now_ms)
+        .and_then(|until| chrono::DateTime::from_timestamp_millis(*until))
+        .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    ProviderView {
+        id: id.to_string(),
+        builtin: registry.is_builtin(id),
+        runner: registry.fixed_runner(id).or(runner),
+        program,
+        args,
+        models,
+        env: env
+            .into_iter()
+            .map(|(name, value)| env_view(name, value))
+            .collect(),
+        unenforced_rules,
+        on_subscription: registry
+            .describe(id, config)
+            .is_some_and(|provider| provider.on_subscription()),
+        found: probe.is_some_and(|row| row.found),
+        version: probe.and_then(|row| row.version.clone()),
+        cooldown_until,
+        unavailable_reason: unavailable_reason(config, signals, id),
+    }
+}
+
+fn env_view(name: String, value: String) -> ProviderEnvView {
+    let secret = is_secret_name(&name);
+    ProviderEnvView {
+        name,
+        secret,
+        set: true,
+        value: (!secret).then_some(value),
+    }
+}
+
+/// Replaces the `providers` and `routing` keys of the config file with the body, then hands the
+/// new config to `sessions`; the `settings.changed` event goes out when the file changed.
+pub fn replace(
+    sessions: &SessionManager,
+    bus: &Bus,
+    body: &Value,
+    secrets_writable: bool,
+) -> Result<ProvidersConfig, Failure> {
+    let request: ProviderSettingsRequest = serde_json::from_value(body.clone())
+        .map_err(|_| Failure::Invalid(vec![SettingIssue::new("", MESSAGE_BAD_SHAPE)]))?;
+    refuse_remote_secrets(&request, secrets_writable)?;
+    let file = require_config_file()?;
+    let prepared = {
+        let _guard = lock(&WRITE_LOCK);
+        let current = load_document(&file)?;
+        let prepared = prepare(&sessions.registry(), &request, &current)?;
+        if prepared.document != current {
+            write_document(&file, &prepared.document)?;
+            bus.emit(
+                EVENT_SETTINGS_CHANGED,
+                to_value(&SettingsChangedEvent {
+                    section: SECTION_PROVIDERS,
+                })?,
+            );
+        }
+        prepared
+    };
+    sessions.set_providers_config(prepared.config.clone());
+    invalidate_provider_probe();
+    Ok(prepared.config)
+}
+
+fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
+    let request: RoutePreviewRequest = serde_json::from_value(body.clone())
+        .map_err(|_| Failure::Api(ApiStatus::BadRequest, INVALID_PREVIEW.to_string()))?;
+    let route = RouteRequest {
+        role: request
+            .role
+            .filter(|role| !role.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_PREVIEW_ROLE.to_string()),
+        tier: request.model.filter(|model| !model.trim().is_empty()),
+        kind: request.kind,
+        template: request.template,
+        stage: request.stage,
+        prompt_chars: request.prompt.chars().count(),
+        text: request.prompt,
+    };
+    to_value(&app.sessions.preview_route(&route))
+}
+
+fn clear_cooldown(app: &App, id: &str, secrets_writable: bool) -> Result<Value, Failure> {
+    let config = stored_config()?;
+    let known = app.sessions.registry().is_builtin(id)
+        || (id != FAKE_PROVIDER && config.entries.contains_key(id));
+    if !known {
+        return Err(Failure::Api(
+            ApiStatus::NotFound,
+            format!("{UNKNOWN_PROVIDER} `{id}`"),
+        ));
+    }
+    app.sessions.clear_cooldown(id);
+    render(app, &config, secrets_writable)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_settings_tests.rs"]
+mod tests;

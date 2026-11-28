@@ -1343,14 +1343,39 @@ impl SessionManager {
 
     /// Sets the provider defaults and the tier-to-model mapping used at launch.
     pub fn with_providers_config(self: Arc<Self>, config: ProvidersConfig) -> Arc<Self> {
-        let configured = crate::builtin_providers::builtin_providers(self.runner.clone(), &config);
-        lock(&self.providers).extend(
-            configured
-                .into_iter()
-                .filter(|(id, _)| config.entries.contains_key(id)),
-        );
-        *lock(&self.providers_config) = config;
+        self.set_providers_config(config);
         self
+    }
+
+    /// Swaps in `config` and the providers it declares, atomically for every launch. Live
+    /// sessions keep the provider they started with; a provider the config no longer declares
+    /// leaves the registry and loses its cooldown and rate-limit snapshot.
+    pub fn set_providers_config(&self, config: ProvidersConfig) {
+        let rebuilt = crate::builtin_providers::builtin_providers(self.runner.clone(), &config);
+        let mut current = lock(&self.providers_config);
+        let mut providers = lock(&self.providers);
+        let before: Vec<String> = providers.keys().cloned().collect();
+        for id in current.entries.keys().chain(config.entries.keys()) {
+            if current.runner_of(id).is_some() || config.runner_of(id).is_some() {
+                providers.remove(id);
+            }
+        }
+        providers.extend(
+            rebuilt.into_iter().filter(|(id, _)| {
+                config.entries.contains_key(id) || current.entries.contains_key(id)
+            }),
+        );
+        *current = config;
+        let removed: Vec<String> = before
+            .into_iter()
+            .filter(|id| !providers.contains_key(id))
+            .collect();
+        self.forget_routing_of(&removed);
+    }
+
+    /// The providers config launches resolve against now.
+    pub fn providers_config(&self) -> ProvidersConfig {
+        lock(&self.providers_config).clone()
     }
 
     /// Every registered provider, by id.
@@ -1408,9 +1433,9 @@ impl SessionManager {
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
+        let config = lock(&self.providers_config);
         let signals = self.routing_signals();
-        let (resolved, decision) =
-            resolve_routed(&request, route, &lock(&self.providers_config), &signals)?;
+        let (resolved, decision) = resolve_routed(&request, route, &config, &signals)?;
         let provider = lock(&self.providers)
             .get(&resolved.provider)
             .cloned()

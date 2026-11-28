@@ -274,6 +274,21 @@ fn a_provider_without_resume_orphans_the_session() {
     assert_eq!(second.manager.queue_depth(), 0);
 }
 
+/// A session whose provider left the config meanwhile cannot be resumed by a provider it never ran on.
+#[test]
+fn a_session_whose_provider_is_no_longer_registered_is_orphaned() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    lock(&first.manager.index).get_mut(&id).unwrap().provider = Some("removed".to_string());
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+    drop(first);
+    let second = boot(&world, FakeProvider::new(script(true)));
+    assert_eq!(status_of(&second.manager, &id), SessionStatus::Orphaned);
+    assert_eq!(second.manager.queue_depth(), 0);
+}
+
 /// A stop before the provider reported its session id has nothing to resume.
 #[test]
 fn a_session_without_a_provider_session_id_is_orphaned() {

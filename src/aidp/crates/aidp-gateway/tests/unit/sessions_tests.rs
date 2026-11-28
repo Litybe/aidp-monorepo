@@ -2551,3 +2551,88 @@ fn the_event_list_of_a_session_past_its_window_includes_the_events_still_buffere
     assert_eq!(seen.last().copied(), Some(total as u64 - 1));
     assert_eq!(seen.len(), total);
 }
+
+fn config_with_alias(alias: Option<&str>) -> aidp_agents::ProvidersConfig {
+    let providers = alias
+        .map(|id| serde_json::json!({ id: { "runner": "claude" } }))
+        .unwrap_or_else(|| serde_json::json!({}));
+    aidp_agents::ProvidersConfig::from_config_json(&serde_json::json!({ "providers": providers }))
+        .unwrap()
+}
+
+fn alias_request(project_id: &str, alias: &str) -> StartRequest {
+    StartRequest {
+        provider: Some(alias.to_string()),
+        ..prompt_request(project_id, None)
+    }
+}
+
+#[test]
+fn a_reload_adds_a_provider_to_new_launches_and_leaves_a_live_session_on_its_own() {
+    let (_workspace, manager, project_id, _runner) = held_manager("gateway-reload-live");
+    assert!(manager.start(alias_request(&project_id, "free")).is_err());
+    manager.set_providers_config(config_with_alias(Some("free")));
+    let Launch::Started(live) = manager.start(alias_request(&project_id, "free")).unwrap() else {
+        panic!("the new provider must launch without a restart");
+    };
+    assert_eq!(live.provider.as_deref(), Some("free"));
+    manager.set_providers_config(config_with_alias(None));
+    assert!(
+        manager.is_running(&live.id),
+        "the live session is untouched"
+    );
+    assert_eq!(
+        manager.get(&live.id).unwrap().provider.as_deref(),
+        Some("free")
+    );
+    let Err(refused) = manager.start(alias_request(&project_id, "free")) else {
+        panic!("a removed provider must not launch");
+    };
+    assert!(refused.to_string().contains("free"), "{refused}");
+    manager.cancel(&live.id).unwrap();
+}
+
+#[test]
+fn a_reload_drops_the_cooldown_and_the_rate_limit_of_a_removed_provider() {
+    let (_workspace, manager, _project_id, _runner) = held_manager("gateway-reload-routing");
+    manager.set_providers_config(config_with_alias(Some("free")));
+    manager.start_cooldown("free");
+    manager.start_cooldown("claude");
+    manager.note_provider_rate_limit(
+        "free",
+        &RateLimitInfo {
+            status: "allowed".to_string(),
+            is_using_overage: false,
+            five_hour: None,
+            seven_day: None,
+            observed_at: 0,
+        },
+    );
+    manager.set_providers_config(config_with_alias(None));
+    let routing = lock(&manager.routing);
+    assert!(!routing.cooldowns.contains_key("free"));
+    assert!(routing.cooldowns.contains_key("claude"));
+    assert!(!routing.rate_limits.contains_key("free"));
+    let persisted = crate::routing::load_cooldowns(&manager.state_dir, now_ms());
+    assert!(!persisted.contains_key("free"));
+}
+
+#[test]
+fn a_queued_launch_whose_provider_was_removed_fails_instead_of_running_on_another_one() {
+    let (_workspace, manager, project_id, runner) = held_manager("gateway-reload-queued");
+    manager.set_providers_config(config_with_alias(Some("free")));
+    let Launch::Started(first) = manager.start(prompt_request(&project_id, None)).unwrap() else {
+        panic!("the first launch must start");
+    };
+    let Launch::Queued(queued) = manager.start(alias_request(&project_id, "free")).unwrap() else {
+        panic!("the second launch must queue behind the first");
+    };
+    manager.set_providers_config(config_with_alias(None));
+    manager.cancel(&first.id).unwrap();
+    until("the queued launch to leave the queue", || {
+        manager.queue_depth() == 0
+    });
+    let record = manager.get(&queued.id).unwrap();
+    assert_eq!(record.status, SessionStatus::Failed, "{record:?}");
+    assert_eq!(spawned(&runner), 1, "nothing was spawned for it");
+}
