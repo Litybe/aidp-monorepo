@@ -27,6 +27,7 @@ const WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const BACKSLASH: char = '\\';
 const ENDED_EVENT: &str = "session.ended";
+const CHANGES_EVENT: &str = "session.changes";
 
 fn start_request(project_id: String) -> StartRequest {
     StartRequest {
@@ -163,21 +164,21 @@ fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
     );
     let status = harness.manager.get(&session_id).unwrap().status;
     assert_eq!(status, SessionStatus::Done);
-    wait_until(
-        || {
-            harness
-                .bus
-                .recent(1000, 0)
-                .iter()
-                .any(|event| event["type"] == ENDED_EVENT)
-        },
-        "session.ended event",
-    );
+    let seen = |kind: &str| {
+        harness
+            .bus
+            .recent(1000, 0)
+            .iter()
+            .any(|event| event["type"] == kind)
+    };
+    wait_until(|| seen(ENDED_EVENT), "session.ended event");
+    wait_until(|| seen(CHANGES_EVENT), "session.changes event");
     let project_dir = harness.project_dir.replace(BACKSLASH, "/");
     let events = harness
         .bus
         .recent(1000, 0)
         .iter()
+        .filter(|event| event["type"] != CHANGES_EVENT)
         .map(|event| scrub(event, &session_id, &project_dir))
         .collect();
     let record = serde_json::to_value(harness.manager.get(&session_id).unwrap()).unwrap();
@@ -426,7 +427,6 @@ fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_o
 
 const FULL_STREAM: &str = include_str!("../fixtures/fake_provider/stream_full.jsonl");
 const FULL_EXPECTED: &str = include_str!("../fixtures/fake_provider/stream_full.expected.json");
-const CHANGES_EVENT: &str = "session.changes";
 const RECORD_KEYS: &[&str] = &[
     "status",
     "turns",
