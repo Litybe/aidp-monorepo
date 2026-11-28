@@ -874,7 +874,7 @@ mod tests {
             _ => unreachable!("Ticket always serialises to a YAML mapping"),
         };
 
-        let mut mapping = base.clone();
+        let mut mapping = base;
         mapping.insert(
             serde_yaml::Value::String("type".to_string()),
             serde_yaml::Value::Number(1.into()),

@@ -76,7 +76,67 @@ impl Config {
             let _ = std::fs::create_dir_all(d);
         }
         if let Ok(s) = serde_json::to_string_pretty(&c) {
-            let _ = std::fs::write(p, s);
+            if let Err(error) = write_private(&p, &s) {
+                eprintln!("desk config not saved to {}: {error}", p.display());
+            }
+        }
+    }
+}
+
+/// Mode of the config file on unix: owner read/write only (it may hold the daemon token).
+#[cfg(unix)]
+const CONFIG_FILE_MODE: u32 = 0o600;
+
+/// Writes `text` to `path` atomically on every platform: a sibling temp file with a unique name is
+/// written, then renamed over the target, so a failed write leaves the previous content intact.
+/// On unix the temp file is created with mode 0600. On Windows no ACL is changed: the file
+/// inherits the ACL of its directory (the per-user profile or install directory).
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(CONFIG_FILE_MODE);
+    }
+    let result = opts.open(&tmp).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        rename_with_retry(&tmp, path)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Renames attempts made before giving up, and the pause between two attempts.
+const RENAME_ATTEMPTS: u32 = 5;
+const RENAME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `rename`, retried briefly: on Windows it fails while another process (an antivirus scan, a
+/// second desk) holds the target open without delete sharing.
+fn rename_with_retry(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let mut attempt = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(_) if attempt < RENAME_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(RENAME_RETRY_DELAY);
+            }
+            result => return result,
         }
     }
 }
@@ -133,6 +193,28 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_write_creates_nothing() {
+        let d = std::env::temp_dir().join(format!("aidp-desk-wp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = d.join("missing").join("f.json");
+        assert!(write_private(&p, "x").is_err());
+        assert!(!d.exists());
+    }
+
+    #[test]
+    fn write_replaces_content_without_leftovers() {
+        let d = std::env::temp_dir().join(format!("aidp-desk-wp-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("f.json");
+        write_private(&p, "old").unwrap();
+        write_private(&p, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn cli() {

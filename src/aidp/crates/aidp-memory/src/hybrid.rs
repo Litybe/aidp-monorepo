@@ -7,7 +7,7 @@ use crate::mmr;
 use crate::models::constants::embedding::{
     EMBED_MAX_CHARS, RRF_K, VECTOR_CANDIDATE_FACTOR, VIA_HYBRID, VIA_VECTOR,
 };
-use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES, MMR_LAMBDA};
+use crate::models::constants::limits::{FILTERED_CANDIDATES, MIN_CANDIDATES};
 use crate::models::hit::Hit;
 use crate::models::search_query::SearchQuery;
 use crate::retriever::{
@@ -65,12 +65,11 @@ impl<'a> HybridRetriever<'a> {
         let scored = matrix.top(&query_vector, &query.sources, limit);
         let hits = self.store.read(|connection| {
             let mut hits = Vec::with_capacity(scored.len());
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"
+            ))?;
             for (similarity, chunk_id) in scored {
-                let hit = connection.query_row(
-                    &format!("SELECT {CHUNK_COLUMNS} FROM chunks c WHERE c.rowid = ?1"),
-                    [chunk_id],
-                    |row| hit_from_row(row, VIA_VECTOR),
-                );
+                let hit = statement.query_row([chunk_id], |row| hit_from_row(row, VIA_VECTOR));
                 let Ok(mut hit) = hit else { continue };
                 if pattern
                     .as_ref()
@@ -103,7 +102,11 @@ impl Retriever for HybridRetriever<'_> {
         }
         sort_hits(&mut fused);
         boost_importance(self.store, &mut fused)?;
-        Ok(mmr::select(fused, query.k, MMR_LAMBDA))
+        Ok(mmr::select(
+            fused,
+            query.k,
+            aidp_core::settings::current().memory.mmr_lambda(),
+        ))
     }
 }
 

@@ -1,0 +1,192 @@
+//! Decides what a policy says of a pull request. The strictest verdict of the rules that apply
+//! wins, every seat has to be filled, and Claude approves only when every changed file is covered.
+
+use super::condition::ConditionScope;
+use super::glob::matches_any;
+use super::people::admits;
+use crate::models::constants::policy::{
+    NOTE_CONDITION_FALSE, NOTE_NO_FILE, NOTE_NO_RESULT, NOTE_NO_VERDICT, PROTECTED_PATTERNS,
+    TITLE_APPROVED, TITLE_BLOCKED, TITLE_NO_RESULT, TITLE_OBSERVE_PREFIX, TITLE_PASSED_NO_APPROVAL,
+    TITLE_WAITING,
+};
+use crate::models::enums::{ClaudeVerdict, ConditionAnswer, PolicyCheck, PolicyMode};
+use crate::models::{
+    ApprovalPolicy, ChangedFile, FileCounts, PolicyDecision, PolicyRule, PolicyVerdict,
+    PullRequestFacts, RuleOutcome, SeatOutcome, SeatSet,
+};
+use std::collections::BTreeSet;
+
+/// Accounts filling a seat set: the approvers it admits, plus one author it admits, who needs
+/// no approval of their own pull request.
+fn filled(set: &SeatSet, facts: &PullRequestFacts) -> u32 {
+    let mut fillers: BTreeSet<String> = facts
+        .approved_by
+        .iter()
+        .filter(|account| admits(&set.from, account, facts))
+        .map(|account| account.login.to_ascii_lowercase())
+        .collect();
+    let author = facts
+        .authors
+        .iter()
+        .filter(|account| admits(&set.from, account, facts))
+        .map(|account| account.login.to_ascii_lowercase())
+        .find(|login| !fillers.contains(login));
+    fillers.extend(author);
+    (fillers.len() as u32).min(set.count)
+}
+
+/// The verdict a rule gives: its first override whose condition holds, else its own. An
+/// override that cannot be answered stops the reading there.
+fn effective_verdict<'a>(
+    rule: &'a PolicyRule,
+    scope: &ConditionScope,
+) -> Option<&'a PolicyVerdict> {
+    for candidate in &rule.overrides {
+        match scope.answer(&candidate.condition) {
+            ConditionAnswer::True => return candidate.verdict.as_ref().or(rule.verdict.as_ref()),
+            ConditionAnswer::NoResult => break,
+            ConditionAnswer::False => {}
+        }
+    }
+    rule.verdict.as_ref()
+}
+
+fn outcome(
+    rule: &PolicyRule,
+    files: usize,
+    claude: Option<ClaudeVerdict>,
+    note: Option<&str>,
+) -> RuleOutcome {
+    RuleOutcome {
+        purpose: rule.purpose.clone(),
+        files,
+        applied: claude.is_some(),
+        claude,
+        note: note.map(str::to_string),
+    }
+}
+
+fn title(
+    check: PolicyCheck,
+    claude_approves: bool,
+    no_result: bool,
+    seats: &[SeatOutcome],
+) -> String {
+    match check {
+        PolicyCheck::Fail if no_result => TITLE_NO_RESULT.to_string(),
+        PolicyCheck::Fail => TITLE_BLOCKED.to_string(),
+        PolicyCheck::Waiting => {
+            let wanted: u32 = seats.iter().map(|seat| seat.count).sum();
+            let found: u32 = seats.iter().map(|seat| seat.filled).sum();
+            format!("{TITLE_WAITING} ({found}/{wanted})")
+        }
+        PolicyCheck::Pass if claude_approves => TITLE_APPROVED.to_string(),
+        PolicyCheck::Pass => TITLE_PASSED_NO_APPROVAL.to_string(),
+    }
+}
+
+/// Evaluates the policy against the facts of one pull request.
+pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDecision {
+    let pull_request = FileCounts::of(facts.files.iter());
+    let mut rules = Vec::new();
+    let mut seats = Vec::new();
+    let mut covered: BTreeSet<&str> = BTreeSet::new();
+    let mut strictest: Option<ClaudeVerdict> = None;
+    let mut no_result = false;
+    let mut observed = policy.mode == PolicyMode::Observe;
+    for rule in &policy.rules {
+        let matched: Vec<&ChangedFile> = facts
+            .files
+            .iter()
+            .filter(|file| matches_any(&rule.paths, &file.path))
+            .collect();
+        if matched.is_empty() {
+            rules.push(outcome(rule, 0, None, Some(NOTE_NO_FILE)));
+            continue;
+        }
+        let scope = ConditionScope {
+            facts,
+            pull_request,
+            rule: FileCounts::of(matched.iter().copied()),
+        };
+        let verdict = match scope.answer(&rule.condition) {
+            ConditionAnswer::False => {
+                rules.push(outcome(
+                    rule,
+                    matched.len(),
+                    None,
+                    Some(NOTE_CONDITION_FALSE),
+                ));
+                continue;
+            }
+            ConditionAnswer::NoResult => {
+                no_result = true;
+                observed |= rule.mode == PolicyMode::Observe;
+                rules.push(outcome(rule, matched.len(), None, Some(NOTE_NO_RESULT)));
+                continue;
+            }
+            ConditionAnswer::True => effective_verdict(rule, &scope),
+        };
+        let Some(verdict) = verdict else {
+            rules.push(outcome(rule, matched.len(), None, Some(NOTE_NO_VERDICT)));
+            continue;
+        };
+        observed |= rule.mode == PolicyMode::Observe;
+        covered.extend(matched.iter().map(|file| file.path.as_str()));
+        strictest = strictest.max(Some(verdict.claude));
+        seats.extend(verdict.seats.iter().map(|set| SeatOutcome {
+            count: set.count,
+            from: set.from.clone(),
+            filled: filled(set, facts),
+        }));
+        rules.push(outcome(rule, matched.len(), Some(verdict.claude), None));
+    }
+    let paths = || facts.files.iter().map(|file| file.path.as_str());
+    let uncovered: Vec<String> = paths()
+        .filter(|path| !covered.contains(path))
+        .map(str::to_string)
+        .collect();
+    let protected_patterns: Vec<String> = PROTECTED_PATTERNS
+        .iter()
+        .map(|pattern| pattern.to_string())
+        .collect();
+    let protected: Vec<String> = paths()
+        .filter(|path| matches_any(&protected_patterns, path))
+        .map(str::to_string)
+        .collect();
+    let check = if no_result || strictest == Some(ClaudeVerdict::Blocks) {
+        PolicyCheck::Fail
+    } else if seats.iter().any(|seat| seat.filled < seat.count) {
+        PolicyCheck::Waiting
+    } else {
+        PolicyCheck::Pass
+    };
+    let claude_approves = check == PolicyCheck::Pass
+        && strictest == Some(ClaudeVerdict::Approves)
+        && uncovered.is_empty()
+        && protected.is_empty();
+    let mode = if observed {
+        PolicyMode::Observe
+    } else {
+        PolicyMode::Enforce
+    };
+    let plain_title = title(check, claude_approves, no_result, &seats);
+    PolicyDecision {
+        mode,
+        check,
+        claude_approves,
+        auto_merge: claude_approves && mode == PolicyMode::Enforce,
+        title: match mode {
+            PolicyMode::Observe => format!("{TITLE_OBSERVE_PREFIX}{plain_title}"),
+            PolicyMode::Enforce => plain_title,
+        },
+        rules,
+        seats,
+        uncovered,
+        protected,
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/policy_evaluate_tests.rs"]
+mod tests;

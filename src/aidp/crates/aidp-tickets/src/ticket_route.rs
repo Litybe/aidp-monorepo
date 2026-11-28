@@ -1,4 +1,4 @@
-//! The work route (`code`, `art`, `map`, `doc`) of a ticket, for the token ceilings and the model policy.
+//! The work route (`code`, `art`, `map`, `doc`, `audio`) of a ticket, for the token ceilings and the model policy.
 //! Read from the ticket's `route` field when it has one, then from a `route:<name>` label,
 //! then guessed from the template id.
 
@@ -12,6 +12,7 @@ const ART_TEMPLATE_MARKERS: [&str; 1] = ["pixelart"];
 const ART_TEMPLATE_PREFIX: &str = "art";
 const MAP_TEMPLATE_PREFIX: &str = "map";
 const DOC_TEMPLATE_PREFIX: &str = "doc";
+const AUDIO_TEMPLATE_PREFIX: &str = "audio";
 const CODE_TEMPLATE_PREFIXES: [&str; 4] = ["dev", "fix", "review", "unity"];
 
 /// The route of `ticket`, `None` when nothing tells.
@@ -63,6 +64,8 @@ pub fn route_of_template(template: &str) -> Option<BudgetRoute> {
         Some(BudgetRoute::Map)
     } else if id.starts_with(DOC_TEMPLATE_PREFIX) {
         Some(BudgetRoute::Doc)
+    } else if id.starts_with(AUDIO_TEMPLATE_PREFIX) {
+        Some(BudgetRoute::Audio)
     } else if CODE_TEMPLATE_PREFIXES
         .iter()
         .any(|prefix| id.starts_with(prefix))

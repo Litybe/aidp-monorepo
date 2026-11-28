@@ -653,6 +653,7 @@ pub fn plan_with_lanes(
     lanes: &LaneLoad<'_>,
 ) -> DispatchPlan {
     let graph = blocker_graph(candidates);
+    let cyclic = blockers::cyclic_keys(&graph);
     let bug_sessions = running
         .iter()
         .filter(|r| r.origin_kind == "dispatcher")
@@ -710,7 +711,7 @@ pub fn plan_with_lanes(
         };
         // A parent whose test raised a bug waits for that bug (open blocker) before its next test.
         let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
-        if !launch.manual && !open_keys.is_empty() && !blockers::in_cycle(&t.key, &graph) {
+        if !launch.manual && !open_keys.is_empty() && !cyclic.contains(&t.key) {
             skipped.push((t.key.clone(), SkipReason::WaitingOn(open_keys)));
             continue;
         }
@@ -765,7 +766,7 @@ pub fn plan_with_lanes(
 
         let open_keys = graph.get(&t.key).cloned().unwrap_or_default();
         if !launch.manual && !open_keys.is_empty() {
-            if blockers::in_cycle(&t.key, &graph) {
+            if cyclic.contains(&t.key) {
                 launch.detail = Some(LaunchDetail::BlockerCycle);
             } else {
                 skipped.push((t.key.clone(), SkipReason::WaitingOn(open_keys)));

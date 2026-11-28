@@ -159,7 +159,26 @@ pub fn parse(text: &str) -> anyhow::Result<Pipeline> {
     let json: serde_json::Value = serde_json::to_value(&raw)?;
     validate_json(&json)?;
     let p: Pipeline = serde_yaml::from_value(raw)?;
+    check_defaults_allowed(&p)?;
     Ok(p)
+}
+
+/// A default outside its input's `values` would fail every run that omits the input: refuse it at load.
+fn check_defaults_allowed(p: &Pipeline) -> anyhow::Result<()> {
+    for (k, spec) in &p.inputs {
+        if let Some(d) = spec.default.as_ref().and_then(|d| d.as_str()) {
+            if !spec.values.is_empty() && !spec.values.iter().any(|v| v == d) {
+                anyhow::bail!(
+                    "pipeline '{}': input '{}' default '{}' is not one of the allowed values: {}",
+                    p.id,
+                    k,
+                    d,
+                    spec.values.join(", ")
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_path(path: &Path) -> anyhow::Result<()> {

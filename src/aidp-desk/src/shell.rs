@@ -184,7 +184,11 @@ fn palette_field(ui: &mut Ui) -> Response {
         egui::FontId::proportional(theme::SIZE_BODY),
         t.ink_faint,
     );
-    let chip = p.layout_no_wrap("Ctrl K".into(), egui::FontId::monospace(10.5), t.ink_soft);
+    let chip = p.layout_no_wrap(
+        "Ctrl K".into(),
+        egui::FontId::monospace(theme::SIZE_LABEL),
+        t.ink_soft,
+    );
     let chip_r = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 10.0 - (chip.size().x + 10.0) / 2.0, cy),
         chip.size() + egui::vec2(10.0, 2.0),
@@ -227,11 +231,24 @@ pub struct Shell {
     login_remember: bool,
     /// Number of panes (the close button only shows with 2 or more).
     pub panes: usize,
+    /// A right split would stack (focused pane too narrow): the tooltip says so.
+    pub split_stacks: bool,
     /// Pane commands raised by shortcuts this frame.
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
+    /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
+    sidebar: Option<bool>,
 }
 
+const PREF_SIDEBAR: &str = "shell/sidebar";
+
 impl Shell {
+    /// Shown by default; the saved choice is read once.
+    fn sidebar_shown(&mut self, cx: &mut Cx) -> bool {
+        *self
+            .sidebar
+            .get_or_insert_with(|| cx.prefs().parse::<bool>(PREF_SIDEBAR).unwrap_or(true))
+    }
+
     /// Opens a dialog asked through `Cx` (`open_run_dialog`, `open_ticket_run_dialog`).
     pub fn open(&mut self, r: Request) {
         self.run_seq += 1;
@@ -310,6 +327,9 @@ impl Shell {
     }
 
     pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
+        if !self.sidebar_shown(cx) {
+            return;
+        }
         let t = theme::get();
         let inbox = cx
             .get::<List<InboxEntry>>(keys::INBOX, "/inbox")
@@ -433,11 +453,18 @@ impl Shell {
                     theme::bold(13.0),
                     t.ink,
                 );
-                p.text(
-                    egui::pos2(rect.left() + 42.0, cy + 8.0),
-                    egui::Align2::LEFT_CENTER,
-                    shown,
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    shown.to_string(),
                     egui::FontId::proportional(theme::SIZE_SMALL),
+                    t.ink_muted,
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(
+                    (rect.width() - 42.0 - 34.0).max(0.0),
+                );
+                let pg = p.layout_job(job);
+                p.galley(
+                    egui::pos2(rect.left() + 42.0, cy + 8.0 - pg.size().y / 2.0),
+                    pg,
                     t.ink_muted,
                 );
                 p.text(
@@ -565,6 +592,18 @@ impl Shell {
                     egui::Stroke::new(1.0, t.line),
                 );
                 ui.horizontal_centered(|ui| {
+                    let shown = self.sidebar_shown(cx);
+                    if ui::ghost_button(ui, egui_phosphor::regular::SIDEBAR_SIMPLE)
+                        .on_hover_text(if shown {
+                            "Masquer la barre latérale"
+                        } else {
+                            "Afficher la barre latérale"
+                        })
+                        .clicked()
+                    {
+                        self.sidebar = Some(!shown);
+                        cx.prefs().set(PREF_SIDEBAR, &(!shown).to_string());
+                    }
                     if cx.nav.can_back()
                         && ui::ghost_button(ui, egui_phosphor::regular::CARET_LEFT).clicked()
                     {
@@ -588,12 +627,17 @@ impl Shell {
                         } else {
                             base.to_string()
                         };
-                        ui.label(RichText::new(label).font(theme::bold(14.0)));
+                        ui.add(
+                            egui::Label::new(RichText::new(&label).font(theme::bold(14.0)))
+                                .truncate(),
+                        );
                     } else {
                         ui.label(RichText::new(cx.nav.route.title()).font(theme::bold(14.0)));
                     }
+                    // "+" seul seulement si la place restante pour le groupe de droite est vraiment courte.
+                    let narrow = ui.available_width() < 280.0;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui::primary_button(ui, "+ Nouveau run")
+                        if ui::primary_button(ui, if narrow { "+" } else { "+ Nouveau run" })
                             .on_hover_text("Nouveau run (palette : Ctrl+K)")
                             .clicked()
                         {
@@ -614,7 +658,11 @@ impl Shell {
                             cx.pane(PaneCmd::Split(Dir::Down));
                         }
                         if ui::ghost_button(ui, egui_phosphor::regular::SQUARE_SPLIT_HORIZONTAL)
-                            .on_hover_text("Scinder à droite (Ctrl+\\)")
+                            .on_hover_text(if self.split_stacks {
+                                "Scinder en bas (Ctrl+\\)"
+                            } else {
+                                "Scinder à droite (Ctrl+\\)"
+                            })
                             .clicked()
                         {
                             cx.pane(PaneCmd::Split(Dir::Right));
@@ -710,7 +758,7 @@ impl Shell {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.3);
                 ui::card(ui, |ui| {
-                    ui.set_width(340.0);
+                    ui.set_width(340.0_f32.min(ui.available_width()));
                     ui.heading("Connexion");
                     ui::muted(ui, "Le daemon demande un jeton (AIDP_UI_TOKEN).");
                     let r = ui.add(

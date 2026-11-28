@@ -3,8 +3,8 @@
 
 use crate::models::constants::doctor::{
     GIT_UNMERGED_BOTH_ADDED, GIT_UNMERGED_MARKERS, META_EXTENSION, PR_KEY_MERGEABLE, PR_MERGEABLE,
-    UNITY_HEARTBEAT_STALE_SECONDS, UNITY_KEY_EDITOR, UNITY_KEY_HEARTBEAT, UNITY_KEY_HEARTBEAT_AT,
-    UNITY_KEY_RUNNING, UNITY_KEY_STALE_AFTER, VERDICT_STEP_FRAGMENTS,
+    UNITY_KEY_EDITOR, UNITY_KEY_HEARTBEAT, UNITY_KEY_HEARTBEAT_AT, UNITY_KEY_RUNNING,
+    UNITY_KEY_STALE_AFTER, VERDICT_STEP_FRAGMENTS,
 };
 use crate::models::constants::flow_actions::{ACTION_GH_MERGE, ACTION_UNITY_REFRESH};
 use aidp_flows::{FlowState, FlowStatus, Step, StepKind, StepReason, StepState, StepStatus};
@@ -203,7 +203,11 @@ pub fn editor_blocked(status: &Value, now: chrono::DateTime<chrono::Utc>) -> Res
         .and_then(|editor| editor.get(UNITY_KEY_HEARTBEAT))
         .and_then(|heartbeat| heartbeat.get(UNITY_KEY_STALE_AFTER))
         .and_then(Value::as_i64)
-        .unwrap_or(UNITY_HEARTBEAT_STALE_SECONDS);
+        .unwrap_or(
+            aidp_core::settings::current()
+                .doctor_tuning
+                .unity_heartbeat_stale_seconds(),
+        );
     match heartbeat_silence(status, now) {
         Some(silence) if silence > limit => Ok(()),
         Some(_) => Err("the editor heartbeat is alive: no modal window blocks it".to_string()),

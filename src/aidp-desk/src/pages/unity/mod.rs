@@ -86,7 +86,8 @@ impl UnityPage {
                     ui::muted(ui, &format!("PID {pid}"));
                 }
             });
-            ui::muted(ui, e.project_path.as_deref().unwrap_or("projet inconnu"));
+            let path = e.project_path.as_deref().unwrap_or("projet inconnu");
+            ui.add(egui::Label::new(RichText::new(path).color(theme::get().ink_muted)).wrap());
         });
     }
 

@@ -10,6 +10,7 @@ import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import { FLOW_LABEL, flowIconStatus } from '../../lib/status'
+import { safeUrl } from '../../lib/safeUrl'
 import { COLUMN_TONE, COLUMNS, columnOf, routeOf, ticketNumber } from '../board/columns'
 import { ForceMove } from '../board/ForceMove'
 import { RouteBadge } from '../board/RouteBadge'
@@ -62,7 +63,8 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
   const flowPr = flow?.pr ?? null
   const flowActive = flow ? ACTIVE_FLOW.has(flow.status) : false
   const prNumber = pr?.number ?? flowPr?.number
-  const prUrl = pr?.url ?? flowPr?.url ?? undefined
+  const prUrl = safeUrl(pr?.url ?? flowPr?.url)
+  const ticketUrl = safeUrl(ticket.url)
   const prRepo = pr?.repo ?? flowPr?.repository ?? ''
   const updatable = prNumber !== undefined && prRepo !== '' && !/merged|closed/i.test(pr?.state ?? '')
   const status = flow ? flowIconStatus(flow.status) : ticketIconStatus(ticket)
@@ -84,9 +86,9 @@ function Header({ ticket, flow, activity }: { ticket: Ticket; flow: FlowRun | un
           </span>
         </h1>
         <div className="flex items-center gap-2">
-          {ticket.url ? (
+          {ticketUrl ? (
             <a
-              href={ticket.url}
+              href={ticketUrl}
               target="_blank"
               rel="noreferrer noopener"
               className="flex size-10 items-center justify-center rounded-md text-ink-faint hover:bg-raised hover:text-ink"

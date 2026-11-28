@@ -33,7 +33,19 @@ const SOURCES: [&str; 8] = [
     "memory",
 ];
 const ROW_H: f32 = 44.0;
-const LIST_H: f32 = 448.0;
+const LIST_H_MIN: f32 = 220.0;
+const STACKED_LIST_H: f32 = 240.0;
+
+/// List height from the visible viewport: leaves room for the header and filters.
+fn list_height(viewport_h: f32, stacked: bool) -> f32 {
+    let h = (viewport_h - 200.0).max(LIST_H_MIN);
+    if stacked {
+        // Leave the detail visible under the list.
+        h.min(STACKED_LIST_H)
+    } else {
+        h
+    }
+}
 const TEXT_MAX: usize = 600;
 
 pub fn kind_label(k: &str) -> &str {
@@ -175,12 +187,17 @@ pub struct MemoryPage {
 impl MemoryPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.follow_events(cx);
-        ui.horizontal(|ui| {
+        if ui.available_width() < theme::BP_NARROW {
             ui::page_title(ui, "Mémoire");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.reindex_button(ui, cx);
+            ui.horizontal_wrapped(|ui| self.reindex_button(ui, cx));
+        } else {
+            ui.horizontal(|ui| {
+                ui::page_title(ui, "Mémoire");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.reindex_button(ui, cx);
+                });
             });
-        });
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -307,13 +324,22 @@ impl MemoryPage {
                 .as_ref()
                 .and_then(|id| items.iter().find(|m| &m.id == id));
             let sel_id = sel.map(|m| m.id.clone());
-            ui.columns(2, |cols| {
-                self.list(&mut cols[0], items);
+            if ui.available_width() < theme::BP_STACK {
+                self.list(ui, items, true);
+                ui.add_space(theme::GAP);
                 match sel {
-                    Some(m) => self.detail(&mut cols[1], cx, m),
-                    None => ui::muted(&mut cols[1], "Choisis une mémoire."),
+                    Some(m) => self.detail(ui, cx, m),
+                    None => ui::muted(ui, "Choisis une mémoire."),
                 }
-            });
+            } else {
+                ui.columns(2, |cols| {
+                    self.list(&mut cols[0], items, false);
+                    match sel {
+                        Some(m) => self.detail(&mut cols[1], cx, m),
+                        None => ui::muted(&mut cols[1], "Choisis une mémoire."),
+                    }
+                });
+            }
             if sel_id.is_none() {
                 self.edit = None;
             }
@@ -323,19 +349,20 @@ impl MemoryPage {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, items: &[Memory]) {
+    fn list(&mut self, ui: &mut Ui, items: &[Memory], stacked: bool) {
         if items.is_empty() {
             ui::muted(ui, "aucune mémoire pour ce filtre");
             return;
         }
         let t = theme::get();
         let w = ui.available_width();
+        let list_h = list_height(ui.clip_rect().height(), stacked);
         let mut picked: Option<String> = None;
         egui::Frame::new()
             .stroke(egui::Stroke::new(1.0, t.line))
             .corner_radius(theme::RADIUS)
             .show(ui, |ui| {
-                ui.allocate_ui(vec2(w - 2.0, LIST_H), |ui| {
+                ui.allocate_ui(vec2(w - 2.0, list_h), |ui| {
                     ui::virtual_list(ui, ROW_H, items.len(), |ui, i| {
                         let m = &items[i];
                         let selected = self.selected.as_deref() == Some(m.id.as_str());
@@ -356,8 +383,9 @@ impl MemoryPage {
                         tj.wrap.max_rows = 1;
                         tj.wrap.break_anywhere = true;
                         let title = p.layout_job(tj);
+                        let elided = title.elided;
                         p.galley(inner.left_top(), title, t.ink);
-                        let meta = meta_job(m, inner.width());
+                        let meta = meta_job(m, inner.width(), ui.style());
                         let g = p.layout_job(meta);
                         p.galley(
                             egui::pos2(inner.left(), inner.bottom() - g.size().y),
@@ -368,6 +396,11 @@ impl MemoryPage {
                             [rect.left_bottom(), rect.right_bottom()],
                             egui::Stroke::new(1.0, t.line),
                         );
+                        let resp = if elided {
+                            resp.on_hover_text(&m.title)
+                        } else {
+                            resp
+                        };
                         if resp.clicked() {
                             picked = Some(m.id.clone());
                         }
@@ -446,7 +479,7 @@ impl MemoryPage {
                 let body = cx.project.as_ref().map(|p| json!({ "project": p }));
                 let can_approve = m.status == "proposed" || m.status == "stale";
                 let can_archive = m.status != "archived" && m.status != "superseded";
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if can_approve {
                         cx.action_button(
                             ui,
@@ -475,7 +508,7 @@ impl MemoryPage {
                         });
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.into)
                             .desired_width(110.0)
@@ -525,7 +558,7 @@ impl MemoryPage {
                 .char_limit(TEXT_MAX),
         );
         let mut done = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let busy = cx.action_state(eid) == ActionState::Pending;
             if ui
                 .add_enabled(!busy, egui::Button::new("Enregistrer"))
@@ -607,7 +640,8 @@ impl MemoryPage {
                             ui::card(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 let mut job = LayoutJob::default();
-                                let mono = egui::FontId::monospace(12.0);
+                                let mono = egui::FontId::monospace(theme::SIZE_MONO);
+                                job.wrap.break_anywhere = true;
                                 job.append(
                                     &citation(&h.path, &h.lines),
                                     0.0,
@@ -633,12 +667,13 @@ impl MemoryPage {
 }
 
 /// Second line of a list row: id, type, status (amber when proposed), evidence, confidence.
-fn meta_job(m: &Memory, width: f32) -> LayoutJob {
+fn meta_job(m: &Memory, width: f32, style: &egui::Style) -> LayoutJob {
     let t = theme::get();
-    let font = egui::TextStyle::Small.resolve(&egui::Style::default());
+    let font = egui::TextStyle::Small.resolve(style);
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
     let mut add = |s: String, c: Color32| {
         job.append(&s, 0.0, TextFormat::simple(font.clone(), c));
     };
@@ -714,6 +749,16 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((r.hits.len(), r.hits[0].id.as_str()), (1, "c1"));
+    }
+
+    #[test]
+    fn list_height_bounds() {
+        assert_eq!(list_height(300.0, false), LIST_H_MIN);
+        assert_eq!(list_height(700.0, false), 500.0);
+        assert_eq!(list_height(1400.0, false), 1200.0);
+        assert_eq!(list_height(1400.0, true), STACKED_LIST_H);
+        assert_eq!(list_height(300.0, true), LIST_H_MIN);
+        assert_eq!(list_height(500.0, true), 240.0);
     }
 
     #[test]

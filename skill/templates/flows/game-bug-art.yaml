@@ -4,7 +4,7 @@
 # created from `origin/feat/GH-<parent>`, never from the default branch), art-produce (the bug report is the demand),
 # devil's advocate art-review <-> art-fix loop. The PR of the bug targets `feat/GH-<parent>`, never `main` (the pipelines read the
 # `base_branch` input the daemon takes from the ticket).
-# MERGE: a merge into the default branch is validated by a human, a bug PR into its parent branch is not. `gh.pr_ready`, label `awaiting-merge`, then the human step
+# MERGE: a merge into the default branch is validated by a human, a bug PR into its parent branch is not. `art-meta` (missing Unity .meta, pushed on the PR branch), `gh.pr_ready`, label `awaiting-merge`, then the human step
 # `merge_approval` (only when the ticket's base is `main`/`master` or absent; a bug PR into `feat/GH-<parent>` merges with no human), then `gh.merge` merges the PR into `feat/GH-<parent>` (`gh.merge` keeps its head check and its merge gate: a red gate or a moved head escalates the step). A loop that runs out of
 # rounds without a `done` verdict never blocks nor fails the run: the open findings are commented and the PR is ready. GitHub only closes an issue
 # when its PR reaches the default branch, so `gh.issue_close` closes the bug after the merge: the parent, which waited on this open
@@ -14,7 +14,7 @@
 # Loop `max` is a literal (the schema wants a u32); keep it equal to settings.max_review_rounds. The step ids `ready` and `merge` move
 # the ticket status to in-review and done.
 id: game-bug-art
-version: 4
+version: 6
 inputs:
   ticket: { required: true }
 settings:
@@ -68,9 +68,17 @@ steps:
     with: { body: "Revue non convergée après {{ settings.max_review_rounds }} tours : les constats restants restent ouverts (voir la dernière revue). Le merge attend une validation humaine." }
     when: "steps.review.outputs.verdict != 'done'"
     on_error: warn
+  # The art route has no test lane, so nothing else creates the Unity .meta: art-meta makes the missing ones on the PR branch
+  # BEFORE the PR is marked ready. A failure is a warning: the repository's .meta CI check stays the safety net.
+  - { id: meta, kind: pipeline, use: art-meta, pushes: true, on_error: warn, phase: Merge }
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge }
-  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans la branche par défaut ? (validation humaine obligatoire)", choices: [approve], when: "!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master'" }
+  # Approvals policy of the repository (`.claude/approvals.yml` on its default branch, the Claude Approvals format): when it
+  # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
+  # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
+  # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+  - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR dans la branche par défaut ? (validation humaine obligatoire)", choices: [approve], when: "steps.policy.outputs.auto_merge != true && (!ticket.github.base_branch || ticket.github.base_branch == 'main' || ticket.github.base_branch == 'master')" }
   # Merge with a conflict fallback: `gh.merge` reports `conflict: true` (the PR conflicts with its base and nothing else
   # closes its gate) instead of failing; the next round runs `merge-conflict` (Sonnet, effort low: merges the base into the PR
   # branch in its own worktree, pushes) and merges again. Still not merged after settings.max_merge_rounds: label `blocked`,

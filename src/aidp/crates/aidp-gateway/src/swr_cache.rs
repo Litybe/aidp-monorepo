@@ -2,14 +2,24 @@
 //! once it is older than its TTL. Only the first read of a key waits for the computation.
 
 use crate::models::constants::swr_cache::{
-    EVICT_AFTER_TTLS, EVICT_MIN_AGE, MAX_ENTRIES, REFRESH_THREAD_NAME, SWEEP_ABOVE_ENTRIES,
+    EVICT_AFTER_TTLS, EVICT_MIN_AGE, FAR_FUTURE, MAX_ENTRIES, REFRESH_THREAD_NAME,
+    SWEEP_ABOVE_ENTRIES,
 };
 use crate::sync::lock;
+use aidp_core::settings::current;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The instant `wait` from now; a wait too large for an `Instant` gives a far-future one.
+pub fn deadline_after(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait)
+        .or_else(|| now.checked_add(FAR_FUTURE))
+        .unwrap_or(now)
+}
 
 struct Entry<V> {
     value: V,
@@ -34,6 +44,7 @@ pub struct EvictionLimits {
 
 struct Shared<K, V> {
     ttl: Duration,
+    live_ttl: Option<fn() -> Duration>,
     limits: EvictionLimits,
     entries: Mutex<HashMap<K, Entry<V>>>,
     flights: Mutex<HashMap<K, Arc<Mutex<()>>>>,
@@ -62,11 +73,35 @@ where
         Self::with_limits(
             ttl,
             EvictionLimits {
-                evict_after: (ttl * EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                evict_after: ttl.saturating_mul(EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
                 sweep_above: SWEEP_ABOVE_ENTRIES,
                 max_entries: MAX_ENTRIES,
             },
         )
+    }
+
+    /// A cache whose TTL and entry cap are read from the settings at each use.
+    pub fn live(ttl: fn() -> Duration) -> Self {
+        let mut cache = Self::new(ttl());
+        if let Some(shared) = Arc::get_mut(&mut cache.shared) {
+            shared.live_ttl = Some(ttl);
+        }
+        cache
+    }
+
+    fn ttl(&self) -> Duration {
+        self.shared.live_ttl.map_or(self.shared.ttl, |ttl| ttl())
+    }
+
+    fn limits(&self) -> EvictionLimits {
+        match self.shared.live_ttl {
+            Some(ttl) => EvictionLimits {
+                evict_after: ttl().saturating_mul(EVICT_AFTER_TTLS).max(EVICT_MIN_AGE),
+                sweep_above: SWEEP_ABOVE_ENTRIES,
+                max_entries: current().caches.swr_max_entries(),
+            },
+            None => self.shared.limits,
+        }
     }
 
     /// A cache with its own eviction limits.
@@ -74,6 +109,7 @@ where
         SwrCache {
             shared: Arc::new(Shared {
                 ttl,
+                live_ttl: None,
                 limits,
                 entries: Mutex::new(HashMap::new()),
                 flights: Mutex::new(HashMap::new()),
@@ -86,7 +122,7 @@ where
         let mut entries = lock(&self.shared.entries);
         match entries.get_mut(key) {
             None => Lookup::Missing,
-            Some(entry) if entry.stored_at.elapsed() < self.shared.ttl => {
+            Some(entry) if entry.stored_at.elapsed() < self.ttl() => {
                 Lookup::Fresh(entry.value.clone())
             }
             Some(entry) if entry.refreshing => Lookup::Stale(entry.value.clone()),
@@ -113,23 +149,25 @@ where
     /// Drops the entries nobody refreshed for several TTLs, then the stalest ones over the cap;
     /// `keep` (the entry just stored) stays. Does nothing while the cache is small.
     fn prune(&self, entries: &mut HashMap<K, Entry<V>>, keep: &K) {
-        let limits = self.shared.limits;
+        let limits = self.limits();
         if entries.len() <= limits.sweep_above {
             return;
         }
         entries.retain(|key, entry| {
             key == keep || entry.refreshing || entry.stored_at.elapsed() < limits.evict_after
         });
-        while entries.len() > limits.max_entries {
-            let stalest = entries
-                .iter()
-                .filter(|(key, _)| *key != keep)
-                .min_by_key(|(_, entry)| entry.stored_at)
-                .map(|(key, _)| key.clone());
-            match stalest {
-                Some(key) => entries.remove(&key),
-                None => break,
-            };
+        let excess = entries.len().saturating_sub(limits.max_entries);
+        if excess == 0 {
+            return;
+        }
+        let mut aged: Vec<(Instant, K)> = entries
+            .iter()
+            .filter(|(key, _)| *key != keep)
+            .map(|(key, entry)| (entry.stored_at, key.clone()))
+            .collect();
+        aged.sort_by_key(|(stored_at, _)| *stored_at);
+        for (_, key) in aged.into_iter().take(excess) {
+            entries.remove(&key);
         }
     }
 
@@ -165,7 +203,7 @@ where
     ) -> bool {
         let cache = self.clone();
         let generation = self.shared.generation.load(Ordering::SeqCst);
-        let thread_key = key.clone();
+        let thread_key = key;
         std::thread::Builder::new()
             .name(REFRESH_THREAD_NAME.to_string())
             .spawn(move || {

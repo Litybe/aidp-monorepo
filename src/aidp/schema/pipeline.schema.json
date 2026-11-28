@@ -51,7 +51,7 @@
           "properties": {
             "enabled": { "type": "boolean", "default": false, "description": "Inject the compile-time knowledge block into the agent stage prompts." },
             "budget": { "type": "integer", "minimum": 100, "default": 1500, "description": "Token budget of the block of each stage." },
-            "route": { "type": "string", "enum": ["code", "art", "map", "doc", "tooling"], "description": "Kind of work the block is for; narrows the sources searched." },
+            "route": { "type": "string", "enum": ["code", "art", "map", "doc", "audio", "tooling"], "description": "Kind of work the block is for; narrows the sources searched." },
             "stages": { "type": "array", "items": { "type": "string" }, "description": "Stages that get the block; every agent stage when absent." },
             "prompt_budget_chars": { "type": "integer", "minimum": 500 },
             "max_note_bytes": { "type": "integer", "minimum": 1024 }

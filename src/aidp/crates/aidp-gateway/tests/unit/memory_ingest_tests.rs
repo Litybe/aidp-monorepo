@@ -349,7 +349,7 @@ fn a_finished_run_ingests_embeds_memories_and_reindexes_its_sources() {
     let events = hub.bus.subscribe();
     let project = project_in(&workspace);
 
-    hub.finish_run(project.clone(), &facts(run.path()));
+    hub.finish_run(project, &facts(run.path()));
 
     let memory_vectors = count(
         &hub,

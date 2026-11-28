@@ -45,6 +45,9 @@ pub struct FlowInboxItem {
     pub prompt: Option<String>,
     pub choices: Vec<String>,
     pub created_at: String,
+    pub session_id: Option<String>,
+    /// Why the step asks: verdict, spec issues, blocked reason, escalations… (optional, shape not fixed).
+    pub context: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

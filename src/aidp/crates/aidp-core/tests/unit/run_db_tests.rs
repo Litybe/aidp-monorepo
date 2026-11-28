@@ -294,7 +294,7 @@ fn a_stale_copy_updated_after_another_writer_keeps_that_writers_changes() {
         Ok(())
     })
     .unwrap();
-    let (committed, ()) = update_with(&database, &stale.run_id.clone(), |fresh| {
+    let (committed, ()) = update_with(&database, &stale.run_id, |fresh| {
         fresh.stage_knowledge.insert("plan".into(), "frozen".into());
         fresh.gates.push(gate("stale-writer"));
         Ok(())

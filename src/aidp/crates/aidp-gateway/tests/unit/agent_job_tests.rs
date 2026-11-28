@@ -1,5 +1,7 @@
 use super::*;
-use crate::models::constants::agent_jobs::{ENV_ALLOWLIST, REPAIR_HEADING};
+use crate::models::constants::agent_jobs::{
+    ENV_ALLOWLIST, ENV_DISABLE_ADVISOR, JOB_TIMEOUT_MINUTES, REPAIR_HEADING,
+};
 use crate::models::constants::session_profile::AUTONOMOUS_ENV;
 use crate::models::enums::native_reply_error::NativeReplyError;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -247,7 +249,8 @@ fn a_run_that_is_not_headless_leaves_the_headless_variable_out() {
     let job = plain(AgentRole::Executor, "max_parallel: 3");
     assert!(!job.env.contains_key(ENV_HEADLESS));
     assert!(job.permissions.guidance.is_none());
-    assert_eq!(job.env.len(), 2);
+    assert!(job.env.contains_key(ENV_DISABLE_ADVISOR));
+    assert_eq!(job.env.len(), 3);
 }
 
 #[test]

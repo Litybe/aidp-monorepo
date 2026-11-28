@@ -118,6 +118,7 @@ fn rig(tag: &str, config: &str) -> Rig {
         bus,
         state: Mutex::new(DispatcherState::default()),
         last_written_state: Mutex::new(None),
+        pause_lock: Mutex::new(()),
         skill_root: None,
         last_sync: Mutex::new(None),
         catalog_cache: Mutex::new(None),

@@ -500,3 +500,105 @@ fn a_merge_into_the_default_branch_keeps_its_human_approval() {
         assert!(crate::approval::merge_is_authorized(&approved.0));
     }
 }
+
+const POLICY_MERGE: &str = include_str!("../fixtures/step_control/policy_merge.yaml");
+const STEP_POLICY: &str = "policy";
+const OUTPUT_AUTO_MERGE: &str = "auto_merge";
+const OUTPUT_HEAD_SHA: &str = "head_sha";
+const POLICY_SHA: &str = "abc123";
+
+fn policy_answer(auto_merge: bool, sha: &str) -> Event {
+    finish_with(
+        STEP_POLICY,
+        0,
+        &[
+            (OUTPUT_AUTO_MERGE, json!(auto_merge)),
+            (OUTPUT_HEAD_SHA, json!(sha)),
+        ],
+    )
+}
+
+#[test]
+fn a_policy_that_allows_the_merge_authorizes_it_pinned_to_its_commit() {
+    let def = def_of(POLICY_MERGE);
+    let started = start_with_base(&def, None);
+    assert!(!crate::approval::merge_is_authorized(&started.0));
+
+    let allowed = send(&def, started, policy_answer(true, POLICY_SHA));
+
+    assert_eq!(
+        step_state(&allowed, STEP_APPROVAL).status,
+        StepStatus::Skipped
+    );
+    assert!(effect_ids(&allowed)
+        .iter()
+        .any(|id| id.starts_with(STEP_MERGE)));
+    assert!(crate::approval::merge_is_authorized(&allowed.0));
+    assert!(!crate::approval::holds_human_approval(&allowed.0));
+    assert_eq!(
+        crate::approval::policy_merge_pin(&allowed.0).as_deref(),
+        Some(POLICY_SHA)
+    );
+}
+
+#[test]
+fn a_policy_that_says_no_or_names_no_commit_leaves_the_merge_to_a_human() {
+    let def = def_of(POLICY_MERGE);
+    for answer in [policy_answer(false, POLICY_SHA), finish(STEP_POLICY, 0)] {
+        let refused = send(&def, start_with_base(&def, None), answer);
+
+        assert_eq!(
+            step_state(&refused, STEP_APPROVAL).status,
+            StepStatus::WaitingHuman
+        );
+        assert!(!crate::approval::merge_is_authorized(&refused.0));
+        assert_eq!(crate::approval::policy_merge_pin(&refused.0), None);
+
+        let approved = send(&def, refused, decide(STEP_APPROVAL, DECISION_APPROVE));
+        assert!(crate::approval::merge_is_authorized(&approved.0));
+        assert_eq!(crate::approval::policy_merge_pin(&approved.0), None);
+    }
+}
+
+#[test]
+fn a_skipped_policy_step_never_authorizes_a_merge() {
+    let def = def_of(POLICY_MERGE);
+    let skipped = send(&def, start_with_base(&def, None), skip_event(STEP_POLICY));
+
+    assert_eq!(
+        step_state(&skipped, STEP_POLICY).status,
+        StepStatus::Skipped
+    );
+    assert_eq!(crate::approval::policy_approved_sha(&skipped.0), None);
+    assert!(!crate::approval::merge_is_authorized(&skipped.0));
+}
+
+#[test]
+fn policy_answers_on_two_commits_authorize_nothing() {
+    let def = def_of(POLICY_MERGE);
+    let mut allowed = send(
+        &def,
+        start_with_base(&def, None),
+        policy_answer(true, POLICY_SHA),
+    );
+    let mut other = step_state(&allowed, STEP_POLICY).clone();
+    other
+        .outputs
+        .insert(OUTPUT_HEAD_SHA.to_string(), json!("def456"));
+    allowed.0.steps.insert(format!("loop/{STEP_POLICY}"), other);
+
+    assert_eq!(crate::approval::policy_approved_sha(&allowed.0), None);
+    assert!(!crate::approval::merge_is_authorized(&allowed.0));
+}
+
+#[test]
+fn a_policy_answer_without_a_commit_authorizes_nothing_even_when_the_flow_skips_the_human() {
+    let def = def_of(POLICY_MERGE);
+    let unpinned = send(&def, start_with_base(&def, None), policy_answer(true, ""));
+
+    assert_eq!(
+        step_state(&unpinned, STEP_APPROVAL).status,
+        StepStatus::Skipped
+    );
+    assert!(!crate::approval::merge_is_authorized(&unpinned.0));
+}

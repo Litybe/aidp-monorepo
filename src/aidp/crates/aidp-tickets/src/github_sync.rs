@@ -48,6 +48,7 @@ use crate::store::{ListFilter, TicketStore};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
@@ -220,6 +221,7 @@ fn pull_repo(
     } else {
         HashMap::new()
     };
+    let views = RefCell::new(HashMap::new());
     for issue in issues {
         if let Some(label) = state_labels::current(&issue.labels, cfg) {
             *report.labels_seen.entry(label).or_insert(0) += 1;
@@ -231,6 +233,7 @@ fn pull_repo(
             open: &open,
             complete,
             children: &children,
+            views: &views,
         };
         let blocked_by = lookup.resolve(issue, native.get(&issue.number));
         if let Err(e) = apply_issue(store, cfg, repo, issue, blocked_by, opts, now, report) {
@@ -290,6 +293,8 @@ struct BlockerLookup<'a> {
     complete: bool,
     /// Open bug issues by parent number, from the markers of the open listing.
     children: &'a HashMap<u64, Vec<u64>>,
+    /// Remote states already read during this sync, by (repo, number).
+    views: &'a RefCell<HashMap<(String, u64), IssueState>>,
 }
 
 impl BlockerLookup<'_> {
@@ -355,11 +360,17 @@ impl BlockerLookup<'_> {
         } else if same && self.complete {
             IssueState::Closed
         } else {
-            match self.port.view(&target.repo, reference.number) {
-                Ok(Some(found)) => found.state,
-                Ok(None) => IssueState::Closed,
-                Err(_) => IssueState::Open,
-            }
+            let memo_key = (target.repo.to_lowercase(), reference.number);
+            let known = self.views.borrow().get(&memo_key).copied();
+            known.unwrap_or_else(|| {
+                let fetched = match self.port.view(&target.repo, reference.number) {
+                    Ok(Some(found)) => found.state,
+                    Ok(None) => IssueState::Closed,
+                    Err(_) => IssueState::Open,
+                };
+                self.views.borrow_mut().insert(memo_key, fetched);
+                fetched
+            })
         };
         Some(BlockerLink {
             key: target.key_of(reference.number),
@@ -796,6 +807,7 @@ fn settle_absent(
                     open,
                     complete: false,
                     children,
+                    views: &RefCell::new(HashMap::new()),
                 };
                 let blocked_by = lookup.resolve(&issue, None);
                 if let Err(e) = apply_issue(store, cfg, repo, &issue, blocked_by, opts, now, report)
@@ -994,7 +1006,7 @@ pub fn label_ticket(
     let (ticket, meta) = github_of(store, key)?;
     let current = match port.view(&meta.repo, meta.number) {
         Ok(Some(issue)) => issue.labels,
-        _ => ticket.labels.clone(),
+        _ => ticket.labels,
     };
     let change = state_labels::edit(&current, &WantedLabel::Exactly(label.clone()), cfg);
     let Some(change) = change else {

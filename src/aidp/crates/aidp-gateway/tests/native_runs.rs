@@ -1167,7 +1167,7 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
 #[test]
 fn permissions_a_headless_run_never_prompts_through_a_restart_and_a_retry() {
     let draft_sessions = Arc::new(AtomicUsize::new(0));
-    let counted = draft_sessions.clone();
+    let counted = draft_sessions;
     let harness = plain_harness(HEADLESS_TEST, move |call| {
         let failing = call.label == DRAFT_STAGE
             && counted.fetch_add(1, Ordering::SeqCst) < FAILED_DRAFT_SESSIONS;

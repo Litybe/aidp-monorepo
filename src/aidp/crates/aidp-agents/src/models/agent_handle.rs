@@ -1,4 +1,4 @@
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 
 use crate::handle::AgentControl;
 use crate::models::enums::agent_error::AgentError;
@@ -22,6 +22,11 @@ impl AgentHandle {
         &self.events
     }
 
+    /// Hands the event stream to its single consumer; `events()` is then a closed channel.
+    pub fn take_events(&mut self) -> Receiver<AgentEvent> {
+        std::mem::replace(&mut self.events, mpsc::channel().1)
+    }
+
     /// Asks the agent to stop.
     pub fn cancel(&self) -> Result<(), AgentError> {
         self.control.cancel()
@@ -37,3 +42,7 @@ impl AgentHandle {
         self.control.wait()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/agent_handle_tests.rs"]
+mod tests;

@@ -93,10 +93,7 @@ fn flow_probes_pr_reviews_two_comments_give_one_satisfaction_after_quiet_period(
     assert!(!second.satisfied);
 
     let ten_after_first = first_at + REVIEWS_QUIET_MS;
-    let early = poll(
-        &probe,
-        &context(&source, ten_after_first, second.state.clone()),
-    );
+    let early = poll(&probe, &context(&source, ten_after_first, second.state));
     assert!(!early.satisfied);
 
     let ten_after_second = second_at + REVIEWS_QUIET_MS;

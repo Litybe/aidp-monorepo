@@ -1,6 +1,6 @@
 // Budget page: C6/C7 of gamedev-contracts.md, T1 to T6 of PLAN-GAMEDEV.md section 6.
 
-export const ROUTES = ['code', 'art', 'map', 'doc'] as const
+export const ROUTES = ['code', 'art', 'map', 'doc', 'audio'] as const
 export type Route = (typeof ROUTES)[number]
 
 /** One bucket of `GET /api/usage?groupBy=`; `key` depends on the grouping. */

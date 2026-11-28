@@ -192,7 +192,7 @@ fn it_aborted_run_no_longer_owns_its_ticket() {
     let key = harness.create_ticket();
     harness.start(&key);
     harness.engine.abort(&key, ACTOR).unwrap();
-    let ownership = ActiveFlowOwnership::new(harness.engine.clone());
+    let ownership = ActiveFlowOwnership::new(harness.engine);
     assert!(!ownership.owns(&key));
 }
 

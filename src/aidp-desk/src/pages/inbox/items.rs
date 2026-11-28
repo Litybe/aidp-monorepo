@@ -1,9 +1,11 @@
 //! Port of `pages/inbox/items.tsx`: the rows of each group and their actions.
 use super::groups::{GroupId, InboxGroups, GROUPS};
 use crate::api::keys;
+use crate::api::types::issue::IssueFlow;
 use crate::api::types::{InboxEntry, SessionInfo, Ticket};
 use crate::cx::Cx;
 use crate::pages::home::columns::{blocked_reason, ticket_number};
+use crate::pages::issue::unblock::context_lines;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
 use serde_json::json;
@@ -101,6 +103,7 @@ fn decision(ui: &mut Ui, cx: &mut Cx, d: &super::groups::FlowDecision, group: Gr
     item(ui, tone, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 200.0).max(120.0));
                 if ui
                     .link(
                         RichText::new(&d.entry.title)
@@ -117,6 +120,18 @@ fn decision(ui: &mut Ui, cx: &mut Cx, d: &super::groups::FlowDecision, group: Gr
                         .small()
                         .color(crate::theme::get().ink_faint),
                 );
+                let fq = cx.get::<IssueFlow>(
+                    &format!("flow/{}/i", d.key),
+                    &format!("/flows/{}", seg(&d.key)),
+                );
+                let lines = fq
+                    .data
+                    .as_deref()
+                    .and_then(|f| f.inbox.iter().rfind(|i| i.step == d.step_id))
+                    .and_then(|i| i.context.as_ref())
+                    .map(context_lines)
+                    .unwrap_or_default();
+                crate::pages::issue::actions::context_block(ui, &lines);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(label) = reject {
@@ -139,6 +154,7 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
     item(ui, Tone::Warn, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 160.0).max(120.0));
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(ticket_number(t))
@@ -146,14 +162,17 @@ fn blocked(ui: &mut Ui, cx: &mut Cx, t: &Ticket) {
                             .small()
                             .color(crate::theme::get().ink_faint),
                     );
-                    if ui
-                        .link(
-                            RichText::new(&t.summary)
-                                .family(crate::theme::bold_family())
-                                .color(crate::theme::get().ink),
-                        )
-                        .clicked()
-                    {
+                    let r = ui
+                        .scope(|ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                            ui.link(
+                                RichText::new(&t.summary)
+                                    .family(crate::theme::bold_family())
+                                    .color(crate::theme::get().ink),
+                            )
+                        })
+                        .inner;
+                    if r.on_hover_text(&t.summary).clicked() {
                         cx.open_issue(&t.key);
                     }
                 });

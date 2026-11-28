@@ -544,11 +544,7 @@ pub fn handle(
         (Method::Post, ["github", "repos", owner, repo, "pulls"]) => {
             let req: Value = serde_json::from_str(body).unwrap_or(json!({}));
             let key = format!("{owner}/{repo}");
-            let n = *s
-                .gh_next_pr
-                .entry(key.clone())
-                .and_modify(|x| *x += 1)
-                .or_insert(1);
+            let n = *s.gh_next_pr.entry(key).and_modify(|x| *x += 1).or_insert(1);
             let pr = json!({
                 "number": n, "title": req.get("title"), "body": req.get("body"),
                 "head": req.get("head"), "base": req.get("base"),

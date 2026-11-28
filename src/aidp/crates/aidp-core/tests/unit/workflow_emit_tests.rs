@@ -885,7 +885,7 @@ fn validate_tool_enforcement_refuses_strict_when_registry_is_incomplete() {
         .expect("strict must be accepted once the registry has the needed persona");
 
     // `off` (the default) never even looks at the registry.
-    let mut off_pipe = pipe.clone();
+    let mut off_pipe = pipe;
     off_pipe.settings.tool_enforcement = ToolEnforcement::Off;
     validate_tool_enforcement_against(&off_pipe, Some(std::path::Path::new("/does/not/exist")))
         .expect("off must never consult the registry at all");
@@ -2688,7 +2688,7 @@ fn it_dev_aidp_composite_budget_reduces_workflow_passes_end_to_end() {
     // so every other template is copied next to the pinned file instead:
     // the pinned file's own directory is a discovery root, and the
     // fragments (and their own nested `uses:`) resolve there by id.
-    let mut pinned = pipe.clone();
+    let mut pinned = pipe;
     pinned.settings.max_stages_per_pass = Some(1);
     let real_templates_dir = skill_root.join("templates");
     let scratch_guard = aidp_testkit::bound_tempdir();

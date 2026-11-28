@@ -399,6 +399,7 @@ struct FakeSessions {
     launches: Mutex<Vec<PipelineLaunch>>,
     paused: Mutex<Vec<String>>,
     question: Mutex<Option<PendingAgentQuestion>>,
+    outputs: Mutex<BTreeMap<String, Value>>,
 }
 
 impl FakeSessions {
@@ -475,7 +476,7 @@ impl SessionPort for FakeSessions {
             Some(FakeSession::Running) => SessionState::Running,
             Some(FakeSession::Ended(run_status)) => SessionState::Ended {
                 run_status,
-                outputs: BTreeMap::new(),
+                outputs: self.outputs.lock().unwrap().clone(),
             },
             Some(FakeSession::Gone) | None => SessionState::Gone,
         }
@@ -513,6 +514,7 @@ struct Harness {
     runs: Arc<AtomicUsize>,
     writes: Arc<AtomicUsize>,
     restore: Mutex<Option<Arc<dyn FlowAction>>>,
+    policy: Mutex<Option<Arc<dyn FlowAction>>>,
 }
 
 impl Harness {
@@ -529,6 +531,7 @@ impl Harness {
                 launches: Mutex::new(Vec::new()),
                 paused: Mutex::new(Vec::new()),
                 question: Mutex::new(None),
+                outputs: Mutex::new(BTreeMap::new()),
             }),
             workspace,
             clock: Arc::new(ManualClock(AtomicI64::new(START_EPOCH_MS))),
@@ -538,6 +541,7 @@ impl Harness {
             runs: Arc::new(AtomicUsize::new(0)),
             writes: Arc::new(AtomicUsize::new(0)),
             restore: Mutex::new(None),
+            policy: Mutex::new(None),
         }
     }
 
@@ -564,6 +568,12 @@ impl Harness {
                 writes: true,
             }),
         );
+        if let Some(policy) = self.policy.lock().unwrap().clone() {
+            registry.register_action(
+                crate::models::constants::flow_actions::ACTION_APPROVALS_CHECK,
+                policy,
+            );
+        }
         if let Some(restore) = self.restore.lock().unwrap().clone() {
             registry.register_action(
                 crate::models::constants::flow_actions::ACTION_GIT_RESTORE,
@@ -886,6 +896,33 @@ fn it_restart_during_a_human_step_keeps_the_inbox_entry() {
         run_status(&second, "LOC-7") == FlowStatus::Done
     });
     assert_eq!(harness.runs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_human_step_inbox_item_carries_the_context_of_the_step_before() {
+    let harness = Harness::new("flows_inbox_context");
+    *harness.sessions.outputs.lock().unwrap() = BTreeMap::from([
+        ("verdict".to_string(), json!("done")),
+        ("spec_issues".to_string(), json!(["unclear goal"])),
+        ("internal".to_string(), json!("hidden")),
+    ]);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-40"), Some("test-flow"), None)
+        .unwrap();
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    harness
+        .sessions
+        .finish(&harness.sessions.session_of(0), RUN_DONE);
+    tick(&engine);
+    wait_step(&engine, "LOC-40", STEP_APPROVE, StepStatus::WaitingHuman);
+    wait_effect(&engine, "LOC-40", "approve:0:create_inbox");
+
+    let view = engine.view("LOC-40").unwrap();
+    assert_eq!(
+        view["inbox"][0]["context"],
+        json!({"from_step": STEP_DEVELOP, "verdict": "done", "spec_issues": ["unclear goal"]})
+    );
 }
 
 #[test]
@@ -1246,7 +1283,7 @@ fn session_admission_waits_for_a_held_workspace() {
         SessionManager::load_with_runner(&state_dir, Arc::new(Bus::new()), projects, runner);
     let checkout = Workspace {
         kind: WorkspaceKind::Project,
-        path: project_dir.clone(),
+        path: project_dir,
         branch: None,
         name: None,
     }
@@ -1857,6 +1894,125 @@ fn it_a_merge_into_a_parent_branch_needs_no_approval_but_one_into_main_does() {
         .is_some());
 }
 
+/// Answers `approvals.check` with a fixed decision on a fixed commit.
+struct ScriptedPolicy {
+    auto_merge: bool,
+}
+
+impl FlowAction for ScriptedPolicy {
+    fn run(&self, _context: &ActionContext<'_>, _with: &BTreeMap<String, Value>) -> ActionOutcome {
+        ActionOutcome::Ok(BTreeMap::from([
+            (POLICY_AUTO_MERGE.to_string(), json!(self.auto_merge)),
+            (POLICY_HEAD_SHA.to_string(), json!(POLICY_SHA)),
+        ]))
+    }
+}
+
+const POLICY_FLOW: &str = "policy-merge";
+const POLICY_AUTO_MERGE: &str = "auto_merge";
+const POLICY_HEAD_SHA: &str = "head_sha";
+const POLICY_SHA: &str = "abc123";
+const STALE_SHA: &str = "moved999";
+const SHA_PLACEHOLDER: &str = "sha";
+
+fn policy_harness(tag: &str, key: &str, auto_merge: bool) -> (Harness, crate::models::ActionJob) {
+    let harness = Harness::new(tag);
+    *harness.policy.lock().unwrap() = Some(Arc::new(ScriptedPolicy { auto_merge }));
+    let mut job = merge_job(key, "merge:0:run_action");
+    job.with
+        .insert(SHA_PLACEHOLDER.to_string(), json!(STALE_SHA));
+    (harness, job)
+}
+
+#[test]
+fn it_a_merge_the_policy_allows_is_authorized_and_pinned_to_the_commit_it_read() {
+    let (harness, job) = policy_harness("flows_merge_policy", "LOC-85", true);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-85"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-85", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    assert!(engine.executor().merge_refusal(&job).is_none());
+    let with = engine
+        .executor()
+        .with_facts(&job, vec![SHA_PLACEHOLDER.to_string()], false);
+    assert_eq!(with.get(SHA_PLACEHOLDER), Some(&json!(POLICY_SHA)));
+
+    engine.approve("LOC-85", STEP_APPROVE, ACTOR).unwrap();
+    let with = engine
+        .executor()
+        .with_facts(&job, vec![SHA_PLACEHOLDER.to_string()], false);
+    assert_eq!(with.get(SHA_PLACEHOLDER), Some(&json!(STALE_SHA)));
+}
+
+fn ignore_checks_of(
+    engine: &FlowEngine,
+    job: &crate::models::ActionJob,
+) -> Option<serde_json::Value> {
+    engine
+        .executor()
+        .with_facts(job, vec![SHA_PLACEHOLDER.to_string()], false)
+        .get(crate::models::constants::flow_actions::WITH_IGNORE_CHECKS)
+        .cloned()
+}
+
+#[test]
+fn it_a_merge_ignores_checks_after_a_human_approval_but_not_on_the_policy_alone() {
+    let (harness, job) = policy_harness("flows_merge_ignore_checks", "LOC-87", true);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-87"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-87", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+    assert_eq!(ignore_checks_of(&engine, &job), None);
+
+    engine.approve("LOC-87", STEP_APPROVE, ACTOR).unwrap();
+    assert_eq!(ignore_checks_of(&engine, &job), Some(json!(true)));
+}
+
+#[test]
+fn it_a_merge_asked_by_hand_ignores_checks_and_a_flow_cannot_set_it() {
+    let harness = Harness::new("flows_merge_ignore_manual");
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-88"), Some("human-merge"), None)
+        .unwrap();
+    wait_for("the approval gate", || {
+        step_status(&engine, "LOC-88", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    let manual = merge_job("LOC-88", "manual-0:0:run_action");
+    assert_eq!(ignore_checks_of(&engine, &manual), Some(json!(true)));
+
+    let mut forged = merge_job("LOC-88", "merge:0:run_action");
+    forged.with.insert(
+        crate::models::constants::flow_actions::WITH_IGNORE_CHECKS.to_string(),
+        json!(true),
+    );
+    assert_eq!(ignore_checks_of(&engine, &forged), None);
+}
+
+#[test]
+fn it_a_merge_the_policy_does_not_allow_still_needs_a_human() {
+    let (harness, job) = policy_harness("flows_merge_policy_no", "LOC-86", false);
+    let engine = harness.engine();
+    engine
+        .start(ticket("LOC-86"), Some(POLICY_FLOW), None)
+        .unwrap();
+    wait_for("the gate after the policy", || {
+        step_status(&engine, "LOC-86", STEP_APPROVE) == Some(StepStatus::WaitingHuman)
+    });
+
+    assert!(engine.executor().merge_refusal(&job).is_some());
+    engine.approve("LOC-86", STEP_APPROVE, ACTOR).unwrap();
+    assert!(engine.executor().merge_refusal(&job).is_none());
+}
+
 #[test]
 fn it_a_merge_asked_by_hand_is_not_held_back_by_the_guard() {
     let harness = Harness::new("flows_merge_guard_manual");
@@ -2118,6 +2274,9 @@ fn an_agent_question_marks_the_step_and_fills_the_inbox_until_it_is_answered() {
     assert_eq!(inbox[0].kind, "gate");
     assert_eq!(inbox[0].action, "reply");
     assert_eq!(inbox[0].session_id.as_deref(), Some(QUESTION_SESSION));
+    assert!(engine.view("LOC-30").unwrap()["inbox"][0]
+        .get("context")
+        .is_none());
     assert_eq!(inbox[0].title, QUESTION_TEXT);
     assert_eq!(inbox[0].detail.as_deref(), Some("LOC-30 / develop"));
 

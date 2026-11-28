@@ -1,8 +1,8 @@
 //! What the daemon accepts from a diagnosis. The agent proposes; this decides.
 
 use crate::models::constants::doctor::{
-    MAX_ACTIONS_PER_INCIDENT, MAX_TRANSIENT_RETRIES, MIN_CONFIDENCE, MIN_CONFIDENCE_REVERSIBLE,
-    PARAM_CRITERION, PARAM_DEFECT, PARAM_DEFECT_FILE, RETRY_BACKOFF_BASE_MS, UNKNOWN_FIELD,
+    MAX_ACTIONS_PER_INCIDENT, MIN_CONFIDENCE_REVERSIBLE, PARAM_CRITERION, PARAM_DEFECT,
+    PARAM_DEFECT_FILE, UNKNOWN_FIELD,
 };
 use crate::models::enums::{DoctorAction, DoctorCategory};
 use crate::models::{DoctorActionOutcome, DoctorDiagnosis};
@@ -21,7 +21,9 @@ pub fn required_confidence(action: DoctorAction) -> f64 {
     if action.is_reversible() {
         MIN_CONFIDENCE_REVERSIBLE
     } else {
-        MIN_CONFIDENCE
+        aidp_core::settings::current()
+            .doctor_tuning
+            .min_confidence()
     }
 }
 
@@ -104,7 +106,12 @@ fn count(done: &[DoctorActionOutcome], action: DoctorAction) -> usize {
 pub fn retry_delay_ms(retries_done: usize) -> i64 {
     match retries_done {
         0 => 0,
-        n => RETRY_BACKOFF_BASE_MS << (n - 1).min(10),
+        n => {
+            aidp_core::settings::current()
+                .doctor_tuning
+                .retry_backoff_base_ms()
+                << (n - 1).min(10)
+        }
     }
 }
 
@@ -181,7 +188,11 @@ pub fn next_rung_with(
             return Some(dedicated);
         }
     }
-    if count(done, DoctorAction::RetryStep) < MAX_TRANSIENT_RETRIES {
+    if count(done, DoctorAction::RetryStep)
+        < aidp_core::settings::current()
+            .doctor_tuning
+            .max_transient_retries()
+    {
         return Some(DoctorAction::RetryStep);
     }
     if category == DoctorCategory::ApiOverloaded

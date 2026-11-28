@@ -255,7 +255,7 @@ impl ArtPage {
                     let groups = group_by_issue(&runs);
                     for (ticket, idx) in &groups {
                         ui.add_space(theme::GAP);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ticket.is_empty() {
                                 ui.label(
                                     RichText::new("Sans issue").family(crate::theme::bold_family()),
@@ -421,7 +421,7 @@ impl ArtPage {
                 .truncate(),
             )
             .on_hover_text(&run.cover.path);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let open = self.selected.as_deref() == Some(run.run_id.as_str());
                 if ui
                     .selectable_label(open, format!("Détail ({})", run.images.len()))
@@ -467,10 +467,10 @@ impl ArtPage {
         ui::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(
+                ui.add(egui::Label::new(
                     RichText::new(title_of(run.ticket.as_deref().unwrap_or("")))
                         .family(crate::theme::bold_family()),
-                );
+                ));
                 ui::muted(
                     ui,
                     &format!(

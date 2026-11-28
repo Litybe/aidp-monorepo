@@ -137,7 +137,7 @@ fn fixture(name: &str) -> Fixture {
         _workspace: workspace,
         manager,
         runner,
-        project_id: project.id.clone(),
+        project_id: project.id,
         empty_path_dir,
         binary_dir,
     }
@@ -303,7 +303,7 @@ fn post_sessions_answers_503_config_naming_the_missing_aidp_binary() {
     let handle = serve_on(
         listener,
         HttpConfig {
-            state_dir: state_dir.clone(),
+            state_dir,
             vault_root: PathBuf::new(),
             hook_token: "hook-secret".to_string(),
             ui_token: "ui-secret".to_string(),

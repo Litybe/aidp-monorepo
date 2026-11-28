@@ -114,6 +114,7 @@ struct Inner {
 /// The single writer of a run's state row.
 pub struct RunStore {
     database: Arc<StateDb>,
+    writer: Mutex<()>,
     inner: Mutex<Inner>,
 }
 
@@ -206,6 +207,7 @@ impl RunStore {
         };
         Ok(RunStore {
             database,
+            writer: Mutex::new(()),
             inner: Mutex::new(Inner {
                 frozen: false,
                 state,
@@ -225,6 +227,7 @@ impl RunStore {
         let view = view_of(Some(&view_text), &state, run_id)?;
         Ok(RunStore {
             database: database.clone(),
+            writer: Mutex::new(()),
             inner: Mutex::new(Inner {
                 frozen: false,
                 state,
@@ -245,8 +248,24 @@ impl RunStore {
         lock(&self.inner).state.clone()
     }
 
+    /// Reads from the view under the lock without cloning it; `read` must be quick.
+    pub fn read_view<R>(&self, read: impl FnOnce(&NativeRunView) -> R) -> R {
+        read(&lock(&self.inner).view)
+    }
+
+    /// The directory of the run.
+    pub fn run_dir(&self) -> PathBuf {
+        self.read_view(|view| view.run_dir.clone())
+    }
+
+    /// The request the run was started with.
+    pub fn request(&self) -> StartNativeRun {
+        self.read_view(|view| view.request.clone())
+    }
+
     /// Keeps the last durable state intact while stopped executor threads unwind.
     pub fn freeze(&self) {
+        let _writer = lock(&self.writer);
         lock(&self.inner).frozen = true;
     }
 
@@ -257,9 +276,12 @@ impl RunStore {
         &self,
         change: impl FnOnce(&mut RunState, &mut NativeRunView) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let mut inner = lock(&self.inner);
-        anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
-        let run_id = inner.view.run_id.clone();
+        let _writer = lock(&self.writer);
+        let run_id = {
+            let inner = lock(&self.inner);
+            anyhow::ensure!(!inner.frozen, SUSPENDED_STORE);
+            inner.view.run_id.clone()
+        };
         let mut committed_view = None;
         let (state, result) = run::update_native(&self.database, &run_id, |state, native| {
             let mut view = view_of(native, state, &run_id)?;
@@ -268,6 +290,7 @@ impl RunStore {
             committed_view = Some(view);
             Ok((columns, result))
         })?;
+        let mut inner = lock(&self.inner);
         inner.state = state;
         if let Some(view) = committed_view {
             inner.view = view;

@@ -67,6 +67,8 @@ export interface AskQuestion {
 export interface SessionInfo {
   id: string
   status: string
+  projectId?: string
+  prompt?: string
   title?: string
   model?: string | null
   templateId?: string | null
@@ -78,7 +80,7 @@ export interface SessionInfo {
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
 }
 
-export type StreamLineKind = 'text' | 'tool' | 'question' | 'result' | 'done'
+export type StreamLineKind = 'user' | 'text' | 'tool' | 'question' | 'result' | 'done'
 
 export interface StreamLine {
   id: number

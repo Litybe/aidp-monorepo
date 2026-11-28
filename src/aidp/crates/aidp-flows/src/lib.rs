@@ -7,6 +7,7 @@ pub mod expr;
 pub mod machine;
 pub mod model;
 pub mod models;
+pub mod policy;
 pub mod template;
 pub mod validate;
 

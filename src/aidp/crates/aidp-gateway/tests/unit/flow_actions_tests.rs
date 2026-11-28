@@ -249,6 +249,33 @@ fn merge_pins_the_head_sha() {
 }
 
 #[test]
+fn merge_adds_ignore_checks_only_when_with_says_true() {
+    let cases = [
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (None, false),
+    ];
+    for (value, expected) in cases {
+        let runner = RecordingRunner::new(EXIT_OK, r#"{"merged":true}"#);
+        let mut with = BTreeMap::from([
+            (WITH_PR.to_string(), json!(PR_NUMBER)),
+            (WITH_SHA.to_string(), json!(SHA)),
+        ]);
+        if let Some(value) = value {
+            with.insert(WITH_IGNORE_CHECKS.to_string(), value);
+        }
+        run_with(
+            registered(BuiltinAction::GhMerge).as_ref(),
+            &runner,
+            TICKET,
+            with,
+        );
+        let args = runner.spawned_args();
+        assert_eq!(args.contains(&FLAG_IGNORE_CHECKS.to_string()), expected);
+    }
+}
+
+#[test]
 fn merge_blocked_by_a_base_conflict_ends_the_step_with_the_conflict_output() {
     let runner = RecordingRunner::new(
         EXIT_OK,
@@ -672,4 +699,70 @@ fn issue_close_closes_the_issue_of_the_ticket() {
         runner.spawned_args()[..3],
         strings(&[VERB_TICKET, VERB_TICKET_CLOSE, TICKET])[..]
     );
+}
+
+#[test]
+fn approvals_check_asks_the_policy_with_the_review_verdict_it_was_given() {
+    let cases = [
+        (Some("done"), Some("pass")),
+        (Some("pass"), Some("pass")),
+        (Some("need-fix"), Some("fail")),
+        (Some("fail"), Some("fail")),
+        (Some("blocked"), None),
+        (None, None),
+    ];
+    for (review, expected) in cases {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let mut with = BTreeMap::from([("pr".to_string(), json!(42))]);
+        if let Some(verdict) = review {
+            with.insert("review".to_string(), json!(verdict));
+        }
+        run_with(
+            registered(BuiltinAction::ApprovalsCheck).as_ref(),
+            &runner,
+            "GH-12",
+            with,
+        );
+        let args = runner.spawned_args();
+        assert!(
+            args.windows(3)
+                .any(|w| w == strings(&["gh", "pr-policy", "42"]).as_slice()),
+            "{review:?}"
+        );
+        let flag = args.iter().position(|argument| argument == "--code-review");
+        assert_eq!(flag.map(|at| args[at + 1].as_str()), expected, "{review:?}");
+    }
+}
+
+#[test]
+fn approvals_check_names_the_commit_the_review_read_when_it_is_given() {
+    for (reviewed, expected) in [
+        (Some("abc123"), Some("abc123")),
+        (Some("  "), None),
+        (None, None),
+    ] {
+        let runner = RecordingRunner::new(EXIT_OK, "{\"auto_merge\":false}");
+        let mut with = BTreeMap::from([
+            ("pr".to_string(), json!(42)),
+            ("review".to_string(), json!("done")),
+        ]);
+        if let Some(sha) = reviewed {
+            with.insert("reviewed_sha".to_string(), json!(sha));
+        }
+        run_with(
+            registered(BuiltinAction::ApprovalsCheck).as_ref(),
+            &runner,
+            "GH-12",
+            with,
+        );
+        let args = runner.spawned_args();
+        let flag = args
+            .iter()
+            .position(|argument| argument == "--reviewed-sha");
+        assert_eq!(
+            flag.map(|at| args[at + 1].as_str()),
+            expected,
+            "{reviewed:?}"
+        );
+    }
 }

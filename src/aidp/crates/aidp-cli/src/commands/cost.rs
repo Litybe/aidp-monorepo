@@ -173,7 +173,7 @@ fn ledger_row(
     run_state: &aidp_core::run::RunState,
     agent: &aidp_core::tokens::AgentUsage,
     repo: &str,
-    pricing_available: bool,
+    prices: &aidp_core::cost::PriceTable,
 ) -> serde_json::Value {
     let stage_state = run_state
         .stages
@@ -195,9 +195,13 @@ fn ledger_row(
     let tier = agent
         .model
         .as_deref()
-        .map_or(aidp_core::cost::ModelTier::Unknown, aidp_core::cost::tier);
-    let cost_usd =
-        pricing_available.then(|| aidp_core::cost::cost_usd(tier.as_str(), &agent.usage, None));
+        .map_or(aidp_core::models::constants::cost::UNKNOWN_TIER, |id| {
+            prices.tier_key(id)
+        });
+    let cost_usd = prices
+        .load_error()
+        .is_none()
+        .then(|| prices.cost_usd(tier, &agent.usage, None));
     serde_json::json!({
         "v": LEDGER_SCHEMA_VERSION,
         "run_id": run_state.run_id,
@@ -245,8 +249,8 @@ fn append_ledger_rows(
         Some(dir) => aidp_core::tokens::scan_run_agents(&dir, workspace, &run_state.run_id),
         None => Vec::new(),
     };
-    let pricing_load_error = aidp_core::cost::load_error();
-    if let Some(reason) = pricing_load_error {
+    let prices = aidp_core::cost::PriceTable::from_env_or_embedded();
+    if let Some(reason) = prices.load_error() {
         diagnostics.push(format!("{COST_LEDGER_PRICING_UNAVAILABLE}: {reason}"));
     }
     let mut file = std::fs::OpenOptions::new()
@@ -255,7 +259,7 @@ fn append_ledger_rows(
         .open(dest)?;
     let mut lines_written: u64 = 0;
     for agent in &agents {
-        let row = ledger_row(run_state, agent, repo, pricing_load_error.is_none());
+        let row = ledger_row(run_state, agent, repo, &prices);
         writeln!(file, "{}", serde_json::to_string(&row)?)?;
         lines_written += 1;
     }
@@ -290,13 +294,29 @@ fn ledger(ctx: &Ctx, run: &str, out: Option<PathBuf>) -> anyhow::Result<CommandO
     Ok(CommandOutput::text(serde_json::to_string_pretty(&summary)?).with_diagnostics(diagnostics))
 }
 
+/// Counts the `\n` bytes of `reader` through its fixed buffer.
+fn count_newlines(mut reader: impl std::io::BufRead) -> usize {
+    let mut count = 0;
+    loop {
+        let Ok(chunk) = reader.fill_buf() else {
+            return count;
+        };
+        let len = chunk.len();
+        if len == 0 {
+            return count;
+        }
+        count += chunk.iter().filter(|byte| **byte == b'\n').count();
+        reader.consume(len);
+    }
+}
+
 /// Rotate the ledger at 20 000 lines by renaming it to `<name>.1` (clobbering
 /// any previous `.1`).
 fn rotate_ledger_if_needed(path: &Path) {
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return;
     };
-    if content.lines().count() < LEDGER_MAX_LINES {
+    if count_newlines(std::io::BufReader::new(file)) < LEDGER_MAX_LINES {
         return;
     }
     let rotated = path.with_extension(match path.extension().and_then(|e| e.to_str()) {

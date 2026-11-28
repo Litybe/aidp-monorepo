@@ -332,3 +332,31 @@ fn rejects_oversized_text_and_bad_status() {
     assert!(manager.add(archived).is_err());
     assert!(manager.add(proposal("T", "ok", &[], 1.5)).is_err());
 }
+
+#[test]
+fn sync_keeps_the_vector_of_an_unchanged_memory() {
+    let store = MemoryStore::open_in_memory().unwrap();
+    let (manager, _) = clocked(&store);
+    let mut first = proposal("Vitesse Rigidbody2D", "Régler la vitesse.", &["GH-1"], 0.9);
+    first.status = MemoryStatus::Active;
+    manager.add(first).unwrap();
+    store
+        .write(|c| {
+            c.execute(
+                "INSERT INTO chunk_vectors (chunk_id, model, dim, vector) SELECT rowid, 'm', 1, x'00' FROM chunks",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let mut second = proposal("Pool d'objets", "Réutiliser les instances.", &["GH-2"], 0.9);
+    second.status = MemoryStatus::Active;
+    manager.add(second).unwrap();
+    let kept: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunk_vectors", [], |r| r.get(0))?))
+        .unwrap();
+    let chunks: i64 = store
+        .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!((kept, chunks), (1, 2));
+}

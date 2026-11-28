@@ -22,7 +22,7 @@ fn a_moved_vault_is_rebound_and_keeps_its_runs_and_markers() {
         run_id: RUN_ID.into(),
         pipeline_id: "dev".into(),
         workspace_root: workspace.path().to_path_buf(),
-        run_dir: run_dir.clone(),
+        run_dir,
         started_at: "2026-01-01T00:00:00+00:00".into(),
         vault_root: Some(old_vault.clone()),
         stages: vec![StageState {

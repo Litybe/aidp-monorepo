@@ -176,6 +176,7 @@ pub fn handle_merge(
         Some(&request.repo),
         &request.expected_head_sha,
         KEEP_BRANCH,
+        false,
     )
     .map_err(route_error)?;
     let store = open_store(ctx);

@@ -94,7 +94,7 @@ impl ProcessRunner for ClaudeProcessRunner {
                     .map_err(|error| std::io::Error::other(error.to_string()))?
                     .into_os_string()
             } else {
-                spec.program.clone().into()
+                aidp_core::program::configured_now(&spec.program).into()
             };
             let mut command = Command::new(program);
             command.args(&spec.args).envs(&spec.envs);

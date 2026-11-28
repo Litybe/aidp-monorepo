@@ -1,6 +1,6 @@
 //! Route `Issue(key)`: ticket page (header, gate, tabs). Port of `aidp-studio/src/pages/issue/**`.
 //! Pure logic lives in `liveness`, `flow`, `unblock`, `merge`, `pr`, `cost`, `ticket`, `util` (unit tested).
-mod actions;
+pub(crate) mod actions;
 mod activity;
 mod cost;
 mod diff_logic;
@@ -17,7 +17,7 @@ pub use pr_tab::board_attention;
 mod tabs;
 mod ticket;
 mod timeline;
-mod unblock;
+pub(crate) mod unblock;
 pub mod util;
 
 use crate::api::types::issue::{IssueFlow, TicketCostSummary, TicketPr};
@@ -132,7 +132,7 @@ impl IssuePage {
                     });
                 }
                 Some(e) => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.colored_label(Tone::Danger.color(), format!("Issue illisible : {e}"));
                         if ui.button("Réessayer").clicked() {
                             cx.store.retry(&format!("tickets/one/{key}/p"));
@@ -393,7 +393,15 @@ impl IssuePage {
                 small(ui, s, false);
             }
         });
-        actions::unblock_block(ui, cx, &mut self.actions, ticket, facts.as_ref(), recovery);
+        actions::unblock_block(
+            ui,
+            cx,
+            &mut self.actions,
+            ticket,
+            facts.as_ref(),
+            flow,
+            recovery,
+        );
         actions::force_move(ui, cx, &mut self.actions, ticket);
         ui.add_space(theme::GAP);
         if let Some(f) = flow {
@@ -429,7 +437,7 @@ fn tab_bar(
     selected: Tab,
     tabs: &[(Tab, Option<&'static str>)],
 ) {
-    let row = ui.horizontal(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (tab, attention) in tabs {
             let r = ui::tab_item(ui, *tab == selected, tab.label(), attention.is_some());

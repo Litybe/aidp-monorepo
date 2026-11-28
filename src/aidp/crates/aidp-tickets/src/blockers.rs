@@ -73,6 +73,60 @@ pub fn in_cycle(key: &str, graph: &BTreeMap<String, Vec<String>>) -> bool {
     false
 }
 
+/// Every key of `graph` that [`in_cycle`] reports, computed once (iterative Tarjan components).
+pub fn cyclic_keys(graph: &BTreeMap<String, Vec<String>>) -> BTreeSet<String> {
+    let mut index_of: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut low: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut on_stack: BTreeSet<&str> = BTreeSet::new();
+    let mut component_stack: Vec<&str> = Vec::new();
+    let mut cyclic = BTreeSet::new();
+    for root in graph.keys() {
+        if index_of.contains_key(root.as_str()) {
+            continue;
+        }
+        let mut work: Vec<(&str, usize)> = vec![(root.as_str(), 0)];
+        while let Some((node, child)) = work.pop() {
+            if child == 0 {
+                let next_index = index_of.len();
+                index_of.insert(node, next_index);
+                low.insert(node, next_index);
+                component_stack.push(node);
+                on_stack.insert(node);
+            }
+            let edges = graph.get(node).map(Vec::as_slice).unwrap_or_default();
+            if let Some(target) = edges.get(child).map(String::as_str) {
+                work.push((node, child + 1));
+                if !index_of.contains_key(target) {
+                    work.push((target, 0));
+                } else if on_stack.contains(target) {
+                    let lowered = low[node].min(index_of[target]);
+                    low.insert(node, lowered);
+                }
+                continue;
+            }
+            if low[node] == index_of[node] {
+                let mut members = Vec::new();
+                while let Some(member) = component_stack.pop() {
+                    on_stack.remove(member);
+                    members.push(member);
+                    if member == node {
+                        break;
+                    }
+                }
+                let self_loop = edges.iter().any(|edge| edge == node);
+                if members.len() > 1 || self_loop {
+                    cyclic.extend(members.into_iter().map(str::to_string));
+                }
+            }
+            if let Some((parent, _)) = work.last() {
+                let lowered = low[parent].min(low[node]);
+                low.insert(parent, lowered);
+            }
+        }
+    }
+    cyclic
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +136,32 @@ mod tests {
             repo: repo.map(str::to_string),
             number,
         }
+    }
+
+    #[test]
+    fn cyclic_keys_equal_in_cycle_for_every_key() {
+        let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (from, to) in [
+            ("a", vec!["b"]),
+            ("b", vec!["c"]),
+            ("c", vec!["a", "d"]),
+            ("t", vec!["a"]),
+            ("s", vec!["s"]),
+            ("d", vec![]),
+        ] {
+            graph.insert(
+                from.to_string(),
+                to.into_iter().map(str::to_string).collect(),
+            );
+        }
+        let cyclic = cyclic_keys(&graph);
+        for key in ["a", "b", "c", "d", "t", "s", "missing"] {
+            assert_eq!(cyclic.contains(key), in_cycle(key, &graph), "{key}");
+        }
+        assert_eq!(
+            cyclic.into_iter().collect::<Vec<_>>(),
+            vec!["a", "b", "c", "s"]
+        );
     }
 
     #[test]
