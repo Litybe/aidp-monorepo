@@ -9,7 +9,7 @@ const SECRET: &str = "sk-router-secret-91c2";
 const INHERITED_API_KEY: &str = "inherited-api-key";
 const HOST_TOKEN: &str = "host-oauth-token";
 const REPLY: &str = "pong from the alias";
-const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"}}}"#;
+const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
 
 fn write_config(ws: &aidp_testkit::TempWorkspace) {
     let directory = ws.child("home").join(".aidp");
@@ -101,4 +101,74 @@ fn provider_without_a_runner_is_refused() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(provider), "{stderr}");
     }
+}
+
+const GEMINI_PROVIDER: &str = "gem";
+const GEMINI_REPLY: &str = "pong from gemini";
+
+#[cfg(unix)]
+fn fake_gemini(ws: &aidp_testkit::TempWorkspace) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let report = ws.child("gemini-seen.txt");
+    let script = ws.child("gemini");
+    let body = format!(
+        "#!/bin/sh\nprompt=$(cat)\nprintf '%s|%s|%s' \"$*\" \"$GOOGLE_GENAI_USE_GCA\" \"$prompt\" > '{}'\necho '{{\"type\":\"init\",\"session_id\":\"s-1\",\"model\":\"pro\"}}'\necho '{{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"{GEMINI_REPLY}\"}}'\necho '{{\"type\":\"result\",\"status\":\"success\",\"stats\":{{\"input_tokens\":3,\"output_tokens\":2,\"cached\":0,\"duration_ms\":5}}}}'\n",
+        report.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (script, report)
+}
+
+/// A gemini entry runs the task through the neutral start/events contract: the reply is printed,
+/// the CLI got the mapped model, the approval mode, the entry env and the task on stdin.
+#[cfg(unix)]
+#[test]
+fn gemini_task_prints_the_reply_through_the_neutral_contract() {
+    let ws = workspace();
+    write_config(&ws);
+    let (script, report) = fake_gemini(&ws);
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &script)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), GEMINI_REPLY);
+    assert_eq!(
+        std::fs::read_to_string(report).unwrap(),
+        "--output-format stream-json --approval-mode auto_edit --model pro|true|ping"
+    );
+}
+
+/// A gemini entry whose CLI is missing fails naming the override variable, and prints no reply.
+#[test]
+fn gemini_task_without_the_cli_names_the_override() {
+    let ws = workspace();
+    write_config(&ws);
+    let empty = ws.child("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let output = aidp(&ws)
+        .env_remove("AIDP_GEMINI_BIN")
+        .env("PATH", &empty)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("AIDP_GEMINI_BIN"));
+    assert!(output.stdout.is_empty());
 }

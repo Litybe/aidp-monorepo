@@ -114,3 +114,31 @@ fn executable_is_resolved_like_the_launch() {
         None
     );
 }
+
+/// New (the gemini side of THEIRS `4b9e53d`): a gemini entry is probed through the file a launch
+/// runs, `AIDP_GEMINI_BIN` winning, a `gemini.cmd` shim included; `AIDP_CLAUDE_BIN` does not leak into it.
+#[test]
+fn a_gemini_entry_is_probed_through_its_own_executable() {
+    let directory = tempfile::tempdir().unwrap();
+    let shim = directory.path().join("gemini.cmd");
+    let launcher = directory.path().join("claude-launcher");
+    std::fs::write(&shim, "x").unwrap();
+    std::fs::write(&launcher, "x").unwrap();
+    let mut config = config_with(CUSTOM_PROVIDER, CUSTOM_PROGRAM);
+    config.entries.insert(
+        "gem".to_string(),
+        ProviderEntry {
+            runner: Some(aidp_agents::ProviderRunner::Gemini),
+            ..ProviderEntry::default()
+        },
+    );
+    let _env = aidp_testkit::EnvGuard::with(&[
+        ("AIDP_GEMINI_BIN", Some(shim.to_str().unwrap())),
+        ("AIDP_CLAUDE_BIN", Some(launcher.to_str().unwrap())),
+        ("PATH", Some("")),
+    ]);
+    let found = aidp_gateway::builtin_providers::provider_executable(&config, "gem", "gemini");
+    assert_eq!(found.as_deref(), Some(shim.as_path()));
+    let claude = aidp_gateway::builtin_providers::provider_executable(&config, "claude", "claude");
+    assert_eq!(claude.as_deref(), Some(launcher.as_path()));
+}
