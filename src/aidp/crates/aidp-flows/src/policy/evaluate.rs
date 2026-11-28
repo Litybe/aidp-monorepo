@@ -1,34 +1,33 @@
 //! Decides what a policy says of a pull request. The strictest verdict of the rules that apply
-//! wins, every seat has to be filled, and Claude approves only when every changed file is covered.
+//! wins, every seat has to be filled, and the AI reviewer approves only when every changed file is covered.
 
 use super::condition::ConditionScope;
 use super::glob::matches_any;
 use super::people::admits;
 use crate::models::constants::policy::{
     NOTE_CONDITION_FALSE, NOTE_NO_FILE, NOTE_NO_RESULT, NOTE_NO_VERDICT, PROTECTED_PATTERNS,
-    TITLE_APPROVED, TITLE_BLOCKED, TITLE_NO_RESULT, TITLE_OBSERVE_PREFIX, TITLE_PASSED_NO_APPROVAL,
-    TITLE_WAITING,
+    TITLE_BLOCKED, TITLE_NO_RESULT, TITLE_OBSERVE_PREFIX, TITLE_WAITING,
 };
 use crate::models::enums::{AiReviewVerdict, ConditionAnswer, PolicyCheck, PolicyMode};
 use crate::models::{
-    ApprovalPolicy, ChangedFile, FileCounts, PolicyDecision, PolicyRule, PolicyVerdict,
+    AiReviewer, ApprovalPolicy, ChangedFile, FileCounts, PolicyDecision, PolicyRule, PolicyVerdict,
     PullRequestFacts, RuleOutcome, SeatOutcome, SeatSet,
 };
 use std::collections::BTreeSet;
 
 /// Accounts filling a seat set: the approvers it admits, plus one author it admits, who needs
 /// no approval of their own pull request.
-fn filled(set: &SeatSet, facts: &PullRequestFacts) -> u32 {
+fn filled(set: &SeatSet, facts: &PullRequestFacts, reviewer: &AiReviewer) -> u32 {
     let mut fillers: BTreeSet<String> = facts
         .approved_by
         .iter()
-        .filter(|account| admits(&set.from, account, facts))
+        .filter(|account| admits(&set.from, account, facts, reviewer))
         .map(|account| account.login.to_ascii_lowercase())
         .collect();
     let author = facts
         .authors
         .iter()
-        .filter(|account| admits(&set.from, account, facts))
+        .filter(|account| admits(&set.from, account, facts, reviewer))
         .map(|account| account.login.to_ascii_lowercase())
         .find(|login| !fillers.contains(login));
     fillers.extend(author);
@@ -67,6 +66,7 @@ fn outcome(
 }
 
 fn title(
+    reviewer: &AiReviewer,
     check: PolicyCheck,
     ai_reviewer_approves: bool,
     no_result: bool,
@@ -80,13 +80,17 @@ fn title(
             let found: u32 = seats.iter().map(|seat| seat.filled).sum();
             format!("{TITLE_WAITING} ({found}/{wanted})")
         }
-        PolicyCheck::Pass if ai_reviewer_approves => TITLE_APPROVED.to_string(),
-        PolicyCheck::Pass => TITLE_PASSED_NO_APPROVAL.to_string(),
+        PolicyCheck::Pass if ai_reviewer_approves => reviewer.approved_title(),
+        PolicyCheck::Pass => reviewer.passed_title(),
     }
 }
 
 /// Evaluates the policy against the facts of one pull request.
-pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDecision {
+pub fn evaluate(
+    policy: &ApprovalPolicy,
+    facts: &PullRequestFacts,
+    reviewer: &AiReviewer,
+) -> PolicyDecision {
     let pull_request = FileCounts::of(facts.files.iter());
     let mut rules = Vec::new();
     let mut seats = Vec::new();
@@ -106,6 +110,7 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
         }
         let scope = ConditionScope {
             facts,
+            reviewer,
             pull_request,
             rule: FileCounts::of(matched.iter().copied()),
         };
@@ -137,7 +142,7 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
         seats.extend(verdict.seats.iter().map(|set| SeatOutcome {
             count: set.count,
             from: set.from.clone(),
-            filled: filled(set, facts),
+            filled: filled(set, facts, reviewer),
         }));
         rules.push(outcome(rule, matched.len(), Some(verdict.ai_review), None));
     }
@@ -170,7 +175,7 @@ pub fn evaluate(policy: &ApprovalPolicy, facts: &PullRequestFacts) -> PolicyDeci
     } else {
         PolicyMode::Enforce
     };
-    let plain_title = title(check, ai_reviewer_approves, no_result, &seats);
+    let plain_title = title(reviewer, check, ai_reviewer_approves, no_result, &seats);
     PolicyDecision {
         mode,
         check,

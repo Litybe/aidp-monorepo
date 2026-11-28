@@ -1,3 +1,4 @@
+mod ai_reviewer;
 mod approval_policy;
 mod catalog;
 mod changed_file;
@@ -24,6 +25,7 @@ mod seat_set;
 mod step;
 mod step_state;
 
+pub use ai_reviewer::AiReviewer;
 pub use approval_policy::ApprovalPolicy;
 pub use catalog::Catalog;
 pub use changed_file::ChangedFile;
