@@ -34,14 +34,6 @@ pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
     builtin_providers(production_runner(), &config).remove(config.default_id())
 }
 
-/// The directories the built-in providers keep inside a repository or worktree.
-pub fn workspace_dirs() -> Vec<String> {
-    builtin_providers(production_runner(), &ProvidersConfig::default())
-        .values()
-        .filter_map(|provider| provider.workspace_dir())
-        .collect()
-}
-
 /// The runner that spawns real agent processes.
 pub fn production_runner() -> Arc<dyn ProcessRunner> {
     Arc::new(ClaudeProcessRunner)

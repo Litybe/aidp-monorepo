@@ -95,6 +95,9 @@ pub trait PrFixHost: Send + Sync {
     /// Names what occupies the workspace, `None` when it is free.
     fn busy_holder(&self, workspace_key: &str) -> Option<String>;
 
+    /// The directories the registered providers keep inside a worktree.
+    fn workspace_dirs(&self) -> Vec<String>;
+
     /// Refuses a head branch the session may not be allowed to push.
     fn validate_push_branch(&self, branch: &str) -> Result<(), String>;
 
@@ -132,6 +135,10 @@ struct SessionsHost {
 impl PrFixHost for SessionsHost {
     fn busy_holder(&self, workspace_key: &str) -> Option<String> {
         self.sessions.workspace_holder(workspace_key)
+    }
+
+    fn workspace_dirs(&self) -> Vec<String> {
+        self.sessions.workspace_dirs()
     }
 
     fn validate_push_branch(&self, branch: &str) -> Result<(), String> {
@@ -451,6 +458,7 @@ fn finish_fix(
     bus: &Bus,
     github: &Arc<dyn PrFixGithub>,
     tracking: &FixTracking,
+    provider_dirs: &[String],
     outcome: SessionOutcome,
 ) {
     let mut event = event_for(tracking, PrFixPhase::Ended);
@@ -480,6 +488,7 @@ fn finish_fix(
                 &tracking.project_path,
                 &tracking.worktree,
                 tracking.number,
+                provider_dirs,
             )
             .map_err(|error| warn!("pr worktree kept: {error}"))
             .is_ok();
@@ -657,9 +666,20 @@ pub fn fix_pull_request(
         ports.bus.clone(),
         ports.github.clone(),
     );
+    let provider_dirs = ports.host.workspace_dirs();
     ports.host.on_end(
         &started.id,
-        Box::new(move |outcome| finish_fix(&runner, &sleeper, &bus, &github, &tracking, outcome)),
+        Box::new(move |outcome| {
+            finish_fix(
+                &runner,
+                &sleeper,
+                &bus,
+                &github,
+                &tracking,
+                &provider_dirs,
+                outcome,
+            )
+        }),
     );
     serde_json::to_value(PrFixResponse {
         session_id: started.id,

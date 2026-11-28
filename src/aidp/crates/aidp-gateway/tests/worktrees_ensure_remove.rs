@@ -346,3 +346,32 @@ fn branches_and_branch_worktree_create() {
     assert!(PathBuf::from(existing["path"].as_str().unwrap()).exists());
     assert_eq!(create("bad..name").status(), 400);
 }
+
+/// A default provider that does not resolve is a config error, never another worktree directory.
+#[test]
+fn branch_worktree_create_surfaces_an_unresolvable_default_provider() {
+    let home = TempWorkspace::new("gw-wt-home");
+    fs::create_dir_all(home.path().join(AIDP_DIR)).unwrap();
+    fs::write(
+        home.path().join(AIDP_DIR).join("config.json"),
+        r#"{"providers":{"default":"fake"}}"#,
+    )
+    .unwrap();
+    let home_path = home.path().to_str().unwrap().to_string();
+    let _home = EnvGuard::with(&[
+        ("HOME", Some(home_path.as_str())),
+        ("USERPROFILE", Some(home_path.as_str())),
+    ]);
+    let fixture = Fixture::start(None);
+    let response = ureq::post(&format!(
+        "http://127.0.0.1:{}{API_BASE}/worktrees/create",
+        fixture.port
+    ))
+    .send_json(
+        serde_json::json!({"path": fixture.project.to_str().unwrap(), "branch": "feat/x", "base": null}),
+    )
+    .unwrap_or_else(|error| error.into_response().unwrap());
+    assert_eq!(response.status(), 503);
+    assert!(!fixture.project.join(AIDP_DIR).join("worktrees").exists());
+    assert!(!fixture.project.join(".claude").join("worktrees").exists());
+}

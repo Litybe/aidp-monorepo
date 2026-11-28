@@ -2793,6 +2793,7 @@ impl Dispatcher {
             project_path,
             path,
             key,
+            &self.sessions.workspace_dirs(),
         );
         match result {
             Ok(removed) => {
