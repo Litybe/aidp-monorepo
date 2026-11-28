@@ -65,3 +65,11 @@ pub const STATE_TICKET_KEY: &str = "ticket";
 pub const LEGACY_KIND_FLOW: &str = "flow";
 /// Keeps the original text of a legacy file next to the row imported from it.
 pub const RECORD_LEGACY_DOCUMENT: &str = "INSERT OR REPLACE INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)";
+/// Final flows last changed before `?1` whose detail is not purged yet, oldest first; `flows_purgeable` serves it.
+pub const SELECT_PURGEABLE_FLOWS: &str = "SELECT repo, key FROM flows WHERE is_active = 0 AND detail_purged = 0 AND updated_at < ?1 ORDER BY updated_at LIMIT ?2";
+/// Drops the frozen definition of a flow; its ticket snapshot stays.
+pub const PURGE_FLOW_DEFINITION: &str =
+    "UPDATE flow_cold SET def = NULL WHERE flow = (SELECT num FROM flows WHERE key = ?1)";
+pub const DELETE_FLOW_JOURNAL: &str = "DELETE FROM flow_journal WHERE key = ?1";
+pub const MARK_FLOW_PURGED: &str = "UPDATE flows SET detail_purged = 1 WHERE key = ?1";
+pub const SELECT_FLOW_PURGED: &str = "SELECT detail_purged FROM flows WHERE key = ?1";

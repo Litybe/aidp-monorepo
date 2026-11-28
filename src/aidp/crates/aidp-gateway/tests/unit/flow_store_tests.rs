@@ -390,3 +390,106 @@ fn a_database_from_before_the_cold_table_migrates_and_loads_its_flows() {
         .ok();
     assert_eq!(store.load_state(REPO, KEY).unwrap(), saved);
 }
+
+const CUTOFF: &str = "2026-02-01T00:00:00Z";
+const LONG_AGO: &str = "2026-01-01T00:00:00Z";
+const RECENT: &str = "2026-03-01T00:00:00Z";
+
+fn journal_line(text: &str) -> JournalLine {
+    JournalLine {
+        at: NOW.to_string(),
+        line: text.to_string(),
+        actor: None,
+        id: None,
+    }
+}
+
+#[test]
+fn only_old_final_flows_lose_their_definition_journal_and_reports() {
+    let root = TempWorkspace::new("flow-store-purge");
+    let store = store(&root);
+    let cases = [
+        ("OLD-DONE", FlowStatus::Done, LONG_AGO),
+        ("OLD-ABORTED", FlowStatus::Aborted, LONG_AGO),
+        ("OLD-FAILED", FlowStatus::Failed, LONG_AGO),
+        ("NEW-DONE", FlowStatus::Done, RECENT),
+    ];
+    for (key, status, at) in cases {
+        let mut saved = defined_state(key, "delivery", 3);
+        saved.status = status;
+        store.save_state(REPO, &saved, at).unwrap();
+        store.append_journal(REPO, key, &journal_line("started"));
+        store.write_report(REPO, key, "report").unwrap();
+    }
+
+    let purged = store.purge_details(CUTOFF, 10).unwrap();
+
+    assert_eq!(purged, vec!["OLD-DONE", "OLD-ABORTED"]);
+    for key in ["OLD-DONE", "OLD-ABORTED"] {
+        let loaded = store.load_state(REPO, key).unwrap();
+        assert_eq!(loaded.def.id, "delivery");
+        assert!(loaded.def.steps.is_empty());
+        assert_eq!(loaded.ticket["summary"], "A ticket");
+        assert!(store.read_journal(REPO, key).is_empty());
+        assert!(!store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
+        assert!(store.detail_purged(key));
+        assert_eq!(store.index_get(key).unwrap().status, store_status(key));
+    }
+    for key in ["OLD-FAILED", "NEW-DONE"] {
+        assert_eq!(store.load_state(REPO, key).unwrap().def.steps.len(), 3);
+        assert_eq!(store.read_journal(REPO, key).len(), 1);
+        assert!(store.flow_dir(REPO, key).join(REPORTS_DIR).exists());
+        assert!(!store.detail_purged(key));
+    }
+    assert!(store.purge_details(CUTOFF, 10).unwrap().is_empty());
+}
+
+fn store_status(key: &str) -> FlowStatus {
+    if key == "OLD-DONE" {
+        FlowStatus::Done
+    } else {
+        FlowStatus::Aborted
+    }
+}
+
+#[test]
+fn a_purge_takes_at_most_its_limit_oldest_first() {
+    let root = TempWorkspace::new("flow-store-purge-limit");
+    let store = store(&root);
+    for (key, at) in [
+        ("B", "2026-01-02T00:00:00Z"),
+        ("A", LONG_AGO),
+        ("C", "2026-01-03T00:00:00Z"),
+    ] {
+        store
+            .save_state(REPO, &state(key, FlowStatus::Done), at)
+            .unwrap();
+    }
+    assert_eq!(store.purge_details(CUTOFF, 2).unwrap(), vec!["A", "B"]);
+    assert_eq!(store.purge_details(CUTOFF, 2).unwrap(), vec!["C"]);
+}
+
+#[test]
+fn a_purged_flow_resaved_by_the_daemon_stays_purged_and_a_new_run_brings_its_definition_back() {
+    let root = TempWorkspace::new("flow-store-purge-resave");
+    let store = store(&root);
+    let mut finished = defined_state(KEY, "delivery", 3);
+    finished.status = FlowStatus::Done;
+    store.save_state(REPO, &finished, LONG_AGO).unwrap();
+    store.purge_details(CUTOFF, 10).unwrap();
+
+    let mut marked = store.load_state(REPO, KEY).unwrap();
+    marked.effects_applied.insert("released".to_string());
+    store.save_state(REPO, &marked, RECENT).unwrap();
+    assert!(store.detail_purged(KEY));
+    assert_eq!(stored_cold_def(&store, KEY), None);
+    assert_eq!(
+        store.load_state(REPO, KEY).unwrap().ticket["summary"],
+        "A ticket"
+    );
+
+    let rerun = defined_state(KEY, "delivery", 5);
+    store.save_state(REPO, &rerun, RECENT).unwrap();
+    assert!(!store.detail_purged(KEY));
+    assert_eq!(store.load_state(REPO, KEY).unwrap(), rerun);
+}
