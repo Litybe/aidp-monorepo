@@ -126,3 +126,17 @@ fn transition_of_unknown_session_is_none() {
         None
     );
 }
+
+/// An update that changes nothing performs no write; one that changes a field does.
+#[test]
+fn update_writes_only_when_the_record_changed() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let record = manager.snapshot(&id).unwrap();
+    crate::session_db::save(&manager.database, &record).unwrap();
+    let (_, writes) = manager.database.io_counts();
+    manager.update(&id, |_| {});
+    assert_eq!(manager.database.io_counts().1, writes);
+    manager.update(&id, |record| record.unread = !record.unread);
+    assert_eq!(manager.database.io_counts().1, writes + 1);
+}

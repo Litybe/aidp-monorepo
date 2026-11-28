@@ -1385,18 +1385,26 @@ impl SessionManager {
         }
     }
 
-    /// Mutate a record, then persist it, all under the index lock so saves keep mutation order.
+    fn save_unless_unchanged(&self, rec: &SessionRecord, before: Option<String>) {
+        if before.is_none() || serde_json::to_string(rec).ok() != before {
+            self.save(rec);
+        }
+    }
+
+    /// Mutate a record, then persist it unless the closure left it unchanged, all under the index lock so saves keep mutation order.
     fn update<R>(&self, id: &str, f: impl FnOnce(&mut SessionRecord) -> R) -> Option<R> {
         let result = {
             let mut idx = lock(&self.index);
             if let Some(rec) = idx.get_mut(id) {
+                let before = serde_json::to_string(rec).ok();
                 let result = f(rec);
-                self.save(rec);
+                self.save_unless_unchanged(rec, before);
                 result
             } else {
                 let mut rec = crate::session_db::get(&self.database, id)?;
+                let before = serde_json::to_string(&rec).ok();
                 let result = f(&mut rec);
-                self.save(&rec);
+                self.save_unless_unchanged(&rec, before);
                 result
             }
         };
