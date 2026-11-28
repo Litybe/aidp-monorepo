@@ -2369,6 +2369,7 @@ fn it_a_failed_end_restore_is_journaled_once_held_in_the_test_lane_and_retried()
             .filter(|line| line.line.contains("git.restore failed"))
             .count()
     };
+    wait_for("the failure line", || failures(&engine) == 1);
     assert_eq!(failures(&engine), 1);
     // The ended run still occupies the test checkout.
     assert_eq!(engine.lane_load().1.values().sum::<usize>(), 1);
