@@ -134,7 +134,7 @@ In a Unity project (the workspace contains `ProjectSettings/ProjectVersion.txt`)
 
 ### State and restart
 
-The run state (the `runs` table of the state database, printed by `aidp run show <id> --json`) has the same shape as in workflow mode, plus `mode: "native"`; the daemon's own view of the run sits in the `runs.native` column of the same row. After a daemon restart:
+The run state (the `runs` table of the state database, printed by `aidp run show <id> --json`) has the same shape as in workflow mode, plus `mode: "native"`; the daemon's own view of the run sits in the `runs.native` column of the same row, without its launch `request`, which is kept in the cold row `run_cold` and joined back on every read. Past the retention period a final run loses its detail (`detailPurged: true`), see [run-state.md](run-state.md) "Storage". After a daemon restart:
 
 - a `done` stage is never replayed;
 - an interrupted stage is relaunched once, with a resume instruction;

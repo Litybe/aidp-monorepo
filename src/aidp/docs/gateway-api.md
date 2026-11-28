@@ -2381,7 +2381,7 @@ The daemon executes a v7 run itself, one stage per session, with no Claude Workf
 | Route | Body | Answer |
 |---|---|---|
 | `POST /api/runs` | `{projectId, templateId, inputs, target?, workspace?, provider?, providerByRole?, autonomous?, autoApproveGates?, vault?, noVault?}` | `201 {runId}`. `workspace` is the absolute directory the run works in (the project checkout when absent); a relative one is `400`. `providerByRole` maps agent roles to provider ids, before falling back to `provider`. |
-| `GET /api/runs/:id` | | The run: status, stages, current gate |
+| `GET /api/runs/:id` | | The run: status, stages, current gate. A final run older than the retention period adds `detailPurged: true` and an empty `request`; `cancel`, `retry`, `skip` and `approve` on it answer `409` |
 | `GET /api/runs/:id/files` | | `200` bare array `[{ path, size, kind, stage }]` of every regular file under the run directory, recursive. `path` is relative to the run directory and `/`-separated, `kind` is `md`, `json`, `png`, `gif` or `other` (by extension), `stage` is the first directory of the path (`""` for a file at the root). Sorted by `stage` then `path`, capped at 2 000 entries; symbolic links are skipped. `404` unknown run. |
 | `GET /api/runs/:id/files/*path` | | `200` the raw file, read-only. `Content-Type` from the UI MIME table (plus `text/markdown` for `.md`, `text/plain` for `.yaml`/`.yml`), `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `404` for a missing file, a directory, `..`, an encoded separator, a drive mark, or a path crossing a symbolic link; `413` above 20 MiB. |
 | `POST /api/runs/:id/cancel` | | `200 {ok: true}` |
