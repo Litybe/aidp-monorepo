@@ -18,6 +18,15 @@ pub struct HeldScript {
 }
 
 impl HeldScript {
+    /// A process that prints `stdout`, then exits with `exit_code` at once.
+    pub fn ending(stdout: &str, exit_code: i32) -> Self {
+        Self {
+            stdout: stdout.as_bytes().to_vec(),
+            exit_code,
+            hold: false,
+        }
+    }
+
     /// A process that prints `stdout`, then stays alive until it is killed.
     pub fn held(stdout: &str) -> Self {
         Self {
@@ -95,6 +104,10 @@ impl HeldRunner {
             specs: Mutex::new(Vec::new()),
             stdins: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn spawned(&self) -> usize {
+        self.specs.lock().unwrap().len()
     }
 
     /// What the n-th process received on stdin, as text.

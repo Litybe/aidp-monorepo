@@ -10,6 +10,7 @@ pub use crate::models::providers_config::ProvidersConfig;
 use crate::models::routing_config::RoutingConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
+pub const CLAUDE_PROGRAM: &str = "claude";
 pub const GEMINI_PROGRAM: &str = "gemini";
 pub const FAKE_PROVIDER: &str = "fake";
 pub const BUILTIN_PROVIDERS: &[&str] = &[CLAUDE_PROVIDER, FAKE_PROVIDER];

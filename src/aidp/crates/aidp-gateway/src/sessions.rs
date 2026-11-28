@@ -12,6 +12,7 @@ pub use crate::models::enums::OriginKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
 use crate::models::enums::{PermissionMode, SessionEventKind, SessionKind, SessionStatus};
+use crate::models::follow_up::FollowUp;
 use crate::models::routing_state::RoutingState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
@@ -107,6 +108,10 @@ const EVENT_PURGED: &str = "sessions.purged";
 const DEQUEUE_FAILED: &str = "failed";
 const DEQUEUE_STARTED: &str = "started";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
+const SESSION_NOT_RUNNING_MESSAGE: &str = "session not running";
+/// How long a reply waits for the process that ended its turn to exit.
+const PARK_WAIT: Duration = Duration::from_secs(2);
+const PARK_POLL: Duration = Duration::from_millis(5);
 const INTERRUPTED_LOG: &str = "[interrupted by user]\n";
 const SYSTEM_STREAM: &str = "system";
 const NO_RESULT_TEXT: &str = "(no result text)";
@@ -472,6 +477,16 @@ fn load_providers_config() -> ProvidersConfig {
 struct Live {
     /// `None` once the event thread saw the agent exit; cancel is then a no-op.
     handle: Mutex<Option<Arc<dyn AgentControl>>>,
+    /// Set for an interactive session whose provider takes one prompt per process and can resume.
+    follow_up: Option<FollowUp>,
+    /// The process exited after a good turn and the session waits idle for a reply.
+    parked: AtomicBool,
+    /// The owner interrupted the running turn of a follow-up session.
+    interrupted: AtomicBool,
+    /// The session is being cancelled or shut down: no process may be parked.
+    ending: AtomicBool,
+    /// A turn ended since the current process started.
+    turn_ended: AtomicBool,
     events: Mutex<crate::models::EventWindow>,
     last_turn_error: AtomicBool,
     /// `tool_use` ids of `Workflow` blocks, so the matching `tool_result` starts a tail.
@@ -488,9 +503,19 @@ struct Live {
 }
 
 impl Live {
+    fn with_follow_up(mut self, follow_up: Option<FollowUp>) -> Self {
+        self.follow_up = follow_up;
+        self
+    }
+
     fn new(handle: Option<Arc<dyn AgentControl>>) -> Self {
         Live {
             handle: Mutex::new(handle),
+            follow_up: None,
+            parked: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
+            turn_ended: AtomicBool::new(false),
             events: Mutex::new(crate::models::EventWindow::default()),
             last_turn_error: AtomicBool::new(false),
             workflow_tool_uses: Mutex::new(HashSet::new()),
@@ -1384,6 +1409,146 @@ impl SessionManager {
         }
     }
 
+    /// Runs one agent process to its end, then parks the session for a follow-up or finishes it.
+    fn drive(self: &Arc<Self>, id: &str, live: &Arc<Live>, events: Receiver<AgentEvent>) {
+        let code = self.pump_agent_events(id, live, events);
+        if self.should_park(id, live, code) {
+            self.park(id, live);
+        } else {
+            self.finish(id, live, code);
+        }
+    }
+
+    /// True when the process that exited with `code` leaves the session open: an interrupted or
+    /// successfully ended turn of a session whose provider takes a new process per prompt.
+    fn should_park(&self, id: &str, live: &Live, code: Option<i32>) -> bool {
+        if live.follow_up.is_none()
+            || live.ending.load(Ordering::SeqCst)
+            || self.shutting_down.load(Ordering::SeqCst)
+            || !self
+                .snapshot(id)
+                .is_some_and(|record| record.status == SessionStatus::Running)
+        {
+            return false;
+        }
+        if live.interrupted.swap(false, Ordering::SeqCst) {
+            return true;
+        }
+        code == Some(0)
+            && !live.last_turn_error.load(Ordering::SeqCst)
+            && live.turn_ended.load(Ordering::SeqCst)
+    }
+
+    /// Leaves the session open and idle, as an interactive session between two turns.
+    fn park(self: &Arc<Self>, id: &str, live: &Arc<Live>) {
+        live.last_turn_error.store(false, Ordering::SeqCst);
+        live.parked.store(true, Ordering::SeqCst);
+        if live.ending.load(Ordering::SeqCst) && live.parked.swap(false, Ordering::SeqCst) {
+            self.finish(id, live, None);
+        }
+    }
+
+    /// Ends a parked session: nothing runs, so nothing else will finish it.
+    fn finish_parked(self: &Arc<Self>, id: &str, live: &Arc<Live>) {
+        if live.parked.swap(false, Ordering::SeqCst) {
+            self.finish(id, live, None);
+        }
+    }
+
+    /// Starts the next turn of a parked session in a new process of its provider, resuming the
+    /// provider session with `message` as the prompt.
+    fn continue_turn(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        message: &UserMessage,
+    ) -> anyhow::Result<()> {
+        use crate::models::constants::session_follow_up::TURN_RUNNING;
+        let Some(follow_up) = &live.follow_up else {
+            return Err(AgentError::UnsupportedControl.into());
+        };
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(crate::session_error::SessionError::ShuttingDown.into());
+        }
+        if !live.parked.swap(false, Ordering::SeqCst) {
+            bail!(TURN_RUNNING);
+        }
+        let started = self.start_follow_up_turn(id, live, follow_up, message);
+        if started.is_err() {
+            live.parked.store(true, Ordering::SeqCst);
+        }
+        started
+    }
+
+    fn start_follow_up_turn(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        follow_up: &FollowUp,
+        message: &UserMessage,
+    ) -> anyhow::Result<()> {
+        use crate::models::constants::session_follow_up::NO_PROVIDER_SESSION;
+        if !message.images.is_empty() {
+            return Err(AgentError::UnsupportedControl.into());
+        }
+        let session_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider_session().map(str::to_string))
+            .ok_or_else(|| anyhow!(NO_PROVIDER_SESSION))?;
+        let mut spec = follow_up.spec.clone();
+        spec.prompt = message.text.clone().unwrap_or_default();
+        spec.session_id = Some(session_id);
+        let (control, events) = self.launch_agent(&follow_up.provider, spec)?;
+        live.turn_ended.store(false, Ordering::SeqCst);
+        live.last_turn_error.store(false, Ordering::SeqCst);
+        live.interrupted.store(false, Ordering::SeqCst);
+        *lock(&live.handle) = Some(control);
+        if live.ending.load(Ordering::SeqCst) || self.shutting_down.load(Ordering::SeqCst) {
+            Self::cancel_agent(live)?;
+        }
+        let (manager, live, id) = (self.clone(), live.clone(), id.to_string());
+        thread::spawn(move || manager.drive(&id, &live, events));
+        Ok(())
+    }
+
+    /// Sends `message` to the agent: to its running process, or to a new one when the session is
+    /// parked between two turns of a provider that takes one prompt per process.
+    fn deliver_message(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        message: &UserMessage,
+    ) -> anyhow::Result<()> {
+        if live.follow_up.is_some() {
+            self.wait_until_parked(id, live)?;
+            return self.continue_turn(id, live, message);
+        }
+        Self::input_handle(live)?.send_message(message)?;
+        Ok(())
+    }
+
+    /// Waits for a process that already ended its turn, or was interrupted, to exit and park;
+    /// a session still on its turn is refused. The owner can reply as soon as the turn ends.
+    fn wait_until_parked(&self, id: &str, live: &Live) -> anyhow::Result<()> {
+        let settling = |live: &Live| {
+            live.turn_ended.load(Ordering::SeqCst) || live.interrupted.load(Ordering::SeqCst)
+        };
+        let deadline = std::time::Instant::now() + PARK_WAIT;
+        while !live.parked.load(Ordering::SeqCst) {
+            if !settling(live) {
+                bail!(crate::models::constants::session_follow_up::TURN_RUNNING);
+            }
+            if !self.is_running(id) {
+                bail!(SESSION_NOT_RUNNING_MESSAGE);
+            }
+            if std::time::Instant::now() >= deadline {
+                bail!(crate::models::constants::session_follow_up::TURN_RUNNING);
+            }
+            thread::sleep(PARK_POLL);
+        }
+        Ok(())
+    }
+
     /// Asks the live agent to stop; a no-op once it has exited.
     fn cancel_agent(live: &Live) -> anyhow::Result<()> {
         let handle = lock(&live.handle).clone();
@@ -1937,6 +2102,7 @@ impl SessionManager {
     fn on_turn_end(&self, id: &str, live: &Live, report: TurnReport) {
         live.last_turn_error
             .store(report.is_error, Ordering::SeqCst);
+        live.turn_ended.store(true, Ordering::SeqCst);
         let auto_close = self
             .update(id, |r| {
                 r.turns += 1;
@@ -2825,6 +2991,13 @@ impl SessionManager {
             );
             lock(&self.routing).routed.insert(id.clone());
         }
+        let follow_up = {
+            let capabilities = provider.capabilities();
+            (!auto_close && !capabilities.live_input && capabilities.resume).then(|| FollowUp {
+                provider: provider.clone(),
+                spec: agent_spec.clone(),
+            })
+        };
         let (handle, events) = match self.launch_agent(&provider, agent_spec) {
             Ok(launched) => launched,
             Err(error) => {
@@ -2892,7 +3065,7 @@ impl SessionManager {
             tasks: Vec::new(),
         };
         rec.use_plain_paths();
-        let live = Arc::new(Live::new(Some(handle)));
+        let live = Arc::new(Live::new(Some(handle)).with_follow_up(follow_up));
         if let Some(group) = req
             .shared_writer_group
             .as_ref()
@@ -2909,10 +3082,7 @@ impl SessionManager {
 
         {
             let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
-            thread::spawn(move || {
-                let code = mgr.pump_agent_events(&id2, &live2, events);
-                mgr.finish(&id2, &live2, code);
-            });
+            thread::spawn(move || mgr.drive(&id2, &live2, events));
         }
         Ok(Launch::Started(Box::new(rec)))
     }
@@ -3129,11 +3299,11 @@ impl SessionManager {
         lock(&self.live)
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow!("session not running"))
+            .ok_or_else(|| anyhow!(SESSION_NOT_RUNNING_MESSAGE))
     }
 
     /// `{ text }` for a free message, `{ answers: { "<question>": { answer, note? } } }` for a pending gate.
-    pub fn reply(&self, id: &str, body: &Value) -> anyhow::Result<()> {
+    pub fn reply(self: &Arc<Self>, id: &str, body: &Value) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
         let rec = self
             .snapshot(id)
@@ -3216,16 +3386,20 @@ impl SessionManager {
         }
         let text = body["text"].as_str().filter(|t| !t.trim().is_empty());
         if text.is_some() || !image_blocks.is_empty() {
-            Self::input_handle(&live)?.send_message(&UserMessage {
-                text: text.map(str::to_string),
-                images: image_blocks
-                    .iter()
-                    .map(|block| MessageImage {
-                        media_type: block.source.media_type.as_mime().to_string(),
-                        data_base64: block.source.data.clone(),
-                    })
-                    .collect(),
-            })?;
+            self.deliver_message(
+                id,
+                &live,
+                &UserMessage {
+                    text: text.map(str::to_string),
+                    images: image_blocks
+                        .iter()
+                        .map(|block| MessageImage {
+                            media_type: block.source.media_type.as_mime().to_string(),
+                            data_base64: block.source.data.clone(),
+                        })
+                        .collect(),
+                },
+            )?;
             let event = UserMessageEvent {
                 kind: SessionEventKind::UserMessage,
                 text: text.unwrap_or_default().to_string(),
@@ -3240,7 +3414,14 @@ impl SessionManager {
     /// Interrupt the current turn (stream-json control request), keeping the session alive.
     pub fn interrupt(&self, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
-        Self::input_handle(&live)?.interrupt()?;
+        if live.follow_up.is_some() {
+            if !live.parked.load(Ordering::SeqCst) {
+                live.interrupted.store(true, Ordering::SeqCst);
+                Self::cancel_agent(&live)?;
+            }
+        } else {
+            Self::input_handle(&live)?.interrupt()?;
+        }
         self.push_event(
             id,
             &live,
@@ -3249,14 +3430,16 @@ impl SessionManager {
         Ok(())
     }
 
-    pub fn cancel(&self, id: &str) -> anyhow::Result<()> {
+    pub fn cancel(self: &Arc<Self>, id: &str) -> anyhow::Result<()> {
         let live = self.live_of(id)?;
+        live.ending.store(true, Ordering::SeqCst);
         Self::cancel_agent(&live)?;
         self.update(id, |r| r.status = SessionStatus::Cancelled);
+        self.finish_parked(id, &live);
         Ok(())
     }
 
-    pub fn delete(&self, id: &str) -> bool {
+    pub fn delete(self: &Arc<Self>, id: &str) -> bool {
         if self.is_running(id) {
             let _ = self.cancel(id);
         }
@@ -3296,14 +3479,14 @@ impl SessionManager {
 
     /// Mark the manager as shutting down and kill every live child.
     /// Holds the `admission` gate so a just-admitted session is fully registered first.
-    pub fn shutdown(&self) {
+    pub fn shutdown(self: &Arc<Self>) {
         if let Err(error) = self.try_shutdown() {
             warn!(%error, "session manager shutdown could not confirm every agent stopped");
         }
     }
 
     /// Confirms agent cancellation and exit, retaining failed live handles for a retry.
-    pub fn try_shutdown(&self) -> anyhow::Result<()> {
+    pub fn try_shutdown(self: &Arc<Self>) -> anyhow::Result<()> {
         let gate = lock(&self.admission);
         self.shutting_down.store(true, Ordering::SeqCst);
         let ids: Vec<String> = lock(&self.live).keys().cloned().collect();
@@ -3325,6 +3508,7 @@ impl SessionManager {
                             record.ended_at = Some(now_iso());
                         });
                         lock(&live.handle).take();
+                        self.finish_parked(id, live);
                     }
                     Err(error) => {
                         lock(failures).push(format!("{id}: {error}"));

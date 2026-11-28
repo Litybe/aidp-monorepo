@@ -64,9 +64,9 @@ fn claude_command_rejects_non_file_aidp_claude_bin() {
     assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");
 }
 
+/// `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
 #[test]
 fn claude_command_rejects_relative_aidp_claude_bin() {
-    // `Cargo.toml` exists relative to the test cwd, so only the absolute check rejects it.
     let _g = aidp_testkit::EnvGuard::set("AIDP_CLAUDE_BIN", "Cargo.toml");
     let e = claude_command(&[], ".", &[]).unwrap_err().to_string();
     assert!(e.contains("AIDP_CLAUDE_BIN"), "{e}");

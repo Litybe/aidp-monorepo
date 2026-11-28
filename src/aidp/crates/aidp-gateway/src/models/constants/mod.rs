@@ -47,6 +47,7 @@ pub mod remote_sessions;
 pub mod runtime_api;
 pub mod session_context;
 pub mod session_events;
+pub mod session_follow_up;
 pub mod session_profile;
 pub mod session_resume;
 pub mod session_sql;

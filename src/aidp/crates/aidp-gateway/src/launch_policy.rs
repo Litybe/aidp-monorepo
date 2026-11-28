@@ -29,7 +29,6 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
         .iter()
         .any(|command| !safe(command))
         || spec.denied_mcp_tools.iter().any(|(server, tools)| {
-            // `*` alone denies every tool of the server.
             !safe(server) || tools.iter().any(|tool| tool != "*" && !safe(tool))
         })
     {

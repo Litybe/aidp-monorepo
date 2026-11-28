@@ -67,3 +67,7 @@ pub trait AgentProvider: Send + Sync {
         Err(AgentError::UnsupportedExternalSession)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_tests.rs"]
+mod tests;

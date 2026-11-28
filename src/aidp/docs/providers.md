@@ -104,7 +104,8 @@ so the settings API reads "builtin" and "fixed runner" from the registry.
    `RunnerRegistration`.
 3. Add one line to `RunnerRegistry::builtin()`: `.register(MyProvider::registration())`.
 4. Declare its `Capabilities` honestly: `live_input` decides whether a follow-up reaches the running
-   process; `resume` makes a follow-up possible without it.
+   process; `resume` makes a follow-up possible without it (see
+   [Follow-ups without live input](#follow-ups-without-live-input)).
 
 No engine code names the runner.
 
@@ -263,13 +264,39 @@ Native autonomous stages carry the autonomous deny list: a Gemini entry meant fo
 ```
 
 Capabilities declared: structured output and resume. No native skills, no hooks, no permission host
-(an agent cannot ask the owner a question or have a permission request answered, and a session takes no
-follow-up message: it is one turn, resumed by a new session), and no cost (tokens are counted, the cost
+(an agent cannot ask the owner a question or have a permission request answered, and it takes no message
+while it runs: an interactive session continues in a new process, see
+[Follow-ups without live input](#follow-ups-without-live-input)), and no cost (tokens are counted, the cost
 stays empty). The effort and the USD budget of a launch are ignored.
 
 A launch that carries MCP definitions (`mcpConfigId`, `mcpServers`, `strictMcpConfig`) or deny rules
 (`deniedShellCommands`, `deniedMcpTools`) is refused on a Gemini provider rather than run without
 them; the opt-in does not lift this. The system prompt cannot be appended, so a persona is placed in front of the prompt.
+
+## Follow-ups without live input
+
+A provider that declares `live_input: false` and `resume: true` (the Gemini runner) cannot take a message
+while its process runs, but a conversation still continues from the UI. The engine does this for every such
+provider, never by name:
+
+- An interactive session (`autoClose` false: a UI session, `aidp gateway start --keep-open`) does not finish
+  when its process exits after a good turn. It stays `running` and idle, exactly as an interactive Claude
+  session between two turns: it keeps its slot in the live-session cap and the workspace lane it held, and
+  clients saw the same `turn_end` events.
+- A reply (`POST /api/sessions/:id/reply`, `aidp gateway reply`) starts a new process of the same provider,
+  with the stored launch spec and in the same working directory, except that the prompt is the reply and
+  `session_id` is the stored provider session id. Its events are appended to the same session record; the turn
+  counter, usage and cost accumulate. A reply sent as soon as the `turn_end` arrives waits for the process to
+  exit (two seconds at most).
+- An interrupt stops the running process and keeps the session open. Cancel and daemon shutdown end a parked
+  session like any other.
+- A non-zero exit or an error turn ends the session `failed`, as before. A session that is not interactive
+  (pipeline stages, headless runs, delegation) ends after its one turn.
+- A reply is refused with `400` when a turn is running, when no provider session id was captured, when it
+  carries attachments, and with the typed unsupported error when the provider has neither `live_input`
+  nor `resume`.
+
+Each new process writes its own `init`, so a session shows one `init` system event per turn.
 
 ## Resolution
 

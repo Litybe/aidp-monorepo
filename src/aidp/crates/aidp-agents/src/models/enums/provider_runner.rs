@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::config::{CLAUDE_PROGRAM, GEMINI_PROGRAM};
+
 /// Built-in runner a configured provider id launches its agents on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,8 +17,8 @@ impl ProviderRunner {
     /// The executable this runner launches when its entry names none.
     pub const fn default_program(self) -> &'static str {
         match self {
-            Self::Claude => "claude",
-            Self::Gemini => "gemini",
+            Self::Claude => CLAUDE_PROGRAM,
+            Self::Gemini => GEMINI_PROGRAM,
         }
     }
 

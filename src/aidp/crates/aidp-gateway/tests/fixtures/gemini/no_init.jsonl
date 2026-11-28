@@ -1,0 +1,2 @@
+{"type":"message","timestamp":"2026-11-27T10:00:01.000Z","role":"assistant","content":"No session announced.","delta":true}
+{"type":"result","timestamp":"2026-11-27T10:00:02.000Z","status":"success","stats":{"total_tokens":10,"input_tokens":8,"output_tokens":2,"cached":0,"input":8,"duration_ms":10,"tool_calls":0,"models":{}}}
