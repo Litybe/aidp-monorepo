@@ -54,6 +54,11 @@ pub trait AgentProvider: Send + Sync {
         Err(AgentError::Unsupported(self.id().to_string()))
     }
 
+    /// The restrictions of `spec` this provider launches without enforcing, one line each; the host records them as session warnings.
+    fn unenforced_restrictions(&self, _spec: &AgentSpec) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The command whose success and output tell whether the user is logged in, when it has one.
     fn login_probe_command(&self) -> Option<ProbeCommand> {
         None

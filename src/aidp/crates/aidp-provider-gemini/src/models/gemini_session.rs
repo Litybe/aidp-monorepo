@@ -1,0 +1,24 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex};
+
+use aidp_agents::AgentEvent;
+use aidp_core::process_runner::{ProcessRunner, SpawnedChild};
+
+use super::exit_signal::ExitSignal;
+use super::gemini_turn_state::GeminiTurnState;
+
+/// One Gemini session: the launch it repeats for each message and the state its processes share.
+pub struct GeminiSession {
+    pub(crate) runner: Arc<dyn ProcessRunner>,
+    pub(crate) program: PathBuf,
+    pub(crate) fixed_args: Vec<String>,
+    pub(crate) spec: aidp_agents::AgentSpec,
+    pub(crate) env: BTreeMap<String, String>,
+    pub(crate) events: Sender<AgentEvent>,
+    pub(crate) state: Mutex<GeminiTurnState>,
+    pub(crate) changed: Condvar,
+    pub(crate) child: Mutex<Option<Box<dyn SpawnedChild>>>,
+    pub(crate) exit: ExitSignal,
+}

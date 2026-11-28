@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::constants::provider_config::MISSING_ENV_SOURCE;
 use super::enums::agent_error::AgentError;
 use super::enums::provider_runner::ProviderRunner;
+use super::enums::unenforced_rules::UnenforcedRules;
 
 /// Per-provider settings: executable, fixed args, tier-to-model mapping and, for an alias of a
 /// built-in runner, the runner and the environment its sessions get.
@@ -24,6 +25,9 @@ pub struct ProviderEntry {
     /// Child variable name to the name of a variable of the daemon's environment, read at launch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env_from: BTreeMap<String, String>,
+    /// What a launch carrying restrictions the runner cannot enforce does: refuse (default) or run with a warning.
+    #[serde(default, skip_serializing_if = "UnenforcedRules::is_refuse")]
+    pub unenforced_rules: UnenforcedRules,
 }
 
 impl ProviderEntry {

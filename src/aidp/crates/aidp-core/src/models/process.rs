@@ -16,6 +16,8 @@ pub struct ProcessSpec {
     pub piped_stdout: bool,
     pub piped_stderr: bool,
     pub owned_process_group: bool,
+    /// `program` is a resolved executable: a runner with its own program lookup runs it as given.
+    pub exact_program: bool,
 }
 
 impl ProcessSpec {
