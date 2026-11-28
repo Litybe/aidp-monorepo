@@ -19,6 +19,14 @@ runs not yet settled. `status` is the daemon status of a native run (`pending`, 
 `paused`, `done`, `failed`, `cancelled`), else the verdict of `run::overall_status`; `is_final` is true for
 `done`, `failed` and `cancelled`. `revision` grows by one on every write, from any process. A change to an existing run goes through `run::update`, which re-reads the row, applies a pure closure to the fresh state and writes it back in one IMMEDIATE transaction (the daemon's `RunStore` does the same for the state and the native view), so the daemon and the CLI never overwrite each other. `run::save` replaces a whole row and is only for creating a run, the import and tests.
 
+## Writes and the journal
+
+`runs` is keyed by the integer `num` (migration `0014_run_keys.sql`; `run_id` stays unique and is the foreign key of `run_stages`). Every native status change appends a row to `transitions` (kinds `2` run and `3` stage row, see [native-execution.md](native-execution.md)) in the transaction that stores it.
+
+A write costs few disk pages: `update_native` stores nothing when neither the state nor the view JSON changed (`revision` does not move), and `run_stages` rows are written one by one only when their values changed (a stage that disappeared is deleted). A 12-stage run stepping through begin, settle, a no-op reset and a repeated loop counter went from 48 `runs` updates and 1152 `run_stages` row writes to 25 and 24.
+
+`runs.status` holds two vocabularies. A run with a daemon view stores the `NativeRunStatus` wire value (`pending`, `running`, `waiting_gate`, `paused`, `done`, `failed`, `cancelled`), written by `RunStore` through `columns_of`. A run without one stores `overall_status` of the state (`pending`, `in_progress`, `awaiting_gate`, `paused`, `done`, `failed`), written by `write_run_row` for the CLI and workflow runs; a row with a view keeps the daemon value when the CLI writes it. The journal uses integer codes in both cases.
+
 ## Reading and writing
 
 `aidp_core::run::save` writes the run row and its stage rows in one transaction; `run::load_in` reads by

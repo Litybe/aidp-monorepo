@@ -701,6 +701,7 @@ impl ManagerSessions {
 }
 
 /// A native run as the executor sees it: running until it settles, then ended.
+/// A paused run ends as failed; the retried step resumes it through `resume_paused`.
 pub(crate) fn native_session_state(view: &NativeRunView) -> SessionState {
     match view.status {
         NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate => {
