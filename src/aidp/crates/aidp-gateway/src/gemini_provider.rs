@@ -272,6 +272,7 @@ impl AgentProvider for GeminiProvider {
             structured_output: true,
             resume: true,
             cost_reporting: false,
+            live_input: false,
         }
     }
 

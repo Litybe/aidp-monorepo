@@ -285,3 +285,23 @@ fn the_opt_in_does_not_lift_the_mcp_and_shell_refusals() {
         AgentError::Config(_)
     ));
 }
+
+/// A Gemini run is one prompt per process: it takes no live input and refuses every operation.
+#[test]
+fn a_gemini_run_takes_no_live_input() {
+    let provider = provider_with(UnenforcedRules::default());
+    assert!(!provider.capabilities().live_input);
+    let (_, control) = provider.start(spec(None)).unwrap().into_parts();
+    assert!(matches!(
+        control.send_message(&aidp_agents::UserMessage::default()),
+        Err(AgentError::UnsupportedControl)
+    ));
+    assert!(matches!(
+        control.interrupt(),
+        Err(AgentError::UnsupportedControl)
+    ));
+    assert!(matches!(
+        control.close_input(),
+        Err(AgentError::UnsupportedControl)
+    ));
+}

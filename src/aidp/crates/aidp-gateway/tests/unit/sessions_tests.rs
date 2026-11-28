@@ -2,6 +2,7 @@ use super::*;
 use crate::models::enums::PermissionMode;
 use crate::store::write_json;
 use aidp_testkit::TempWorkspace;
+use std::io::Write;
 
 /// Pause between two probes of a held child's release flag.
 const HELD_CHILD_POLL: Duration = Duration::from_millis(20);
@@ -1024,23 +1025,6 @@ fn start_request_reads_the_workspace_title_and_external_fields() {
 }
 
 #[test]
-fn reply_content_is_bare_text_without_images_and_blocks_with_them() {
-    assert_eq!(
-        serde_json::to_value(reply_content(Some("hi"), &[])).unwrap(),
-        json!("hi")
-    );
-    let blocks = crate::attachments::validate_and_build(&[crate::models::Attachment {
-        media_type: crate::models::enums::ImageMediaType::Png,
-        data_base64: "AAAA".to_string(),
-    }])
-    .expect("valid attachment");
-    let content = serde_json::to_value(reply_content(Some("look"), &blocks)).unwrap();
-    assert_eq!(content[0]["type"], "text");
-    assert_eq!(content[1]["type"], "image");
-    assert_eq!(content.as_array().map(Vec::len), Some(2));
-}
-
-#[test]
 fn a_plan_session_starts_beside_a_running_writer() {
     let (_workspace, manager, project_id, _runner) = held_manager("gw-plan-lane");
     let writer = manager
@@ -1500,16 +1484,7 @@ fn running_session_with_events(
     count: usize,
 ) -> (Arc<SessionManager>, Arc<Live>, String) {
     let manager = manager_in(workspace);
-    let live = Arc::new(Live {
-        stdin: Mutex::new(None),
-        handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
-        last_turn_error: AtomicBool::new(false),
-        workflow_tool_uses: Mutex::new(HashSet::new()),
-        workflow_runs: Mutex::new(HashSet::new()),
-        workflow_stop: Arc::new(AtomicBool::new(false)),
-        permission_requests: Mutex::new(std::collections::VecDeque::new()),
-    });
+    let live = Arc::new(Live::new(None));
     let id = "live-1".to_string();
     let mut record = sample_record();
     record.id = id.clone();

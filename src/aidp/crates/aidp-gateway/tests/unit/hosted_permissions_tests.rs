@@ -53,7 +53,6 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
     lock(&manager.index).insert(session_id.clone(), record);
     let input = serde_json::from_str::<Value>(REQUEST).unwrap()[REQUEST_FIELD][INPUT_FIELD].clone();
     let writer = RecordingWriter::default();
-    let (_, receiver) = std::sync::mpsc::channel();
     let control = ClaudeControl {
         child: Arc::new(Mutex::new(None)),
         stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
@@ -67,16 +66,7 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
             (NEXT_REQUEST_ID.to_string(), input.clone()),
         ]))),
     };
-    let live = Arc::new(Live {
-        stdin: Mutex::new(Some(Box::new(writer.clone()))),
-        handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
-        events: Mutex::new(crate::models::EventWindow::default()),
-        last_turn_error: AtomicBool::new(false),
-        workflow_tool_uses: Mutex::new(HashSet::new()),
-        workflow_runs: Mutex::new(HashSet::new()),
-        workflow_stop: Arc::new(AtomicBool::new(false)),
-        permission_requests: Mutex::new(std::collections::VecDeque::new()),
-    });
+    let live = Arc::new(Live::new(Some(Arc::new(control))));
     lock(&manager.live).insert(session_id.clone(), live.clone());
     for request_id in [REQUEST_ID, NEXT_REQUEST_ID] {
         manager.queue_permission_request(
@@ -208,16 +198,16 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
     let session_id = record.id.clone();
     lock(&manager.index).insert(session_id.clone(), record);
     let writer = RecordingWriter::default();
-    let live = Arc::new(Live {
-        stdin: Mutex::new(Some(Box::new(writer.clone()))),
-        handle: Mutex::new(None),
-        events: Mutex::new(crate::models::EventWindow::default()),
-        last_turn_error: AtomicBool::new(false),
-        workflow_tool_uses: Mutex::new(HashSet::new()),
-        workflow_runs: Mutex::new(HashSet::new()),
-        workflow_stop: Arc::new(AtomicBool::new(false)),
-        permission_requests: Mutex::new(std::collections::VecDeque::new()),
-    });
+    let live = Arc::new(Live::new(Some(Arc::new(ClaudeControl {
+        child: Arc::new(Mutex::new(None)),
+        stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        exit: Arc::new(ExitSignal {
+            reason: Mutex::new(None),
+            ended: Condvar::new(),
+        }),
+        permissions: Arc::new(Mutex::new(BTreeMap::new())),
+    }))));
     lock(&manager.live).insert(session_id.clone(), live.clone());
     for line in stream.lines() {
         let mut message_changed = false;
@@ -302,7 +292,6 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         let input =
             serde_json::from_str::<Value>(REQUEST).unwrap()[REQUEST_FIELD][INPUT_FIELD].clone();
         let writer = RecordingWriter::default();
-        let (_, receiver) = std::sync::mpsc::channel();
         let control = ClaudeControl {
             child: Arc::new(Mutex::new(None)),
             stdin: Arc::new(Mutex::new(Some(Box::new(writer.clone())))),
@@ -318,16 +307,7 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
         };
         let control_cancelled = control.cancelled.clone();
         let control_exit = control.exit.clone();
-        let live = Arc::new(Live {
-            stdin: Mutex::new(Some(Box::new(writer.clone()))),
-            handle: Mutex::new(Some(AgentHandle::new(receiver, Box::new(control)))),
-            events: Mutex::new(crate::models::EventWindow::default()),
-            last_turn_error: AtomicBool::new(false),
-            workflow_tool_uses: Mutex::new(HashSet::new()),
-            workflow_runs: Mutex::new(HashSet::new()),
-            workflow_stop: Arc::new(AtomicBool::new(false)),
-            permission_requests: Mutex::new(std::collections::VecDeque::new()),
-        });
+        let live = Arc::new(Live::new(Some(Arc::new(control))));
         let cancelled = control_cancelled;
         let exit = control_exit;
         lock(&manager.live).insert(session_id.clone(), live.clone());

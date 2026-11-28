@@ -11,18 +11,19 @@ use std::time::Duration;
 
 use aidp_agents::{
     AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason, PermissionPolicy,
+    ExitReason, PermissionPolicy, QuestionAnswer, UserMessage,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use serde_json::Value;
 
 use crate::claude_events::{claude_line_events, permission_entry};
+use crate::claude_input::{answer_line, interrupt_line, message_line};
 use crate::models::claude_control::ClaudeControl;
 use crate::models::enums::{
     ControlSubtype, MessageRole, PermissionBehavior, SessionProfile, StreamMessageType,
 };
 use crate::models::exit_signal::ExitSignal;
-pub use crate::models::{ClaudeCodeProvider, ClaudeLaunch, StdinGuard};
+pub use crate::models::ClaudeCodeProvider;
 use crate::models::{
     ControlResponseBody, ControlResponseLine, PermissionDecision, ReplyContent, UserMessageBody,
     UserStreamMessage,
@@ -47,6 +48,7 @@ const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
 const RESUME_FLAG: &str = "--resume";
 const PERSONA_FLAG: &str = "--append-system-prompt";
 const NO_STDOUT_MESSAGE: &str = "no stdout";
+const INITIAL_PROMPT_FAILED: &str = "Failed to send initial prompt: ";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
 const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DENY_MESSAGE: &str = "denied by the gateway";
@@ -341,37 +343,18 @@ impl ExitSignal {
     }
 }
 
-impl StdinGuard {
-    /// Keeps the pipe open after this guard is dropped; the provider's controls still reach it.
-    pub fn detach(mut self) {
-        self.close_on_drop = false;
-    }
-}
-
-impl Write for StdinGuard {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        match lock(&self.cell).as_mut() {
-            Some(writer) => writer.write(buffer),
-            None => Err(std::io::Error::new(
+impl ClaudeControl {
+    fn write_input(&self, line: &str) -> Result<(), AgentError> {
+        let mut guard = lock(&self.stdin);
+        let writer = guard.as_mut().ok_or_else(|| {
+            AgentError::Io(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 INPUT_CLOSED_MESSAGE,
-            )),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match lock(&self.cell).as_mut() {
-            Some(writer) => writer.flush(),
-            None => Ok(()),
-        }
-    }
-}
-
-impl Drop for StdinGuard {
-    fn drop(&mut self) {
-        if self.close_on_drop {
-            lock(&self.cell).take();
-        }
+            ))
+        })?;
+        writer.write_all(line.as_bytes())?;
+        writer.flush()?;
+        Ok(())
     }
 }
 
@@ -396,21 +379,30 @@ impl AgentControl for ClaudeControl {
             .map_err(std::io::Error::other)?
             + "
 ";
-        let mut guard = lock(&self.stdin);
-        let writer = guard.as_mut().ok_or_else(|| {
-            AgentError::Io(std::io::Error::new(
-                std::io::ErrorKind::BrokenPipe,
-                INPUT_CLOSED_MESSAGE,
-            ))
-        })?;
-        writer.write_all(line.as_bytes())?;
-        writer.flush()?;
+        self.write_input(&line)?;
         permissions.remove(id);
         Ok(())
     }
 
     fn wait(&self) -> Result<ExitReason, AgentError> {
         Ok(self.exit.wait())
+    }
+
+    fn send_message(&self, message: &UserMessage) -> Result<(), AgentError> {
+        self.write_input(&message_line(message)?)
+    }
+
+    fn answer_question(&self, answer: &QuestionAnswer) -> Result<(), AgentError> {
+        self.write_input(&answer_line(answer)?)
+    }
+
+    fn interrupt(&self) -> Result<(), AgentError> {
+        self.write_input(&interrupt_line(&crate::ids::new_id())?)
+    }
+
+    fn close_input(&self) -> Result<(), AgentError> {
+        lock(&self.stdin).take();
+        Ok(())
     }
 }
 
@@ -449,9 +441,27 @@ impl ClaudeCodeProvider {
     pub fn new(runner: Arc<dyn ProcessRunner>) -> Self {
         Self { runner }
     }
+}
 
-    /// Starts the session and hands back its stdin so the caller sends the prompts itself.
-    pub fn start_with_stdin(&self, spec: AgentSpec) -> Result<ClaudeLaunch, AgentError> {
+impl AgentProvider for ClaudeCodeProvider {
+    fn id(&self) -> &str {
+        CLAUDE_PROVIDER_ID
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            native_skills: true,
+            hooks: true,
+            permission_host: true,
+            structured_output: true,
+            resume: true,
+            cost_reporting: true,
+            live_input: true,
+        }
+    }
+
+    /// Starts the session and sends `spec.prompt` as its first user message, keeping stdin open.
+    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         let mut args = claude_session_args(&spec)?;
         let mut environment = spec.env.clone();
         if let Some(configuration) = &spec.mcp_configuration {
@@ -477,7 +487,6 @@ impl ClaudeCodeProvider {
             .take_stdout()
             .ok_or_else(|| AgentError::Spawn(NO_STDOUT_MESSAGE.to_string()))?;
         let stdin_cell: StdinCell = Arc::new(Mutex::new(child.take_stdin()));
-        let has_stdin = lock(&stdin_cell).is_some();
         let child_cell: ChildCell = Arc::new(Mutex::new(Some(child)));
         let cancelled = Arc::new(AtomicBool::new(false));
         let exit = Arc::new(ExitSignal::new());
@@ -486,62 +495,35 @@ impl ClaudeCodeProvider {
         let pump_permissions = permissions.clone();
         let (pump_child, pump_cancelled, pump_exit) =
             (child_cell.clone(), cancelled.clone(), exit.clone());
+        let pump_sender = sender.clone();
+        let prompt = spec.prompt;
+        let configuration = spec.mcp_configuration;
         thread::spawn(move || {
             pump(
                 stdout,
-                sender,
+                pump_sender,
                 pump_child,
                 pump_cancelled,
                 pump_exit,
                 pump_permissions,
-                spec.mcp_configuration,
+                configuration,
             )
         });
         let control = ClaudeControl {
             child: child_cell,
-            stdin: stdin_cell.clone(),
+            stdin: stdin_cell,
             cancelled,
             exit,
             permissions,
         };
-        Ok(ClaudeLaunch {
-            handle: AgentHandle::new(receiver, Box::new(control)),
-            stdin: has_stdin.then_some(StdinGuard {
-                cell: stdin_cell,
-                close_on_drop: true,
-            }),
-        })
-    }
-}
-
-impl AgentProvider for ClaudeCodeProvider {
-    fn id(&self) -> &str {
-        CLAUDE_PROVIDER_ID
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            native_skills: true,
-            hooks: true,
-            permission_host: true,
-            structured_output: true,
-            resume: true,
-            cost_reporting: true,
-        }
-    }
-
-    /// Starts the session and sends `spec.prompt` as its first user message.
-    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
-        let prompt = spec.prompt.clone();
-        let launch = self.start_with_stdin(spec)?;
-        if let Some(mut stdin) = launch.stdin {
-            if !prompt.is_empty() {
-                stdin.write_all(user_message_line(&prompt).as_bytes())?;
-                stdin.flush()?;
+        if !prompt.is_empty() && lock(&control.stdin).is_some() {
+            if let Err(error) = control.write_input(&user_message_line(&prompt)) {
+                let _ = sender.send(AgentEvent::InputFailed {
+                    message: format!("{INITIAL_PROMPT_FAILED}{error}"),
+                });
             }
-            stdin.detach();
         }
-        Ok(launch.handle)
+        Ok(AgentHandle::new(receiver, Box::new(control)))
     }
 }
 

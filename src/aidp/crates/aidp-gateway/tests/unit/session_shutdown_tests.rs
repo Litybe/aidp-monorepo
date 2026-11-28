@@ -57,22 +57,9 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
     let id = record.id.clone();
     lock(&manager.index).insert(id.clone(), record);
     let phase = Arc::new(AtomicUsize::new(0));
-    let (_, receiver) = std::sync::mpsc::channel();
-    let live = Arc::new(Live {
-        stdin: Mutex::new(None),
-        handle: Mutex::new(Some(AgentHandle::new(
-            receiver,
-            Box::new(FailingControl {
-                phase: phase.clone(),
-            }),
-        ))),
-        events: Mutex::new(crate::models::EventWindow::default()),
-        last_turn_error: AtomicBool::new(false),
-        workflow_tool_uses: Mutex::new(HashSet::new()),
-        workflow_runs: Mutex::new(HashSet::new()),
-        workflow_stop: Arc::new(AtomicBool::new(false)),
-        permission_requests: Mutex::new(std::collections::VecDeque::new()),
-    });
+    let live = Arc::new(Live::new(Some(Arc::new(FailingControl {
+        phase: phase.clone(),
+    }))));
     lock(&manager.live).insert(id.clone(), live.clone());
     let native = crate::native_runs::NativeRunManager::new(
         crate::native_runs::NativeDeps::new(
