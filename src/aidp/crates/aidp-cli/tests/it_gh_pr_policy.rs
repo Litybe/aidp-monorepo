@@ -36,12 +36,17 @@ const NEEDLE_GRAPHQL: &str = "graphql";
 const NEEDLE_FILES: &str = "pulls/123/files";
 const NEEDLE_POLICY: &str = "contents/.claude/approvals.yml?ref=trunk";
 const NEEDLE_CONTENTS: &str = "contents/";
+const NEEDLE_NEUTRAL_POLICY: &str = "contents/.aidp/approvals.yml?ref=trunk";
+const NEEDLE_NEUTRAL_FOLDER: &str = "contents/.aidp/";
+const NOT_FOUND: &str = "HTTP 404";
+const NEUTRAL_POLICY_PATH: &str = ".aidp/approvals.yml";
 const DEFAULT_BRANCH: &str = "trunk";
 const REFUSED_EXIT: i32 = 1;
 const UPSTREAM_EXIT: i32 = 5;
 const USAGE_EXIT: i32 = 7;
 const AUTO_MERGE_KEY: &str = "auto_merge";
 const CLAUDE_APPROVES_KEY: &str = "claude_approves";
+const AI_REVIEWER_APPROVES_KEY: &str = "ai_reviewer_approves";
 const FOUND_KEY: &str = "found";
 const PATH_KEY: &str = "path";
 const HEAD_SHA_KEY: &str = "head_sha";
@@ -133,6 +138,7 @@ fn gh_with(ws: &TempWorkspace, files: &str, policy: Option<&str>) -> FakeGh {
     let mut gh = FakeGh::new(ws);
     gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
     gh.rule(NEEDLE_FILES, 0, files);
+    gh.rule(NEEDLE_NEUTRAL_FOLDER, REFUSED_EXIT, NOT_FOUND);
     match policy {
         Some(text) => gh.rule(NEEDLE_POLICY, 0, text),
         None => gh.rule(NEEDLE_CONTENTS, REFUSED_EXIT, ""),
@@ -242,4 +248,21 @@ fn a_review_of_another_commit_than_the_head_gives_no_answer() {
         let current = gh.run(&ws, &[CODE_REVIEW_FLAG, PASS, REVIEWED_SHA_FLAG, sha]);
         assert_eq!(stdout_json(&current)[AUTO_MERGE_KEY], true, "{sha}");
     }
+}
+
+/// The neutral policy file wins over the legacy one, and the report says which was read.
+#[test]
+fn the_neutral_policy_file_wins_over_the_legacy_one() {
+    let ws = workspace();
+    let mut gh = FakeGh::new(&ws);
+    gh.rule(NEEDLE_GRAPHQL, 0, &graphql_payload());
+    gh.rule(NEEDLE_FILES, 0, CODE_FILE);
+    gh.rule(NEEDLE_NEUTRAL_POLICY, 0, SOLO_POLICY);
+    gh.rule(NEEDLE_POLICY, 0, BROKEN_POLICY);
+    let report = stdout_json(&gh.run(&ws, &[CODE_REVIEW_FLAG, PASS]));
+    assert_eq!(report[PATH_KEY], NEUTRAL_POLICY_PATH);
+    assert_eq!(report[ERROR_KEY], Value::Null);
+    assert_eq!(report[AUTO_MERGE_KEY], true);
+    assert_eq!(report[AI_REVIEWER_APPROVES_KEY], true);
+    assert_eq!(report[CLAUDE_APPROVES_KEY], true);
 }

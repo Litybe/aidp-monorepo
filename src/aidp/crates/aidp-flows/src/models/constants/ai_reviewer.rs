@@ -12,3 +12,14 @@ pub const LEGACY_KEY_CLAUDE: &str = "claude";
 pub const LEGACY_APPROVES_KEY: &str = "claude_approves";
 /// Legacy JSON key of `ai_review` in a rule outcome: still emitted, still read.
 pub const LEGACY_RULE_KEY: &str = "claude";
+
+/// Legacy policy file names: read after the neutral ones, which win when both exist.
+pub const LEGACY_POLICY_FILE_NAMES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
+/// Legacy protected paths, protected as long as the legacy files are read.
+pub const LEGACY_PROTECTED_PATTERNS: [&str; 5] = [
+    ".claude/approvals.yml",
+    ".claude/approvals.yaml",
+    "**/.claude/approvals.yml",
+    "**/.claude/approvals.yaml",
+    ".claude/classifiers/**",
+];

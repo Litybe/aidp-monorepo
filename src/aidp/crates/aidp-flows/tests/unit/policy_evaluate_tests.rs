@@ -1,5 +1,8 @@
 use super::*;
-use crate::models::constants::ai_reviewer::{DEFAULT_CODE_REVIEW_CHECK, DEFAULT_DIFF_CHECK};
+use crate::models::constants::ai_reviewer::{
+    DEFAULT_CODE_REVIEW_CHECK, DEFAULT_DIFF_CHECK, LEGACY_POLICY_FILE_NAMES,
+    LEGACY_PROTECTED_PATTERNS,
+};
 use crate::models::constants::policy::{
     CODE_REVIEW_FAIL, CODE_REVIEW_PASS, PEOPLE_HUMANS, POLICY_FILE_NAMES, PROTECTED_PATTERNS,
 };
@@ -28,6 +31,14 @@ const LEGACY_RULE_KEY: &str = "claude";
 const REVIEW_CHECK: &str = "claude/code_review";
 const DIFF_CHECK: &str = "claude/diff";
 const POLICY_FILES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
+const NEUTRAL_POLICY_FILES: [&str; 2] = [".aidp/approvals.yml", ".aidp/approvals.yaml"];
+const NEUTRAL_PROTECTED: [&str; 5] = [
+    ".aidp/approvals.yml",
+    ".aidp/approvals.yaml",
+    "**/.aidp/approvals.yml",
+    "**/.aidp/approvals.yaml",
+    ".aidp/classifiers/**",
+];
 const PROTECTED: [&str; 10] = [
     ".claude/approvals.yml",
     ".claude/approvals.yaml",
@@ -112,6 +123,7 @@ fn a_protected_file_is_never_approved_by_claude() {
     for path in [
         ".claude/approvals.yaml",
         "svc/.claude/approvals.yml",
+        ".aidp/approvals.yml",
         "REVIEW.md",
         "docs/CODEOWNERS",
     ] {
@@ -281,8 +293,11 @@ fn titles_and_the_legacy_keys_are_pinned() {
 fn the_default_names_and_paths_are_pinned() {
     assert_eq!(DEFAULT_CODE_REVIEW_CHECK, REVIEW_CHECK);
     assert_eq!(DEFAULT_DIFF_CHECK, DIFF_CHECK);
-    assert_eq!(POLICY_FILE_NAMES, POLICY_FILES);
-    assert_eq!(PROTECTED_PATTERNS, PROTECTED);
+    assert_eq!(LEGACY_POLICY_FILE_NAMES, POLICY_FILES);
+    assert_eq!(POLICY_FILE_NAMES, NEUTRAL_POLICY_FILES);
+    assert_eq!(PROTECTED_PATTERNS[..5], NEUTRAL_PROTECTED);
+    assert_eq!(PROTECTED_PATTERNS[5..], PROTECTED[5..]);
+    assert_eq!(LEGACY_PROTECTED_PATTERNS, PROTECTED[..5]);
 }
 
 fn other_reviewer() -> AiReviewer {
