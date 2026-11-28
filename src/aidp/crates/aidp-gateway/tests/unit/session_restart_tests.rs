@@ -210,3 +210,37 @@ fn a_boot_leaves_final_sessions_alone() {
         assert_eq!(restarted.queue_depth(), 0);
     }
 }
+
+/// The `resumed` flag rides the record through the machine and the database; a second restart orphans.
+#[test]
+fn the_resumed_flag_is_kept_on_the_record_and_blocks_a_second_resume() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let manager = load(&workspace);
+    let mut record = record_of(UI_KIND, |_| {});
+    record.status = SessionStatus::Running;
+    let restarted = SessionEvent::DaemonRestarted { resumable: true };
+    apply_machine(&mut record, restarted).unwrap();
+    assert_eq!(record.status, SessionStatus::Queued);
+    assert!(record.resumed);
+    assert!(record.ended_at.is_none());
+    crate::session_db::save(&manager.database, &record).unwrap();
+    let mut stored = crate::session_db::get(&manager.database, &record.id).unwrap();
+    assert!(stored.resumed);
+    assert_eq!(serde_json::to_value(&stored).unwrap()["resumed"], true);
+    for event in [SessionEvent::Launch, SessionEvent::Started] {
+        apply_machine(&mut stored, event).unwrap();
+        assert!(stored.resumed);
+    }
+    apply_machine(&mut stored, restarted).unwrap();
+    assert_eq!(stored.status, SessionStatus::Orphaned);
+}
+
+/// An ordinary record serializes no `resumed` key.
+#[test]
+fn a_record_that_was_never_resumed_has_no_resumed_key() {
+    let record = record_of(UI_KIND, |_| {});
+    assert!(serde_json::to_value(&record)
+        .unwrap()
+        .get("resumed")
+        .is_none());
+}

@@ -40,6 +40,7 @@ fn session_started_at(started_at: &str) -> SessionRecord {
         exit_code: None,
         claude_session_id: None,
         resumed_from: None,
+        resumed: false,
         cost_usd: None,
         turns: 0,
         last_text: None,
