@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "alpha": { "runner": "claude" },
+    "beta": { "runner": "claude" }
+  },
+  "routing": {
+    "default": ["beta"],
+    "rules": [
+      { "name": "analysis", "when": { "roles": ["analyzer"], "kinds": ["stage"], "stages": ["draft"] }, "use": ["alpha", "beta"] }
+    ]
+  }
+}

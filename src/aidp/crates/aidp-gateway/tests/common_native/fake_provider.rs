@@ -53,6 +53,7 @@ type Decide = dyn Fn(&Call) -> Behaviour + Send + Sync;
 
 /// Provider that plays [`Behaviour`] per launch and records every [`Call`].
 pub struct ScriptedProvider {
+    id: String,
     me: Weak<ScriptedProvider>,
     decide: Box<Decide>,
     plan_json: Option<String>,
@@ -67,7 +68,18 @@ impl ScriptedProvider {
         plan_json: Option<&str>,
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
+        Self::named(PROVIDER_ID, plan_json, decide)
+    }
+
+    /// Like [`ScriptedProvider::new`], reporting `id` as its provider id.
+    #[allow(dead_code)]
+    pub fn named(
+        id: &str,
+        plan_json: Option<&str>,
+        decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|me| ScriptedProvider {
+            id: id.to_string(),
             me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
@@ -92,6 +104,7 @@ impl ScriptedProvider {
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| ScriptedProvider {
+            id: PROVIDER_ID.to_string(),
             me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
@@ -174,7 +187,7 @@ impl ScriptedProvider {
 
 impl AgentProvider for ScriptedProvider {
     fn id(&self) -> &str {
-        PROVIDER_ID
+        &self.id
     }
 
     fn capabilities(&self) -> Capabilities {

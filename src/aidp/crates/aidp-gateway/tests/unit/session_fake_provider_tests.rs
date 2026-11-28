@@ -6,7 +6,7 @@ use crate::bus::Bus;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{ProviderEntry, ProvidersConfig};
+use aidp_agents::{ProviderEntry, ProvidersConfig, RouteRequest};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
 use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
@@ -256,13 +256,13 @@ fn configured_tier_maps_to_the_configured_model() {
             .with_providers_config(tiered_config(Some(FAKE_PROVIDER_ID)))
     });
 
-    let (resolved, model) = tiered
+    let launch = tiered
         .manager
-        .resolve_launch_provider(Some(TIER), None)
+        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default())
         .expect("tier resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(launch.model.as_deref(), Some(CONFIGURED_MODEL));
 }
 
 /// The launch override selects the provider although the config default is another one.
@@ -275,13 +275,13 @@ fn launch_override_selects_the_provider() {
             .with_providers_config(tiered_config(None))
     });
 
-    let (resolved, model) = overridden
+    let launch = overridden
         .manager
-        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID))
+        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID), &RouteRequest::default())
         .expect("override resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(launch.model.as_deref(), Some(CONFIGURED_MODEL));
 }
 
 const HOLD: Duration = Duration::from_secs(60);
@@ -509,4 +509,74 @@ fn full_stream_produces_the_frozen_record_events_and_bus() {
         "actual:\n{}",
         serde_json::to_string_pretty(&actual).unwrap()
     );
+}
+
+const ALPHA_PROVIDER_ID: &str = "alpha";
+const BETA_PROVIDER_ID: &str = "beta";
+const AUTO_CONFIG: &str = include_str!("../fixtures/routing/queued_config.json");
+
+/// New: a queued `auto` launch is routed again when it really starts, so a cooldown begun while it
+/// waited moves it to the next provider, and only the launch that started is logged.
+#[test]
+fn a_queued_auto_launch_is_routed_when_it_starts() {
+    let _settings = SettingsGuard::set_ceiling(1);
+    let (manager, projects, ws) = holding_manager("session_queued_routing");
+    let providers: Vec<_> = [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]
+        .into_iter()
+        .map(|id| {
+            let provider =
+                Arc::new(FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0)).with_id(id));
+            manager.clone().with_provider(id, provider.clone());
+            provider
+        })
+        .collect();
+    let config = ProvidersConfig::from_config_json(&serde_json::from_str(AUTO_CONFIG).unwrap())
+        .expect("config");
+    manager.clone().with_providers_config(config);
+    let auto = |project_id: &str| StartRequest {
+        provider: Some(aidp_agents::models::constants::routing::AUTO_PROVIDER.to_string()),
+        ..start_request(project_id.to_string())
+    };
+
+    let first = started_id(manager.start(auto(&projects[0])).expect("start"));
+    assert_eq!(
+        manager.get(&first).unwrap().provider.as_deref(),
+        Some(ALPHA_PROVIDER_ID)
+    );
+    let Launch::Queued(queued) = manager.start(auto(&projects[1])).expect("start") else {
+        panic!("the second launch must queue at the ceiling");
+    };
+    let decisions_path = crate::routing::decisions_file(&ws.child("state"));
+    assert_eq!(
+        std::fs::read_to_string(&decisions_path)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    manager.start_cooldown(ALPHA_PROVIDER_ID);
+    manager.cancel(&first).expect("cancel");
+    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
+    wait_until(
+        || manager.get(&queued.id).unwrap().status == SessionStatus::Running,
+        "queued launch to run",
+    );
+
+    assert_eq!(
+        manager.get(&queued.id).unwrap().provider.as_deref(),
+        Some(BETA_PROVIDER_ID)
+    );
+    assert_eq!(providers[1].launched().len(), 1);
+    let text = std::fs::read_to_string(&decisions_path).unwrap();
+    let decisions: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|line: &Value| line["event"] == "decision")
+        .collect();
+    let chosen: Vec<&str> = decisions
+        .iter()
+        .map(|line| line["chosen"].as_str().unwrap())
+        .collect();
+    assert_eq!(chosen, [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]);
 }

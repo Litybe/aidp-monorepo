@@ -14,6 +14,8 @@ use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
 use crate::models::enums::{PermissionMode, SessionEventKind, SessionKind, SessionStatus};
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
+use crate::models::launch_provider::LaunchProvider;
+use crate::models::routing_state::RoutingState;
 use crate::models::SessionMachineState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
@@ -33,9 +35,10 @@ use crate::time::{now_iso, now_ms};
 use crate::worktrees;
 use aidp_agents::config::LEGACY_PROVIDER;
 use aidp_agents::identifier::is_safe_identifier;
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
-    resolve_provider, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
-    ExitReason, ProvidersConfig, ResolveRequest,
+    resolve_routed, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
+    ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
 };
 use aidp_core::models::enums::AgentRole;
 use aidp_core::process_runner::ProcessRunner;
@@ -448,6 +451,12 @@ pub struct StartRequest {
     /// Agent provider id overriding every other provider choice for this launch.
     #[serde(default)]
     pub provider: Option<String>,
+    /// Role the routing matrix sees when `provider` is `auto`; a free session is an executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_role: Option<String>,
+    /// Stage the routing matrix sees when `provider` is `auto`; its presence makes the launch a stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_stage: Option<String>,
     pub max_budget_usd: Option<f64>,
     pub origin: Option<Origin>,
     pub automation_id: Option<String>,
@@ -560,9 +569,14 @@ pub struct SessionManager {
     providers: Mutex<BTreeMap<String, Arc<dyn AgentProvider>>>,
     /// Provider defaults and tier-to-model mapping; empty unless injected.
     providers_config: Mutex<ProvidersConfig>,
+    /// Cooldowns, per-provider rate limits and auto-routed sessions, see `session_routing.rs`.
+    routing: Mutex<RoutingState>,
     runtime_environment: Mutex<Option<BTreeMap<String, String>>>,
     mcp_configurations: Arc<crate::models::mcp_configuration_registry::McpConfigurationRegistry>,
 }
+
+#[path = "session_routing.rs"]
+mod session_routing;
 
 /// The checkout of a project, as a workspace.
 fn project_workspace(path: &str) -> Workspace {
@@ -1210,6 +1224,10 @@ impl SessionManager {
             runner.clone(),
             &ProvidersConfig::default(),
         );
+        let seeded_rate_limits = rate_limit
+            .iter()
+            .map(|info| (LEGACY_PROVIDER.to_string(), info.clone()))
+            .collect();
         let manager = Arc::new(SessionManager {
             dir,
             state_dir: state_dir.to_path_buf(),
@@ -1228,6 +1246,11 @@ impl SessionManager {
             runner,
             providers: Mutex::new(providers),
             providers_config: Mutex::new(ProvidersConfig::default()),
+            routing: Mutex::new(RoutingState {
+                cooldowns: crate::routing::load_cooldowns(state_dir, now_ms()),
+                rate_limits: seeded_rate_limits,
+                ..RoutingState::default()
+            }),
             runtime_environment: Mutex::new(None),
             mcp_configurations: Arc::new(Default::default()),
         });
@@ -1363,23 +1386,31 @@ impl SessionManager {
 
     /// The provider a launch that names none runs on.
     pub fn default_provider(&self) -> anyhow::Result<Arc<dyn AgentProvider>> {
-        self.resolve_launch_provider(None, None)
-            .map(|(provider, _)| provider)
+        let route = RouteRequest {
+            role: AgentRole::Executor.as_str().to_string(),
+            ..RouteRequest::default()
+        };
+        self.resolve_launch_provider(None, None, &route)
+            .map(|launch| launch.provider)
     }
 
-    /// The provider and concrete model a launch with model tier `tier` runs on.
+    /// The provider, concrete model and, for `auto`, the matrix decision of a launch with model
+    /// tier `tier`. The decision is only taken here; the launch logs it once it really starts.
     fn resolve_launch_provider(
         &self,
         tier: Option<&str>,
         provider_override: Option<&str>,
-    ) -> anyhow::Result<(Arc<dyn AgentProvider>, Option<String>)> {
+        route: &RouteRequest,
+    ) -> anyhow::Result<LaunchProvider> {
         let request = ResolveRequest {
-            role: AgentRole::Executor.as_str().to_string(),
+            role: route.role.clone(),
             tier: tier.map(str::to_string),
             launch_override: provider_override.map(str::to_string),
             ..ResolveRequest::default()
         };
-        let resolved = resolve_provider(&request, &lock(&self.providers_config))?;
+        let signals = self.routing_signals();
+        let (resolved, decision) =
+            resolve_routed(&request, route, &lock(&self.providers_config), &signals)?;
         let provider = lock(&self.providers)
             .get(&resolved.provider)
             .cloned()
@@ -1387,7 +1418,11 @@ impl SessionManager {
                 name: resolved.provider,
                 origin: resolved.origin,
             })?;
-        Ok((provider, resolved.model))
+        Ok(LaunchProvider {
+            provider,
+            model: resolved.model,
+            decision,
+        })
     }
 
     /// Feeds agent events into the session until it exits; returns the exit code and whether it was cancelled.
@@ -2124,13 +2159,19 @@ impl SessionManager {
                 is_using_overage,
                 five_hour,
                 seven_day,
-            } => self.on_rate_limit(RateLimitInfo {
-                status,
-                is_using_overage,
-                five_hour,
-                seven_day,
-                observed_at: now_ms(),
-            }),
+            } => {
+                let info = RateLimitInfo {
+                    status,
+                    is_using_overage,
+                    five_hour,
+                    seven_day,
+                    observed_at: now_ms(),
+                };
+                if let Some(provider) = self.snapshot(id).and_then(|record| record.provider) {
+                    self.note_provider_rate_limit(&provider, &info);
+                }
+                self.on_rate_limit(info)
+            }
             AgentEvent::Log { line } => {
                 let event = LogSessionEvent {
                     kind: SessionEventKind::Log,
@@ -2442,6 +2483,7 @@ impl SessionManager {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
         let success = code == Some(0) && !err && !cancelled;
+        let quota_error = !cancelled && !success && self.note_session_end(id, code, err);
         let record_exit = |r: &mut SessionRecord| {
             r.exit_code = code;
             r.ended_at.get_or_insert_with(now_iso);
@@ -2461,6 +2503,9 @@ impl SessionManager {
         match moved {
             Some(Err(SessionReject::Illegal)) => {
                 self.release_live(id);
+                if let Some(rec) = self.snapshot(id) {
+                    self.record_outcome(&rec, quota_error);
+                }
                 return;
             }
             Some(Err(_)) => {
@@ -2471,6 +2516,7 @@ impl SessionManager {
         let rec = self.snapshot(id);
         self.release_live(id);
         if let Some(rec) = rec {
+            self.record_outcome(&rec, quota_error);
             let mut d = Self::summary(&rec);
             d["exitCode"] = json!(code);
             d["costUsd"] = json!(rec.cost_usd);
@@ -2876,11 +2922,9 @@ impl SessionManager {
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
                 let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
-                if req
-                    .provider
-                    .as_deref()
-                    .is_some_and(|provider| provider != parent_provider)
-                {
+                if req.provider.as_deref().is_some_and(|provider| {
+                    provider != parent_provider && provider != AUTO_PROVIDER
+                }) {
                     bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
                 }
                 req.provider = Some(parent_provider.to_string());
@@ -2936,9 +2980,30 @@ impl SessionManager {
         if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
             validate_model(m)?;
         }
-        let (provider, launch_model) = self.resolve_launch_provider(
+        let route_request = RouteRequest {
+            role: req
+                .route_role
+                .clone()
+                .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
+            tier: req.model.clone().filter(|model| !model.is_empty()),
+            kind: if req.route_stage.is_some() {
+                RouteKind::Stage
+            } else {
+                RouteKind::Session
+            },
+            template: req.template_id.clone(),
+            stage: req.route_stage.clone(),
+            prompt_chars: req.prompt.as_deref().map_or(0, |text| text.chars().count()),
+            text: req.prompt.clone().unwrap_or_default(),
+        };
+        let LaunchProvider {
+            provider,
+            model: launch_model,
+            decision,
+        } = self.resolve_launch_provider(
             req.model.as_deref().filter(|m| !m.is_empty()),
             req.provider.as_deref().filter(|p| !p.is_empty()),
+            &route_request,
         )?;
         let resume_session_id = match &resuming {
             Some(record) => Some(Self::own_session_id(&provider, record)?),
@@ -3267,7 +3332,34 @@ impl SessionManager {
             allowed_push_branch,
             ..AgentSpec::default()
         };
-        let handle = provider.start(agent_spec)?;
+        if let Some(decision) = &decision {
+            let run_id = req.env.get(crate::models::constants::agent_jobs::ENV_RUN);
+            self.record_decision(
+                &id,
+                &route_request,
+                decision,
+                Some(&id),
+                run_id.map(String::as_str),
+            );
+            lock(&self.routing).routed.insert(id.clone());
+        }
+        let handle = match provider.start(agent_spec) {
+            Ok(handle) => handle,
+            Err(error) => {
+                if decision.is_some() {
+                    lock(&self.routing).routed.remove(&id);
+                    let line = crate::routing::outcome_record(
+                        &id,
+                        provider.id(),
+                        SessionStatus::Failed,
+                        false,
+                        None,
+                    );
+                    crate::routing::append_record(&self.state_dir, &line);
+                }
+                return Err(error.into());
+            }
+        };
         if existing.is_some() {
             let started = self.transition(&id, SessionEvent::Started, |_| {});
             if !matches!(started, Some(Ok(_))) {
