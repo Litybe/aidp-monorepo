@@ -1,5 +1,6 @@
 //! How alive a session looks (port of `liveness.ts`): status + age of the last stream event.
 use crate::format::parse_rfc3339;
+use crate::session_status::{is_final, QUEUED, RUNNING, STARTING, WAITING_USER};
 use crate::ui::Tone;
 
 /// Last event younger than this: the agent is working.
@@ -50,7 +51,7 @@ impl Liveness {
 }
 
 pub struct LivenessInput<'a> {
-    /// `SessionRecord.status`: queued, running, done, failed, cancelled, orphaned.
+    /// `SessionRecord.status`: queued, starting, running, waiting_user, cancelling, done, failed, cancelled, orphaned.
     pub status: Option<&'a str>,
     /// A question is pending, or the last event is an `AskUserQuestion`.
     pub awaiting_reply: bool,
@@ -71,9 +72,10 @@ pub fn liveness_of(i: &LivenessInput) -> Liveness {
     match i.status {
         None => Liveness::Unknown,
         Some("done") => Liveness::Done,
-        Some("queued") => Liveness::Queued,
-        Some("running") if i.awaiting_reply => Liveness::Awaiting,
-        Some("running") => match reference(i) {
+        Some(QUEUED | STARTING) => Liveness::Queued,
+        Some(WAITING_USER) => Liveness::Awaiting,
+        Some(RUNNING) if i.awaiting_reply => Liveness::Awaiting,
+        Some(RUNNING) => match reference(i) {
             None => Liveness::Unknown,
             Some(r) => {
                 let age = i.now - r;
@@ -86,13 +88,14 @@ pub fn liveness_of(i: &LivenessInput) -> Liveness {
                 }
             }
         },
-        Some(_) => Liveness::Failed,
+        Some(s) if is_final(s) => Liveness::Failed,
+        Some(_) => Liveness::Unknown,
     }
 }
 
 /// Milliseconds until `liveness_of` flips by itself (one-shot repaint), `None` when it cannot.
 pub fn next_flip_ms(i: &LivenessInput) -> Option<f64> {
-    if i.status != Some("running") || i.awaiting_reply {
+    if i.status != Some(RUNNING) || i.awaiting_reply {
         return None;
     }
     let age = i.now - reference(i)?;
@@ -147,6 +150,25 @@ mod tests {
         assert_eq!(
             liveness_of(&input(Some("queued"), None, now)),
             Liveness::Queued
+        );
+        assert_eq!(
+            liveness_of(&input(Some("starting"), None, now)),
+            Liveness::Queued
+        );
+        assert_eq!(
+            liveness_of(&input(Some("waiting_user"), Some(now), now)),
+            Liveness::Awaiting
+        );
+        for s in ["cancelling", "mystery"] {
+            assert_eq!(
+                liveness_of(&input(Some(s), None, now)),
+                Liveness::Unknown,
+                "{s}"
+            );
+        }
+        assert_eq!(
+            next_flip_ms(&input(Some("waiting_user"), Some(now), now)),
+            None
         );
         for s in ["failed", "cancelled", "orphaned"] {
             assert_eq!(liveness_of(&input(Some(s), None, now)), Liveness::Failed);

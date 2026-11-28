@@ -3,11 +3,12 @@ use crate::api::keys;
 use crate::cx::Cx;
 use crate::format::now_ms;
 use crate::pages::issue::util::enc;
+use crate::session_status::{CANCELLING, RUNNING, STARTING, WAITING_USER};
 use crate::store::State;
 use crate::ui::{self, Tone};
 use egui::Ui;
 
-/// What the daemon accepts: interrupt and cancel answer `409` unless the session runs. Export works for any known session.
+/// What the daemon accepts: interrupt and cancel answer `409` unless the session is live (interrupt: working or awaiting an answer). Export works for any known session.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Allowed {
     pub interrupt: bool,
@@ -15,10 +16,9 @@ pub struct Allowed {
 }
 
 pub fn allowed(status: &str) -> Allowed {
-    let running = status == "running";
     Allowed {
-        interrupt: running,
-        cancel: running,
+        interrupt: matches!(status, RUNNING | WAITING_USER),
+        cancel: matches!(status, STARTING | RUNNING | WAITING_USER | CANCELLING),
     }
 }
 
@@ -117,9 +117,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_running_accepts_interrupt_and_cancel() {
+    fn live_sessions_accept_the_right_actions() {
         let yes = Allowed {
             interrupt: true,
+            cancel: true,
+        };
+        let cancel_only = Allowed {
+            interrupt: false,
             cancel: true,
         };
         let no = Allowed {
@@ -127,6 +131,9 @@ mod tests {
             cancel: false,
         };
         assert_eq!(allowed("running"), yes);
+        assert_eq!(allowed("waiting_user"), yes);
+        assert_eq!(allowed("starting"), cancel_only);
+        assert_eq!(allowed("cancelling"), cancel_only);
         for s in ["queued", "done", "failed", "cancelled", "orphaned", ""] {
             assert_eq!(allowed(s), no, "{s}");
         }
