@@ -2449,14 +2449,13 @@ impl SessionManager {
     /// Replays queued launches after a session ended, while the ceilings admit one; never panics.
     /// Entries without a workspace key wait on the project id.
     fn dequeue_next(self: &Arc<Self>, workspace_key: &str, project_id: &str) {
-        for _ in 0..self.queue.depth() {
-            if self.shutting_down.load(Ordering::SeqCst) {
-                return;
-            }
+        while !self.shutting_down.load(Ordering::SeqCst) {
             let Some(entry) = self.take_admissible(workspace_key, project_id) else {
                 return;
             };
-            self.replay_queued(entry);
+            if !self.replay_queued(entry) {
+                return;
+            }
         }
     }
 
@@ -2498,9 +2497,9 @@ impl SessionManager {
         entry
     }
 
-    /// Launches the queued session of one claimed entry and emits its `session.dequeued` outcome.
-    /// A launch the ceilings still refuse stays queued and emits nothing; a failed one ends `failed`.
-    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch) {
+    /// Launches the session of a claimed entry and emits `session.dequeued`; a failure ends it `failed`.
+    /// False when the ceilings sent it back to waiting.
+    fn replay_queued(self: &Arc<Self>, entry: QueuedLaunch) -> bool {
         let project_id = entry.project_id.clone();
         let outcome = serde_json::from_value::<StartRequest>(entry.request.clone())
             .map_err(anyhow::Error::from)
@@ -2516,11 +2515,16 @@ impl SessionManager {
                         "sessionId": rec.id,
                     }),
                 );
+                true
             }
-            Ok(Launch::Queued(_)) => self.queue.requeue(entry),
+            Ok(Launch::Queued(_)) => {
+                self.queue.requeue(entry);
+                false
+            }
             Err(error) if self.shutting_down.load(Ordering::SeqCst) => {
                 warn!(session = %entry.id, %error, "queued launch left queued at shutdown");
                 self.queue.requeue(entry);
+                false
             }
             Err(error) => {
                 error!(
@@ -2541,6 +2545,7 @@ impl SessionManager {
                         "error": text,
                     }),
                 );
+                true
             }
         }
     }
@@ -2584,8 +2589,8 @@ impl SessionManager {
         self.launch(req, None)
     }
 
-    /// Starts `req`, or queues it as a `queued` session. With `existing`, a claimed queue entry,
-    /// launches that entry's session instead of creating one; it comes back as `Launch::Queued` when the ceilings still refuse it.
+    /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
+    /// that entry's session instead and returns `Launch::Queued` when the ceilings still refuse it.
     #[tracing::instrument(
         skip_all,
         fields(run_id = tracing::field::Empty, ticket_key = tracing::field::Empty, session_id = tracing::field::Empty)
