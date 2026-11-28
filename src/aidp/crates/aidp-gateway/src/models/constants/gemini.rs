@@ -32,3 +32,11 @@ pub const ERROR_SUBTYPE: &str = "error";
 pub const MESSAGE_SEPARATOR: &str = ": ";
 pub const LOG_PREFIX: &str = "gemini";
 pub const EMPTY_ERROR_MESSAGE: &str = "Gemini CLI reported an error";
+/// Key of a provider entry that lets a launch carrying rules the runner cannot enforce proceed.
+pub const UNENFORCED_RULES_KEY: &str = "unenforced_rules";
+pub const UNENFORCED_REFUSAL_HEAD: &str = "the Gemini runner cannot enforce these rules: ";
+pub const UNENFORCED_REFUSAL_TAIL: &str =
+    "; set `unenforced_rules` to `allow` on the provider entry to launch without them";
+pub const UNENFORCED_WARNING_HEAD: &str = "does not enforce these rules: ";
+pub const PUSH_BRANCH_RULE_PREFIX: &str = "push only to branch ";
+pub const RULE_SEPARATOR: &str = ", ";

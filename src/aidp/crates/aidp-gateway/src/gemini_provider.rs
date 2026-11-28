@@ -12,19 +12,22 @@ use aidp_agents::config::GEMINI_PROGRAM;
 use aidp_agents::models::constants::permission_mode;
 use aidp_agents::{
     AgentControl, AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities,
-    ExitReason, GeminiApprovalMode,
+    ExitReason, GeminiApprovalMode, UnenforcedRules,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use anyhow::anyhow;
+use serde_json::Value;
 
 use crate::claude_provider::{exit_reason, wait_for_child, ChildCell};
 use crate::gemini_events::tail_chars;
 use crate::models::constants::gemini::{
-    APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, GEMINI_BIN_ENV, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
-    NOT_FOUND_MESSAGE, NO_STDOUT_MESSAGE, OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR,
-    PROMPT_WRITE_LOG_MESSAGE, RESUME_FLAG, STDERR_LOG_MESSAGE, STDERR_READ_BYTES,
-    STDERR_TAIL_CHARS, STREAM_JSON, UNSUPPORTED_POLICY_MESSAGE,
+    APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, GEMINI_BIN_ENV, INCLUDE_DIRECTORIES_FLAG, LOG_PREFIX,
+    MODEL_FLAG, NOT_FOUND_MESSAGE, NO_STDOUT_MESSAGE, OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR,
+    PROMPT_WRITE_LOG_MESSAGE, PUSH_BRANCH_RULE_PREFIX, RESUME_FLAG, RULE_SEPARATOR,
+    STDERR_LOG_MESSAGE, STDERR_READ_BYTES, STDERR_TAIL_CHARS, STREAM_JSON, UNENFORCED_REFUSAL_HEAD,
+    UNENFORCED_REFUSAL_TAIL, UNENFORCED_WARNING_HEAD, UNSUPPORTED_POLICY_MESSAGE,
 };
+use crate::models::constants::session_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::exit_signal::ExitSignal;
 use crate::models::gemini_control::GeminiControl;
 use crate::models::gemini_translator::GeminiTranslator;
@@ -91,6 +94,21 @@ fn refuse_unsupported_policy(spec: &AgentSpec) -> Result<(), AgentError> {
         return Err(AgentError::Config(UNSUPPORTED_POLICY_MESSAGE.to_string()));
     }
     Ok(())
+}
+
+/// The restrictions of `spec` that no flag of the Gemini CLI enforces, one line each.
+/// `AskUserQuestion` is not listed: a Gemini session has no host to relay a question.
+pub(crate) fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
+    let mut rules: Vec<String> = spec
+        .denied_tools
+        .iter()
+        .filter(|rule| rule.as_str() != ASK_USER_QUESTION_TOOL)
+        .cloned()
+        .collect();
+    if let Some(branch) = &spec.push_branch {
+        rules.push(format!("{PUSH_BRANCH_RULE_PREFIX}{branch}"));
+    }
+    rules
 }
 
 /// The `gemini` argv of `spec`, followed by the entry's own fixed arguments.
@@ -215,12 +233,29 @@ impl GeminiProvider {
         id: &str,
         program: &str,
         fixed_args: Vec<String>,
+        unenforced_rules: UnenforcedRules,
     ) -> Self {
         Self {
             runner,
             id: id.to_string(),
             program: program.to_string(),
             fixed_args,
+            unenforced_rules,
+        }
+    }
+
+    /// The warning line of the restrictions a permitted launch runs without; refuses them otherwise.
+    fn unenforced_warning(&self, spec: &AgentSpec) -> Result<Option<String>, AgentError> {
+        let rules = unenforced_restrictions(spec);
+        if rules.is_empty() {
+            return Ok(None);
+        }
+        let listed = rules.join(RULE_SEPARATOR);
+        match self.unenforced_rules {
+            UnenforcedRules::Refuse => Err(AgentError::Config(format!(
+                "{UNENFORCED_REFUSAL_HEAD}{listed}{UNENFORCED_REFUSAL_TAIL}"
+            ))),
+            UnenforcedRules::Allow => Ok(Some(format!("{UNENFORCED_WARNING_HEAD}{listed}"))),
         }
     }
 }
@@ -244,6 +279,7 @@ impl AgentProvider for GeminiProvider {
     /// Starts one headless run with the prompt on stdin, closed once written.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         refuse_unsupported_policy(&spec)?;
+        let warning = self.unenforced_warning(&spec)?;
         let mut process =
             ProcessSpec::new(&self.program).args(gemini_args(&spec, &self.fixed_args));
         process.cwd = Some(spec.work_dir.clone());
@@ -261,6 +297,12 @@ impl AgentProvider for GeminiProvider {
         let cancelled = Arc::new(AtomicBool::new(false));
         let exit = Arc::new(ExitSignal::new());
         let (sender, receiver) = mpsc::channel();
+        if let Some(warning) = warning {
+            tracing::warn!("{warning}");
+            let _ = sender.send(AgentEvent::Raw(Value::String(format!(
+                "{LOG_PREFIX} {warning}"
+            ))));
+        }
         let (pump_child, pump_cancelled, pump_exit) =
             (child_cell.clone(), cancelled.clone(), exit.clone());
         thread::spawn(move || {

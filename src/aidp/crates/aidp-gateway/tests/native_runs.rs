@@ -57,8 +57,6 @@ const ASK_STAGE: &str = "ask";
 const AFTER_STAGE: &str = "after";
 const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
 const AUTONOMOUS_ENABLED: &str = "1";
-const DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
-const ADD_DIR_FLAG: &str = "--add-dir";
 const BYPASS_MODE: &str = "bypassPermissions";
 const AUTO_MODE: &str = "auto";
 const DEFAULT_MODE: &str = "default";
@@ -912,14 +910,11 @@ fn autonomy_session_env_carries_the_switch_and_the_launch_lets_the_stage_agent_a
             spec.env.get(AUTONOMOUS_ENV).map(String::as_str),
             Some(AUTONOMOUS_ENABLED)
         );
-        assert!(spec
-            .extra_args
-            .iter()
-            .any(|argument| argument == DISALLOWED_TOOLS_FLAG));
+        assert!(!spec.denied_tools.is_empty());
         assert!(!spec
-            .extra_args
+            .denied_tools
             .iter()
-            .any(|argument| argument == ASK_USER_QUESTION_TOOL));
+            .any(|tool| tool == ASK_USER_QUESTION_TOOL));
     }
 }
 
@@ -933,7 +928,7 @@ fn autonomy_is_absent_from_a_run_that_is_not_autonomous() {
     assert_eq!(specs.len(), 2);
     for spec in specs.iter() {
         assert!(!spec.env.contains_key(AUTONOMOUS_ENV));
-        assert!(!spec.extra_args.contains(&DISALLOWED_TOOLS_FLAG.to_string()));
+        assert!(spec.denied_tools.is_empty());
     }
 }
 
@@ -1019,21 +1014,15 @@ fn asked_modes(harness: &Harness) -> Vec<String> {
     let specs = harness.spy.specs.lock().unwrap();
     specs
         .iter()
-        .map(|spec| spec.extra_args.first().cloned().unwrap_or_default())
+        .map(|spec| spec.permission_mode.clone().unwrap_or_default())
         .collect()
 }
 
-/// The directories one launch listed after `--add-dir`.
+/// The directories one launch asked to add.
 fn added_dirs(spec: &AgentSpec) -> Vec<String> {
-    let position = spec
-        .extra_args
+    spec.add_dirs
         .iter()
-        .position(|argument| argument == ADD_DIR_FLAG)
-        .expect("the launch carries --add-dir");
-    spec.extra_args[position + 1..]
-        .iter()
-        .take_while(|argument| !argument.starts_with("--"))
-        .cloned()
+        .map(|directory| directory.to_string_lossy().to_string())
         .collect()
 }
 

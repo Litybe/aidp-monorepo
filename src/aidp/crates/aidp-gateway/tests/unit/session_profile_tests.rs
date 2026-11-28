@@ -5,7 +5,6 @@ use crate::models::enums::permission_policy::PermissionPolicy;
 const AUTONOMOUS_FIXTURE: &str = include_str!("../fixtures/claude_argv/autonomous_session.json");
 const ENV_ENABLED: &str = "1";
 const ENV_DISABLED: &str = "0";
-const BASE_ARG: &str = "-p";
 const POLICY_KEY: &str = "policy";
 const POLICY_ALLOW_WIRE: &str = "allow";
 
@@ -40,32 +39,38 @@ fn profile_is_autonomous_only_when_env_is_one() {
 }
 
 #[test]
-fn interactive_launch_tail_is_unchanged() {
-    let tail = vec![BASE_ARG.to_string()];
-    assert_eq!(
-        SessionProfile::Interactive.apply_to_launch_tail(tail.clone()),
-        tail
-    );
+fn interactive_denies_no_tool() {
+    assert!(SessionProfile::Interactive.denied_tools(false).is_empty());
+    assert!(SessionProfile::Interactive.denied_tools(true).is_empty());
 }
 
-/// The autonomous tail disallows AskUserQuestion and every deny rule from the fixture.
+/// The autonomous denies are `AskUserQuestion` then every deny rule of the fixture.
 #[test]
-fn autonomous_launch_tail_disallows_ask_user_question_and_deny_rules() {
-    let tail = SessionProfile::Autonomous.apply_to_launch_tail(vec![BASE_ARG.to_string()]);
+fn autonomous_denied_tools_are_ask_user_question_then_the_deny_rules() {
     let loaded = fixture();
-    let expected: Vec<String> = std::iter::once(BASE_ARG.to_string())
-        .chain(loaded.launch_tail)
+    let expected: Vec<String> = loaded
+        .launch_tail
+        .into_iter()
+        .skip(1)
         .chain(loaded.permissions.deny)
         .collect();
-    assert_eq!(tail, expected);
+    assert_eq!(SessionProfile::Autonomous.denied_tools(false), expected);
 }
 
-/// Every constant deny rule reaches the launch tail.
+/// A session that may ask its owner keeps the deny rules but not the `AskUserQuestion` disallow.
 #[test]
-fn autonomous_launch_tail_contains_each_deny_rule() {
-    let tail = SessionProfile::Autonomous.apply_to_launch_tail(Vec::new());
+fn autonomous_sessions_that_may_ask_do_not_deny_ask_user_question() {
+    let denied = SessionProfile::Autonomous.denied_tools(true);
+    assert!(!denied.contains(&ASK_USER_QUESTION_TOOL.to_string()));
+    assert_eq!(denied, SessionPermissions::autonomous().deny);
+}
+
+/// Every constant deny rule is denied.
+#[test]
+fn autonomous_denied_tools_contain_each_deny_rule() {
+    let denied = SessionProfile::Autonomous.denied_tools(false);
     for rule in DENY_RULES {
-        assert!(tail.contains(&rule.to_string()), "missing {rule}");
+        assert!(denied.contains(&rule.to_string()), "missing {rule}");
     }
 }
 
@@ -104,21 +109,11 @@ const OTHER_BRANCH: &str = "fix/x";
 #[derive(Deserialize)]
 struct PrFixFixture {
     branch: String,
-    launch_tail: Vec<String>,
     extra_deny: Vec<String>,
 }
 
 fn pr_fix_fixture() -> PrFixFixture {
     serde_json::from_str(PR_FIX_FIXTURE).expect("pr fix fixture parses")
-}
-
-#[test]
-fn push_branch_tail_matches_fixture() {
-    let loaded = pr_fix_fixture();
-    let tail = SessionProfile::Autonomous
-        .apply_to_launch_tail_for_push_branch(Vec::new(), Some(&loaded.branch))
-        .expect("tail");
-    assert_eq!(tail, loaded.launch_tail);
 }
 
 #[test]
@@ -133,22 +128,18 @@ fn push_branch_permissions_add_the_fixture_deny_rules() {
 }
 
 #[test]
-fn without_a_branch_output_equals_the_existing_fixture() {
-    let tail = SessionProfile::Autonomous
-        .apply_to_launch_tail_for_push_branch(Vec::new(), None)
-        .expect("tail");
-    let loaded = fixture();
-    let expected: Vec<String> = loaded
-        .launch_tail
-        .into_iter()
-        .chain(loaded.permissions.deny)
-        .collect();
-    assert_eq!(tail, expected);
+fn without_a_branch_permissions_equal_the_existing_fixture() {
     assert_eq!(
         SessionProfile::Autonomous
             .permissions_for_push_branch(None)
             .expect("permissions"),
         fixture().permissions
+    );
+    assert_eq!(
+        SessionProfile::Autonomous
+            .push_branch(None)
+            .expect("branch"),
+        None
     );
 }
 
@@ -167,12 +158,25 @@ fn invalid_push_branch_names_are_rejected() {
 }
 
 #[test]
-fn interactive_tail_ignores_the_push_branch() {
-    let tail = vec![BASE_ARG.to_string()];
-    let result = SessionProfile::Interactive
-        .apply_to_launch_tail_for_push_branch(tail.clone(), Some(OTHER_BRANCH))
-        .expect("tail");
-    assert_eq!(result, tail);
+fn only_an_autonomous_session_has_a_push_branch() {
+    let loaded = pr_fix_fixture();
+    assert_eq!(
+        SessionProfile::Autonomous
+            .push_branch(Some(&loaded.branch))
+            .expect("branch"),
+        Some(loaded.branch)
+    );
+    assert_eq!(
+        SessionProfile::Interactive
+            .push_branch(Some(OTHER_BRANCH))
+            .expect("branch"),
+        None
+    );
+    for branch in INVALID_BRANCHES {
+        assert!(SessionProfile::Autonomous
+            .push_branch(Some(branch))
+            .is_err());
+    }
 }
 
 #[test]

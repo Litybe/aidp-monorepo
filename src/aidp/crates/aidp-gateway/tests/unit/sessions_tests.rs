@@ -1210,10 +1210,6 @@ fn workspace_holder_names_the_holding_stage() {
     assert!(holder.contains(HELD_STAGE_NAME));
 }
 
-const RUN_DIR: &str = "run-dir";
-const OTHER_DIR: &str = "other-dir";
-const SOME_TOOL_FLAG: &str = "--model";
-
 /// Every permission mode a native stage session can ask for passes the launch validation.
 #[test]
 fn validate_permission_mode_accepts_every_stage_permission_mode() {
@@ -1224,26 +1220,6 @@ fn validate_permission_mode_accepts_every_stage_permission_mode() {
             mode.as_str()
         );
     }
-}
-
-/// One `--add-dir` flag carries every directory, after what the tail already holds.
-#[test]
-fn with_add_dirs_appends_one_flag_with_every_directory() {
-    let tail = vec![SOME_TOOL_FLAG.to_string()];
-    let directories = [PathBuf::from(RUN_DIR), PathBuf::from(OTHER_DIR)];
-
-    assert_eq!(
-        with_add_dirs(tail, &directories),
-        vec![SOME_TOOL_FLAG, ADD_DIR_FLAG, RUN_DIR, OTHER_DIR]
-    );
-}
-
-/// No directory leaves the tail as it was.
-#[test]
-fn with_add_dirs_leaves_the_tail_alone_without_directories() {
-    let tail = vec![SOME_TOOL_FLAG.to_string()];
-
-    assert_eq!(with_add_dirs(tail.clone(), &[]), tail);
 }
 
 /// A headless launch asking no mode or `default` runs `dontAsk`; another mode is kept.

@@ -1,0 +1,12 @@
+{
+  "default": "claude",
+  "providers": [
+    { "id": "claude" },
+    { "id": "free", "runner": "claude", "unenforcedRules": "refuse" },
+    {
+      "id": "gemini", "runner": "gemini", "unenforcedRules": "allow",
+      "env": [ { "name": "GOOGLE_GENAI_USE_GCA", "value": "true" } ]
+    }
+  ],
+  "routing": { "default": [], "rules": [] }
+}

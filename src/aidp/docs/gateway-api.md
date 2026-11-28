@@ -2920,12 +2920,13 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
   "runners": ["claude", "gemini"],
   "providers": [
     { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
-      "models": {}, "env": [],
+      "models": {}, "env": [], "unenforcedRules": "refuse",
       "onSubscription": true, "found": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
     { "id": "free", "builtin": false, "runner": "claude", "program": null, "args": [],
       "models": { "sonnet": "auto:coding" },
       "env": [ { "name": "ANTHROPIC_AUTH_TOKEN", "secret": true, "set": true, "value": null },
                { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" } ],
+      "unenforcedRules": "refuse",
       "onSubscription": false, "found": true, "version": "2.1.0",
       "cooldownUntil": "2026-11-27T10:30:00.000Z", "unavailableReason": "cooldown until 1795775400000" }
   ],
@@ -2939,7 +2940,7 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
 }
 ```
 
-`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `runner` is `null` for a hand-written entry that declares none. `claudeMaxUtilization` and `cooldownMinutes` always carry the effective value.
+`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `runner` is `null` for a hand-written entry that declares none. `unenforcedRules` is `refuse` or `allow`, the value of the `unenforced_rules` key of the entry (see [Gemini runner](providers.md#gemini-runner)). `claudeMaxUtilization` and `cooldownMinutes` always carry the effective value.
 
 ### `PUT /api/settings/providers`
 
@@ -2965,6 +2966,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 ```
 
 - An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused.
+- `unenforcedRules` (`refuse` or `allow`) is optional; a body that leaves it out keeps the stored value, any other value is refused with the path `providers.<id>.unenforcedRules`.
 - The `claude` entry may be sent (its `models`, `args`, `env`, `program`) or left out; an empty one is not written. Any other entry needs a `runner` (`claude` or `gemini`). The ids `auto`, `fake` and `default`, a blank id and a duplicate id are refused. `default`, the chains and the rule `use` lists may name `claude`, a listed id or (for `default` only) `auto`; a rule `use` is never empty. A threshold left out takes its default.
 - The file is validated as the daemon loads it, then written atomically (temporary file and rename, `~/.aidp/` created when missing); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
 - On success the running daemon uses the new config at once, with no restart: new sessions, the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed.

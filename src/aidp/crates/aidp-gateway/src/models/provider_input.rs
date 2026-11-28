@@ -14,4 +14,6 @@ pub struct ProviderInput {
     pub args: Vec<String>,
     pub models: BTreeMap<String, String>,
     pub env: Vec<ProviderEnvInput>,
+    #[serde(rename = "unenforcedRules")]
+    pub unenforced_rules: Option<String>,
 }
