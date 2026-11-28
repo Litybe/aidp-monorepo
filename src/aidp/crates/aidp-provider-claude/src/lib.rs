@@ -8,6 +8,7 @@ pub mod claude_remote;
 pub mod claude_runner;
 pub mod claude_sessions;
 pub mod claude_stream;
+pub mod claude_usage;
 mod mcp_provider;
 pub mod models;
 pub mod workflow_launch;

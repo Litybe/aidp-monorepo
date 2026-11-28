@@ -217,6 +217,7 @@ dependencies = [
  "aidp-workspace-hack",
  "anyhow",
  "chrono",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

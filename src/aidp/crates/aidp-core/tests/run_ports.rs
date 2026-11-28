@@ -3,6 +3,7 @@ use aidp_core::cost::PriceTable;
 use aidp_core::git::RecordingGit;
 use aidp_core::id::FixedIdGen;
 use aidp_core::run::{init_with, reconcile_with, RunPorts, RunState};
+use aidp_core::usage_reader::NoUsage;
 use std::sync::atomic::Ordering;
 
 const FIXED_RUN_ID: &str = "FIXED-0001";
@@ -56,6 +57,7 @@ fn init_with_fixed_ports_produces_the_golden_run_state() {
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
 
     let state = init_with(
@@ -98,6 +100,7 @@ fn init_with_recording_git_counts_head_and_branch_once_each_on_a_non_git_workspa
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
 
     let state = init_with(
@@ -142,6 +145,7 @@ fn reconcile_with_recording_git(label: &str, result: &str, base_sha: Option<&str
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
     let result: serde_json::Value = serde_json::from_str(result).unwrap();
     aidp_core::run::save(&state).unwrap();
@@ -180,6 +184,7 @@ fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
     init_with(
         &pipeline_path,
@@ -196,6 +201,7 @@ fn a_second_init_with_the_same_run_id_is_refused_and_keeps_the_first_run() {
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
     let refusal = init_with(
         &pipeline_path,

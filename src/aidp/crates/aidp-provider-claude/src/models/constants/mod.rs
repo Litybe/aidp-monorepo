@@ -3,6 +3,7 @@ pub mod claude_permissions;
 pub mod claude_profile;
 pub mod claude_remote;
 pub mod claude_stream;
+pub mod claude_usage;
 pub mod claude_workspace;
 pub mod launch_policy;
 pub mod mcp;

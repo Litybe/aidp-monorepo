@@ -55,6 +55,7 @@ use aidp_core::models::run_state::RunPorts;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
 use exec_loop::{run_lock_key, RunExec};
 use state::{RunControl, RunStore};
@@ -406,6 +407,7 @@ impl NativeRunManager {
             ids: &ids,
             git: git.as_ref(),
             prices: &prices,
+            usage: &NoUsage,
         };
         let mut state = run::init_with_mode(
             &template,
