@@ -254,6 +254,7 @@ name = "aidp-tickets"
 version = "7.14.0"
 dependencies = [
  "aidp-core",
+ "aidp-fsm",
  "aidp-state",
  "aidp-testkit",
  "aidp-workspace-hack",
