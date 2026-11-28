@@ -8,6 +8,6 @@ use super::rule_input::RuleInput;
 pub struct RoutingInput {
     pub default: Vec<String>,
     pub rules: Vec<RuleInput>,
-    pub claude_max_utilization: Option<f64>,
+    pub max_utilization: Option<f64>,
     pub cooldown_minutes: Option<i64>,
 }

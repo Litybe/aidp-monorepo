@@ -3,9 +3,9 @@
 
 use std::net::IpAddr;
 
-use aidp_agents::config::FAKE_PROVIDER;
-use aidp_agents::routing::unavailable_reason;
-use aidp_agents::{ProviderEntry, ProviderSignals, ProvidersConfig, RouteRequest};
+use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
+use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
@@ -18,19 +18,20 @@ use crate::models::constants::provider_settings::{
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
+use crate::models::provider_env_from_view::ProviderEnvFromView;
 use crate::models::provider_env_view::ProviderEnvView;
 use crate::models::provider_health::ProviderHealth;
 use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
 use crate::models::route_preview_request::RoutePreviewRequest;
+use crate::models::routing_status::RoutingStatus;
 use crate::models::routing_view::RoutingView;
 use crate::models::setting_issue::SettingIssue;
 use crate::models::settings_changed_event::SettingsChangedEvent;
 use crate::provider_config_file::{
     config_file, load_document, require_config_file, write_document,
 };
-use crate::provider_registry::RunnerRegistry;
 use crate::provider_settings_input::{
     is_secret_name, prepare, redact_quoted, refuse_remote_secrets,
 };
@@ -101,39 +102,36 @@ fn read(app: &App, secrets_writable: bool) -> Result<Value, Failure> {
 
 fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result<Value, Failure> {
     to_value(&build_view(
-        &app.sessions.registry(),
         config,
-        &app.sessions.routing_signals(),
-        &cached_provider_health(),
+        &app.sessions.routing_status(),
+        &cached_provider_health(&app.sessions),
         secrets_writable,
+        &|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()),
     ))
 }
 
 /// The settings page of `config`: its providers with their probe and availability, its matrix.
+/// `defined` tells whether the daemon's environment holds a variable.
 pub fn build_view(
-    registry: &RunnerRegistry,
     config: &ProvidersConfig,
-    signals: &ProviderSignals,
+    status: &[RoutingStatus],
     health: &[ProviderHealth],
     secrets_writable: bool,
+    defined: &dyn Fn(&str) -> bool,
 ) -> ProviderSettingsView {
-    let builtin = registry.default_ids();
     let configured = config
         .entries
         .keys()
         .map(String::as_str)
-        .filter(|id| !builtin.contains(id) && *id != FAKE_PROVIDER);
-    let providers = builtin
-        .iter()
-        .copied()
+        .filter(|id| *id != CLAUDE_PROVIDER && *id != FAKE_PROVIDER);
+    let providers = std::iter::once(CLAUDE_PROVIDER)
         .chain(configured)
-        .map(|id| provider_view(registry, config, signals, health, id))
+        .map(|id| provider_view(config, status, health, id, defined))
         .collect();
     ProviderSettingsView {
         default: config.default.clone(),
         tiers: TIERS.iter().map(|tier| tier.to_string()).collect(),
-        runners: registry
-            .runners()
+        runners: ProviderRunner::ALL
             .iter()
             .map(|runner| runner.as_str().to_string())
             .collect(),
@@ -141,7 +139,7 @@ pub fn build_view(
         routing: RoutingView {
             default: config.routing.default.clone(),
             rules: config.routing.rules.clone(),
-            claude_max_utilization: config.routing.claude_max_utilization,
+            max_utilization: config.routing.max_utilization,
             cooldown_minutes: config.routing.cooldown_minutes,
         },
         secrets_writable,
@@ -149,11 +147,11 @@ pub fn build_view(
 }
 
 fn provider_view(
-    registry: &RunnerRegistry,
     config: &ProvidersConfig,
-    signals: &ProviderSignals,
+    status: &[RoutingStatus],
     health: &[ProviderHealth],
     id: &str,
+    defined: &dyn Fn(&str) -> bool,
 ) -> ProviderView {
     let entry = config.entries.get(id).cloned().unwrap_or_default();
     let ProviderEntry {
@@ -162,19 +160,19 @@ fn provider_view(
         models,
         runner,
         env,
+        env_from,
         unenforced_rules,
     } = entry;
     let probe = health.iter().find(|row| row.id == id);
-    let cooldown_until = signals
-        .cooldowns
-        .get(id)
-        .filter(|until| **until > signals.now_ms)
-        .and_then(|until| chrono::DateTime::from_timestamp_millis(*until))
+    let routing = status.iter().find(|row| row.provider == id);
+    let cooldown_until = routing
+        .and_then(|row| row.cooldown_until_ms)
+        .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|until| until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     ProviderView {
         id: id.to_string(),
-        builtin: registry.is_builtin(id),
-        runner: registry.fixed_runner(id).or(runner),
+        builtin: id == CLAUDE_PROVIDER,
+        runner: config.runner_of(id).or(runner),
         program,
         args,
         models,
@@ -182,14 +180,20 @@ fn provider_view(
             .into_iter()
             .map(|(name, value)| env_view(name, value))
             .collect(),
+        env_from: env_from
+            .into_iter()
+            .map(|(name, source)| ProviderEnvFromView {
+                defined: defined(&source),
+                name,
+                source,
+            })
+            .collect(),
         unenforced_rules,
-        on_subscription: registry
-            .describe(id, config)
-            .is_some_and(|provider| provider.on_subscription()),
+        on_subscription: routing.is_some_and(|row| row.on_subscription),
         found: probe.is_some_and(|row| row.found),
         version: probe.and_then(|row| row.version.clone()),
         cooldown_until,
-        unavailable_reason: unavailable_reason(config, signals, id),
+        unavailable_reason: routing.and_then(|row| row.unavailable.clone()),
     }
 }
 
@@ -215,10 +219,10 @@ pub fn replace(
         .map_err(|_| Failure::Invalid(vec![SettingIssue::new("", MESSAGE_BAD_SHAPE)]))?;
     refuse_remote_secrets(&request, secrets_writable)?;
     let file = require_config_file()?;
-    let prepared = {
+    let config = {
         let _guard = lock(&WRITE_LOCK);
         let current = load_document(&file)?;
-        let prepared = prepare(&sessions.registry(), &request, &current)?;
+        let prepared = prepare(&request, &current)?;
         if prepared.document != current {
             write_document(&file, &prepared.document)?;
             bus.emit(
@@ -228,11 +232,11 @@ pub fn replace(
                 })?,
             );
         }
-        prepared
+        sessions.set_providers_config(prepared.config.clone());
+        prepared.config
     };
-    sessions.set_providers_config(prepared.config.clone());
     invalidate_provider_probe();
-    Ok(prepared.config)
+    Ok(config)
 }
 
 fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
@@ -255,9 +259,7 @@ fn preview(app: &App, body: &Value) -> Result<Value, Failure> {
 
 fn clear_cooldown(app: &App, id: &str, secrets_writable: bool) -> Result<Value, Failure> {
     let config = stored_config()?;
-    let known = app.sessions.registry().is_builtin(id)
-        || (id != FAKE_PROVIDER && config.entries.contains_key(id));
-    if !known {
+    if id == FAKE_PROVIDER || !config.knows(id) || id == AUTO_PROVIDER {
         return Err(Failure::Api(
             ApiStatus::NotFound,
             format!("{UNKNOWN_PROVIDER} `{id}`"),

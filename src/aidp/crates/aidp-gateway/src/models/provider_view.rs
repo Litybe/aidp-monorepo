@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use aidp_agents::{ProviderRunner, UnenforcedRules};
 use serde::Serialize;
 
+use super::provider_env_from_view::ProviderEnvFromView;
 use super::provider_env_view::ProviderEnvView;
 
 /// One provider of the settings page: its entry, its probe and its availability for routing.
@@ -16,6 +17,7 @@ pub struct ProviderView {
     pub args: Vec<String>,
     pub models: BTreeMap<String, String>,
     pub env: Vec<ProviderEnvView>,
+    pub env_from: Vec<ProviderEnvFromView>,
     pub unenforced_rules: UnenforcedRules,
     pub on_subscription: bool,
     pub found: bool,

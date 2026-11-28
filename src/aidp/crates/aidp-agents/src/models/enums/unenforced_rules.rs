@@ -12,6 +12,17 @@ pub enum UnenforcedRules {
 }
 
 impl UnenforcedRules {
+    /// Every value, in display order.
+    pub const ALL: [Self; 2] = [Self::Refuse, Self::Allow];
+
+    /// The word the config file uses.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Refuse => "refuse",
+            Self::Allow => "allow",
+        }
+    }
+
     /// True for the default, which the config file leaves out.
     pub fn is_refuse(&self) -> bool {
         *self == Self::Refuse

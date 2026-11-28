@@ -61,6 +61,7 @@ pub mod ticket_text;
 
 pub mod mcp_configuration;
 pub mod model_service;
+pub mod provider_settings;
 
 pub mod flow_manual;
 pub mod run_event;

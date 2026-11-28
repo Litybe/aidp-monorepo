@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use aidp_agents::config::FAKE_PROVIDER;
+use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::{
-    AUTO_PROVIDER, DEFAULT_CLAUDE_MAX_UTILIZATION, DEFAULT_COOLDOWN_MINUTES, ROUTING_KEY,
+    DEFAULT_COOLDOWN_MINUTES, DEFAULT_MAX_UTILIZATION, ROUTING_KEY,
 };
 use aidp_agents::models::routing_conditions::RoutingConditions;
 use aidp_agents::models::routing_rule::RoutingRule;
@@ -16,23 +16,25 @@ use serde_json::{Map, Value};
 
 use crate::models::constants::provider_settings::{
     MESSAGE_BAD_CONDITION, MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_CLAUDE_RUNNER,
-    MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_EMPTY_CHAIN,
-    MESSAGE_NO_STORED_SECRET, MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED,
-    MESSAGE_UNENFORCED_RULES, MESSAGE_UTILIZATION, MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS,
+    MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_NO_STORED_SECRET,
+    MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED, MESSAGE_UNENFORCED_RULES,
+    MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS,
 };
 use crate::models::enums::ProviderSettingsFailure;
+use crate::models::provider_env_from_input::ProviderEnvFromInput;
 use crate::models::provider_input::ProviderInput;
 use crate::models::provider_settings_request::ProviderSettingsRequest;
 use crate::models::routing_input::RoutingInput;
 use crate::models::rule_input::RuleInput;
 use crate::models::setting_issue::SettingIssue;
-use crate::provider_registry::RunnerRegistry;
 
 const DEFAULT_KEY: &str = "default";
 const ENV_KEY: &str = "env";
+const ENV_FROM_KEY: &str = "envFrom";
+const ENV_FROM_FILE_KEY: &str = "env_from";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
 const UNENFORCED_RULES_FILE_KEY: &str = "unenforced_rules";
-const RESERVED_IDS: [&str; 3] = [AUTO_PROVIDER, FAKE_PROVIDER, DEFAULT_KEY];
+const RESERVED_IDS: [&str; 2] = [FAKE_PROVIDER, DEFAULT_KEY];
 const REDACTION: &str = "\"…\"";
 
 /// The config document a valid request stands for, and the config it loads as.
@@ -79,7 +81,6 @@ pub fn refuse_remote_secrets(
 
 /// The document that replaces the `providers` and `routing` keys of `current`, when valid.
 pub fn prepare(
-    registry: &RunnerRegistry,
     request: &ProviderSettingsRequest,
     current: &Value,
 ) -> Result<Prepared, ProviderSettingsFailure> {
@@ -89,15 +90,12 @@ pub fn prepare(
         ..ProvidersConfig::default()
     };
     for (index, input) in request.providers.iter().enumerate() {
-        if let Some((id, entry)) =
-            build_entry(registry, index, input, current, &providers, &mut issues)
-        {
+        if let Some((id, entry)) = build_entry(index, input, current, &providers, &mut issues) {
             providers.entries.insert(id, entry);
         }
     }
-    drop_empty_defaults(registry, &mut providers);
-    check_default(&providers, &mut issues);
-    let routing = build_routing(&request.routing, &providers, &mut issues);
+    drop_empty_claude(&mut providers);
+    let routing = build_routing(&request.routing, &mut issues);
     if !issues.is_empty() {
         return Err(ProviderSettingsFailure::Invalid(issues));
     }
@@ -123,25 +121,13 @@ fn issue(path: impl Into<String>, message: impl Into<String>) -> SettingIssue {
     SettingIssue::new(path, message)
 }
 
-fn drop_empty_defaults(registry: &RunnerRegistry, providers: &mut ProvidersConfig) {
-    for id in registry.default_ids() {
-        if providers.entries.get(id) == Some(&ProviderEntry::default()) {
-            providers.entries.remove(id);
-        }
-    }
-}
-
-fn check_default(providers: &ProvidersConfig, issues: &mut Vec<SettingIssue>) {
-    let Some(default) = providers.default.as_deref() else {
-        return;
-    };
-    if default == FAKE_PROVIDER || !providers.knows(default) {
-        issues.push(issue(DEFAULT_KEY, format!("unknown provider `{default}`")));
+fn drop_empty_claude(providers: &mut ProvidersConfig) {
+    if providers.entries.get(CLAUDE_PROVIDER) == Some(&ProviderEntry::default()) {
+        providers.entries.remove(CLAUDE_PROVIDER);
     }
 }
 
 fn build_entry(
-    registry: &RunnerRegistry,
     index: usize,
     input: &ProviderInput,
     current: &Value,
@@ -167,7 +153,7 @@ fn build_entry(
     if let Some(message) = refusal {
         issues.push(issue(format!("{prefix}.id"), message));
     }
-    let runner = build_runner(registry, id, input.runner.as_deref(), &prefix, issues);
+    let runner = build_runner(id, input.runner.as_deref(), &prefix, issues);
     let env = build_env(id, input, current, &prefix, issues);
     for (tier, model) in &input.models {
         if tier.trim().is_empty() || model.trim().is_empty() {
@@ -186,6 +172,7 @@ fn build_entry(
         models: input.models.clone(),
         runner,
         env,
+        env_from: build_env_from(id, input, current, &prefix, issues),
         unenforced_rules: build_unenforced_rules(id, input, current, &prefix, issues),
     };
     refusal.is_none().then(|| (id.to_string(), entry))
@@ -220,7 +207,6 @@ fn build_unenforced_rules(
 }
 
 fn build_runner(
-    registry: &RunnerRegistry,
     id: &str,
     runner: Option<&str>,
     prefix: &str,
@@ -228,8 +214,8 @@ fn build_runner(
 ) -> Option<ProviderRunner> {
     let named = runner.map(str::trim).filter(|name| !name.is_empty());
     let path = format!("{prefix}.runner");
-    if let Some(fixed) = registry.fixed_runner(id) {
-        if named.is_some_and(|name| name != fixed.as_str()) {
+    if id == CLAUDE_PROVIDER {
+        if named.is_some_and(|name| name != ProviderRunner::Claude.as_str()) {
             issues.push(issue(path, MESSAGE_CLAUDE_RUNNER));
         }
         return None;
@@ -238,16 +224,14 @@ fn build_runner(
         issues.push(issue(path, MESSAGE_RUNNER_REQUIRED));
         return None;
     };
-    let runners = registry.runners();
-    let found = runners
-        .iter()
-        .copied()
+    let found = ProviderRunner::ALL
+        .into_iter()
         .find(|candidate| candidate.as_str() == name);
     if found.is_none() {
-        let known: Vec<&str> = runners.iter().map(|r| r.as_str()).collect();
+        let known: Vec<&str> = ProviderRunner::ALL.iter().map(|r| r.as_str()).collect();
         issues.push(issue(
             path,
-            format!("unknown runner `{name}`, use {}", known.join(" or ")),
+            format!("unknown runner, use {}", known.join(" or ")),
         ));
     }
     found
@@ -303,87 +287,68 @@ fn build_env(
     env
 }
 
-fn check_chain(
-    path: &str,
-    chain: &[String],
-    providers: &ProvidersConfig,
+/// The links of the body; one left out keeps the stored links, so a page that does not know the key keeps them.
+fn build_env_from(
+    id: &str,
+    input: &ProviderInput,
+    current: &Value,
+    prefix: &str,
     issues: &mut Vec<SettingIssue>,
-) {
-    let refused: Vec<&str> = chain
-        .iter()
-        .map(String::as_str)
-        .filter(|id| *id == AUTO_PROVIDER || *id == FAKE_PROVIDER || !providers.knows(id))
-        .collect();
-    if !refused.is_empty() {
-        issues.push(issue(
-            path,
-            format!("unknown provider(s): {}", refused.join(", ")),
-        ));
+) -> BTreeMap<String, String> {
+    let Some(links) = input.env_from.as_deref() else {
+        return current
+            .get(PROVIDERS_KEY)
+            .and_then(|providers| providers.get(id))
+            .and_then(|entry| entry.get(ENV_FROM_FILE_KEY))
+            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
+            .unwrap_or_default();
+    };
+    let mut env_from = BTreeMap::new();
+    for ProviderEnvFromInput { name, source } in links {
+        let (name, source) = (name.trim(), source.trim());
+        let path = format!("{prefix}.{ENV_FROM_KEY}.{name}");
+        if !valid_env_name(name) || !valid_env_name(source) {
+            issues.push(issue(path, MESSAGE_BAD_ENV_NAME));
+        } else if env_from
+            .insert(name.to_string(), source.to_string())
+            .is_some()
+        {
+            issues.push(issue(path, MESSAGE_DUPLICATE_ENV));
+        }
     }
+    env_from
 }
 
-fn build_routing(
-    input: &RoutingInput,
-    providers: &ProvidersConfig,
-    issues: &mut Vec<SettingIssue>,
-) -> RoutingConfig {
-    let prefix = ROUTING_KEY;
-    check_chain(
-        &format!("{prefix}.default"),
-        &input.default,
-        providers,
-        issues,
-    );
-    let utilization = input
-        .claude_max_utilization
-        .unwrap_or(DEFAULT_CLAUDE_MAX_UTILIZATION);
-    if !(utilization > 0.0 && utilization <= 1.0) {
-        issues.push(issue(
-            format!("{prefix}.claudeMaxUtilization"),
-            MESSAGE_UTILIZATION,
-        ));
-    }
+fn build_routing(input: &RoutingInput, issues: &mut Vec<SettingIssue>) -> RoutingConfig {
     let cooldown = match input.cooldown_minutes {
         Some(minutes) if minutes < 0 => {
-            issues.push(issue(format!("{prefix}.cooldownMinutes"), MESSAGE_COOLDOWN));
+            issues.push(issue(
+                format!("{ROUTING_KEY}.cooldownMinutes"),
+                MESSAGE_COOLDOWN,
+            ));
             DEFAULT_COOLDOWN_MINUTES
         }
         Some(minutes) => minutes as u64,
         None => DEFAULT_COOLDOWN_MINUTES,
     };
-    let rules = input
-        .rules
-        .iter()
-        .enumerate()
-        .map(|(index, rule)| build_rule(index, rule, providers, issues))
-        .collect();
     RoutingConfig {
         default: input.default.clone(),
-        rules,
-        claude_max_utilization: utilization,
+        rules: input
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| build_rule(index, rule, issues))
+            .collect(),
+        max_utilization: input.max_utilization.unwrap_or(DEFAULT_MAX_UTILIZATION),
         cooldown_minutes: cooldown,
     }
 }
 
-fn build_rule(
-    index: usize,
-    input: &RuleInput,
-    providers: &ProvidersConfig,
-    issues: &mut Vec<SettingIssue>,
-) -> RoutingRule {
+fn build_rule(index: usize, input: &RuleInput, issues: &mut Vec<SettingIssue>) -> RoutingRule {
     let prefix = format!("{ROUTING_KEY}.rules.{index}");
     if input.name.trim().is_empty() {
         issues.push(issue(format!("{prefix}.name"), MESSAGE_BLANK));
     }
-    if input.use_chain.is_empty() {
-        issues.push(issue(format!("{prefix}.use"), MESSAGE_EMPTY_CHAIN));
-    }
-    check_chain(
-        &format!("{prefix}.use"),
-        &input.use_chain,
-        providers,
-        issues,
-    );
     RoutingRule {
         name: input.name.clone(),
         when: build_conditions(&prefix, &input.when, issues),

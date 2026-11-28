@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::models::constants::provider_config::{BUILTIN_ENTRY_RULE, EMPTY_ENV_NAME, ENV_CONFLICT};
 use crate::models::constants::routing::{AUTO_PROVIDER, ROUTING_KEY};
@@ -37,9 +37,14 @@ impl ProvidersConfig {
         Ok(parsed)
     }
 
+    /// The file `load` reads under `home`.
+    pub fn config_path(home: &Path) -> PathBuf {
+        home.join(AIDP_DIR).join(CONFIG_FILE)
+    }
+
     /// Loads `<home>/.aidp/config.json`; a missing file means the default config.
     pub fn load(home: &Path) -> Result<Self, AgentError> {
-        let path = home.join(AIDP_DIR).join(CONFIG_FILE);
+        let path = Self::config_path(home);
         if !path.exists() {
             return Ok(Self::default());
         }
