@@ -527,3 +527,7 @@ mod claude_argv_golden_tests;
 #[cfg(test)]
 #[path = "../tests/unit/claude_permissions_tests.rs"]
 mod claude_permissions_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_stdin_tests.rs"]
+mod claude_stdin_tests;

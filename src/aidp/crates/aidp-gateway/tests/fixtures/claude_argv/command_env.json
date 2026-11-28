@@ -1,0 +1,28 @@
+{
+  "api_key_allowed": {
+    "args": [
+      "-p",
+      "--verbose"
+    ],
+    "cwd": ".",
+    "envs": {
+      "AIDP_SKILL_ROOT": "/skill-root",
+      "EXTRA": "value"
+    },
+    "program": "<claude-bin>"
+  },
+  "api_key_stripped": {
+    "args": [
+      "-p",
+      "--verbose"
+    ],
+    "cwd": ".",
+    "envs": {
+      "AIDP_SKILL_ROOT": "/skill-root",
+      "ANTHROPIC_API_KEY": null,
+      "ANTHROPIC_AUTH_TOKEN": null,
+      "EXTRA": "value"
+    },
+    "program": "<claude-bin>"
+  }
+}
