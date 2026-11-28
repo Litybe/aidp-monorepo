@@ -13,8 +13,8 @@ import { useSessionStream } from '../issue/stream'
 import { canReply, isFinal } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
 
-/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`models/constants/claude_permissions.rs`). */
-const PERMISSION_QUESTION = 'Allow this Claude action?'
+/** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
+const PERMISSION_QUESTION = /^Allow this .+ action\?$/
 const ALLOW = 'Allow'
 const DENY = 'Deny'
 /** The longest tool description (name and JSON input) shown in a permission prompt. */
@@ -23,7 +23,7 @@ const PERMISSION_DETAIL_CHARS = 600
 /** The prompt of a tool permission, with what the tool wants to do; null for an `AskUserQuestion`. */
 export function permissionOf(questions: readonly AskQuestion[]): { question: string; detail: string } | null {
   const [only] = questions
-  if (questions.length !== 1 || only?.question !== PERMISSION_QUESTION) return null
+  if (questions.length !== 1 || !only || !PERMISSION_QUESTION.test(only.question)) return null
   const detail = only.options?.find((option) => option.label === ALLOW)?.description ?? ''
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }
@@ -32,7 +32,7 @@ function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; 
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
     <section className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3" aria-label="Demande d'autorisation">
-      <p className="text-sm text-amber-200">Claude demande l'autorisation d'utiliser un outil.</p>
+      <p className="text-sm text-amber-200">L'agent demande l'autorisation d'utiliser un outil.</p>
       <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink-soft">{detail}</pre>
       <div className="flex gap-2">
         <button type="button" className={`${BUTTON_PRIMARY} min-h-11 flex-1`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>

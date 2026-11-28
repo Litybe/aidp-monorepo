@@ -36,6 +36,7 @@ describe('permissionOf', () => {
   const ask = (question: string): AskQuestion => ({ question, options: [{ label: 'Deny', description: 'Bash\n{}' }, { label: 'Allow', description: 'Bash\n{"command":"ls"}' }] })
   it('recognises the daemon tool permission prompt, not an agent question', () => {
     expect(permissionOf([ask('Allow this Claude action?')])).toEqual({ question: 'Allow this Claude action?', detail: 'Bash\n{"command":"ls"}' })
+    expect(permissionOf([ask('Allow this Codex action?')])?.question).toBe('Allow this Codex action?')
     expect(permissionOf([ask('Quel style ?')])).toBeNull()
   })
 })
