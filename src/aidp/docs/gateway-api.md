@@ -639,7 +639,9 @@ names the allowed values:
   `claude-sonnet-5` and `claude-opus-4-1` pass; `&`, `|`, `^`, `<`, `>`, `"`, `%`, spaces and
   newlines are rejected.
 - `provider` — optional agent provider id overriding the config default for this launch; an id
-  unknown to the providers config fails the launch with `400`.
+  unknown to the providers config fails the launch with `400`. A provider [alias](providers.md#claude-aliases)
+  is selected like any id (`aidp gateway start --provider <id>`); the session record, its events and the
+  API carry that id, and a launch whose `env_from` variable is unset fails naming the variable.
 - `resumeFrom` — the stored claude session id it resumes is checked against the same allow-list.
 - `503 {"code": "config"}` — the `aidp` binary cannot be resolved (invalid `AIDP_BIN`, or no
   current executable). The launch is refused before anything is queued or spawned; see
