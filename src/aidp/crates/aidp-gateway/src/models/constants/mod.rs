@@ -42,6 +42,7 @@ pub mod purge_loop;
 pub mod question_reply;
 pub mod rag_mcp;
 pub mod remote_sessions;
+pub mod routing;
 pub mod runtime_api;
 pub mod session_context;
 pub mod session_events;
