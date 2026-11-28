@@ -303,6 +303,12 @@ impl SessionRecord {
             && !self.headless
     }
 
+    /// True when the session has a budget cap and has spent all of it.
+    pub fn budget_spent(&self) -> bool {
+        self.max_budget_usd
+            .is_some_and(|max| self.cost_usd.unwrap_or(0.0) >= max)
+    }
+
     /// True once the session did real work: it has a provider session id, a completed turn or a restart relaunch.
     pub fn has_run(&self) -> bool {
         self.resumed || self.turns > 0 || self.session_id_for_resume().is_some()
@@ -2802,7 +2808,16 @@ impl SessionManager {
         if let Some(record) = &resuming {
             req.resume_from = None;
             req.external = None;
+            req.context_from = None;
             req.provider = record.provider.clone();
+            req.permission_mode = record
+                .effective_permission_mode
+                .clone()
+                .filter(|mode| PermissionMode::parse(mode).is_some())
+                .or(req.permission_mode);
+            req.max_budget_usd = record
+                .max_budget_usd
+                .map(|max| (max - record.cost_usd.unwrap_or(0.0)).max(0.0));
         }
         if req.external != Some(true) {
             if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
