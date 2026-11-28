@@ -892,3 +892,17 @@ fn worktree_prune_does_not_purge_orphaned_sessions() {
 
     handle.stop();
 }
+
+#[test]
+fn sessions_list_refuses_an_unknown_status_filter() {
+    let (_, handle, port) = boot_server();
+    let resp = ureq::get(&format!("{}?status=bogus", sessions_url(port)))
+        .call()
+        .unwrap_or_else(|e| e.into_response().unwrap());
+    assert_eq!(resp.status(), 400);
+    let resp = ureq::get(&format!("{}?status=waiting_user", sessions_url(port)))
+        .call()
+        .expect("waiting_user is a known status");
+    assert_eq!(resp.status(), 200);
+    handle.stop();
+}

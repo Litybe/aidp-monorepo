@@ -140,3 +140,116 @@ fn update_writes_only_when_the_record_changed() {
     manager.update(&id, |record| record.unread = !record.unread);
     assert_eq!(manager.database.io_counts().1, writes + 1);
 }
+
+const ASKED_TAG: &str = "question_asked";
+const ANSWERED_TAG: &str = "question_answered";
+const QUESTION_TOOL_USE_ID: &str = "tool-1";
+
+fn question() -> PendingQuestion {
+    PendingQuestion {
+        tool_use_id: QUESTION_TOOL_USE_ID.to_string(),
+        questions: json!([]),
+        permission_request_id: None,
+        control_request_id: None,
+    }
+}
+
+fn assert_invariant(manager: &SessionManager, id: &str) {
+    let record = manager.snapshot(id).unwrap();
+    assert_eq!(
+        record.status == SessionStatus::WaitingUser,
+        record.pending_question.is_some()
+    );
+}
+
+fn journal_of(manager: &SessionManager, id: &str) -> Vec<(&'static str, SessionStatus)> {
+    crate::session_db::transitions_of(&manager.database, id)
+        .into_iter()
+        .map(|(_, tag, status)| (tag, status))
+        .collect()
+}
+
+fn idle_live() -> Arc<Live> {
+    Arc::new(Live {
+        stdin: Mutex::new(None),
+        handle: Mutex::new(None),
+        events: Mutex::new(crate::models::EventWindow::default()),
+        last_turn_error: AtomicBool::new(false),
+        workflow_tool_uses: Mutex::new(HashSet::new()),
+        workflow_runs: Mutex::new(HashSet::new()),
+        workflow_stop: Arc::new(AtomicBool::new(false)),
+        permission_requests: Mutex::new(std::collections::VecDeque::new()),
+    })
+}
+
+/// A question moves running to waiting_user, a second one keeps it, an answer moves back.
+#[test]
+fn question_and_answer_move_between_running_and_waiting_user() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    assert!(manager.ask_question(&id, question()));
+    assert_eq!(status_of(&manager, &id), SessionStatus::WaitingUser);
+    assert_invariant(&manager, &id);
+    assert!(manager.ask_question(&id, question()));
+    assert_eq!(status_of(&manager, &id), SessionStatus::WaitingUser);
+    manager.clear_question(&id);
+    assert_eq!(status_of(&manager, &id), SessionStatus::Running);
+    assert_invariant(&manager, &id);
+    assert_eq!(
+        journal_of(&manager, &id),
+        vec![
+            (ASKED_TAG, SessionStatus::WaitingUser),
+            (ASKED_TAG, SessionStatus::WaitingUser),
+            (ANSWERED_TAG, SessionStatus::Running),
+        ]
+    );
+}
+
+/// An exit while waiting ends the session with no pending question.
+#[test]
+fn exit_while_waiting_ends_without_pending_question() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    let live = idle_live();
+    lock(&manager.live).insert(id.clone(), live.clone());
+    assert!(manager.ask_question(&id, question()));
+    manager.finish(&id, &live, Some(0));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Done);
+    assert_invariant(&manager, &id);
+}
+
+/// A cancel while waiting goes cancelling then cancelled; a question while cancelling is refused.
+#[test]
+fn cancel_while_waiting_goes_cancelling_then_cancelled() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    assert!(manager.ask_question(&id, question()));
+    let moved = manager.transition(&id, SessionEvent::Cancel, |_| {});
+    assert_eq!(moved, Some(Ok(vec![SessionEffect::KillAgent])));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Cancelling);
+    manager.clear_question(&id);
+    assert!(!manager.ask_question(&id, question()));
+    assert!(manager.snapshot(&id).unwrap().pending_question.is_none());
+    let exit = SessionEvent::Exited { success: true };
+    assert!(matches!(manager.transition(&id, exit, |_| {}), Some(Ok(_))));
+    assert_eq!(status_of(&manager, &id), SessionStatus::Cancelled);
+    assert_invariant(&manager, &id);
+}
+
+/// A persisted waiting_user session is orphaned by the next boot.
+#[test]
+fn boot_orphans_a_waiting_user_session() {
+    let workspace = TempWorkspace::new(TEST_NAME);
+    let (manager, id) = manager_with_session(&workspace);
+    assert!(manager.ask_question(&id, question()));
+    drop(manager);
+    let state = workspace.child(STATE);
+    let projects = Arc::new(Projects::load(&state));
+    let reloaded = SessionManager::load_with_runner(
+        &state,
+        Arc::new(Bus::new()),
+        projects,
+        Arc::new(ScriptedProcessRunner::new()),
+    );
+    assert_eq!(status_of(&reloaded, &id), SessionStatus::Orphaned);
+}
