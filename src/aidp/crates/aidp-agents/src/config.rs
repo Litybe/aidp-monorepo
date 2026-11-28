@@ -1,10 +1,13 @@
 use std::path::Path;
 
+use crate::models::constants::provider_config::{BUILTIN_ENTRY_RULE, EMPTY_ENV_NAME, ENV_CONFLICT};
 use crate::models::enums::agent_error::AgentError;
 use crate::models::enums::provider_origin::ProviderOrigin;
+use crate::models::enums::provider_runner::ProviderRunner;
 pub use crate::models::providers_config::ProvidersConfig;
 
 pub const CLAUDE_PROVIDER: &str = "claude";
+pub const CLAUDE_PROGRAM: &str = "claude";
 /// The provider of records that name none: they predate multiple providers.
 pub const LEGACY_PROVIDER: &str = CLAUDE_PROVIDER;
 pub const FAKE_PROVIDER: &str = "fake";
@@ -48,24 +51,60 @@ impl ProvidersConfig {
         self.default.as_deref().unwrap_or(CLAUDE_PROVIDER)
     }
 
-    /// Refuses a `default` naming an unknown provider.
+    /// Refuses a `default` naming an unknown provider, a built-in id declared as an alias and an
+    /// entry whose environment is ambiguous or names an empty variable.
     pub fn validate(&self) -> Result<(), AgentError> {
-        match &self.default {
-            Some(name) if !self.knows(name) => Err(AgentError::UnknownProvider {
+        if let Some(name) = self.default.as_ref().filter(|name| !self.knows(name)) {
+            return Err(AgentError::UnknownProvider {
                 name: name.clone(),
                 origin: ProviderOrigin::ConfigDefault,
-            }),
-            _ => Ok(()),
+            });
         }
+        for (id, entry) in &self.entries {
+            let rule = if BUILTIN_PROVIDERS.contains(&id.as_str())
+                && (entry.runner.is_some() || entry.env_names().next().is_some())
+            {
+                Some(BUILTIN_ENTRY_RULE)
+            } else if entry
+                .env
+                .keys()
+                .any(|name| entry.env_from.contains_key(name))
+            {
+                Some(ENV_CONFLICT)
+            } else if entry
+                .env_names()
+                .chain(entry.env_from.values().map(String::as_str))
+                .any(str::is_empty)
+            {
+                Some(EMPTY_ENV_NAME)
+            } else {
+                None
+            };
+            if let Some(rule) = rule {
+                return Err(AgentError::Config(format!("provider `{id}` {rule}")));
+            }
+        }
+        Ok(())
     }
 
-    /// Program a provider runs: its configured `program`, else its id; `None` for `fake`.
+    /// The runner an id launches on: its entry's, else the one of the built-in `claude`.
+    pub fn runner_of(&self, id: &str) -> Option<ProviderRunner> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.runner)
+            .or((id == CLAUDE_PROVIDER).then_some(ProviderRunner::Claude))
+    }
+
+    /// Program a provider runs: its `program`, else its runner's, else its id; `None` for `fake`.
     pub fn program_for(&self, id: &str) -> Option<String> {
         if id == FAKE_PROVIDER {
             return None;
         }
         let configured = self.entries.get(id).and_then(|entry| entry.program.clone());
-        Some(configured.unwrap_or_else(|| id.to_string()))
+        Some(configured.unwrap_or_else(|| match self.runner_of(id) {
+            Some(ProviderRunner::Claude) => CLAUDE_PROGRAM.to_string(),
+            None => id.to_string(),
+        }))
     }
 
     /// Providers to probe: `claude` first, then every other configured one but `fake`.

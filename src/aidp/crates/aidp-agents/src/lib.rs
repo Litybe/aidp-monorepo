@@ -24,6 +24,7 @@ pub use models::enums::mcp_transport::McpTransport;
 pub use models::enums::permission_mode::PermissionMode;
 pub use models::enums::permission_policy::PermissionPolicy;
 pub use models::enums::provider_origin::ProviderOrigin;
+pub use models::enums::provider_runner::ProviderRunner;
 pub use models::external_session::ExternalSession;
 pub use models::external_session_summary::ExternalSessionSummary;
 pub use models::mcp_configuration::McpConfiguration;

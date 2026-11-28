@@ -79,3 +79,17 @@ fn unmapped_tier_passes_through() {
     let resolved = resolve_provider(&req, &config()).unwrap();
     assert_eq!(resolved.model.as_deref(), Some("haiku"));
 }
+
+/// An alias maps tiers through its own `models`, not through the built-in's.
+#[test]
+fn alias_maps_tiers_through_its_own_models() {
+    let json: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/providers_config_claude_alias.json"))
+            .unwrap();
+    let config = ProvidersConfig::from_config_json(&json).unwrap();
+    let mut asked = request(None, None, Some("free"));
+    asked.tier = Some("sonnet".to_string());
+    let resolved = resolve_provider(&asked, &config).unwrap();
+    assert_eq!(resolved.provider, "free");
+    assert_eq!(resolved.model.as_deref(), Some("auto:coding"));
+}
