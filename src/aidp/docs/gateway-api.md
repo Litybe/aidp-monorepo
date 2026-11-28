@@ -705,7 +705,7 @@ vault root. It is read from the daemon's environment on each resolution.
 unsaved work is saved under `refs/aidp-wip/scratch-<name>-<sha12>`, then the worktree is removed.
 
 **External resume.** `{"resumeFrom": "<transcript id>", "external": true}` looks the id up among the
-project's Claude transcripts (see `GET /api/projects/:id/claude-sessions`) and spawns `--resume <id>`.
+project's provider transcripts (see `GET /api/projects/:id/external-sessions`) and spawns `--resume <id>`.
 `400` if `resumeFrom` is missing, `404` if the id is unknown.
 
 **Read-only plan lane.** Sessions with `permissionMode: "plan"` are admitted on a separate lane that does
@@ -729,16 +729,18 @@ Body `{roots?: string[]}`. Registers every git repository directly under each ro
 folders holding the registered checkouts), then the vault repos whose working copy is found. Idempotent.
 Answers `200 {roots, scanned, added: Project[], already, unresolved: string[]}`.
 
-### `GET /api/projects/:id/claude-sessions`
+### `GET /api/projects/:id/external-sessions`
 
-Claude Code transcripts on disk for the project, as
-`[{"id", "firstPrompt", "modified"}]`. `404` for an unknown project. Feeds the `external` resume above.
+Provider transcripts on disk for the project, as
+`[{"id", "firstPrompt", "modified", "provider"}]`. `provider` is the id of the provider that stored it.
+`/api/projects/:id/claude-sessions` is a kept alias answering the same body. `404` for an unknown project. Feeds the `external` resume above.
 
-### `GET /api/claude-sessions`
+### `GET /api/external-sessions`
 
-Every interactive Claude Code session stored on this machine (`~/.claude/projects/*/*.jsonl`), across all
+Every interactive provider session stored on this machine (Claude Code: `~/.claude/projects/*/*.jsonl`), across all
 folders, newest `modified` first, as
-`[{"id", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
+`[{"id", "provider", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
+`/api/claude-sessions` is a kept alias answering the same body.
 `gitBranch`, `started`, `costUsd` and `model` may be `null`; `modified` is the file mtime. Headless sessions
 (`entrypoint: "sdk-cli"`), sub-agent transcripts (`isSidechain`, sub-directories) and files without a user
 record are left out. Only the head and the last line of each file are read, and results are cached by path,

@@ -61,6 +61,7 @@ use tracing::{error, info, info_span, warn};
 
 const HTTP_OK: u16 = 200;
 /// Body field of `PUT /api/projects/:id`: the test checkout (`null` or blank clears it).
+const KEY_PROVIDER: &str = "provider";
 const BODY_TEST_CHECKOUT: &str = "testCheckout";
 const TEST_CHECKOUT_NOT_STRING: &str = "testCheckout must be a string or null";
 /// Segment of `POST /api/projects/discover`.
@@ -763,13 +764,18 @@ fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path) -> Reply {
     let mut listed: Vec<_> = sessions
         .providers()
         .iter()
-        .flat_map(|provider| provider.list_all_external_sessions())
+        .flat_map(|provider| {
+            provider
+                .list_all_external_sessions()
+                .into_iter()
+                .map(|session| (provider.id().to_string(), session))
+        })
         .collect();
-    listed.retain(|session| {
+    listed.retain(|(_, session)| {
         session.cwd.is_empty()
             || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
     });
-    Reply::Json(HTTP_OK, json!(listed))
+    Reply::Json(HTTP_OK, tag_provider(listed))
 }
 
 /// The transcripts the registered providers recorded for a project path, per provider newest first.
@@ -786,9 +792,28 @@ fn list_claude_sessions(sessions: &SessionManager, project_path: &str, vault: &P
     let listed: Vec<_> = sessions
         .providers()
         .iter()
-        .flat_map(|provider| provider.list_external_sessions(project_path))
+        .flat_map(|provider| {
+            provider
+                .list_external_sessions(project_path)
+                .into_iter()
+                .map(|session| (provider.id().to_string(), session))
+        })
         .collect();
-    Reply::Json(HTTP_OK, json!(listed))
+    Reply::Json(HTTP_OK, tag_provider(listed))
+}
+
+/// Serializes each listed session with the id of the provider that stored it.
+fn tag_provider<T: serde::Serialize>(listed: Vec<(String, T)>) -> Value {
+    Value::Array(
+        listed
+            .into_iter()
+            .map(|(provider, session)| {
+                let mut item = json!(session);
+                item[KEY_PROVIDER] = json!(provider);
+                item
+            })
+            .collect(),
+    )
 }
 
 fn api_err(e: impl Into<ApiError>) -> Reply {
@@ -3538,21 +3563,22 @@ fn route(
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
             Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
         }
-        (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
-            list_all_claude_sessions(&app.sessions, &app.vault_root)
-        }
+        (
+            Method::Get,
+            [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
+        ) => list_all_claude_sessions(&app.sessions, &app.vault_root),
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
-        (Method::Get, ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
-            match app.projects.get(id) {
-                Some(project) => {
-                    list_claude_sessions(&app.sessions, &project.path, &app.vault_root)
-                }
-                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-            }
-        }
+        (
+            Method::Get,
+            ["projects", id, crate::routes::EXTERNAL_SESSIONS_SEGMENT]
+            | ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT],
+        ) => match app.projects.get(id) {
+            Some(project) => list_claude_sessions(&app.sessions, &project.path, &app.vault_root),
+            None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+        },
         (Method::Put | Method::Patch, ["projects", id]) => {
             if let Some(value) = body.get(BODY_TEST_CHECKOUT) {
                 let path = value.as_str();
