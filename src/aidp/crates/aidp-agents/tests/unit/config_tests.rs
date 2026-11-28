@@ -160,3 +160,37 @@ fn gemini_entry_has_its_program_environment_and_probe() {
         .providers_to_probe()
         .contains(&(GEMINI_PROVIDER.to_string(), GEMINI_PROVIDER.to_string())));
 }
+
+/// The runner of an id is the one its entry declares, `claude` being fixed to the Claude runner.
+#[test]
+fn runner_of_reads_the_entry_and_fixes_the_builtin_id() {
+    use crate::models::enums::provider_runner::ProviderRunner;
+    let config = config_from(GEMINI_FIXTURE);
+    assert_eq!(
+        config.runner_of(CLAUDE_PROVIDER),
+        Some(ProviderRunner::Claude)
+    );
+    assert_eq!(
+        config.runner_of(GEMINI_PROVIDER),
+        Some(ProviderRunner::Gemini)
+    );
+    assert_eq!(config.runner_of(OTHER_PROVIDER), None);
+    assert_eq!(config.runner_of(UNKNOWN_PROVIDER), None);
+    assert_eq!(ProviderRunner::Claude.default_program(), CLAUDE_PROVIDER);
+    assert_eq!(ProviderRunner::Gemini.default_program(), GEMINI_PROVIDER);
+}
+
+/// Only the Claude runner rides the subscription, and an endpoint of its own takes the alias off it.
+#[test]
+fn only_a_claude_runner_without_an_endpoint_rides_the_subscription() {
+    let alias = config_from(CLAUDE_ALIAS_FIXTURE);
+    assert!(alias.on_subscription(CLAUDE_PROVIDER));
+    assert!(!alias.on_subscription(ALIAS_PROVIDER));
+    let gemini = config_from(GEMINI_FIXTURE);
+    assert!(!gemini.on_subscription(GEMINI_PROVIDER));
+    assert!(gemini.entries[GEMINI_PROVIDER]
+        .env
+        .contains_key(GEMINI_ENV_KEY));
+    assert!(!gemini.entries[GEMINI_PROVIDER].overrides_endpoint());
+    assert!(alias.entries[ALIAS_PROVIDER].overrides_endpoint());
+}

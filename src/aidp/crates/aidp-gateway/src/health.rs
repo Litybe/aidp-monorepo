@@ -574,13 +574,13 @@ fn now_iso() -> String {
     SystemClock.now_utc().to_rfc3339()
 }
 
-/// Claude login state from the `claude auth status` probe; an inconclusive
+/// Login state from the login probe of the default provider; an inconclusive
 /// probe falls back to the turn-event heuristic over recent sessions.
 pub fn login_state(sessions: &SessionManager) -> Value {
     login_state_from(cached_login_probe(sessions), sessions)
 }
 
-/// Turn a `claude auth status` probe outcome into the login state, falling
+/// Turn a login probe outcome into the login state, falling
 /// back to the turn-event heuristic when the probe is inconclusive.
 fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Value {
     if let Some((success, stdout, stderr)) = login_probe {

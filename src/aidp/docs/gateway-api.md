@@ -480,7 +480,8 @@ Lot; every other field predates it.
 | `status` | string | `running` \| `done` \| `failed` \| `cancelled` \| `orphaned`. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
-| `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |
+| `claudeSessionId` | string? | The provider's own session id — what `--resume` needs — for a session of a provider that publishes it under this key (`claude` and its aliases). |
+| `providerSessionId` | string? | The same id for a session of any other provider (the Gemini CLI). A session carries one of the two keys. |
 | `resumedFrom` | string? | Gateway session id this one was resumed from. |
 | `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription). |
 | `turns` | number | Completed turns. |
@@ -758,9 +759,22 @@ Body is `{"text": "...", "attachments"?: [{"mediaType": "image/png", "dataBase64
 decoded image is at most 5 MiB. An invalid type, bad base64 or an oversize image is `400` and nothing is
 written to the session. A reply with images is sent as a text block plus one image block per attachment.
 
+A provider whose agent takes one prompt per process (the Gemini CLI) cannot take a message while it runs.
+For an interactive session of such a provider (`autoClose` false) the session stays open, `running` and idle,
+when a turn ends and its process exits successfully; the reply then starts a new process of the same provider
+in the same directory that resumes the provider session with the reply as its prompt, and its events, turn
+count, usage and cost go to the same session. The reply is refused with `400 bad_request` when a turn is
+running (`a turn is running: wait for it to end before replying`), when the provider reported no session id
+(`cannot continue the conversation: the provider reported no session id`), when it carries attachments, and
+for any session that is not interactive or whose provider cannot resume
+(`this provider does not support the requested session control`). A failed turn ends the session `failed`.
+
 ### `POST /api/sessions/:id/interrupt`
 
 Interrupts the current turn without ending the session (stream-json control request). `409` if not running.
+On a provider that takes one prompt per process the running process is stopped and the session stays open for
+the next reply; no turn end is recorded for the interrupted turn. Any other session of such a provider answers
+`400 bad_request`.
 
 ### `POST /api/sessions/:id/cancel`
 
