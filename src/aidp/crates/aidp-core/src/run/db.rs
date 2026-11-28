@@ -1,6 +1,6 @@
 //! The run tables of the state database: the one place run state is read and written.
 
-use super::cold::{self, Split};
+use super::cold;
 use super::import::ensure_imported;
 use super::{overall_status, RunState, RunStatus, StageState};
 use crate::clock::{Clock, SystemClock};
@@ -12,6 +12,7 @@ use crate::models::constants::run_cold::{
 use crate::models::constants::run_sql::*;
 use crate::models::run_journal_entry::RunJournalEntry;
 use crate::models::run_record::{NativeColumns, RunFilter, RunRecord};
+use crate::models::run_split::RunSplit;
 use crate::models::run_summary::RunSummary;
 use aidp_state::StateDb;
 use rusqlite::types::Value;
@@ -225,7 +226,7 @@ pub fn update_state<T>(
     Ok(result)
 }
 
-fn same_cold_state(split: &Split, stored: Option<&str>) -> bool {
+fn same_cold_state(split: &RunSplit, stored: Option<&str>) -> bool {
     cold::cold_state_value(Some(&split.state)) == cold::cold_state_value(stored)
 }
 
@@ -243,7 +244,7 @@ fn write_split(
     transaction: &Transaction,
     state: &RunState,
     native: Option<&NativeColumns>,
-    split: &Split,
+    split: &RunSplit,
     updated_at_ms: i64,
 ) -> anyhow::Result<()> {
     let existing = transaction
@@ -428,6 +429,7 @@ type RunRecordParts = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 fn record_of(row: &Row) -> rusqlite::Result<RunRecordParts> {
@@ -442,12 +444,24 @@ fn record_of(row: &Row) -> rusqlite::Result<RunRecordParts> {
         row.get(8)?,
         row.get(9)?,
         row.get(10)?,
+        row.get(11)?,
     ))
 }
 
 fn build(parts: RunRecordParts) -> anyhow::Result<RunRecord> {
-    let (data, native, status, is_final, revision, updated_at_ms, pixellab, balance, request, cold) =
-        parts;
+    let (
+        data,
+        native,
+        status,
+        is_final,
+        revision,
+        updated_at_ms,
+        pixellab,
+        balance,
+        request,
+        cold,
+        detail_purged,
+    ) = parts;
     Ok(RunRecord {
         state: cold::join_state(&data, cold.as_deref())?,
         native: cold::join_native(native, request.as_deref()),
@@ -457,6 +471,7 @@ fn build(parts: RunRecordParts) -> anyhow::Result<RunRecord> {
         updated_at_ms,
         pixellab,
         pixellab_balance: balance,
+        detail_purged,
     })
 }
 
@@ -502,6 +517,7 @@ fn select_summaries(
             tokens_billable: row.get(11)?,
             vault_root: row.get(12)?,
             native: cold::join_native(row.get(13)?, request.as_deref()),
+            detail_purged: row.get(15)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

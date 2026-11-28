@@ -746,3 +746,41 @@ fn old_runs_move_their_launch_data_to_the_cold_table_and_keep_every_index_and_tr
     let (_, _, request, _) = read("c");
     assert_eq!(request.as_deref(), Some("null"));
 }
+
+#[test]
+fn runs_gain_the_purge_flag_and_its_partial_index_without_losing_a_row() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    for script in &MIGRATIONS[..RUN_COLD_MIGRATION_INDEX + 1] {
+        connection.execute_batch(script).unwrap();
+    }
+    connection
+        .pragma_update(None, PRAGMA_USER_VERSION, RUN_COLD_MIGRATION_INDEX + 1)
+        .unwrap();
+    connection.execute(SEED_RUN, ["a"]).unwrap();
+    migrate(&mut connection).unwrap();
+    let purged: i64 = connection
+        .query_row(
+            "SELECT detail_purged FROM runs WHERE run_id = 'a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(purged, 0);
+    for index in RUN_INDEXES.iter().chain(&["runs_purgeable"]) {
+        let found: i64 = connection
+            .query_row(INDEX_EXISTS, [index], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{index}");
+    }
+    for trigger in RUN_TRIGGERS {
+        let found: i64 = connection
+            .query_row(TRIGGER_EXISTS, [trigger], |row| row.get(0))
+            .unwrap();
+        assert_eq!(found, 1, "{trigger}");
+    }
+    connection.execute_batch("VACUUM").unwrap();
+    let rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+}

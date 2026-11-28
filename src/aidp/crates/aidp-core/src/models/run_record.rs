@@ -14,6 +14,8 @@ pub struct RunRecord {
     pub pixellab: Option<String>,
     /// JSON of the last Pixellab balance a stage of the run recorded, if any.
     pub pixellab_balance: Option<String>,
+    /// True once the heavy detail of the final run was purged; the state is then a slim copy.
+    pub detail_purged: bool,
 }
 
 /// What a daemon-driven run adds to a state save: the view JSON and the columns it decides.

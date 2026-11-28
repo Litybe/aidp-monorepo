@@ -1077,6 +1077,7 @@ fn serve_locked(
         dispatcher.attach_flows(engine.clone());
     }
 
+    native_runs.purge_old_details();
     native_runs.resume_all();
     sessions.drain_resumed();
 

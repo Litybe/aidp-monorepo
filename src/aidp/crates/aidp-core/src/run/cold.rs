@@ -5,17 +5,9 @@ use super::RunState;
 use crate::models::constants::run_cold::{
     COLD_STATE_KEYS, EMPTY_COLD_STATE, NATIVE_REQUEST_KEY, NO_REQUEST,
 };
+use crate::models::run_split::RunSplit;
 use anyhow::Context;
 use serde_json::{Map, Value};
-
-/// A run row cut into its hot columns and its cold row.
-pub struct Split {
-    pub data: String,
-    pub native: Option<String>,
-    /// The request text of the given view, `null` when it holds none; `None` when no view is given.
-    pub request: Option<String>,
-    pub state: String,
-}
 
 fn is_empty(value: &Value) -> bool {
     match value {
@@ -36,7 +28,7 @@ pub fn cold_state_value(text: Option<&str>) -> Value {
 }
 
 /// Cuts `state` and the daemon view `native` into hot text and cold text.
-pub fn split(state: &RunState, native: Option<&str>) -> anyhow::Result<Split> {
+pub fn split(state: &RunState, native: Option<&str>) -> anyhow::Result<RunSplit> {
     let Value::Object(mut hot) =
         serde_json::to_value(state).context("serializing the run state")?
     else {
@@ -57,7 +49,7 @@ pub fn split(state: &RunState, native: Option<&str>) -> anyhow::Result<Split> {
         ),
         None => (None, None),
     };
-    Ok(Split {
+    Ok(RunSplit {
         data: Value::Object(hot).to_string(),
         native,
         request,

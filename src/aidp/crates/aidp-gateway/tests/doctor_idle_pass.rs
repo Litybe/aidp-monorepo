@@ -54,6 +54,7 @@ fn paused_art_run(root: &std::path::Path) -> (RunState, NativeRunView) {
         autonomous: true,
         assumptions: Vec::new(),
         escalations: Vec::new(),
+        detail_purged: false,
     };
     (state, view)
 }

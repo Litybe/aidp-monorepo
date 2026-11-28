@@ -17,7 +17,8 @@ pub struct NativeRunView {
     pub reason: Option<String>,
     pub workspace: PathBuf,
     pub run_dir: PathBuf,
-    /// The launch request, kept so a restart relaunches with the same settings.
+    /// The launch request, kept so a restart relaunches with the same settings; empty once the run's detail is purged.
+    #[serde(default)]
     pub request: StartNativeRun,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_gate: Option<String>,
@@ -37,6 +38,9 @@ pub struct NativeRunView {
     /// Decisions stages escalated to a human.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub escalations: Vec<Escalation>,
+    /// True once the detail of the final run was purged: only its summary, stages and costs remain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detail_purged: bool,
 }
 
 impl NativeRunView {

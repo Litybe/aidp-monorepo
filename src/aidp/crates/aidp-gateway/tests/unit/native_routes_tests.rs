@@ -390,3 +390,111 @@ fn the_run_listings_and_the_detail_do_not_read_the_stored_state_document() {
     .unwrap();
     assert_eq!(read.body, expected);
 }
+
+const OLD_MS: i64 = 100 * 24 * 60 * 60 * 1000;
+const SELECT_RUN_STATE_DOC: &str = "SELECT data, native FROM runs WHERE run_id = ?1";
+
+#[test]
+fn an_old_final_run_keeps_its_summary_and_refuses_every_action_that_needs_its_detail() {
+    use crate::models::enums::RunMachineEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let old = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    let recent = seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let paused = seeded_run(
+        &manager,
+        dir.path(),
+        "20260103-000000-cccc",
+        "2026-01-03T00:00:00Z",
+    );
+    old.transition(RunMachineEvent::Cancelled, Some("stopped".into()))
+        .unwrap();
+    recent.transition(RunMachineEvent::Cancelled, None).unwrap();
+    paused.transition(RunMachineEvent::Started, None).unwrap();
+    paused
+        .transition(RunMachineEvent::Halted, Some("stuck".into()))
+        .unwrap();
+    let old_dir = old.run_dir();
+    std::fs::create_dir_all(old_dir.join("agent-jobs")).unwrap();
+    std::fs::write(old_dir.join("agent-jobs").join("job.json"), "{}").unwrap();
+    std::fs::create_dir_all(old_dir.join("plan")).unwrap();
+    std::fs::write(old_dir.join("plan").join("report.md"), "kept").unwrap();
+    let recent_view = serde_json::to_value(recent.view()).unwrap();
+    let paused_view = serde_json::to_value(paused.view()).unwrap();
+    let database = manager.deps().database().unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "UPDATE runs SET ended_at_ms = ended_at_ms - ?1 WHERE run_id IN (?2, ?3)",
+                rusqlite::params![OLD_MS, "20260101-000000-aaaa", "20260103-000000-cccc"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    manager.purge_old_details();
+
+    let read = |run_id: &str| {
+        handle(
+            &manager,
+            &Method::Get,
+            &format!("{RUNS_PATH}/{run_id}"),
+            &Value::Null,
+        )
+        .unwrap()
+    };
+    let purged = read("20260101-000000-aaaa");
+    assert_eq!(purged.body["detailPurged"], true);
+    assert_eq!(purged.body["status"], "cancelled");
+    assert_eq!(purged.body["reason"], "stopped");
+    assert_eq!(purged.body["stages"].as_array().unwrap().len(), 2);
+    assert_eq!(read("20260102-000000-bbbb").body, recent_view);
+    assert_eq!(read("20260103-000000-cccc").body, paused_view);
+    let listed = handle(&manager, &Method::Get, RUNS_PATH, &Value::Null).unwrap();
+    let flags: Vec<bool> = listed.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["detailPurged"] == true)
+        .collect();
+    assert_eq!(flags, [false, false, true]);
+    assert!(!old_dir.join("agent-jobs").exists());
+    assert_eq!(
+        std::fs::read_to_string(old_dir.join("plan").join("report.md")).unwrap(),
+        "kept"
+    );
+
+    for path in [
+        "/api/runs/20260101-000000-aaaa/cancel",
+        "/api/runs/20260101-000000-aaaa/stages/plan/retry",
+        "/api/runs/20260101-000000-aaaa/stages/plan/skip",
+        "/api/runs/20260101-000000-aaaa/stages/plan/approve",
+    ] {
+        let refused = handle(&manager, &Method::Post, path, &Value::Null).unwrap();
+        assert_eq!(refused.status, CONFLICT, "{path}");
+        assert!(
+            refused.body["error"].as_str().unwrap().contains("purged"),
+            "{path}"
+        );
+    }
+    let (data, native): (String, String) = database
+        .read(|connection| {
+            Ok(
+                connection.query_row(SELECT_RUN_STATE_DOC, ["20260101-000000-aaaa"], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?,
+            )
+        })
+        .unwrap();
+    assert!(!native.contains("launch text") && !data.contains("launch text"));
+}

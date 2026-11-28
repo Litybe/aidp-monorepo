@@ -22,6 +22,7 @@ use crate::sync::lock;
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::assumption::Assumption;
+use aidp_core::models::constants::run_purge::DETAIL_PURGED_REFUSAL;
 use aidp_core::models::run_journal_entry::RunJournalEntry;
 use aidp_core::models::run_record::NativeColumns;
 use aidp_core::plan::{ScheduleState, TaskStatus};
@@ -193,6 +194,7 @@ impl RunStore {
             autonomous: request.autonomous,
             assumptions: Vec::new(),
             escalations: Vec::new(),
+            detail_purged: false,
         };
         let columns = columns_of(&view)?;
         let run_id = state.run_id.clone();
@@ -233,6 +235,11 @@ impl RunStore {
             .ok_or_else(|| anyhow::anyhow!("run `{run_id}` has no daemon view"))?;
         let state = record.state;
         let view = view_of(Some(&view_text), &state, run_id)?;
+        if view.detail_purged {
+            return Err(
+                SessionError::Conflict(format!("{DETAIL_PURGED_REFUSAL}: run {run_id}")).into(),
+            );
+        }
         Ok(RunStore {
             database: database.clone(),
             writer: Mutex::new(()),
