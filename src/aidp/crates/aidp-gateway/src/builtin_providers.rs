@@ -42,6 +42,15 @@ pub fn provider_for(config: &ProvidersConfig, id: &str) -> Option<Arc<dyn AgentP
     builtin_providers(production_runner(), config).remove(id)
 }
 
+/// The file `id` launches, resolved as its launch does; a provider with no runner is looked up
+/// by `program` on `PATH`.
+pub fn provider_executable(config: &ProvidersConfig, id: &str, program: &str) -> Option<PathBuf> {
+    match provider_for(config, id) {
+        Some(provider) => provider.executable().ok(),
+        None => aidp_core::program::resolve_program(program),
+    }
+}
+
 /// The built-in provider `providers.default` of `~/.aidp/config.json` names, claude when unset.
 pub fn default_provider() -> Option<Arc<dyn AgentProvider>> {
     let config = aidp_core::vault::home_dir()
