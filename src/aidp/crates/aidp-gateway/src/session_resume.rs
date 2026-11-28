@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// The stored start request of `record` when a restart may relaunch it, else `None`.
 ///
 /// Only a free-standing session whose provider resumes, with its provider session id,
-/// its project and its workspace still there, and not resumed before, qualifies.
+/// its project and its workspace still there, budget left and not resumed before, qualifies.
 pub fn relaunch_request(
     database: &StateDb,
     providers: &BTreeMap<String, Arc<dyn AgentProvider>>,
@@ -29,7 +29,7 @@ pub fn relaunch_request(
     ) {
         return None;
     }
-    if record.resumed || !record.is_free_standing() {
+    if record.resumed || !record.is_free_standing() || record.budget_spent() {
         return None;
     }
     let provider = providers.get(record.provider.as_deref().unwrap_or(LEGACY_PROVIDER))?;

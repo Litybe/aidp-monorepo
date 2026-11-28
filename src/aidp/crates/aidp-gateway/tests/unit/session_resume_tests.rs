@@ -21,6 +21,9 @@ const HOLD: Duration = Duration::from_secs(60);
 const DEQUEUED: &str = "session.dequeued";
 const STARTED: &str = "session.started";
 const UPDATED: &str = "session.updated";
+const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
+const ANCESTOR: &str = "ancestor-session";
+const ACCEPT_EDITS: &str = "acceptEdits";
 const LAUNCH_TAG: &str = "launch";
 const STARTED_TAG: &str = "started";
 const RESTARTED_TAG: &str = "daemon_restarted";
@@ -120,7 +123,18 @@ fn status_of(manager: &SessionManager, id: &str) -> SessionStatus {
 
 /// Starts a free-standing session and waits until its provider session id is on the record.
 fn started(world: &World, boot: &Boot, with_session_id: bool) -> String {
-    let Launch::Started(record) = boot.manager.start(request(world)).unwrap() else {
+    started_with(world, boot, with_session_id, |_| {})
+}
+
+fn started_with(
+    world: &World,
+    boot: &Boot,
+    with_session_id: bool,
+    edit: impl FnOnce(&mut StartRequest),
+) -> String {
+    let mut launch = request(world);
+    edit(&mut launch);
+    let Launch::Started(record) = boot.manager.start(launch).unwrap() else {
         panic!("the launch must start");
     };
     if with_session_id {
@@ -406,4 +420,97 @@ fn a_delete_of_a_requeued_session_removes_it() {
     assert!(second.manager.get(&id).is_none());
     assert!(!second.manager.events_file(&id).exists());
     assert_eq!(second.manager.queue_depth(), 0);
+}
+
+fn relaunched(world: &World, first: Boot, id: &str) -> Boot {
+    first.manager.try_shutdown().unwrap();
+    drop(first);
+    let second = boot(world, FakeProvider::new(script(true)));
+    second.manager.drain_resumed();
+    wait_until(
+        || status_of(&second.manager, id) == SessionStatus::Running,
+        "the resumed session to run",
+    );
+    second
+}
+
+/// A relaunch asks the agent for what is left of the budget, never the whole cap again.
+#[test]
+fn a_relaunch_passes_the_remaining_budget() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started_with(&world, &first, true, |launch| {
+        launch.max_budget_usd = Some(1.0)
+    });
+    assert_eq!(first.provider.launched()[0].max_budget_usd, Some(1.0));
+    first
+        .manager
+        .update(&id, |record| record.cost_usd = Some(0.4));
+    let second = relaunched(&world, first, &id);
+    let budget = second.provider.launched()[0].max_budget_usd.unwrap();
+    assert!((budget - 0.6).abs() < 1e-9, "{budget}");
+    assert_eq!(second.manager.get(&id).unwrap().max_budget_usd, Some(1.0));
+}
+
+/// A session that spent its whole budget is orphaned by the stop, not relaunched with nothing left.
+#[test]
+fn a_session_with_no_budget_left_is_orphaned_by_the_stop() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started_with(&world, &first, true, |launch| {
+        launch.max_budget_usd = Some(1.0)
+    });
+    first
+        .manager
+        .update(&id, |record| record.cost_usd = Some(1.0));
+    first.manager.try_shutdown().unwrap();
+    assert_eq!(status_of(&first.manager, &id), SessionStatus::Orphaned);
+}
+
+/// A relaunch ignores the stored `contextFrom`: a chain that would now be refused cannot fail it.
+#[test]
+fn a_relaunch_skips_the_context_chain() {
+    let world = world();
+    let first = boot(&world, FakeProvider::new(script(true)));
+    let id = started(&world, &first, true);
+    let mut ancestor: SessionRecord = serde_json::from_str(RECORD).unwrap();
+    ancestor.id = ANCESTOR.to_string();
+    ancestor.status = SessionStatus::Done;
+    ancestor.context_from = Some(id.clone());
+    crate::session_db::save(&first.manager.database, &ancestor).unwrap();
+    let mut stored = crate::session_db::launch_request(&first.manager.database, &id).unwrap();
+    stored["contextFrom"] = json!(ANCESTOR);
+    crate::session_db::save_launch_request(&first.manager.database, &id, &stored).unwrap();
+    let second = relaunched(&world, first, &id);
+    assert_eq!(second.provider.launched().len(), 1);
+}
+
+/// A relaunch uses the permission mode the agent ended with when it is a known one.
+#[test]
+fn a_relaunch_uses_the_effective_permission_mode() {
+    let world = world();
+    let mode_script = FakeScript::new()
+        .emit(AgentEvent::SessionStarted {
+            provider_session_id: Some(PROVIDER_SESSION.to_string()),
+            model: None,
+            permission_mode: Some(ACCEPT_EDITS.to_string()),
+            tools: json!([]),
+        })
+        .delay(HOLD);
+    let first = boot(&world, FakeProvider::new(mode_script));
+    let id = started(&world, &first, true);
+    wait_until(
+        || {
+            first
+                .manager
+                .get(&id)
+                .is_some_and(|record| record.effective_permission_mode.is_some())
+        },
+        "the effective mode",
+    );
+    let second = relaunched(&world, first, &id);
+    assert_eq!(
+        second.provider.launched()[0].permission_mode,
+        PermissionMode::AcceptEdits
+    );
 }
