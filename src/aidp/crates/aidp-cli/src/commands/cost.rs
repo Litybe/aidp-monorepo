@@ -409,16 +409,14 @@ fn cost_points(vault_root: &Path, repo: &str, template: &Option<String>) -> Vec<
         repo: Some(repo.to_string()),
         ..RunFilter::default()
     };
-    let mut points: Vec<AnomalyPoint> = aidp_core::run::list(&database, &filter)
+    let mut points: Vec<AnomalyPoint> = aidp_core::run::list_summaries(&database, &filter)
         .unwrap_or_default()
         .into_iter()
-        .map(|record| record.state)
-        .filter(|state| template.as_ref().is_none_or(|t| &state.pipeline_id == t))
-        .filter_map(|state| {
-            let total = state.cost.as_ref().and_then(|c| c.total_usd)?;
+        .filter(|run| template.as_ref().is_none_or(|t| &run.pipeline_id == t))
+        .filter_map(|run| {
             Some(AnomalyPoint {
-                run_id: state.run_id,
-                total_usd: total,
+                total_usd: run.cost_usd?,
+                run_id: run.run_id,
             })
         })
         .collect();
