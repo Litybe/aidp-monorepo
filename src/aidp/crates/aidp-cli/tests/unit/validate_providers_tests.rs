@@ -42,3 +42,11 @@ fn unknown_settings_provider_names_provider_and_role() {
 fn known_providers_pass() {
     assert!(unknown_provider_errors(&parse(KNOWN), &ProvidersConfig::default()).is_ok());
 }
+
+const AUTO: &str = include_str!("../fixtures/pipeline_auto_provider.yaml");
+
+/// Port of `auto_provider_passes`: the reserved `auto` id passes in a stage and in settings.
+#[test]
+fn auto_provider_passes() {
+    assert!(unknown_provider_errors(&parse(AUTO), &ProvidersConfig::default()).is_ok());
+}

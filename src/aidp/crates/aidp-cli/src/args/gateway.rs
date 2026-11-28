@@ -109,7 +109,7 @@ pub enum Op {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
-        /// Provider id of `~/.aidp/config.json` the session runs on (default: the configured one).
+        /// Provider id of `~/.aidp/config.json` the session runs on, or `auto` for the routing matrix (default: the configured one).
         #[arg(long)]
         provider: Option<String>,
         #[arg(long)]

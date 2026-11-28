@@ -49,6 +49,15 @@ pub fn provider_for(config: &ProvidersConfig, id: &str) -> Option<Arc<dyn AgentP
     builtin_providers(production_runner(), config).remove(id)
 }
 
+/// The ids of `config`'s providers that draw on a subscription, as production launches them.
+pub fn subscription_providers(config: &ProvidersConfig) -> Vec<String> {
+    builtin_providers(production_runner(), config)
+        .into_iter()
+        .filter(|(_, provider)| provider.on_subscription())
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// The file `id` launches, resolved as its launch does; a provider with no runner is looked up
 /// by `program` on `PATH`.
 pub fn provider_executable(config: &ProvidersConfig, id: &str, program: &str) -> Option<PathBuf> {

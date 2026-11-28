@@ -172,3 +172,61 @@ fn gemini_task_without_the_cli_names_the_override() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("AIDP_GEMINI_BIN"));
     assert!(output.stdout.is_empty());
 }
+
+const ROUTING_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}},"routing":{"default":["gem"]}}"#;
+const DECISIONS_FILE: &str = "routing-decisions.jsonl";
+
+fn write_routing_config(ws: &aidp_testkit::TempWorkspace) {
+    let directory = ws.child("home").join(".aidp");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("config.json"), ROUTING_CONFIG).unwrap();
+}
+
+/// New: `--provider auto` takes the provider of the matrix, runs the task on it like an explicit
+/// id, and appends the decision to the gateway log.
+#[cfg(unix)]
+#[test]
+fn auto_task_runs_on_the_provider_the_matrix_chose_and_logs_the_decision() {
+    let ws = workspace();
+    write_routing_config(&ws);
+    let (script, _report) = fake_gemini(&ws);
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &script)
+        .args(["agents", "run", "--provider", "auto", "--prompt", "ping"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), GEMINI_REPLY);
+    let log = ws
+        .child("home")
+        .join(".aidp")
+        .join("gateway")
+        .join(DECISIONS_FILE);
+    let line: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(log).unwrap().trim()).unwrap();
+    assert_eq!(line["kind"], "delegation");
+    assert_eq!(line["chosen"], GEMINI_PROVIDER);
+    assert_eq!(line["promptChars"], 4);
+}
+
+/// New: `aidp agents route` prints the decision as JSON and writes nothing.
+#[test]
+fn route_prints_the_decision_without_logging_it() {
+    let ws = workspace();
+    write_routing_config(&ws);
+    let output = aidp(&ws)
+        .args(["agents", "route", "--role", "planner"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let decision: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(decision["rule"], "default");
+    assert_eq!(decision["chosen"], GEMINI_PROVIDER);
+    assert_eq!(decision["noneAvailable"], false);
+    assert!(!ws
+        .child("home")
+        .join(".aidp")
+        .join("gateway")
+        .join(DECISIONS_FILE)
+        .exists());
+}
