@@ -18,6 +18,7 @@ pub mod process_tree;
 pub mod refs;
 pub mod review;
 pub mod run_cold;
+pub mod run_purge;
 pub mod run_sql;
 pub mod scope;
 pub mod settings_agents;

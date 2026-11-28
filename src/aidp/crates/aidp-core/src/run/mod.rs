@@ -8,6 +8,7 @@ mod gates;
 mod import;
 mod init;
 mod layout;
+mod purge;
 mod reconcile;
 mod render;
 mod stage_knowledge;
@@ -46,6 +47,7 @@ pub use init::{
     ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id, NATIVE_RUN_MODE,
 };
 pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
+pub use purge::purge_details;
 pub use reconcile::{
     carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_reading, reconcile_with,
     record_plan_schedules,

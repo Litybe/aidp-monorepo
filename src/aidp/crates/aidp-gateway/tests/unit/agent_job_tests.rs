@@ -70,6 +70,7 @@ fn view(request: StartNativeRun) -> NativeRunView {
         stages: Vec::new(),
         assumptions: Vec::new(),
         escalations: Vec::new(),
+        detail_purged: false,
     }
 }
 

@@ -28,9 +28,10 @@ use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
 use crate::models::agent_job_ack::AgentJobAck;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::constants::agent_jobs::{ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
+use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
 use crate::models::constants::flow_inputs::INPUT_PROMPT;
 use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
+use crate::models::constants::session_sql::{SESSION_DETAIL_RETENTION_DAYS, SESSION_PURGE_BATCH};
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
@@ -300,6 +301,11 @@ impl NativeRunManager {
     }
 }
 
+/// Days after the end of a final run before it loses its detail: the one place the period is read.
+fn detail_retention_days() -> i64 {
+    SESSION_DETAIL_RETENTION_DAYS
+}
+
 fn view_of(record: &RunSummary) -> Option<NativeRunView> {
     serde_json::from_str(record.native.as_deref()?).ok()
 }
@@ -478,8 +484,12 @@ impl NativeRunManager {
             return Ok(found.clone());
         }
         let database = self.deps.database()?;
-        let store = RunStore::open(&database, run_id)
-            .map_err(|_| not_found(format!("no run `{run_id}`")))?;
+        let store = RunStore::open(&database, run_id).map_err(|error| {
+            match error.downcast_ref::<SessionError>() {
+                Some(SessionError::Conflict(_)) => error,
+                _ => not_found(format!("no run `{run_id}`")),
+            }
+        })?;
         self.register(Arc::new(store))
     }
 
@@ -840,6 +850,28 @@ impl NativeRunManager {
         }
         live.store.approve_and_resume(stage)?;
         self.spawn(live)
+    }
+
+    /// Drops the heavy detail of the final runs that ended over [`detail_retention_days`] ago; their summary rows stay. Call once at daemon start.
+    pub fn purge_old_details(&self) {
+        let Ok(database) = self.deps.database() else {
+            return;
+        };
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(detail_retention_days()))
+            .timestamp_millis();
+        match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
+            Ok(purged) => {
+                for run in &purged {
+                    let _ = std::fs::remove_dir_all(
+                        std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
+                    );
+                }
+                if !purged.is_empty() {
+                    tracing::info!("purged the detail of {} old run(s)", purged.len());
+                }
+            }
+            Err(error) => tracing::warn!("old run detail not purged: {error:#}"),
+        }
     }
 
     /// Resumes the runs that were executing when the daemon stopped. Call once at daemon start.

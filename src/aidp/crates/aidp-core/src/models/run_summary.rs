@@ -16,4 +16,6 @@ pub struct RunSummary {
     pub vault_root: Option<String>,
     /// JSON of the daemon's view of a native run, its launch request included; `None` for a run no daemon drives.
     pub native: Option<String>,
+    /// True once the heavy detail of the final run was purged.
+    pub detail_purged: bool,
 }
