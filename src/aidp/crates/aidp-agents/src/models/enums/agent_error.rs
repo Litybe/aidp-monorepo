@@ -22,6 +22,8 @@ pub enum AgentError {
     Spawn(String),
     #[error("invalid providers config: {0}")]
     Config(String),
+    #[error("invalid providers config: {message}")]
+    ConfigField { path: String, message: String },
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
