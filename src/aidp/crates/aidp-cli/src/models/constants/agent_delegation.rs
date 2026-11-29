@@ -16,3 +16,7 @@ pub const AGENT_EXTENSION: &str = "md";
 pub const FRONT_MATTER_FENCE: &str = "---";
 /// Characters of a failed agent's output kept in the error message.
 pub const FAILURE_TAIL_CHARS: usize = 600;
+/// Exit code of a delegated task stopped by Ctrl-C or SIGTERM: 128 plus SIGINT.
+pub const INTERRUPTED_EXIT_CODE: i32 = 130;
+/// Reason recorded for a provider the routing skipped because it refuses the delegated launch.
+pub const REFUSES_LAUNCH: &str = "refuses this launch";

@@ -37,7 +37,7 @@ use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
-    resolve_routed, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
+    resolve_screened, AgentAnswer, AgentControl, AgentError, AgentEvent, AgentProvider, AgentSpec,
     ExitReason, ProvidersConfig, ResolveRequest, RouteKind, RouteRequest,
 };
 use aidp_core::models::enums::AgentRole;
@@ -1413,6 +1413,20 @@ impl SessionManager {
         }
     }
 
+    /// Drops from `env` the variables only another registered provider reserves and returns the
+    /// daemon's inherited ones among them, which `provider`'s child must not see either.
+    fn strip_foreign_env(
+        &self,
+        provider: &Arc<dyn AgentProvider>,
+        env: &mut Vec<(String, String)>,
+    ) -> Vec<String> {
+        let all = self.providers();
+        env.retain(|(name, _)| {
+            !crate::builtin_providers::is_foreign_env(&all, provider.as_ref(), name)
+        });
+        crate::builtin_providers::inherited_foreign_env(&all, provider.as_ref())
+    }
+
     /// Why config.json's providers or routing could not be read, `None` when they were.
     pub fn providers_error(&self) -> Option<String> {
         lock(&self.providers_error).clone()
@@ -1455,7 +1469,7 @@ impl SessionManager {
             role: AgentRole::Executor.as_str().to_string(),
             ..RouteRequest::default()
         };
-        self.resolve_launch_provider(None, None, &route)
+        self.resolve_launch_provider(None, None, &route, None)
             .map(|launch| launch.provider)
     }
 
@@ -1466,6 +1480,7 @@ impl SessionManager {
         tier: Option<&str>,
         provider_override: Option<&str>,
         route: &RouteRequest,
+        screen: Option<&AgentSpec>,
     ) -> anyhow::Result<LaunchProvider> {
         if let Some(error) = lock(&self.providers_error).as_deref() {
             if !provider_override.is_some_and(|id| BUILTIN_PROVIDERS.contains(&id)) {
@@ -1484,7 +1499,17 @@ impl SessionManager {
         };
         let config = lock(&self.providers_config);
         let signals = self.routing_signals();
-        let (resolved, decision) = resolve_routed(&request, route, &config, &signals)?;
+        let refuses = |id: &str| {
+            let spec = screen?;
+            let provider = lock(&self.providers).get(id).cloned()?;
+            provider.validate_spec(spec).err().map(|error| {
+                format!(
+                    "{}: {error}",
+                    crate::models::constants::launch_policy::ROUTING_REFUSED
+                )
+            })
+        };
+        let (resolved, decision) = resolve_screened(&request, route, &config, &signals, &refuses)?;
         let provider = lock(&self.providers)
             .get(&resolved.provider)
             .cloned()
@@ -3076,6 +3101,26 @@ impl SessionManager {
             prompt_chars: req.prompt.as_deref().map_or(0, |text| text.chars().count()),
             text: req.prompt.clone().unwrap_or_default(),
         };
+        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless)?;
+        let profile = SessionProfile::from_env(&req.env);
+        let allowed_push_branch = req
+            .env
+            .get(ALLOWED_PUSH_BRANCH_ENV)
+            .filter(|_| profile == SessionProfile::Autonomous)
+            .cloned();
+        let screening_spec = AgentSpec {
+            permission_mode,
+            mcp_configuration: mcp_configuration.clone(),
+            strict_mcp_config: req.strict_mcp_config,
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            max_budget_usd: req.max_budget_usd,
+            allowed_tools: req.allowed_tools.clone(),
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch: allowed_push_branch.clone(),
+            ..AgentSpec::default()
+        };
         let LaunchProvider {
             provider,
             model: launch_model,
@@ -3084,6 +3129,7 @@ impl SessionManager {
             req.model.as_deref().filter(|m| !m.is_empty()),
             req.provider.as_deref().filter(|p| !p.is_empty()),
             &route_request,
+            Some(&screening_spec),
         )?;
         let resume_session_id = match &resuming {
             Some(record) => Some(Self::own_session_id(&provider, record)?),
@@ -3157,24 +3203,7 @@ impl SessionManager {
         } else {
             format!("{prompt}\n\n{chain_block}")
         };
-        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless)?;
         let mode = permission_mode.as_wire_str().to_string();
-        let profile = SessionProfile::from_env(&req.env);
-        let allowed_push_branch = req
-            .env
-            .get(ALLOWED_PUSH_BRANCH_ENV)
-            .filter(|_| profile == SessionProfile::Autonomous)
-            .cloned();
-        let checked_spec = AgentSpec {
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
-            autonomous: profile == SessionProfile::Autonomous,
-            allowed_push_branch: allowed_push_branch.clone(),
-            ..AgentSpec::default()
-        };
-        provider.validate_spec(&checked_spec)?;
-        let unenforced = provider.unenforced_restrictions(&checked_spec);
         let origin = req
             .origin
             .clone()
@@ -3184,25 +3213,8 @@ impl SessionManager {
         let ask_questions = req
             .env
             .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
-        let allowed_tools =
-            crate::rag_mcp::allowed_tools(&req.allowed_tools, req.rag_project.as_deref());
+        let additional_allowed_tools = crate::rag_mcp::allowed_tools(req.rag_project.as_deref());
 
-        let resolved = match &resuming {
-            Some(record) => ResolvedWorkspace {
-                workspace: record
-                    .workspace
-                    .clone()
-                    .unwrap_or_else(|| project_workspace(&record.cwd)),
-                warnings: record.warnings.clone(),
-            },
-            None => self.resolve_workspace(&req, &origin, &project)?,
-        };
-        let workspace = resolved.workspace;
-        if resuming.is_some() && !workspace.path.is_dir() {
-            bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
-        }
-        let workspace_key = workspace.key();
-        let start_sha = crate::changes::head(&workspace.path);
         let gates: Vec<&str> = req
             .auto_approve_gates
             .as_deref()
@@ -3246,6 +3258,55 @@ impl SessionManager {
             ));
         }
 
+        let env_remove = self.strip_foreign_env(&provider, &mut extra_env);
+        let additional_mcp_configuration = req
+            .rag_project
+            .as_deref()
+            .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
+            .map(Arc::new);
+        let mut agent_spec = AgentSpec {
+            mcp_configuration,
+            additional_mcp_configuration,
+            model: launch_model,
+            effort: req.effort.clone(),
+            env: extra_env.iter().cloned().collect(),
+            env_remove,
+            permission_mode,
+            headless: req.headless,
+            resume_session_id,
+            max_budget_usd: resolved_max_budget_usd,
+            allowed_tools: req.allowed_tools.clone(),
+            additional_allowed_tools,
+            add_dirs: req.add_dirs.clone(),
+            strict_mcp_config: req.strict_mcp_config,
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            ask_questions,
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch,
+            ..AgentSpec::default()
+        };
+        provider.validate_spec(&agent_spec)?;
+        let unenforced = provider.unenforced_restrictions(&agent_spec);
+
+        let resolved = match &resuming {
+            Some(record) => ResolvedWorkspace {
+                workspace: record
+                    .workspace
+                    .clone()
+                    .unwrap_or_else(|| project_workspace(&record.cwd)),
+                warnings: record.warnings.clone(),
+            },
+            None => self.resolve_workspace(&req, &origin, &project)?,
+        };
+        let workspace = resolved.workspace;
+        agent_spec.work_dir.clone_from(&workspace.path);
+        if resuming.is_some() && !workspace.path.is_dir() {
+            bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
+        }
+        let workspace_key = workspace.key();
+        let start_sha = crate::changes::head(&workspace.path);
         let mut warnings = resolved.warnings;
         for rule in unenforced {
             if !warnings.contains(&rule) {
@@ -3364,6 +3425,11 @@ impl SessionManager {
             let launched = self.transition(&id, SessionEvent::Launch, |stored| {
                 if keep_stored {
                     stored.cost_base_usd = stored.cost_usd;
+                    for warning in &launching.warnings {
+                        if !stored.warnings.contains(warning) {
+                            stored.warnings.push(warning.clone());
+                        }
+                    }
                     return;
                 }
                 let (prompt, inputs, title) = (
@@ -3385,33 +3451,6 @@ impl SessionManager {
             }
         }
 
-        let additional_mcp_configuration = req
-            .rag_project
-            .as_deref()
-            .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
-            .map(Arc::new);
-        let agent_spec = AgentSpec {
-            mcp_configuration,
-            additional_mcp_configuration,
-            work_dir: workspace.path.clone(),
-            model: launch_model,
-            effort: req.effort.clone(),
-            env: extra_env.iter().cloned().collect(),
-            permission_mode,
-            headless: req.headless,
-            resume_session_id,
-            max_budget_usd: resolved_max_budget_usd,
-            allowed_tools,
-            add_dirs: req.add_dirs.clone(),
-            strict_mcp_config: req.strict_mcp_config,
-            mcp_servers: req.mcp_servers.clone(),
-            denied_shell_commands: req.denied_shell_commands.clone(),
-            denied_mcp_tools: req.denied_mcp_tools.clone(),
-            ask_questions,
-            autonomous: profile == SessionProfile::Autonomous,
-            allowed_push_branch,
-            ..AgentSpec::default()
-        };
         if let Some(decision) = &decision {
             let run_id = req.env.get(crate::models::constants::agent_jobs::ENV_RUN);
             self.record_decision(

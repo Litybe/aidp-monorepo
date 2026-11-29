@@ -230,3 +230,160 @@ fn route_prints_the_decision_without_logging_it() {
         .join(DECISIONS_FILE)
         .exists());
 }
+
+const ALLOW_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","unenforced_rules":"allow","models":{"sonnet":"pro"}}}}"#;
+
+/// New: a delegated Gemini launch carrying a restriction it cannot enforce (`auto` mode) is
+/// refused by default naming `bypass`, and under the opt-in prints the warning on stderr only.
+#[cfg(unix)]
+#[test]
+fn a_delegated_launch_prints_what_gemini_does_not_enforce_on_stderr() {
+    let ws = workspace();
+    write_config(&ws);
+    let (script, _report) = fake_gemini(&ws);
+    let refused = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &script)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--permission-mode",
+            "auto",
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(refused.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("bypass"));
+    assert!(refused.stdout.is_empty());
+
+    let directory = ws.child("home").join(".aidp");
+    std::fs::write(directory.join("config.json"), ALLOW_CONFIG).unwrap();
+    let allowed = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &script)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--permission-mode",
+            "auto",
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&allowed.stdout).trim(),
+        GEMINI_REPLY
+    );
+    let stderr = String::from_utf8_lossy(&allowed.stderr);
+    assert!(
+        stderr.contains("warning") && stderr.contains("`auto`"),
+        "{stderr}"
+    );
+}
+
+/// New: the other providers' credentials of the daemon environment never reach the Gemini child.
+#[cfg(unix)]
+#[test]
+fn the_gemini_child_does_not_inherit_anthropic_credentials() {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = workspace();
+    write_config(&ws);
+    let report = ws.child("env-seen.txt");
+    let script = ws.child("gemini");
+    let body = format!(
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s|%s' \"$ANTHROPIC_API_KEY\" \"$CLAUDE_CODE_OAUTH_TOKEN\" > '{}'\necho '{{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"{GEMINI_REPLY}\"}}'\necho '{{\"type\":\"result\",\"status\":\"success\"}}'\n",
+        report.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = aidp(&ws)
+        .env("AIDP_GEMINI_BIN", &script)
+        .env("ANTHROPIC_API_KEY", INHERITED_API_KEY)
+        .env("CLAUDE_CODE_OAUTH_TOKEN", HOST_TOKEN)
+        .args([
+            "agents",
+            "run",
+            "--provider",
+            GEMINI_PROVIDER,
+            "--prompt",
+            "ping",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(std::fs::read_to_string(report).unwrap(), "|");
+}
+
+/// New: Ctrl-C (SIGINT sent to `aidp` alone, as the agent runs in its own process group) stops
+/// the agent too and exits with the conventional interrupt code.
+#[cfg(unix)]
+#[test]
+fn an_interrupt_stops_the_agent_and_exits_130() {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = workspace();
+    write_config(&ws);
+    let pid_file = ws.child("agent.pid");
+    let script = ws.child("gemini");
+    let body = format!(
+        "#!/bin/sh\necho $$ > '{}'\nexec sleep 300\n",
+        pid_file.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = aidp(&ws);
+    command.env("AIDP_GEMINI_BIN", &script).args([
+        "agents",
+        "run",
+        "--provider",
+        GEMINI_PROVIDER,
+        "--prompt",
+        "ping",
+    ]);
+    let running = std::thread::spawn(move || command.output().unwrap());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let agent_pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the agent never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let parent = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &agent_pid.to_string()])
+        .output()
+        .unwrap();
+    let aidp_pid = String::from_utf8_lossy(&parent.stdout).trim().to_string();
+    let signalled = std::process::Command::new("kill")
+        .args(["-INT", &aidp_pid])
+        .status()
+        .unwrap();
+    assert!(signalled.success(), "kill -INT {aidp_pid}");
+    let output = running.join().unwrap();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    let gone = || {
+        !std::process::Command::new("kill")
+            .args(["-0", &agent_pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !gone() {
+        assert!(std::time::Instant::now() < deadline, "the agent survived");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

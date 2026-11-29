@@ -528,3 +528,52 @@ fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_lou
     manager.set_providers_config(ProvidersConfig::default());
     assert!(manager.providers_error().is_none());
 }
+
+fn skipped_reason_of(line: &Value, provider: &str) -> String {
+    line["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == provider)
+        .and_then(|entry| entry["reason"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// New: a first-choice provider that refuses the launch (Gemini has no guarded `auto` mode) is
+/// skipped with its reason in the decision log, and the next provider of the chain runs it.
+#[test]
+fn a_provider_that_refuses_the_spec_is_skipped_for_the_next_one() {
+    let stack = stack("routing_refuses_auto_mode", GEMINI_COMPLETED, |_| {});
+    let session = {
+        let mut asked = request(&stack.project_id, AUTO);
+        asked.permission_mode = Some("auto".to_string());
+        let Launch::Started(record) = stack.manager.start(asked).unwrap() else {
+            panic!("session must start");
+        };
+        record
+    };
+    assert_eq!(session.provider.as_deref(), Some(CLAUDE));
+    let lines = wait_for_lines(&stack.state_directory, 1);
+    assert_eq!(lines[0]["chosen"], CLAUDE);
+    let reason = skipped_reason_of(&lines[0], GEMINI);
+    assert!(
+        reason.starts_with("refuses this launch") && reason.contains("bypass"),
+        "{reason}"
+    );
+}
+
+/// New: the autonomous profile is refused by Gemini without the opt-in; an auto-routed autonomous
+/// stage moves on to the next provider instead of failing.
+#[test]
+fn an_autonomous_auto_routed_launch_skips_the_provider_without_the_opt_in() {
+    let stack = stack("routing_refuses_autonomous", GEMINI_COMPLETED, |_| {});
+    let mut asked = request(&stack.project_id, AUTO);
+    asked.env = [("AIDP_AUTONOMOUS".to_string(), "1".to_string())].into();
+    let Launch::Started(record) = stack.manager.start(asked).unwrap() else {
+        panic!("session must start");
+    };
+    assert_eq!(record.provider.as_deref(), Some(CLAUDE));
+    let lines = wait_for_lines(&stack.state_directory, 1);
+    assert!(skipped_reason_of(&lines[0], GEMINI).contains("autonomous deny list"));
+}

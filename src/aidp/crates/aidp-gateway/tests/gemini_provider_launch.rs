@@ -361,3 +361,127 @@ fn the_doctor_probes_the_executable_a_launch_runs() {
         Some(shim)
     );
 }
+
+fn native_stage_request(project_id: &str) -> StartRequest {
+    StartRequest {
+        origin: Some(aidp_gateway::sessions::Origin {
+            kind: "run".to_string(),
+            r#ref: Some("run-1".to_string()),
+            label: Some("plan".to_string()),
+        }),
+        env: BTreeMap::from([("AIDP_RUN".to_string(), "run-1".to_string())]),
+        rag_project: Some(PROJECT_DIRECTORY.to_string()),
+        max_budget_usd: Some(5.0),
+        ..request(project_id)
+    }
+}
+
+/// New: a native stage launch (run origin, `rag` project, spend cap) is refused up front, with
+/// no session record and no process, when the entry does not allow unenforced rules.
+#[test]
+fn a_stage_launch_with_a_budget_cap_is_refused_before_any_record_exists() {
+    let stack = stack("gemini_stage_refused", ScriptedRunner::new(COMPLETED));
+    let error = stack
+        .manager
+        .start(native_stage_request(&stack.project_id))
+        .err()
+        .expect("the launch is refused")
+        .to_string();
+    assert!(error.contains("max_budget_usd"), "{error}");
+    assert!(stack.manager.list(None, None, 10).is_empty());
+    assert!(stack.manager.queue_list(None).is_empty());
+    assert!(stack.runner.specs.lock().unwrap().is_empty());
+}
+
+/// New: under the opt-in the same stage launch runs, and the rules it skips, the spend cap and
+/// the dropped `rag` server, are warnings on the session record.
+#[test]
+fn a_stage_launch_records_every_skipped_rule_as_a_session_warning() {
+    let stack = stack_with(
+        "gemini_stage_warned",
+        ScriptedRunner::new(COMPLETED),
+        PROVIDERS_UNENFORCED,
+    );
+    let session = run_request_to_end(&stack, native_stage_request(&stack.project_id));
+    assert_eq!(session.status, SessionStatus::Done);
+    assert!(
+        session
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("max_budget_usd")),
+        "{:?}",
+        session.warnings
+    );
+    assert!(
+        session
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("`rag`")),
+        "{:?}",
+        session.warnings
+    );
+}
+
+/// New: the `rag` server the gateway adds never makes Gemini refuse a launch: it runs without the
+/// server and says so; the allow rule of its tool is not an allowlist restriction either.
+#[test]
+fn a_rag_launch_runs_without_the_rag_server_and_warns() {
+    let stack = stack("gemini_rag", ScriptedRunner::new(COMPLETED));
+    let session = run_request_to_end(
+        &stack,
+        StartRequest {
+            rag_project: Some(PROJECT_DIRECTORY.to_string()),
+            ..request(&stack.project_id)
+        },
+    );
+    assert_eq!(session.status, SessionStatus::Done);
+    assert_eq!(session.warnings.len(), 1, "{:?}", session.warnings);
+    assert!(session.warnings[0].contains("`rag`"));
+}
+
+/// New: what the user asked for and Gemini cannot take (`strict_mcp_config`) is refused before a
+/// record exists: the full spec is validated, not a partial one.
+#[test]
+fn a_strict_mcp_launch_is_refused_before_any_record_exists() {
+    let stack = stack("gemini_strict", ScriptedRunner::new(COMPLETED));
+    let error = stack
+        .manager
+        .start(StartRequest {
+            strict_mcp_config: Some(true),
+            ..request(&stack.project_id)
+        })
+        .err()
+        .expect("the launch is refused")
+        .to_string();
+    assert!(error.contains("MCP"), "{error}");
+    assert!(stack.manager.list(None, None, 10).is_empty());
+}
+
+/// New: `auto` on an explicit Gemini launch is refused naming `bypass`, and runs as `yolo` with a
+/// warning under the opt-in.
+#[test]
+fn the_auto_mode_needs_the_opt_in_on_gemini() {
+    let asked = |stack: &Stack| StartRequest {
+        permission_mode: Some("auto".to_string()),
+        ..request(&stack.project_id)
+    };
+    let refused = stack("gemini_auto_refused", ScriptedRunner::new(COMPLETED));
+    let error = refused
+        .manager
+        .start(asked(&refused))
+        .err()
+        .expect("the launch is refused")
+        .to_string();
+    assert!(error.contains("bypass"), "{error}");
+    let allowed = stack_with(
+        "gemini_auto_allowed",
+        ScriptedRunner::new(COMPLETED),
+        PROVIDERS_UNENFORCED,
+    );
+    let session = run_request_to_end(&allowed, asked(&allowed));
+    assert_eq!(session.status, SessionStatus::Done);
+    assert!(session.warnings[0].contains("`auto`"));
+    assert!(allowed.runner.specs.lock().unwrap()[0]
+        .args
+        .contains(&APPROVAL_MODE.to_string()));
+}

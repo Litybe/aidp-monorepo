@@ -13,3 +13,5 @@ pub const RESERVED_ENV_REFUSAL: &str =
 /// Start of the refusal of a launch that depends on a providers or routing config the daemon could not read.
 pub const PROVIDERS_REFUSED: &str =
     "config.json providers or routing cannot be read, so this launch is refused; fix the file or name a built-in provider";
+/// Reason recorded for a provider the routing skipped because it refuses the launch.
+pub const ROUTING_REFUSED: &str = "refuses this launch";
