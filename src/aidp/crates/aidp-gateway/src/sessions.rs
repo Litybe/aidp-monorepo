@@ -1301,13 +1301,11 @@ impl SessionManager {
         }
     }
 
-    /// Drops the lines of the routing decision log older than `gateway.detail_retention_days` (`0`: none); returns how many went.
+    /// Drops the lines of the routing decision log older than `gateway.detail_retention_days` (`0`: none) and the oldest beyond the size bound; returns how many went.
     pub fn purge_routing_log(&self) -> usize {
-        let Some(cutoff) = crate::retention::detail_cutoff() else {
-            return 0;
-        };
-        let cutoff = cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        crate::routing::prune_decisions(&self.state_dir, &cutoff)
+        let cutoff = crate::retention::detail_cutoff()
+            .map(|cutoff| cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        crate::routing::prune_decisions(&self.state_dir, cutoff.as_deref())
     }
 
     /// Gives child agents this instance's environment, overriding conflicting launch values.

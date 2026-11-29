@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::models::constants::routing::{
-    COOLDOWNS_FILE, DECISIONS_FILE, WINDOW_FIVE_HOUR, WINDOW_SEVEN_DAY,
+    COOLDOWNS_FILE, DECISIONS_FILE, MAX_DECISIONS_BYTES, WINDOW_FIVE_HOUR, WINDOW_SEVEN_DAY,
 };
 use crate::models::enums::routing_event::RoutingEvent;
 use crate::models::enums::session_status::SessionStatus;
@@ -21,13 +21,13 @@ use crate::models::provider_cooldowns::ProviderCooldowns;
 use crate::models::routing_decision_record::RoutingDecisionRecord;
 use crate::models::routing_outcome_record::RoutingOutcomeRecord;
 use crate::sessions::{RateLimitInfo, RateLimitWindow};
-use crate::store::{append_jsonl, read_json, read_jsonl, write_json, write_text};
+use crate::store::{append_jsonl, read_json, write_json, write_text};
 use crate::sync::lock;
 use crate::time::now_iso;
 
 const AT_KEY: &str = "at";
 
-/// Serializes appends to the decision log with its pruning, which rewrites the file.
+/// Serializes this process's appends with its pruning; another process appending is caught by the length check of the rewrite.
 static DECISIONS_LOCK: Mutex<()> = Mutex::new(());
 
 /// The routing decision log of a state dir.
@@ -85,25 +85,36 @@ fn window_signals(info: &RateLimitInfo) -> Vec<RateWindowSignal> {
 }
 
 /// The signals of one instant. Providers on `subscription` share one account, so each gets the
-/// windows of the freshest snapshot any of them reported; the others have no windows.
+/// windows of the freshest snapshot any of them reported; the others have no windows. A provider
+/// in `isolated` is on an account of its own: its windows come only from its own snapshot.
 pub fn signals(
     subscription: &[String],
+    isolated: &[String],
     rate_limits: &BTreeMap<String, RateLimitInfo>,
     cooldowns: &BTreeMap<String, i64>,
     now_ms: i64,
 ) -> ProviderSignals {
-    let freshest = subscription
+    let shared: Vec<&String> = subscription
         .iter()
-        .filter_map(|id| rate_limits.get(id))
+        .filter(|id| !isolated.contains(id))
+        .collect();
+    let freshest = shared
+        .iter()
+        .filter_map(|id| rate_limits.get(*id))
         .max_by_key(|info| info.observed_at);
-    let windows = freshest
+    let mut windows: BTreeMap<String, Vec<RateWindowSignal>> = freshest
         .map(|info| {
-            subscription
+            shared
                 .iter()
-                .map(|id| (id.clone(), window_signals(info)))
+                .map(|id| ((*id).clone(), window_signals(info)))
                 .collect()
         })
         .unwrap_or_default();
+    for id in subscription.iter().filter(|id| isolated.contains(id)) {
+        if let Some(info) = rate_limits.get(id) {
+            windows.insert(id.clone(), window_signals(info));
+        }
+    }
     ProviderSignals {
         now_ms,
         windows,
@@ -116,6 +127,7 @@ pub fn signals(
 pub fn signals_from_state_dir(
     state_dir: &Path,
     subscription: &[String],
+    isolated: &[String],
     now_ms: i64,
 ) -> ProviderSignals {
     let newest = crate::usage::read_rate_limit_history(state_dir, 1);
@@ -129,6 +141,7 @@ pub fn signals_from_state_dir(
         .collect();
     signals(
         subscription,
+        isolated,
         &rate_limits,
         &load_cooldowns(state_dir, now_ms),
         now_ms,
@@ -189,30 +202,64 @@ pub fn append_record<T: Serialize>(state_dir: &Path, record: &T) {
     append_jsonl(&decisions_file(state_dir), record);
 }
 
-/// Drops the lines of the decision log logged before `cutoff` (RFC 3339, millisecond precision);
-/// rewrites the file only when a line goes. Returns how many went.
-pub fn prune_decisions(state_dir: &Path, cutoff: &str) -> usize {
+/// Drops the lines of the decision log logged before `cutoff` (RFC 3339, millisecond precision;
+/// none when `None`) and the oldest ones beyond `MAX_DECISIONS_BYTES`. Returns how many went.
+pub fn prune_decisions(state_dir: &Path, cutoff: Option<&str>) -> usize {
+    prune_decisions_within(state_dir, cutoff, MAX_DECISIONS_BYTES)
+}
+
+fn prune_decisions_within(state_dir: &Path, cutoff: Option<&str>, max_bytes: usize) -> usize {
     let _serialized = lock(&DECISIONS_LOCK);
     let file = decisions_file(state_dir);
-    let lines: Vec<Value> = read_jsonl(&file);
-    let kept: Vec<&Value> = lines
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return 0;
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let kept: Vec<&str> = lines
         .iter()
+        .copied()
         .filter(|line| {
-            line.get(AT_KEY)
-                .and_then(Value::as_str)
-                .is_none_or(|at| at >= cutoff)
+            cutoff.is_none_or(|cutoff| {
+                serde_json::from_str::<Value>(line)
+                    .ok()
+                    .and_then(|value| value.get(AT_KEY).and_then(Value::as_str).map(str::to_owned))
+                    .is_none_or(|at| at.as_str() >= cutoff)
+            })
         })
         .collect();
+    let mut bytes: usize = kept.iter().map(|line| line.len() + 1).sum();
+    let mut oldest = 0;
+    while bytes > max_bytes && oldest < kept.len() {
+        bytes -= kept[oldest].len() + 1;
+        oldest += 1;
+    }
+    let kept = &kept[oldest..];
     let dropped = lines.len() - kept.len();
     if dropped == 0 {
         return 0;
     }
-    let text: String = kept.iter().map(|line| format!("{line}\n")).collect();
-    match write_text(&file, &text) {
-        Ok(()) => dropped,
+    let text_out: String = kept.iter().map(|line| format!("{line}\n")).collect();
+    if replace_if_unchanged(&file, text.len() as u64, &text_out) {
+        dropped
+    } else {
+        0
+    }
+}
+
+/// Replaces `file` with `text` only when it still has the `read_length` it was read with: a line
+/// another process appended meanwhile makes this pass skip, to be redone at the next one.
+fn replace_if_unchanged(file: &Path, read_length: u64, text: &str) -> bool {
+    if !std::fs::metadata(file).is_ok_and(|metadata| metadata.len() == read_length) {
+        return false;
+    }
+    match write_text(file, text) {
+        Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, "routing decisions not pruned");
-            0
+            false
         }
     }
 }
@@ -229,6 +276,7 @@ pub fn preview(
         Some(directory) => signals_from_state_dir(
             directory,
             &crate::builtin_providers::subscription_providers(config),
+            &crate::builtin_providers::isolated_subscription_providers(config),
             now_ms,
         ),
         None => ProviderSignals {

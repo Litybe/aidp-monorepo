@@ -31,6 +31,11 @@ pub trait AgentProvider: Send + Sync {
         false
     }
 
+    /// True when this provider's subscription is an account of its own, not the one the host's login shares.
+    fn own_subscription(&self) -> bool {
+        false
+    }
+
     /// Lowercase fragments, beyond the generic ones, of this provider's quota or rate-limit failures.
     fn quota_markers(&self) -> &'static [&'static str] {
         &[]
