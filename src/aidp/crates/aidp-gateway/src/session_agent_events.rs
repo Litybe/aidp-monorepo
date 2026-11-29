@@ -1,0 +1,629 @@
+//! The agent-event side of the session manager: the pump, event application, questions and permissions.
+
+use super::*;
+
+impl SessionManager {
+    /// Feeds agent events into the session until it exits; returns the exit code and whether it was cancelled.
+    pub(super) fn pump_agent_events(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        events: Receiver<AgentEvent>,
+    ) -> (Option<i32>, bool) {
+        let mut summary_stale = false;
+        let mut after_result = false;
+        loop {
+            if lock(&live.handle).is_none() {
+                return (None, false);
+            }
+            let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
+            let renames_task =
+                after_result && matches!(received, Ok(AgentEvent::TasksChanged { .. }));
+            after_result = matches!(received, Ok(AgentEvent::ToolResult { .. }));
+            let continues_message = !renames_task
+                && matches!(
+                    received,
+                    Ok(AgentEvent::Text { .. }
+                        | AgentEvent::Thinking { .. }
+                        | AgentEvent::ToolUse { .. }
+                        | AgentEvent::Question { .. }
+                        | AgentEvent::TasksChanged { .. })
+                );
+            if summary_stale && !continues_message {
+                summary_stale = false;
+                self.emit_updated(id);
+            }
+            match received {
+                Ok(AgentEvent::Exited { code, reason }) => {
+                    lock(&live.handle).take();
+                    return (code, reason == ExitReason::Cancelled);
+                }
+                Ok(AgentEvent::PermissionRequest {
+                    id: request_id,
+                    tool,
+                    input,
+                }) => self.queue_permission_request(id, live, request_id, tool, input),
+                Ok(AgentEvent::QuestionRequest {
+                    id: request_id,
+                    questions,
+                }) => self.queue_question_request(id, live, request_id, questions),
+                Ok(event) => {
+                    summary_stale |= self.apply_agent_event(id, live, event);
+                    if summary_stale && renames_task {
+                        summary_stale = false;
+                        self.emit_updated(id);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    lock(&live.handle).take();
+                    return (None, false);
+                }
+            }
+        }
+    }
+
+    /// Applies one event; true when the session summary changed and its update is still to be emitted.
+    pub(super) fn apply_agent_event(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        event: AgentEvent,
+    ) -> bool {
+        match event {
+            AgentEvent::SessionStarted {
+                provider_session_id,
+                model,
+                permission_mode,
+                tools,
+            } => {
+                self.update(id, |r| r.effective_permission_mode = permission_mode.clone());
+                if let Some(sid) = &provider_session_id {
+                    self.update(id, |r| {
+                        r.provider_session_id = Some(sid.clone());
+                        r.claude_session_id = Some(sid.clone());
+                        if r.model.is_none() {
+                            r.model = model.clone();
+                        }
+                    });
+                }
+                let event = Self::system_event(
+                    INIT_SUBTYPE,
+                    provider_session_id,
+                    model,
+                    tools,
+                    permission_mode,
+                );
+                self.push_event(id, live, event);
+            }
+            AgentEvent::Notice {
+                subtype,
+                provider_session_id,
+                model,
+                permission_mode,
+                tools,
+            } => {
+                let event =
+                    Self::system_event(&subtype, provider_session_id, model, tools, permission_mode);
+                self.push_event(id, live, event);
+            }
+            AgentEvent::Compacted => {
+                self.update(id, |r| record_compaction(&mut r.context, now_ms()));
+                self.emit_updated(id);
+            }
+            AgentEvent::ContextUsage { tokens, model } => {
+                let changed = self
+                    .update(id, |r| {
+                        let next = context_usage(
+                            tokens,
+                            model.as_deref().or(r.model.as_deref()),
+                            r.context.as_ref(),
+                        );
+                        let changed = r.context.as_ref() != Some(&next);
+                        r.context = Some(next);
+                        changed
+                    })
+                    .unwrap_or(false);
+                return changed;
+            }
+            AgentEvent::TasksChanged { tasks } => {
+                self.update(id, |r| r.tasks = tasks);
+                return true;
+            }
+            AgentEvent::Text { text } => {
+                if text.is_empty() {
+                    return false;
+                }
+                let t400 = tail(&text, 400);
+                if let Some(r) = lock(&self.index).get_mut(id) {
+                    r.last_text = Some(t400);
+                }
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Text, "text": text }));
+            }
+            AgentEvent::Thinking { text } => {
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Thinking, "text": text }));
+            }
+            AgentEvent::ToolUse {
+                id: tool_id,
+                name,
+                input,
+            } => self.push_event(
+                id,
+                live,
+                json!({ "kind": SessionEventKind::ToolUse, "toolUseId": tool_id, "name": name, "input": input }),
+            ),
+            AgentEvent::Question {
+                id: tool_id,
+                questions,
+            } => {
+                let asked = self.ask_question(
+                    id,
+                    PendingQuestion {
+                        tool_use_id: tool_id.clone(),
+                        questions: questions.clone(),
+                        permission_request_id: None,
+                        control_request_id: None,
+                    },
+                );
+                if !asked {
+                    return false;
+                }
+                self.push_event(
+                    id,
+                    live,
+                    json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions }),
+                );
+                if let Some(rec) = self.snapshot(id) {
+                    let qs: Vec<Value> = questions
+                        .as_array()
+                        .map(|a| a.iter().map(|q| q["question"].clone()).collect())
+                        .unwrap_or_default();
+                    let mut d = Self::summary(&rec);
+                    d["questions"] = json!(qs);
+                    self.bus.emit(EVENT_QUESTION, d);
+                }
+            }
+            AgentEvent::ToolResult {
+                id: tool_use_id,
+                output,
+                is_error,
+            } => {
+                let content = aidp_agents::output_text(&output);
+                self.push_event(
+                    id,
+                    live,
+                    json!({
+                        "kind": SessionEventKind::ToolResult,
+                        "toolUseId": tool_use_id,
+                        "content": content,
+                        "isError": is_error,
+                    }),
+                );
+                if let Some(run_id) = crate::workflow_progress::parse_run_start_run_id(&content) {
+                    self.capture_run_id(id, run_id);
+                }
+            }
+            AgentEvent::BackgroundRunStarted {
+                run_id,
+                transcript_dir,
+            } => {
+                let is_new_run = lock(&live.workflow_runs).insert(run_id.clone());
+                if is_new_run {
+                    let launch = crate::workflow_progress::WorkflowLaunch {
+                        run_id,
+                        transcript_dir,
+                    };
+                    self.start_workflow_watcher(id, live, launch);
+                }
+            }
+            AgentEvent::TurnEnded {
+                is_error,
+                subtype,
+                result,
+                cost_usd,
+                usage,
+                duration_ms,
+            } => {
+                live.last_turn_error.store(is_error, Ordering::SeqCst);
+                *lock(&live.provider_error) = is_error.then(|| {
+                    format!("{} {result}", subtype.as_deref().unwrap_or_default())
+                });
+                let (auto_close, relaunched) = self
+                    .update(id, |r| {
+                        r.turns += 1;
+                        if let Some(c) = cost_usd {
+                            r.cost_usd = Some(r.cost_base_usd.unwrap_or(0.0) + c);
+                        }
+                        if let Some(u) = &usage {
+                            let acc = r.usage.get_or_insert_with(TokenUsage::default);
+                            acc.input += u.input;
+                            acc.output += u.output;
+                            acc.cache_read += u.cache_read;
+                            acc.cache_create += u.cache_creation;
+                        }
+                        if !result.is_empty() {
+                            r.last_text = Some(tail(&result, 400));
+                        } else if is_error {
+                            if let Some(s) = &subtype {
+                                r.last_text = Some(format!("[{s}]"));
+                            }
+                        }
+                        (r.auto_close && r.pending_question.is_none(), r.resumed)
+                    })
+                    .unwrap_or_default();
+                if relaunched && !is_error {
+                    let _ = self.transition_best_effort(id, SessionEvent::TurnCompleted, |_| {});
+                }
+                self.push_event(
+                    id,
+                    live,
+                    json!({
+                        "kind": SessionEventKind::TurnEnd,
+                        "result": result,
+                        "subtype": subtype,
+                        "isError": is_error,
+                        "costUsd": cost_usd,
+                        "durationMs": duration_ms,
+                    }),
+                );
+                if let Some(rec) = self.snapshot(id) {
+                    let mut d = Self::summary(&rec);
+                    d["isError"] = json!(is_error);
+                    d["costUsd"] = json!(rec.cost_usd);
+                    d["usage"] = json!(rec.usage);
+                    self.bus.emit(EVENT_TURN_END, d);
+
+                    let (bus, sid, cwd) = (self.bus.clone(), rec.id.clone(), rec.cwd);
+                    std::thread::spawn(move || {
+                        let count = crate::changes::changed_count(Path::new(&cwd));
+                        bus.emit(
+                            EVENT_CHANGES,
+                            json!({ "sessionId": sid, "fileCount": count }),
+                        );
+                    });
+                }
+                if auto_close {
+                    Self::close_input(live);
+                }
+            }
+            AgentEvent::RateLimit {
+                status,
+                is_using_overage,
+                five_hour,
+                seven_day,
+            } => {
+                let info = RateLimitInfo {
+                    status,
+                    is_using_overage,
+                    five_hour,
+                    seven_day,
+                    observed_at: now_ms(),
+                };
+                if let Some(provider) = self.snapshot(id).and_then(|record| record.provider) {
+                    self.note_provider_rate_limit(&provider, &info);
+                }
+                self.on_rate_limit(info)
+            }
+            AgentEvent::Log { line } => {
+                let event = LogSessionEvent {
+                    kind: SessionEventKind::Log,
+                    text: line,
+                };
+                self.push_event(id, live, serde_json::to_value(event).unwrap_or(Value::Null));
+            }
+            AgentEvent::Raw(raw) => {
+                self.push_event(id, live, json!({ "kind": SessionEventKind::Raw, "raw": raw }))
+            }
+            AgentEvent::PermissionRequest { .. }
+            | AgentEvent::QuestionRequest { .. }
+            | AgentEvent::Exited { .. } => {}
+        }
+        false
+    }
+
+    /// Attaches a question raised as a request to the one already pending, else asks it.
+    pub(super) fn queue_question_request(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        request_id: String,
+        questions: Value,
+    ) {
+        let known = self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.is_some());
+        if known {
+            self.update(id, |record| {
+                if let Some(question) = record.pending_question.as_mut() {
+                    question.control_request_id = Some(request_id.clone());
+                }
+            });
+            return;
+        }
+        let asked = self.ask_question(
+            id,
+            PendingQuestion {
+                tool_use_id: request_id.clone(),
+                questions: questions.clone(),
+                permission_request_id: None,
+                control_request_id: Some(request_id.clone()),
+            },
+        );
+        if !asked {
+            return;
+        }
+        self.push_event(
+            id,
+            live,
+            json!({ "kind": SessionEventKind::Question, "toolUseId": request_id, "questions": questions }),
+        );
+        if let Some(record) = self.snapshot(id) {
+            self.bus.emit(EVENT_QUESTION, Self::summary(&record));
+        }
+    }
+
+    pub(super) fn queue_permission_request(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        request_id: String,
+        tool: String,
+        input: Value,
+    ) {
+        lock(&live.permission_requests).push_back(
+            crate::models::hosted_permission_request::HostedPermissionRequest {
+                id: request_id,
+                tool,
+                input,
+            },
+        );
+        self.show_hosted_permission(id, live);
+    }
+
+    /// The name of the provider running session `id`, as its hosted prompts word it.
+    pub(super) fn provider_label(&self, id: &str) -> String {
+        let provider_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider)
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string());
+        lock(&self.providers)
+            .get(&provider_id)
+            .map_or(provider_id, |provider| provider.display_name())
+    }
+
+    pub(super) fn show_hosted_permission(&self, id: &str, live: &Arc<Live>) {
+        use crate::models::HostedPermissionWording;
+        let wording = HostedPermissionWording::new(self.provider_label(id));
+        let mut requests = lock(&live.permission_requests);
+        let Some(request) = requests.front().cloned() else {
+            return;
+        };
+        if self
+            .snapshot(id)
+            .is_some_and(|record| record.pending_question.is_some())
+        {
+            return;
+        }
+        let description = format!("{}\n{}", request.tool, request.input);
+        let questions =
+            serde_json::to_value(vec![crate::models::provider_question::ProviderQuestion {
+                question: wording.question(),
+                header: wording.header(),
+                options: vec![
+                    crate::models::provider_question_option::ProviderQuestionOption {
+                        label: hosted_permission::DENY.to_string(),
+                        description: description.clone(),
+                    },
+                    crate::models::provider_question_option::ProviderQuestionOption {
+                        label: hosted_permission::ALLOW.to_string(),
+                        description,
+                    },
+                ],
+            }])
+            .unwrap_or(Value::Null);
+        let asked = self.ask_question(
+            id,
+            PendingQuestion {
+                tool_use_id: request.id.clone(),
+                questions: questions.clone(),
+                permission_request_id: Some(request.id.clone()),
+                control_request_id: None,
+            },
+        );
+        if !asked {
+            let denied =
+                Self::agent(live).map(|handle| handle.reply_permission(&request.id, false));
+            drop(denied);
+            requests.pop_front();
+            return;
+        }
+        self.push_event(id, live, json!({ "kind": SessionEventKind::Question, "toolUseId": request.id, "questions": questions }));
+        if let Some(record) = self.snapshot(id) {
+            self.bus.emit(EVENT_QUESTION, Self::summary(&record));
+        }
+    }
+
+    pub(super) fn system_event(
+        subtype: &str,
+        provider_session_id: Option<String>,
+        model: Option<String>,
+        tools: Value,
+        permission_mode: Option<String>,
+    ) -> Value {
+        let mut event = json!({
+            "kind": SessionEventKind::System,
+            "subtype": subtype,
+            "sessionId": provider_session_id,
+            "model": model,
+            "tools": tools,
+        });
+        if let Some(mode) = permission_mode {
+            event[FIELD_PERMISSION_MODE] = json!(mode);
+        }
+        event
+    }
+
+    /// Tail a launched `Workflow` run's journal on its own thread, publishing bus and JSONL events.
+    /// Stops when `live.workflow_stop` is set at session end.
+    pub(super) fn start_workflow_watcher(
+        self: &Arc<Self>,
+        id: &str,
+        live: &Arc<Live>,
+        launch: crate::workflow_progress::WorkflowLaunch,
+    ) {
+        let (mgr, live2, session_id, bus, stop) = (
+            self.clone(),
+            live.clone(),
+            id.to_string(),
+            self.bus.clone(),
+            live.workflow_stop.clone(),
+        );
+        crate::workflow_progress::watch(launch, stop, move |mut payload| {
+            if let Value::Object(map) = &mut payload {
+                map.insert("sessionId".to_string(), json!(session_id));
+            }
+            mgr.push_event(
+                &session_id,
+                &live2,
+                json!({
+                    "kind": SessionEventKind::WorkflowProgress,
+                    "runId": payload["runId"],
+                    "phase": payload["phase"],
+                    "label": payload["label"],
+                    "agent": payload["agent"],
+                    "status": payload["status"],
+                }),
+            );
+            bus.emit(EVENT_WORKFLOW_PROGRESS, payload);
+        });
+    }
+
+    /// Store the session's run id from the first `aidp run start` envelope; later ones are ignored.
+    /// The capture is logged with the session id and the ticket key of its origin.
+    pub(super) fn capture_run_id(&self, id: &str, run_id: String) {
+        let mut ticket_key: Option<String> = None;
+        let captured = self
+            .update(id, |record| {
+                if record.workflow_run_id.is_some() {
+                    return false;
+                }
+                record.workflow_run_id = Some(run_id.clone());
+                ticket_key = record.origin.r#ref.clone();
+                true
+            })
+            .unwrap_or(false);
+        if captured {
+            info!(
+                session_id = %id,
+                run_id = %run_id,
+                ticket_key = ticket_key.as_deref().unwrap_or_default(),
+                "session run id captured"
+            );
+        }
+    }
+
+    /// Stores `question` and moves the session to waiting for the user; `false` when the machine refuses.
+    pub(super) fn ask_question(&self, id: &str, question: PendingQuestion) -> bool {
+        let stored = self.transition_best_effort(id, SessionEvent::QuestionAsked, |record| {
+            record.pending_question = Some(question)
+        });
+        matches!(stored, Some(Ok(_)))
+    }
+
+    /// Clears the pending question and moves back to running; a refused move still clears the field.
+    pub(super) fn clear_question(&self, id: &str) {
+        let clear = |record: &mut SessionRecord| record.pending_question = None;
+        if !matches!(
+            self.transition_best_effort(id, SessionEvent::QuestionAnswered, clear),
+            Some(Ok(_))
+        ) {
+            self.update(id, clear);
+        }
+    }
+
+    pub(super) fn push_event(&self, id: &str, live: &Live, mut ev: Value) {
+        ev["ts"] = json!(now_ms());
+        lock(&live.events).push(ev.clone());
+        let flush_now = ev["kind"].as_str().is_some_and(|kind| {
+            [
+                SessionEventKind::TurnEnd,
+                SessionEventKind::Question,
+                SessionEventKind::Error,
+            ]
+            .iter()
+            .any(|flushing| flushing.as_str() == kind)
+        });
+        lock(&live.log).append(&ev, flush_now);
+        if let Some(r) = lock(&self.index).get_mut(id) {
+            r.event_count += 1;
+        }
+    }
+
+    /// Writes the buffered events of live session `id` to its file, so a reader of the file sees them all.
+    pub(super) fn flush_events(&self, id: &str) {
+        let live = lock(&self.live).get(id).cloned();
+        if let Some(live) = live {
+            lock(&live.log).flush();
+        }
+    }
+
+    /// Writes and releases the event file handle of live session `id`, before the file is deleted.
+    pub(super) fn close_events(&self, id: &str) {
+        let live = lock(&self.live).get(id).cloned();
+        if let Some(live) = live {
+            lock(&live.log).close();
+        }
+    }
+
+    pub(super) fn events_file(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}{EVENTS_FILE_SUFFIX}"))
+    }
+
+    pub(super) fn emit_updated(&self, id: &str) {
+        if let Some(rec) = self.snapshot(id) {
+            self.bus.emit(EVENT_UPDATED, Self::summary(&rec));
+        }
+    }
+}
+
+/// The typed session error a provider failure maps to, so HTTP handlers keep their status codes.
+/// The answers of the reply to `questions`, in question order; a question can be keyed by its text or its index.
+pub(super) fn agent_answers(questions: &Value, replies: &Value) -> Vec<AgentAnswer> {
+    let empty = Vec::new();
+    questions
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let text = question["question"].as_str().unwrap_or("");
+            let reply = replies
+                .get(text)
+                .or_else(|| replies.get(index.to_string()))?;
+            let labels = match &reply["answer"] {
+                Value::Array(labels) => labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                other => vec![other.as_str().unwrap_or_default().to_string()],
+            };
+            Some(AgentAnswer {
+                index,
+                question: text.to_string(),
+                labels,
+                note: reply["note"].as_str().map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn session_error(error: AgentError) -> anyhow::Error {
+    match error {
+        AgentError::NotFound(message) => {
+            crate::session_error::SessionError::NotFound(message).into()
+        }
+        AgentError::Config(message) => crate::session_error::SessionError::Config(message).into(),
+        other => other.into(),
+    }
+}
