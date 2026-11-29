@@ -414,12 +414,6 @@ fn session_error(error: AgentError) -> anyhow::Error {
     }
 }
 
-/// Where a launch runs and what to report about that choice.
-struct ResolvedWorkspace {
-    workspace: Workspace,
-    warnings: Vec<String>,
-}
-
 /// Gate names an HTTP caller of `POST /api/sessions` may self-approve via `auto_approve_gates`.
 /// Enforced in `http.rs` only; trusted in-process callers may pass the `*` wildcard.
 pub const SELF_APPROVABLE_GATES_FROM_HTTP: &[&str] = &["pr"];
@@ -589,35 +583,10 @@ use session_providers::load_providers_config;
 mod session_queue;
 use session_queue::import_queue_file;
 
-/// The checkout of a project, as a workspace.
-fn project_workspace(path: &str) -> Workspace {
-    Workspace {
-        kind: WorkspaceKind::Project,
-        path: PathBuf::from(path),
-        branch: None,
-        name: None,
-    }
-}
-
-/// The test checkout a flow pipeline step works in: a step of a `workspace: project` flow (origin
-/// `flow`, no ticket worktree, no explicit workspace) of a project that has one.
-fn flow_test_checkout(
-    req: &StartRequest,
-    origin: &Origin,
-    project: &crate::projects::Project,
-) -> Option<String> {
-    (origin.is(OriginKind::Flow) && req.worktree.is_none() && req.workspace.is_none())
-        .then(|| project.test_checkout.clone())
-        .flatten()
-}
-
-/// The admission key of a record: its workspace, else the checkout at its cwd.
-pub(crate) fn workspace_key_of(record: &SessionRecord) -> String {
-    match &record.workspace {
-        Some(workspace) => workspace.key(),
-        None => project_workspace(&record.cwd).key(),
-    }
-}
+#[path = "session_workspace.rs"]
+mod session_workspace;
+pub(crate) use session_workspace::workspace_key_of;
+use session_workspace::{project_workspace, ResolvedWorkspace};
 
 /// The outcome of a launch attempt: either it started immediately, or the
 /// project was already busy and it was parked in the queue.
@@ -2001,54 +1970,6 @@ impl SessionManager {
         false
     }
 
-    /// Every workspace key with a live session; collects live ids first, then locks the index.
-    /// This keeps `finish`'s index-then-live lock order.
-    fn running_workspace_keys(&self) -> Vec<String> {
-        let live_ids: Vec<String> = lock(&self.live).keys().cloned().collect();
-        let mut keys: Vec<String> = {
-            let idx = lock(&self.index);
-            live_ids
-                .into_iter()
-                .filter_map(|id| idx.get(&id).map(workspace_key_of))
-                .collect()
-        };
-        keys.extend(lock(&self.held_workspaces).keys().cloned());
-        keys
-    }
-
-    /// True while a session runs in, or a writer holds, the workspace `workspace_key`.
-    pub fn is_workspace_busy(&self, workspace_key: &str) -> bool {
-        self.running_workspace_keys()
-            .iter()
-            .any(|key| key == workspace_key)
-    }
-
-    /// Reserves a workspace for a writer that is not a session.
-    /// Returns false when a session runs there or another writer holds it.
-    pub fn try_hold_workspace(&self, workspace_key: &str) -> bool {
-        self.hold_workspace_as(workspace_key, None)
-    }
-
-    /// Like [`Self::try_hold_workspace`], recording the stage so a conflict can name it.
-    pub fn try_hold_workspace_for_stage(&self, workspace_key: &str, stage: &str) -> bool {
-        self.hold_workspace_as(workspace_key, Some(stage.to_string()))
-    }
-
-    fn hold_workspace_as(&self, workspace_key: &str, stage: Option<String>) -> bool {
-        let _gate = lock(&self.admission);
-        if self.is_workspace_busy(workspace_key) {
-            return false;
-        }
-        lock(&self.held_workspaces).insert(workspace_key.to_string(), stage);
-        true
-    }
-
-    /// Frees a workspace taken by [`Self::try_hold_workspace`] and replays a launch queued behind it.
-    pub fn release_workspace(self: &Arc<Self>, workspace_key: &str) {
-        lock(&self.held_workspaces).remove(workspace_key);
-        self.dequeue_next(workspace_key, "");
-    }
-
     /// The provider session id to resume: a gateway session's, or an external one the provider finds.
     fn resume_session_id(
         &self,
@@ -2079,214 +2000,6 @@ impl SessionManager {
             .validate_session_id(&session_id)
             .map_err(session_error)?;
         Ok(Some(session_id))
-    }
-
-    /// Resolves an explicit workspace request; runs before the admission lock.
-    /// Allowed roots: every project path and every project test checkout.
-    fn resolve_requested_workspace(
-        &self,
-        requested: &WorkspaceRequest,
-        project: &crate::projects::Project,
-    ) -> anyhow::Result<ResolvedWorkspace> {
-        let project_path = PathBuf::from(&project.path);
-        let project_ref = ProjectRef {
-            id: project.id.clone(),
-            repo: aidp_core::vault::repo_segment(&project_path),
-            path: project_path,
-        };
-        let project_paths: Vec<PathBuf> = self
-            .projects
-            .list()
-            .iter()
-            .flat_map(|known| {
-                std::iter::once(PathBuf::from(&known.path))
-                    .chain(known.test_checkout.as_deref().map(PathBuf::from))
-            })
-            .collect();
-        let vault = self.configured_vault()?;
-        let workspace = crate::workspace_resolver::resolve_workspace(
-            self.runner.as_ref(),
-            requested,
-            &project_ref,
-            &project_paths,
-            vault.as_ref().map(|resolved| resolved.root.as_path()),
-        )
-        .map_err(|error| anyhow::Error::new(ApiRefusal::from(error)))?;
-        Ok(ResolvedWorkspace {
-            workspace,
-            warnings: Vec::new(),
-        })
-    }
-
-    /// Writer lanes and plan-lane keys of the live sessions; writers include held workspaces.
-    fn running_lane_keys(&self) -> (Vec<WriterLane>, Vec<String>) {
-        let live_ids: Vec<String> = lock(&self.live).keys().cloned().collect();
-        let (mut writers, mut readers) = (Vec::new(), Vec::new());
-        {
-            let idx = lock(&self.index);
-            let groups = lock(&self.session_writer_groups);
-            for record in live_ids.iter().filter_map(|id| idx.get(id)) {
-                let key = workspace_key_of(record);
-                if PermissionMode::Plan.is_named(&record.permission_mode) {
-                    readers.push(key);
-                } else {
-                    writers.push((key, groups.get(&record.id).cloned()));
-                }
-            }
-        }
-        writers.extend(
-            lock(&self.held_workspaces)
-                .keys()
-                .map(|key| (key.clone(), None)),
-        );
-        (writers, readers)
-    }
-
-    /// True when the session is no longer live and no other unarchived session shares its workspace.
-    fn scratch_is_unused(&self, record: &SessionRecord) -> bool {
-        if lock(&self.live).contains_key(&record.id) {
-            return false;
-        }
-        let key = workspace_key_of(record);
-        !crate::session_db::workspace_in_use(&self.database, &key, &record.id)
-    }
-
-    /// Removes the scratch worktree of an archived session, keeping unsaved work on a ref.
-    fn release_scratch_workspace(&self, record: &SessionRecord) {
-        let Some(workspace) = record
-            .workspace
-            .as_ref()
-            .filter(|workspace| workspace.kind == WorkspaceKind::Scratch)
-        else {
-            return;
-        };
-        let Some(project) = self.projects.get(&record.project_id) else {
-            return;
-        };
-        if let Err(error) = worktrees::release_scratch(
-            self.runner.as_ref(),
-            &thread::sleep,
-            Path::new(&project.path),
-            workspace,
-            &self.workspace_dirs(),
-        ) {
-            warn!(session = %record.id, %error, "cannot release scratch workspace");
-        }
-    }
-
-    /// The directory a native run of `req` works in, prepared like a session's
-    /// (ticket worktree, requested workspace); `None` keeps the project checkout.
-    pub fn native_workspace(&self, req: &StartRequest) -> anyhow::Result<Option<PathBuf>> {
-        let Some(project) = self.projects.get(&req.project_id) else {
-            return Ok(None);
-        };
-        let origin = req
-            .origin
-            .clone()
-            .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
-        let resolved = self.resolve_workspace(req, &origin, &project)?;
-        let checkout = project_workspace(&project.path).path;
-        Ok((resolved.workspace.path != checkout).then_some(resolved.workspace.path))
-    }
-
-    /// The workspace a launch runs in: the checkout, or a ticket worktree.
-    ///
-    /// Never called under the admission lock because it performs git I/O.
-    fn resolve_workspace(
-        &self,
-        req: &StartRequest,
-        origin: &Origin,
-        project: &crate::projects::Project,
-    ) -> anyhow::Result<ResolvedWorkspace> {
-        if let Some(requested) = &req.workspace {
-            return self.resolve_requested_workspace(requested, project);
-        }
-        if let Some(test) = flow_test_checkout(req, origin, project) {
-            return Ok(ResolvedWorkspace {
-                workspace: project_workspace(&test),
-                warnings: Vec::new(),
-            });
-        }
-        let checkout = project_workspace(&project.path);
-        let unchanged = |warnings: Vec<String>| ResolvedWorkspace {
-            workspace: checkout.clone(),
-            warnings,
-        };
-        if origin.is(OriginKind::Ui) {
-            return Ok(unchanged(Vec::new()));
-        }
-        let requested = req
-            .worktree
-            .as_deref()
-            .map(str::trim)
-            .filter(|key| !key.is_empty());
-        let ci_feature = (origin.is(OriginKind::Ci))
-            .then(|| req.inputs.as_ref()?.get(FEATURE_INPUT).cloned())
-            .flatten();
-        let Some(vault) = self.configured_vault()? else {
-            let warnings = requested
-                .map(|_| vec![WARNING_WORKTREE_NO_VAULT.to_string()])
-                .unwrap_or_default();
-            return Ok(unchanged(warnings));
-        };
-        let project_path = Path::new(&project.path);
-        let repo = aidp_core::vault::repo_segment(project_path);
-        if let Some(key) = requested {
-            let copy = aidp_tickets::config::load(&vault.root)
-                .dispatcher
-                .worktree_copy;
-            let base = aidp_tickets::store::TicketStore::open(&vault.root)
-                .ok()
-                .and_then(|store| worktrees::ticket_base(&store, key));
-            let ensured = worktrees::ensure_based(
-                self.runner.as_ref(),
-                project_path,
-                &vault.root,
-                &repo,
-                key,
-                &copy,
-                base.as_deref(),
-            )
-            .map_err(|error| match error {
-                worktrees::EnsureError::BranchCheckedOutElsewhere { .. } => {
-                    anyhow::Error::new(WorktreeRefused {
-                        slug: error.slug(),
-                        detail: error.to_string(),
-                    })
-                }
-                other => anyhow!(other),
-            })?;
-            self.bus.emit(
-                EVENT_WORKTREE_CREATED,
-                json!({
-                    FIELD_KEY: key,
-                    FIELD_PROJECT: project.id,
-                    FIELD_PATH: ensured.workspace.path,
-                    FIELD_BRANCH: ensured.workspace.branch,
-                    FIELD_REUSED: ensured.reused,
-                }),
-            );
-            return Ok(ResolvedWorkspace {
-                workspace: ensured.workspace,
-                warnings: Vec::new(),
-            });
-        }
-        let existing = ci_feature.and_then(|feature| {
-            worktrees::existing_for_branch(
-                self.runner.as_ref(),
-                project_path,
-                &vault.root,
-                &repo,
-                &worktrees::branch_for(&feature),
-            )
-        });
-        Ok(match existing {
-            Some(workspace) => ResolvedWorkspace {
-                workspace,
-                warnings: Vec::new(),
-            },
-            None => unchanged(Vec::new()),
-        })
     }
 
     /// try_shutdown kills the agent then marks it orphaned, and this races that mark.
@@ -2366,27 +2079,6 @@ impl SessionManager {
         lock(&self.end_hooks).insert(id.to_string(), hook);
         if let Some(rec) = self.snapshot(id).filter(|rec| rec.ended_at.is_some()) {
             self.run_end_hook(&rec);
-        }
-    }
-
-    /// Names what occupies `workspace_key`: a live session, else a held writer; `None` when free.
-    pub fn workspace_holder(&self, workspace_key: &str) -> Option<String> {
-        let live_ids: Vec<String> = lock(&self.live).keys().cloned().collect();
-        let session = {
-            let idx = lock(&self.index);
-            live_ids.into_iter().find(|id| {
-                idx.get(id)
-                    .is_some_and(|rec| workspace_key_of(rec) == workspace_key)
-            })
-        };
-        match session {
-            Some(id) => Some(format!("{HOLDER_SESSION_PREFIX}{id}")),
-            None => lock(&self.held_workspaces)
-                .get(workspace_key)
-                .map(|stage| match stage {
-                    Some(name) => format!("{HOLDER_WORKFLOW_STAGE} {name}"),
-                    None => HOLDER_WORKFLOW_STAGE.to_string(),
-                }),
         }
     }
 
