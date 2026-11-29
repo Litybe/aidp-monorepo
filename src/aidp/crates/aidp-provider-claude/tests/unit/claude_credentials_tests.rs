@@ -216,3 +216,110 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
     assert!(!aliased.envs.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
     assert!(!aliased.envs.contains_key("CLAUDE_CONFIG_DIR"));
 }
+
+fn launched_spec(
+    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
+    spec: aidp_agents::AgentSpec,
+) -> ProcessSpec {
+    let runner = Arc::new(Recording {
+        inner: ScriptedProcessRunner::new(),
+        specs: Mutex::new(Vec::new()),
+    });
+    let _ = provider(runner.clone()).start(spec);
+    let launched = runner.specs.lock().unwrap().remove(0);
+    launched
+}
+
+/// New: the variables the host strips because another provider reserves them are removed from the
+/// child, but never one the launch itself sets, and nothing is added when the host names none.
+#[test]
+fn foreign_variables_are_removed_but_never_a_variable_the_launch_sets() {
+    let _env = EnvGuard::with(&[(ALLOW_API_KEY_ENV, None)]);
+    let spec = aidp_agents::AgentSpec {
+        env: env(&[("GEMINI_KEPT", "own")]),
+        env_remove: vec!["GEMINI_API_KEY".to_string(), "GEMINI_KEPT".to_string()],
+        work_dir: ".".into(),
+        ..aidp_agents::AgentSpec::default()
+    };
+    let launched = launched_spec(|runner| ClaudeCodeProvider::new(runner), spec);
+    assert_eq!(
+        launched.env_remove,
+        [
+            ANTHROPIC_API_KEY_ENV,
+            ANTHROPIC_AUTH_TOKEN_ENV,
+            "GEMINI_API_KEY"
+        ]
+    );
+    let plain = launched_with(|runner| ClaudeCodeProvider::new(runner), &[]);
+    assert_eq!(
+        plain.env_remove,
+        [ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV]
+    );
+}
+
+/// New: an alias that names its own `program` runs it whatever `AIDP_CLAUDE_BIN` says; the
+/// built-in provider and an alias without a program keep the override.
+#[test]
+fn an_alias_program_is_pinned_against_the_global_override() {
+    let entry = ProviderEntry {
+        program: Some("/opt/wrapper/claude".to_string()),
+        ..ProviderEntry::default()
+    };
+    let _env = EnvGuard::set(
+        "AIDP_CLAUDE_BIN",
+        std::env::current_exe().unwrap().to_str().unwrap(),
+    );
+    let pinned = alias(entry.clone()).with_entry(entry.program.clone(), Vec::new());
+    assert_eq!(
+        pinned.executable().unwrap(),
+        std::path::PathBuf::from("/opt/wrapper/claude")
+    );
+    let launched = launched_spec(
+        |runner| {
+            ClaudeCodeProvider::new(runner)
+                .with_entry(entry.program.clone(), Vec::new())
+                .with_alias(ALIAS_ID, &entry)
+        },
+        aidp_agents::AgentSpec {
+            work_dir: ".".into(),
+            ..aidp_agents::AgentSpec::default()
+        },
+    );
+    assert!(launched.pinned_program);
+    let unpinned = alias(ProviderEntry::default());
+    assert_eq!(
+        unpinned.executable().unwrap(),
+        std::env::current_exe().unwrap()
+    );
+    let builtin = ClaudeCodeProvider::new(Arc::new(OsProcessRunner))
+        .with_entry(Some("/opt/wrapper/claude".to_string()), Vec::new());
+    assert_eq!(
+        builtin.executable().unwrap(),
+        std::env::current_exe().unwrap()
+    );
+}
+
+/// New: the values of the entry's environment are masked in the events the session reports.
+#[test]
+fn entry_secrets_are_masked_in_the_events() {
+    const SECRET: &str = "tok-0123456789";
+    let line = format!(
+        r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"key {SECRET}"}}]}}}}"#
+    );
+    let runner = ScriptedProcessRunner::new().with_spawn_stdout(format!("{line}\n").into_bytes());
+    let entry = ProviderEntry {
+        env: env(&[(ANTHROPIC_AUTH_TOKEN_ENV, SECRET)]),
+        ..ProviderEntry::default()
+    };
+    let provider = ClaudeCodeProvider::new(Arc::new(runner)).with_alias(ALIAS_ID, &entry);
+    let mut handle = provider
+        .start(aidp_agents::AgentSpec {
+            work_dir: ".".into(),
+            ..aidp_agents::AgentSpec::default()
+        })
+        .unwrap();
+    let events: Vec<_> = handle.take_events().into_iter().collect();
+    let rendered = format!("{events:?}");
+    assert!(rendered.contains("key <redacted>"), "{rendered}");
+    assert!(!rendered.contains(SECRET), "{rendered}");
+}
