@@ -108,7 +108,7 @@ to `edition = "2021"` to ensure consistent formatting across the workspace.
 
 ## 3. The local gate
 
-There is no remote CI: run the gate yourself before merging into `main`. The Rust workspace is at the repository root; every cargo command runs from there. The toolchain is pinned by `rust-toolchain.toml` to `1.95.0` (installed on D: as `1.95.0-x86_64-pc-windows-gnu` by `scripts/setup-gamedev-toolchain.ps1`), and the MSRV is enforced in `Cargo.toml` via `rust-version = "1.95"`.
+`.github/workflows/aidp-rust.yml` runs this gate on Windows (MSVC toolchain) for every pull request; run it yourself too before merging into `main`. The Rust workspace is at the repository root; every cargo command runs from there. The toolchain is pinned by `rust-toolchain.toml` to `1.95.0` (installed on D: as `1.95.0-x86_64-pc-windows-gnu` by `scripts/setup-gamedev-toolchain.ps1`), and the MSRV is enforced in `Cargo.toml` via `rust-version = "1.95"`.
 
 Run, in order:
 
