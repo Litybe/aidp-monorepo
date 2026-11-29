@@ -97,7 +97,10 @@ fn only_old_final_daemon_runs_are_purged_oldest_first_and_within_the_batch() {
     let first = purge_details(&database, CUTOFF_MS, 1).unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].run_id, OLDER);
-    assert_eq!(first[0].run_dir, format!("/nonexistent/run/{OLDER}"));
+    assert_eq!(
+        PathBuf::from(&first[0].run_dir),
+        PathBuf::from("/nonexistent/run").join(OLDER)
+    );
     let second = purge_details(&database, CUTOFF_MS, 10).unwrap();
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].run_id, OLD);

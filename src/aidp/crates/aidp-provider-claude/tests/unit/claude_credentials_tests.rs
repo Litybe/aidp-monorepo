@@ -257,12 +257,19 @@ fn foreign_variables_are_removed_but_never_a_variable_the_launch_sets() {
     );
 }
 
+/// A program path that is absolute on this platform.
+const WRAPPER_PROGRAM: &str = if cfg!(windows) {
+    "C:/opt/wrapper/claude"
+} else {
+    "/opt/wrapper/claude"
+};
+
 /// New: an alias that names its own `program` runs it whatever `AIDP_CLAUDE_BIN` says; the
 /// built-in provider and an alias without a program keep the override.
 #[test]
 fn an_alias_program_is_pinned_against_the_global_override() {
     let entry = ProviderEntry {
-        program: Some("/opt/wrapper/claude".to_string()),
+        program: Some(WRAPPER_PROGRAM.to_string()),
         ..ProviderEntry::default()
     };
     let _env = EnvGuard::set(
@@ -272,7 +279,7 @@ fn an_alias_program_is_pinned_against_the_global_override() {
     let pinned = alias(entry.clone()).with_entry(entry.program.clone(), Vec::new());
     assert_eq!(
         pinned.executable().unwrap(),
-        std::path::PathBuf::from("/opt/wrapper/claude")
+        std::path::PathBuf::from(WRAPPER_PROGRAM)
     );
     let launched = launched_spec(
         |runner| {
@@ -292,7 +299,7 @@ fn an_alias_program_is_pinned_against_the_global_override() {
         std::env::current_exe().unwrap()
     );
     let builtin = ClaudeCodeProvider::new(Arc::new(OsProcessRunner))
-        .with_entry(Some("/opt/wrapper/claude".to_string()), Vec::new());
+        .with_entry(Some(WRAPPER_PROGRAM.to_string()), Vec::new());
     assert_eq!(
         builtin.executable().unwrap(),
         std::env::current_exe().unwrap()

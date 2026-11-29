@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 const HOME_ENVS: [&str; 2] = ["HOME", "USERPROFILE"];
+const APP_DATA_ENVS: [&str; 2] = ["APPDATA", "LOCALAPPDATA"];
 const OLD_SECONDS: u64 = 1_000_000;
 const NEW_SECONDS: u64 = 2_000_000;
 const OLD_MODIFIED: &str = "1970-01-12T13:46:40+00:00";
@@ -22,8 +23,9 @@ fn slug(path: &str) -> String {
 }
 
 fn head_line(cwd: &str, entrypoint: &str, text: &str) -> String {
+    let cwd = json!(cwd);
     format!(
-        "{{\"type\":\"user\",\"isSidechain\":false,\"cwd\":\"{cwd}\",\"gitBranch\":\"main\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"entrypoint\":\"{entrypoint}\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n"
+        "{{\"type\":\"user\",\"isSidechain\":false,\"cwd\":{cwd},\"gitBranch\":\"main\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"entrypoint\":\"{entrypoint}\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}}}}\n"
     )
 }
 
@@ -71,7 +73,13 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
     let headless = head_line(other, "sdk-cli", "hidden");
     write_transcript(home.path(), other, "headless", &headless, NEW_SECONDS);
     let home_path = home.path().to_string_lossy().to_string();
-    let _env = EnvGuard::with(&HOME_ENVS.map(|name| (name, Some(home_path.as_str()))));
+    // Sessions under the app-data folders are hidden, and the Windows temp dir is one of them.
+    let app_data = home.child("app-data").to_string_lossy().to_string();
+    let mut env = HOME_ENVS
+        .map(|name| (name, Some(home_path.as_str())))
+        .to_vec();
+    env.extend(APP_DATA_ENVS.map(|name| (name, Some(app_data.as_str()))));
+    let _env = EnvGuard::with(&env);
     fs::write(state.path().join(".defaults-seeded"), "").unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
