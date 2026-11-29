@@ -64,7 +64,7 @@ impl SessionManager {
             if let Err(error) =
                 crate::session_db::save_requeued(&self.database, &rec, previous, event, &queued)
             {
-                error!("cannot requeue session {}: {error:#}", rec.id);
+                error!(target: SESSIONS_LOG_TARGET, "cannot requeue session {}: {error:#}", rec.id);
                 return false;
             }
             idx.insert(id.to_string(), rec);
@@ -169,11 +169,11 @@ impl SessionManager {
                 if self.shutting_down.load(Ordering::SeqCst)
                     && self.requeue_if_queued(entry.clone()) =>
             {
-                warn!(session = %entry.id, %error, "queued launch left queued at shutdown");
+                warn!(target: SESSIONS_LOG_TARGET, session = %entry.id, %error, "queued launch left queued at shutdown");
                 false
             }
             Err(error) => {
-                error!(
+                error!(target: SESSIONS_LOG_TARGET,
                     "queued launch {} for project {project_id} failed to start: {error}",
                     entry.id
                 );
@@ -344,13 +344,13 @@ pub(super) fn import_queue_file(
         Ok(Some(entries)) => entries,
         Ok(None) => return,
         Err(error) => {
-            warn!("{} is left untouched: {error}", file.display());
+            warn!(target: SESSIONS_LOG_TARGET, "{} is left untouched: {error}", file.display());
             return;
         }
     };
     for entry in &entries {
         if crate::session_db::exists(database, &entry.id) {
-            warn!(
+            warn!(target: SESSIONS_LOG_TARGET,
                 "queued launch {} not imported: a session has that id",
                 entry.id
             );
@@ -386,7 +386,7 @@ pub(super) fn import_queue_file(
             .map_err(anyhow::Error::from)
             .and_then(|record| crate::session_db::save_queued(database, &record, entry));
         if let Err(error) = saved {
-            warn!("queued launch {} not imported: {error:#}", entry.id);
+            warn!(target: SESSIONS_LOG_TARGET, "queued launch {} not imported: {error:#}", entry.id);
         }
     }
     let imported = file.with_file_name(format!(
@@ -394,6 +394,6 @@ pub(super) fn import_queue_file(
         crate::queue::QUEUE_FILE
     ));
     if let Err(error) = std::fs::rename(&file, &imported) {
-        warn!("{} not renamed after its import: {error}", file.display());
+        warn!(target: SESSIONS_LOG_TARGET, "{} not renamed after its import: {error}", file.display());
     }
 }

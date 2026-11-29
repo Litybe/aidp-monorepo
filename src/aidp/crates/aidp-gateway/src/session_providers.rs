@@ -215,7 +215,7 @@ pub(super) fn load_providers_config() -> (ProvidersConfig, Option<String>) {
     match ProvidersConfig::load(&home) {
         Ok(config) => (config, None),
         Err(error) => {
-            tracing::error!("providers and routing of config.json refused, auto and alias launches are refused until it is fixed: {error}");
+            tracing::error!(target: SESSIONS_LOG_TARGET, "providers and routing of config.json refused, auto and alias launches are refused until it is fixed: {error}");
             (ProvidersConfig::default(), Some(error.to_string()))
         }
     }

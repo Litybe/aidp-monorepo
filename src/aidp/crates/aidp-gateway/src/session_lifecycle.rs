@@ -5,7 +5,7 @@ use super::*;
 impl SessionManager {
     pub(super) fn save(&self, rec: &SessionRecord) {
         if let Err(e) = crate::session_db::save(&self.database, rec) {
-            error!("cannot save session {}: {e:#}", rec.id);
+            error!(target: SESSIONS_LOG_TARGET, "cannot save session {}: {e:#}", rec.id);
         }
     }
 
@@ -79,7 +79,7 @@ impl SessionManager {
             extra(&mut rec);
             let saved = crate::session_db::save_transition(&self.database, &rec, previous, event);
             if let Err(error) = saved {
-                error!("cannot save session {}: {error:#}", rec.id);
+                error!(target: SESSIONS_LOG_TARGET, "cannot save session {}: {error:#}", rec.id);
                 if require_save {
                     return Some(Err(SessionReject::NotSaved));
                 }

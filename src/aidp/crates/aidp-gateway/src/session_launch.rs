@@ -6,6 +6,7 @@ impl SessionManager {
     /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
     /// that entry's session instead and returns `Launch::Queued` when the ceilings still refuse it.
     #[tracing::instrument(
+        target = SESSIONS_LOG_TARGET,
         skip_all,
         fields(run_id = tracing::field::Empty, ticket_key = tracing::field::Empty, session_id = tracing::field::Empty)
     )]
@@ -576,7 +577,7 @@ impl SessionManager {
             .map_err(anyhow::Error::from)
             .and_then(|value| crate::session_db::save_launch_request(&self.database, id, &value));
         if !matches!(kept, Ok(true)) {
-            warn!(session = %id, "launch request not kept: the session cannot resume after a restart");
+            warn!(target: SESSIONS_LOG_TARGET, session = %id, "launch request not kept: the session cannot resume after a restart");
         }
     }
 
