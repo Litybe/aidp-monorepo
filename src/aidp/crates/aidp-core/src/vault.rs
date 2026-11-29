@@ -38,7 +38,7 @@ pub const NOTE_PREFIX: &str = "_";
 /// Name of the vault the auto-detector prefers when several are in reach.
 const PREFERRED_VAULT_NAME: &str = "aidp";
 
-const VAULT_ENV_VAR: &str = "AIDP_VAULT";
+pub const VAULT_ENV_VAR: &str = "AIDP_VAULT";
 const OBSIDIAN_DIR: &str = ".obsidian";
 const GIT_DIR: &str = ".git";
 const GIT_CONFIG_FILE: &str = "config";
