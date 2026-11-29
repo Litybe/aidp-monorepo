@@ -58,6 +58,7 @@ dependencies = [
  "assert_cmd",
  "chrono",
  "clap",
+ "ctrlc",
  "glob",
  "insta",
  "predicates",

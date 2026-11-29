@@ -265,7 +265,8 @@ fn a_preview_honours_the_persisted_cooldown_and_only_route_and_record_logs() {
         "beta"
     );
     assert!(!decisions_file(directory.path()).exists());
-    let decision = super::route_and_record(directory.path(), &config, &ask, "d-1", NOW_MS);
+    let decision =
+        super::route_and_record(directory.path(), &config, &ask, "d-1", NOW_MS, &|_| None);
     assert_eq!(decision.chosen, "beta");
     let text = std::fs::read_to_string(decisions_file(directory.path())).unwrap();
     assert_eq!(text.lines().count(), 1);

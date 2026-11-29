@@ -9,7 +9,9 @@ use crate::args::AgentsOp;
 use crate::ctx::{agents_dir, Ctx};
 use crate::models::constants::agent_delegation::{
     AGENT_EXTENSION, DEFAULT_ROLE, EVENT_POLL_MS, FAILURE_TAIL_CHARS, FRONT_MATTER_FENCE,
+    REFUSES_LAUNCH,
 };
+use crate::models::running_agent::RunningAgent;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
     resolve_provider, AgentEvent, AgentProvider, AgentSpec, PermissionMode, ProvidersConfig,
@@ -33,10 +35,25 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
             let role = agent.clone().unwrap_or_else(|| DEFAULT_ROLE.to_string());
             let persona = agent.map(|name| read_persona(ctx, &name)).transpose()?;
             let task = read_task(prompt, prompt_file.as_deref())?;
+            let mode = PermissionMode::parse(&permission_mode)
+                .with_context(|| format!("unknown permission mode `{permission_mode}`"))?;
             let provider = if provider == AUTO_PROVIDER {
                 let request =
                     route_request(&role, &model, RouteKind::Delegation, None, None, &task);
-                let decision = route_delegation(&config, &request, ctx.clock.now_ms());
+                let screen = AgentSpec {
+                    permission_mode: mode,
+                    headless: true,
+                    ..AgentSpec::default()
+                };
+                let refuses = |id: &str| {
+                    aidp_gateway::builtin_providers::provider_for(&config, id).and_then(|other| {
+                        other
+                            .validate_spec(&screen)
+                            .err()
+                            .map(|error| format!("{REFUSES_LAUNCH}: {error}"))
+                    })
+                };
+                let decision = route_delegation(&config, &request, ctx.clock.now_ms(), &refuses);
                 tracing::info!(
                     rule = decision.rule,
                     provider = decision.chosen,
@@ -54,6 +71,9 @@ pub fn run(ctx: &Ctx, op: AgentsOp) -> anyhow::Result<CommandOutput> {
                 persona.as_deref(),
                 &ctx.cwd,
             )?;
+            for rule in agent_provider.unenforced_restrictions(&spec) {
+                eprintln!("aidp: warning: {rule}");
+            }
             let reply = run_delegated(
                 agent_provider.as_ref(),
                 spec,
@@ -133,6 +153,7 @@ fn route_delegation(
     config: &ProvidersConfig,
     request: &RouteRequest,
     now_ms: i64,
+    refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
     match gateway_state_dir() {
         Some(directory) => aidp_gateway::routing::route_and_record(
@@ -141,8 +162,9 @@ fn route_delegation(
             request,
             &aidp_gateway::ids::new_id(),
             now_ms,
+            refuses,
         ),
-        None => aidp_gateway::routing::preview(None, config, request, now_ms),
+        None => aidp_gateway::routing::preview_screened(None, config, request, now_ms, refuses),
     }
 }
 
@@ -200,7 +222,18 @@ pub(crate) fn delegated_launch(
     };
     let mode = PermissionMode::parse(permission_mode)
         .with_context(|| format!("unknown permission mode `{permission_mode}`"))?;
+    let all: Vec<std::sync::Arc<dyn AgentProvider>> =
+        aidp_gateway::builtin_providers::builtin_providers(
+            aidp_gateway::builtin_providers::production_runner(),
+            config,
+        )
+        .into_values()
+        .collect();
     let spec = AgentSpec {
+        env_remove: aidp_gateway::builtin_providers::inherited_foreign_env(
+            &all,
+            agent_provider.as_ref(),
+        ),
         work_dir: work_dir.to_path_buf(),
         persona: persona
             .filter(|text| !text.trim().is_empty())
@@ -282,8 +315,10 @@ pub(crate) fn run_delegated(
     task: &str,
     timeout: Duration,
 ) -> anyhow::Result<String> {
-    let handle = provider.start(spec)?;
-    handle.send_prompt(task)?;
+    provider.validate_spec(&spec)?;
+    let (events, control) = provider.start(spec)?.split();
+    let _guard = RunningAgent::new(control.clone());
+    control.send_prompt(task)?;
     let deadline = Instant::now() + timeout;
     let mut written = String::new();
     let outcome = loop {
@@ -294,10 +329,7 @@ pub(crate) fn run_delegated(
                 timeout.as_secs()
             ));
         }
-        match handle
-            .events()
-            .recv_timeout(left.min(Duration::from_millis(EVENT_POLL_MS)))
-        {
+        match events.recv_timeout(left.min(Duration::from_millis(EVENT_POLL_MS))) {
             Ok(AgentEvent::Text { text }) => written.push_str(&text),
             Ok(AgentEvent::TurnEnded {
                 is_error, result, ..
@@ -325,7 +357,6 @@ pub(crate) fn run_delegated(
             }
         }
     };
-    let _ = handle.cancel();
     outcome
 }
 

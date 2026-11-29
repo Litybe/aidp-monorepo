@@ -258,7 +258,7 @@ fn configured_tier_maps_to_the_configured_model() {
 
     let launch = tiered
         .manager
-        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default())
+        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default(), None)
         .expect("tier resolves");
 
     assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
@@ -277,7 +277,12 @@ fn launch_override_selects_the_provider() {
 
     let launch = overridden
         .manager
-        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID), &RouteRequest::default())
+        .resolve_launch_provider(
+            Some(TIER),
+            Some(FAKE_PROVIDER_ID),
+            &RouteRequest::default(),
+            None,
+        )
         .expect("override resolves");
 
     assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);

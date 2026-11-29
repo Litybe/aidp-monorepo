@@ -272,6 +272,17 @@ pub fn preview(
     request: &RouteRequest,
     now_ms: i64,
 ) -> RoutingDecision {
+    preview_screened(state_dir, config, request, now_ms, &|_| None)
+}
+
+/// [`preview`] where `refuses` gives the reason a provider cannot run the launch, skipping it.
+pub fn preview_screened(
+    state_dir: Option<&Path>,
+    config: &ProvidersConfig,
+    request: &RouteRequest,
+    now_ms: i64,
+    refuses: &dyn Fn(&str) -> Option<String>,
+) -> RoutingDecision {
     let signals = match state_dir {
         Some(directory) => signals_from_state_dir(
             directory,
@@ -284,7 +295,7 @@ pub fn preview(
             ..ProviderSignals::default()
         },
     };
-    aidp_agents::route(request, config, &signals)
+    aidp_agents::route_screened(request, config, &signals, refuses)
 }
 
 /// [`preview`] of the persisted state of `state_dir`, with the decision appended to its log.
@@ -294,8 +305,9 @@ pub fn route_and_record(
     request: &RouteRequest,
     decision_id: &str,
     now_ms: i64,
+    refuses: &dyn Fn(&str) -> Option<String>,
 ) -> RoutingDecision {
-    let decision = preview(Some(state_dir), config, request, now_ms);
+    let decision = preview_screened(Some(state_dir), config, request, now_ms, refuses);
     append_record(
         state_dir,
         &decision_record(decision_id, request, &decision, None, None),

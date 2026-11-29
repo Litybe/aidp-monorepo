@@ -44,6 +44,30 @@ pub fn builtin_providers(
         .collect()
 }
 
+/// True when `name` is reserved by a provider of `all` other than `provider`, and not by `provider` itself.
+pub fn is_foreign_env(
+    all: &[Arc<dyn AgentProvider>],
+    provider: &dyn AgentProvider,
+    name: &str,
+) -> bool {
+    !provider.reserved_env(name)
+        && all
+            .iter()
+            .any(|other| other.id() != provider.id() && other.reserved_env(name))
+}
+
+/// The variables of the daemon's environment that only another provider of `all` reserves: the
+/// child of `provider` must not inherit them.
+pub fn inherited_foreign_env(
+    all: &[Arc<dyn AgentProvider>],
+    provider: &dyn AgentProvider,
+) -> Vec<String> {
+    std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| is_foreign_env(all, provider, name))
+        .collect()
+}
+
 /// The provider `id` of `config` on the production runner; `None` when it has no runner.
 pub fn provider_for(config: &ProvidersConfig, id: &str) -> Option<Arc<dyn AgentProvider>> {
     builtin_providers(production_runner(), config).remove(id)
