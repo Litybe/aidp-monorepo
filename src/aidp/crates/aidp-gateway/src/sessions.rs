@@ -451,10 +451,10 @@ pub struct StartRequest {
     /// Agent provider id overriding every other provider choice for this launch.
     #[serde(default)]
     pub provider: Option<String>,
-    /// Role the routing matrix sees when `provider` is `auto`; a free session is an executor.
+    /// Role the routing matrix sees when `provider` is `auto`; set by the gateway, dropped from a client body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_role: Option<String>,
-    /// Stage the routing matrix sees when `provider` is `auto`; its presence makes the launch a stage.
+    /// Stage the routing matrix sees when `provider` is `auto`; set by the gateway, dropped from a client body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_stage: Option<String>,
     pub max_budget_usd: Option<f64>,
@@ -506,6 +506,16 @@ pub struct StartRequest {
     /// Who launches the agent sessions of a native run. Set in process by a flow launch, never read from a request body.
     #[serde(skip)]
     pub agent_executor: crate::models::enums::AgentExecutor,
+}
+
+impl StartRequest {
+    /// A launch body from a client: the routing role and stage belong to the gateway and are dropped.
+    pub fn from_public_body(body: Value) -> serde_json::Result<Self> {
+        let mut request: Self = serde_json::from_value(body)?;
+        request.route_role = None;
+        request.route_stage = None;
+        Ok(request)
+    }
 }
 
 /// Runs once, after the session `rec` ended and its `session.ended` event was published.

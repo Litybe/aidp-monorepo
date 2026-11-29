@@ -2636,3 +2636,17 @@ fn a_queued_launch_whose_provider_was_removed_fails_instead_of_running_on_anothe
     assert_eq!(record.status, SessionStatus::Failed, "{record:?}");
     assert_eq!(spawned(&runner), 1, "nothing was spawned for it");
 }
+
+#[test]
+fn a_client_body_cannot_set_the_routing_role_or_stage_but_the_stored_request_keeps_them() {
+    let body = serde_json::json!({
+        "projectId": "p", "provider": "auto", "routeRole": "reviewer", "routeStage": "review"
+    });
+    let from_client = StartRequest::from_public_body(body.clone()).unwrap();
+    assert_eq!((from_client.route_role, from_client.route_stage), (None, None));
+    let stored: StartRequest = serde_json::from_value(body).unwrap();
+    let replayed: StartRequest =
+        serde_json::from_value(serde_json::to_value(&stored).unwrap()).unwrap();
+    assert_eq!(replayed.route_role.as_deref(), Some("reviewer"));
+    assert_eq!(replayed.route_stage.as_deref(), Some("review"));
+}
