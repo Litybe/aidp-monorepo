@@ -143,10 +143,15 @@ fn claude_program_anchors_a_relative_program_in_the_working_directory() {
 #[test]
 fn claude_program_keeps_an_absolute_program_and_looks_a_name_up_on_path() {
     let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("claude");
+    let bin = dir.path().join(if cfg!(windows) {
+        "claude.cmd"
+    } else {
+        "claude"
+    });
     std::fs::write(&bin, "").unwrap();
     let _g = aidp_testkit::EnvGuard::with(&[
         ("AIDP_CLAUDE_BIN", None),
+        ("PATHEXT", Some(".cmd")),
         ("PATH", Some(dir.path().to_str().unwrap())),
     ]);
     assert_eq!(claude_program(bin.to_str().unwrap()).unwrap(), bin);

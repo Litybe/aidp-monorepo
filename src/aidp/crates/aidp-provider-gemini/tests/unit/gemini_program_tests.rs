@@ -48,7 +48,7 @@ fn a_bare_name_is_looked_up_on_path() {
     let workspace = TempWorkspace::new("gemini_path_lookup");
     let directory = workspace.child("bin");
     std::fs::create_dir_all(&directory).unwrap();
-    let binary = directory.join(PROGRAM);
+    let binary = directory.join(if cfg!(windows) { "gemini.cmd" } else { PROGRAM });
     std::fs::write(&binary, "").unwrap();
     #[cfg(unix)]
     {
@@ -57,7 +57,11 @@ fn a_bare_name_is_looked_up_on_path() {
     }
     {
         let path = directory.to_str().unwrap();
-        let _guard = EnvGuard::with(&[(GEMINI_BIN_ENV, None), ("PATH", Some(path))]);
+        let _guard = EnvGuard::with(&[
+            (GEMINI_BIN_ENV, None),
+            ("PATH", Some(path)),
+            ("PATHEXT", Some(".cmd")),
+        ]);
         assert_eq!(gemini_program(PROGRAM, false).unwrap(), binary);
     }
     let empty = workspace.child("empty");

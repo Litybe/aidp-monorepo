@@ -5,9 +5,13 @@ use crate::common::*;
 const ALIAS_PROVIDER: &str = "free";
 const NO_RUNNER_PROVIDER: &str = "other";
 const SOURCE_VARIABLE: &str = "FREE_LLM_KEY";
+#[cfg(unix)]
 const SECRET: &str = "sk-router-secret-91c2";
+#[cfg(unix)]
 const INHERITED_API_KEY: &str = "inherited-api-key";
+#[cfg(unix)]
 const HOST_TOKEN: &str = "host-oauth-token";
+#[cfg(unix)]
 const REPLY: &str = "pong from the alias";
 const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
 
@@ -104,6 +108,7 @@ fn provider_without_a_runner_is_refused() {
 }
 
 const GEMINI_PROVIDER: &str = "gem";
+#[cfg(unix)]
 const GEMINI_REPLY: &str = "pong from gemini";
 
 #[cfg(unix)]
@@ -231,6 +236,7 @@ fn route_prints_the_decision_without_logging_it() {
         .exists());
 }
 
+#[cfg(unix)]
 const ALLOW_CONFIG: &str = r#"{"providers":{"gem":{"runner":"gemini","unenforced_rules":"allow","models":{"sonnet":"pro"}}}}"#;
 
 /// New: a delegated Gemini launch carrying a restriction it cannot enforce (`auto` mode) is

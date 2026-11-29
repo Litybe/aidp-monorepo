@@ -1,5 +1,12 @@
 use super::*;
 
+/// A program path that is absolute on this platform.
+const ABSOLUTE_PROGRAM: &str = if cfg!(windows) {
+    "C:/opt/bin/claude"
+} else {
+    "/opt/bin/claude"
+};
+
 /// The probe runs the program every Claude command runs: `AIDP_CLAUDE_BIN`, else the configured one.
 #[test]
 fn the_probe_runs_the_resolved_program() {
@@ -11,7 +18,7 @@ fn the_probe_runs_the_resolved_program() {
     );
     drop(_env);
     let _env = aidp_testkit::EnvGuard::with(&[("AIDP_CLAUDE_BIN", None)]);
-    let probe = login_probe_command("/opt/bin/claude");
-    assert_eq!(probe.program, "/opt/bin/claude");
+    let probe = login_probe_command(ABSOLUTE_PROGRAM);
+    assert_eq!(probe.program, ABSOLUTE_PROGRAM);
     assert_eq!(probe.args, AUTH_ARGS.map(str::to_string).to_vec());
 }
