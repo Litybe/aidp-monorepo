@@ -3,16 +3,18 @@
 
 use crate::bus::Bus;
 use crate::ids::new_id;
-use crate::models::constants::engine::ENGINE_WORKFLOW;
+use crate::models::constants::engine::{ENGINE_PROMPT, ENGINE_WORKFLOW};
 use crate::models::constants::hosted_permission;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
 use crate::models::constants::session_sql::{
     DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
 };
 pub use crate::models::enums::OriginKind;
+#[cfg(test)]
+use crate::models::enums::SessionKind;
 use crate::models::enums::SessionProfile;
 use crate::models::enums::WorkspaceKind;
-use crate::models::enums::{PermissionMode, SessionEventKind, SessionKind, SessionStatus};
+use crate::models::enums::{PermissionMode, SessionEventKind, SessionStatus};
 use crate::models::enums::{SessionEffect, SessionEvent, SessionReject};
 use crate::models::launch_provider::LaunchProvider;
 use crate::models::routing_state::RoutingState;
@@ -20,8 +22,7 @@ use crate::models::SessionMachineState;
 use crate::models::SessionQuery;
 use crate::models::Workspace;
 use crate::models::{
-    AgentTask, ApiRefusal, ContextUsage, EventCursor, LogSessionEvent, ProjectRef,
-    UserMessageEvent, WorkspaceRequest,
+    ApiRefusal, EventCursor, LogSessionEvent, ProjectRef, UserMessageEvent, WorkspaceRequest,
 };
 use crate::observability::{FIELD_SESSION_ID, FIELD_TICKET_KEY};
 use crate::paths::{skill_generation, skill_root};
@@ -46,7 +47,6 @@ use aidp_core::process_runner::ProcessRunner;
 use aidp_core::process_runner::{ProcessSpec, SpawnedChild};
 use aidp_fsm::Machine;
 use anyhow::{anyhow, bail, Context};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,7 +57,6 @@ use std::thread;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-const ENGINE_PROMPT: &str = "prompt";
 const ENGINE_V4: &str = "v4";
 const FIELD_KEY: &str = "key";
 const FIELD_RESUMED: &str = "resumed";
@@ -115,330 +114,15 @@ const QUEUED_SESSION_GONE: &str = "queued session is no longer waiting";
 const QUEUE_ROW_UNUSABLE: &str = "the queued launch has no usable replay data";
 const LAUNCH_NOT_SAVED: &str = "the session launch could not be saved";
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct Origin {
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub r#ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-}
-
-impl Origin {
-    /// True when this origin's kind is exactly `kind`.
-    pub fn is(&self, kind: OriginKind) -> bool {
-        self.kind == kind.as_str()
-    }
-
-    pub fn new(kind: &str) -> Self {
-        Origin {
-            kind: kind.to_string(),
-            r#ref: None,
-            label: None,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct TokenUsage {
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_create: u64,
-}
-
+pub use crate::models::{
+    Launch, Origin, PendingQuestion, RateLimitInfo, SessionRecord, StartRequest, TokenUsage,
+    WorktreeRefused,
+};
 pub use aidp_agents::RateLimitWindow;
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitInfo {
-    pub status: String,
-    pub is_using_overage: bool,
-    pub five_hour: Option<RateLimitWindow>,
-    pub seven_day: Option<RateLimitWindow>,
-    pub observed_at: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingQuestion {
-    pub tool_use_id: String,
-    pub questions: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_request_id: Option<String>,
-    /// The request of an `AskUserQuestion` asked through the permission channel: its answers reply to it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub control_request_id: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionRecord {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_config_id: Option<String>,
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_session_id: Option<String>,
-    pub project_id: String,
-    pub project_name: String,
-    pub cwd: String,
-    pub engine: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub template_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inputs: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    pub prompt: String,
-    pub permission_mode: String,
-    /// The permission mode the agent reported when it started; it can differ from `permission_mode`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effective_permission_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_budget_usd: Option<f64>,
-    pub status: SessionStatus,
-    pub started_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-    /// Legacy mirror of `providerSessionId`, still serialized for older clients and read from old rows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claude_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resumed_from: Option<String>,
-    /// The daemon relaunched this session after a restart; it is never relaunched twice.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resumed: bool,
-    /// The CLI's cost *estimate* — informational on a subscription.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost_usd: Option<f64>,
-    /// `costUsd` when the daemon last relaunched the session: the CLI reports its cost per process.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost_base_usd: Option<f64>,
-    #[serde(default)]
-    pub turns: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_question: Option<PendingQuestion>,
-    pub origin: Origin,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automation_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automation_run_id: Option<String>,
-    /// Run id of the `aidp run start` envelope seen on the session stream; first one wins.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow_run_id: Option<String>,
-    #[serde(default)]
-    pub event_count: u64,
-    #[serde(default)]
-    pub auto_close: bool,
-    /// Cumulative tokens — what actually counts against a Max subscription.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage: Option<TokenUsage>,
-    /// User-editable label shown in the viewer sidebar (Lot 1a).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub pinned: bool,
-    #[serde(default)]
-    pub archived: bool,
-    #[serde(default)]
-    pub unread: bool,
-    /// Git HEAD of the session cwd at start; the base `GET /api/sessions/:id/changes` diffs against.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_sha: Option<String>,
-    /// Gateway session id whose vault-run artefacts were folded into this
-    /// session's prompt (Lot 6a).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_from: Option<String>,
-    /// Depth of this session in a `contextFrom` chain. `None` for an
-    /// unchained launch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chain_depth: Option<u32>,
-    /// Where the session runs: the project checkout or a ticket worktree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<Workspace>,
-    /// Non-fatal notes about how the launch was resolved.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-    /// The session was launched headless; a resume of it stays headless.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub headless: bool,
-    /// Context fill of the latest assistant message, plus compactions seen.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<ContextUsage>,
-    /// The agent's own task list, bounded to the last `MAX_AGENT_TASKS` items.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tasks: Vec<AgentTask>,
-}
-
-impl SessionRecord {
-    /// The provider's own session id, from the neutral key or an old row's legacy key.
-    pub fn session_id_for_resume(&self) -> Option<String> {
-        self.provider_session_id
-            .clone()
-            .or_else(|| self.claude_session_id.clone())
-    }
-
-    /// Rewrites `cwd` and the workspace path in their plain form, never `\\?\...`.
-    pub fn use_plain_paths(&mut self) {
-        self.cwd = aidp_state::plain_path_str(&self.cwd);
-        if let Some(workspace) = self.workspace.as_mut() {
-            workspace.path = aidp_state::plain_path(&workspace.path);
-        }
-    }
-
-    /// True for an interactive prompt session of the viewer that no run, flow, automation or one-shot owns.
-    pub fn is_free_standing(&self) -> bool {
-        self.kind().is_some()
-            && self.automation_id.is_none()
-            && self.automation_run_id.is_none()
-            && self.workflow_run_id.is_none()
-            && !self.auto_close
-            && !self.headless
-    }
-
-    /// True when the session has a budget cap and has spent all of it.
-    pub fn budget_spent(&self) -> bool {
-        self.max_budget_usd
-            .is_some_and(|max| self.cost_usd.unwrap_or(0.0) >= max)
-    }
-
-    /// True when a restart requeued a session that already ran: only then does a queued record carry real work.
-    pub fn has_run(&self) -> bool {
-        self.resumed
-    }
-
-    /// `Free` for a prompt session started from the viewer, `None` otherwise.
-    pub fn kind(&self) -> Option<SessionKind> {
-        (self.engine == ENGINE_PROMPT && self.origin.is(OriginKind::Ui))
-            .then_some(SessionKind::Free)
-    }
-}
-
-/// A worktree launch refused before any session was created.
-#[derive(Debug, thiserror::Error)]
-#[error("{detail}")]
-pub struct WorktreeRefused {
-    /// Stable machine-read value, the slug of the underlying worktree error.
-    pub slug: &'static str,
-    pub detail: String,
-}
-
-impl aidp_core::models::enums::HasErrorKind for WorktreeRefused {
-    fn kind(&self) -> aidp_core::models::enums::ErrorKind {
-        aidp_core::models::enums::ErrorKind::Conflict
-    }
-}
 
 /// Gate names an HTTP caller of `POST /api/sessions` may self-approve via `auto_approve_gates`.
 /// Enforced in `http.rs` only; trusted in-process callers may pass the `*` wildcard.
 pub const SELF_APPROVABLE_GATES_FROM_HTTP: &[&str] = &["pr"];
-
-#[derive(Serialize, Deserialize, Debug, Default, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct StartRequest {
-    pub project_id: String,
-    /// v7 | v4 | prompt (default: v7 when a template is given, else prompt)
-    pub engine: Option<String>,
-    pub template_id: Option<String>,
-    pub target: Option<String>,
-    pub inputs: Option<BTreeMap<String, String>>,
-    /// Raw prompt (engine `prompt`), or extra instructions appended for v7/v4.
-    pub prompt: Option<String>,
-    pub permission_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strict_mcp_config: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_config_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub denied_shell_commands: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub denied_mcp_tools: BTreeMap<String, Vec<String>>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    /// Agent provider id overriding every other provider choice for this launch.
-    #[serde(default)]
-    pub provider: Option<String>,
-    /// Role the routing matrix sees when `provider` is `auto`; set by the gateway, dropped from a client body.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route_role: Option<String>,
-    /// Stage the routing matrix sees when `provider` is `auto`; set by the gateway, dropped from a client body.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route_stage: Option<String>,
-    pub max_budget_usd: Option<f64>,
-    pub origin: Option<Origin>,
-    pub automation_id: Option<String>,
-    pub automation_run_id: Option<String>,
-    /// Gateway session id to resume (resumes the agent session stored on it).
-    pub resume_from: Option<String>,
-    /// End the process after the first completed turn with no pending question. Default: origin != "ui".
-    pub auto_close: Option<bool>,
-    /// Dispatch priority of a queued launch (descending, ties broken by queuedAt).
-    pub priority: Option<i32>,
-    /// Gateway session id whose vault-run artefacts are folded into this session's prompt (Lot 6a).
-    pub context_from: Option<String>,
-    /// Gates an autonomous session may answer itself; exported as `AIDP_AUTO_APPROVE_GATES`.
-    pub auto_approve_gates: Option<Vec<String>>,
-    /// Path to a JSON inputs file, handed to the driver as `--inputs-file`.
-    pub inputs_file: Option<String>,
-    /// Ticket key whose worktree the session runs in. Ignored for `ui` launches.
-    #[serde(default)]
-    pub worktree: Option<String>,
-    /// Where the session runs; defaults to the project checkout.
-    #[serde(default)]
-    pub workspace: Option<WorkspaceRequest>,
-    /// Label of the session; defaults to the first line of the prompt.
-    #[serde(default)]
-    pub title: Option<String>,
-    /// When true, `resume_from` is a Claude Code transcript id rather than a gateway session id.
-    #[serde(default)]
-    pub external: Option<bool>,
-    /// Extra environment variables exported to the session's agent process.
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    /// Writers sharing this non-empty group may run together in one workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_writer_group: Option<String>,
-    /// Extra `--allowedTools` rules appended to the launch tail.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_tools: Vec<String>,
-    /// Project key the session's `rag` MCP server searches; when set the session gets that server and tool.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rag_project: Option<String>,
-    /// Extra directories the session may read and write, appended as `--add-dir` to the launch tail.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub add_dirs: Vec<PathBuf>,
-    /// Never relay a permission prompt: `default` becomes `dontAsk`, unallowed calls are denied.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub headless: bool,
-    /// Who launches the agent sessions of a native run. Set in process by a flow launch, never read from a request body.
-    #[serde(skip)]
-    pub agent_executor: crate::models::enums::AgentExecutor,
-}
-
-impl StartRequest {
-    /// A launch body from a client: the routing role and stage belong to the gateway and are dropped.
-    pub fn from_public_body(body: Value) -> serde_json::Result<Self> {
-        let mut request: Self = serde_json::from_value(body)?;
-        request.route_role = None;
-        request.route_stage = None;
-        Ok(request)
-    }
-}
 
 /// Runs once, after the session `rec` ended and its `session.ended` event was published.
 pub type SessionEndHook = Box<dyn FnOnce(&SessionRecord) + Send>;
@@ -548,43 +232,6 @@ mod session_agent_events;
 use session_agent_events::{agent_answers, session_error};
 
 use session_query::tail;
-
-/// The outcome of a launch attempt: either it started immediately, or the
-/// project was already busy and it was parked in the queue.
-pub enum Launch {
-    Started(Box<SessionRecord>),
-    Queued(Box<QueuedLaunch>),
-}
-
-impl Launch {
-    pub fn id(&self) -> &str {
-        match self {
-            Launch::Started(rec) => &rec.id,
-            Launch::Queued(q) => &q.id,
-        }
-    }
-
-    pub fn status(&self) -> &str {
-        match self {
-            Launch::Started(rec) => rec.status.as_str(),
-            Launch::Queued(q) => &q.status,
-        }
-    }
-
-    pub fn record(&self) -> Option<&SessionRecord> {
-        match self {
-            Launch::Started(rec) => Some(rec.as_ref()),
-            Launch::Queued(_) => None,
-        }
-    }
-
-    pub fn to_json(&self) -> Value {
-        match self {
-            Launch::Started(rec) => json!(rec),
-            Launch::Queued(q) => q.public(),
-        }
-    }
-}
 
 /// Error message `start()` refuses a new launch with once `shutdown()` has
 /// begun; `http.rs` maps it to `503`.
