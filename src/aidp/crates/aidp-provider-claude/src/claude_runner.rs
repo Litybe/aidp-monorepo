@@ -20,26 +20,30 @@ const DEFAULT_CWD: &str = ".";
 /// The executable a Claude command runs: `AIDP_CLAUDE_BIN` first, else `program`. An absolute
 /// `program` is kept, one with a separator is taken from the daemon's directory, a name from `PATH`.
 pub fn claude_program(program: &str) -> anyhow::Result<PathBuf> {
-    match std::env::var(CLAUDE_BIN_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
+    match std::env::var(CLAUDE_BIN_ENV).ok().filter(|v| !v.is_empty()) {
         Some(bin) => {
             if !Path::new(&bin).is_absolute() || !Path::new(&bin).is_file() {
                 bail!("{CLAUDE_BIN_ENV}={bin} is not an absolute path to a file");
             }
             Ok(PathBuf::from(bin))
         }
-        None if Path::new(program).is_absolute() => Ok(PathBuf::from(program)),
-        None if program.contains(std::path::is_separator) => {
-            Ok(std::env::current_dir()?.join(program))
-        }
-        None => aidp_core::program::resolve_program(program).ok_or_else(|| {
-            anyhow!(
-                "{program} not found on PATH; set {CLAUDE_BIN_ENV} to the claude executable (e.g. .../claude.cmd on Windows)"
-            )
-        }),
+        None => claude_pinned_program(program),
     }
+}
+
+/// [`claude_program`] without the `AIDP_CLAUDE_BIN` override: the program a provider entry names itself.
+pub fn claude_pinned_program(program: &str) -> anyhow::Result<PathBuf> {
+    if Path::new(program).is_absolute() {
+        return Ok(PathBuf::from(program));
+    }
+    if program.contains(std::path::is_separator) {
+        return Ok(std::env::current_dir()?.join(program));
+    }
+    aidp_core::program::resolve_program(program).ok_or_else(|| {
+        anyhow!(
+            "{program} not found on PATH; set {CLAUDE_BIN_ENV} to the claude executable (e.g. .../claude.cmd on Windows)"
+        )
+    })
 }
 
 /// Build the `program` command without a shell, resolved by [`claude_program`].
@@ -67,7 +71,17 @@ pub fn claude_command_removing(
     extra_env: &[(String, String)],
     removals: &[String],
 ) -> anyhow::Result<Command> {
-    let program = claude_program(program)?;
+    claude_command_resolved(claude_program(program)?, args, cwd, extra_env, removals)
+}
+
+/// [`claude_command_removing`] of the already resolved `program`.
+fn claude_command_resolved(
+    program: PathBuf,
+    args: &[String],
+    cwd: &str,
+    extra_env: &[(String, String)],
+    removals: &[String],
+) -> anyhow::Result<Command> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -98,8 +112,14 @@ fn spawn_claude(
     cwd: &str,
     extra_env: &[(String, String)],
     removals: &[String],
+    pinned: bool,
 ) -> anyhow::Result<Child> {
-    claude_command_removing(program, args, cwd, extra_env, removals)?
+    let resolved = if pinned {
+        claude_pinned_program(program)?
+    } else {
+        claude_program(program)?
+    };
+    claude_command_resolved(resolved, args, cwd, extra_env, removals)?
         .spawn()
         .map_err(|e| anyhow!("{SPAWN_ERROR_PREFIX}: {e}"))
 }
@@ -186,6 +206,7 @@ impl ProcessRunner for ClaudeProcessRunner {
             &cwd,
             &extra_env,
             &spec.env_remove,
+            spec.pinned_program,
         )
         .map_err(|e| std::io::Error::other(e.to_string()))?;
         Ok(Box::new(ClaudeSpawnedChild::new(child)))

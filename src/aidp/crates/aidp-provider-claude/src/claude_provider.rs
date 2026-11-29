@@ -222,9 +222,10 @@ pub(crate) fn claude_tail(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
             spec.allowed_push_branch.as_deref(),
         )?;
     }
-    if !spec.allowed_tools.is_empty() {
+    if !spec.allowed_tools.is_empty() || !spec.additional_allowed_tools.is_empty() {
         tail.push(ALLOWED_TOOLS_FLAG.to_string());
         tail.extend(spec.allowed_tools.iter().cloned());
+        tail.extend(spec.additional_allowed_tools.iter().cloned());
         if let Some(branch) = spec
             .allowed_push_branch
             .as_deref()
@@ -590,6 +591,7 @@ fn pump(
     events: Sender<AgentEvent>,
     control: ClaudeControl,
     configuration: Option<Arc<aidp_agents::McpConfiguration>>,
+    secrets: Vec<String>,
 ) {
     let ClaudeControl {
         child,
@@ -609,10 +611,8 @@ fn pump(
             if let AgentEvent::PermissionRequest { id, input, .. } = &event {
                 lock(&permissions).insert(id.clone(), input.clone());
             }
-            let _ = events.send(crate::mcp_provider::redact_event(
-                configuration.as_deref(),
-                event,
-            ));
+            let event = crate::mcp_provider::redact_event(configuration.as_deref(), event);
+            let _ = events.send(aidp_agents::redact::redact_event(&secrets, event));
         }
     }
     lock(&questions).clear();
@@ -646,6 +646,13 @@ impl ClaudeCodeProvider {
             Some(entry) => entry.resolved_env(&self.id, |name| std::env::var(name).ok()),
             None => Ok(BTreeMap::new()),
         }
+    }
+
+    /// True for an alias whose entry names its own `program`: `AIDP_CLAUDE_BIN` does not replace it.
+    fn pinned_program(&self) -> bool {
+        self.alias
+            .as_ref()
+            .is_some_and(|entry| entry.program.is_some())
     }
 
     fn own_endpoint(&self) -> bool {
@@ -745,8 +752,12 @@ impl AgentProvider for ClaudeCodeProvider {
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
-        crate::claude_runner::claude_program(&self.program)
-            .map_err(|error| AgentError::Spawn(error.to_string()))
+        let program = if self.pinned_program() {
+            crate::claude_runner::claude_pinned_program(&self.program)
+        } else {
+            crate::claude_runner::claude_program(&self.program)
+        };
+        program.map_err(|error| AgentError::Spawn(error.to_string()))
     }
 
     fn login_probe_command(&self) -> Option<ProbeCommand> {
@@ -799,6 +810,7 @@ impl AgentProvider for ClaudeCodeProvider {
         let mut args = self.args.clone();
         args.extend(claude_session_args(&spec)?);
         let provider_env = self.provider_env()?;
+        let secrets = aidp_agents::redact::secret_values(&provider_env);
         let mut environment = spec.env.clone();
         environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
@@ -815,6 +827,12 @@ impl AgentProvider for ClaudeCodeProvider {
         let mut process = claude_process_spec(&self.program, args, &spec.work_dir, &environment);
         process.env_remove =
             crate::claude_credentials::removals(&provider_env, self.own_endpoint());
+        for name in &spec.env_remove {
+            if !environment.contains_key(name) && !process.env_remove.contains(name) {
+                process.env_remove.push(name.clone());
+            }
+        }
+        process.pinned_program = self.pinned_program();
         let mut child = self.runner.spawn(&process).map_err(|error| {
             if spec.mcp_configuration.is_some() {
                 AgentError::Spawn(crate::models::constants::mcp::CONFIGURATION_ERROR.to_string())
@@ -842,7 +860,15 @@ impl AgentProvider for ClaudeCodeProvider {
             questions,
         };
         let pump_control = control.clone();
-        thread::spawn(move || pump(stdout, sender, pump_control, spec.mcp_configuration));
+        thread::spawn(move || {
+            pump(
+                stdout,
+                sender,
+                pump_control,
+                spec.mcp_configuration,
+                secrets,
+            );
+        });
         Ok(AgentHandle::new(receiver, Box::new(control)))
     }
 }
