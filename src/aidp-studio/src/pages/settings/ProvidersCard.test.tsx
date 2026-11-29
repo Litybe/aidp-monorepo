@@ -27,6 +27,20 @@ describe('ProvidersCard', () => {
     expect(screen.getByRole('button', { name: 'Enregistrer les fournisseurs' })).toBeDisabled()
   })
 
+  it('renders program, arguments, variables and providers read-only away from the daemon PC', async () => {
+    mockFetch({ [GET]: { body: providersView() } })
+    renderPage(<ProvidersCard />)
+    const free = await screen.findByRole('group', { name: 'Fournisseur free' })
+    expect(within(free).getByLabelText('Programme de free')).toHaveAttribute('readonly')
+    expect(within(free).getByLabelText('Arguments de free')).toHaveAttribute('readonly')
+    expect(within(free).getByLabelText('Runner de free')).toBeDisabled()
+    expect(within(free).getByLabelText('Valeur de la variable 2 de free')).toHaveAttribute('readonly')
+    expect(within(free).queryByRole('button', { name: /Ajouter une variable/ })).not.toBeInTheDocument()
+    expect(within(free).queryByRole('button', { name: /Retirer/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ajouter un fournisseur' })).not.toBeInTheDocument()
+    expect(screen.getByText(/se modifient uniquement depuis le PC du daemon/)).toBeInTheDocument()
+  })
+
   it('shows one muted line on an older daemon', async () => {
     mockFetch({})
     renderPage(<ProvidersCard />)
@@ -60,9 +74,8 @@ describe('ProvidersCard', () => {
           id: 'free',
           runner: 'claude',
           program: null,
-          args: [],
           models: { sonnet: 'auto:coding' },
-          env: [{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', value: 'http://127.0.0.1:4000' }],
+          env: [{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', keep: true }],
           envFrom: [{ name: 'OPENAI_API_KEY', source: 'FREE_LLM_KEY' }],
         },
       ],
@@ -90,8 +103,8 @@ describe('ProvidersCard', () => {
     expect(body.providers[0]?.env[0]).toEqual({ name: 'ANTHROPIC_AUTH_TOKEN', value: 'sk-123' })
   })
 
-  it('edits an env_from link from anywhere, shows whether the daemon defines it and sends names only', async () => {
-    const calls = mockFetch({ [GET]: { body: providersView() }, [PUT]: { body: providersView() } })
+  it('edits an env_from link from the daemon PC, shows whether the daemon defines it and sends names only', async () => {
+    const calls = mockFetch({ [GET]: { body: providersView({ secretsWritable: true }) }, [PUT]: { body: providersView({ secretsWritable: true }) } })
     renderPage(<ProvidersCard />)
     const free = await screen.findByRole('group', { name: 'Fournisseur free' })
     expect(within(free).getByText(/jamais sa valeur/)).toBeInTheDocument()

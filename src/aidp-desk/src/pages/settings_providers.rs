@@ -159,7 +159,7 @@ impl ProvidersUi {
         if !view.secrets_writable {
             warn(
                 ui,
-                "Clés en lecture seule : saisie des clés possible uniquement depuis le PC du daemon.",
+                "Clés, programme, arguments, variables et fournisseurs en lecture seule : modifiables uniquement depuis le PC du daemon.",
             );
         }
         for e in pv::errors_at(&errors, "providers") {
@@ -194,30 +194,33 @@ impl ProvidersUi {
         if let Some(i) = remove {
             form.remove_provider(i);
         }
-        ui.horizontal(|ui| {
-            text_edit(
-                ui,
-                &mut self.new_id,
-                "identifiant du nouveau fournisseur",
-                220.0,
-            );
-            let cur = self.new_runner.clone();
-            if let Some(v) = pick(ui, "pv-new-runner", &cur, &view.runners, "runner : choisir") {
-                self.new_runner = v;
-            }
-            let check = pv::valid_new_id(&self.new_id, &ids);
-            let ok = check.is_ok() && !self.new_runner.is_empty();
-            if ui
-                .add_enabled(ok, egui::Button::new("Ajouter un fournisseur"))
-                .clicked()
-                && form.add_provider(&self.new_id, &self.new_runner)
-            {
-                self.new_id.clear();
-            }
-            if let (false, Err(why)) = (self.new_id.trim().is_empty(), check) {
-                warn(ui, &why);
-            }
-        });
+        if view.secrets_writable {
+            ui.horizontal(|ui| {
+                text_edit(
+                    ui,
+                    &mut self.new_id,
+                    "identifiant du nouveau fournisseur",
+                    220.0,
+                );
+                let cur = self.new_runner.clone();
+                if let Some(v) = pick(ui, "pv-new-runner", &cur, &view.runners, "runner : choisir")
+                {
+                    self.new_runner = v;
+                }
+                let check = pv::valid_new_id(&self.new_id, &ids);
+                let ok = check.is_ok() && !self.new_runner.is_empty();
+                if ui
+                    .add_enabled(ok, egui::Button::new("Ajouter un fournisseur"))
+                    .clicked()
+                    && form.add_provider(&self.new_id, &self.new_runner)
+                {
+                    self.new_id.clear();
+                }
+                if let (false, Err(why)) = (self.new_id.trim().is_empty(), check) {
+                    warn(ui, &why);
+                }
+            });
+        }
         ui.add_space(theme::GAP);
 
         // 2. Fournisseur par défaut
@@ -521,7 +524,7 @@ fn provider_block(
             } else {
                 ui::muted(ui, "nouveau : état connu après l'enregistrement");
             }
-            if !p.builtin && ui.button("Retirer").clicked() {
+            if !p.builtin && view.secrets_writable && ui.button("Retirer").clicked() {
                 out.remove = true;
             }
         });
@@ -529,15 +532,19 @@ fn provider_block(
             .num_columns(2)
             .show(ui, |ui| {
                 ui::muted(ui, "Programme");
-                text_edit(ui, &mut p.program, "(par défaut selon le runner)", WIDTH);
+                ui.add_enabled_ui(view.secrets_writable, |ui| {
+                    text_edit(ui, &mut p.program, "(par défaut selon le runner)", WIDTH);
+                });
                 ui.end_row();
                 ui::muted(ui, "Arguments");
-                text_edit(
-                    ui,
-                    &mut p.args,
-                    "séparés par des espaces ou des virgules",
-                    WIDTH,
-                );
+                ui.add_enabled_ui(view.secrets_writable, |ui| {
+                    text_edit(
+                        ui,
+                        &mut p.args,
+                        "séparés par des espaces ou des virgules",
+                        WIDTH,
+                    );
+                });
                 ui.end_row();
                 for tier in &view.tiers {
                     ui::muted(ui, &format!("Modèle {tier}"));
@@ -576,7 +583,7 @@ fn provider_block(
                         text_edit(ui, &mut e.name, "NOM", 200.0);
                     }
                     let secret = e.secret || (!e.existing && pv::looks_secret(&e.name));
-                    let writable = !secret || view.secrets_writable;
+                    let writable = view.secrets_writable;
                     let hint = if secret && e.set && e.value.is_empty() {
                         "définie"
                     } else {
@@ -593,7 +600,7 @@ fn provider_block(
                         "saisie des clés possible uniquement depuis le PC du daemon",
                     );
                     ui.horizontal(|ui| {
-                        if ui.button("Retirer").clicked() {
+                        if view.secrets_writable && ui.button("Retirer").clicked() {
                             rm = Some(k);
                         }
                         for m in pv::errors_at(errors, &format!("{base}.env.{}", e.name)) {
@@ -606,7 +613,7 @@ fn provider_block(
         if let Some(k) = rm {
             p.env.remove(k);
         }
-        if ui.button("Ajouter une variable").clicked() {
+        if view.secrets_writable && ui.button("Ajouter une variable").clicked() {
             p.env.push(EnvDraft::default());
         }
         ui::muted(ui, "Variables lues dans l'environnement du daemon");
@@ -619,15 +626,17 @@ fn provider_block(
             .num_columns(3)
             .show(ui, |ui| {
                 for (k, l) in p.env_from.iter_mut().enumerate() {
-                    text_edit(ui, &mut l.name, "ANTHROPIC_AUTH_TOKEN", 200.0);
+                    ui.add_enabled_ui(view.secrets_writable, |ui| {
+                        text_edit(ui, &mut l.name, "ANTHROPIC_AUTH_TOKEN", 200.0);
+                    });
                     ui.horizontal(|ui| {
                         let source = egui::TextEdit::singleline(&mut l.source)
                             .hint_text("FREE_LLM_KEY")
                             .desired_width(WIDTH);
-                        if ui.add(source).changed() {
+                        if ui.add_enabled(view.secrets_writable, source).changed() {
                             l.defined = false;
                         }
-                        if !l.source.trim().is_empty() {
+                        if view.secrets_writable && !l.source.trim().is_empty() {
                             ui::muted(
                                 ui,
                                 if l.defined {
@@ -639,7 +648,7 @@ fn provider_block(
                         }
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("Retirer").clicked() {
+                        if view.secrets_writable && ui.button("Retirer").clicked() {
                             rm_from = Some(k);
                         }
                         for m in pv::errors_at(errors, &format!("{base}.envFrom.{}", l.name)) {
@@ -652,7 +661,7 @@ fn provider_block(
         if let Some(k) = rm_from {
             p.env_from.remove(k);
         }
-        if ui.button("Ajouter une variable du daemon").clicked() {
+        if view.secrets_writable && ui.button("Ajouter une variable du daemon").clicked() {
             p.env_from.push(EnvFromDraft::default());
         }
     });

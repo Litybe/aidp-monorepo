@@ -7,7 +7,9 @@ describe('providersDraft', () => {
     const body = draftToPut(viewToDraft(view), false)
     expect(body.default).toBe('claude')
     expect(body.providers.map((provider) => provider.id)).toEqual(['free'])
-    expect(body.providers[0]?.env).toEqual([{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', value: 'http://127.0.0.1:4000' }])
+    expect(body.providers[0]?.env).toEqual([{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', keep: true }])
+    expect(body.providers[0]).not.toHaveProperty('args')
+    expect(draftToPut(viewToDraft(providersView({ secretsWritable: true })), true).providers[0]?.args).toEqual([])
     expect(body.routing).toEqual({
       default: ['free', 'claude'],
       rules: [{ name: 'decisions', when: { roles: ['planner'] }, use: ['claude', 'free'] }],
@@ -26,10 +28,11 @@ describe('providersDraft', () => {
     expect(envToPut([{ ...row, value: '' }], true)).toEqual([{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }])
   })
 
-  it('drops a new secret-named variable when read-only or empty, keeps a plain one', () => {
+  it('drops every new variable when read-only, and a new secret-named one when empty', () => {
     const secret = { ...newEnv(), name: 'MY_API_KEY', value: 'x' }
     const plain = { ...newEnv(), name: 'BASE_URL', value: 'http://x' }
-    expect(envToPut([secret, plain], false)).toEqual([{ name: 'BASE_URL', value: 'http://x' }])
+    expect(envToPut([secret, plain], false)).toEqual([])
+    expect(envToPut([secret, plain], true)).toEqual([{ name: 'MY_API_KEY', value: 'x' }, { name: 'BASE_URL', value: 'http://x' }])
     expect(envToPut([secret], true)).toEqual([{ name: 'MY_API_KEY', value: 'x' }])
     expect(envToPut([{ ...secret, value: '' }], true)).toEqual([])
   })

@@ -33,6 +33,7 @@ import { useClearCooldown, useProviders, useSaveProviders } from './queries'
 import { RoutePreviewPanel } from './RoutePreviewPanel'
 
 const SECRET_NOTE = 'Les clés se saisissent uniquement depuis le PC du daemon'
+const EXEC_NOTE = 'Le programme, les arguments, les variables et les fournisseurs se modifient uniquement depuis le PC du daemon'
 const ENV_FROM_HINT = 'Les jetons se lisent dans une variable d’environnement du daemon : indiquez son nom, jamais sa valeur.'
 const LABEL = 'flex flex-col gap-1 text-xs text-ink-muted'
 
@@ -84,14 +85,17 @@ function EnvRow({
             aria-label={`Valeur de la variable ${n} de ${providerId}`}
             placeholder={secret && env.stored ? 'définie' : 'valeur'}
             value={env.value}
+            readOnly={!writable}
             onChange={(event) => onChange({ value: event.target.value })}
           />
         )}
         <Errors messages={errors} />
       </div>
-      <button type="button" className={BTN} aria-label={`Retirer la variable ${n} de ${providerId}`} onClick={onRemove}>
-        Retirer
-      </button>
+      {writable ? (
+        <button type="button" className={BTN} aria-label={`Retirer la variable ${n} de ${providerId}`} onClick={onRemove}>
+          Retirer
+        </button>
+      ) : null}
     </li>
   )
 }
@@ -100,6 +104,7 @@ function EnvFromRow({
   link,
   index,
   providerId,
+  writable,
   errors,
   onChange,
   onRemove,
@@ -107,6 +112,7 @@ function EnvFromRow({
   link: EnvFromDraft
   index: number
   providerId: string
+  writable: boolean
   errors: string[]
   onChange: (patch: Partial<EnvFromDraft>) => void
   onRemove: () => void
@@ -119,6 +125,7 @@ function EnvFromRow({
         aria-label={`Variable de l’agent ${n} de ${providerId}`}
         placeholder="ANTHROPIC_AUTH_TOKEN"
         value={link.name}
+        readOnly={!writable}
         onChange={(event) => onChange({ name: event.target.value })}
       />
       <div className="min-w-0">
@@ -127,14 +134,17 @@ function EnvFromRow({
           aria-label={`Variable du daemon ${n} de ${providerId}`}
           placeholder="FREE_LLM_KEY"
           value={link.source}
+          readOnly={!writable}
           onChange={(event) => onChange({ source: event.target.value, defined: false })}
         />
-        {link.source.trim() !== '' ? <Pill tone={link.defined ? 'ok' : 'muted'}>{link.defined ? 'définie dans le daemon' : 'non définie dans le daemon'}</Pill> : null}
+        {writable && link.source.trim() !== '' ? <Pill tone={link.defined ? 'ok' : 'muted'}>{link.defined ? 'définie dans le daemon' : 'non définie dans le daemon'}</Pill> : null}
         <Errors messages={errors} />
       </div>
-      <button type="button" className={BTN} aria-label={`Retirer la variable du daemon ${n} de ${providerId}`} onClick={onRemove}>
-        Retirer
-      </button>
+      {writable ? (
+        <button type="button" className={BTN} aria-label={`Retirer la variable du daemon ${n} de ${providerId}`} onClick={onRemove}>
+          Retirer
+        </button>
+      ) : null}
     </li>
   )
 }
@@ -156,6 +166,7 @@ function ProviderBlock({
 }) {
   const clear = useClearCooldown()
   const id = provider.id
+  const writable = settings.secretsWritable
   const at = (suffix: string) => errorsAt(error, `providers.${id}.${suffix}`)
   const setEnv = (key: number, patch: Partial<EnvDraft>) => onChange({ env: provider.env.map((row) => (row.key === key ? { ...row, ...patch } : row)) })
   return (
@@ -176,7 +187,7 @@ function ProviderBlock({
             Lever la pause
           </button>
         ) : null}
-        {!provider.builtin ? (
+        {!provider.builtin && writable ? (
           <button type="button" className={`${BUTTON_DANGER} min-h-11 md:min-h-0 md:ml-auto`} aria-label={`Retirer le fournisseur ${id}`} onClick={onRemove}>
             Retirer
           </button>
@@ -190,7 +201,7 @@ function ProviderBlock({
           {provider.id === 'claude' ? (
             <input className={FIELD} aria-label={`Runner de ${id}`} value="claude" readOnly />
           ) : (
-            <select className={SELECT_FIELD} aria-label={`Runner de ${id}`} value={provider.runner} onChange={(event) => onChange({ runner: event.target.value })}>
+            <select className={SELECT_FIELD} aria-label={`Runner de ${id}`} disabled={!writable} value={provider.runner} onChange={(event) => onChange({ runner: event.target.value })}>
               <option value="">(aucun)</option>
               {[...settings.runners, ...(provider.runner !== '' && !settings.runners.includes(provider.runner) ? [provider.runner] : [])].map((runner) => (
                 <option key={runner} value={runner}>
@@ -203,12 +214,12 @@ function ProviderBlock({
         </label>
         <label className={LABEL}>
           Programme (optionnel)
-          <input className={FIELD} aria-label={`Programme de ${id}`} value={provider.program} onChange={(event) => onChange({ program: event.target.value })} />
+          <input className={FIELD} aria-label={`Programme de ${id}`} readOnly={!writable} value={provider.program} onChange={(event) => onChange({ program: event.target.value })} />
           <Errors messages={at('program')} />
         </label>
         <label className={`${LABEL} md:col-span-2`}>
           Arguments (un par ligne)
-          <textarea className={`${FIELD} h-16 font-mono`} aria-label={`Arguments de ${id}`} value={provider.args} onChange={(event) => onChange({ args: event.target.value })} />
+          <textarea className={`${FIELD} h-16 font-mono`} aria-label={`Arguments de ${id}`} readOnly={!writable} value={provider.args} onChange={(event) => onChange({ args: event.target.value })} />
           <Errors messages={at('args')} />
         </label>
       </div>
@@ -239,16 +250,18 @@ function ProviderBlock({
               env={env}
               index={index}
               providerId={id}
-              writable={settings.secretsWritable}
+              writable={writable}
               errors={at(`env.${env.name.trim()}`)}
               onChange={(patch) => setEnv(env.key, patch)}
               onRemove={() => onChange({ env: provider.env.filter((row) => row.key !== env.key) })}
             />
           ))}
         </ul>
-        <button type="button" className={BTN} onClick={() => onChange({ env: [...provider.env, newEnv()] })}>
-          Ajouter une variable
-        </button>
+        {writable ? (
+          <button type="button" className={BTN} onClick={() => onChange({ env: [...provider.env, newEnv()] })}>
+            Ajouter une variable
+          </button>
+        ) : null}
       </fieldset>
       <fieldset className="min-w-0">
         <legend className={`${H3} mb-1.5`}>Variables lues dans l’environnement du daemon</legend>
@@ -260,15 +273,18 @@ function ProviderBlock({
               link={link}
               index={index}
               providerId={id}
+              writable={writable}
               errors={at(`envFrom.${link.name.trim()}`)}
               onChange={(change) => onChange({ envFrom: provider.envFrom.map((row) => (row.key === link.key ? { ...row, ...change } : row)) })}
               onRemove={() => onChange({ envFrom: provider.envFrom.filter((row) => row.key !== link.key) })}
             />
           ))}
         </ul>
-        <button type="button" className={BTN} onClick={() => onChange({ envFrom: [...provider.envFrom, newEnvFrom()] })}>
-          Ajouter une variable du daemon
-        </button>
+        {writable ? (
+          <button type="button" className={BTN} onClick={() => onChange({ envFrom: [...provider.envFrom, newEnvFrom()] })}>
+            Ajouter une variable du daemon
+          </button>
+        ) : null}
       </fieldset>
     </div>
   )
@@ -428,27 +444,29 @@ function ProvidersForm({ settings }: { settings: ProviderSettings }) {
               onRemove={() => setDraft((current) => removeProvider(current, provider.id))}
             />
           ))}
-          <div className="flex flex-col gap-2 rounded-card border border-dashed border-line p-3 md:flex-row md:items-end">
-            <label className={`${LABEL} md:flex-1`}>
-              Identifiant du nouveau fournisseur
-              <input className={FIELD} value={newId} onChange={(event) => setNewId(event.target.value)} />
-            </label>
-            <label className={LABEL}>
-              Runner du nouveau fournisseur
-              <select className={SELECT_FIELD} value={newRunner} onChange={(event) => setNewRunner(event.target.value)}>
-                {settings.runners.map((runner) => (
-                  <option key={runner} value={runner}>
-                    {runner}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" className={BTN} onClick={addProvider}>
-              Ajouter un fournisseur
-            </button>
-          </div>
+          {settings.secretsWritable ? (
+            <div className="flex flex-col gap-2 rounded-card border border-dashed border-line p-3 md:flex-row md:items-end">
+              <label className={`${LABEL} md:flex-1`}>
+                Identifiant du nouveau fournisseur
+                <input className={FIELD} value={newId} onChange={(event) => setNewId(event.target.value)} />
+              </label>
+              <label className={LABEL}>
+                Runner du nouveau fournisseur
+                <select className={SELECT_FIELD} value={newRunner} onChange={(event) => setNewRunner(event.target.value)}>
+                  {settings.runners.map((runner) => (
+                    <option key={runner} value={runner}>
+                      {runner}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className={BTN} onClick={addProvider}>
+                Ajouter un fournisseur
+              </button>
+            </div>
+          ) : null}
           <Errors messages={idProblem === null ? [] : [idProblem]} />
-          {!settings.secretsWritable ? <p className="text-xs text-ink-faint">{SECRET_NOTE}.</p> : null}
+          {!settings.secretsWritable ? <p className="text-xs text-ink-faint">{`${SECRET_NOTE}. ${EXEC_NOTE}.`}</p> : null}
         </section>
 
         <section className="flex flex-col gap-2" aria-label="Choix du fournisseur par défaut">
