@@ -18,8 +18,8 @@ export interface ProviderEnvView {
 export interface EnvFromView {
   name: string
   source: string
-  /** The daemon's environment holds the source variable. */
-  defined: boolean
+  /** The daemon's environment holds the source variable; absent away from the daemon PC. */
+  defined?: boolean
 }
 
 export interface ProviderView {
@@ -73,6 +73,7 @@ export interface ProviderSettings {
   runners: string[]
   providers: ProviderView[]
   routing: ProviderRouting
+  /** True from the daemon PC only: secrets, programs, arguments and environment are read-only elsewhere. */
   secretsWritable: boolean
 }
 
@@ -82,7 +83,8 @@ export interface ProviderPut {
   id: string
   runner: string | null
   program: string | null
-  args: string[]
+  /** Left out away from the daemon PC: the stored arguments are kept. */
+  args?: string[]
   models: Record<string, string>
   env: EnvPut[]
   envFrom: { name: string; source: string }[]

@@ -120,7 +120,7 @@ export function providerToDraft(view: ProviderView): ProviderDraft {
       stored: env.secret && env.set,
       value: env.secret ? '' : (env.value ?? ''),
     })),
-    envFrom: view.envFrom.map((link) => ({ key: nextKey(), name: link.name, source: link.source, defined: link.defined })),
+    envFrom: view.envFrom.map((link) => ({ key: nextKey(), name: link.name, source: link.source, defined: link.defined ?? false })),
   }
 }
 
@@ -161,6 +161,10 @@ export function envToPut(rows: EnvDraft[], secretsWritable: boolean): EnvPut[] {
   for (const row of rows) {
     const name = row.name.trim()
     if (name === '') continue
+    if (!secretsWritable) {
+      if (row.existing) out.push({ name, keep: true })
+      continue
+    }
     if (isSecretRow(row)) {
       if (secretsWritable && row.value !== '') out.push({ name, value: row.value })
       else if (row.stored) out.push({ name, keep: true })
@@ -189,7 +193,7 @@ function providerToPut(draft: ProviderDraft, secretsWritable: boolean): Provider
     id: draft.id.trim(),
     runner: draft.id === 'claude' ? 'claude' : draft.runner.trim() === '' ? null : draft.runner.trim(),
     program: program === '' ? null : program,
-    args,
+    ...(secretsWritable ? { args } : {}),
     models,
     env,
     envFrom: envFromToPut(draft.envFrom),

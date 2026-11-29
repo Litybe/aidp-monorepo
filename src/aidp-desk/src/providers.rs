@@ -29,8 +29,8 @@ pub struct EnvInfo {
 pub struct EnvFromInfo {
     pub name: String,
     pub source: String,
-    /// The daemon's environment holds the source variable.
-    pub defined: bool,
+    /// The daemon's environment holds the source variable; absent away from the daemon PC.
+    pub defined: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -211,9 +211,10 @@ fn parse_f64(text: &str) -> Option<f64> {
 /// Names that look like a secret: password field for a new variable row.
 pub fn looks_secret(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    ["TOKEN", "KEY", "SECRET", "PASSWORD"]
+    ["TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED", "COOKIE"]
         .iter()
         .any(|w| n.contains(w))
+        || n.split('_').any(|w| w == "PAT")
 }
 
 /// A new provider id the daemon would take: no blank, not reserved, not already used.
@@ -306,7 +307,7 @@ impl ProviderDraft {
                 .map(|l| EnvFromDraft {
                     name: l.name.clone(),
                     source: l.source.clone(),
-                    defined: l.defined,
+                    defined: l.defined.unwrap_or(false),
                 })
                 .collect(),
         }
@@ -335,7 +336,11 @@ impl ProviderDraft {
             if name.is_empty() {
                 continue;
             }
-            if e.secret || (!e.existing && looks_secret(name)) {
+            if !secrets_writable {
+                if e.existing {
+                    env.push(json!({ "name": name, "keep": true }));
+                }
+            } else if e.secret || (!e.existing && looks_secret(name)) {
                 if e.value.is_empty() {
                     if e.existing && e.set {
                         env.push(json!({ "name": name, "keep": true }));
@@ -357,15 +362,18 @@ impl ProviderDraft {
             .collect();
         let runner = self.runner.trim();
         let program = self.program.trim();
-        json!({
+        let mut body = json!({
             "id": self.id.trim(),
             "runner": if runner.is_empty() { Value::Null } else { json!(runner) },
             "program": if program.is_empty() { Value::Null } else { json!(program) },
-            "args": split_list(&self.args),
             "models": models,
             "env": env,
             "envFrom": env_from,
-        })
+        });
+        if secrets_writable {
+            body["args"] = json!(split_list(&self.args));
+        }
+        body
     }
 }
 
@@ -757,9 +765,26 @@ mod tests {
         assert!(!b.to_string().contains("ANTHROPIC_AUTH_TOKEN"));
         assert_eq!(env[1], json!({"name":"FOO","value":"1"}));
         assert_eq!(env[2], json!({"name":"MY_API_KEY","value":"k"}));
-        // not writable: a brand-new secret is not sent at all
         let b = f.to_body(false).unwrap();
-        assert_eq!(b["providers"][0]["env"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            b["providers"][0]["env"],
+            json!([{"name":"ANTHROPIC_BASE_URL","keep":true}])
+        );
+    }
+
+    #[test]
+    fn away_from_the_daemon_pc_args_are_left_out_and_every_variable_is_kept() {
+        let f = ProvidersForm::from_view(&view());
+        let body = f.to_body(false).unwrap();
+        assert!(body["providers"][0].get("args").is_none());
+        assert_eq!(
+            body["providers"][0]["env"],
+            json!([
+                {"name":"ANTHROPIC_AUTH_TOKEN","keep":true},
+                {"name":"ANTHROPIC_BASE_URL","keep":true}
+            ])
+        );
+        assert_eq!(f.to_body(true).unwrap()["providers"][0]["args"], json!([]));
     }
 
     #[test]
