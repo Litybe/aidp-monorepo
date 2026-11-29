@@ -1,13 +1,14 @@
 //! The control side of the session manager: reply, interrupt, cancel, delete and shutdown.
 
 use super::*;
+use crate::session_error::SessionError;
 
 impl SessionManager {
     pub(super) fn live_of(&self, id: &str) -> anyhow::Result<Arc<Live>> {
         lock(&self.live)
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow!("session not running"))
+            .ok_or_else(|| SessionError::Conflict("session not running".to_string()).into())
     }
 
     /// The live agent, cloned out of its mutex so a blocking call never holds the lock `cancel` needs.

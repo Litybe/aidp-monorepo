@@ -2657,3 +2657,24 @@ fn a_client_body_cannot_set_the_routing_role_or_stage_but_the_stored_request_kee
     assert_eq!(replayed.route_role.as_deref(), Some("reviewer"));
     assert_eq!(replayed.route_stage.as_deref(), Some("review"));
 }
+
+/// Cancel, interrupt and reply on a session with no live agent are conflicts (`409`).
+#[test]
+fn controlling_a_session_that_is_not_running_is_a_conflict() {
+    let workspace = TempWorkspace::new("sessions-not-running");
+    let manager = manager_in(&workspace);
+    for refusal in [
+        manager.cancel("absent"),
+        manager.interrupt("absent"),
+        manager.reply("absent", &serde_json::json!({ "text": "hi" })),
+    ] {
+        let error = refusal.unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<crate::session_error::SessionError>(),
+                Some(crate::session_error::SessionError::Conflict(_))
+            ),
+            "{error:#}"
+        );
+    }
+}
