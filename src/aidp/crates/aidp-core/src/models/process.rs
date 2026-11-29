@@ -18,6 +18,8 @@ pub struct ProcessSpec {
     pub owned_process_group: bool,
     /// `program` is a resolved executable: a runner with its own program lookup runs it as given.
     pub exact_program: bool,
+    /// The entry names this program itself: a runner's override variable does not replace it.
+    pub pinned_program: bool,
 }
 
 impl ProcessSpec {

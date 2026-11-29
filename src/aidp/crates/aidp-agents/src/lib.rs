@@ -6,6 +6,7 @@ pub mod identifier;
 pub mod models;
 pub mod output_text;
 pub mod provider;
+pub mod redact;
 pub mod resolve;
 pub mod routing;
 
@@ -47,4 +48,4 @@ pub use models::token_usage::TokenUsage;
 pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};
-pub use routing::{has_quota_marker, resolve_routed, route};
+pub use routing::{has_quota_marker, resolve_routed, resolve_screened, route, route_screened};

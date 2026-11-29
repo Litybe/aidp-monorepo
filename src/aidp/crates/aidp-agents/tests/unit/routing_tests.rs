@@ -8,7 +8,9 @@ use crate::models::provider_signals::ProviderSignals;
 use crate::models::rate_window_signal::RateWindowSignal;
 use crate::models::resolve_request::ResolveRequest;
 use crate::models::route_request::RouteRequest;
-use crate::routing::{has_quota_marker, resolve_routed, route, select_chain};
+use crate::routing::{
+    has_quota_marker, resolve_routed, resolve_screened, route, route_screened, select_chain,
+};
 
 const FIXTURE: &str = include_str!("../fixtures/routing/config.json");
 const NOW_MS: i64 = 1_000_000;
@@ -355,4 +357,32 @@ fn generic_quota_markers_are_recognised_and_normal_failures_are_not() {
         assert!(!has_quota_marker(text, &GENERIC_QUOTA_MARKERS), "{text}");
     }
     assert!(has_quota_marker("Usage Limit reached", &["usage limit"]));
+}
+
+/// New: a provider that refuses the launch is skipped with its reason, like an unavailable one.
+#[test]
+fn a_provider_that_refuses_the_launch_is_skipped_with_its_reason() {
+    let refuses =
+        |provider: &str| (provider == "claude").then(|| "refuses the launch: no".to_string());
+    let decision = route_screened(&request("planner", None), &config(), &signals(), &refuses);
+    assert_eq!(decision.chosen, "gemini");
+    assert_eq!(decision.skipped().len(), 1);
+    assert_eq!(decision.skipped()[0].provider, "claude");
+    assert_eq!(
+        decision.skipped()[0].reason.as_deref(),
+        Some("refuses the launch: no")
+    );
+    let asked = ResolveRequest {
+        launch_override: Some("auto".to_string()),
+        ..ResolveRequest::default()
+    };
+    let (resolved, _) = resolve_screened(
+        &asked,
+        &request("planner", None),
+        &config(),
+        &signals(),
+        &refuses,
+    )
+    .unwrap();
+    assert_eq!(resolved.provider, "gemini");
 }

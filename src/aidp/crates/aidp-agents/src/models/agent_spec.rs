@@ -25,6 +25,10 @@ pub struct AgentSpec {
     pub max_budget_usd: Option<f64>,
     /// Tool rules in the provider's own syntax, granted without asking.
     pub allowed_tools: Vec<String>,
+    /// Tool rules the host adds next to `allowed_tools` for a server it added itself.
+    pub additional_allowed_tools: Vec<String>,
+    /// Inherited environment variables the child must not see, minus any the launch sets itself.
+    pub env_remove: Vec<String>,
     pub denied_shell_commands: Vec<String>,
     pub denied_mcp_tools: BTreeMap<String, Vec<String>>,
     pub add_dirs: Vec<PathBuf>,
