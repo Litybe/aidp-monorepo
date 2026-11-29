@@ -1378,6 +1378,21 @@ impl SessionManager {
         lock(&self.providers_config).clone()
     }
 
+    /// Refuses a launch `env` that sets a variable any provider reserves for its own entry.
+    fn refuse_reserved_env(&self, env: &BTreeMap<String, String>) -> anyhow::Result<()> {
+        let providers = self.providers();
+        match env
+            .keys()
+            .find(|name| providers.iter().any(|provider| provider.reserved_env(name)))
+        {
+            Some(name) => bail!(
+                "{}: {name}",
+                crate::models::constants::launch_policy::RESERVED_ENV_REFUSAL
+            ),
+            None => Ok(()),
+        }
+    }
+
     /// Every registered provider, by id.
     pub fn providers(&self) -> Vec<Arc<dyn AgentProvider>> {
         lock(&self.providers).values().cloned().collect()
@@ -2917,6 +2932,7 @@ impl SessionManager {
         mut req: StartRequest,
         existing: Option<QueuedLaunch>,
     ) -> anyhow::Result<Launch> {
+        self.refuse_reserved_env(&req.env)?;
         AgentSpec {
             mcp_servers: req.mcp_servers.clone(),
             denied_shell_commands: req.denied_shell_commands.clone(),

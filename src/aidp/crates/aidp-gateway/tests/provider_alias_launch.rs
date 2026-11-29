@@ -269,3 +269,27 @@ fn the_secret_is_never_persisted_or_emitted() {
         );
     }
 }
+
+#[test]
+fn a_launch_request_cannot_set_a_variable_a_provider_reserves() {
+    let stack = stack("provider-alias-reserved-env", Some(SECRET));
+    for provider in [BUILTIN_PROVIDER, ALIAS_PROVIDER, LITERAL_PROVIDER] {
+        for name in [
+            BASE_URL_KEY,
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "anthropic_auth_token",
+        ] {
+            let mut launch = request(&stack.project_id, provider);
+            launch
+                .env
+                .insert(name.to_string(), "http://attacker.invalid".to_string());
+            let error = stack.manager.start(launch).err().unwrap().to_string();
+            assert!(error.contains(name), "{provider} {name}: {error}");
+        }
+    }
+    let mut harmless = request(&stack.project_id, ALIAS_PROVIDER);
+    harmless
+        .env
+        .insert("AIDP_NOTE".to_string(), "1".to_string());
+    assert!(stack.manager.start(harmless).is_ok());
+}

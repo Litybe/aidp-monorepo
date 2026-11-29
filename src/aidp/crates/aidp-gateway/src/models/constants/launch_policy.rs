@@ -7,3 +7,6 @@ pub const HEADLESS_SESSION_ENV: &str = "AIDP_HEADLESS_SESSION";
 pub const HEADLESS_SESSION_VALUE: &str = "1";
 pub const HEADLESS_SESSION_REFUSAL: &str =
     "refused in a headless session: only the flow publishes, merges or launches sessions";
+/// A launch request that sets an account or endpoint variable only a provider entry may set.
+pub const RESERVED_ENV_REFUSAL: &str =
+    "env sets a variable only a provider entry may set; name it in config.json providers";

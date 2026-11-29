@@ -203,6 +203,19 @@ A pipeline selects the alias like any provider: `provider: free` on a stage, or
 `aidp gateway start --provider free` or the `provider` field of `POST /api/sessions`.
 The choice is per session. In Workflow mode every sub-agent shares the endpoint of the driver session.
 
+### Reserved variables
+
+A launch request (`env` of `POST /api/sessions`, a template, a flow, an automation) never sets the
+variables that pick a provider's account or endpoint: only its entry does. The gateway answers `400`
+naming the variable. The Claude provider reserves `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
+`CLAUDE_CODE_SKIP_*`, the six host login variables (`CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_ACCOUNT_UUID`,
+`CLAUDE_CODE_ORGANIZATION_UUID`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`),
+`CLAUDE_CONFIG_DIR` and `AWS_BEARER_TOKEN_BEDROCK`; the Gemini provider `GEMINI_*` and `GOOGLE_*`
+(any case). The provider also drops them from the launch environment, applies its entry last, and
+removes the inherited `ANTHROPIC_BASE_URL` and keys from an alias on its own endpoint. Loader
+variables such as `PATH` or `LD_PRELOAD` are not filtered.
+
 ## Delegating a task
 
 `aidp agents run` runs one task on a provider outside the daemon and prints the reply of the agent's

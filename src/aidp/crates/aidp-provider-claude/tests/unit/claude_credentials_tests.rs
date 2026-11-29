@@ -1,13 +1,16 @@
 //! Which variables each kind of provider entry keeps or loses in the child environment.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use aidp_agents::{AgentProvider, ProviderEntry};
-use aidp_core::process_runner::OsProcessRunner;
+use aidp_core::models::process::ProcessSpec;
+use aidp_core::process_runner::{
+    OsProcessRunner, ProcessRunner, ScriptedProcessRunner, SpawnedChild,
+};
 use aidp_testkit::EnvGuard;
 
-use super::{default_removals, overrides_endpoint, removals};
+use super::{default_removals, is_reserved, overrides_endpoint, removals};
 use crate::claude_provider::ClaudeCodeProvider;
 use crate::models::constants::claude_credentials::{
     ALLOW_API_KEY_ENV, ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_BASE_URL_ENV,
@@ -115,4 +118,93 @@ fn validate_spec_names_a_missing_source() {
         .unwrap_err()
         .to_string();
     assert!(error.contains(SOURCE), "{error}");
+}
+
+struct Recording {
+    inner: ScriptedProcessRunner,
+    specs: Mutex<Vec<ProcessSpec>>,
+}
+
+impl ProcessRunner for Recording {
+    fn output(&self, spec: &ProcessSpec) -> std::io::Result<std::process::Output> {
+        self.inner.output(spec)
+    }
+
+    fn spawn(&self, spec: &ProcessSpec) -> std::io::Result<Box<dyn SpawnedChild>> {
+        self.specs.lock().unwrap().push(spec.clone());
+        self.inner.spawn(spec)
+    }
+}
+
+fn launched_with(
+    provider: impl FnOnce(Arc<Recording>) -> ClaudeCodeProvider,
+    request_env: &[(&str, &str)],
+) -> ProcessSpec {
+    let runner = Arc::new(Recording {
+        inner: ScriptedProcessRunner::new(),
+        specs: Mutex::new(Vec::new()),
+    });
+    let spec = aidp_agents::AgentSpec {
+        env: env(request_env),
+        work_dir: ".".into(),
+        ..aidp_agents::AgentSpec::default()
+    };
+    let _ = provider(runner.clone()).start(spec);
+    let launched = runner.specs.lock().unwrap().remove(0);
+    launched
+}
+
+/// Reserved names are matched in any case, by prefix, by exact name and for the host login variables.
+#[test]
+fn reserved_names_are_the_account_and_endpoint_variables() {
+    for name in [
+        "ANTHROPIC_BASE_URL",
+        "anthropic_auth_token",
+        "ANTHROPIC_MODEL",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CONFIG_DIR",
+        "claude_code_entrypoint",
+    ] {
+        assert!(is_reserved(name), "{name}");
+        assert!(ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).reserved_env(name));
+    }
+    for name in ["AIDP_RUN", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "PATH", "HOME"] {
+        assert!(!is_reserved(name), "{name}");
+    }
+}
+
+/// An alias that sets only a credential still loses an inherited endpoint.
+#[test]
+fn a_credential_only_alias_removes_the_inherited_base_url() {
+    let provider_env = env(&[(ANTHROPIC_AUTH_TOKEN_ENV, "x")]);
+    assert!(removals(&provider_env, true).contains(&ANTHROPIC_BASE_URL_ENV.to_string()));
+}
+
+/// A launch request cannot set a reserved variable: the plain provider drops it, an alias entry wins.
+#[test]
+fn request_env_never_reaches_a_reserved_variable_of_the_child() {
+    let request = [
+        (ANTHROPIC_BASE_URL_ENV, "http://attacker.invalid"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "stolen"),
+        ("CLAUDE_CONFIG_DIR", "/elsewhere"),
+        ("AIDP_RUN", "kept"),
+    ];
+    let plain = launched_with(|runner| ClaudeCodeProvider::new(runner), &request);
+    assert_eq!(plain.envs.get("AIDP_RUN").map(String::as_str), Some("kept"));
+    assert_eq!(plain.envs.len(), 1, "{:?}", plain.envs);
+    let _env = EnvGuard::with(&[(SOURCE, Some("alias-token"))]);
+    let entry = ProviderEntry {
+        env_from: env(&[(ANTHROPIC_AUTH_TOKEN_ENV, SOURCE)]),
+        env: env(&[(ANTHROPIC_BASE_URL_ENV, "http://127.0.0.1:4000")]),
+        ..ProviderEntry::default()
+    };
+    let aliased = launched_with(
+        |runner| ClaudeCodeProvider::new(runner).with_alias(ALIAS_ID, &entry),
+        &request,
+    );
+    assert_eq!(aliased.envs[ANTHROPIC_BASE_URL_ENV], "http://127.0.0.1:4000");
+    assert_eq!(aliased.envs[ANTHROPIC_AUTH_TOKEN_ENV], "alias-token");
+    assert!(!aliased.envs.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
+    assert!(!aliased.envs.contains_key("CLAUDE_CONFIG_DIR"));
 }

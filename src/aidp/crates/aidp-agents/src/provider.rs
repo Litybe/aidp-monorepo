@@ -42,6 +42,11 @@ pub trait AgentProvider: Send + Sync {
             || has_quota_marker(text, self.quota_markers())
     }
 
+    /// True when `name` picks this provider's account or endpoint: only its entry may set it, never a launch request.
+    fn reserved_env(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Refuses a spec the provider cannot run, before anything is queued or spawned.
     fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), AgentError> {
         Ok(())

@@ -9,7 +9,7 @@ use aidp_core::process_runner::ProcessRunner;
 
 use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
-use crate::models::constants::gemini_launch::DISPLAY_NAME;
+use crate::models::constants::gemini_launch::{DISPLAY_NAME, RESERVED_ENV_PREFIXES};
 use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
 use crate::models::exit_signal::ExitSignal;
@@ -39,6 +39,13 @@ impl GeminiProvider {
     }
 }
 
+fn is_reserved_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    RESERVED_ENV_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
 impl AgentProvider for GeminiProvider {
     fn id(&self) -> &str {
         &self.id
@@ -61,6 +68,10 @@ impl AgentProvider for GeminiProvider {
 
     fn quota_markers(&self) -> &'static [&'static str] {
         QUOTA_MARKERS
+    }
+
+    fn reserved_env(&self, name: &str) -> bool {
+        is_reserved_env(name)
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
@@ -88,6 +99,7 @@ impl AgentProvider for GeminiProvider {
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = gemini_program(&self.program)?;
         let mut env = spec.env.clone();
+        env.retain(|name, _| !is_reserved_env(name));
         env.extend(self.provider_env()?);
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
