@@ -134,7 +134,7 @@ impl DispatcherConfig {
         60
     }
     fn default_permission_mode() -> String {
-        "bypassPermissions".to_string()
+        "bypass".to_string()
     }
     fn default_model() -> String {
         "claude-sonnet-5".to_string()
@@ -960,7 +960,7 @@ dispatcher:
   test_slots: 1                 # test lane: test flows at once per project (main checkout, Unity editor)
   bug_slots: 1                  # bug lane: bug tickets at once, beside the dev lane (never a dev slot)
   tick_seconds: 60
-  permission_mode: bypassPermissions
+  permission_mode: bypass        # ask | accept_edits | plan | auto | bypass | deny_unlisted
   model: claude-sonnet-5
   auto_approve_gates: [pr]      # "*" approves every gate; anything else blocks the ticket (blocked: gate:<stage>)
   max_attempts: 2

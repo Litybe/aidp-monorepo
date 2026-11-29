@@ -3,6 +3,7 @@
 use super::agent_job_builder::prompt_of;
 use super::agent_verdict::judge;
 use super::{conflict, not_found};
+use crate::agent_job_machine::AgentJobMachine;
 use crate::models::agent_claim::AgentClaim;
 use crate::models::agent_claim_request::AgentClaimRequest;
 use crate::models::agent_heartbeat::AgentHeartbeat;
@@ -16,19 +17,21 @@ use crate::models::constants::agent_jobs::{
     AGENT_JOBS_DIR, CLAIM_TIMEOUT_MS, ERROR_ALREADY_CLAIMED, ERROR_DIFFERENT_RESULT,
     ERROR_LEASE_LOST, ERROR_MALFORMED_ID, ERROR_NOT_PENDING, ERROR_UNKNOWN_JOB, ERROR_WRONG_TOKEN,
     ID_PREFIX, ID_SEPARATOR, JOB_FILE_EXTENSION, LEASE_SECONDS, MILLIS_PER_MINUTE,
-    MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REASON_HOST_TIMEOUT,
-    REASON_INTERRUPTED_TWICE, REASON_NO_HOST, REASON_RUN_CANCELLED, REASON_UNKNOWN_OUTCOME,
-    REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION, RETRY_AFTER_NOTE, RETRY_AFTER_UNIT,
-    SESSION_GRACE_MS,
+    MILLIS_PER_SECOND, NEXT_IGNORED, NEXT_REPAIR, NEXT_SETTLED, REASON_RUN_CANCELLED,
+    REASON_UNKNOWN_OUTCOME, REPAIR_HEADING, RESUME_HEADING, RESUME_INSTRUCTION, RETRY_AFTER_NOTE,
+    RETRY_AFTER_UNIT, SESSION_GRACE_MS,
 };
 use crate::models::enums::agent_job_kind::AgentJobKind;
 use crate::models::enums::agent_job_state::AgentJobState;
 use crate::models::enums::agent_outcome::AgentOutcome;
 use crate::models::enums::agent_verdict::AgentVerdict;
+use crate::models::enums::{AgentJobEffect, AgentJobEvent, AgentJobPhase, AgentJobReject};
+use crate::models::AgentJobMachineState;
 use crate::session_error::SessionError;
-use crate::store::write_json;
+use crate::store::write_text;
 use crate::sync::lock;
 use aidp_core::models::enums::agent_role::AgentRole;
+use aidp_fsm::Machine;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -49,6 +52,7 @@ pub struct Published {
 struct BoardState {
     run_dir: Option<PathBuf>,
     records: BTreeMap<u32, AgentJobRecord>,
+    written: BTreeMap<u32, String>,
 }
 
 /// The agent jobs of a run, shared by its executor threads and the HTTP handlers.
@@ -115,14 +119,23 @@ fn failure_reason(verdict: &AgentVerdict) -> Option<String> {
     }
 }
 
-fn persist(state: &BoardState, seq: u32) -> anyhow::Result<()> {
+fn persist(state: &mut BoardState, seq: u32) -> anyhow::Result<bool> {
     let (Some(run_dir), Some(record)) = (state.run_dir.as_ref(), state.records.get(&seq)) else {
-        return Ok(());
+        return Ok(false);
     };
+    let text = serde_json::to_string(record)?;
+    if state.written.get(&seq) == Some(&text) {
+        return Ok(false);
+    }
     let file = run_dir
         .join(AGENT_JOBS_DIR)
         .join(format!("{seq}.{JOB_FILE_EXTENSION}"));
-    write_json(&file, record)
+    if let Err(error) = write_text(&file, &text) {
+        state.written.remove(&seq);
+        return Err(error);
+    }
+    state.written.insert(seq, text);
+    Ok(true)
 }
 
 fn load(directory: &Path) -> BTreeMap<u32, AgentJobRecord> {
@@ -178,41 +191,76 @@ fn next_seq(state: &BoardState) -> u32 {
     state.records.keys().next_back().map_or(1, |last| last + 1)
 }
 
-fn fail_record(record: &mut AgentJobRecord, reason: &str) {
-    record.state = AgentJobState::Done;
-    record.verdict = Some(AgentVerdict::Failed(reason.to_string()));
-    record.lease_expires_ms = None;
+fn phase_of(record: &AgentJobRecord) -> AgentJobPhase {
+    match (record.state, record.consumed) {
+        (AgentJobState::Pending, _) => AgentJobPhase::Pending,
+        (AgentJobState::Claimed, _) => AgentJobPhase::Claimed,
+        (AgentJobState::Done, false) => AgentJobPhase::Done,
+        (AgentJobState::Done, true) => AgentJobPhase::Consumed,
+        (AgentJobState::Cancelled, _) => AgentJobPhase::Cancelled,
+    }
 }
 
-fn sweep_record(record: &mut AgentJobRecord, now: i64) -> bool {
+fn apply(
+    record: &mut AgentJobRecord,
+    event: AgentJobEvent,
+    now: i64,
+) -> Result<(), AgentJobReject> {
+    let current = AgentJobMachineState {
+        phase: phase_of(record),
+        claims: record.claims,
+        resumed: record.resumed,
+    };
+    let (next, effects) = AgentJobMachine::advance(current, event)?;
+    record.state = match next.phase {
+        AgentJobPhase::Pending => AgentJobState::Pending,
+        AgentJobPhase::Claimed => AgentJobState::Claimed,
+        AgentJobPhase::Done | AgentJobPhase::Consumed => AgentJobState::Done,
+        AgentJobPhase::Cancelled => AgentJobState::Cancelled,
+    };
+    record.consumed = next.phase == AgentJobPhase::Consumed;
+    record.claims = next.claims;
+    record.resumed = next.resumed;
+    if next.phase != AgentJobPhase::Claimed {
+        record.lease_expires_ms = None;
+    }
+    if next.phase == AgentJobPhase::Pending {
+        record.claim_token = None;
+        record.claimed_ms = None;
+        record.pending_since_ms = now;
+    }
+    for effect in effects {
+        let AgentJobEffect::Fail(reason) = effect;
+        record.verdict = Some(AgentVerdict::Failed(reason.to_string()));
+    }
+    Ok(())
+}
+
+fn session_timed_out(record: &AgentJobRecord, now: i64) -> bool {
+    let limit = i64::from(record.job.timeout_minutes) * MILLIS_PER_MINUTE + SESSION_GRACE_MS;
+    record.claimed_ms.is_some_and(|start| now - start > limit)
+}
+
+fn due_event(record: &AgentJobRecord, now: i64) -> Option<AgentJobEvent> {
     match record.state {
         AgentJobState::Claimed => {
             let lease_over = record.lease_expires_ms.is_some_and(|end| end <= now);
-            let limit =
-                i64::from(record.job.timeout_minutes) * MILLIS_PER_MINUTE + SESSION_GRACE_MS;
-            let timed_out = record.claimed_ms.is_some_and(|start| now - start > limit);
-            if lease_over && record.claims >= 2 {
-                fail_record(record, REASON_INTERRUPTED_TWICE);
-            } else if lease_over {
-                record.state = AgentJobState::Pending;
-                record.resumed = true;
-                record.claim_token = None;
-                record.lease_expires_ms = None;
-                record.claimed_ms = None;
-                record.pending_since_ms = now;
-            } else if timed_out {
-                fail_record(record, REASON_HOST_TIMEOUT);
+            let timed_out = session_timed_out(record, now);
+            if lease_over {
+                Some(AgentJobEvent::LeaseExpired)
             } else {
-                return false;
+                timed_out.then_some(AgentJobEvent::HostTimedOut)
             }
-            true
         }
         AgentJobState::Pending if now - record.pending_since_ms > CLAIM_TIMEOUT_MS => {
-            fail_record(record, REASON_NO_HOST);
-            true
+            Some(AgentJobEvent::NoHost)
         }
-        _ => false,
+        _ => None,
     }
+}
+
+fn sweep_record(record: &mut AgentJobRecord, now: i64) -> bool {
+    due_event(record, now).is_some_and(|event| apply(record, event, now).is_ok())
 }
 
 fn sweep_all(state: &mut BoardState, now: i64) -> anyhow::Result<bool> {
@@ -225,6 +273,10 @@ fn sweep_all(state: &mut BoardState, now: i64) -> anyhow::Result<bool> {
         persist(state, *seq)?;
     }
     Ok(!changed.is_empty())
+}
+
+fn refused(reject: AgentJobReject) -> anyhow::Error {
+    conflict(reject.code().to_string())
 }
 
 fn unknown_job(job_id: &str) -> anyhow::Error {
@@ -299,13 +351,26 @@ fn summary_of(record: &AgentJobRecord) -> AgentJobSummary {
 }
 
 impl AgentBoard {
-    /// Loads the jobs persisted under `run_dir`, once per directory.
-    pub fn ensure_open(&self, run_dir: &Path) -> anyhow::Result<()> {
+    /// Loads the jobs persisted under `run_dir`, once per directory. A job loaded as claimed gets a
+    /// full lease from `now` (already over when its session time limit has passed): leases are not persisted.
+    pub fn ensure_open(&self, run_dir: &Path, now: i64) -> anyhow::Result<()> {
         let mut state = lock(&self.inner);
         if state.run_dir.as_deref() == Some(run_dir) {
             return Ok(());
         }
         state.records = load(&run_dir.join(AGENT_JOBS_DIR));
+        for record in state
+            .records
+            .values_mut()
+            .filter(|record| record.state == AgentJobState::Claimed)
+        {
+            record.lease_expires_ms = Some(if session_timed_out(record, now) {
+                now
+            } else {
+                lease_end(now)
+            });
+        }
+        state.written.clear();
         state.run_dir = Some(run_dir.to_path_buf());
         Ok(())
     }
@@ -325,11 +390,10 @@ impl AgentBoard {
             .rev()
             .find(|record| record.job.label == label);
         if let Some(record) = last {
-            let reusable = match record.state {
-                AgentJobState::Pending | AgentJobState::Claimed => true,
-                AgentJobState::Done => !record.consumed,
-                AgentJobState::Cancelled => false,
-            };
+            let reusable = matches!(
+                phase_of(record),
+                AgentJobPhase::Pending | AgentJobPhase::Claimed | AgentJobPhase::Done
+            );
             if reusable {
                 return Ok(Published {
                     job_id: record.job.id.clone(),
@@ -347,7 +411,7 @@ impl AgentBoard {
         };
         let job_id = job.id.clone();
         state.records.insert(seq, new_record(job, now));
-        persist(&state, seq)?;
+        persist(&mut state, seq)?;
         Ok(Published {
             job_id,
             fresh: true,
@@ -385,8 +449,7 @@ impl AgentBoard {
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let lease_ends = lease_end(now);
-        record.state = AgentJobState::Claimed;
-        record.claims += 1;
+        apply(record, AgentJobEvent::Claimed, now).map_err(refused)?;
         record.claim_token = Some(token.clone());
         record.lease_expires_ms = Some(lease_ends);
         record.claimed_ms = Some(now);
@@ -397,7 +460,7 @@ impl AgentBoard {
             record.job.clone()
         };
         tracing::info!(job = job_id, actor = ?request.actor, host = ?request.host_id, "agent job claimed");
-        persist(&state, seq)?;
+        persist(&mut state, seq)?;
         Ok(AgentClaim {
             claim_token: token,
             lease_seconds: LEASE_SECONDS,
@@ -407,7 +470,7 @@ impl AgentBoard {
         })
     }
 
-    /// Renews the lease of the claimed job. A cancelled job answers `cancel_requested`.
+    /// Renews the lease of the claimed job in memory only; the job file is not written. A cancelled job answers `cancel_requested`.
     pub fn heartbeat(
         &self,
         job_id: &str,
@@ -416,13 +479,12 @@ impl AgentBoard {
     ) -> anyhow::Result<AgentHeartbeat> {
         let mut state = lock(&self.inner);
         sweep_all(&mut state, now)?;
-        let (seq, record) = record_mut(&mut state, job_id)?;
+        let (_, record) = record_mut(&mut state, job_id)?;
         let owned = record.claim_token.as_deref() == Some(claim_token);
         match (record.state, owned) {
             (AgentJobState::Claimed, true) => {
                 let lease_ends = lease_end(now);
                 record.lease_expires_ms = Some(lease_ends);
-                persist(&state, seq)?;
                 Ok(AgentHeartbeat {
                     lease_expires_at: iso_of(lease_ends),
                     cancel_requested: false,
@@ -495,8 +557,7 @@ impl AgentBoard {
             &record.job.io.declared_outputs,
             record.job.attempt,
         );
-        record.state = AgentJobState::Done;
-        record.lease_expires_ms = None;
+        apply(record, AgentJobEvent::Delivered, now).map_err(refused)?;
         record.result_digest = Some(digest);
         record.report.clone_from(&result.agent);
         record.verdict = Some(verdict.clone());
@@ -510,7 +571,7 @@ impl AgentBoard {
         if let Some(record) = state.records.get_mut(&seq) {
             record.repair_job_id.clone_from(&repair_job_id);
         }
-        persist(&state, seq)?;
+        persist(&mut state, seq)?;
         let next = if repair_job_id.is_some() {
             NEXT_REPAIR
         } else {
@@ -534,14 +595,14 @@ impl AgentBoard {
             .records
             .iter_mut()
             .filter(|(_, record)| record.state.is_open())
-            .map(|(seq, record)| {
-                record.state = AgentJobState::Cancelled;
-                record.lease_expires_ms = None;
-                *seq
+            .filter_map(|(seq, record)| {
+                apply(record, AgentJobEvent::CancelRequested, 0)
+                    .is_ok()
+                    .then_some(*seq)
             })
             .collect();
         for seq in &open {
-            persist(&state, *seq)?;
+            persist(&mut state, *seq)?;
         }
         Ok(open.len())
     }
@@ -556,8 +617,15 @@ impl AgentBoard {
     pub fn consume(&self, job_id: &str) -> anyhow::Result<()> {
         let mut state = lock(&self.inner);
         let (seq, record) = record_mut(&mut state, job_id)?;
-        record.consumed = true;
-        persist(&state, seq)
+        if let Err(reject) = apply(record, AgentJobEvent::Consumed, 0) {
+            warn!(
+                job = job_id,
+                code = reject.code(),
+                "agent job consume refused"
+            );
+            return Ok(());
+        }
+        persist(&mut state, seq).map(drop)
     }
 
     /// True while a host holds a lease on any job of the run.

@@ -77,7 +77,7 @@ fn failed(step: &str, iteration: u32) -> Event {
 fn pipeline_done(step: &str, iteration: u32) -> Event {
     Event::PipelineFinished {
         effect_id: effect_id(step, iteration, EffectName::StartPipeline.as_str()),
-        run_status: PipelineRunStatus::Done.as_str().to_string(),
+        run_status: PipelineRunStatus::Done,
         outputs: BTreeMap::new(),
         at: AT.to_string(),
     }

@@ -3,8 +3,6 @@ use crate::models::enums::{ApiStatus, ImageMediaType};
 use serde_json::json;
 
 const PNG_WIRE_TYPE: &str = "image/png";
-const IMAGE_WIRE_TYPE: &str = "image";
-const BASE64_WIRE_TYPE: &str = "base64";
 const UNKNOWN_WIRE_TYPE: &str = "application/pdf";
 const SMALL_IMAGE_BYTES: usize = 200 * 1024;
 
@@ -16,13 +14,10 @@ fn attachment(media_type: ImageMediaType, bytes: usize) -> Attachment {
 }
 
 #[test]
-fn accepts_small_png_and_serializes_image_block() {
+fn accepts_small_png_and_builds_the_image() {
     let blocks = validate_and_build(&[attachment(ImageMediaType::Png, SMALL_IMAGE_BYTES)]).unwrap();
-    let value = serde_json::to_value(&blocks[0]).unwrap();
-    assert_eq!(value["type"], IMAGE_WIRE_TYPE);
-    assert_eq!(value["source"]["type"], BASE64_WIRE_TYPE);
-    assert_eq!(value["source"]["media_type"], PNG_WIRE_TYPE);
-    assert!(value["source"]["data"].is_string());
+    assert_eq!(blocks[0].media_type, PNG_WIRE_TYPE);
+    assert!(!blocks[0].data_base64.is_empty());
 }
 
 #[test]

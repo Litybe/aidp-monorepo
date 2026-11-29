@@ -10,6 +10,7 @@ use crate::models::attention_read_response::AttentionReadResponse;
 use crate::models::comment_state_request::CommentStateRequest;
 use crate::models::constants::runtime_api::TOKEN_REQUIRED;
 use crate::models::constants::session_events::EVENTS_PAGE_SIZE;
+use crate::models::constants::session_reject::UNKNOWN_SESSION_STATUS;
 use crate::models::enums::static_lookup::StaticLookup;
 use crate::models::enums::{ApiStatus, SessionStatus};
 use crate::models::pr_detail_context::PrDetailContext;
@@ -36,6 +37,8 @@ use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::{HasErrorKind, IntegrationError};
 use aidp_tickets::ledger::{self, Event};
 use aidp_tickets::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
+use aidp_tickets::models::constants::cli::DETAIL_PURGED_FIELD;
+use aidp_tickets::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use aidp_tickets::models::enums::adoption_reason::AdoptionReason;
 use aidp_tickets::note;
 use aidp_tickets::store::{ListFilter, TicketStore};
@@ -60,6 +63,7 @@ use tracing::{error, info, info_span, warn};
 
 const HTTP_OK: u16 = 200;
 /// Body field of `PUT /api/projects/:id`: the test checkout (`null` or blank clears it).
+const KEY_PROVIDER: &str = "provider";
 const BODY_TEST_CHECKOUT: &str = "testCheckout";
 const TEST_CHECKOUT_NOT_STRING: &str = "testCheckout must be a string or null";
 /// Segment of `POST /api/projects/discover`.
@@ -205,7 +209,7 @@ const READ_ONLY_TRUE_VALUES: &[&str] = &["1", "true", "yes", "on"];
 pub struct App {
     pub bus: Arc<Bus>,
     pub projects: Arc<Projects>,
-    /// The `claude remote-control` servers this daemon spawned.
+    /// The remote-control servers this daemon spawned.
     pub remote_sessions: crate::remote_sessions::RemoteSessions,
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
@@ -563,6 +567,7 @@ pub struct ServeHandle {
     accept_thread: Option<std::thread::JoinHandle<()>>,
     flows_background: Option<crate::flows::recovery::Background>,
     doctor_thread: Option<std::thread::JoinHandle<()>>,
+    purge_thread: Option<std::thread::JoinHandle<()>>,
     _daemon_lock: crate::daemon_lock::DaemonLock,
 }
 
@@ -607,6 +612,9 @@ impl ServeHandle {
         }
         if let Some(doctor) = self.doctor_thread.take() {
             let _ = doctor.join();
+        }
+        if let Some(purge) = self.purge_thread.take() {
+            let _ = purge.join();
         }
         if let Some(flows) = &self.app.flows {
             flows.shutdown()?;
@@ -751,39 +759,67 @@ fn pr_action<R: serde::de::DeserializeOwned>(
     pr_reply(handler(&ctx, request))
 }
 
-/// Every interactive Claude Code session on this machine, newest first.
-fn list_all_claude_sessions(vault: &Path) -> Reply {
-    match aidp_core::vault::home_dir() {
-        Some(home) => {
-            let mut sessions = crate::claude_sessions::list_all(&home);
-            sessions.retain(|session| {
-                session.cwd.is_empty()
-                    || !crate::claude_sessions::hidden_session_cwd(&session.cwd, vault)
-            });
-            Reply::Json(HTTP_OK, json!(sessions))
-        }
-        None => api_err(ApiError {
+/// Every interactive session the registered providers stored on this machine, per provider newest first.
+fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path) -> Reply {
+    if aidp_core::vault::home_dir().is_none() {
+        return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
-        }),
+        });
     }
+    let mut listed: Vec<_> = sessions
+        .providers()
+        .iter()
+        .flat_map(|provider| {
+            provider
+                .list_all_external_sessions()
+                .into_iter()
+                .map(|session| (provider.id().to_string(), session))
+        })
+        .collect();
+    listed.retain(|(_, session)| {
+        session.cwd.is_empty()
+            || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
+    });
+    Reply::Json(HTTP_OK, tag_provider(listed))
 }
 
-/// The Claude Code transcripts recorded for a project path, newest first.
-fn list_claude_sessions(project_path: &str, vault: &Path) -> Reply {
-    if crate::claude_sessions::hidden_session_cwd(project_path, vault) {
+/// The transcripts the registered providers recorded for a project path, per provider newest first.
+fn list_claude_sessions(sessions: &SessionManager, project_path: &str, vault: &Path) -> Reply {
+    if crate::session_visibility::hidden_session_cwd(project_path, vault) {
         return Reply::Json(HTTP_OK, json!([]));
     }
-    match aidp_core::vault::home_dir() {
-        Some(home) => Reply::Json(
-            HTTP_OK,
-            json!(crate::claude_sessions::list(&home, project_path)),
-        ),
-        None => api_err(ApiError {
+    if aidp_core::vault::home_dir().is_none() {
+        return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
-        }),
+        });
     }
+    let listed: Vec<_> = sessions
+        .providers()
+        .iter()
+        .flat_map(|provider| {
+            provider
+                .list_external_sessions(project_path)
+                .into_iter()
+                .map(|session| (provider.id().to_string(), session))
+        })
+        .collect();
+    Reply::Json(HTTP_OK, tag_provider(listed))
+}
+
+/// Serializes each listed session with the id of the provider that stored it.
+fn tag_provider<T: serde::Serialize>(listed: Vec<(String, T)>) -> Value {
+    Value::Array(
+        listed
+            .into_iter()
+            .map(|(provider, session)| {
+                let mut item = json!(session);
+                item[KEY_PROVIDER] = json!(provider);
+                item
+            })
+            .collect(),
+    )
 }
 
 fn api_err(e: impl Into<ApiError>) -> Reply {
@@ -954,11 +990,13 @@ fn serve_locked(
     daemon_lock: crate::daemon_lock::DaemonLock,
 ) -> anyhow::Result<ServeHandle> {
     let static_ui = crate::static_ui::StaticUi::open(environment.ui_dir.as_deref())?;
+    let mut purge_database = None;
     if !config.vault_root.as_os_str().is_empty() {
         let database = aidp_state::StateDb::shared(&aidp_state::db_path(&config.state_dir))?;
         aidp_state::bind_vault(&config.vault_root, database.clone());
         aidp_tickets::config::apply_system_settings(&config.vault_root);
         import_legacy_state(&database, &config.vault_root, &config.state_dir);
+        purge_database = Some(database.clone());
         let backfill_database = database;
         std::thread::spawn(move || {
             match crate::pixellab_usage::backfill_runs(&backfill_database) {
@@ -1048,6 +1086,12 @@ fn serve_locked(
     }
 
     native_runs.resume_all();
+    sessions.drain_resumed();
+    let purge_thread = crate::purge_loop::spawn(
+        purge_steps(&native_runs, &sessions, flows.as_ref(), purge_database),
+        Default::default(),
+        shutdown.clone(),
+    );
 
     let squad_prs = crate::squad_prs::SquadPrsCache::persisted(
         Box::new(aidp_core::clock::SystemClock),
@@ -1079,7 +1123,7 @@ fn serve_locked(
     memory.spawn_listener(native_runs.clone(), projects.clone());
     memory.spawn_catch_up(projects.clone());
     let app = Arc::new(App {
-        remote_sessions: crate::remote_sessions::RemoteSessions::production(),
+        remote_sessions: crate::remote_sessions::RemoteSessions::default(),
         bus,
         projects,
         sessions: sessions.clone(),
@@ -1154,6 +1198,7 @@ fn serve_locked(
         accept_thread: Some(accept_thread),
         flows_background,
         doctor_thread,
+        purge_thread: Some(purge_thread),
         _daemon_lock: daemon_lock,
     })
 }
@@ -1321,6 +1366,32 @@ fn start_flow_engine(
         crate::flows::recovery::TICK_INTERVAL,
     );
     Some((engine, background))
+}
+
+/// The purges the resident loop runs, in order: runs, sessions, routing log, flows, archived tickets.
+fn purge_steps(
+    native_runs: &Arc<crate::native_runs::NativeRunManager>,
+    sessions: &Arc<SessionManager>,
+    flows: Option<&Arc<crate::flows::FlowEngine>>,
+    database: Option<Arc<aidp_state::StateDb>>,
+) -> Vec<crate::purge_loop::PurgeStep> {
+    let mut steps: Vec<crate::purge_loop::PurgeStep> = Vec::new();
+    let native_runs = native_runs.clone();
+    steps.push(Box::new(move || native_runs.purge_old_details()));
+    let sessions = sessions.clone();
+    let purged_sessions = sessions.clone();
+    steps.push(Box::new(move || purged_sessions.purge_old_details()));
+    steps.push(Box::new(move || sessions.purge_routing_log()));
+    if let Some(engine) = flows {
+        let engine = engine.clone();
+        steps.push(Box::new(move || engine.purge_old_details()));
+    }
+    if let Some(database) = database {
+        steps.push(Box::new(move || {
+            crate::retention::purge_archived_tickets(&database)
+        }));
+    }
+    steps
 }
 
 /// Builds the pipeline doctor over the flow engine and the native runs. Its thread starts
@@ -1630,6 +1701,14 @@ enum Gate {
     ForbiddenOrigin,
 }
 
+/// Routes that mutate nothing and stay open on a read-only daemon: the embed and the routing preview.
+fn is_read_only_exempt(segs: &[&str]) -> bool {
+    use crate::models::constants::provider_settings::{SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW};
+    use crate::models::constants::settings::SETTINGS_SEGMENT;
+    segs == [crate::models::constants::model_service::SEGMENT_EMBED]
+        || segs == [SETTINGS_SEGMENT, SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn gate(
     origin: OriginCheck<'_>,
@@ -1646,10 +1725,7 @@ fn gate(
     if segs.first() == Some(&SEGMENT_HOOKS) {
         return Gate::Allow;
     }
-    if read_only
-        && is_mutating(m)
-        && segs != [crate::models::constants::model_service::SEGMENT_EMBED]
-    {
+    if read_only && is_mutating(m) && !is_read_only_exempt(segs) {
         return Gate::ReadOnly;
     }
     if is_mutating(m) && !origin.origin.is_empty() && !origin.is_allowed() {
@@ -1773,6 +1849,8 @@ struct ReqAuth<'a> {
     raw_body: &'a [u8],
     /// `Accept-Encoding`, for the precompressed files of the web UI.
     accept_encoding: &'a str,
+    /// The address of the peer, `None` when the transport gives none or a loopback peer's `Host` is not this machine's.
+    peer: Option<std::net::IpAddr>,
 }
 
 impl ReqAuth<'_> {
@@ -1920,6 +1998,10 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                         github_event: &github_event,
                         raw_body: &raw,
                         accept_encoding: &accept_encoding,
+                        peer: req.remote_addr().map(|peer| peer.ip()).filter(|ip| {
+                            !ip.is_loopback()
+                                || loopback_host_trusted(&host_hdr, &app.allowed_origins)
+                        }),
                     };
                     match route(&app, &method, &path, &query, body_json, &creds) {
                         Ok(r) => r,
@@ -2297,7 +2379,7 @@ fn session_stream(app: &Arc<App>, id: &str) -> ChanReader {
             let running = app
                 .sessions
                 .get(&id)
-                .map(|rec| (rec.status == SessionStatus::Running, rec));
+                .map(|rec| (!rec.status.is_final(), rec));
             loop {
                 let page = app.sessions.events_page(&id, &mut cursor, EVENTS_PAGE_SIZE);
                 if page.is_empty() {
@@ -2610,10 +2692,11 @@ fn ensure_worktree(
             });
         }
     }
-    let copy: Vec<String> = crate::worktrees::DEFAULT_COPY
-        .iter()
-        .map(|pattern| pattern.to_string())
-        .collect();
+    let provider = app.sessions.default_provider().map_err(|error| ApiError {
+        status: ApiStatus::Config,
+        message: error.to_string(),
+    })?;
+    let copy = crate::worktrees::default_copy(provider.as_ref());
     let base = crate::worktrees::ticket_base(store, key);
     let ensured = crate::worktrees::ensure_based(
         &OsProcessRunner,
@@ -2664,6 +2747,7 @@ fn remove_ticket_worktree(
         Path::new(&project.path),
         &path,
         key,
+        &app.sessions.workspace_dirs(),
     )
     .map_err(remove_error)?;
     Ok(WorktreeRemoveResponse {
@@ -3136,6 +3220,10 @@ fn route(
         }
     }
 
+    if let Some((status, reply)) = crate::provider_settings::handle(app, m, path, &body, creds.peer)
+    {
+        return Ok(Reply::Json(status, reply));
+    }
     if let Some((status, reply)) = crate::settings_routes::handle(app, m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }
@@ -3230,7 +3318,12 @@ fn route(
             // Hide before truncating: widen the fetch until `want` visible rows or the end.
             let found = loop {
                 let mut found = app.sessions.search(
-                    qs(QUERY_STATUS).as_deref().and_then(SessionStatus::parse),
+                    qs(QUERY_STATUS)
+                        .map(|text| {
+                            SessionStatus::parse(&text)
+                                .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
+                        })
+                        .transpose()?,
                     qs(QUERY_PROJECT_ID).as_deref(),
                     qs(QUERY_TEXT).as_deref(),
                     fetch,
@@ -3238,7 +3331,10 @@ fn route(
                 let fetched = found.len();
                 found.retain(|record| {
                     record.cwd.is_empty()
-                        || !crate::claude_sessions::hidden_session_cwd(&record.cwd, &app.vault_root)
+                        || !crate::session_visibility::hidden_session_cwd(
+                            &record.cwd,
+                            &app.vault_root,
+                        )
                 });
                 if found.len() >= want || fetched < fetch {
                     found.truncate(want);
@@ -3249,8 +3345,8 @@ fn route(
             Reply::Json(HTTP_OK, json!(found))
         }
         (Method::Post, ["sessions"]) => {
-            let mut r: StartRequest =
-                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            let mut r =
+                StartRequest::from_public_body(body).map_err(|e| anyhow!("invalid body: {e}"))?;
             if r.origin.is_none() {
                 r.origin = Some(Origin::new(ORIGIN_API));
             }
@@ -3491,12 +3587,21 @@ fn route(
         (Method::Post, ["remote-sessions"]) => {
             let request: crate::models::remote_session_request::RemoteSessionRequest =
                 serde_json::from_value(body)?;
-            match app.projects.get(&request.project_id) {
-                Some(project) => Reply::Json(
+            match (
+                app.projects.get(&request.project_id),
+                app.sessions.default_provider(),
+            ) {
+                (Some(project), Ok(provider)) => Reply::Json(
                     HTTP_OK,
-                    json!(app.remote_sessions.start(&project, request.name.as_deref())),
+                    json!(app
+                        .remote_sessions
+                        .start(&provider, &project, request.name.as_deref())),
                 ),
-                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+                (Some(_), Err(error)) => api_err(ApiError {
+                    status: ApiStatus::Config,
+                    message: error.to_string(),
+                }),
+                (None, _) => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["remote-sessions", id]) => {
@@ -3514,19 +3619,22 @@ fn route(
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
             Reply::Json(HTTP_OK, json!({ "imported": app.projects.import(list) }))
         }
-        (Method::Get, [crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
-            list_all_claude_sessions(&app.vault_root)
-        }
+        (
+            Method::Get,
+            [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
+        ) => list_all_claude_sessions(&app.sessions, &app.vault_root),
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
-        (Method::Get, ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT]) => {
-            match app.projects.get(id) {
-                Some(project) => list_claude_sessions(&project.path, &app.vault_root),
-                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-            }
-        }
+        (
+            Method::Get,
+            ["projects", id, crate::routes::EXTERNAL_SESSIONS_SEGMENT]
+            | ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT],
+        ) => match app.projects.get(id) {
+            Some(project) => list_claude_sessions(&app.sessions, &project.path, &app.vault_root),
+            None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
+        },
         (Method::Put | Method::Patch, ["projects", id]) => {
             if let Some(value) = body.get(BODY_TEST_CHECKOUT) {
                 let path = value.as_str();
@@ -3742,9 +3850,19 @@ fn route(
             app.route_caches.worktrees.clear();
             let request: crate::models::worktree_create_request::WorktreeCreateRequest =
                 serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
-            match crate::worktrees::create_branch_worktree(&OsProcessRunner, &request) {
-                Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
-                Err(message) => err(HTTP_BAD_REQUEST, message),
+            match app.sessions.default_provider() {
+                Err(error) => api_err(ApiError {
+                    status: ApiStatus::Config,
+                    message: error.to_string(),
+                }),
+                Ok(provider) => match crate::worktrees::create_branch_worktree(
+                    &OsProcessRunner,
+                    &request,
+                    provider.workspace_dir().as_deref(),
+                ) {
+                    Ok(response) => Reply::Json(HTTP_OK, serde_json::to_value(&response)?),
+                    Err(message) => err(HTTP_BAD_REQUEST, message),
+                },
             }
         }
         (Method::Post, ["worktrees", "ensure"]) => {
@@ -4029,6 +4147,9 @@ fn route(
                 Ok((ticket, _body, _extra)) => serde_json::to_value(&ticket)?,
                 Err(e) => return Ok(err(HTTP_NOT_FOUND, e)),
             };
+            if store.detail_purged(key) {
+                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+            }
             let request = serde_json::from_value::<TicketFlowRequest>(body).unwrap_or_default();
             let reply = crate::flows::start_ticket_flow(engine, ticket, request);
             Reply::Json(reply.status, reply.body)
@@ -4045,6 +4166,9 @@ fn route(
             match store.get(key) {
                 Ok((ticket, ticket_body, _extra)) => {
                     let mut ticket = crate::ticket_sync::ticket_view(&ticket);
+                    if store.detail_purged(key) {
+                        ticket[DETAIL_PURGED_FIELD] = Value::Bool(true);
+                    }
                     crate::ticket_flow_summary::attach_one(app.flows.as_ref(), &mut ticket);
                     Reply::Json(HTTP_OK, json!({ "ticket": ticket, "body": ticket_body }))
                 }
@@ -4053,6 +4177,9 @@ fn route(
         }
         (Method::Post, ["tickets", key, "start"]) => {
             let store = ticket_store_or_503!(app);
+            if store.detail_purged(key) {
+                return Ok(err(HTTP_CONFLICT, DETAIL_PURGED_REFUSAL));
+            }
             let force = body["force"].as_bool().unwrap_or(false);
             let overrides = match StartOverrides::from_body(&body)
                 .and_then(|parsed| parsed.check_service(&store).map(|()| parsed))
@@ -4215,8 +4342,9 @@ fn route(
             None => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
         },
         (Method::Post, ["queue", id, "cancel"]) => match app.sessions.queue_cancel(id) {
-            Some(_) => ok(),
-            None => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Ok(Some(_)) => ok(),
+            Ok(None) => err(HTTP_NOT_FOUND, QUEUE_ENTRY_NOT_FOUND),
+            Err(error) => err(HTTP_INTERNAL_ERROR, format!("{error:#}")),
         },
 
         _ => err(HTTP_NOT_FOUND, ROUTE_NOT_FOUND),

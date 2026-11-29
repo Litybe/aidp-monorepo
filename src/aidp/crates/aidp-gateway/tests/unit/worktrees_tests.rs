@@ -287,7 +287,7 @@ fn remove_retries_three_times_then_reports_locked() {
         .rule("worktree remove", 1, "");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
-    let error = remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1").unwrap_err();
+    let error = remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap_err();
     assert!(matches!(error, RemoveError::Locked { attempts: 3, .. }));
     assert_eq!(runner.count("worktree remove"), 3);
     assert_eq!(*sleeps.lock().unwrap(), 2);
@@ -301,7 +301,7 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
         .rule("worktree remove", 128, "fatal: '/wt' is not a working tree");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
-    remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1").unwrap();
+    remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(runner.count("worktree remove"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
     assert_eq!(*sleeps.lock().unwrap(), 0);
@@ -310,7 +310,7 @@ fn remove_treats_an_unregistered_worktree_as_stale_without_retrying() {
 #[test]
 fn remove_cleans_branch_and_registration_when_clean() {
     let runner = FakeRunner::default().rule("status --porcelain", 0, "");
-    let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1").unwrap();
+    let removed = remove(&runner, &no_sleep, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap();
     assert_eq!(removed.salvaged_ref, None);
     assert_eq!(runner.count("branch -D feat/K-1"), 1);
     assert_eq!(runner.count("worktree prune"), 1);
@@ -401,4 +401,15 @@ fn scratch_paths_and_branches_are_named_after_the_scratch() {
     let path = scratch_path(Path::new("v"), "r", "idea");
     assert!(path.ends_with("Pipelines/r/scratch-idea/.worktree"));
     assert_eq!(scratch_branch_for("idea"), "scratch/idea");
+}
+
+/// Only the directories of the providers passed in count as the daemon's own leftovers.
+#[test]
+fn only_owned_leftovers_follow_the_given_provider_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".agent")).unwrap();
+    assert!(!only_owned_leftovers(dir.path(), &[]));
+    assert!(only_owned_leftovers(dir.path(), &[".agent".to_string()]));
+    std::fs::create_dir(dir.path().join(AIDP_DIR)).unwrap();
+    assert!(only_owned_leftovers(dir.path(), &[".agent".to_string()]));
 }

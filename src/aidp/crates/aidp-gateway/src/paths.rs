@@ -1,4 +1,3 @@
-use aidp_core::vault::home_dir;
 use std::path::PathBuf;
 
 /// Where the daemon persists everything; resolved by `aidp_state` so CLI and daemon agree.
@@ -26,25 +25,7 @@ pub fn state_dir_mismatch_warning(
     ))
 }
 
-/// The ai-dev-pipeline skill root: `$AIDP_SKILL_ROOT`, else the newest generation installed.
-pub fn skill_root() -> Option<PathBuf> {
-    if let Ok(r) = std::env::var("AIDP_SKILL_ROOT") {
-        if !r.is_empty() {
-            return Some(PathBuf::from(r));
-        }
-    }
-    let home = home_dir()?;
-    for gen in ["v7", "v6", "v5", "v4"] {
-        let p = home
-            .join(".claude")
-            .join("skills")
-            .join(format!("ai-dev-pipeline-{gen}"));
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    None
-}
+pub use aidp_core::skills::skill_root;
 
 /// "v7" for `.../ai-dev-pipeline-v7` — names the `/run-pipeline-<gen>` slash command.
 pub fn skill_generation() -> String {

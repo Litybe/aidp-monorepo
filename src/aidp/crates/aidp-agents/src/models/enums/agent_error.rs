@@ -7,6 +7,8 @@ use super::provider_origin::ProviderOrigin;
 pub enum AgentError {
     #[error("this provider does not support the requested session control")]
     UnsupportedControl,
+    #[error("not supported by provider {0}")]
+    Unsupported(String),
     #[error("unknown agent provider `{name}` (from {origin})")]
     UnknownProvider {
         name: String,
@@ -14,10 +16,14 @@ pub enum AgentError {
     },
     #[error("agent provider `{provider}` needs `{program}` but it was not found on PATH")]
     BinaryNotFound { provider: String, program: String },
+    #[error("{0}")]
+    NotFound(String),
     #[error("failed to start agent: {0}")]
     Spawn(String),
     #[error("invalid providers config: {0}")]
     Config(String),
+    #[error("invalid providers config: {message}")]
+    ConfigField { path: String, message: String },
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

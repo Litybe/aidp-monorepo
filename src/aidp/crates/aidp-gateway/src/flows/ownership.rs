@@ -25,7 +25,7 @@ impl FlowOwnership for ActiveFlowOwnership {
             .index_get(ticket_key)
             .is_some_and(|entry| is_active(entry.status));
         direct
-            || self.engine.list(None, None).into_iter().any(|entry| {
+            || self.engine.list_active().into_iter().any(|entry| {
                 is_active(entry.status)
                     && self
                         .engine

@@ -1,5 +1,6 @@
 //! Run state: init, load, persist, render.
 
+mod cold;
 mod cost;
 mod db;
 mod fold;
@@ -7,6 +8,7 @@ mod gates;
 mod import;
 mod init;
 mod layout;
+mod purge;
 mod reconcile;
 mod render;
 mod stage_knowledge;
@@ -27,10 +29,11 @@ pub use crate::models::enums::run_status::RunStatus;
 pub use crate::models::enums::workflow_status::WorkflowStatus;
 pub use cost::{ComplexityBucket, UsageSource};
 pub use db::{
-    count, create, create_in, database_for, find, find_by_dir, find_by_workflow_run_id, list,
-    list_ended_since, list_unsettled, load_from, load_in, pixellab_missing, record_pixellab, repos,
-    revision, revision_by_dir, run_dir_for_in, save, save_in, update, update_native, update_state,
-    update_with, workspaces_of_repo, write_run, write_run_at,
+    count, create, create_in, database_for, find, find_by_dir, find_by_workflow_run_id,
+    find_summary, list, list_ended_since, list_summaries, list_unsettled, load_from, load_in,
+    pixellab_missing, record_pixellab, repos, revision, revision_by_dir, run_dir_for_in, save,
+    save_in, update, update_native, update_native_journaled, update_state, update_with,
+    workspaces_of_repo, write_run, write_run_at,
 };
 pub use fold::{fold_workflow_result, plan_accounting_anomalies};
 pub use gates::{
@@ -44,8 +47,9 @@ pub use init::{
     ensure_knowledge_snapshot, init, init_with, init_with_mode, new_run_id, NATIVE_RUN_MODE,
 };
 pub use layout::{feature_key, INPUT_JIRA_KEY, INPUT_TARGET};
+pub use purge::{purge_details, purge_legacy_documents};
 pub use reconcile::{
-    carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_with,
+    carry_over_task_outcomes, merge_plan_schedules, reconcile, reconcile_reading, reconcile_with,
     record_plan_schedules,
 };
 pub use render::{render_progress, render_summary};

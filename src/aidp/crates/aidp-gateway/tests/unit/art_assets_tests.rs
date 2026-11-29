@@ -1,6 +1,6 @@
 //! Art gallery: art runs only, newest first, cover choice, score, filters, cursor.
 
-use super::{gallery, ArtQuery};
+use super::{gallery, is_art, ticket_of, ArtQuery};
 use crate::models::native_run_view::NativeRunView;
 use aidp_testkit::TempWorkspace;
 use serde_json::json;
@@ -203,4 +203,26 @@ fn the_scan_cache_keeps_only_the_most_recent_runs() {
     assert_eq!(cache.len(), CAP);
     assert!(cache.contains_key("run-39") && cache.contains_key("run-35"));
     assert!(!cache.contains_key("run-34") && !cache.contains_key("run-0"));
+}
+
+#[test]
+fn a_purged_art_run_keeps_its_ticket_and_route() {
+    let ws = TempWorkspace::new("art-purged");
+    let mut full = serde_json::to_value(view(
+        &ws,
+        "r9",
+        "dev",
+        "done",
+        "2026-01-01T00:00:00Z",
+        "AB-9",
+    ))
+    .unwrap();
+    full["request"]["inputs"] = json!({"route": "art", "prompt": "long"});
+    let purged: NativeRunView = serde_json::from_str(
+        &aidp_core::run::testing::purged_view_json(&full.to_string()).unwrap(),
+    )
+    .unwrap();
+    assert!(purged.detail_purged);
+    assert!(is_art(&purged));
+    assert_eq!(ticket_of(&purged).as_deref(), Some("AB-9"));
 }

@@ -20,6 +20,7 @@ pub use crate::models::enums::{
 };
 pub use crate::models::Effect;
 use crate::template::render_with;
+use aidp_fsm::{Machine, Transition};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -68,6 +69,24 @@ pub fn advance(
     Ok((run.state, run.effects))
 }
 
+/// The flow machine over [`FlowState`]: the definition travels in the state, so the contract needs
+/// no second argument. Equals [`advance`] with `state.def`, without cloning it.
+pub struct FlowMachine;
+
+impl Machine for FlowMachine {
+    type State = FlowState;
+    type Event = Event;
+    type Effect = Effect;
+    type Reject = FlowError;
+
+    fn advance(mut state: FlowState, event: Event) -> Transition<Self> {
+        let def = std::mem::take(&mut state.def);
+        let (mut next, effects) = advance(&def, state, event)?;
+        next.def = def;
+        Ok((next, effects))
+    }
+}
+
 struct Run<'a> {
     def: &'a FlowDef,
     state: FlowState,
@@ -98,7 +117,7 @@ impl Run<'_> {
                 run_status,
                 outputs,
                 ..
-            } => self.pipeline_finished(&effect_id, &run_status, outputs),
+            } => self.pipeline_finished(&effect_id, run_status, outputs),
             Event::PipelineOrphaned { effect_id, .. } => self.pipeline_orphaned(&effect_id),
             Event::BudgetInsufficient { step, .. } => self.budget_insufficient(&step),
             Event::ResourceBusy { step, resource, .. } => self.resource_busy(&step, &resource),
@@ -788,14 +807,17 @@ impl Run<'_> {
     fn pipeline_finished(
         &mut self,
         given_id: &str,
-        run_status: &str,
+        run_status: PipelineRunStatus,
         outputs: BTreeMap<String, Value>,
     ) -> Result<(), FlowError> {
         if given_id.starts_with(MANUAL_PREFIX) {
-            self.journal(format!("manual pipeline {given_id} ended {run_status}"));
+            self.journal(format!(
+                "manual pipeline {given_id} ended {}",
+                run_status.as_str()
+            ));
             let label = given_id.split(':').next().unwrap_or(given_id);
             let publish = self.state.manual_publish.remove(label);
-            if publish && PipelineRunStatus::parse(run_status) == Some(PipelineRunStatus::Done) {
+            if publish && run_status == PipelineRunStatus::Done {
                 let step = format!("{label}{PUBLISH_SUFFIX}");
                 self.journal(format!("manual action {PUBLISH_ACTION} ({step})"));
                 self.push_effect(
@@ -814,17 +836,17 @@ impl Run<'_> {
             EffectName::StartPipeline.as_str(),
             &[StepStatus::Running],
         )?;
-        match PipelineRunStatus::parse(run_status) {
-            Some(PipelineRunStatus::Done) => self.finish_ok(outputs),
-            Some(PipelineRunStatus::Failed) => self.fail_current(
+        match run_status {
+            PipelineRunStatus::Done => self.finish_ok(outputs),
+            PipelineRunStatus::Failed => self.fail_current(
                 StepStatus::Failed,
                 StepReason::PipelineFailed,
-                format!("pipeline run {run_status}"),
+                format!("pipeline run {}", run_status.as_str()),
             ),
             _ => self.fail_current(
                 StepStatus::Escalated,
                 StepReason::RunStatus,
-                format!("pipeline run ended {run_status}"),
+                format!("pipeline run ended {}", run_status.as_str()),
             ),
         }
         self.drive();

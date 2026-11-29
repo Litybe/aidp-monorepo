@@ -9,8 +9,11 @@ members = [
   "crates/aidp-tickets",
   "crates/aidp-testkit",
   "crates/aidp-agents",
+  "crates/aidp-provider-claude",
+  "crates/aidp-provider-gemini",
   "crates/aidp-memory",
   "crates/aidp-state",
+  "crates/aidp-fsm",
   "crates/aidp-workspace-hack",
 ]
 
@@ -18,7 +21,7 @@ members = [
 tiny_http = { path = "vendor/tiny_http" }
 
 [workspace.package]
-version = "7.14.0"
+version = "8.0.0"
 edition = "2021"
 license = "MIT"
 authors = ["aidp v4"]
@@ -38,7 +41,7 @@ walkdir = "2"
 once_cell = "1"
 regex = "1"
 sha2 = "0.10"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 # native-certs: use the OS trust store instead of the bundled Mozilla roots.
 # Required on corporate machines whose TLS is terminated by an internal CA that
 # webpki-roots does not know - without it every HTTPS call fails with

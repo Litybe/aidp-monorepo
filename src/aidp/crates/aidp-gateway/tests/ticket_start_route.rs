@@ -19,6 +19,7 @@ const ORIGINAL_SERVICE: &str = "svc";
 const TARGET_SERVICE: &str = "other";
 const BOGUS_TRACK: &str = "bogus";
 const STATUS_BAD_REQUEST: u16 = 400;
+const STATUS_CONFLICT: u16 = 409;
 
 /// URL of the manual start route of one ticket.
 fn start_url(port: u16, key: &str) -> String {
@@ -140,5 +141,41 @@ fn bogus_track_is_a_bad_request() {
 
     assert_eq!(status, STATUS_BAD_REQUEST);
     assert_eq!(stored_service(vault.path()), ORIGINAL_SERVICE);
+    handle.stop();
+}
+
+/// A purged ticket loads with `detailPurged: true` and an empty body, and a start on it answers 409.
+#[test]
+fn a_purged_ticket_loads_with_the_marker_and_refuses_a_start() {
+    let vault = TempWorkspace::new("gw-start-vault-purged");
+    let _env = EnvGuard::set(VAULT_ENV, vault.path().to_str().unwrap());
+    seed_vault(vault.path(), Status::Done);
+    let store = TicketStore::open(vault.path()).unwrap();
+    store
+        .database()
+        .write(|transaction| {
+            transaction.execute("UPDATE tickets SET archived = 1", [])?;
+            transaction.execute("UPDATE tickets SET archived_at_ms = 1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        aidp_tickets::ticket_purge::purge_details(store.database(), i64::MAX, 10).unwrap(),
+        1
+    );
+    let (handle, port) = boot_server(vault.path());
+
+    let shown: Value = ureq::get(&format!(
+        "http://127.0.0.1:{port}{API_BASE}{TICKETS_PREFIX}/{TICKET_KEY}"
+    ))
+    .call()
+    .unwrap()
+    .into_json()
+    .unwrap();
+    let (status, _) = post_start(port, json!({}));
+
+    assert_eq!(shown["ticket"]["detailPurged"], true);
+    assert_eq!(shown["body"], "");
+    assert_eq!(status, STATUS_CONFLICT);
     handle.stop();
 }

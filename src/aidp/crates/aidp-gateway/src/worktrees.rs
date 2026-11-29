@@ -25,14 +25,11 @@ pub const BRANCH_PREFIX: &str = "feat/";
 pub const SCRATCH_BRANCH_PREFIX: &str = "scratch/";
 /// Prefix of a scratch worktree's folder and of its WIP ref key.
 pub const SCRATCH_DIR_PREFIX: &str = "scratch-";
-/// Local ignored files copied into a new worktree by default.
-pub const DEFAULT_COPY: &[&str] = &[CLAUDE_LOCAL_SETTINGS, AIDP_JSON_FILES];
 /// Attempts made to delete a worktree before giving up.
 pub const REMOVE_ATTEMPTS: u32 = 3;
 /// Pause between two failed delete attempts.
 pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(2);
 
-const CLAUDE_LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 const AIDP_JSON_FILES: &str = ".aidp/*.json";
 pub(crate) const PIPELINES_DIR: &str = "Pipelines";
 const KEY_FIELD: &str = "key";
@@ -101,8 +98,8 @@ const GIT_CHECK_REF_FORMAT: &str = "check-ref-format";
 const FLAG_BRANCH: &str = "--branch";
 const FLAG_IS_INSIDE_WORK_TREE: &str = "--is-inside-work-tree";
 const FLAG_REFNAME_SHORT: &str = "--format=%(refname:short)";
-const CLAUDE_WORKTREES_DIR: [&str; 2] = [".claude", "worktrees"];
-const OWNED_LEFTOVERS: [&str; 2] = [".claude", ".aidp"];
+const BRANCH_WORKTREES_DIR: &str = "worktrees";
+const AIDP_DIR: &str = ".aidp";
 
 /// One entry of `git worktree list --porcelain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -761,10 +758,11 @@ pub fn remove_pr_worktree(
     project: &Path,
     path: &Path,
     number: u64,
+    provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
     let key = format!("{PR_WORKTREE_DIR_PREFIX}{number}");
     let salvaged_ref = salvage(runner, project, path, &key)?;
-    delete_worktree(runner, sleeper, project, path, None)?;
+    delete_worktree(runner, sleeper, project, path, None, provider_dirs)?;
     Ok(Removed { salvaged_ref })
 }
 
@@ -904,6 +902,7 @@ pub fn release_scratch(
     sleeper: &dyn Fn(Duration),
     project: &Path,
     workspace: &Workspace,
+    provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
     let name = workspace.name.as_deref().unwrap_or_default();
     let key = format!("{SCRATCH_DIR_PREFIX}{name}");
@@ -914,6 +913,7 @@ pub fn release_scratch(
         project,
         &workspace.path,
         Some(&scratch_branch_for(name)),
+        provider_dirs,
     )?;
     Ok(Removed { salvaged_ref })
 }
@@ -1034,9 +1034,10 @@ fn delete_worktree(
     project: &Path,
     path: &Path,
     branch: Option<&str>,
+    provider_dirs: &[String],
 ) -> Result<(), RemoveError> {
     if !is_worktree_root(runner, path) {
-        return remove_stale(runner, project, path);
+        return remove_stale(runner, project, path, provider_dirs);
     }
     let path_arg = path.to_string_lossy().to_string();
     let mut last_detail = String::new();
@@ -1052,7 +1053,7 @@ fn delete_worktree(
                 break;
             }
             Err(detail) if detail.contains(NOT_A_WORKTREE) => {
-                return remove_stale(runner, project, path);
+                return remove_stale(runner, project, path, provider_dirs);
             }
             Err(detail) => last_detail = detail,
         }
@@ -1080,12 +1081,13 @@ fn remove_stale(
     runner: &dyn ProcessRunner,
     project: &Path,
     path: &Path,
+    provider_dirs: &[String],
 ) -> Result<(), RemoveError> {
     let _ = git(runner, project, &[GIT_WORKTREE, GIT_PRUNE]);
     if !path.exists() {
         return Ok(());
     }
-    if !only_owned_leftovers(path) {
+    if !only_owned_leftovers(path, provider_dirs) {
         return Err(RemoveError::Stale {
             path: path.to_path_buf(),
         });
@@ -1097,14 +1099,15 @@ fn remove_stale(
     })
 }
 
-fn only_owned_leftovers(path: &Path) -> bool {
+fn only_owned_leftovers(path: &Path, provider_dirs: &[String]) -> bool {
     let Ok(read) = std::fs::read_dir(path) else {
         return false;
     };
     read.flatten().all(|entry| {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        OWNED_LEFTOVERS.contains(&name.as_ref())
+        name == AIDP_DIR
+            || provider_dirs.iter().any(|dir| dir == name.as_ref())
             || (name == GIT_DIR_ENTRY && entry.path().is_file())
     })
 }
@@ -1117,9 +1120,17 @@ pub fn remove(
     project: &Path,
     path: &Path,
     key: &str,
+    provider_dirs: &[String],
 ) -> Result<Removed, RemoveError> {
     let salvaged_ref = salvage(runner, project, path, key)?;
-    delete_worktree(runner, sleeper, project, path, Some(&branch_for(key)))?;
+    delete_worktree(
+        runner,
+        sleeper,
+        project,
+        path,
+        Some(&branch_for(key)),
+        provider_dirs,
+    )?;
     Ok(Removed { salvaged_ref })
 }
 
@@ -1165,11 +1176,19 @@ pub fn list_branches(runner: &dyn ProcessRunner, dir: &Path) -> GitBranchesRespo
     }
 }
 
+/// Local ignored files copied into a new worktree by default: the provider's, then the daemon's.
+pub fn default_copy(provider: &dyn aidp_agents::AgentProvider) -> Vec<String> {
+    let mut copy = provider.workspace_files();
+    copy.push(AIDP_JSON_FILES.to_string());
+    copy
+}
+
 /// Creates, or returns when it already exists, the worktree of `request.branch` at
-/// `<repo toplevel>/.claude/worktrees/<branch with / replaced by ->`.
+/// `<repo toplevel>/<provider dir, else .aidp>/worktrees/<branch with / replaced by ->`.
 pub fn create_branch_worktree(
     runner: &dyn ProcessRunner,
     request: &WorktreeCreateRequest,
+    provider_dir: Option<&str>,
 ) -> Result<WorktreeCreateResponse, String> {
     let branch = request.branch.trim();
     let valid = !branch.is_empty()
@@ -1197,9 +1216,9 @@ pub fn create_branch_worktree(
         &[GIT_REV_PARSE, FLAG_SHOW_TOPLEVEL],
     )?;
     let project = PathBuf::from(toplevel.stdout.trim());
-    let mut path = CLAUDE_WORKTREES_DIR
-        .iter()
-        .fold(project.clone(), |acc, part| acc.join(part));
+    let mut path = project
+        .join(provider_dir.unwrap_or(AIDP_DIR))
+        .join(BRANCH_WORKTREES_DIR);
     path.push(branch.replace(SLASH, "-"));
     let response = WorktreeCreateResponse {
         path: path.to_string_lossy().to_string(),

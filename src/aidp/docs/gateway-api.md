@@ -9,9 +9,10 @@ daemon started with `--ui-dir`: there a `GET` or `HEAD` outside `/api` belongs t
 
 State lives under `$AIDP_GATEWAY_DIR`, or `~/.aidp/gateway` when that variable is unset. Inside it:
 `sessions/` (one `<id>.json` meta file plus one `<id>.events.jsonl` per session), `projects.json`,
-`automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json` (the
-persisted queue entries, keyed by `projectId`), `rate-limit.jsonl` (the append-only rate-limit
-change log behind `GET /api/usage/rate-limit`). The daemon seeds no default automation.
+`automations.json`, `presets.json`, `automation-runs.jsonl` (the Historique log), `queue.json.imported` (the
+legacy queue file, renamed once its entries became queued sessions), `rate-limit.jsonl` (the append-only rate-limit
+change log behind `GET /api/usage/rate-limit`), `provider-cooldowns.json` and `routing-decisions.jsonl` (see
+[Automatic routing](providers.md#automatic-routing)). The daemon seeds no default automation.
 `GET /api/diagnostics` reports this directory's path only; the daemon never walks it.
 
 `GET /api/gateway/status` reports `vault` as an absolute, normalized path, or `null` when the vault is
@@ -60,7 +61,7 @@ An explicit permission mode never falls back to a more permissive launch mode.
 Policies are persisted with the execution, so they must not contain credentials. Nonempty MCP server definitions currently fail before persistence.
 
 `headless: true` launches every session of the execution without a permission prompt: flow steps, native runs and their stage sessions, retries and resumes.
-An absent or `default` permission mode becomes `dontAsk`. Other modes are kept, and aidp never switches to `bypassPermissions`.
+An absent or `ask` permission mode becomes `deny_unlisted`. Other modes are kept, and aidp never switches to `bypass`.
 Claude starts without `--permission-prompt-tool`: a tool call outside the Claude settings allowlist (`permissions.allow`), an edit included, is denied at once and the agent continues.
 The host owns that allowlist: it grants what the pipelines need (reads, edits, builds, tests, `aidp`, `git commit`), never `git push`.
 The host's deny rules and `--strict-mcp-config` are unchanged. Native stage sessions also get the vault root as an `--add-dir`, next to the run directory.
@@ -473,16 +474,18 @@ Lot; every other field predates it.
 | `target` | string? | Pipeline target (e.g. a ticket id). |
 | `inputs` | object? | Decided pipeline inputs, `key: value`. |
 | `prompt` | string | The exact prompt handed to `claude -p` (built from template+inputs, or the raw prompt for engine `prompt`). |
-| `permissionMode` | string | `default` \| `acceptEdits` \| `bypassPermissions` \| `plan`. |
+| `permissionMode` | string | `ask` \| `accept_edits` \| `plan` \| `auto` \| `bypass` \| `deny_unlisted` (see [Permission modes](#permission-modes)). |
 | `model` | string? | Requested model, or the model the CLI reports once the session starts. |
 | `effort` | string? | Requested reasoning effort. |
 | `maxBudgetUsd` | number? | Per-session cost cap passed to the CLI. |
-| `status` | string | `running` \| `done` \| `failed` \| `cancelled` \| `orphaned`. |
+| `status` | string | `queued` \| `starting` \| `running` \| `waiting_user` \| `cancelling` \| `done` \| `failed` \| `cancelled` \| `orphaned`. `waiting_user` is emitted while the session is alive and a question or permission prompt awaits the user (`pendingQuestion` is set exactly then); `queued` is a launch waiting in the queue (see [Queue endpoints](#queue-endpoints--lot-4a)) and `starting` is emitted between the dequeue and the agent spawn; `cancelling` is emitted between a cancel and the agent exit. A clean daemon stop leaves a free-standing session `queued` again (see [Restart](#restart-and-automatic-resume)); a boot that finds a live record with no such stop ends it `orphaned`. Every status change goes through the session machine and is journaled in the `transitions` table (see Session storage); a cancel or exit on an already final session is refused and changes nothing. |
 | `startedAt` / `endedAt` | string / string? | ISO timestamps. |
 | `exitCode` | number? | Process exit code once ended. |
-| `claudeSessionId` | string? | Claude Code's own session id — what `--resume` needs. |
+| `providerSessionId` | string? | The provider's own session id — what the resume needs. |
+| `claudeSessionId` | string? | Same value as `providerSessionId`, kept for older clients; old stored rows carry only this key. |
 | `resumedFrom` | string? | Gateway session id this one was resumed from. |
-| `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription). |
+| `resumed` | bool? | `true` from the restart that requeued this session until its first turn that completed without error after the relaunch; omitted otherwise. The `session.updated` summary carries it too. |
+| `costUsd` | number? | The CLI's own cost estimate (informational on a Max subscription), summed over the agent processes of a relaunched session. |
 | `turns` | number | Completed turns. |
 | `lastText` | string? | Last 400 characters of assistant text or turn result — a cheap sidebar preview. |
 | `pendingQuestion` | object? | `{toolUseId, questions}` when an `AskUserQuestion` is awaiting a reply. |
@@ -501,6 +504,16 @@ Lot; every other field predates it.
 | `contextFrom` | string? | **Lot 6a.** Gateway session id this session's prompt was chained from, when the launch requested it. Absent on every record written before Lot 6a. |
 | `chainDepth` | number? | **Lot 6a.** Number of chained hand-offs behind this session; absent/omitted when the session was not chained, starts at 1 for a direct chain (parent depth + 1). Absent on every record written before Lot 6a. |
 | `headless` | bool? | `true` when the session never relays a permission prompt; omitted otherwise. A resume of the session inherits it. |
+
+**Session storage.** Sessions live in the `sessions` table of `<state dir>/state.db`; the JSON `data`
+column holds the record without `prompt` and `inputs`, which are written once into `session_cold`
+(keyed by `sessions.num`) and joined back when one session is read. `GET /api/sessions` does not read it: its rows carry `prompt: ""` and no `inputs`; `GET /api/sessions/:id` carries both.
+`session_cold.request` holds the start request (environment and MCP servers included, without the prompt and inputs) of a free-standing session so a restart can relaunch it; it is set to `NULL` in the write that makes the session final, is never returned by any endpoint, and is dropped with the row at the purge.
+`transitions` journals every status change as `(kind, entity, seq, event, to_state, at_ms)` with
+integer codes (kind 1 is a session, `entity` is the `sessions.num`); the `from` state is the previous
+row's `to_state`. A final session that ended over `gateway.detail_retention_days` ago (default 30; `0` never purges; read at each purge pass, so a change applies at the next pass) and is not pinned loses its `session_cold`
+row, its journal and its `sessions/<id>.events.jsonl` in the purge loop that runs after recovery (200 sessions at most
+per batch); its summary row stays, with an empty prompt, no inputs and no events.
 
 **Compatibility rule.** Every field is either required-since-day-one or carries a serde default
 (`#[serde(default)]` / `Option`), so a JSON file written before this Lot still deserializes into a
@@ -605,7 +618,7 @@ doing exactly what it says. `prompt` is a required `String` and the only free-te
 non-empty on those older records, and it is deliberately not searched: this is an assumed trade-off,
 not an oversight, since a multi-kilobyte prompt's substring matches would be dominated by boilerplate
 and return everything while meaning nothing. A client that needs to search free text should filter
-client-side instead, over `prompt` and/or the truncated `lastText` preview from the listed records.
+client-side instead, over the truncated `lastText` preview from the listed records (their `prompt` is empty).
 
 ### `POST /api/sessions`
 
@@ -621,13 +634,17 @@ registered project, `400` for any other validation failure (e.g. missing `templa
 before any spawn; an invalid value returns `400 {"error": "..."}`, and for the two enums the error
 names the allowed values:
 
-- `permissionMode` — one of `default | acceptEdits | bypassPermissions | plan`.
+- `permissionMode` — one of `ask | accept_edits | plan | auto | bypass | deny_unlisted`; the legacy spellings are accepted ([Permission modes](#permission-modes)).
 - `effort` — one of `low | medium | high | xhigh | max`.
 - `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
   `claude-sonnet-5` and `claude-opus-4-1` pass; `&`, `|`, `^`, `<`, `>`, `"`, `%`, spaces and
   newlines are rejected.
 - `provider` — optional agent provider id overriding the config default for this launch; an id
-  unknown to the providers config fails the launch with `400`.
+  unknown to the providers config fails the launch with `400`. A provider [alias](providers.md#claude-aliases)
+  is selected like any id (`aidp gateway start --provider <id>`); the session record, its events and the
+  API carry that id, and a launch whose `env_from` variable is unset fails naming the variable.
+  `auto` lets the [routing matrix](providers.md#automatic-routing) choose when the launch really
+  starts (a queued one is routed when it replays); the session record carries the chosen id, never `auto`.
 - `resumeFrom` — the stored claude session id it resumes is checked against the same allow-list.
 - `503 {"code": "config"}` — the `aidp` binary cannot be resolved (invalid `AIDP_BIN`, or no
   current executable). The launch is refused before anything is queued or spawned; see
@@ -695,7 +712,7 @@ vault root. It is read from the daemon's environment on each resolution.
 unsaved work is saved under `refs/aidp-wip/scratch-<name>-<sha12>`, then the worktree is removed.
 
 **External resume.** `{"resumeFrom": "<transcript id>", "external": true}` looks the id up among the
-project's Claude transcripts (see `GET /api/projects/:id/claude-sessions`) and spawns `--resume <id>`.
+project's provider transcripts (see `GET /api/projects/:id/external-sessions`) and spawns `--resume <id>`.
 `400` if `resumeFrom` is missing, `404` if the id is unknown.
 
 **Read-only plan lane.** Sessions with `permissionMode: "plan"` are admitted on a separate lane that does
@@ -719,16 +736,18 @@ Body `{roots?: string[]}`. Registers every git repository directly under each ro
 folders holding the registered checkouts), then the vault repos whose working copy is found. Idempotent.
 Answers `200 {roots, scanned, added: Project[], already, unresolved: string[]}`.
 
-### `GET /api/projects/:id/claude-sessions`
+### `GET /api/projects/:id/external-sessions`
 
-Claude Code transcripts on disk for the project, as
-`[{"id", "firstPrompt", "modified"}]`. `404` for an unknown project. Feeds the `external` resume above.
+Provider transcripts on disk for the project, as
+`[{"id", "firstPrompt", "modified", "provider"}]`. `provider` is the id of the provider that stored it.
+`/api/projects/:id/claude-sessions` is a kept alias answering the same body. `404` for an unknown project. Feeds the `external` resume above.
 
-### `GET /api/claude-sessions`
+### `GET /api/external-sessions`
 
-Every interactive Claude Code session stored on this machine (`~/.claude/projects/*/*.jsonl`), across all
+Every interactive provider session stored on this machine (Claude Code: `~/.claude/projects/*/*.jsonl`), across all
 folders, newest `modified` first, as
-`[{"id", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
+`[{"id", "provider", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model"}]`.
+`/api/claude-sessions` is a kept alias answering the same body.
 `gitBranch`, `started`, `costUsd` and `model` may be `null`; `modified` is the file mtime. Headless sessions
 (`entrypoint: "sdk-cli"`), sub-agent transcripts (`isSidechain`, sub-directories) and files without a user
 record are left out. Only the head and the last line of each file are read, and results are cached by path,
@@ -766,13 +785,27 @@ Interrupts the current turn without ending the session (stream-json control requ
 
 Kills the process tree and marks the session `cancelled`. `409` if not running.
 
+### Permission modes
+
+Every `permissionMode` field, CLI flag and YAML key takes the neutral name; the legacy spelling is
+accepted everywhere and stored legacy values keep loading. Records, events and CLI output emit the neutral name.
+
+| Neutral name | Legacy alias | Claude `--permission-mode` | Meaning |
+|---|---|---|---|
+| `ask` | `default` | `default` | Every tool call the allowlist does not cover is relayed to the user. |
+| `accept_edits` | `acceptEdits` | `acceptEdits` | File edits are accepted; other tools still ask. |
+| `plan` | `plan` | `plan` | Read-only planning; nothing is written or run. |
+| `auto` | `auto` | `auto` | Unattended; the provider's own policy decides each call. |
+| `bypass` | `bypassPermissions` | `bypassPermissions` | Every tool call is allowed. |
+| `deny_unlisted` | `dontAsk` | `dontAsk` | Only allowlisted calls run, anything else is denied; nobody is asked. |
+
 ### `POST /api/sessions/:id/resume`
 
-Starts a **new** session that resumes the given one's `claudeSessionId` (`--resume`). Body:
+Starts a **new** session that resumes the given one's `providerSessionId`. Body:
 `{"prompt"?, "origin"?, "autoClose"?, "permissionMode"?, "maxBudgetUsd"?}` — every field optional;
 `prompt` defaults to `"Continue the pipeline from where it stopped."`. `404` if the parent session
 is unknown; `400` if `start()` fails for any other reason (e.g. the parent never produced a
-`claudeSessionId`).
+`providerSessionId`).
 
 ### `PATCH /api/sessions/:id` — Lot 1a
 
@@ -932,7 +965,7 @@ be replayed from later, by the CLI or the viewer.
 | `templateId` | string | **Required.** |
 | `target` | string? | Pipeline target. |
 | `inputs` | object? | Decided pipeline inputs. |
-| `permissionMode` | string? | Falls back to `"default"` at start time when absent. |
+| `permissionMode` | string? | Falls back to `"ask"` at start time when absent. |
 | `model` | string? | |
 | `effort` | string? | |
 | `createdAt` / `updatedAt` | string | ISO timestamps. |
@@ -1219,8 +1252,35 @@ route, then the template's `model:`. The stage ids are `prepare`, `plan`, `imple
 ## Queue endpoints — Lot 4a
 
 The daemon runs at most one session per registered project, keyed on `projectId`; a launch that
-arrives while that project is busy becomes a queue entry instead of a session, and the
-highest-priority entry starts automatically when the running session ends.
+arrives while that project is busy becomes a session with status `queued` and a queue entry of the
+same id, and the highest-priority entry starts automatically when the running session ends: that
+same session goes `starting`, then `running`, and `session.dequeued` carries its id as both
+`queueId` and `sessionId`. The queue is stored in the state database (`session_queue`), survives a
+daemon restart (a queued session is never orphaned) and imports a legacy `queue.json` once. A launch
+that fails at dequeue leaves the session `failed`, its error in `lastText`.
+
+### Restart and automatic resume
+
+A clean stop (a gateway shutdown) kills every agent and waits for its exit. A session that
+nothing else owns then goes back to `queued` under the same id, with its stored start request as the
+queue entry, and `session.updated` carries `status: "queued"` and `resumed: true`. The next start
+relaunches it through the normal queue: `queued`, `starting`, `running`, with `session.started` and
+`session.dequeued` (`reason: "started"`). The provider is asked to resume its own session id; no prompt
+is sent, so the agent waits for the next message. A launch that cannot start (the workspace is gone)
+ends the session `failed`, the reason in `lastText`.
+
+A session resumes only when all of these hold:
+
+- it is a prompt session launched with origin `ui` and not auto-closing or headless, with no `automationId`, `automationRunId` or `workflowRunId`; runs, flows, automations, `pr-fix`, the dispatcher and one-shot launches stay owned by their own recovery and end `orphaned`;
+- it was `starting`, `running` or `waiting_user`, never `cancelling`, its agent was killed by the stop itself (one that exited on its own, or whose stream ended with no exit, is not relaunched), and `resumed` is false: a relaunched session is not relaunched again until it completed a turn;
+- its `maxBudgetUsd`, when set, is not spent: the relaunch passes what is left, and the relaunched agent starts with the permission mode the previous one reported when it is known;
+- its provider reports `resume`, the record has a `providerSessionId` and the provider accepts it;
+- its project and workspace directory still exist, and the stored start request is readable.
+
+The workspace is reused as it was. A busy workspace or a full `maxLiveSessions` keeps the session
+`queued` until a slot frees. A session relaunched and stopped again before it completed a turn ends `orphaned`. Cancelling a queued session that already ran ends it `cancelled` and keeps its record; only an explicit delete removes it. A boot
+that finds a session still `running` or `waiting_user` (the daemon crashed) orphans it: nothing proves
+its agent process is gone, so it is never relaunched.
 
 A queue entry:
 
@@ -1233,7 +1293,8 @@ A queue entry:
 ### `POST /api/sessions`
 
 Unchanged request shape, but the response now returns **either** a session record **or** a queue
-entry — always `200` in both cases, distinguishable by `status == "queued"`. Both shapes carry
+entry — always `200` in both cases, distinguishable by `status == "queued"`; the entry's `id` is
+the id of the queued session, readable at `GET /api/sessions/:id`. Both shapes carry
 `id`, `projectId`, `projectName`, `templateId`, `target`, which is what existing clients already
 read, so a client that ignores `status` keeps working for the non-queued path unchanged. The
 request body accepts a new optional `priority` (integer, default `0`); it is carried on the queue
@@ -1251,14 +1312,17 @@ for that project. Returns the updated entry. `404` (`"queue entry not found"`) o
 
 ### `POST /api/queue/:id/cancel`
 
-Drops the entry. Returns `{"ok": true}`. Same `404` (`"queue entry not found"`) on an unknown id.
+Drops the entry and deletes its never-started session with every row it has. Returns `{"ok": true}`;
+`DELETE /api/sessions/:id` and a cancel of the session id do the same. Same `404` (`"queue entry not found"`) on an unknown id.
+A failed database delete leaves the entry queued and answers `500`. `DELETE /api/sessions/:id` on a session that is starting answers `404`.
 
 ### `GET /api/gateway/status`
 
 `capabilities.safeHumanRejection` certifies that rejection stops progression, Retry asks again and Skip cannot bypass the rejection.
 `capabilities.externalActions` certifies the [external executor](#external-executor): `GET /api/flows/:key/external` and `POST /api/flows/:key/external/:jobId/result`.
 `capabilities.externalAgents` certifies the [agent jobs](#agent-jobs-run-by-a-host): `policy.externalAgents`, the `agent` items of the external listing, and the claim, heartbeat and result routes for them.
-The first two are `true` from runtime `7.5.11`, `externalActions` from runtime `7.5.12`, `externalAgents` from runtime `7.5.16`. Hosts must check the actual pinned gateway; missing flags are unsupported.
+`capabilities.providerSettings` certifies the [provider settings routes](#provider-settings--apisettingsproviders). Hosts key on this flag, never on the version number.
+The first two are `true` from runtime `7.5.11`, `externalActions` from runtime `7.5.12`, `externalAgents` from runtime `7.5.16`, `providerSettings` from runtime `8.0.0`. Hosts must check the actual pinned gateway; missing flags are unsupported.
 
 
 Gains `sessions.queued` — the total queue depth across every project — alongside the existing
@@ -1422,7 +1486,7 @@ Pure liveness probe, answered from memory: no disk access, no subprocess, no loc
 Same auth rules as every other route.
 
 ```json
-{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "7.14.0" }
+{ "ok": true, "uptimeSec": 3600, "startedAt": "<iso>", "version": "8.0.0" }
 ```
 
 ### `GET /api/diagnostics`
@@ -1445,6 +1509,7 @@ operator checking it is expected to be on loopback.
     "issues": ["mismatch", "older_than_running"]
   },
   "providers": [{ "id": "claude", "program": "claude", "found": true, "version": "<string or null>" }],
+  "providerLogin": { "<providerId>": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" } },
   "claudeLogin": { "state": "ok|expired|unknown", "source": "probe|turn_end|none", "detail": "…", "checkedAt": "<iso>" },
   "stateDir": { "path": "…" },
   "sessions": { "running": 1, "orphaned": 3 },
@@ -1465,9 +1530,11 @@ operator checking it is expected to be on loopback.
 | `doctor` | object | `{ok, checks, failing[], error}` — parsed from shelling out to `<current_exe> doctor --format json-compact`, whose stdout is still parsed even though `aidp doctor` exits `6` (negative verdict, see [exit codes](exit-codes.md)) whenever a check fails. `fn doctor` is private to the bin crate, so an in-process call is impossible. |
 | `aidpBinary` | object | `{ok, path, modifiedAt, runningPath, runningModifiedAt, issues[]}`: the first `aidp` on `PATH` compared with the running daemon binary. `modifiedAt` and `runningModifiedAt` are RFC 3339 strings or `null`; `path` is `null` when no `aidp` is on `PATH`. `issues` holds the slugs `absent`, `target_build`, `mismatch`, `older_than_running` and `older_than_sources`, the same ones the `aidp_on_path` doctor check reports. Distinct from the `aidpBin` string of the status payload, which is unchanged. A failing `aidp_on_path` already makes `doctor.ok` false, so the top-level `ok` needs no extra term. |
 | `providers` | array | One row per configured agent provider: `{id, program, found, version}`. `found` is false when the program is not on `PATH`; `version` is the `--version` output or `null`. See [providers.md](providers.md). |
+| `providersConfig` | object | `{ok, error}`: `ok` is false, and the top-level `ok` with it, when `providers` or `routing` of `config.json` could not be read; `error` is the parse error. |
 | `hooks.webhooksEnabled` | bool | `AIDP_HOOK_TOKEN` is set. |
 | `hooks.hooksInstalled` | bool | Read from doctor's own `hooks_installed` check. |
-| `claudeLogin` | object | Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
+| `providerLogin` | object | The default provider's login block under its provider id (same shape as `claudeLogin`). |
+| `claudeLogin` | object | Same block as `providerLogin`, kept for older clients. Resolved by probing `claude auth status` and, failing that, by scanning the 20 most recent sessions for the newest `turn_end` event with `isError: true` whose text looks like an authentication failure. An inconclusive probe yields `"unknown"`, never `"expired"`. |
 | `stateDir.path` | string | The state directory. Its size is no longer computed. |
 | `sessions.running` / `sessions.orphaned` | number | Live count and count of `running`-at-boot records not yet cleaned up. |
 | `auth.uiTokenConfigured` | bool | Whether `AIDP_UI_TOKEN` is set. |
@@ -2321,7 +2388,7 @@ The daemon executes a v7 run itself, one stage per session, with no Claude Workf
 | Route | Body | Answer |
 |---|---|---|
 | `POST /api/runs` | `{projectId, templateId, inputs, target?, workspace?, provider?, providerByRole?, autonomous?, autoApproveGates?, vault?, noVault?}` | `201 {runId}`. `workspace` is the absolute directory the run works in (the project checkout when absent); a relative one is `400`. `providerByRole` maps agent roles to provider ids, before falling back to `provider`. |
-| `GET /api/runs/:id` | | The run: status, stages, current gate |
+| `GET /api/runs/:id` | | The run: status, stages, current gate. A final run older than the retention period adds `detailPurged: true` and an empty `request`; `cancel`, `retry`, `skip` and `approve` on it answer `409` |
 | `GET /api/runs/:id/files` | | `200` bare array `[{ path, size, kind, stage }]` of every regular file under the run directory, recursive. `path` is relative to the run directory and `/`-separated, `kind` is `md`, `json`, `png`, `gif` or `other` (by extension), `stage` is the first directory of the path (`""` for a file at the root). Sorted by `stage` then `path`, capped at 2 000 entries; symbolic links are skipped. `404` unknown run. |
 | `GET /api/runs/:id/files/*path` | | `200` the raw file, read-only. `Content-Type` from the UI MIME table (plus `text/markdown` for `.md`, `text/plain` for `.yaml`/`.yml`), `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `404` for a missing file, a directory, `..`, an encoded separator, a drive mark, or a path crossing a symbolic link; `413` above 20 MiB. |
 | `POST /api/runs/:id/cancel` | | `200 {ok: true}` |
@@ -2369,6 +2436,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `session.workflow_progress` | `{sessionId, runId, phase, agent, label, status, ts}` | **`runId` is the Workflow run id** (e.g. `wf_b0f2b915-acb`) — the same string the stored run state stores as `workflow_run_id` and that a resume passes as `resumeFromRunId`, prefix included. `agent` is the Workflow runtime's agent id; `label` and `phase` are the stage label and phase when the journal carries them, `null` otherwise — and they frequently are null: measured over 280 real runs, only 262 of 2425 `started` journal lines carry `label`/`phase`, and a hand-authored Workflow script (not an aidp run) has no aidp-shaped phase at all, so a consumer must render a null phase, not assume one. `status` is `started`, or the sub-agent reply's `status` on completion (`completed` / `needs_review` / `blocked`), or the literal string `result` when the journal's result payload carries no status string, or `failed`; the sub-agent's full reply envelope is deliberately **not** forwarded — real result lines run 800-4500 bytes. The watcher starts at the Workflow tool result, not the tool call (which returns in about 0.1s), and stops at session end; a resume that re-launches the same run id does not start a second watcher. Computed on a detached thread, a 2-second incremental read of the run's `journal.jsonl`, so it never slows the session transport — the same discipline as `session.changes` and `session.run`. **New event name matching the existing `session.*` glob**: any automation subscribed to `session.*` (see `automations.rs::pattern_matches`) starts firing on it too, and will see its trigger rate rise — about 17 events per pipeline run, spread over tens of minutes, more than `session.run`, far less than a per-line firehose, and not enough to meaningfully shorten the 500-entry `Bus::recent` catch-up ring (`bus.rs`). |
 | `session.ended` | summary + `exitCode`, `costUsd`, `turns`, `lastText`, `usage` | The process exited. |
 | `gateway.rate_limit` | `{status, fiveHour, sevenDay, isUsingOverage}` | Subscription utilization changed. |
+| `routing.decided` | the `decision` line of `routing-decisions.jsonl` | A launch routed by `auto` is about to start. |
 | `preset.saved` | `{presetId, name}` | **Lot 1a.** Emitted by `POST /api/presets` (create or update). |
 | `automation.saved` | `{automationId, name, enabled}` | An automation was created/updated. |
 | `automation.run` | `{automationId, name, runId, status, reason, sessionId?, note?}` | An automation fired. |
@@ -2376,7 +2444,7 @@ so an automation on `session.*` starts seeing `session.updated` the moment this 
 | `automation.skipped` | `{automationId, name, trigger, skipped}` | The scheduler found a due automation whose previous scheduled run is still in flight and did not start a second one. `trigger` is `cron`; `skipped` is `"already running"`. See [Automation endpoints](#automation-endpoints--lot-3a). |
 | `overflow` | `{stream, sessionId, capacity}` | An SSE client stopped reading and its stream was closed (see [Concurrency and resource bounds — LOC-29](#concurrency-and-resource-bounds--loc-29)). `stream` is `events` (`GET /api/events`, `sessionId` is `null`) or `session` (`GET /api/sessions/:id/stream`); `capacity` is the frame buffer size, `256`. Emitted once per closed stream. |
 | `webhook.received` | `{automationId, name}` | `POST /api/hooks/:id` matched an automation. |
-| `session.queued` | `{queueId, projectId, projectName, templateId, target, priority, queuedAt, origin}` | **Lot 4a.** Emitted when `POST /api/sessions` enqueues instead of starting. |
+| `session.queued` | `{queueId, projectId, projectName, templateId, target, priority, queuedAt, origin}` | **Lot 4a.** Emitted when `POST /api/sessions` enqueues instead of starting; `queueId` is the new session's id. |
 | `session.dequeued` | `{queueId, projectId, reason}` | **Lot 4a.** `reason` is `started` \| `cancelled` \| `failed`. Carries `sessionId` when `reason` is `started` and `error` when it is `failed`. |
 | `sessions.purged` | `{count, sessionIds}` | **Lot 5a.** Emitted by `POST /api/health/cleanup`. |
 | `ticket.created` | ticket record | **Lot 9a.** Emitted when `POST /api/tickets` creates a local ticket. |
@@ -2644,10 +2712,9 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **No CLI verb was added for automations in this Lot.** `POST /:id/run`, `POST /:id/test`,
   `GET /:id/runs` and `GET /automation-runs` are HTTP-only; the CLI verbs section above is
   unchanged.
-- **A queued launch is not a session.** No `SessionRecord`, no id in the session index, and above
-  all nothing in the live map — `running_count()` stays honest and no existing consumer that
-  filters on `status` had to be audited. The consequence for the viewer is that a queued launch
-  appears in `GET /api/queue`, not in `GET /api/sessions`.
+- **A queued launch is a session with status `queued`.** Its id is the queue entry's id, it appears in
+  `GET /api/sessions` and the session index, and it is never in the live map: `running_count()` and
+  the workspace admission ignore it.
 - **The queue lives inside `SessionManager`, not on the HTTP `App`.** `start()` stays the single
   entry point and decides under one admission mutex, so there is no check-then-spawn race between
   the route and the manager.
@@ -2704,7 +2771,7 @@ unresolves it. It prints `{thread_id, replied, unresolved}`.
 - **`contextFrom` is offered on `Action::Launch` only, not on `Action::Prompt`.** A prompt action
   replies into a session that is already running; chaining injects context into a session's
   *opening* prompt, which only a launch has.
-- **The dispatcher never writes `queue.json`.** Its only write on that file is cancelling its own
+- **The dispatcher never writes the queue.** Its only write is cancelling its own
   entry after losing an admission race — everything else about the queue stays `queue::admit`'s job
   (see [Queue endpoints — Lot 4a](#queue-endpoints--lot-4a)).
 - **The dispatcher does not reimplement one-session-per-project.** `queue::admit` already owns that
@@ -2936,6 +3003,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
   "gateway": {
     "action_timeout_seconds": 300,
     "agent_job_timeout_minutes": 90,
+    "detail_retention_days": 30,
     "git_push_timeout_seconds": 900,
     "max_live_sessions": 32,
     "max_open_streams": 64,
@@ -2979,7 +3047,7 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 }
 ```
 
-`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` when the update changed a `network.*` field (read only when the daemon starts) or `agents.embedding_model` (held by the running embedding service): restart the daemon. The settings are installed at once after the write; a manual edit of `config.yaml` is picked up at the next dispatcher tick, and an invalid file keeps the last valid system settings. `system` in the answers is the effective value: the file passed through the accessors, so a stored `max_live_sessions: 0` reads `1`. `unknown` lists the keys of the system sections of `config.yaml` that no setting has (`["gateway.max_live_sesions"]`, `[]` when none); they are ignored and logged once per edit. The `programs` section is read-only over HTTP: a `PUT` whose `programs` values differ from the current ones is refused with `400`, one issue per key at path `programs.<key>` and message `read-only over HTTP: edit config.yaml` (an unchanged `programs` object may be echoed back). Values are validated before anything is written, `400` with path `<section>.<field>`: every number must be finite and >= 0 (`memory.source_weights.*` included), at least its minimum, refused with `must be at least <min>`, and at most its maximum, refused with `must be at most <max>` (see `limits`); `memory.markdown_overlap_chars` must be smaller than the `markdown_max_chars` of the merged result, refused at path `memory.markdown_overlap_chars` with `must be smaller than markdown_max_chars`; `doctor_tuning.min_confidence`, `memory.mmr_lambda` and `memory.dedup_similarity` must lie in 0..=1; `agents.pr_fix_model` and `agents.distill_model` must be non-empty, without whitespace or control characters and must not start with `-`; `agents.embedding_model` follows the same rules and is a folder name: no `/`, `\`, `:`, and not `.` or `..`. `programs.*` apply to every git / gh / powershell spawn of the daemon and the CLI, at the next apply of `config.yaml`; they are read-only over HTTP and there is no integrity boundary against a process that can write the state directory. Every CLI command applies the vault's settings early (from `AIDP_VAULT` or the `~/.aidp/config.json` pointer); `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`. `GET` and the `PUT` answer carry a third object `limits`, shaped like `system` with `{ "min": <n>, "max": <n> }` in place of every numeric field (text fields and `programs` are absent), e.g. `"limits": { "gateway": { "action_timeout_seconds": { "min": 5, "max": 604800 } }, "agents": { "hook_deadline_seconds": { "min": 1, "max": 30 } }, "memory": { "source_weights": { "ticket": { "min": 0.0, "max": 1000.0 } } } }`. Minimums: 1, except `memory.max_file_bytes` 65536, `memory.markdown_max_chars` / `code_max_chars` / `hook_max_chars` 200, `memory.busy_timeout_ms` 100, `memory.vector_cache_max_bytes` 1048576, `network.connect_timeout_seconds` 2, `network.read_timeout_seconds` / `write_timeout_seconds` 5, `network.long_read_timeout_seconds` 30, `gateway.action_timeout_seconds` / `git_push_timeout_seconds` / `unity_refresh_timeout_seconds` 5, `agents.distill_timeout_seconds` 5; 0 for the two retry counts, `markdown_overlap_chars`, ratios and weights. Maxima: `*_seconds` 604800 (`agents.hook_deadline_seconds` 30), `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500, counts 10000, `*_chars` / `*_bytes` 1099511627776, weights 1000; a stored value above its maximum is clamped when read.
+`PUT` body: `{ "system": { "<section>": { "<field>": <value> } } }`. It is a partial update: every section and every field is optional, and a field that is absent keeps its current value (the body is merged, field by field, into the settings in force; `source_weights` merges per weight). An unknown section or field, or a body that is not `{ "system": {...} }`, is refused with the `400` shape above, the `path` being the dotted key (`network.nope`); a value of the wrong type is refused with one issue at path `system` carrying the decoder's message. Only the sections whose content changed are written to `config.yaml` (they replace the section in place and lose comments inside it; the other keys, `dispatcher` and `budget` included, are not touched). The new values are loaded at once and are read at use time by the daemon, so most need no restart. `reloadRequired` is `true` when the update changed a `network.*` field (read only when the daemon starts) or `agents.embedding_model` (held by the running embedding service): restart the daemon. The settings are installed at once after the write; a manual edit of `config.yaml` is picked up at the next dispatcher tick, and an invalid file keeps the last valid system settings. `system` in the answers is the effective value: the file passed through the accessors, so a stored `max_live_sessions: 0` reads `1`. `unknown` lists the keys of the system sections of `config.yaml` that no setting has (`["gateway.max_live_sesions"]`, `[]` when none); they are ignored and logged once per edit. The `programs` section is read-only over HTTP: a `PUT` whose `programs` values differ from the current ones is refused with `400`, one issue per key at path `programs.<key>` and message `read-only over HTTP: edit config.yaml` (an unchanged `programs` object may be echoed back). Values are validated before anything is written, `400` with path `<section>.<field>`: every number must be finite and >= 0 (`memory.source_weights.*` included), at least its minimum, refused with `must be at least <min>`, and at most its maximum, refused with `must be at most <max>` (see `limits`); `memory.markdown_overlap_chars` must be smaller than the `markdown_max_chars` of the merged result, refused at path `memory.markdown_overlap_chars` with `must be smaller than markdown_max_chars`; `doctor_tuning.min_confidence`, `memory.mmr_lambda` and `memory.dedup_similarity` must lie in 0..=1; `agents.pr_fix_model` and `agents.distill_model` must be non-empty, without whitespace or control characters and must not start with `-`; `agents.embedding_model` follows the same rules and is a folder name: no `/`, `\`, `:`, and not `.` or `..`. `programs.*` apply to every git / gh / powershell spawn of the daemon and the CLI, at the next apply of `config.yaml`; they are read-only over HTTP and there is no integrity boundary against a process that can write the state directory. Every CLI command applies the vault's settings early (from `AIDP_VAULT` or the `~/.aidp/config.json` pointer); `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. The answer is `200` with the same body as `GET` plus `reloadRequired` and `changed`; a change publishes `settings.changed` with `{ "section": "system" }`. `GET` and the `PUT` answer carry a third object `limits`, shaped like `system` with `{ "min": <n>, "max": <n> }` in place of every numeric field (text fields and `programs` are absent), e.g. `"limits": { "gateway": { "action_timeout_seconds": { "min": 5, "max": 604800 } }, "agents": { "hook_deadline_seconds": { "min": 1, "max": 30 } }, "memory": { "source_weights": { "ticket": { "min": 0.0, "max": 1000.0 } } } }`. Minimums: 1, except `memory.max_file_bytes` 65536, `memory.markdown_max_chars` / `code_max_chars` / `hook_max_chars` 200, `memory.busy_timeout_ms` 100, `memory.vector_cache_max_bytes` 1048576, `network.connect_timeout_seconds` 2, `network.read_timeout_seconds` / `write_timeout_seconds` 5, `network.long_read_timeout_seconds` 30, `gateway.action_timeout_seconds` / `git_push_timeout_seconds` / `unity_refresh_timeout_seconds` 5, `agents.distill_timeout_seconds` 5; 0 for the two retry counts, `gateway.detail_retention_days` (0 never purges; read when the daemon starts, so a change applies at the next start), `markdown_overlap_chars`, ratios and weights. Maxima: `*_seconds` 604800 (`agents.hook_deadline_seconds` 30), `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500, counts 10000, `*_chars` / `*_bytes` 1099511627776, weights 1000; a stored value above its maximum is clamped when read.
 
 ### `GET /api/settings/routing`
 
@@ -2998,6 +3066,108 @@ Token amounts are integers on read. `PUT` accepts an integer or text such as `"3
 ```
 
 Keys that are unset are omitted. A rule's `match` takes `component`, `label`, `epic`, `key_prefix`, `summary_regex`, `issuetype` (texts) and `labels`, `keywords` (non-empty lists of texts); it must set at least one. A rule names its target as `service`; `route` is accepted as a synonym on `PUT` but never both, and the answer always says `service`. A `repos` entry takes `template`, `flow` (non-empty texts), `track` (`quick`, `standard`, `deep`, `bug`) and `route` (`code`, `art`, `map`, `doc`, `audio`). `defaults` takes `track`. A `PUT` section replaces the stored one as a whole: send the full `rules` list or the full `repos` map. Unlike the tolerant loader, which drops a bad rule with a warning, `PUT` refuses it.
+
+## Provider settings — `/api/settings/providers`
+
+These routes read and write the `providers` and `routing` keys of `~/.aidp/config.json` (see [providers.md](providers.md)): the agent providers and the automatic routing matrix. They are not the ticket `routing` section above. `GET /api/gateway/status` advertises them as `capabilities.providerSettings`. Bodies are camelCase, except the rule conditions in `routing.rules[].when`, which keep the snake_case keys of the config file (`roles`, `tiers`, `kinds`, `templates`, `stages`, `min_prompt_chars`, `max_prompt_chars`, `keywords`); an absent condition is omitted.
+
+- `claude` is always the first provider, with `builtin: true`, even with no entry. The other providers follow sorted by id. `fake`, the test provider, is never listed.
+- A literal `env` variable is a secret when its name contains `TOKEN`, `KEY`, `SECRET`, `PASS`, `AUTH`, `CRED` or `COOKIE`, or holds the word `PAT` between underscores (any case). A secret is returned as `{ "set": true, "value": null }`: its value never leaves the daemon, neither in a reply, an event nor a log. A secret value is accepted from a loopback peer only (`secretsWritable`): the daemon speaks plain HTTP, so from any other address a `PUT` carrying a `value` for a secret variable answers `403 { "code": "secret_from_remote" }` and writes nothing; `keep: true` is accepted from anywhere.
+- `envFrom` links a child variable to the name of a variable of the daemon's environment, read at each launch. Names are not secrets, but the link decides which daemon variable a child receives: see the next point. `defined` tells whether the daemon's environment holds the source (never its value); it is sent to a loopback peer only. Prefer `envFrom` for tokens.
+- What a provider runs, and with which environment, is changed from the daemon PC only. From a non-loopback peer a `PUT` that differs from the stored config in the existence of a provider, its `runner`, `program`, `args`, any `env` entry (name or value), any `envFrom` entry or `unenforcedRules` answers `403 { "code": "execution_from_remote" }` naming the first path at fault (`providers.free.env.ANTHROPIC_BASE_URL`) and writes nothing; `keep: true` and an unchanged field are accepted. `models`, `default` and the whole `routing` matrix stay editable from anywhere. `args` is optional on input: a body that leaves it out keeps the stored one. To a non-loopback peer the `GET` hides `envFrom[].defined` and every provider `version`, shows each `args` item as `"…"` and masks the `user:password@` part of a URL in an `env` value; `program` and `found` stay visible. `secretsWritable` is true when the peer may do all of this (the name is kept for compatibility). "Loopback" is the TCP peer address, never a header, and a loopback peer whose `Host` is not this machine (or an allowed origin) counts as remote. A reverse proxy or tunnel running on the daemon host makes every remote request look local: it must not front this API.
+- The guards of the other routes apply: read-only mode (`403`), the Origin check and the UI token. The routing preview is the one exception to read-only mode, as it writes nothing.
+- A `config.json` that is not valid JSON, or whose `providers` or `routing` the daemon refuses, answers `409 conflict` to `GET`; a `PUT` leaves an unreadable file alone (`409`).
+- `config.json.bak` is a copy of the previous file, secrets included: it has the same exposure as `config.json`.
+
+### `GET /api/settings/providers`
+
+```json
+{
+  "default": "claude",
+  "tiers": ["fable", "opus", "sonnet", "haiku"],
+  "runners": ["claude", "gemini"],
+  "providers": [
+    { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
+      "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
+      "onSubscription": true, "found": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
+    { "id": "free", "builtin": false, "runner": "claude", "program": null, "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [ { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" },
+               { "name": "LEGACY_TOKEN", "secret": true, "set": true, "value": null } ],
+      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREE_LLM_KEY", "defined": true } ],
+      "unenforcedRules": "refuse",
+      "onSubscription": false, "found": true, "version": "2.1.0",
+      "cooldownUntil": "2026-11-27T10:30:00.000Z", "unavailableReason": "cooldown until 1795775400000" }
+  ],
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "rules": [ { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "gemini", "free"] } ],
+    "maxUtilization": 0.95,
+    "cooldownMinutes": 30
+  },
+  "secretsWritable": true
+}
+```
+
+`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `runner` is `null` for a hand-written entry that declares none. `unenforcedRules` is `refuse` or `allow`, the value of the `unenforced_rules` key of the entry (see [Gemini runner](providers.md#gemini-runner)). `maxUtilization` and `cooldownMinutes` always carry the effective value. The view is read from the file; `onSubscription`, the cooldown and the reason come from the running daemon.
+
+### `PUT /api/settings/providers`
+
+Replaces the `providers` and `routing` keys as a whole; every other key of `config.json` is kept. `builtin`, `found`, `version`, `onSubscription`, `cooldownUntil` and `unavailableReason` are ignored on input.
+
+```json
+{
+  "default": "auto",
+  "providers": [
+    { "id": "claude", "models": { "opus": "claude-opus-5-5" }, "args": [], "env": [] },
+    { "id": "free", "runner": "claude", "program": null, "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+               { "name": "LEGACY_TOKEN", "keep": true } ],
+      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREE_LLM_KEY" } ] }
+  ],
+  "routing": {
+    "default": ["free", "claude"],
+    "rules": [ { "name": "heavy", "when": { "tiers": ["opus", "fable"] }, "use": ["claude", "free"] } ],
+    "maxUtilization": 0.95,
+    "cooldownMinutes": 30
+  }
+}
+```
+
+- An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused. `envFrom` and `unenforcedRules` (`refuse` or `allow`) are optional: a body that leaves one out keeps the stored value.
+- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude` or `gemini`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
+- The rest is validated by the loader the daemon itself uses, once: the reserved id `auto`, a built-in id declared with a `runner`, `env` or `envFrom`, the same variable in `env` and `envFrom`, an empty variable name, an unknown `default`, a chain that is empty, names an unknown provider or contains `auto`, a `maxUtilization` outside `(0, 1]`. Such a refusal carries the loader's message under the path `""`, except the routing ones, which carry the field: `routing.maxUtilization`, `routing.default` or `routing.rules.<index>.use`. A `default` that names a provider the body removes is refused this way.
+- The file is written atomically (temporary file and rename, `~/.aidp/` created when missing, permissions kept); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
+- On success the running daemon uses the new config at once, with no restart: new launches, queued launches (resolved when they start), the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. A session already running keeps the provider, the credentials and the process it started with. A queued launch whose provider was removed fails when it starts. A provider the body removes loses its cooldown and rate-limit snapshot; a session of a removed provider is not resumed after a restart. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed. A hand edit of the file is read at the next restart or the next `PUT`.
+- A refused body answers `400` and writes nothing:
+
+```json
+{ "error": "invalid provider settings", "code": "invalid_settings",
+  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini" },
+              { "path": "routing.rules.0.when.colour", "message": "unknown or malformed condition: ..." } ] }
+```
+
+Paths: `providers.<id>.<field>`, `providers.<id>.env.<NAME>`, `providers.<id>.envFrom.<NAME>`, `routing.cooldownMinutes`, `routing.rules.<index>.name`, `routing.rules.<index>.when.<key>`; a blank id is reported as `providers.<index>.id`; a body of the wrong shape and a refusal of the loader are reported under the path `""`.
+
+### `POST /api/settings/providers/route-preview`
+
+```json
+{ "role": "planner", "model": "opus", "kind": "stage", "template": null, "stage": null, "prompt": "" }
+```
+
+Every field is optional: `role` defaults to `executor`, `kind` (`stage`, `session` or `delegation`) to `session`, `model` is the tier the `tiers` condition sees (none when left out). The answer is the decision `aidp agents route` prints, computed with the daemon's live state (config, cooldowns, subscription windows); nothing is started, logged or published.
+
+```json
+{ "rule": "decisions", "chain": ["claude", "free"],
+  "availability": [ { "provider": "claude", "available": false, "reason": "subscription window five_hour at 97%" },
+                    { "provider": "free", "available": true } ],
+  "chosen": "free", "noneAvailable": false }
+```
+
+### `DELETE /api/settings/providers/:id/cooldown`
+
+Ends the cooldown of a provider, in memory and in `provider-cooldowns.json`, and answers `200` with the body of `GET`. A provider with no cooldown is left as it is (`200`); an id that is not `claude` or a configured provider answers `404`.
 
 ## Runtime MCP configurations
 

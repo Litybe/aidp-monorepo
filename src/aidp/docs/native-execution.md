@@ -53,6 +53,16 @@ Each stage is one daemon session: engine `stage`, origin `{kind: run, ref: <run_
 
 On a failed check the stage is relaunched once with the error. The relaunch resumes the failed session (`claude --resume`) and sends only the error and the instruction to rewrite the reply, so the agent does not redo the stage. When the failed session has no known Claude session id, or the resume launch or session fails, the relaunch is a fresh session with the full stage prompt and the error. A second failure marks the stage `failed`. Host-run jobs (`agentExecutor: external`) always relaunch fresh.
 
+A stage routed by `auto` whose session fails on a quota error of its provider is launched once more,
+fresh, on the next available provider of its chain (see [providers.md](providers.md#automatic-routing)).
+The row stays `running` across both sessions: no machine move, the row only counts another attempt and
+another session id, as a repair does. The first session's usage is added to the stage once, a cancel
+between the two ends the run `cancelled` before the second launch, and a stage pinned to a provider,
+a failure that is not a quota error and a second quota error fail the stage as before.
+The relaunch continues in the same worktree from whatever the first attempt left: a quota error on the
+first request means nothing ran, one after completed turns means the work was partly done and the
+next provider continues it (commits, pushes or comments the first attempt made are not undone).
+
 ### The rag tool
 
 When the pipeline sets `settings.knowledge`, every stage session also gets the `rag_search` tool
@@ -61,7 +71,7 @@ When the pipeline sets `settings.knowledge`, every stage session also gets the `
 - the session command line carries a second `--mcp-config` with the server `rag`
   (`{"mcpServers":{"rag":{"command":"<AIDP_BIN>","args":["mcp","rag","--project","<project id>","--daemon-url","<AIDP_GATEWAY_URL>"],"env":{"AIDP_UI_TOKEN":"..."}}}}`),
   not `--strict-mcp-config`: the user's own MCP servers stay available;
-- `mcp__rag__rag_search` is added to `--allowedTools`, so headless (`dontAsk`) sessions can call it;
+- `mcp__rag__rag_search` is added to `--allowedTools`, so headless (`deny_unlisted`) sessions can call it;
 - the tool is read-only: the strict read-only agents (`aidp-*-ro`, `tool_enforcement: strict`) list it in
   their `tools:` allowlist (run `aidp setup agents` again to regenerate them).
 
@@ -73,12 +83,12 @@ use the user's own Claude Code MCP configuration: register the server once with
 
 A stage session runs unattended, so nothing can answer a permission prompt: the daemon never reads `permissions.json` (it only writes it for the autonomous profile) and no component answers claude's permission requests. What a session may do is decided at launch.
 
-- Every stage session is launched with `--permission-mode bypassPermissions` and `--add-dir <run directory>`, so the stage directories stay inside the directories claude may write.
+- Every stage session is launched in the `bypass` mode (Claude `--permission-mode bypassPermissions`) and `--add-dir <run directory>`, so the stage directories stay inside the directories claude may write.
 - claude reports the mode it really runs in. A managed policy can forbid bypass (`permissions.disableBypassPermissionsMode: "disable"`); claude then starts in `default` and denies every write and shell command it cannot prompt for, so a stage ends with `reply.md is missing`.
-- When the reported mode is not the one asked for, the daemon stops that session and relaunches it with `--permission-mode auto`, the unattended mode the managed policy's own `autoMode` rules govern. Every later stage session of the run asks for `auto` directly. The stopped session stays in the session list, `cancelled`.
+- When the reported mode is not the one asked for, the daemon stops that session and relaunches it in the `auto` mode, the unattended mode the managed policy's own `autoMode` rules govern. Every later stage session of the run asks for `auto` directly. The stopped session stays in the session list, `cancelled`.
 - A stage that still fails names both modes in its reason (claude ran the session in one permission mode instead of the other), so the cause is not lost behind the missing reply. `auto` can itself be unavailable (plan, model or administrator setting); the run then fails the same way.
-- The mode claude reported is kept as `effectivePermissionMode` on the session record, next to the `permissionMode` that was asked.
-- A headless run (`headless: true`) asks `dontAsk` when its mode is absent or `default`, and keeps any other explicit mode. It never asks for bypass, so the fallback above never applies; a reported mismatch fails the stage like any explicit mode.
+- The mode claude reported is kept, under its neutral name, as `effectivePermissionMode` on the session record, next to the `permissionMode` that was asked.
+- A headless run (`headless: true`) asks `deny_unlisted` when its mode is absent or `ask`, and keeps any other explicit mode. It never asks for bypass, so the fallback above never applies; a reported mismatch fails the stage like any explicit mode.
 - Headless Claude sessions get a denial note appended to their system prompt (`--append-system-prompt`, after any role persona). It says a denial concerns one exact command, and tells the agent to retry without an `rtk` prefix, split compound commands or use Read, Grep, Glob, Edit or Write before reporting a stage blocked. Interactive sessions do not get it.
 - Headless stage sessions get `--add-dir <run directory> <vault root>`, so knowledge notes and stage artefacts can be read without approval. Under `dontAsk`, `--add-dir` grants read access only: a write to a stage artefact in the run directory or the vault needs an `Edit` allow rule in the Claude settings allowlist; [gateway-api.md](gateway-api.md#host-integration) lists what the host grants. Claude denies any other call, edits included, that its settings allowlist does not grant.
 
@@ -134,13 +144,38 @@ In a Unity project (the workspace contains `ProjectSettings/ProjectVersion.txt`)
 
 ### State and restart
 
-The run state (the `runs` table of the state database, printed by `aidp run show <id> --json`) has the same shape as in workflow mode, plus `mode: "native"`; the daemon's own view of the run sits in the `runs.native` column of the same row. After a daemon restart:
+The run state (the `runs` table of the state database, printed by `aidp run show <id> --json`) has the same shape as in workflow mode, plus `mode: "native"`; the daemon's own view of the run sits in the `runs.native` column of the same row, without its launch `request`, which is kept in the cold row `run_cold` and joined back on every read. Past the retention period a final run loses its detail (`detailPurged: true`), see [run-state.md](run-state.md) "Storage". After a daemon restart:
 
 - a `done` stage is never replayed;
 - an interrupted stage is relaunched once, with a resume instruction;
 - a pending gate stays pending.
 
 The budget guard waits when the token budget is exhausted. It never fails the run.
+
+### Run and stage machines
+
+Every status change of a native run goes through two pure machines (`native_run_machine.rs`, `native_stage_machine.rs`, trait `aidp_fsm::Machine`), applied by `RunStore::transition` for the run and by the stage helpers of `RunStore` for the rows. A move is validated, stored in the `runs` row and appended to the `transitions` journal in one transaction; a refused move changes nothing and logs its code.
+
+| Run event | From | To |
+|---|---|---|
+| `Started` | `pending`, `running`, `waiting_gate` | `running` |
+| `Resumed` (retry, retry-failed, retry-from, skip) | `paused` | `running` |
+| `GateReached` | `running`, `waiting_gate` | `waiting_gate` |
+| `GateApproved` | `waiting_gate`, `running`, `paused` | `running` |
+| `Halted` (a stage failed, a loop did not converge) | `running`, `waiting_gate`, `paused` | `paused` |
+| `Finished` | `running` | `done` |
+| `Failed` (executor error or panic) | `pending`, `running`, `waiting_gate`, `paused` | `failed` |
+| `Cancelled` | `pending`, `running`, `waiting_gate`, `paused` | `cancelled` |
+
+A final run (`done`, `failed`, `cancelled`) refuses every event with `native_run_terminal`; any other refused move is `native_run_event_illegal` (HTTP 409 at the retry, skip, approve and cancel routes). Stage rows follow the same pattern (`native_stage_event_illegal`): `Began` (`pending`, `running` to `running`), `Settled` (`running` to `done`), `Failed`, `Cancelled`, `Skipped`, `Completed` (a loop container), `Reset` (any to `pending`) and `DaemonRestarted` (a `running` row goes back to `pending` once, a second interruption fails it with `interrupted twice`).
+
+Parallel stages and user actions reach the machines at the same time. The walk of a parallel group never crosses a gate (a gated stage is a step of its own), so a gate is only reached by the one thread that runs. A stage failing beside a running sibling pauses the run (`Halted` is legal from `paused`), the sibling goes on and its reply settles normally. `retry`, `retry-failed`, `retry-from` and `skip` refuse a run whose executor still runs (HTTP 409 `still executing`) before they touch a row; once it is idle they reset or skip the rows and apply `Resumed` in one transaction, so a refused move changes nothing. `approve` of a paused run that still holds a pending gate (for instance after a restart, which does not resume `paused` runs) sets the gate approved and the run `running` in one transaction, then starts the executor. A late reply, failure or cancel of a row that was reset or skipped meanwhile is dropped with a warning; its usage still counts. A second cancel of a run the executor just cancelled answers success; one of a run that finished answers 409 `already ended`.
+
+A move that leaves the state as it is (`Reset` of a `pending` row, `Started` of a `running` run) is applied but not journaled.
+
+Journal rows are `(kind, entity, seq, event, to_state, at_ms)` with integer codes: kind `2` is a run (entity `runs.num`), kind `3` a stage row (entity `runs.num * 1048576 + row index in the daemon view`). Status codes, run events (`Started` 1 to `Cancelled` 8) and stage events (`Began` 1 to `DaemonRestarted` 8) are pinned by tests and never renumbered. Deleting a run deletes its journal rows (trigger `runs_journal_cleanup`).
+
+A paused run is reported to its flow as failed on purpose: the flow takes its failure path, and the retried pipeline step resumes the paused run (`resume_paused`) instead of starting over.
 
 ## Autonomy
 
@@ -196,10 +231,10 @@ A run started with `agentExecutor: "external"` launches no session itself. `Disp
 
 | Item | Rule |
 | --- | --- |
-| Storage | One file per job, `<run_dir>/agent-jobs/<seq>.json`. `seq` counts from 1 and is never reused |
+| Storage | One file per job, `<run_dir>/agent-jobs/<seq>.json`, compact JSON, rewritten only when its content changed. `seq` counts from 1 and is never reused. Agent jobs are not in the `transitions` journal: a job has no run-wide integer key |
 | Job id | `agent:<runId>:<seq>` |
-| States | `pending`, `claimed`, `done`, `cancelled` |
-| Lease | A claim lasts 120 seconds. The host renews it every 30 seconds |
+| States | `pending`, `claimed`, `done`, `cancelled`. The `consumed` field of a done job is the machine phase `consumed` (the run thread read the verdict); the file keeps `state: done` and `consumed: true` |
+| Lease | A claim lasts 120 seconds. The host renews it every 30 seconds. The renewed lease lives in memory only: a heartbeat never rewrites the job file, which is written only when the job changes state (publish, claim, deliver, re-pend, fail, cancel, consume). A daemon that restarts gives every job it loads as `claimed` a fresh full lease from the restart instant (already over when the job's time limit has passed): a live host that heartbeats again keeps its job, a dead host is detected one lease after the restart |
 | Expired lease | The job returns to `pending` with `resumed: true`. The next claim appends the resumption note to the prompt. A second expiry fails the job with `host session interrupted twice` |
 | Claim timeout | A `pending` job unclaimed for 30 minutes fails with `no host claimed the job` |
 | Session timeout | A `claimed` job older than `timeoutMinutes` plus ten minutes fails with `host session exceeded its timeout` |
@@ -215,6 +250,21 @@ A run started with `agentExecutor: "external"` launches no session itself. `Disp
 | `timeout` | `session timed out: <reason>` |
 | `rate_limited` | `session rate limited: <reason>`, with the retry delay when sent |
 | `cancelled` | The row ends cancelled |
+
+The transitions are the pure `AgentJobMachine` (`src/agent_job_machine.rs`); `AgentBoard` applies each one under its mutex. A refused move is a `terminal` (cancelled, consumed) or `illegal` refusal with the stable codes `agent_job_terminal` and `agent_job_event_illegal`. A claim token mismatch stays a plain conflict, checked before the machine.
+
+| From | Event | To | Trigger |
+| --- | --- | --- | --- |
+| `pending` | `Claimed` | `claimed` | A host claims the job; `claims` grows by one |
+| `claimed` | `LeaseExpired`, `claims` below 2 | `pending`, `resumed` | The lease ended: the token is cleared and the next claim carries the resumption note |
+| `claimed` | `LeaseExpired`, `claims` 2 | `done`, failed verdict | `host session interrupted twice` |
+| `claimed` | `HostTimedOut` | `done`, failed verdict | `host session exceeded its timeout`, only while the lease is live |
+| `pending` | `NoHost` | `done`, failed verdict | `no host claimed the job` |
+| `claimed` | `Delivered` | `done` | The claiming host posted its result |
+| `pending`, `claimed` | `CancelRequested` | `cancelled` | Run cancel or shutdown; the token is kept so the host's heartbeat answers `cancelRequested` |
+| `done` | `Consumed` | `consumed` | The run thread read the verdict; a second consume changes nothing |
+
+Any other pair is refused. A refused consume is logged and ignored, so it never fails the run. A heartbeat only renews the lease and is not a transition.
 
 The usage of a result is priced like a gateway session, by the tier of the resolved model. `POST /api/runs` never accepts `agentExecutor`. Only a flow launch sets it.
 

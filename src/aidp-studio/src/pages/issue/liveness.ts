@@ -1,5 +1,6 @@
 import type { Tone } from '../../components/ui/classes'
 
+import { isFinal } from '../sessions/sessionState'
 /** Last event younger than this: the agent is working. */
 export const WORKING_MAX_MS = 60_000
 /** Last event younger than this (and older than WORKING_MAX_MS): silent. Older, with a running session: probably stuck. */
@@ -49,7 +50,10 @@ export function livenessOf({ status, awaitingReply, lastEventAt, startedAt, now 
   if (status === undefined) return 'unknown'
   if (status === 'done') return 'done'
   if (status === 'queued') return 'queued'
-  if (status !== 'running') return 'failed'
+  if (status === 'starting') return 'queued'
+  if (status === 'waiting_user') return 'awaiting'
+  if (isFinal(status)) return 'failed'
+  if (status !== 'running') return 'unknown'
   if (awaitingReply) return 'awaiting'
   const started = startedAt ? Date.parse(startedAt) : Number.NaN
   const reference = lastEventAt ?? (Number.isFinite(started) ? started : null)

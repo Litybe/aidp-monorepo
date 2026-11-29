@@ -1,10 +1,11 @@
-use aidp_agents::{AgentEvent, McpConfiguration, PermissionPolicy, ProvidersConfig};
+use aidp_agents::{McpConfiguration, PermissionPolicy, ProvidersConfig};
 use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_gateway::bus::Bus;
 use aidp_gateway::models::constants::mcp_configuration::UNKNOWN_REFERENCE;
 use aidp_gateway::models::enums::SessionStatus;
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::{fixtures, EnvGuard, TempWorkspace};
@@ -30,7 +31,7 @@ const PROMPT: &str = "hello from the provider test";
 const WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const HEADLESS_RESUME_TAG: &str = "session_headless_resume";
-const DONT_ASK_MODE: &str = "dontAsk";
+const DONT_ASK_MODE: &str = "deny_unlisted";
 
 fn start_request(project_id: &str) -> StartRequest {
     StartRequest {
@@ -90,9 +91,12 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let project = Projects::load(&state_directory).add(project_directory.to_str().unwrap());
@@ -115,7 +119,10 @@ fn resume_of_a_headless_session_stays_headless_after_restart() {
     assert_eq!(child.permission_mode, DONT_ASK_MODE);
     wait_for_completion(&manager, &child.id);
     for launched in provider.launched() {
-        assert_eq!(launched.permission_policy, PermissionPolicy::Headless);
+        assert_eq!(
+            launched.permission_mode.policy(launched.headless),
+            PermissionPolicy::Headless
+        );
     }
     let restarted = fake_manager(&state_directory, &provider);
     for session in [&parent.id, &child.id] {
@@ -139,9 +146,12 @@ fn resume_inherits_runtime_mcp_reference_and_refuses_it_after_runtime_restart() 
         (HOME_ENV, Some(home.to_str().unwrap())),
         (USERPROFILE_ENV, Some(home.to_str().unwrap())),
     ]);
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        script = script.emit(AgentEvent::Raw(serde_json::from_str(line).unwrap()));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
     let provider = Arc::new(FakeProvider::new(script.exit_code(0)));
     let bus = Arc::new(Bus::new());

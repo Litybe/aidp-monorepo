@@ -1,0 +1,22 @@
+[package]
+name = "aidp-provider-gemini"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aidp Gemini CLI provider: argv, env, one-prompt turns, stream translator and launch rules behind the aidp-agents contract"
+
+[lints]
+workspace = true
+
+[dependencies]
+aidp-agents = { path = "../aidp-agents" }
+aidp-core = { path = "../aidp-core" }
+serde.workspace = true
+serde_json.workspace = true
+tracing = { workspace = true }
+aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
+
+[dev-dependencies]
+aidp-testkit.workspace = true
+tempfile.workspace = true

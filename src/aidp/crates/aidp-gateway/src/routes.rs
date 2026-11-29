@@ -35,8 +35,10 @@ pub const TICKETS: &str = "/api/tickets";
 pub const MEMORY_MODEL: &str = "/api/memory/model";
 /// Recent events route.
 pub const EVENTS_RECENT: &str = "/api/events/recent";
-/// Path segment of a project's Claude Code transcripts, under `/api/projects/:id/`.
+/// Legacy alias of [`EXTERNAL_SESSIONS_SEGMENT`], kept for older clients.
 pub const CLAUDE_SESSIONS_SEGMENT: &str = "claude-sessions";
+/// Path segment of a project's provider transcripts, under `/api/projects/:id/`.
+pub const EXTERNAL_SESSIONS_SEGMENT: &str = "external-sessions";
 /// Segment of a ticket's flow route, under `/api/tickets/:key/`.
 pub const TICKET_FLOW_SEGMENT: &str = "flow";
 /// Flow runs collection route.

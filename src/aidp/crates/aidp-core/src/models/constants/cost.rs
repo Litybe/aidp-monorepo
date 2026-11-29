@@ -14,9 +14,3 @@ pub const BATCH_SERVICE_TIER: &str = "batch";
 
 /// Label used when a model name is missing.
 pub const UNKNOWN_LABEL: &str = "unknown";
-
-/// Claude configuration directory under the home directory.
-pub const CLAUDE_DIR: &str = ".claude";
-
-/// Projects directory under the Claude configuration directory.
-pub const PROJECTS_DIR: &str = "projects";

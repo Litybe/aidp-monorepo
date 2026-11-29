@@ -15,6 +15,8 @@ pub const AUTOMATIONS_BUS: &str = "automations.bus";
 pub const DISPATCHER_TIMER: &str = "dispatcher.timer";
 /// The ticket dispatcher's bus-event loop.
 pub const DISPATCHER_BUS: &str = "dispatcher.bus";
+/// The loop purging the detail of old final entities.
+pub const PURGE_DETAILS: &str = "purge.details";
 /// The run watcher loop.
 pub const RUNS_WATCHER: &str = "runs.watcher";
 

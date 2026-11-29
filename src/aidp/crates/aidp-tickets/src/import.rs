@@ -5,8 +5,8 @@ use crate::ledger::{self, Event};
 use crate::model::Ticket;
 use crate::models::bad_fragment::BadFragment;
 use crate::models::constants::sql::{
-    COUNT_TICKETS, IMPORT_TICKET, RECORD_IMPORTED_NOTE, SELECT_TICKET_ARCHIVED,
-    SELECT_TICKET_REVISION, TICKET_EXISTS, UPSERT_META,
+    COUNT_TICKETS, RECORD_IMPORTED_NOTE, SELECT_TICKET_ARCHIVED, SELECT_TICKET_REVISION,
+    TICKET_EXISTS, UPSERT_META,
 };
 use crate::models::constants::state_keys::*;
 use crate::note;
@@ -325,7 +325,7 @@ fn insert(
     if exists {
         return Ok(false);
     }
-    ticket_rows::write(transaction, IMPORT_TICKET, ticket, body, extra, archived)?;
+    ticket_rows::write_if_absent(transaction, ticket, body, extra, archived)?;
     Ok(true)
 }
 

@@ -1,0 +1,131 @@
+[
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "default"
+    ],
+    "case": "ask",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "auto_edit"
+    ],
+    "case": "accept_edits",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "plan"
+    ],
+    "case": "plan",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "yolo"
+    ],
+    "case": "bypass",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "default"
+    ],
+    "case": "deny_unlisted",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "yolo"
+    ],
+    "case": "auto",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  },
+  {
+    "args": [
+      "--debug",
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      "yolo",
+      "--model",
+      "pro",
+      "--resume",
+      "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60",
+      "--include-directories",
+      "/runs/one,/vault"
+    ],
+    "case": "model_resume_dirs_env_fixed_args",
+    "cwd": "/work/project",
+    "envs": {
+      "AIDP_RUN": "run-1",
+      "GOOGLE_GENAI_USE_GCA": "true"
+    },
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/gemini/bin/gemini"
+  }
+]

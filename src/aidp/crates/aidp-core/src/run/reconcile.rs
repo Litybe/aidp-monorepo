@@ -12,6 +12,7 @@ use crate::models::enums::workflow_status::WorkflowStatus;
 use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::plan::TaskStatus;
+use crate::usage_reader::{NoUsage, UsageReader};
 
 /// Adds the plan schedules resolved by `aidp workflow emit` to `state`, keeping the task
 /// outcomes already recorded; nothing is persisted.
@@ -56,6 +57,15 @@ pub fn carry_over_task_outcomes(
 /// a completed v7 run.
 #[tracing::instrument(skip_all, fields(run_id = %state.run_id))]
 pub fn reconcile(state: &mut RunState, result: &serde_json::Value) -> anyhow::Result<Vec<String>> {
+    reconcile_reading(state, result, &NoUsage)
+}
+
+/// [`reconcile`] reading each stage's usage from `usage`, the provider's transcript reader.
+pub fn reconcile_reading(
+    state: &mut RunState,
+    result: &serde_json::Value,
+    usage: &dyn UsageReader,
+) -> anyhow::Result<Vec<String>> {
     let clock = SystemClock;
     let ids = SystemIdGen;
     let git = GitCli;
@@ -65,6 +75,7 @@ pub fn reconcile(state: &mut RunState, result: &serde_json::Value) -> anyhow::Re
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage,
     };
     reconcile_with(state, result, &ports)
 }

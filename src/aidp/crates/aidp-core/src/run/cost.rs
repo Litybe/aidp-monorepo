@@ -2,11 +2,10 @@
 
 use super::{RunState, StageState};
 use crate::cost::PriceTable;
-use crate::models::constants::cost::{CLAUDE_DIR, PROJECTS_DIR, UNKNOWN_LABEL};
+use crate::models::constants::cost::UNKNOWN_LABEL;
 use crate::models::run_state::{RunCost, RunPorts, StageUsage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// The pricing-grid version for a [`PriceTable`], `None` when it failed to load.
 fn table_pricing_version(prices: &PriceTable) -> Option<String> {
@@ -71,7 +70,7 @@ impl ComplexityBucket {
 }
 
 /// Attach per-stage [`StageUsage`] and a run-level [`RunCost`] rollup from the transcript
-/// ledger (`crate::tokens::scan_run_agents` / `crate::cost`).
+/// ledger (`UsageReader` / `crate::cost`).
 pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
     let now = ports.clock.now_rfc3339();
 
@@ -81,19 +80,16 @@ pub(super) fn attach_cost(state: &mut RunState, ports: &RunPorts) {
         return;
     }
 
-    let Some(projects_dir) = claude_projects_dir() else {
+    let Some(agents) = ports.usage.run_agents(
+        &state.workspace_root,
+        &state.run_id,
+        Some(&state.started_at),
+    ) else {
         for stage in state.stages.iter_mut() {
             attach_budget_fallback(stage);
         }
         return;
     };
-
-    let agents = crate::tokens::scan_run_agents_since(
-        &projects_dir,
-        &state.workspace_root,
-        &state.run_id,
-        Some(&state.started_at),
-    );
 
     let mut by_model: BTreeMap<String, StageUsage> = BTreeMap::new();
     let mut tokens_billable: u64 = 0;
@@ -225,8 +221,8 @@ fn unavailable_usage() -> StageUsage {
     }
 }
 
-/// A stage the ledger could not attribute any transcript to (no Claude projects dir found, or
-/// genuinely no matching agent JSONL).
+/// A stage the ledger could not attribute any transcript to (no transcripts available, or
+/// genuinely no matching agent).
 fn attach_budget_fallback(stage: &mut StageState) {
     stage.usage = Some(StageUsage {
         output: stage.tokens_used.unwrap_or(0),
@@ -234,17 +230,4 @@ fn attach_budget_fallback(stage: &mut StageState) {
         source: UsageSource::Budget,
         ..Default::default()
     });
-}
-
-/// Locate the Claude projects directory, honouring `AIDP_CLAUDE_PROJECTS_DIR`.
-fn claude_projects_dir() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("AIDP_CLAUDE_PROJECTS_DIR") {
-        let pb = PathBuf::from(p);
-        return pb.is_dir().then_some(pb);
-    }
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .ok()?;
-    let dir = PathBuf::from(home).join(CLAUDE_DIR).join(PROJECTS_DIR);
-    dir.is_dir().then_some(dir)
 }

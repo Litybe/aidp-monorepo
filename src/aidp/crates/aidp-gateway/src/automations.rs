@@ -4,6 +4,7 @@
 use crate::bus::Bus;
 use crate::ids::new_id;
 use crate::launcher::RunLauncher;
+use crate::models::enums::PermissionMode;
 use crate::models::launched_run::LaunchedRun;
 use crate::native_runs::dispatch::autonomous_env;
 use crate::projects::Projects;
@@ -341,8 +342,6 @@ const AUTOMATIONS_FILE: &str = "automations.json";
 const RUNS_FILE: &str = "automation-runs.jsonl";
 /// Engine of a prompt action.
 const ENGINE_PROMPT: &str = "prompt";
-/// Default permission mode of a launched session.
-const PERMISSION_ACCEPT_EDITS: &str = "acceptEdits";
 /// Delivery text label for a session started from a bare prompt.
 const TEMPLATE_LABEL_PROMPT: &str = "prompt";
 /// HTTP method used by default for a webhook action.
@@ -1061,11 +1060,9 @@ impl AutomationEngine {
                             template_id: Some(render(template_id, &rctx)),
                             target: target.as_ref().map(|t| render(t, &rctx)),
                             inputs: render_map(inputs, &rctx),
-                            permission_mode: Some(
-                                permission_mode
-                                    .clone()
-                                    .unwrap_or_else(|| PERMISSION_ACCEPT_EDITS.to_string()),
-                            ),
+                            permission_mode: Some(permission_mode.clone().unwrap_or_else(|| {
+                                PermissionMode::AcceptEdits.as_wire_str().to_string()
+                            })),
                             model: model.clone(),
                             effort: effort.clone(),
                             max_budget_usd: *max_budget_usd,
@@ -1087,11 +1084,9 @@ impl AutomationEngine {
                         project_id: project_id.clone(),
                         engine: Some(ENGINE_PROMPT.to_string()),
                         prompt: Some(render(prompt, &rctx)),
-                        permission_mode: Some(
-                            permission_mode
-                                .clone()
-                                .unwrap_or_else(|| PERMISSION_ACCEPT_EDITS.to_string()),
-                        ),
+                        permission_mode: Some(permission_mode.clone().unwrap_or_else(|| {
+                            PermissionMode::AcceptEdits.as_wire_str().to_string()
+                        })),
                         model: model.clone(),
                         max_budget_usd: *max_budget_usd,
                         ..Default::default()

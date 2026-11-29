@@ -196,7 +196,7 @@ The daemon spawns `claude` without any shell
 (Windows included — LOC-24 removed the `cmd /C` hop) and honours `AIDP_CLAUDE_BIN` as the
 executable override. It exports `AIDP_BIN` (the `aidp` binary's absolute path; a user-set value is
 kept) and a PATH prefixed with that directory to every session, and refuses a launch with `503`
-`code: config` when the binary is missing. `POST /api/sessions` validates `permissionMode`, `effort` and `model` (`400` on
+`code: config` when the binary is missing. `POST /api/sessions` validates `permissionMode` (`ask`, `accept_edits`, `plan`, `auto`, `bypass`, `deny_unlisted`; the legacy `default`, `acceptEdits`, `bypassPermissions`, `dontAsk` stay accepted), `effort` and `model` (`400` on
 failure), and the dispatcher path is validated identically, so a `config.yaml` typo fails the launch
 loudly. Since **Lot 6a**, a session launch can chain
 off a previous one via `contextFrom` (a gateway session id): the daemon injects that session's run
@@ -211,7 +211,9 @@ publishes a `session.workflow_progress` bus event per sub-agent start/finish/fai
 |---|---|---|
 | `aidp gateway serve` | Start the resident daemon (sessions, automations, HTTP API + SSE). | — |
 | `aidp gateway sessions` | List sessions the daemon is tracking. | session ids + status |
-| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp gateway start` | Start a new session (pipeline or free prompt) in the daemon. `--provider <id>` runs it on that provider of `~/.aidp/config.json`, a Claude alias or a Gemini entry, or `auto` to let the routing matrix choose (`docs/providers.md`). `--context-from <sessionId>` chains it off a previous session — see [Launch chaining — Lot 6a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#launch-chaining--lot-6a). | session id |
+| `aidp agents run --provider <id\|auto> [--agent <name>] [--model <tier>] (--prompt <text> \| --prompt-file <path>)` | Run one task on another provider, outside the daemon, and print the agent's final reply. `auto` lets the routing matrix choose. See [Delegating to another provider](#delegating-to-another-provider). | the reply |
+| `aidp agents route [--role <r>] [--model <tier>] [--kind stage\|session\|delegation] [--template <id>] [--stage <name>] [--prompt <text> \| --prompt-file <path>]` | Print, as JSON, the rule, chain, availability and provider the routing matrix would pick; starts nothing. | JSON |
 | `aidp gateway presets list` | List saved session presets. | preset ids |
 | `aidp gateway presets add <file.json>` | Save a preset from a JSON file. | preset id |
 | `aidp gateway presets rm <id>` | Delete a saved preset. | — |
@@ -245,6 +247,34 @@ signals under `notifications.pr` in `~/.aidp/config.json`. See
 [PR attention — Lot 28a](https://github.com/AlexisVuk/ai-dev-pipeline-v7/blob/master/docs/gateway-api.md#pr-attention--lot-28a).
 
 **Native runs.** The daemon executes a v7 run itself (`aidp-gateway/src/native_runs/`): one session per stage, started by `POST /api/runs` or `aidp run exec`, with gates in the inbox and bus events `run.started`, `run.stage_changed`, `run.waiting_gate`, `run.ended`. Workflow mode is unchanged. See `docs/native-execution.md` and `docs/gateway-api.md` ("Runs natifs").
+
+#### Delegating to another provider
+
+When `~/.aidp/config.json` declares a Claude alias on a cheaper endpoint (`free` in `docs/providers.md`)
+or a Gemini entry (`runner: gemini`), hand it the bounded work and keep the subscription for
+orchestration:
+
+1. Write the task to a file: the goal, the files, the constraints, what "done" means and the exact
+   reply you expect (the changed files, the command output). The agent sees none of your context.
+2. Run `aidp agents run --provider free --agent executor --prompt-file <file>`. A task that can
+   exceed the shell timeout runs in the background; read its output when it ends.
+3. Read the reply, then check the result yourself (diff, tests) before building on it. Redo the
+   task with a sharper brief, or do it yourself, when the check fails.
+
+Delegate mechanical edits, searches, summaries, test runs and first drafts. Keep the planning, the
+review and the final decision. Independent tasks can be delegated in parallel.
+
+`--provider auto` leaves the choice to the routing matrix of `~/.aidp/config.json` (`routing`, see
+"Automatic routing" in `docs/providers.md`): it picks by role, tier and task text, skips a provider whose
+quota is exhausted and records the decision. `aidp agents route` shows the choice without running anything.
+
+On a Gemini provider the persona of `--agent` is placed in front of the task, `--permission-mode` (the
+neutral names `ask`, `accept_edits`, `plan`, `auto`, `bypass`, `deny_unlisted`) becomes `--approval-mode`
+(`accept_edits` is `auto_edit`, `bypass` and `auto` are `yolo`; the mapping is in `docs/providers.md`), and a
+Gemini sign-in that is missing fails the task with a clear message. A launch that carries restrictions
+Gemini cannot enforce is refused unless the entry sets `unenforced_rules: "allow"`. A Gemini session
+started with `aidp gateway start --provider <id>` takes one prompt per process: a reply to an idle
+interactive session resumes the provider session in a new process; it is refused while a turn runs.
 
 **Free sessions.** `aidp gateway start --workspace project|ticket:<KEY>|scratch:<name>|path:<dir>` starts a
 session outside a pipeline run (also `workspace`, `external` resume and reply `attachments` on the HTTP API). `path:` workspaces must lie under
@@ -560,7 +590,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 | `pr_draft` | bool. When true, the `pr` stage opens the PR as a draft (`rtk aidp gh pr-create --draft`); `rtk aidp gh pr-ready` marks it ready later. |
 | `on_item_failure` | `pause`\|`continue`, default **`pause`** — the default preserves today's behavior. In `continue`, a failed fan-out shard or plan task no longer stops the stage; unfinished items are named to the merge sub-agent instead of pausing the run. |
 | `budget_floor_tokens` | Token floor that `pool(n, floor)` checks against `bud()` before dispatching a fan-out shard, a plan task, or an adjacent parallel group — below it, the item renders `{status:"cancelled"}` instead of being dispatched (§7.1, §9.2). **No numeric default is fixed by this lot** — it is declared elsewhere; consult that declaration before quoting a number. `bud()` counts **output tokens only** and is measured to undercount real billable cost by a factor of 31–87×, so this floor sits on roughly 1–3% of actual cost. Never present it as a cost measure. |
-| `providers` | object | Optional map of role (`analyzer`/`planner`/`executor`/`reviewer`) to provider id, second in the provider resolution order (`docs/providers.md`). Absent: the config default applies. |
+| `providers` | object | Optional map of role (`analyzer`/`planner`/`executor`/`reviewer`) to provider id, second in the provider resolution order (`docs/providers.md`). `auto` lets the routing matrix choose. Absent: the config default applies. |
 | `tool_enforcement` | `strict`\|`off`, default **`off`** — the default preserves today's behavior: every stage's `agentType` is emitted as the bare role, unchanged. In `strict`, `analyzer`/`planner`/`reviewer` stages get a restricted `agentType`; `executor` is never restricted, at any scope (§10). |
 
 ### Stage fields
@@ -570,7 +600,7 @@ give one to every input a run might have to ask about. Referenced in stages as `
 | `description` | string | **Lot T.** Prose telling the sub-agent what this stage does, rendered as-is in its prompt right after the templated "Execute the `<stage>` stage of pipeline `<id>`" line. Also what the driver shows for its own `AskUserQuestion` when a stage needs to ask something. Keeps description, not doctrine — see `policy` for imperative rules. |
 | `policy` | string[] | **Lot T.** Imperative/prohibitive rules scoped to this stage, rendered under "## Règles non négociables (stage)" — after the pipeline-level ones, before the rest of the prompt. Capped at 10 rules of 300 characters by the schema. |
 | `agent` | string | Which sub-agent runs the stage. Convention: `analyzer` / `planner` / `executor` / `reviewer` (§8) — **not** enum-enforced by the schema. |
-| `provider` | string | Optional agent provider id for this stage; wins over `settings.providers.<role>`, the launch override and `providers.default` in `~/.aidp/config.json`. An unknown id is refused. See `docs/providers.md`. |
+| `provider` | string | Optional agent provider id for this stage; wins over `settings.providers.<role>`, the launch override and `providers.default` in `~/.aidp/config.json`. An unknown id is refused; `auto` lets the routing matrix choose. See `docs/providers.md`. |
 | `model` | `sonnet`\|`opus`\|`haiku`\|`fable` | Model family for this stage's sub-agent (`opus` = Opus 5.5, `fable` = Fable 5.1). Costed by `cost::tier` against `crates/aidp-core/assets/model-prices.json`, where Opus 5.5 (`opus-5-5`) and Fable (`fable`) have their own rows. **Omitting it does NOT mean "inherit the session model"** — the emitter always writes a `model:` in the compiled script, resolved by `AgentRole::default_model` (`workflow_emit.rs`): `opus` for a `planner`, `sonnet` for every other role. (Corrected in Lot T — this line used to claim the omitted value falls back to the session's own model, which stopped being true the moment the emitter started always resolving one.) |
 | `skills` | string[] | Absolute-resolvable SKILL ids the sub-agent loads and follows — **this is how a generic agent is specialized** (§8). **Choice rule:** a skill declared on a stage must carry at least one rule that applies to that stage's deliverable (a Rust-conventions skill on a stage that only writes a plan does not qualify). A procedure skill on its own stage, such as a branch-setup procedure, is fine. A guard test holds a denylist of skill and stage pairs that break the rule. |
 | `skills_by` | object | **Lot T.** Per-value refinement of `skills`, keyed by one declared input: `{ input: <name>, map: { <value>: [skill, ...] }, default: [skill, ...] }`. Resolved **at run init**, not at emission: `SkillsBy::resolve` appends the picked bucket (or `default` when the input's value is absent or unmapped) after `skills`, de-duplicating by keeping the **first** occurrence of each skill and otherwise preserving order — order is load-bearing, since `prompt.rs` writes one bullet per skill in that exact order. The resolved list is written straight into `effective-pipeline.yaml`'s `skills:`, and the `skills_by:` key itself does not survive into it. Do not confuse this with `plan_tasks.skills_by_kind` (§7.1) — same-sounding, different mechanism, resolved at **emission** against a task's `kind`, not at init against an input. **Stack auto-detection:** an input named `stack` left at `auto` (the default in `dev`, `dev-composed`, `dev-from-audit`, `gha-fix`, `sonar-fix`, `pr-comments`) is replaced at run init, before `skills_by` reads it, by what `stack::detect` finds in the workspace — `lambda-ts` (`serverless.*` + `package.json` at the root), `csharp` (`*.sln` at the root or `*.csproj` ≤ 2 levels down), `rust` (`Cargo.toml` at the root or one level down), else `generic`, whose bucket is each stage's former multi-stack list. An explicit `--inputs '{"stack":"csharp"}'` wins; a detected value outside the template's `values:` fails the init. |

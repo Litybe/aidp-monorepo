@@ -10,8 +10,8 @@ pub const SYNCHRONOUS_NORMAL: &str = "NORMAL";
 pub const PRAGMA_FOREIGN_KEYS: &str = "foreign_keys";
 /// Pragma capping the page cache.
 pub const PRAGMA_CACHE_SIZE: &str = "cache_size";
-/// Page cache cap: a negative value is in KiB, so 2 MB.
-pub const CACHE_SIZE_KIB_NEGATIVE: i64 = -2000;
+/// Page cache cap: a negative value is in KiB, so 32 MB.
+pub const CACHE_SIZE_KIB_NEGATIVE: i64 = -32000;
 /// Pragma sizing the memory map.
 pub const PRAGMA_MMAP_SIZE: &str = "mmap_size";
 /// No memory-mapped I/O: the page cache is the only cache.
@@ -28,3 +28,7 @@ pub const DROP_CHECKPOINT_WAIT_MS: u64 = 250;
 pub const WAL_CHECKPOINT_TRUNCATE: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 /// Pause between two attempts to switch a freshly created file to WAL.
 pub const WAL_RETRY_SLEEP_MS: u64 = 10;
+/// Statement that refreshes the query planner statistics before a connection closes.
+pub const PRAGMA_OPTIMIZE: &str = "PRAGMA optimize";
+/// Statements that rebuild the file, then refresh the planner statistics and the optimizer data.
+pub const COMPACT_STATEMENTS: &str = "VACUUM; ANALYZE; PRAGMA optimize";

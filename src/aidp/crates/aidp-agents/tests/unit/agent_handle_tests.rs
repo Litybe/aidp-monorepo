@@ -36,3 +36,26 @@ fn take_events_moves_the_stream_out() {
         Err(mpsc::TryRecvError::Disconnected)
     );
 }
+
+/// A control that implements only the required methods refuses every optional one.
+#[test]
+fn optional_controls_are_unsupported_by_default() {
+    let (_sender, receiver) = mpsc::channel();
+    let handle = AgentHandle::new(receiver, Box::new(NoControl));
+    assert!(matches!(
+        handle.send_message("text", &[]),
+        Err(AgentError::UnsupportedControl)
+    ));
+    assert!(matches!(
+        handle.interrupt(),
+        Err(AgentError::UnsupportedControl)
+    ));
+    assert!(matches!(
+        handle.answer_question("id", &[]),
+        Err(AgentError::UnsupportedControl)
+    ));
+    assert!(matches!(
+        handle.close_input(),
+        Err(AgentError::UnsupportedControl)
+    ));
+}

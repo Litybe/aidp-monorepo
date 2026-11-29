@@ -22,7 +22,8 @@ use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
 use crate::models::WorkspaceRequest;
 use crate::sessions::{Launch, Origin, SessionRecord, StartRequest};
-use aidp_agents::{resolve_provider, ProvidersConfig, ResolveRequest};
+use aidp_agents::models::constants::routing::AUTO_PROVIDER;
+use aidp_agents::{resolve_provider, ResolveRequest, RouteKind, RouteRequest};
 use aidp_core::cost::PriceTable;
 use aidp_core::models::constants::autonomy::AUTONOMY_PREAMBLE_V1;
 use aidp_core::models::constants::cost::UNKNOWN_TIER;
@@ -44,6 +45,8 @@ const LAUNCH_RETRY_FIRST: Duration = Duration::from_millis(500);
 const LAUNCH_RETRY_MAX: Duration = Duration::from_secs(5);
 const BUDGET_WAIT: Duration = Duration::from_secs(2);
 const LAST_TEXT_TAIL: usize = 300;
+/// Appended to the failure of a stage whose first provider ran out of quota and whose relaunch failed too.
+const FALLBACK_NOTE: &str = " (relaunched once after a quota error on the first provider)";
 const PERSONA_HEADING: &str = "## Role persona\n\n";
 
 /// Launches and supervises the sessions of one run.
@@ -56,17 +59,14 @@ pub struct Dispatcher {
 
 /// True when claude reported another permission mode than the preferred one that was asked.
 pub fn permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    asked == PermissionMode::STAGE_PREFERRED && observed.is_some_and(|mode| mode != asked.as_str())
+    asked == PermissionMode::STAGE_PREFERRED && observed.is_some_and(|mode| !asked.is_named(mode))
 }
 
 fn requested_permission_mode(requested: Option<&str>) -> anyhow::Result<Option<PermissionMode>> {
     requested
         .map(|requested| {
             crate::sessions::validate_permission_mode(requested)?;
-            PermissionMode::ALL
-                .into_iter()
-                .find(|mode| mode.as_str() == requested)
-                .ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
+            PermissionMode::parse(requested).ok_or_else(|| anyhow::anyhow!(REFUSED_OVERRIDE))
         })
         .transpose()
 }
@@ -94,15 +94,15 @@ pub fn stage_add_dirs(run_dir: &Path, vault_root: Option<&Path>, headless: bool)
 }
 
 fn explicit_permission_refused(asked: PermissionMode, observed: Option<&str>) -> bool {
-    observed.is_some_and(|mode| mode != asked.as_str())
+    observed.is_some_and(|mode| !asked.is_named(mode))
 }
 
 /// What to append to a failure reason when claude ran a session under another mode than asked.
 pub fn permission_note(asked: PermissionMode, observed: Option<&str>) -> String {
     match observed {
-        Some(mode) if mode != asked.as_str() => format!(
+        Some(mode) if !asked.is_named(mode) => format!(
             " (claude ran the session in `{mode}` permission mode instead of `{}`: check the permission policy that applies to claude)",
-            asked.as_str()
+            asked.as_wire_str()
         ),
         _ => String::new(),
     }
@@ -280,7 +280,7 @@ impl Dispatcher {
     /// Hands the session to a host as an agent job and waits for its verdict.
     fn run_external(&self, job: &SessionJob) -> anyhow::Result<SessionRun> {
         let view = self.store.view();
-        let provider = self.provider_for(&job.stage, &view)?;
+        let provider = self.external_provider(job, &view)?;
         let skill_roots = aidp_core::skills::default_search_paths();
         let template = build_agent_job(
             job,
@@ -313,9 +313,26 @@ impl Dispatcher {
             usage,
             duration_ms: 0,
         };
+        let mut fell_back = false;
         for repairing in [false, true] {
             let resumed = repair.take();
-            let Some(awaited) = self.run_attempt(job, &prompt, resumed, &mut usage)? else {
+            let mut attempted = self.run_attempt(job, &prompt, resumed, &mut usage)?;
+            let exhausted = attempted
+                .as_ref()
+                .filter(|awaited| awaited.record.status == SessionStatus::Failed)
+                .filter(|awaited| self.deps.sessions.take_quota_failure(&awaited.record.id))
+                .map(|awaited| awaited.record.clone());
+            if let Some(exhausted) = exhausted.filter(|_| !fell_back) {
+                warn!(
+                    session = exhausted.id,
+                    provider = exhausted.provider.as_deref().unwrap_or_default(),
+                    "stage session ended on a quota error; relaunching on the next provider of its chain"
+                );
+                fell_back = true;
+                usage = add_usage(usage.take(), usage_of(&exhausted));
+                attempted = self.run_session(job, &prompt, None, &mut usage)?;
+            }
+            let Some(awaited) = attempted else {
                 return Ok(finish(SessionOutcome::Cancelled, usage));
             };
             let record = &awaited.record;
@@ -328,10 +345,11 @@ impl Dispatcher {
                 other => {
                     let text = record.last_text.as_deref().unwrap_or_default();
                     let reason = format!(
-                        "session {}: {}{}",
+                        "session {}: {}{}{}",
                         other.as_str(),
                         tail(text, LAST_TEXT_TAIL),
-                        permission_note(awaited.asked_mode, awaited.observed_mode.as_deref())
+                        permission_note(awaited.asked_mode, awaited.observed_mode.as_deref()),
+                        if fell_back { FALLBACK_NOTE } else { "" }
                     );
                     return Ok(finish(SessionOutcome::Failed(reason), usage));
                 }
@@ -420,7 +438,7 @@ impl Dispatcher {
             *usage = add_usage(usage.take(), usage_of(&awaited.record));
             warn!(
                 session = id,
-                asked = mode.as_str(),
+                asked = mode.as_wire_str(),
                 observed = awaited.observed_mode.as_deref().unwrap_or_default(),
                 "claude refused the permission mode of a stage session; falling back"
             );
@@ -486,7 +504,7 @@ impl Dispatcher {
             match self.deps.sessions.start(request)? {
                 Launch::Started(record) => return Ok(Some(record.id)),
                 Launch::Queued(queued) => {
-                    self.deps.sessions.queue_cancel(&queued.id);
+                    let _ = self.deps.sessions.queue_cancel(&queued.id);
                     self.control.wait_for_wake(retry);
                     retry = (retry * 2).min(LAUNCH_RETRY_MAX);
                 }
@@ -509,7 +527,7 @@ impl Dispatcher {
             template_id: Some(view.template_id.clone()),
             target: view.request.target.clone(),
             prompt: Some(prompt.to_string()),
-            permission_mode: Some(mode.as_str().to_string()),
+            permission_mode: Some(mode.as_wire_str().to_string()),
             model: view
                 .request
                 .model
@@ -523,6 +541,8 @@ impl Dispatcher {
             denied_mcp_tools: view.request.denied_mcp_tools.clone(),
             rag_project: crate::rag_mcp::project_of(&self.pipe.settings, &view.request.project_id),
             provider: Some(provider.to_string()),
+            route_role: Some(job.stage.agent.as_str().to_string()),
+            route_stage: Some(job.stage.name.clone()),
             origin: Some(Origin {
                 kind: OriginKind::Run.as_str().to_string(),
                 r#ref: Some(view.run_id.clone()),
@@ -572,10 +592,29 @@ impl Dispatcher {
                 .or_else(|| view.request.provider.clone()),
             tier: Some(stage.model.as_str().to_string()),
         };
-        let config = aidp_core::vault::home_dir()
-            .map(|home| ProvidersConfig::load(&home).unwrap_or_default())
-            .unwrap_or_default();
-        Ok(resolve_provider(&request, &config)?.provider)
+        Ok(resolve_provider(&request, &self.deps.sessions.providers_config())?.provider)
+    }
+
+    /// The provider handed to an external host: the stage's own, or the matrix's pick for `auto`.
+    fn external_provider(&self, job: &SessionJob, view: &NativeRunView) -> anyhow::Result<String> {
+        let provider = self.provider_for(&job.stage, view)?;
+        if provider != AUTO_PROVIDER {
+            return Ok(provider);
+        }
+        let request = RouteRequest {
+            role: job.stage.agent.as_str().to_string(),
+            tier: Some(job.stage.model.as_str().to_string()),
+            kind: RouteKind::Stage,
+            template: Some(view.template_id.clone()),
+            stage: Some(job.stage.name.clone()),
+            prompt_chars: job.prompt.chars().count(),
+            text: job.prompt.clone(),
+        };
+        Ok(self
+            .deps
+            .sessions
+            .route(&request, Some(&view.run_id))
+            .chosen)
     }
 
     /// Waits for the session to leave `running`. A cancelled run stops the session once, and so does a
@@ -599,10 +638,7 @@ impl Dispatcher {
                     permission_refused(asked, observed.as_deref())
                 };
             }
-            if !matches!(
-                record.status,
-                SessionStatus::Running | SessionStatus::Queued
-            ) {
+            if record.status.is_final() {
                 return Some(AwaitedSession {
                     record,
                     asked_mode: asked,

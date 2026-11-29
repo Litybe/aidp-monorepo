@@ -1,10 +1,36 @@
 use super::*;
+use crate::models::enums::{SessionEvent, SessionStatus};
+use crate::session_db;
 use aidp_testkit::TempWorkspace;
+
+const RECORD: &str = include_str!("../fixtures/claude_permissions/session.json");
 
 const READ_ONLY_CEILING: usize = 3;
 
 fn temp_dir(tag: &str) -> TempWorkspace {
     TempWorkspace::new(&format!("queue-test-{tag}"))
+}
+
+fn queue_in(workspace: &TempWorkspace) -> Queue {
+    let database = aidp_state::StateDb::open_in(workspace.path()).unwrap();
+    Queue::load(Arc::new(database), Arc::new(Bus::new()))
+}
+
+fn reloaded(queue: &Queue) -> Queue {
+    Queue::load(queue.database.clone(), Arc::new(Bus::new()))
+}
+
+fn enqueue(queue: &Queue, launch: QueuedLaunch) -> QueuedLaunch {
+    let mut record: SessionRecord = serde_json::from_str(RECORD).unwrap();
+    record.id = launch.id.clone();
+    record.project_id = launch.project_id.clone();
+    record.project_name = launch.project_name.clone();
+    record.template_id = launch.template_id.clone();
+    record.target = launch.target.clone();
+    record.engine = launch.engine.clone();
+    record.origin = launch.origin.clone();
+    record.status = SessionStatus::Queued;
+    queue.enqueue(launch, &record).unwrap()
 }
 
 fn entry(project_id: &str, priority: i32, queued_at: &str) -> QueuedLaunch {
@@ -52,12 +78,11 @@ fn admit_starts_when_another_project_is_busy() {
 
 #[test]
 fn enqueue_then_list_returns_the_entry() {
-    let _ws = temp_dir("enqueue");
-    let dir = _ws.path();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    let workspace = temp_dir("enqueue");
+    let queue = queue_in(&workspace);
 
     let e = entry("p1", 0, "2026-01-01T00:00:00.000Z");
-    queue.enqueue(e.clone());
+    enqueue(&queue, e.clone());
 
     let listed = queue.list(None);
     assert_eq!(listed.len(), 1);
@@ -67,16 +92,15 @@ fn enqueue_then_list_returns_the_entry() {
 
 #[test]
 fn list_is_in_dispatch_order() {
-    let _ws = temp_dir("order");
-    let dir = _ws.path();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    let workspace = temp_dir("order");
+    let queue = queue_in(&workspace);
 
     let low = entry("p1", 0, "2026-01-01T00:00:00.000Z");
     let high = entry("p1", 5, "2026-01-02T00:00:00.000Z");
     let earliest_same_priority = entry("p1", 0, "2026-01-01T00:00:01.000Z");
-    queue.enqueue(low.clone());
-    queue.enqueue(high.clone());
-    queue.enqueue(earliest_same_priority.clone());
+    enqueue(&queue, low.clone());
+    enqueue(&queue, high.clone());
+    enqueue(&queue, earliest_same_priority.clone());
 
     let listed = queue.list(Some("p1"));
     assert_eq!(
@@ -87,16 +111,15 @@ fn list_is_in_dispatch_order() {
 
 #[test]
 fn promote_makes_the_entry_next_for_its_project() {
-    let _ws = temp_dir("promote");
-    let dir = _ws.path();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    let workspace = temp_dir("promote");
+    let queue = queue_in(&workspace);
 
     let first = entry("p1", 0, "2026-01-01T00:00:00.000Z");
     let second = entry("p1", 0, "2026-01-01T00:00:01.000Z");
     let other_project = entry("p2", 10, "2026-01-01T00:00:00.000Z");
-    queue.enqueue(first.clone());
-    queue.enqueue(second.clone());
-    queue.enqueue(other_project.clone());
+    enqueue(&queue, first.clone());
+    enqueue(&queue, second.clone());
+    enqueue(&queue, other_project.clone());
 
     let promoted = queue.promote(&second.id).unwrap();
     assert!(promoted.priority > first.priority);
@@ -112,34 +135,46 @@ fn promote_makes_the_entry_next_for_its_project() {
 
 #[test]
 fn cancel_removes_the_entry_and_returns_none_for_an_unknown_id() {
-    let _ws = temp_dir("cancel");
-    let dir = _ws.path();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    let workspace = temp_dir("cancel");
+    let queue = queue_in(&workspace);
 
     let e = entry("p1", 0, "2026-01-01T00:00:00.000Z");
-    queue.enqueue(e.clone());
+    enqueue(&queue, e.clone());
 
-    assert!(queue.cancel(&e.id).is_some());
-    assert!(queue.cancel(&e.id).is_none());
+    assert!(queue.cancel(&e.id).unwrap().is_some());
+    assert!(queue.cancel(&e.id).unwrap().is_none());
     assert_eq!(queue.depth(), 0);
 }
 
 #[test]
 fn take_next_pops_the_head_and_persists() {
-    let _ws = temp_dir("take-next");
-    let dir = _ws.path();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
+    let workspace = temp_dir("take-next");
+    let queue = queue_in(&workspace);
 
     let first = entry("p1", 5, "2026-01-01T00:00:00.000Z");
     let second = entry("p1", 0, "2026-01-01T00:00:01.000Z");
-    queue.enqueue(first.clone());
-    queue.enqueue(second.clone());
+    enqueue(&queue, first.clone());
+    enqueue(&queue, second.clone());
 
     let taken = queue.take_next("p1").unwrap();
     assert_eq!(taken.id, first.id);
 
-    let reloaded = Queue::load(dir, Arc::new(Bus::new()));
-    let listed = reloaded.list(Some("p1"));
+    assert_eq!(queue.depth(), 1);
+    assert_eq!(
+        reloaded(&queue).depth(),
+        2,
+        "the stored row stays until the session leaves queued"
+    );
+    let mut record = session_db::get(&queue.database, &first.id).unwrap();
+    record.status = SessionStatus::Starting;
+    session_db::save_transition(
+        &queue.database,
+        &record,
+        SessionStatus::Queued,
+        SessionEvent::Launch,
+    )
+    .unwrap();
+    let listed = reloaded(&queue).list(Some("p1"));
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, second.id);
 }
@@ -177,9 +212,9 @@ fn admit_starts_two_workspaces_of_one_project() {
 #[test]
 fn take_next_only_returns_entries_of_the_freed_workspace() {
     let ws = temp_dir("take-by-key");
-    let queue = Queue::load(ws.path(), Arc::new(Bus::new()));
-    queue.enqueue(entry_in("/repo", "2026-01-01T00:00:00.000Z"));
-    queue.enqueue(entry_in("/wt", "2026-01-01T00:00:01.000Z"));
+    let queue = queue_in(&ws);
+    enqueue(&queue, entry_in("/repo", "2026-01-01T00:00:00.000Z"));
+    enqueue(&queue, entry_in("/wt", "2026-01-01T00:00:01.000Z"));
 
     let taken = queue.take_next("/wt").expect("worktree entry");
     assert_eq!(taken.workspace_key.as_deref(), Some("/wt"));
@@ -214,16 +249,15 @@ fn queue_reason_is_workspace_busy_for_writers() {
 #[test]
 fn reason_is_exposed_publicly_and_persisted() {
     let ws = temp_dir("reason");
-    let queue = Queue::load(ws.path(), Arc::new(Bus::new()));
+    let queue = queue_in(&ws);
     let queued = QueuedLaunch {
         reason: Some(QueueReason::WorkspaceBusy),
         ..entry_in("/wt", "2026-01-01T00:00:00.000Z")
     };
     assert_eq!(queued.public()["reason"], "workspace-busy");
-    queue.enqueue(queued);
-    let reloaded = Queue::load(ws.path(), Arc::new(Bus::new()));
+    enqueue(&queue, queued);
     assert_eq!(
-        reloaded.list(None)[0].reason,
+        reloaded(&queue).list(None)[0].reason,
         Some(QueueReason::WorkspaceBusy)
     );
 }
@@ -326,25 +360,6 @@ fn fourth_plan_session_on_one_key_is_queued() {
     assert_eq!(queue_reason(true), QueueReason::ReadOnlyCeiling);
 }
 
-const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
-const QUEUE_FILE_NAME: &str = "queue.json";
-
-#[test]
-fn a_corrupt_queue_file_is_never_overwritten_and_is_reported() {
-    let workspace = temp_dir("corrupt");
-    let dir = workspace.path();
-    let file = dir.join(QUEUE_FILE_NAME);
-    std::fs::write(&file, CORRUPT_DOCUMENT).unwrap();
-    let queue = Queue::load(dir, Arc::new(Bus::new()));
-    queue.enqueue(entry("p1", 0, "2026-01-01T00:00:00Z"));
-    assert_eq!(std::fs::read(&file).unwrap(), CORRUPT_DOCUMENT.as_bytes());
-    let files: Vec<String> = crate::store::unreadable_documents(dir)
-        .into_iter()
-        .map(|document| document.file)
-        .collect();
-    assert_eq!(files, vec![QUEUE_FILE_NAME.to_string()]);
-}
-
 #[test]
 fn global_ceiling_queues_at_the_limit_and_admits_below_it() {
     assert_eq!(admit_global(1, 2), Admission::Start);
@@ -363,11 +378,11 @@ fn global_ceiling_reason_serializes_as_kebab_case() {
 #[test]
 fn take_removes_the_entry_with_that_id_not_the_head_of_its_key() {
     let ws = temp_dir("take-by-id");
-    let queue = Queue::load(ws.path(), Arc::new(Bus::new()));
+    let queue = queue_in(&ws);
     let head = entry_in("/wt", "2026-01-01T00:00:00Z");
     let later = entry_in("/wt", "2026-01-02T00:00:00Z");
-    queue.enqueue(head.clone());
-    queue.enqueue(later.clone());
+    enqueue(&queue, head.clone());
+    enqueue(&queue, later.clone());
 
     let taken = queue.take(&later.id).expect("entry by id");
 
@@ -375,4 +390,39 @@ fn take_removes_the_entry_with_that_id_not_the_head_of_its_key() {
     assert_eq!(queue.get(&head.id).map(|e| e.id), Some(head.id.clone()));
     assert!(queue.take(&later.id).is_none());
     assert_eq!(queue.depth(), 1);
+}
+
+#[test]
+fn a_failed_database_delete_keeps_the_entry_listed() {
+    let workspace = temp_dir("cancel-delete-fails");
+    let queue = queue_in(&workspace);
+    let kept = entry("p1", 0, "2026-01-01T00:00:00.000Z");
+    enqueue(&queue, kept.clone());
+    queue
+        .database
+        .write(|transaction| {
+            Ok(transaction.execute_batch(
+                "CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )?)
+        })
+        .unwrap();
+
+    assert!(queue.cancel(&kept.id).is_err());
+
+    assert_eq!(queue.depth(), 1);
+    assert_eq!(reloaded(&queue).depth(), 1);
+}
+
+#[test]
+fn dispatch_order_compares_instants_not_timestamp_texts() {
+    let workspace = temp_dir("order-instants");
+    let queue = queue_in(&workspace);
+    let whole_second = entry("p1", 0, "2026-01-01T00:00:00Z");
+    let half_second = entry("p1", 0, "2026-01-01T00:00:00.500Z");
+    enqueue(&queue, half_second.clone());
+    enqueue(&queue, whole_second.clone());
+
+    let order: Vec<String> = queue.list(None).into_iter().map(|e| e.id).collect();
+
+    assert_eq!(order, vec![whole_second.id, half_second.id]);
 }

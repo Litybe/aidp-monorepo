@@ -3,7 +3,7 @@
 
 use crate::import::{hash_text, legacy_notes, read_note, record_hash};
 use crate::models::constants::sql::{
-    IMPORT_TICKET, SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS, UPSERT_META,
+    SELECT_IMPORTED_NOTE, SELECT_IMPORTED_NOTE_PATH, TICKET_EXISTS, UPSERT_META,
 };
 use crate::models::constants::state_keys::{
     CONFIG_FILE, LEGACY_BUDGET_STATS_FILE, LEGACY_COUNTER_FILE, LEGACY_DISPATCHER_FILE,
@@ -66,7 +66,7 @@ fn compare(
             .is_some();
         if !exists && !claimed.contains_key(&ticket.key) {
             if apply {
-                ticket_rows::write(transaction, IMPORT_TICKET, &ticket, &body, &extra, archived)?;
+                ticket_rows::write_if_absent(transaction, &ticket, &body, &extra, archived)?;
                 record_hash(transaction, &ticket.key, &path, &text, archived)?;
             }
             claimed.insert(ticket.key.clone(), shown.clone());

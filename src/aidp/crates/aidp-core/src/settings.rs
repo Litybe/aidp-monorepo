@@ -102,6 +102,10 @@ pub const BOUND_DAYS: Whole = Whole {
     min: SETTINGS_MIN_VALUE,
     max: MAX_DAYS,
 };
+pub const BOUND_DAYS_OR_ZERO: Whole = Whole {
+    min: MIN_ZERO,
+    max: MAX_DAYS,
+};
 pub const BOUND_COUNT: Whole = Whole {
     min: SETTINGS_MIN_VALUE,
     max: MAX_COUNT,
@@ -198,6 +202,7 @@ pub const LIMITS: &[SettingLimit] = &[
         &["gateway", "unity_refresh_timeout_seconds"],
         BOUND_TIMEOUT_SECONDS,
     ),
+    whole(&["gateway", "detail_retention_days"], BOUND_DAYS_OR_ZERO),
     whole(
         &["agents", "distill_timeout_seconds"],
         BOUND_TIMEOUT_SECONDS,
@@ -285,6 +290,7 @@ impl SystemSettings {
                 action_timeout_seconds: self.gateway.action_timeout().as_secs(),
                 git_push_timeout_seconds: self.gateway.git_push_timeout().as_secs(),
                 unity_refresh_timeout_seconds: self.gateway.unity_refresh_timeout().as_secs(),
+                detail_retention_days: self.gateway.detail_retention_days(),
             },
             agents: AgentsSettings {
                 pr_fix_model: self.agents.pr_fix_model().to_string(),

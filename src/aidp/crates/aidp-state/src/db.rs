@@ -79,7 +79,7 @@ impl StateDb {
         migrate_plain_paths(&mut connection)?;
         migrate_session_paths(&mut connection)?;
         #[cfg(feature = "statement-trace")]
-        crate::statement_trace::install(&connection);
+        crate::statement_trace::install(&mut connection)?;
         Ok(StateDb {
             connection: Mutex::new(connection),
             path,
@@ -167,6 +167,13 @@ impl StateDb {
         Ok(())
     }
 
+    /// Rebuilds the file without its free pages, refreshes the planner statistics and folds the
+    /// log. Needs the database to itself: callers hold the daemon lock first.
+    pub fn compact(&self) -> anyhow::Result<()> {
+        self.lock().execute_batch(COMPACT_STATEMENTS)?;
+        self.checkpoint()
+    }
+
     /// True once this handle ran a write transaction.
     pub fn has_written(&self) -> bool {
         self.writes.load(Ordering::Relaxed) > 0
@@ -246,6 +253,7 @@ impl Drop for StateDb {
             .connection
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = connection.execute_batch(PRAGMA_OPTIMIZE);
         if connection
             .busy_timeout(Duration::from_millis(DROP_CHECKPOINT_WAIT_MS))
             .is_ok()

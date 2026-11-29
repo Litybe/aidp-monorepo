@@ -1,6 +1,6 @@
-use super::recording_writer::RecordingWriter;
 use super::scripted_child::ScriptedChild;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
+use aidp_testkit::RecordingWriter;
 use std::sync::Mutex;
 
 const UNEXPECTED_OUTPUT: &str = "unexpected output call in scripted fixture";
@@ -9,6 +9,7 @@ pub struct ScriptedRunner {
     pub stdout: Vec<u8>,
     pub stdin: RecordingWriter,
     pub specs: Mutex<Vec<ProcessSpec>>,
+    pub exit_code: i32,
 }
 
 impl ScriptedRunner {
@@ -17,7 +18,14 @@ impl ScriptedRunner {
             stdout: stdout.as_bytes().to_vec(),
             stdin: RecordingWriter::default(),
             specs: Mutex::new(Vec::new()),
+            exit_code: 0,
         }
+    }
+
+    /// Every child it spawns exits with `code`.
+    pub fn failing(mut self, code: i32) -> Self {
+        self.exit_code = code;
+        self
     }
 }
 
@@ -30,6 +38,7 @@ impl ProcessRunner for ScriptedRunner {
         Ok(Box::new(ScriptedChild {
             stdout: self.stdout.clone(),
             stdin: self.stdin.clone(),
+            exit_code: self.exit_code,
         }))
     }
 }

@@ -1,10 +1,11 @@
-use super::recording_writer::RecordingWriter;
 use aidp_core::process_runner::SpawnedChild;
+use aidp_testkit::RecordingWriter;
 use std::io::{Cursor, Read, Write};
 
 pub struct ScriptedChild {
     pub stdout: Vec<u8>,
     pub stdin: RecordingWriter,
+    pub exit_code: i32,
 }
 
 impl SpawnedChild for ScriptedChild {
@@ -18,10 +19,10 @@ impl SpawnedChild for ScriptedChild {
         None
     }
     fn wait(&mut self) -> std::io::Result<i32> {
-        Ok(0)
+        Ok(self.exit_code)
     }
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(Some(0))
+        Ok(Some(self.exit_code))
     }
     fn kill(&mut self) -> std::io::Result<()> {
         Ok(())

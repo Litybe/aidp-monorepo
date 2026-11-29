@@ -39,6 +39,15 @@ produce. Nothing enumerates ticket files; there are none.
   launch/<KEY>.inputs.json     inputs file handed to a launched run
 ```
 
+- **Storage layout.** `tickets` holds one row per ticket with a stable integer `num`, the columns the
+  queries filter on and the `data` JSON of the ticket; the body and the unknown frontmatter keys live in
+  `ticket_cold`, keyed by `tickets.num` and written only when they change, so a status change rewrites
+  neither (the listings never read them). A save updates only the columns that differ, so only their
+  indexes are rewritten, and an identical save writes nothing and keeps `revision`. Partial indexes serve
+  the live bugs and the PR lookup; one ticket's events are read through `ticket_events_key_at`. An
+  archived ticket keeps its row for ever but loses its body, extra keys and journal after the retention
+  period (see "Archived tickets: retention and purge").
+  `aidp state vacuum` (daemon stopped) rebuilds the file and refreshes the query statistics.
 - **The CLI and the daemon share one file.** `aidp ticket …` resolves `state.db` from
   `$AIDP_GATEWAY_DIR`; the daemon binds the database of its `--state-dir` to its vault at startup, so
   everything inside the daemon uses it. Start the CLI with the same `AIDP_GATEWAY_DIR` as a daemon
@@ -69,6 +78,43 @@ produce. Nothing enumerates ticket files; there are none.
   `TicketStore::update(key, closure)`, which re-reads the row and applies the closure in one IMMEDIATE
   transaction, so the daemon and several CLI processes never overwrite each other. `save` is only for
   creating a ticket.
+
+## Archived tickets: retention and purge
+
+`tickets.archived_at_ms` is the instant a ticket was archived (`0` when unknown). Triggers set it when
+`archived` flips to `1` (the archive sweep, `archive_entries`, an import or `restore` of an archived
+ticket) and clear it when a save reopens the ticket. Migration 0022 gave every ticket archived before it
+the migration instant, so each one lives one more full period; a row at `0` is never purged.
+
+In the purge loop (after recovery, with the other purges) every ticket with `archived = 1`,
+`status` `done` or `cancelled`, `detail_purged = 0` and `archived_at_ms` older than
+`gateway.detail_retention_days` (default 30, `0` never purges, read at each pass) is purged, 200 per
+batch, batches until none is left, oldest first, served by the partial index `tickets_purgeable` (a test checks the query plan and
+the query is pinned to it with `INDEXED BY`). Purging sets `detail_purged = 1`, deletes the
+`ticket_cold` row (body, extra keys) and the `ticket_events` rows of the key. The `tickets` row (key,
+`summary`, status, type, service, dates, PR number, GitHub link, `data`) stays, so the ticket still lists
+and loads, with an empty body, no extra keys and an empty journal. `GET /api/tickets/:key` and
+`aidp ticket show --json` carry `detailPurged: true` in the ticket object (additive; absent otherwise).
+
+A purged ticket is read-only for text: any save that gives it a body or extra keys, or a status other than
+`done` / `cancelled` (reopening it), is refused with `TicketError::Conflict` ("the detail of this ticket
+was purged after its retention period"; `409` over HTTP); hot field edits (labels, summary, PR link) go
+through and never recreate a cold row. Nothing un-archives it and nothing restores its text from GitHub.
+
+| Reader | Where | On a purged ticket |
+|---|---|---|
+| `TicketStore::get` | `aidp-tickets/src/store.rs` | returns the row, empty body and extra keys |
+| `GET /api/tickets/:key` | `aidp-gateway/src/http.rs` 4119 | `{ticket: {..., detailPurged: true}, body: ""}` |
+| `POST /api/tickets/:key/start`, `POST /api/tickets/:key/flow` | http.rs 4100, 4130 | `409` before anything starts (a flow would build its inputs from an empty body) |
+| `aidp ticket show` | `aidp-tickets/src/cli.rs` 237 | JSON with the marker; the text form (frontmatter and body, a rewritable note) is refused with `Conflict` |
+| `aidp ticket render` | cli.rs 258 | refused with `Conflict`: an empty body must never be piped to `gh issue edit` or a file |
+| `aidp ticket edit --body`, bug rearm keys | cli.rs `edit`, `bug_ticket.rs` 406 | refused by the write guard in `ticket_rows::write` |
+| GitHub sync `apply_issue` | `github_sync.rs` 688 | skipped and counted `unchanged`, even when the issue is open again: the sync never rewrites a purged mirror. The GitHub port has no call that edits an issue body (it lists, views, labels, comments, creates, closes), so no purged body can reach GitHub; the label write-back and comments read no body |
+| Vault note import (`note_sync`, `import`) | `note_sync.rs` 65 | inserts with `INSERT OR IGNORE`: a note never rewrites an existing purged row |
+| Memory ticket-text feed | `aidp-gateway/src/ticket_text_feed.rs` 24, `PENDING_BATCH` | the missing cold row gives `text: None`, which the indexer skips and clears: the memory chunks of the old body stay as they are (decision: the knowledge of a finished ticket is kept; purging it from the memory index is a separate step). The purge itself queues nothing |
+| `note_text` (memory stage context, `aidp memory`, route lookup) | store.rs 178 | a note with the summary and an empty body |
+| Journal readers (`ledger::read`, `aidp events`) | `ledger.rs` | no event of that key |
+| Dispatcher, plan, `list_live` | `dispatcher.rs`, `plan.rs` | never see it: archived tickets are `done` / `cancelled` and listings exclude them |
 
 ## Stored text format
 
@@ -303,7 +349,7 @@ dispatcher:
   test_slots: 1     # test lane: test flows at once per project (main checkout, Unity editor)
   bug_slots: 1      # bug lane: bug tickets at once, beside the dev lane (never a dev slot)
   tick_seconds: 60
-  permission_mode: acceptEdits
+  permission_mode: accept_edits
   auto_approve_gates: [pr]       # "*" for all; other gates block the ticket (gate:<stage>)
   max_attempts: 2
   gate_timeout_hours: 12
@@ -345,6 +391,7 @@ gateway:                         # ceilings of the daemon, read per operation (n
   action_timeout_seconds: 300    # seconds a flow action may run unless it has its own limit
   git_push_timeout_seconds: 900  # seconds a git push flow action may run
   unity_refresh_timeout_seconds: 660  # seconds a Unity refresh flow action may run
+  detail_retention_days: 30      # days a final session, flow or run, an old legacy import or an archived ticket keeps its detail; 0 never purges; read at each purge pass
 programs:                        # executables launched by the tools; blank counts as the default; edit config.yaml only
   git: git
   gh: gh
@@ -404,7 +451,7 @@ caches:                          # lifetimes of the gateway's caches
   merge_probe_interval_ms: 600000      # interval of the merge-readiness probe
 ```
 
-Every number is clamped to its range when read: counts, TTLs, `doctor_tuning.tick_seconds`, `agents.hook_deadline_seconds` and minutes count as 1 when set below it, except `doctor_tuning.max_transient_retries` and `max_transient_retries_per_ticket`, where 0 means never retry (ratios and weights are clamped to their 0..1 and 0..1000 ranges). Where 1 would be destructive the floor is higher: `memory.max_file_bytes` 65536; `memory.markdown_max_chars`, `code_max_chars` and `hook_max_chars` 200; `memory.busy_timeout_ms` 100; `memory.vector_cache_max_bytes` 1048576; `network.connect_timeout_seconds` 2, `read_timeout_seconds` and `write_timeout_seconds` 5, `long_read_timeout_seconds` 30; `gateway.action_timeout_seconds`, `git_push_timeout_seconds`, `unity_refresh_timeout_seconds` and `agents.distill_timeout_seconds` 5. `memory.markdown_overlap_chars` is also kept below `markdown_max_chars`. A missing key keeps the value shown. A key that no setting has in one of these sections (`gateway.max_live_sesions`) is ignored, logged once per edit of the file as a warning and listed in the `unknown` array of `GET /api/settings/system`; the file stays valid. **When settings are applied:** at daemon start, after a successful `PUT /api/settings/system`, and at the next dispatcher tick after a manual edit of `config.yaml`. An invalid or unreadable `config.yaml` (bad YAML, a wrong type) keeps the last valid system settings instead of resetting them, and so does a file that is missing or empty after it had been applied (an editor truncating before it writes); only a process that never saw the file installs the defaults, and loading a vault's config for another purpose never replaces the installed settings. `network.*` is read at daemon start and `agents.embedding_model` is held by the running embedding service: after changing either, restart the daemon (the settings route reports `reloadRequired` for exactly these; CLI commands pick up `agents.embedding_model` at once, so restart the daemon right after changing it). Everything else applies live: caches at the next freshness check, the doctor at the next tick, flow timeouts at the next action run, and `memory` chunk sizes (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) for files indexed afterwards (a full re-index applies them everywhere); a file above `max_file_bytes` is skipped and keeps its existing chunks. `programs.*` is applied like every other section, at the next apply; it is read-only over HTTP (`PUT /api/settings/system` refuses a changed `programs` value with `400`) and there is no integrity boundary against a process that can write the state directory: anything that can write `config.yaml` there, an agent session running with `bypassPermissions` included, changes which git, gh and powershell the daemon and the CLI run. Every numeric setting is bounded; a stored value outside its range is clamped by the accessor, and a `PUT` below its minimum (`must be at least <min>`) or above its maximum is refused: `*_seconds` 604800 (7 days) except `agents.hook_deadline_seconds` 30, `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500, counts (sessions, streams, cache entries, matrices, `hook_k`, retries, failures) 10000, `*_chars` / `*_bytes` 1099511627776, `memory.source_weights.*` 0..=1000. Applying settings only reads `config.yaml`: it never creates the state database or a default file, and an invalid `routing.yaml` no longer blocks the system settings. Every CLI command applies the settings early, from the vault named by `AIDP_VAULT` or the `~/.aidp/config.json` pointer; `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. A hand-edited `agents.embedding_model` that is a path (contains `/`, `\`, `:`, or is `.` / `..` or starts with `-`) and an `agents.pr_fix_model` / `distill_model` that starts with `-` or contains whitespace fall back to the default.
+Every number is clamped to its range when read: counts, TTLs, `doctor_tuning.tick_seconds`, `agents.hook_deadline_seconds` and minutes count as 1 when set below it, except `doctor_tuning.max_transient_retries` and `max_transient_retries_per_ticket`, where 0 means never retry (ratios and weights are clamped to their 0..1 and 0..1000 ranges). Where 1 would be destructive the floor is higher: `memory.max_file_bytes` 65536; `memory.markdown_max_chars`, `code_max_chars` and `hook_max_chars` 200; `memory.busy_timeout_ms` 100; `memory.vector_cache_max_bytes` 1048576; `network.connect_timeout_seconds` 2, `read_timeout_seconds` and `write_timeout_seconds` 5, `long_read_timeout_seconds` 30; `gateway.action_timeout_seconds`, `git_push_timeout_seconds`, `unity_refresh_timeout_seconds` and `agents.distill_timeout_seconds` 5. `memory.markdown_overlap_chars` is also kept below `markdown_max_chars`. A missing key keeps the value shown. A key that no setting has in one of these sections (`gateway.max_live_sesions`) is ignored, logged once per edit of the file as a warning and listed in the `unknown` array of `GET /api/settings/system`; the file stays valid. **When settings are applied:** at daemon start, after a successful `PUT /api/settings/system`, and at the next dispatcher tick after a manual edit of `config.yaml`. An invalid or unreadable `config.yaml` (bad YAML, a wrong type) keeps the last valid system settings instead of resetting them, and so does a file that is missing or empty after it had been applied (an editor truncating before it writes); only a process that never saw the file installs the defaults, and loading a vault's config for another purpose never replaces the installed settings. `network.*` is read at daemon start and `agents.embedding_model` is held by the running embedding service: after changing either, restart the daemon (the settings route reports `reloadRequired` for exactly these; CLI commands pick up `agents.embedding_model` at once, so restart the daemon right after changing it). Everything else applies live: caches at the next freshness check, the doctor at the next tick, flow timeouts at the next action run, and `memory` chunk sizes (`markdown_max_chars`, `markdown_overlap_chars`, `code_max_chars`, `max_file_bytes`) for files indexed afterwards (a full re-index applies them everywhere); a file above `max_file_bytes` is skipped and keeps its existing chunks. `programs.*` is applied like every other section, at the next apply; it is read-only over HTTP (`PUT /api/settings/system` refuses a changed `programs` value with `400`) and there is no integrity boundary against a process that can write the state directory: anything that can write `config.yaml` there, an agent session running with `bypassPermissions` included, changes which git, gh and powershell the daemon and the CLI run. Every numeric setting is bounded; a stored value outside its range is clamped by the accessor, and a `PUT` below its minimum (`must be at least <min>`) or above its maximum is refused: `*_seconds` 604800 (7 days) except `agents.hook_deadline_seconds` 30, `*_ms` 604800000, `*_minutes` 10080, `*_days` 36500 (`gateway.detail_retention_days` accepts 0 = never purge, and is read at each purge pass), counts (sessions, streams, cache entries, matrices, `hook_k`, retries, failures) 10000, `*_chars` / `*_bytes` 1099511627776, `memory.source_weights.*` 0..=1000. Applying settings only reads `config.yaml`: it never creates the state database or a default file, and an invalid `routing.yaml` no longer blocks the system settings. Every CLI command applies the settings early, from the vault named by `AIDP_VAULT` or the `~/.aidp/config.json` pointer; `gateway serve` applies them after binding its state directory, and a vault found only by autodetection is seen by the memory commands only. A hand-edited `agents.embedding_model` that is a path (contains `/`, `\`, `:`, or is `.` / `..` or starts with `-`) and an `agents.pr_fix_model` / `distill_model` that starts with `-` or contains whitespace fall back to the default.
 
 `gateway` is read by the daemon at each session start, queue replay, SSE stream and native agent job. `doctor` is read by the daemon's doctor on every pass ([doctor.md](doctor.md)). `local.*` is read by every verb (key allocation, the archive sweep). `dispatcher` is read by the
 resident dispatcher on every tick ([The dispatcher](#the-dispatcher)), and so is `budget`, to compute

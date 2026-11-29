@@ -7,7 +7,7 @@ use crate::config::{self, Config, Routing};
 use crate::model::{Source, Status, Ticket};
 use crate::models::constants::sql::{
     MARK_ARCHIVED, MAX_KEY_NUMBER, SELECT_ALL_KEYS, SELECT_ARCHIVABLE, SELECT_BUG_KEYS,
-    SELECT_BY_PR, SELECT_LATEST_UPDATE, UPSERT_TICKET,
+    SELECT_BY_PR, SELECT_LATEST_UPDATE, SELECT_TICKET_PURGED,
 };
 use crate::models::constants::state_keys::{CONFIG_FILE, META_COUNTER, ROUTING_FILE};
 use crate::models::enums::StateLabel;
@@ -161,6 +161,18 @@ impl TicketStore {
             })
     }
 
+    /// True when the detail (body, extra keys, journal) of ticket `key` was purged.
+    pub fn detail_purged(&self, key: &str) -> bool {
+        self.database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(SELECT_TICKET_PURGED, [key], |row| row.get::<_, i64>(0))
+                    .optional()?
+                    .is_some_and(|purged| purged != 0))
+            })
+            .unwrap_or(false)
+    }
+
     /// The ticket of `key` rendered as a note (frontmatter and body), for text and route retrieval.
     /// Only a ticket of `service` is returned.
     pub fn note_text(&self, key: &str, service: &str) -> Option<String> {
@@ -301,7 +313,7 @@ impl TicketStore {
             safe_name::check("service", &ticket.service)?;
             ticket.recompute_derived();
             ticket.updated = chrono::Utc::now();
-            ticket_rows::write(transaction, UPSERT_TICKET, &ticket, &body, &extra, false)?;
+            ticket_rows::write(transaction, &ticket, &body, &extra, false)?;
             Ok((ticket, result))
         })
     }
@@ -320,9 +332,8 @@ impl TicketStore {
         safe_name::check("service", &ticket.service)?;
         ticket.recompute_derived();
         ticket.updated = chrono::Utc::now();
-        self.database.write(|transaction| {
-            ticket_rows::write(transaction, UPSERT_TICKET, ticket, body, extra, false)
-        })
+        self.database
+            .write(|transaction| ticket_rows::write(transaction, ticket, body, extra, false))
     }
 
     /// Writes a ticket exactly as given, `updated` and derived fields included, archived or not.
@@ -337,7 +348,7 @@ impl TicketStore {
         safe_name::check("key", &ticket.key)?;
         safe_name::check("service", &ticket.service)?;
         self.database.write(|transaction| {
-            ticket_rows::write(transaction, UPSERT_TICKET, ticket, body, extra, archived)?;
+            ticket_rows::write(transaction, ticket, body, extra, archived)?;
             if archived {
                 transaction.execute(MARK_ARCHIVED, [&ticket.key])?;
             }
@@ -403,13 +414,9 @@ impl TicketStore {
         self.database.write(|transaction| {
             let keys: Vec<String> = {
                 let mut statement = transaction.prepare_cached(SELECT_ARCHIVABLE)?;
-                let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
-                let mut keys = Vec::new();
-                for data in rows {
-                    if let Ok(ticket) = serde_json::from_str::<Ticket>(&data?) {
-                        keys.push(ticket.key);
-                    }
-                }
+                let keys = statement
+                    .query_map([cutoff], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
                 keys
             };
             let mut archived = 0usize;
@@ -552,3 +559,15 @@ mod live_listing_tests;
 #[cfg(test)]
 #[path = "../tests/unit/store_tests.rs"]
 mod store_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_storage_tests.rs"]
+mod ticket_storage_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_plan_tests.rs"]
+mod ticket_plan_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/ticket_purge_tests.rs"]
+mod ticket_purge_tests;

@@ -1,4 +1,4 @@
-//! Approvals policy of a repository: the file format of `.claude/approvals.yml`, read and
+//! Approvals policy of a repository: the file format of `approvals.yml`, read and
 //! evaluated here against the facts of a pull request. Pure: the caller gathers the facts.
 
 mod condition;

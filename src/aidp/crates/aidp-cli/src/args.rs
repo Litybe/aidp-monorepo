@@ -1,5 +1,9 @@
 //! The whole clap declaration: `Cli`, `Cmd` and every CLI-owned `…Op` enum.
 
+use crate::models::constants::agent_delegation::{
+    DEFAULT_PERMISSION_MODE, DEFAULT_ROLE, DEFAULT_TIER, DEFAULT_TIMEOUT_SECS,
+};
+use crate::models::enums::route_kind_arg::RouteKindArg;
 use crate::models::FormatArg;
 use clap::{ArgAction, ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
@@ -363,6 +367,16 @@ pub enum StateOp {
         #[arg(long)]
         force: bool,
     },
+    /// Rebuild the state database without its free pages and refresh the query statistics, which
+    /// keeps reads fast on a spinning disk. Stop the daemon first.
+    Vacuum {
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -661,7 +675,7 @@ pub enum RunOp {
         #[arg(long = "from-result")]
         from_result: Option<PathBuf>,
     },
-    /// Read a sub-agent's token usage from the Claude projects directory.
+    /// Read a sub-agent's token usage from the provider transcripts directory.
     StageTokens {
         /// Claude session id.
         #[arg(long)]
@@ -669,9 +683,9 @@ pub enum RunOp {
         /// Sub-agent id within the session.
         #[arg(long)]
         agent_id: String,
-        /// Claude projects directory; the default location when omitted.
-        #[arg(long)]
-        claude_projects_dir: Option<PathBuf>,
+        /// Provider transcripts directory; the default location when omitted.
+        #[arg(long = "transcripts-dir", alias = "claude-projects-dir")]
+        transcripts_dir: Option<PathBuf>,
     },
     /// Replay verify_outputs over a run's declared outputs: annotation only,
     /// exits 0. `--stage` restricts to one stage.
@@ -795,6 +809,57 @@ pub enum FindingsOp {
 pub enum AgentsOp {
     /// List the registered agents.
     List,
+    /// Run one task on a provider and print the agent's final reply: how a session hands work
+    /// to an agent of another provider. The task is `--prompt`, `--prompt-file`, else stdin.
+    Run {
+        /// Provider id of `~/.aidp/config.json`, or `auto` to let the routing matrix choose; it
+        /// must have a runner.
+        #[arg(long)]
+        provider: String,
+        /// Registered agent whose persona the task runs under.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Model tier or id, mapped through the provider's `models`.
+        #[arg(long, default_value = DEFAULT_TIER)]
+        model: String,
+        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
+        #[arg(long, default_value = DEFAULT_PERMISSION_MODE)]
+        permission_mode: String,
+        /// The task text.
+        #[arg(long, conflicts_with = "prompt_file")]
+        prompt: Option<String>,
+        /// File holding the task text.
+        #[arg(long)]
+        prompt_file: Option<PathBuf>,
+        /// Seconds after which the agent is stopped.
+        #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
+        timeout_secs: u64,
+    },
+    /// Print, as JSON, the provider the routing matrix would choose for a launch: the matched
+    /// rule, the chain, the availability of each provider. Nothing is started or recorded.
+    Route {
+        /// Agent role of the launch: analyzer, planner, executor, reviewer or a custom agent name.
+        #[arg(long, default_value = DEFAULT_ROLE)]
+        role: String,
+        /// Model tier or id of the launch.
+        #[arg(long, default_value = DEFAULT_TIER)]
+        model: String,
+        /// What launches the agent.
+        #[arg(long, value_enum, default_value_t = RouteKindArg::Delegation)]
+        kind: RouteKindArg,
+        /// Pipeline or template id of the launch.
+        #[arg(long)]
+        template: Option<String>,
+        /// Stage name of the launch.
+        #[arg(long)]
+        stage: Option<String>,
+        /// The prompt or task text, for the length and keyword conditions.
+        #[arg(long, conflicts_with = "prompt_file")]
+        prompt: Option<String>,
+        /// File holding the prompt or task text.
+        #[arg(long)]
+        prompt_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

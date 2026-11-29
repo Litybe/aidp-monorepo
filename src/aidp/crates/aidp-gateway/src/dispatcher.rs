@@ -1154,7 +1154,7 @@ impl Dispatcher {
         store: &TicketStore,
         in_progress: Option<Vec<aidp_tickets::model::Ticket>>,
     ) -> BuiltPlan {
-        let running_records = self.sessions.list(Some(SessionStatus::Running), None, 0);
+        let running_records = self.sessions.live();
 
         let running_slots: Vec<plan::RunningSlot> = running_records
             .iter()
@@ -1840,7 +1840,7 @@ impl Dispatcher {
         reason: &str,
         key: &str,
     ) -> Option<Value> {
-        let running_records = self.sessions.list(Some(SessionStatus::Running), None, 0);
+        let running_records = self.sessions.live();
         let slots_used = running_records
             .iter()
             .filter(|rec| rec.origin.kind == DISPATCHER_ORIGIN_KIND)
@@ -1910,7 +1910,7 @@ impl Dispatcher {
     /// The dispatcher-owned `RunningEntry` rows for `dispatcher.json`, read fresh from running sessions.
     /// Shared so the forced paths need not rebuild the whole plan.
     fn running_entries(&self) -> Vec<RunningEntry> {
-        Self::running_entries_from(&self.sessions.list(Some(SessionStatus::Running), None, 0))
+        Self::running_entries_from(&self.sessions.live())
     }
 
     fn running_entries_from(
@@ -2192,6 +2192,7 @@ impl Dispatcher {
             session_id: None,
         };
         ledger::append(store.vault_root(), &queued_event);
+        emit_ticket_status(&self.bus, &ticket.key, Status::Queued.as_str());
 
         let inputs_value = match &l.demand {
             plan::Demand::Issue { number } => {
@@ -2235,7 +2236,7 @@ impl Dispatcher {
         };
 
         match reconcile_launch(&launch, |id| {
-            self.sessions.queue_cancel(id);
+            let _ = self.sessions.queue_cancel(id);
         }) {
             LaunchOutcome::Started(session_id) => self.record_started(store, l, &session_id, None),
             LaunchOutcome::Requeued(queue_id) => {
@@ -2255,7 +2256,10 @@ impl Dispatcher {
                     Ok(event)
                 });
                 match requeued {
-                    Ok(Some(event)) => ledger::append(store.vault_root(), &event),
+                    Ok(Some(event)) => {
+                        ledger::append(store.vault_root(), &event);
+                        emit_ticket_status(&self.bus, &l.key, Status::Todo.as_str());
+                    }
                     Ok(None) => {}
                     Err(e) => error!("cannot save {} after queue-race: {e}", l.key),
                 }
@@ -2393,7 +2397,8 @@ impl Dispatcher {
                 &feature_branch(&l.key),
             ))
         }) {
-            Ok(event) => ledger::append(store.vault_root(), &event),
+            Ok(Some(event)) => ledger::append(store.vault_root(), &event),
+            Ok(None) => warn!("{} not moved to in-progress: move refused", l.key),
             Err(e) => error!("cannot save {} as started: {e}", l.key),
         }
         let started = TicketStartedEvent {
@@ -2448,7 +2453,8 @@ impl Dispatcher {
             let (ticket, event) = match store.update_with(&candidate.key, |fresh, _, _| {
                 Ok(lifecycle::on_ended(fresh, outcome, pr.clone(), &cfg))
             }) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => continue,
                 Err(e) => {
                     error!("cannot save {} after native run end: {e}", ticket.key);
                     continue;
@@ -2566,7 +2572,7 @@ impl Dispatcher {
     fn sweep_orphans(&self, store: &TicketStore) {
         let running_ids: HashSet<String> = self
             .sessions
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .into_iter()
             .map(|r| r.id)
             .chain(self.live_native_run_ids())
@@ -2605,7 +2611,8 @@ impl Dispatcher {
                     &cfg,
                 ))
             }) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => continue,
                 Err(e) => {
                     error!("cannot save {} during orphan sweep: {e}", ticket.key);
                     continue;
@@ -2793,6 +2800,7 @@ impl Dispatcher {
             project_path,
             path,
             key,
+            &self.sessions.workspace_dirs(),
         );
         match result {
             Ok(removed) => {
@@ -2894,7 +2902,11 @@ impl Dispatcher {
         let (ticket, event) = match store.update_with(&key, |ticket, _, _| {
             Ok(lifecycle::on_ended(ticket, outcome, pr.clone(), &cfg))
         }) {
-            Ok(done) => done,
+            Ok((ticket, Some(event))) => (ticket, event),
+            Ok((_, None)) => {
+                self.tick(TICK_REASON_SESSION_ENDED);
+                return;
+            }
             Err(e) => {
                 error!("cannot save {key} after session.ended: {e}");
                 return;
@@ -3000,7 +3012,7 @@ impl Dispatcher {
 
         let concurrency = self
             .sessions
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .iter()
             .filter(|r| dispatcher_ticket_key(&r.origin).is_some())
             .count() as f64
@@ -3072,7 +3084,8 @@ impl Dispatcher {
 
         let (ticket, event) =
             match store.update_with(&key, |fresh, _, _| Ok(lifecycle::on_gate(fresh, &stage))) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => return,
                 Err(e) => {
                     error!("cannot save {key} after gate: {e}");
                     return;
@@ -3089,7 +3102,8 @@ impl Dispatcher {
 
         let (ticket, event) =
             match store.update_with(&key, |fresh, _, _| Ok(lifecycle::on_gate_answered(fresh))) {
-                Ok(done) => done,
+                Ok((ticket, Some(event))) => (ticket, event),
+                Ok((_, None)) => return,
                 Err(e) => {
                     error!("cannot save {key} after gate-answered: {e}");
                     return;

@@ -29,7 +29,7 @@ pub fn summarize(state: &aidp_flows::FlowState) -> Value {
 /// The newest non-terminal flow of each ticket key.
 fn active_by_ticket(engine: &FlowEngine) -> HashMap<String, Value> {
     let mut found = HashMap::new();
-    for entry in engine.list(None, None) {
+    for entry in engine.list_active() {
         if entry.status.is_terminal() {
             continue;
         }

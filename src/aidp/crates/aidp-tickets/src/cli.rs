@@ -4,17 +4,19 @@
 use crate::ledger::{self, Event};
 use crate::model::{self, Actor, Autopilot, IssueType, Priority, Source, Status, Ticket};
 use crate::models::constants::cli::{
-    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON, ERRORS_FIELD,
-    FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD, LEFT_FIELD, NO_PREVIOUS_STATUS,
-    NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED, SYNC_FIELD, TICKET_FIELD, TO_FIELD,
-    UNROUTED_SERVICE,
+    APPLIED_FIELD, ARCHIVED_FIELD, BODY_FIELD, CSV_SEPARATOR, DEFAULT_CANCEL_REASON,
+    DETAIL_PURGED_FIELD, ERRORS_FIELD, FROM_FIELD, FROM_UNROUTED_CONFLICT, KEYS_FIELD, KEY_FIELD,
+    LEFT_FIELD, NO_PREVIOUS_STATUS, NO_TEMPLATE_FLAG, ROUTED_FIELD, ROUTE_ARGS_REQUIRED,
+    SYNC_FIELD, TICKET_FIELD, TO_FIELD, UNROUTED_SERVICE,
 };
+use crate::models::constants::messages::DETAIL_PURGED_REFUSAL;
 use crate::models::enums::cli_kind::IssueTypeName;
 use crate::models::track::Track;
 use crate::note;
 use crate::plan;
 use crate::routing;
 use crate::store::{ListFilter, TicketStore};
+use crate::ticket_error::TicketError;
 pub use aidp_core::render_value;
 pub use aidp_core::Format;
 pub use aidp_core::Format as Fmt;
@@ -233,13 +235,21 @@ fn list_text_line(t: &Ticket) -> String {
 /// Shows one ticket: frontmatter and body, rendered in `fmt`.
 pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<String> {
     let (ticket, body, extra) = store.get(key)?;
+    let purged = store.detail_purged(key);
+    if purged && matches!(fmt, Format::Text) {
+        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+    }
+    let mut ticket_json = serde_json::to_value(&ticket)?;
+    if purged {
+        ticket_json[DETAIL_PURGED_FIELD] = serde_json::Value::Bool(true);
+    }
     Ok(match fmt {
         Format::Text => note::render(&ticket, &body, &extra),
         Format::JsonPretty => serde_json::to_string_pretty(
-            &serde_json::json!({ TICKET_FIELD: ticket, BODY_FIELD: body }),
+            &serde_json::json!({ TICKET_FIELD: ticket_json, BODY_FIELD: body }),
         )?,
         Format::JsonCompact | Format::Ndjson => {
-            serde_json::json!({ TICKET_FIELD: ticket, BODY_FIELD: body }).to_string()
+            serde_json::json!({ TICKET_FIELD: ticket_json, BODY_FIELD: body }).to_string()
         }
     })
 }
@@ -247,6 +257,9 @@ pub fn show(store: &TicketStore, key: &str, fmt: Format) -> anyhow::Result<Strin
 /// Returns a ticket's body exactly as stored: no frontmatter, no heading.
 pub fn render(store: &TicketStore, key: &str) -> anyhow::Result<String> {
     let (_ticket, body, _extra) = store.get(key)?;
+    if store.detail_purged(key) {
+        return Err(TicketError::Conflict(DETAIL_PURGED_REFUSAL.to_string()).into());
+    }
     Ok(body)
 }
 

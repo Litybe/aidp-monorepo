@@ -61,7 +61,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
         client_request_id: Some(CLIENT_REQUEST_ID.to_string()),
         permission_mode: Some(
             crate::models::enums::PermissionMode::DontAsk
-                .as_str()
+                .as_wire_str()
                 .to_string(),
         ),
         ..Default::default()
@@ -74,7 +74,7 @@ fn client_request_identity_and_permission_survive_request_parsing() {
     );
     assert_eq!(
         request.permission_mode.as_deref(),
-        Some(crate::models::enums::PermissionMode::DontAsk.as_str())
+        Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
     );
 }
 
@@ -256,4 +256,260 @@ fn a_headless_launch_survives_parsing_and_persistence() {
             .unwrap()
             .headless
     );
+}
+
+fn seeded_run(
+    manager: &NativeRunManager,
+    dir: &std::path::Path,
+    run_id: &str,
+    started_at: &str,
+) -> crate::native_runs::state::RunStore {
+    let state = aidp_core::run::RunState {
+        run_id: run_id.into(),
+        pipeline_id: TEMPLATE_DEV.into(),
+        workspace_root: dir.join("workspace"),
+        run_dir: dir.join("run").join(run_id),
+        started_at: started_at.into(),
+        repo: Some("repo".into()),
+        plan: vec![vec!["plan".into()], vec!["build".into()]],
+        stages: ["plan", "build"]
+            .map(|name| aidp_core::run::StageState {
+                name: name.into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    let request = crate::models::native_run_start::StartNativeRun {
+        project_id: PROJECT_ID.into(),
+        template_id: TEMPLATE_DEV.into(),
+        target: Some("LOC-1".into()),
+        inputs: [("prompt".to_string(), serde_json::json!("launch text"))].into(),
+        ..Default::default()
+    };
+    let workspace = state.workspace_root.clone();
+    crate::native_runs::state::RunStore::create_in(
+        manager.deps().database().unwrap(),
+        state,
+        &request,
+        workspace,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_run_listings_and_the_detail_answer_with_the_views_the_stores_hold() {
+    use crate::models::enums::RunMachineEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let old = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    let open = seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let cancelled = seeded_run(
+        &manager,
+        dir.path(),
+        "20260103-000000-cccc",
+        "2026-01-03T00:00:00Z",
+    );
+    old.begin("plan").unwrap();
+    old.transition(RunMachineEvent::Started, None).unwrap();
+    open.transition(RunMachineEvent::Started, None).unwrap();
+    open.begin("plan").unwrap();
+    cancelled
+        .transition(RunMachineEvent::Cancelled, Some("stopped".into()))
+        .unwrap();
+    let expected: Vec<Value> = [&cancelled, &open, &old]
+        .iter()
+        .map(|store| serde_json::to_value(store.view()).unwrap())
+        .collect();
+
+    let listed = handle(&manager, &Method::Get, RUNS_PATH, &Value::Null).unwrap();
+    assert_eq!(listed.body["entries"], Value::Array(expected.clone()));
+    for view in &expected {
+        let path = format!("{RUNS_PATH}/{}", view["runId"].as_str().unwrap());
+        let read = handle(&manager, &Method::Get, &path, &Value::Null).unwrap();
+        assert_eq!(&read.body, view);
+        assert_eq!(read.body["request"]["inputs"]["prompt"], "launch text");
+    }
+    let unsettled = manager.list_unsettled();
+    let open_ids: Vec<&str> = unsettled
+        .open
+        .iter()
+        .map(|view| view.run_id.as_str())
+        .collect();
+    assert_eq!(open_ids, ["20260102-000000-bbbb", "20260101-000000-aaaa"]);
+    let settled: Vec<Value> = unsettled
+        .newly_settled
+        .iter()
+        .map(|view| serde_json::to_value(view).unwrap())
+        .collect();
+    assert_eq!(settled, vec![expected[0].clone()]);
+}
+
+#[test]
+fn the_run_listings_and_the_detail_do_not_read_the_stored_state_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let first = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let expected = serde_json::to_value(first.view()).unwrap();
+    manager
+        .deps()
+        .database()
+        .unwrap()
+        .write(|transaction| Ok(transaction.execute("UPDATE runs SET data = 'unreadable'", [])?))
+        .unwrap();
+
+    assert_eq!(manager.list().len(), 2);
+    assert_eq!(manager.list_unsettled().open.len(), 2);
+    let read = handle(
+        &manager,
+        &Method::Get,
+        "/api/runs/20260101-000000-aaaa",
+        &Value::Null,
+    )
+    .unwrap();
+    assert_eq!(read.body, expected);
+}
+
+const OLD_MS: i64 = 100 * 24 * 60 * 60 * 1000;
+const SELECT_RUN_STATE_DOC: &str = "SELECT data, native FROM runs WHERE run_id = ?1";
+
+#[test]
+fn an_old_final_run_keeps_its_summary_and_refuses_every_action_that_needs_its_detail() {
+    use crate::models::enums::RunMachineEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = manager(dir.path());
+    let old = seeded_run(
+        &manager,
+        dir.path(),
+        "20260101-000000-aaaa",
+        "2026-01-01T00:00:00Z",
+    );
+    let recent = seeded_run(
+        &manager,
+        dir.path(),
+        "20260102-000000-bbbb",
+        "2026-01-02T00:00:00Z",
+    );
+    let paused = seeded_run(
+        &manager,
+        dir.path(),
+        "20260103-000000-cccc",
+        "2026-01-03T00:00:00Z",
+    );
+    old.transition(RunMachineEvent::Cancelled, Some("stopped".into()))
+        .unwrap();
+    recent.transition(RunMachineEvent::Cancelled, None).unwrap();
+    paused.transition(RunMachineEvent::Started, None).unwrap();
+    paused
+        .transition(RunMachineEvent::Halted, Some("stuck".into()))
+        .unwrap();
+    let old_dir = old.run_dir();
+    std::fs::create_dir_all(old_dir.join("agent-jobs")).unwrap();
+    std::fs::write(old_dir.join("agent-jobs").join("job.json"), "{}").unwrap();
+    std::fs::create_dir_all(old_dir.join("plan")).unwrap();
+    std::fs::write(old_dir.join("plan").join("report.md"), "kept").unwrap();
+    let recent_view = serde_json::to_value(recent.view()).unwrap();
+    let paused_view = serde_json::to_value(paused.view()).unwrap();
+    let database = manager.deps().database().unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "UPDATE runs SET ended_at_ms = ended_at_ms - ?1 WHERE run_id IN (?2, ?3)",
+                rusqlite::params![OLD_MS, "20260101-000000-aaaa", "20260103-000000-cccc"],
+            )?;
+            for (key, imported_at_ms) in [("old", 1_i64), ("new", i64::MAX)] {
+                transaction.execute(
+                    "INSERT INTO legacy_documents (kind, key, name, text, imported_at_ms) VALUES ('run', ?1, 'run-state.json', '{}', ?2)",
+                    rusqlite::params![key, imported_at_ms],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    manager.purge_old_details();
+
+    let legacy_left: Vec<String> = database
+        .read(|connection| {
+            let mut select = connection.prepare("SELECT key FROM legacy_documents")?;
+            let rows = select.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(legacy_left, ["new"]);
+
+    let read = |run_id: &str| {
+        handle(
+            &manager,
+            &Method::Get,
+            &format!("{RUNS_PATH}/{run_id}"),
+            &Value::Null,
+        )
+        .unwrap()
+    };
+    let purged = read("20260101-000000-aaaa");
+    assert_eq!(purged.body["detailPurged"], true);
+    assert_eq!(purged.body["status"], "cancelled");
+    assert_eq!(purged.body["reason"], "stopped");
+    assert_eq!(purged.body["stages"].as_array().unwrap().len(), 2);
+    assert_eq!(read("20260102-000000-bbbb").body, recent_view);
+    assert_eq!(read("20260103-000000-cccc").body, paused_view);
+    let listed = handle(&manager, &Method::Get, RUNS_PATH, &Value::Null).unwrap();
+    let flags: Vec<bool> = listed.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["detailPurged"] == true)
+        .collect();
+    assert_eq!(flags, [false, false, true]);
+    assert!(!old_dir.join("agent-jobs").exists());
+    assert_eq!(
+        std::fs::read_to_string(old_dir.join("plan").join("report.md")).unwrap(),
+        "kept"
+    );
+
+    for path in [
+        "/api/runs/20260101-000000-aaaa/cancel",
+        "/api/runs/20260101-000000-aaaa/stages/plan/retry",
+        "/api/runs/20260101-000000-aaaa/stages/plan/skip",
+        "/api/runs/20260101-000000-aaaa/stages/plan/approve",
+    ] {
+        let refused = handle(&manager, &Method::Post, path, &Value::Null).unwrap();
+        assert_eq!(refused.status, CONFLICT, "{path}");
+        assert!(
+            refused.body["error"].as_str().unwrap().contains("purged"),
+            "{path}"
+        );
+    }
+    let (data, native): (String, String) = database
+        .read(|connection| {
+            Ok(
+                connection.query_row(SELECT_RUN_STATE_DOC, ["20260101-000000-aaaa"], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?,
+            )
+        })
+        .unwrap();
+    assert!(!native.contains("launch text") && !data.contains("launch text"));
 }

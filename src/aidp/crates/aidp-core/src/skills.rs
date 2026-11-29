@@ -1,8 +1,9 @@
 //! Skill name -> SKILL.md path resolution. Port from v3 `aidp-resolve-skills`.
 
 use crate::models::constants::skills::{
-    GRAPHIFY_CONTEXT_SKILL, SKILL_DROPPED_WARNING_PREFIX, SKILL_DROPPED_WARNING_SEPARATOR,
-    SKILL_DROPPED_WARNING_STAGE_TEXT,
+    CLAUDE_DIRECTORY, GRAPHIFY_CONTEXT_SKILL, INSTALLED_SKILL_DIRECTORY_PREFIX,
+    INSTALLED_SKILL_GENERATIONS, SKILLS_DIRECTORY, SKILL_DROPPED_WARNING_PREFIX,
+    SKILL_DROPPED_WARNING_SEPARATOR, SKILL_DROPPED_WARNING_STAGE_TEXT, SKILL_ROOT_ENV,
 };
 use crate::pipeline::{Pipeline, Stage};
 use std::borrow::Cow;
@@ -24,6 +25,24 @@ pub fn default_search_paths() -> Vec<PathBuf> {
         v.push(home.join(".claude/skills"));
     }
     v
+}
+
+/// The ai-dev-pipeline skill root: `$AIDP_SKILL_ROOT`, else the newest generation installed.
+pub fn skill_root() -> Option<PathBuf> {
+    if let Ok(root) = std::env::var(SKILL_ROOT_ENV) {
+        if !root.is_empty() {
+            return Some(PathBuf::from(root));
+        }
+    }
+    let home = crate::vault::home_dir()?;
+    INSTALLED_SKILL_GENERATIONS
+        .iter()
+        .map(|generation| {
+            home.join(CLAUDE_DIRECTORY)
+                .join(SKILLS_DIRECTORY)
+                .join(format!("{INSTALLED_SKILL_DIRECTORY_PREFIX}{generation}"))
+        })
+        .find(|candidate| candidate.exists())
 }
 
 fn dirs_home() -> Option<PathBuf> {

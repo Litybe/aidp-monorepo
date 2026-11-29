@@ -439,3 +439,68 @@ fn verbatim_spellings_inside_escaped_json_are_rewritten_and_read_back_as_values(
     ));
     assert_eq!(value["other"], "D:\\AIDP\\Vault2\\y");
 }
+
+#[test]
+fn a_rebind_moves_the_paths_of_the_cold_launch_data_too() {
+    let workspace = TempWorkspace::new("rebind-cold");
+    let database = Arc::new(StateDb::open_in(&workspace.path().join("state")).unwrap());
+    let old_vault = workspace.path().join("old-vault");
+    fs::create_dir_all(&old_vault).unwrap();
+    TicketStore::open_with(&old_vault, database.clone()).unwrap();
+    let mut state = RunState {
+        run_id: RUN_ID.into(),
+        pipeline_id: "dev".into(),
+        workspace_root: workspace.path().to_path_buf(),
+        run_dir: old_vault.join("Pipelines").join(RUN_ID),
+        started_at: "2026-01-01T00:00:00+00:00".into(),
+        vault_root: Some(old_vault.clone()),
+        stages: vec![StageState {
+            name: "plan".into(),
+            status: StageStatus::Pending,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    state.inputs.insert(
+        "report".into(),
+        serde_json::json!(old_vault.join("report.md").to_string_lossy()),
+    );
+    let view = serde_json::json!({
+        "runId": RUN_ID,
+        "request": {"vault": old_vault.to_string_lossy(), "templateId": "dev"},
+    });
+    let native = aidp_core::models::run_record::NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: view.to_string(),
+    };
+    aidp_core::run::save_in(&database, &state, Some(&native)).unwrap();
+
+    let new_vault = workspace.path().join("new-vault");
+    fs::rename(&old_vault, &new_vault).unwrap();
+    let report = rebind(&database, &new_vault).unwrap();
+    assert_eq!(report.runs_rewritten, 1);
+
+    let moved = aidp_core::run::find(&database, RUN_ID).unwrap().unwrap();
+    let request: serde_json::Value =
+        serde_json::from_str(moved.native.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        request["request"]["vault"],
+        new_vault.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        moved.state.inputs["report"],
+        serde_json::json!(new_vault.join("report.md").to_string_lossy())
+    );
+    let leftover: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM run_cold WHERE request LIKE '%old-vault%' OR state LIKE '%old-vault%'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(leftover, 0);
+}

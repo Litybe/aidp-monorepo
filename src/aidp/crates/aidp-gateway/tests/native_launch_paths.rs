@@ -15,7 +15,6 @@ use aidp_agents::{ProviderEntry, ProvidersConfig};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_gateway::automations::AutomationEngine;
 use aidp_gateway::bus::Bus;
-use aidp_gateway::claude_provider::CLAUDE_PROVIDER_ID;
 use aidp_gateway::dispatcher::Dispatcher;
 use aidp_gateway::flows::registry::{
     AlwaysAllow, ManagerSessions, SessionPort, SessionStart, SessionState,
@@ -31,6 +30,7 @@ use aidp_gateway::native_runs::{NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::{Launch, SessionManager, StartRequest};
 use aidp_gateway::worktrees::worktree_path;
+use aidp_provider_claude::claude_provider::CLAUDE_PROVIDER_ID;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 use aidp_tickets::lifecycle::{self, PrState};
 use aidp_tickets::model::{Autopilot, IssueType, Priority, Source, Status, Ticket};
@@ -210,6 +210,7 @@ fn build_stack(tag: &str) -> Stack {
     let config = ProvidersConfig {
         default: Some(PROVIDER_ID.to_string()),
         entries: BTreeMap::from([(PROVIDER_ID.to_string(), ProviderEntry::default())]),
+        ..ProvidersConfig::default()
     };
     write_providers_config(&home, &config);
     let sessions =

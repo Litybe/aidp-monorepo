@@ -8,14 +8,15 @@ use crate::args::memory::ProjectArg;
 use crate::ctx::Ctx;
 use crate::models::constants::flow_unity::TEMP_EXTENSION;
 use crate::models::constants::memory_hook::{
-    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_POLL_MS, DISTILL_REPLY_FILE,
-    DISTILL_SCRATCH_DIR, ENV_DISTILLING, ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN,
-    EVENT_PROMPT_SUBMIT, EVENT_SESSION_START, EVENT_SUBAGENT_START, GIT_DIR, HOOK_DEADLINE_CAP,
-    TRANSCRIPT_CURSOR_DIR, TRANSCRIPT_CURSOR_MAX_AGE,
+    DEADLINE_POLL_MS, DISTILL_LEDGER_FILE, DISTILL_LOG_FILE, DISTILL_SCRATCH_DIR, ENV_DISTILLING,
+    ENV_DISTILLING_VALUE, ENV_PIPELINE_RUN, EVENT_PROMPT_SUBMIT, EVENT_SESSION_START,
+    EVENT_SUBAGENT_START, GIT_DIR, HOOK_DEADLINE_CAP, NO_PROVIDER, TRANSCRIPT_CURSOR_DIR,
+    TRANSCRIPT_CURSOR_MAX_AGE,
 };
 use crate::models::enums::memory_hook_event::MemoryHookEvent;
 use crate::models::hook_payload::HookPayload;
 use crate::models::hook_reply::HookReply;
+use aidp_agents::CompletionRequest;
 use aidp_core::Format;
 use aidp_memory::agent_knowledge::agent_knowledge;
 use aidp_memory::context::route_in_text;
@@ -28,7 +29,7 @@ use aidp_memory::models::transcript_cursor::TranscriptCursor;
 use aidp_memory::session_journal::read_transcript_from;
 use aidp_memory::text::short_hash;
 use aidp_memory::MemoryManager;
-use anyhow::{bail, Context};
+use anyhow::Context;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -310,50 +311,16 @@ fn distill_inner(
 }
 
 fn ask_model(prompt: &str, scratch: &Path) -> anyhow::Result<String> {
-    let arguments: Vec<String> = [
-        "-p",
-        "--model",
-        aidp_core::settings::current().agents.distill_model(),
-        "--tools",
-        "",
-        "--no-session-persistence",
-        "--strict-mcp-config",
-        "--setting-sources",
-        "project",
-        "--output-format",
-        "text",
-    ]
-    .iter()
-    .map(|argument| argument.to_string())
-    .collect();
-    let reply_path = scratch.join(DISTILL_REPLY_FILE);
-    let mut command = aidp_gateway::sessions::claude_command(
-        &arguments,
-        &scratch.to_string_lossy(),
-        &[(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string())],
-    )?;
-    command
-        .stdout(Stdio::from(std::fs::File::create(&reply_path)?))
-        .stderr(Stdio::null());
-    let mut child = command.spawn().context("claude not started")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(prompt.as_bytes())?;
-    }
-    let timeout = aidp_core::settings::current().agents.distill_timeout();
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                bail!("claude exited with {status}");
-            }
-            return Ok(std::fs::read_to_string(&reply_path)?);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            bail!("claude did not answer within {} s", timeout.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(DISTILL_POLL_MS));
-    }
+    let provider = aidp_gateway::builtin_providers::default_provider().context(NO_PROVIDER)?;
+    let settings = aidp_core::settings::current();
+    let request = CompletionRequest {
+        prompt: prompt.to_string(),
+        model: settings.agents.distill_model().to_string(),
+        work_dir: scratch.to_string_lossy().to_string(),
+        env: vec![(ENV_DISTILLING.to_string(), ENV_DISTILLING_VALUE.to_string())],
+        timeout: settings.agents.distill_timeout(),
+    };
+    Ok(provider.complete(&request)?)
 }
 
 #[cfg(test)]

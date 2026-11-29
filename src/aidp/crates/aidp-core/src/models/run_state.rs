@@ -4,17 +4,19 @@ use crate::clock::Clock;
 use crate::cost::PriceTable;
 use crate::git::Git;
 use crate::id::IdGen;
+use crate::usage_reader::UsageReader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-/// The clock, id, git and pricing ports the `*_with` run functions read.
+/// The clock, id, git, pricing and usage ports the `*_with` run functions read.
 pub struct RunPorts<'a> {
     pub clock: &'a dyn Clock,
     pub ids: &'a dyn IdGen,
     pub git: &'a dyn Git,
     pub prices: &'a PriceTable,
+    pub usage: &'a dyn UsageReader,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]

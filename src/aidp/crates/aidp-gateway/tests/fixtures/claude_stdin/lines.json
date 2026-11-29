@@ -1,0 +1,118 @@
+{
+  "cancel": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}"
+    ],
+    "stdin_closed": true,
+    "child_killed": true
+  },
+  "follow_up_image_only": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"message\":{\"content\":[{\"source\":{\"data\":\"iVBORw0KGgo=\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}],\"role\":\"user\"},\"type\":\"user\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "follow_up_text": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"message\":{\"content\":\"second prompt\",\"role\":\"user\"},\"type\":\"user\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "follow_up_text_and_image": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"message\":{\"content\":[{\"text\":\"look at this\",\"type\":\"text\"},{\"source\":{\"data\":\"iVBORw0KGgo=\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}],\"role\":\"user\"},\"type\":\"user\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "initial_prompt": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "interrupt": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"request\":{\"subtype\":\"interrupt\"},\"request_id\":\"<request-id>\",\"type\":\"control_request\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "permission_allow": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"permission-one\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"command\":\"git push\"}}}}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "permission_deny": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"permission-one\",\"response\":{\"behavior\":\"deny\",\"message\":\"denied by the gateway\"}}}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "question_control_multi": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"response\":{\"request_id\":\"86f0bf80-71f6-4696-bcf3-74803ac87ebf\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"answers\":{\"Which colour: red or blue?\":\"Blue\",\"Which fruits: apple, pear, plum?\":\"Apple, Pear (ripe)\"},\"questions\":[{\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"description\":\"Choose red.\",\"label\":\"Red\"},{\"description\":\"Choose blue.\",\"label\":\"Blue\"}],\"question\":\"Which colour: red or blue?\"},{\"header\":\"Fruits\",\"multiSelect\":true,\"options\":[{\"description\":\"Choose apple.\",\"label\":\"Apple\"},{\"description\":\"Choose pear.\",\"label\":\"Pear\"},{\"description\":\"Choose plum.\",\"label\":\"Plum\"}],\"question\":\"Which fruits: apple, pear, plum?\"}]}},\"subtype\":\"success\"},\"type\":\"control_response\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "question_control_single": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"response\":{\"request_id\":\"a47c8cda-f0b7-4b32-96a2-21f57e1140ad\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"answers\":{\"Which colour, red or blue?\":\"Blue\"},\"questions\":[{\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"description\":\"Choose red\",\"label\":\"Red\"},{\"description\":\"Choose blue\",\"label\":\"Blue\"}],\"question\":\"Which colour, red or blue?\"}]}},\"subtype\":\"success\"},\"type\":\"control_response\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "question_control_single_note": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"response\":{\"request_id\":\"a47c8cda-f0b7-4b32-96a2-21f57e1140ad\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"answers\":{\"Which colour, red or blue?\":\"Red (warmer)\"},\"questions\":[{\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"description\":\"Choose red\",\"label\":\"Red\"},{\"description\":\"Choose blue\",\"label\":\"Blue\"}],\"question\":\"Which colour, red or blue?\"}]}},\"subtype\":\"success\"},\"type\":\"control_response\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "question_fallback_multi": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"message\":{\"content\":[{\"content\":\"User answers:\\n- Which colour: red or blue?\\n  → Blue\\n- Which fruits: apple, pear, plum?\\n  → Apple, Pear\",\"tool_use_id\":\"toolu_011Sk79frcsGh3xRKCYZEsQh\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "question_fallback_single": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}",
+      "{\"message\":{\"content\":[{\"content\":\"User answers:\\n- Which colour, red or blue?\\n  → Blue\\n  note: cooler\",\"tool_use_id\":\"toolu_01Bk2br9Cu9mWBWThSs1JZjo\",\"type\":\"tool_result\"}],\"role\":\"user\"},\"type\":\"user\"}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  },
+  "turn_end_with_auto_close": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}"
+    ],
+    "stdin_closed": true,
+    "child_killed": false
+  },
+  "turn_end_without_auto_close": {
+    "lines": [
+      "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}"
+    ],
+    "stdin_closed": false,
+    "child_killed": false
+  }
+}

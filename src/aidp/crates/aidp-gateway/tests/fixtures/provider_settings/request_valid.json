@@ -1,0 +1,26 @@
+{
+  "default": "auto",
+  "providers": [
+    { "id": "claude", "runner": null, "program": null, "args": [], "models": { "opus": "claude-opus-5-5" }, "env": [], "builtin": true, "found": true },
+    {
+      "id": "free", "runner": "claude", "program": null, "args": [],
+      "models": { "sonnet": "auto:coding" },
+      "env": [
+        { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4100" },
+        { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true }
+      ]
+    },
+    {
+      "id": "gemini", "runner": "gemini", "program": "gemini", "args": ["--debug"], "models": {},
+      "env": [ { "name": "GOOGLE_GENAI_USE_GCA", "value": "true" } ]
+    }
+  ],
+  "routing": {
+    "default": ["gemini", "free", "claude"],
+    "rules": [
+      { "name": "big", "when": { "kinds": ["stage"], "min_prompt_chars": 60000, "tiers": null }, "use": ["gemini", "claude"] }
+    ],
+    "maxUtilization": 0.9,
+    "cooldownMinutes": 45
+  }
+}

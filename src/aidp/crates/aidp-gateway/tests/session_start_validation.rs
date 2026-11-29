@@ -168,7 +168,7 @@ fn post_sessions_rejects_unknown_permission_mode() {
             "permissionMode": "bypassPermissions & whoami",
         }),
     );
-    for v in ["default", "acceptEdits", "bypassPermissions", "plan"] {
+    for v in ["ask", "accept_edits", "bypass", "plan", "deny_unlisted"] {
         assert!(error.contains(v), "error must list {v}: {error}");
     }
     assert_no_sessions(port, &id);

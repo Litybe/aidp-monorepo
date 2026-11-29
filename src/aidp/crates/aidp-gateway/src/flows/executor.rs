@@ -23,10 +23,12 @@ use crate::models::constants::flow_inbox_context::{CONTEXT_FROM_STEP, CONTEXT_OU
 use crate::models::constants::flow_manual::WORKSPACE_BUSY;
 use crate::models::constants::pr_status_keys::KEY_STATE;
 use crate::models::constants::ticket_flow::{STEP_MERGE, STEP_READY};
+use crate::models::constants::ticket_force::EVENT_TICKET_STATUS;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::engine::Engine;
 use crate::models::enums::FlowTicketReason;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
+use crate::models::ticket_status_event::TicketStatusEvent;
 use crate::models::PendingAgentQuestion;
 pub use crate::models::Ports;
 use crate::models::{ActionJob, ExternalManualEntry, IndexEntry};
@@ -37,10 +39,11 @@ use crate::time::now_iso_with;
 use crate::unity_lock::{self, Acquire, Change, ResourceHolder, ResourceManager};
 use aidp_flows::models::constants::resource;
 use aidp_flows::{
-    advance, effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowState,
+    effect_id, ActionOutcome, Effect, EffectKind, EffectName, Event, FlowMachine, FlowState,
     FlowStatus, HumanDecision, PipelineRunStatus, Step, StepKind, StepReason, StepStatus,
     MANUAL_PREFIX,
 };
+use aidp_fsm::Machine;
 use aidp_tickets::ledger;
 use aidp_tickets::model::{guard, Actor, Status};
 use aidp_tickets::models::enums::pr_state::PrState;
@@ -89,6 +92,34 @@ pub struct Executor {
 /// MCP server of the Unity editor, denied to the pipeline steps of worktree flows.
 const UNITY_MCP_SERVER: &str = "unity-mcp";
 const UNITY_MCP_ALL_TOOLS: &str = "*";
+
+/// True for the effects that need no later step: a journal line and a bus event.
+fn is_light(effect: &Effect) -> bool {
+    matches!(
+        effect.kind,
+        EffectKind::Journal { .. } | EffectKind::Emit { .. }
+    )
+}
+
+/// Marks the light effects of a transition applied in `state` and returns its journal lines, so
+/// the state, its marks and its lines reach the database in one transaction.
+fn settle_light_effects(state: &mut FlowState, effects: &[Effect]) -> Vec<JournalLine> {
+    let mut lines = Vec::new();
+    for effect in effects.iter().filter(|effect| is_light(effect)) {
+        if !state.effects_applied.insert(effect.id.clone()) {
+            continue;
+        }
+        if let EffectKind::Journal { at, line } = &effect.kind {
+            lines.push(JournalLine {
+                at: at.clone(),
+                line: line.clone(),
+                actor: None,
+                id: Some(effect.id.clone()),
+            });
+        }
+    }
+    lines
+}
 
 /// Escapes every non-ASCII character as `\uXXXX`, so the file survives any shell or code page.
 pub fn ascii_json(value: &Value) -> String {
@@ -306,16 +337,30 @@ impl Executor {
         }
     }
 
+    /// A conflict when the detail of the final flow `key` was purged: it can no longer be replayed or advanced.
+    pub(super) fn refuse_purged(&self, key: &str) -> anyhow::Result<()> {
+        if self.store.detail_purged(key) {
+            return Err(FlowEngineError::Conflict {
+                message: format!("the detail of flow `{key}` was purged: start a new run"),
+                existing: None,
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     pub(super) fn deliver_locked(
         self: &Arc<Self>,
         key: &str,
         event: Event,
     ) -> anyhow::Result<FlowState> {
+        self.refuse_purged(key)?;
         let (repo, state) = self.load(key)?;
         self.raise_ceiling_on_approval(&state, &event);
-        let definition = state.def.clone();
-        let (next, effects) = advance(&definition, state, event).map_err(map_flow_error)?;
-        self.store.save_state(&repo, &next, &self.now())?;
+        let (mut next, effects) = FlowMachine::advance(state, event).map_err(map_flow_error)?;
+        let lines = settle_light_effects(&mut next, &effects);
+        self.store
+            .save_state_with_journal(&repo, &next, &self.now(), &lines)?;
         self.sync_ticket_status(&next);
         self.sync_resources(&next);
         self.end_project_checkout(&repo, &next);
@@ -390,6 +435,13 @@ impl Executor {
                     session_id: None,
                 },
             );
+            self.ports.bus.emit(
+                EVENT_TICKET_STATUS,
+                serde_json::to_value(TicketStatusEvent {
+                    key: ticket_key,
+                    status: target.as_str(),
+                })?,
+            );
         }
         Ok(())
     }
@@ -400,28 +452,20 @@ impl Executor {
         key: &str,
         effects: Vec<Effect>,
     ) -> anyhow::Result<()> {
-        let mut light_ids: Vec<String> = Vec::new();
         for effect in effects {
             let state = self.load(key)?.1;
-            if state.effects_applied.contains(&effect.id) {
+            let light = is_light(&effect);
+            if !light && state.effects_applied.contains(&effect.id) {
                 continue;
             }
             if let Err(error) = self.apply_effect(repo, &state, &effect) {
                 tracing::warn!(key, effect = %effect.id, %error, "flow effect failed");
             }
-            if matches!(
-                effect.kind,
-                EffectKind::Journal { .. } | EffectKind::Emit { .. }
-            ) {
-                light_ids.push(effect.id);
-            } else {
+            if !light {
                 self.mark_applied(repo, key, &[effect.id])?;
             }
         }
-        if light_ids.is_empty() {
-            return Ok(());
-        }
-        self.mark_applied(repo, key, &light_ids)
+        Ok(())
     }
 
     fn mark_applied(&self, repo: &str, key: &str, ids: &[String]) -> anyhow::Result<()> {
@@ -438,18 +482,7 @@ impl Executor {
     ) -> anyhow::Result<()> {
         let key = state.key.as_str();
         match &effect.kind {
-            EffectKind::Journal { at, line } => {
-                self.store.append_journal(
-                    repo,
-                    key,
-                    &JournalLine {
-                        at: at.clone(),
-                        line: line.clone(),
-                        actor: None,
-                        id: Some(effect.id.clone()),
-                    },
-                );
-            }
+            EffectKind::Journal { .. } => {}
             EffectKind::Emit {
                 event,
                 step,
@@ -982,7 +1015,7 @@ impl Executor {
             key,
             Event::PipelineFinished {
                 effect_id: effect.to_string(),
-                run_status: PipelineRunStatus::Failed.as_str().to_string(),
+                run_status: PipelineRunStatus::Failed,
                 outputs: BTreeMap::new(),
                 at: self.now(),
             },
@@ -1505,7 +1538,7 @@ impl Executor {
                 outputs,
             } => Event::PipelineFinished {
                 effect_id: effect,
-                run_status,
+                run_status: PipelineRunStatus::from(run_status),
                 outputs,
                 at: self.now(),
             },
@@ -1691,11 +1724,8 @@ impl Executor {
                 SessionState::Ended {
                     run_status,
                     outputs,
-                } => (run_status, outputs),
-                SessionState::Gone => (
-                    PipelineRunStatus::Orphaned.as_str().to_string(),
-                    BTreeMap::new(),
-                ),
+                } => (PipelineRunStatus::from(run_status), outputs),
+                SessionState::Gone => (PipelineRunStatus::Orphaned, BTreeMap::new()),
             };
             let outcome = self.deliver_locked(
                 key,

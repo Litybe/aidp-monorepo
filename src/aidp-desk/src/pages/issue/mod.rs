@@ -193,7 +193,7 @@ impl IssuePage {
         let running = act
             .as_ref()
             .and_then(|a| a.rec.as_ref())
-            .is_some_and(|r| r.status == "running");
+            .is_some_and(|r| crate::session_status::is_live(&r.status));
         if let Some(i) = crate::shots::forced_tab() {
             self.tab = FLOW_TABS.get(i).copied();
         }

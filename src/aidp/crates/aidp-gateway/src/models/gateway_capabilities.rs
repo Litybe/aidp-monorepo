@@ -12,6 +12,7 @@ pub struct GatewayCapabilities {
     pub safe_human_rejection: bool,
     pub external_actions: bool,
     pub external_agents: bool,
+    pub provider_settings: bool,
 }
 
 impl GatewayCapabilities {
@@ -25,6 +26,7 @@ impl GatewayCapabilities {
         safe_human_rejection: true,
         external_actions: true,
         external_agents: true,
+        provider_settings: true,
     };
 }
 

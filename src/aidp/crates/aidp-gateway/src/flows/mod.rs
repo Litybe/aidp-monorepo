@@ -33,6 +33,7 @@ mod lane_slot_tests;
 
 use crate::inbox::InboxEntry;
 use crate::models::constants::flow_facts::{VIEW_PR, VIEW_SESSIONS};
+use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::constants::ticket_flow::{FLOW_ROUTE_MISSING, REPLY_CODE_KEY, REPLY_ERROR_KEY};
 use crate::models::enums::ApiStatus;
 pub use crate::models::enums::{FlowEngineError, InboxAction, InboxKind};
@@ -63,6 +64,7 @@ pub const FLOW_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2
 const FLOW_EXTENSION: &str = "yaml";
 const TICKET_KEY: &str = "key";
 const VIEW_REPO: &str = "repo";
+const VIEW_DETAIL_PURGED: &str = "detailPurged";
 const VIEW_INBOX: &str = "inbox";
 const INBOX_URGENCY: u8 = 0;
 const SETTINGS_NOT_OBJECT: &str = "settings must be a JSON object";
@@ -162,6 +164,30 @@ impl FlowEngine {
         &self.executor
     }
 
+    /// Drops, in one batch, the definition, journal and reports of the flows that ended over `gateway.detail_retention_days` ago (`0`: none); their rows stay. Returns how many.
+    pub fn purge_old_details(&self) -> usize {
+        let Some(cutoff) = crate::retention::detail_cutoff() else {
+            return 0;
+        };
+        let cutoff = cutoff.to_rfc3339();
+        match self
+            .executor
+            .store
+            .purge_details(&cutoff, SESSION_PURGE_BATCH)
+        {
+            Ok(keys) => {
+                if !keys.is_empty() {
+                    tracing::info!("purged the detail of {} old flow(s)", keys.len());
+                }
+                keys.len()
+            }
+            Err(error) => {
+                tracing::warn!("old flow detail not purged: {error:#}");
+                0
+            }
+        }
+    }
+
     fn load_definition(&self, name: &str) -> anyhow::Result<FlowDef> {
         aidp_core::safe_name::check(FLOW_LABEL, name)?;
         for dir in &self.config.flow_dirs {
@@ -218,6 +244,7 @@ impl FlowEngine {
         };
         let runtime = self.executor.store.load_runtime(&existing.repo, key);
         if runtime.start_request.as_ref() == Some(request) {
+            self.executor.refuse_purged(key)?;
             let state = self.get(key)?;
             if state.is_fresh() {
                 return self
@@ -378,6 +405,9 @@ impl FlowEngine {
         view[VIEW_INBOX] = json!(open);
         view[VIEW_SESSIONS] = json!(runtime.sessions);
         view[VIEW_PR] = json!(facts::pull_request(&state));
+        if self.executor.store.detail_purged(key) {
+            view[VIEW_DETAIL_PURGED] = json!(true);
+        }
         Ok(view)
     }
 
@@ -391,6 +421,14 @@ impl FlowEngine {
             .filter(|entry| status.is_none_or(|wanted| entry.status.as_wire() == wanted))
             .filter(|entry| service.is_none_or(|wanted| entry.service.as_deref() == Some(wanted)))
             .collect();
+        entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        entries
+    }
+
+    /// The runs that still own their ticket (everything but done or aborted), most recently updated first, read through the activity index.
+    pub fn list_active(&self) -> Vec<IndexEntry> {
+        let mut entries: Vec<IndexEntry> =
+            self.executor.store.index_active().into_values().collect();
         entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         entries
     }

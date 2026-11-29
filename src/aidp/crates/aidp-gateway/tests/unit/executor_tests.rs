@@ -44,6 +44,9 @@ const STEP_DEVELOP: &str = "develop";
 const STEP_COOLDOWN: &str = "cooldown";
 const STEP_APPROVE: &str = "approve";
 const RUN_DONE: &str = "done";
+const PURGE_CUTOFF: &str = "9999-01-01T00:00:00Z";
+const RUN_WAITING_GATE: &str = "waiting_gate";
+const RUN_UNKNOWN: &str = "mystery";
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 const WAIT_POLL: Duration = Duration::from_millis(10);
 const SHORT_LOCK_WAIT: Duration = Duration::from_millis(60);
@@ -80,6 +83,18 @@ const DENIED_MCP_SERVER: &str = "documents";
 const DENIED_MCP_TOOL: &str = "delete";
 const UNSUPPORTED_MCP_DEFINITION: &str = "unsupported-definition";
 const MANAGER_TICKET_KEY: &str = "TEST-21";
+const STORAGE_PROBE_SQL: &str = "CREATE TEMP TABLE storage_log (tbl TEXT NOT NULL, row_bytes INTEGER NOT NULL, state_bytes INTEGER NOT NULL, runtime_bytes INTEGER NOT NULL, state_same INTEGER NOT NULL, runtime_same INTEGER NOT NULL); \
+CREATE TEMP TRIGGER storage_flows_insert AFTER INSERT ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), 0, 0); END; \
+CREATE TEMP TRIGGER storage_flows_update AFTER UPDATE ON main.flows BEGIN INSERT INTO storage_log VALUES ('flows', COALESCE(length(CAST(new.state AS BLOB)), 0) + COALESCE(length(CAST(new.runtime AS BLOB)), 0), COALESCE(length(CAST(new.state AS BLOB)), 0), COALESCE(length(CAST(new.runtime AS BLOB)), 0), new.state IS old.state, new.runtime IS old.runtime); END; \
+CREATE TEMP TRIGGER storage_cold_insert AFTER INSERT ON main.flow_cold BEGIN INSERT INTO storage_log VALUES ('flow_cold', COALESCE(length(CAST(new.def AS BLOB)), 0) + length(CAST(new.ticket AS BLOB)), 0, 0, 0, 0); END; \
+CREATE TEMP TRIGGER storage_cold_update AFTER UPDATE ON main.flow_cold BEGIN INSERT INTO storage_log VALUES ('flow_cold', COALESCE(length(CAST(new.def AS BLOB)), 0) + length(CAST(new.ticket AS BLOB)), 0, 0, 0, 0); END; \
+CREATE TEMP TRIGGER storage_journal_insert AFTER INSERT ON main.flow_journal BEGIN INSERT INTO storage_log VALUES ('flow_journal', length(new.line) + length(new.at) + length(new.key), 0, 0, 0, 0); END;";
+const STORAGE_REPORT_SQL: &str = "SELECT tbl, count(*), sum(row_bytes), sum(state_bytes), sum(runtime_bytes), sum(state_same), sum(runtime_same) FROM storage_log GROUP BY tbl ORDER BY tbl";
+const STORAGE_FLOW_KEY: &str = "LOC-60";
+const IDLE_TICKS: usize = 5;
+const STATUS_SYNC_KEY: &str = "LOC-61";
+const PURGE_KEY: &str = "LOC-63";
+const OLD_FLOW_AGE_MS: i64 = 100 * 24 * 60 * 60 * 1000;
 const EXECUTION_FLOW_YAML: &str = include_str!("../fixtures/flows/test-flow.yaml");
 
 #[test]
@@ -136,7 +151,7 @@ fn execution_request(pipeline: bool, human: bool) -> crate::models::TicketFlowRe
             provider: Some(aidp_agents::config::CLAUDE_PROVIDER.to_string()),
             permission_mode: Some(
                 crate::models::enums::PermissionMode::DontAsk
-                    .as_str()
+                    .as_wire_str()
                     .to_string(),
             ),
             strict_mcp_config: Some(true),
@@ -189,6 +204,37 @@ fn it_execution_request_is_idempotent_concurrently_after_completion_and_restart(
 }
 
 #[test]
+fn a_retried_start_of_a_purged_flow_conflicts_and_its_view_says_purged() {
+    let harness = Harness::new("executor_purged_replay");
+    let engine = harness.engine();
+    let request = execution_request(false, true);
+    engine.start_request(request.clone()).unwrap();
+    wait_step(
+        &engine,
+        EXECUTION_KEY,
+        STEP_APPROVE,
+        StepStatus::WaitingHuman,
+    );
+    engine.approve(EXECUTION_KEY, STEP_APPROVE, ACTOR).unwrap();
+    wait_for(RUN_DONE, || {
+        run_status(&engine, EXECUTION_KEY) == FlowStatus::Done
+    });
+    wait_for(RUN_DONE, || engine.executor().is_idle());
+    assert!(engine.view(EXECUTION_KEY).unwrap()["detailPurged"].is_null());
+    let purged = engine
+        .executor()
+        .store()
+        .purge_details(PURGE_CUTOFF, 10)
+        .unwrap();
+    assert_eq!(purged, vec![EXECUTION_KEY.to_string()]);
+
+    let error = engine.start_request(request).unwrap_err();
+
+    assert!(conflict_of(&error), "{error}");
+    assert_eq!(engine.view(EXECUTION_KEY).unwrap()["detailPurged"], true);
+}
+
+#[test]
 fn a_retried_start_with_another_executor_conflicts() {
     let harness = Harness::new("executor_mode_conflict");
     let engine = harness.engine();
@@ -238,7 +284,7 @@ fn it_sibling_executions_keep_ticket_identity_and_override_pipeline_policy() {
         );
         assert_eq!(
             start.permission_mode.as_deref(),
-            Some(crate::models::enums::PermissionMode::DontAsk.as_str())
+            Some(crate::models::enums::PermissionMode::DontAsk.as_wire_str())
         );
     }
     assert_ne!(
@@ -728,6 +774,147 @@ fn it_full_run_goes_through_pipeline_human_and_noop_steps() {
 }
 
 #[test]
+fn a_run_ending_in_a_status_the_flow_does_not_know_escalates_the_step() {
+    for status in [RUN_WAITING_GATE, RUN_UNKNOWN] {
+        let harness = Harness::new("flows_unknown_run_status");
+        let engine = harness.engine();
+        engine
+            .start(ticket("LOC-1"), Some("test-flow"), None)
+            .unwrap();
+        wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Running);
+        wait_for("the session", || harness.sessions.launch_count() == 1);
+        harness
+            .sessions
+            .finish(&harness.sessions.session_of(0), status);
+        tick(&engine);
+        wait_step(&engine, "LOC-1", STEP_DEVELOP, StepStatus::Escalated);
+        let journal = engine.journal("LOC-1").unwrap();
+        assert!(
+            journal.iter().any(|line| line.line.contains(status)),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_full_flow_run_reports_what_it_writes_to_the_flow_tables() {
+    let harness = Harness::new("flows_storage_report");
+    let engine = harness.engine();
+    let database = engine.executor().store().database().unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute_batch(STORAGE_PROBE_SQL)?))
+        .unwrap();
+    let transactions_before = database.io_counts().1;
+
+    engine
+        .start(ticket(STORAGE_FLOW_KEY), Some(EXECUTION_FLOW), None)
+        .unwrap();
+    wait_step(&engine, STORAGE_FLOW_KEY, STEP_DEVELOP, StepStatus::Running);
+    wait_for("the session", || harness.sessions.launch_count() == 1);
+    harness
+        .sessions
+        .finish(&harness.sessions.session_of(0), RUN_DONE);
+    tick(&engine);
+    wait_step(
+        &engine,
+        STORAGE_FLOW_KEY,
+        STEP_APPROVE,
+        StepStatus::WaitingHuman,
+    );
+    for _ in 0..IDLE_TICKS {
+        tick(&engine);
+    }
+    engine
+        .approve(STORAGE_FLOW_KEY, STEP_APPROVE, ACTOR)
+        .unwrap();
+    wait_for("the run to end", || {
+        run_status(&engine, STORAGE_FLOW_KEY) == FlowStatus::Done
+    });
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+
+    let transactions = database.io_counts().1 - transactions_before;
+    let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = database
+        .read(|connection| {
+            let mut statement = connection.prepare(STORAGE_REPORT_SQL)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    println!("flow storage: {transactions} write transactions");
+    for (table, writes, bytes, state, runtime, state_same, runtime_same) in &rows {
+        println!(
+            "flow storage: {table}: {writes} row writes, {bytes} bytes (state {state}, runtime {runtime}), {state_same} unchanged state writes, {runtime_same} unchanged runtime writes"
+        );
+    }
+    let finished = engine.get(STORAGE_FLOW_KEY).unwrap();
+    println!(
+        "flow storage: final state {} bytes: stack {}, steps {}, effects_applied {}, def {}, ticket {}",
+        serde_json::to_string(&finished).unwrap().len(),
+        serde_json::to_string(&finished.stack).unwrap().len(),
+        serde_json::to_string(&finished.steps).unwrap().len(),
+        serde_json::to_string(&finished.effects_applied).unwrap().len(),
+        serde_json::to_string(&finished.def).unwrap().len(),
+        serde_json::to_string(&finished.ticket).unwrap().len(),
+    );
+    assert!(transactions > 0);
+    assert!(rows.iter().any(|row| row.0 == "flows"));
+    assert!(rows.iter().any(|row| row.0 == "flow_journal"));
+}
+
+#[test]
+fn it_flow_status_sync_journals_and_publishes_the_ticket_move() {
+    let harness = Harness::new("flows_status_sync");
+    let vault = harness.sessions.vault.clone();
+    aidp_tickets::testing::bind_state_dir(&vault, &harness.workspace.child("state"));
+    aidp_tickets::testing::seed_ticket(
+        &vault,
+        &aidp_tickets::testing::sample_ticket(STATUS_SYNC_KEY, SERVICE),
+        aidp_tickets::testing::DEFAULT_BODY,
+    );
+    let engine = harness.engine();
+    engine
+        .start(ticket(STATUS_SYNC_KEY), Some(EXECUTION_FLOW), None)
+        .unwrap();
+    wait_step(&engine, STATUS_SYNC_KEY, STEP_DEVELOP, StepStatus::Running);
+
+    let moves: Vec<_> = aidp_tickets::ledger::read(&vault, Some(STATUS_SYNC_KEY), 10)
+        .into_iter()
+        .map(|event| (event.from, event.to, event.actor))
+        .collect();
+    assert_eq!(
+        moves,
+        vec![(
+            Some(aidp_tickets::model::Status::Todo),
+            aidp_tickets::model::Status::InProgress,
+            aidp_tickets::model::Actor::Flow
+        )]
+    );
+    let published: Vec<_> = harness
+        .bus
+        .recent(200, 0)
+        .into_iter()
+        .filter(|event| {
+            event["type"] == json!("ticket.status")
+                && event["data"]["key"] == json!(STATUS_SYNC_KEY)
+        })
+        .map(|event| event["data"]["status"].clone())
+        .collect();
+    assert_eq!(published, vec![json!("in-progress")]);
+}
+
+#[test]
 fn it_pipeline_inputs_are_written_as_ascii_escaped_json() {
     let harness = Harness::new("flows_inputs");
     let engine = harness.engine();
@@ -851,6 +1038,91 @@ fn it_pause_lets_the_running_step_finish_then_stops() {
 
     engine.resume("LOC-5", ACTOR).unwrap();
     wait_step(&engine, "LOC-5", STEP_APPROVE, StepStatus::WaitingHuman);
+}
+
+#[test]
+fn it_a_control_event_saves_its_state_marks_and_journal_lines_in_one_transaction() {
+    let harness = Harness::new("flows_one_transaction");
+    let engine = harness.engine();
+    let database = engine.executor().store().database().unwrap();
+    engine
+        .start(ticket("LOC-62"), Some("test-flow"), None)
+        .unwrap();
+    wait_step(&engine, "LOC-62", STEP_DEVELOP, StepStatus::Running);
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+    let lines_before = engine.journal("LOC-62").unwrap().len();
+    let writes_before = database.io_counts().1;
+
+    engine.pause("LOC-62", ACTOR).unwrap();
+
+    let journal = engine.journal("LOC-62").unwrap();
+    assert_eq!(
+        database.io_counts().1 - writes_before,
+        2,
+        "the transition, then the line naming the actor"
+    );
+    assert_eq!(journal.len(), lines_before + 2);
+    assert!(journal[lines_before].actor.is_none());
+    assert_eq!(journal[lines_before + 1].line, format!("pause by {ACTOR}"));
+}
+
+#[test]
+fn it_a_flow_ended_over_the_retention_keeps_its_row_and_refuses_further_events() {
+    let harness = Harness::new("flows_purged_detail");
+    harness.clock.advance(-OLD_FLOW_AGE_MS);
+    let engine = harness.engine();
+    engine
+        .start(
+            ticket(PURGE_KEY),
+            Some(EXECUTION_FLOW),
+            settings(false, false, false),
+        )
+        .unwrap();
+    wait_for("the run to end", || {
+        engine
+            .get(PURGE_KEY)
+            .is_ok_and(|state| state.status == FlowStatus::Done)
+    });
+    wait_for("the engine to go idle", || engine.executor().is_idle());
+    assert!(!engine.journal(PURGE_KEY).unwrap().is_empty());
+
+    engine.purge_old_details();
+
+    let state = engine.get(PURGE_KEY).unwrap();
+    assert_eq!(state.status, FlowStatus::Done);
+    assert_eq!(state.def.id, EXECUTION_FLOW);
+    assert!(state.def.steps.is_empty());
+    assert!(!state.steps.is_empty());
+    assert!(engine.journal(PURGE_KEY).unwrap().is_empty());
+    assert_eq!(engine.list(None, None).len(), 1);
+    let manual = ManualRequest::Action {
+        name: COUNT_ACTION.to_string(),
+        with: BTreeMap::new(),
+    };
+    for refused in [
+        engine.manual(PURGE_KEY, manual, ACTOR).unwrap_err(),
+        engine.retry(PURGE_KEY, STEP_PREPARE, ACTOR).unwrap_err(),
+        engine.pause(PURGE_KEY, ACTOR).unwrap_err(),
+    ] {
+        assert!(conflict_of(&refused), "{refused}");
+        assert!(refused.to_string().contains("purged"), "{refused}");
+    }
+
+    harness.clock.advance(OLD_FLOW_AGE_MS);
+    let again = engine
+        .start(
+            ticket(PURGE_KEY),
+            Some(EXECUTION_FLOW),
+            settings(false, false, false),
+        )
+        .unwrap();
+    assert_eq!(again.def.steps.len(), 5);
+    wait_for("the new run to end", || {
+        engine
+            .get(PURGE_KEY)
+            .is_ok_and(|state| state.status == FlowStatus::Done && !state.def.steps.is_empty())
+    });
+    assert!(!engine.executor().store().detail_purged(PURGE_KEY));
 }
 
 #[test]
@@ -2154,6 +2426,7 @@ fn it_a_failed_end_restore_is_journaled_once_held_in_the_test_lane_and_retried()
             .filter(|line| line.line.contains("git.restore failed"))
             .count()
     };
+    wait_for("the failure line", || failures(&engine) == 1);
     assert_eq!(failures(&engine), 1);
     // The ended run still occupies the test checkout.
     assert_eq!(engine.lane_load().1.values().sum::<usize>(), 1);

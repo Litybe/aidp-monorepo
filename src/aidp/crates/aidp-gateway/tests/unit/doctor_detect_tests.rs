@@ -101,6 +101,7 @@ fn run(run_id: &str, template: &str, status: NativeRunStatus) -> NativeRunView {
         autonomous: true,
         assumptions: Vec::new(),
         escalations: Vec::new(),
+        detail_purged: false,
     }
 }
 

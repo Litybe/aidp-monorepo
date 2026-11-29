@@ -137,3 +137,38 @@ fn verbatim_and_malformed_values_are_rewritten_once_and_only_once() {
 }
 
 const UPSERT_META_DELETE: &str = "DELETE FROM meta WHERE key = ?1";
+
+#[test]
+fn the_cold_launch_data_of_a_run_is_respelled_plain_with_its_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("state.db");
+    let database = reopen(&file);
+    insert_run(&database, "run-a", r"\\?\C:\v\a", r"\\?\C:\v", "{}");
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "INSERT INTO run_cold (run, request, state) SELECT num, ?2, ?3 FROM runs WHERE run_id = ?1",
+                [
+                    "run-a",
+                    r#"{"workspace":"\\\\?\\C:\\v\\w"}"#,
+                    r#"{"inputs":{"report":"\\\\?\\C:\\v\\r.md"}}"#,
+                ],
+            )?;
+            transaction.execute(UPSERT_META_DELETE, [META_PLAIN_PATHS_DONE])?;
+            Ok(())
+        })
+        .unwrap();
+    drop(database);
+    let database = reopen(&file);
+    let (request, state): (String, String) = database
+        .read(|connection| {
+            Ok(
+                connection.query_row("SELECT request, state FROM run_cold", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(request, r#"{"workspace":"C:\\v\\w"}"#);
+    assert_eq!(state, r#"{"inputs":{"report":"C:\\v\\r.md"}}"#);
+}

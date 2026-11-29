@@ -2,15 +2,19 @@
 //! the whole file, so a typo never loosens a rule.
 
 use super::condition::parse_condition;
+use crate::models::constants::ai_reviewer::LEGACY_KEY_CLAUDE;
 use crate::models::constants::policy::{
-    KEY_CLAUDE, KEY_COUNT, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_MODE, KEY_NESTED, KEY_OVERRIDE,
-    KEY_PATHS, KEY_PURPOSE, KEY_RULES, KEY_RUN, KEY_SEATS, KEY_USE, KEY_VERDICT, KEY_VERSION,
-    LOCAL_REFERENCE_PREFIX, MAX_SEATS, MAX_SEAT_SETS, NEGATION_PREFIX, NESTED_VALUES,
+    AI_REVIEWER_KEYS, KEY_AI_REVIEW, KEY_AI_REVIEWER, KEY_CODE_REVIEW_CHECK, KEY_COUNT,
+    KEY_DIFF_CHECK, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_LOGINS, KEY_MODE, KEY_NAME, KEY_NESTED,
+    KEY_OVERRIDE, KEY_PATHS, KEY_PURPOSE, KEY_RULES, KEY_RUN, KEY_SEATS, KEY_USE, KEY_VERDICT,
+    KEY_VERSION, LOCAL_REFERENCE_PREFIX, MAX_SEATS, MAX_SEAT_SETS, NEGATION_PREFIX, NESTED_VALUES,
     OVERRIDE_EFFECT_KEYS, OVERRIDE_KEYS, PATH_SEPARATOR, PEOPLE_HUMANS, POLICY_VERSION,
     RULE_EFFECT_KEYS, RULE_KEYS, RUN_VALUES, SEAT_SET_KEYS, TOP_LEVEL_KEYS, VERDICT_KEYS,
 };
-use crate::models::enums::{ClaudeVerdict, PolicyCondition, PolicyError, PolicyMode};
-use crate::models::{ApprovalPolicy, PolicyOverride, PolicyRule, PolicyVerdict, SeatSet};
+use crate::models::enums::{AiReviewVerdict, PolicyCondition, PolicyError, PolicyMode};
+use crate::models::{
+    AiReviewer, ApprovalPolicy, PolicyAccount, PolicyOverride, PolicyRule, PolicyVerdict, SeatSet,
+};
 use serde_yaml::{Mapping, Value};
 
 const ROOT: &str = "policy";
@@ -180,21 +184,35 @@ fn seats(value: &Value, at: &str) -> Result<Vec<SeatSet>, PolicyError> {
 fn verdict(value: &Value, at: &str) -> Result<PolicyVerdict, PolicyError> {
     let map = mapping(value, at)?;
     check_keys(map, &VERDICT_KEYS, at)?;
-    let claude = match map.get(KEY_CLAUDE) {
-        None => ClaudeVerdict::default(),
-        Some(found) => found
+    let spelled: Vec<(&str, &Value)> = [KEY_AI_REVIEW, LEGACY_KEY_CLAUDE]
+        .into_iter()
+        .filter_map(|key| map.get(key).map(|found| (key, found)))
+        .collect();
+    if spelled.len() > 1 {
+        return Err(invalid(
+            at,
+            format!("`{KEY_AI_REVIEW}` and `{LEGACY_KEY_CLAUDE}` are one key: write only one"),
+        ));
+    }
+    let key = spelled.first().map_or(KEY_AI_REVIEW, |(key, _)| key);
+    let ai_review = match spelled.first() {
+        None => AiReviewVerdict::default(),
+        Some((_, found)) => found
             .as_str()
-            .and_then(ClaudeVerdict::parse)
-            .ok_or_else(|| invalid(at, "`claude` is `approves`, `comments` or `blocks`"))?,
+            .and_then(AiReviewVerdict::parse)
+            .ok_or_else(|| invalid(at, format!("`{key}` is `approves`, `comments` or `blocks`")))?,
     };
     let seats = match map.get(KEY_SEATS) {
-        Some(_) if claude == ClaudeVerdict::Blocks => {
-            return Err(invalid(at, "`seats` is refused beside `claude: blocks`"));
+        Some(_) if ai_review == AiReviewVerdict::Blocks => {
+            return Err(invalid(
+                at,
+                format!("`{KEY_SEATS}` is refused beside `{key}: blocks`"),
+            ));
         }
         Some(found) => seats(found, at)?,
         None => Vec::new(),
     };
-    Ok(PolicyVerdict { claude, seats })
+    Ok(PolicyVerdict { ai_review, seats })
 }
 
 fn condition(value: &Value, at: &str) -> Result<PolicyCondition, PolicyError> {
@@ -305,6 +323,64 @@ fn rule(
     })
 }
 
+fn reviewer_text(
+    map: &Mapping,
+    key: &str,
+    default: String,
+    at: &str,
+) -> Result<String, PolicyError> {
+    let Some(found) = map.get(key) else {
+        return Ok(default);
+    };
+    let value = text(found, &format!("{at}.{key}"))?.trim().to_string();
+    if value.is_empty() {
+        return Err(invalid(&format!("{at}.{key}"), "text is not empty"));
+    }
+    Ok(value)
+}
+
+/// Reads the optional `ai_reviewer` block: logins normalised like accounts and deduplicated.
+fn ai_reviewer(map: &Mapping) -> Result<AiReviewer, PolicyError> {
+    let Some(found) = map.get(KEY_AI_REVIEWER) else {
+        return Ok(AiReviewer::default());
+    };
+    let block = mapping(found, KEY_AI_REVIEWER)?;
+    check_keys(block, &AI_REVIEWER_KEYS, KEY_AI_REVIEWER)?;
+    let at = format!("{KEY_AI_REVIEWER}.{KEY_LOGINS}");
+    let raw = block.get(KEY_LOGINS).ok_or_else(|| PolicyError::Missing {
+        at: KEY_AI_REVIEWER.to_string(),
+        key: KEY_LOGINS.to_string(),
+    })?;
+    let mut logins: Vec<String> = Vec::new();
+    for item in text_list(raw, &at)? {
+        let login = PolicyAccount::new(&item, false).login;
+        if login.is_empty() {
+            return Err(invalid(&at, "a login is not empty"));
+        }
+        if !logins
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&login))
+        {
+            logins.push(login);
+        }
+    }
+    if logins.is_empty() {
+        return Err(invalid(&at, "at least one login is needed"));
+    }
+    let defaults = AiReviewer::default();
+    Ok(AiReviewer {
+        logins,
+        name: reviewer_text(block, KEY_NAME, defaults.name, KEY_AI_REVIEWER)?,
+        code_review_check: reviewer_text(
+            block,
+            KEY_CODE_REVIEW_CHECK,
+            defaults.code_review_check,
+            KEY_AI_REVIEWER,
+        )?,
+        diff_check: reviewer_text(block, KEY_DIFF_CHECK, defaults.diff_check, KEY_AI_REVIEWER)?,
+    })
+}
+
 /// Parses the text of a policy file, or says why the file is refused.
 pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
     let document: Value =
@@ -317,6 +393,7 @@ pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
     one_of(map, KEY_NESTED, &NESTED_VALUES, ROOT)?;
     one_of(map, KEY_RUN, &RUN_VALUES, ROOT)?;
     let file_mode = mode(map, PolicyMode::default(), ROOT)?;
+    let reviewer = ai_reviewer(map)?;
     let empty = Mapping::new();
     let locals = match map.get(KEY_LOCALS) {
         Some(found) => mapping(found, KEY_LOCALS)?,
@@ -337,6 +414,7 @@ pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
     Ok(ApprovalPolicy {
         mode: file_mode,
         rules,
+        reviewer,
     })
 }
 

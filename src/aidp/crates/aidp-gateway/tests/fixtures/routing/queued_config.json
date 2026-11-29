@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "default": "auto",
+    "alpha": {},
+    "beta": {}
+  },
+  "routing": {
+    "default": ["alpha", "beta"]
+  }
+}

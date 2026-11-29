@@ -1,3 +1,4 @@
+pub mod ai_reviewer;
 pub mod entry;
 pub mod human;
 pub mod manual;

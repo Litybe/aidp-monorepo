@@ -127,3 +127,22 @@ fn result_json_with_a_utf8_bom_still_gives_outputs() {
     assert_eq!(outputs["verdict"], json!("done"));
     assert_eq!(outputs["n"], json!(3));
 }
+
+#[test]
+fn a_purged_run_gives_the_outputs_of_the_same_last_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let stages = json!([row(
+        "last",
+        "done",
+        "2026-01-01T00:00:02Z",
+        Some(json!({"verdict": "ok", "blocked_reason": "why"}))
+    )]);
+    let full = view(dir.path(), stages);
+    let purged: NativeRunView = serde_json::from_str(
+        &aidp_core::run::testing::purged_view_json(&serde_json::to_string(&full).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(purged.detail_purged);
+    assert_eq!(last_stage_outputs(&purged), last_stage_outputs(&full));
+    assert_eq!(last_stage_outputs(&purged)["verdict"], json!("ok"));
+}

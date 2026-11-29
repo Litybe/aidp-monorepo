@@ -41,6 +41,8 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #   those libraries (§3).
                         #   aidp-agents — leaf crate, no aidp-core dependency: the `AgentProvider` trait,
                         #   `AgentSpec`/`AgentHandle`, events and capabilities (docs/providers.md)
+                        #   aidp-provider-claude — the Claude Code provider: argv, stdin lines, control,
+                        #   stream normalizer, launch rules; depends on aidp-agents and aidp-core
                         #   Crates: (aidp-cli, aidp-core, aidp-integrations,
                         #   aidp-workspace-hack — feature unification, managed by cargo hakari (§4),
                         #   aidp-gateway — resident control plane: sessions, automations, HTTP+SSE,
@@ -85,7 +87,7 @@ crates/                 # the aidp workspace. aidp-cli is the composition root:
                         #                                 Tests: co-located pure tests, plus
                         #                                 tests/run_fs.rs and tests/run_git.rs
                         #   aidp-gateway now depends on aidp-core; claude spawning lives in
-                        #   aidp-gateway/src/claude_runner.rs behind SessionManager::load_with_runner
+                        #   aidp-provider-claude/src/claude_runner.rs behind SessionManager::load_with_runner
 ```
 
 ## 2. Formatting (`rustfmt.toml`)
