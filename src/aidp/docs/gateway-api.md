@@ -2876,7 +2876,7 @@ Both routes work on one registered project: `?project=<id or name>` (or `"projec
     "holder": { "flowKey": "GH-214", "ticketKey": "GH-214", "stepId": "implement", "since": "2026-11-06T16:00:00.000Z" },
     "waiting": ["GH-215"]
   },
-  "lastCompile": { "id": "...", "ok": true, "errors": [], "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.7f1", "finishedAt": "..." },
+  "lastCompile": { "id": "...", "ok": true, "errors": [], "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.8f1", "finishedAt": "..." },
   "lastPlaytest": { "id": "issue-214-ca2", "passed": true, "finishedAt": "..." }
 }
 ```

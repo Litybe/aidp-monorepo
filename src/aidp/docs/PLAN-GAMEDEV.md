@@ -2,7 +2,7 @@
 
 Date : 2026-11-06. Base analysée : kit `aidp-perso-all` (aidp 7.5.19, skill `ai-dev-pipeline-v7`
 branche `feat/perso-profile`), commande `/issue-queue`, projet `PixelHood`
-(`D:\CLAUDE_UNITY\mixandjam-celestemovement`, Unity 6000.6.7f1, Input System 1.20, LDtk, Aseprite).
+(`D:\CLAUDE_UNITY\mixandjam-celestemovement`, Unity 6000.6.8f1, Input System 1.20, LDtk, Aseprite).
 
 Outils cibles : Unity (+ MCP Unity), Aseprite (MCP), Pixellab (MCP), GitHub (issues, PR), aidp.
 Hors périmètre : Jira, Confluence, Sonar, GitHub Actions, CI, Teams, déploiements.
