@@ -30,6 +30,6 @@ fn record(event: TraceEvent<'_>) {
     }
 }
 
-pub(crate) fn install(connection: &Connection) {
-    connection.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record));
+pub(crate) fn install(connection: &mut Connection) -> rusqlite::Result<()> {
+    connection.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(record))
 }
