@@ -265,3 +265,25 @@ fn the_claude_max_utilization_field_of_an_earlier_release_is_accepted_and_stored
         .get("claude_max_utilization")
         .is_none());
 }
+
+#[test]
+fn a_loader_refusal_of_a_routing_field_is_reported_at_that_field() {
+    for (routing, path) in [
+        (
+            serde_json::json!({ "default": ["claude"], "maxUtilization": 1.5 }),
+            "routing.maxUtilization",
+        ),
+        (
+            serde_json::json!({ "default": ["ghost"] }),
+            "routing.default",
+        ),
+        (
+            serde_json::json!({ "default": ["claude"], "rules": [{ "name": "a", "use": ["claude"] }, { "name": "r", "use": [] }] }),
+            "routing.rules.1.use",
+        ),
+    ] {
+        let body = serde_json::json!({ "providers": [], "routing": routing });
+        let issues = issues_of(prepare(&request(&body.to_string()), &current()).unwrap_err());
+        assert_eq!(issues[0].path, path, "{issues:?}");
+    }
+}

@@ -9,6 +9,7 @@ use aidp_agents::models::constants::routing::{
 };
 use aidp_agents::models::routing_conditions::RoutingConditions;
 use aidp_agents::models::routing_rule::RoutingRule;
+use aidp_agents::AgentError;
 use aidp_agents::{
     ProviderEntry, ProviderRunner, ProvidersConfig, RoutingConfig, UnenforcedRules, PROVIDERS_KEY,
 };
@@ -165,9 +166,17 @@ pub fn prepare(
     match ProvidersConfig::from_config_json(&document) {
         Ok(config) => Ok(Prepared { document, config }),
         Err(error) => Err(ProviderSettingsFailure::Invalid(vec![SettingIssue::new(
-            "",
+            api_path_of(&error),
             redact_quoted(&error.to_string()),
         )])),
+    }
+}
+
+/// The body path of a loader refusal that names a field of the file; `""` for a whole-body one.
+fn api_path_of(error: &AgentError) -> String {
+    match error {
+        AgentError::ConfigField { path, .. } => path.replace("max_utilization", "maxUtilization"),
+        _ => String::new(),
     }
 }
 

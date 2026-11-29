@@ -110,35 +110,53 @@ impl ProvidersConfig {
         let routing = &self.routing;
         let utilization = routing.max_utilization;
         if !(utilization > 0.0 && utilization <= 1.0) {
-            return Err(AgentError::Config(format!(
-                "{ROUTING_KEY}.max_utilization must be in (0, 1], got {utilization}"
-            )));
+            return Err(AgentError::ConfigField {
+                path: format!("{ROUTING_KEY}.max_utilization"),
+                message: format!(
+                    "{ROUTING_KEY}.max_utilization must be in (0, 1], got {utilization}"
+                ),
+            });
         }
-        let rules = routing.rules.iter().map(|rule| {
+        let rules = routing.rules.iter().enumerate().map(|(index, rule)| {
             (
                 format!("{ROUTING_KEY}.rules[{}].use", rule.name),
+                format!("{ROUTING_KEY}.rules.{index}.use"),
                 &rule.use_chain,
             )
         });
-        let chains =
-            std::iter::once((format!("{ROUTING_KEY}.default"), &routing.default)).chain(rules);
-        for (label, chain) in chains {
-            self.validate_chain(&label, chain)?;
+        let chains = std::iter::once((
+            format!("{ROUTING_KEY}.default"),
+            format!("{ROUTING_KEY}.default"),
+            &routing.default,
+        ))
+        .chain(rules);
+        for (label, path, chain) in chains {
+            self.validate_chain(&label, &path, chain)?;
         }
-        if let Some(rule) = routing.rules.iter().find(|rule| rule.use_chain.is_empty()) {
-            return Err(AgentError::Config(format!(
-                "{ROUTING_KEY} rule `{}` has an empty `use` chain",
-                rule.name
-            )));
+        if let Some((index, rule)) = routing
+            .rules
+            .iter()
+            .enumerate()
+            .find(|(_, rule)| rule.use_chain.is_empty())
+        {
+            return Err(AgentError::ConfigField {
+                path: format!("{ROUTING_KEY}.rules.{index}.use"),
+                message: format!(
+                    "{ROUTING_KEY} rule `{}` has an empty `use` chain",
+                    rule.name
+                ),
+            });
         }
         Ok(())
     }
 
-    fn validate_chain(&self, label: &str, chain: &[String]) -> Result<(), AgentError> {
+    fn validate_chain(&self, label: &str, path: &str, chain: &[String]) -> Result<(), AgentError> {
+        let at = |message: String| AgentError::ConfigField {
+            path: path.to_string(),
+            message,
+        };
         if chain.iter().any(|id| id == AUTO_PROVIDER) {
-            return Err(AgentError::Config(format!(
-                "{label} cannot contain `{AUTO_PROVIDER}`"
-            )));
+            return Err(at(format!("{label} cannot contain `{AUTO_PROVIDER}`")));
         }
         let unknown: Vec<&str> = chain
             .iter()
@@ -148,7 +166,7 @@ impl ProvidersConfig {
         if unknown.is_empty() {
             return Ok(());
         }
-        Err(AgentError::Config(format!(
+        Err(at(format!(
             "{label} names unknown provider(s): {}",
             unknown.join(", ")
         )))
