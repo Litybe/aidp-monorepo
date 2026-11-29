@@ -83,6 +83,10 @@ fn load_manager(
 }
 
 fn stack(tag: &str, stdout: &str, before_load: impl FnOnce(&Path)) -> Stack {
+    stack_with(tag, ScriptedRunner::new(stdout), before_load)
+}
+
+fn stack_with(tag: &str, runner: ScriptedRunner, before_load: impl FnOnce(&Path)) -> Stack {
     let workspace = TempWorkspace::new(tag);
     let state_directory = workspace.child(STATE_DIRECTORY);
     let project_directory = workspace.child(PROJECT_DIRECTORY);
@@ -103,7 +107,7 @@ fn stack(tag: &str, stdout: &str, before_load: impl FnOnce(&Path)) -> Stack {
     before_load(&state_directory);
     let projects = Arc::new(Projects::load(&state_directory));
     let project = projects.add(project_directory.to_str().unwrap());
-    let runner = Arc::new(ScriptedRunner::new(stdout));
+    let runner = Arc::new(runner);
     Stack {
         manager: load_manager(&state_directory, &projects, &runner),
         runner,
@@ -432,4 +436,58 @@ fn a_resumed_session_keeps_the_provider_and_logs_no_new_decision() {
     assert_eq!(resumed.provider.as_deref(), Some(GEMINI));
     std::thread::sleep(POLL * 5);
     assert_eq!(log_lines(&stack.state_directory).len(), 2);
+}
+
+const CLAUDE_ASSISTANT_ABOUT_LIMITS: &str = r#"{"type":"system","subtype":"init","session_id":"s","model":"claude-sonnet-5","tools":[]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Adding rate limit and quota exceeded handling, rate_limit_error, usage limit reached"}]}}
+"#;
+const CLAUDE_UNRELATED_FAILURE: &str = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"result":"","duration_ms":1}
+"#;
+const CLAUDE_PROVIDER_QUOTA: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}","duration_ms":1}
+"#;
+
+fn claude_chosen(tag: &str, runner: ScriptedRunner) -> Stack {
+    stack_with(tag, runner, |state_directory| {
+        write_cooldowns(state_directory, &[GEMINI], now_ms() + HOUR_MS);
+    })
+}
+
+#[test]
+fn assistant_text_about_rate_limits_with_an_unrelated_failure_starts_no_cooldown() {
+    let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_UNRELATED_FAILURE}");
+    let stack = claude_chosen("routing_assistant_text", ScriptedRunner::new(&stdout));
+    let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
+    assert_eq!(session.provider.as_deref(), Some(CLAUDE));
+    assert_eq!(session.status, SessionStatus::Failed);
+    assert!(!load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
+    assert_eq!(
+        wait_for_lines(&stack.state_directory, 2)[1]["quotaError"],
+        false
+    );
+    assert!(!stack.manager.take_quota_failure(&session.id));
+}
+
+#[test]
+fn a_failed_turn_with_a_precise_provider_error_starts_a_cooldown() {
+    let stdout = format!("{CLAUDE_ASSISTANT_ABOUT_LIMITS}{CLAUDE_PROVIDER_QUOTA}");
+    let stack = claude_chosen("routing_provider_error", ScriptedRunner::new(&stdout));
+    let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
+    assert_eq!(session.provider.as_deref(), Some(CLAUDE));
+    assert!(load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
+    assert_eq!(
+        wait_for_lines(&stack.state_directory, 2)[1]["quotaError"],
+        true
+    );
+}
+
+#[test]
+fn a_non_zero_exit_without_a_failed_turn_starts_no_cooldown() {
+    let stack = claude_chosen(
+        "routing_exit_only",
+        ScriptedRunner::new(CLAUDE_ASSISTANT_ABOUT_LIMITS).failing(1),
+    );
+    let session = run_to_end(&stack.manager, &stack.project_id, AUTO);
+    assert_eq!(session.provider.as_deref(), Some(CLAUDE));
+    assert_eq!(session.status, SessionStatus::Failed);
+    assert!(!load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
 }

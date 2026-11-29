@@ -1418,6 +1418,7 @@ fn running_session_with_events(
             manager.events_file(&id),
         )),
         last_turn_error: AtomicBool::new(false),
+        provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
@@ -2643,7 +2644,10 @@ fn a_client_body_cannot_set_the_routing_role_or_stage_but_the_stored_request_kee
         "projectId": "p", "provider": "auto", "routeRole": "reviewer", "routeStage": "review"
     });
     let from_client = StartRequest::from_public_body(body.clone()).unwrap();
-    assert_eq!((from_client.route_role, from_client.route_stage), (None, None));
+    assert_eq!(
+        (from_client.route_role, from_client.route_stage),
+        (None, None)
+    );
     let stored: StartRequest = serde_json::from_value(body).unwrap();
     let replayed: StartRequest =
         serde_json::from_value(serde_json::to_value(&stored).unwrap()).unwrap();

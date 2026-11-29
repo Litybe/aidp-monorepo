@@ -538,6 +538,8 @@ struct Live {
     events: Mutex<crate::models::EventWindow>,
     log: Mutex<crate::models::event_log::EventLog>,
     last_turn_error: AtomicBool,
+    /// The text the last turn failed with, kept only while that turn is the last one; never assistant text.
+    provider_error: Mutex<Option<String>>,
     /// Workflow run ids already tailed, so a resume never spawns a second watcher.
     workflow_runs: Mutex<HashSet<String>>,
     /// Set at session end to retire every watcher thread of this session.
@@ -2146,6 +2148,9 @@ impl SessionManager {
                 duration_ms,
             } => {
                 live.last_turn_error.store(is_error, Ordering::SeqCst);
+                *lock(&live.provider_error) = is_error.then(|| {
+                    format!("{} {result}", subtype.as_deref().unwrap_or_default())
+                });
                 let (auto_close, relaunched) = self
                     .update(id, |r| {
                         r.turns += 1;
@@ -2533,7 +2538,9 @@ impl SessionManager {
         let err = live.last_turn_error.load(Ordering::SeqCst);
         live.workflow_stop.store(true, Ordering::SeqCst);
         let success = code == Some(0) && !err && !cancelled;
-        let quota_error = !cancelled && !success && self.note_session_end(id, code, err);
+        let provider_error = lock(&live.provider_error).clone();
+        let quota_error =
+            !cancelled && !success && self.note_session_end(id, provider_error.as_deref());
         let record_exit = |r: &mut SessionRecord| {
             r.exit_code = code;
             r.ended_at.get_or_insert_with(now_iso);
@@ -3435,6 +3442,7 @@ impl SessionManager {
                 self.events_file(&id),
             )),
             last_turn_error: AtomicBool::new(false),
+            provider_error: Mutex::new(None),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),

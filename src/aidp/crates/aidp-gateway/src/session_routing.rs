@@ -135,21 +135,20 @@ impl SessionManager {
         lock(&self.routing).quota_failed.remove(id)
     }
 
-    /// Notes how session `id` ended: a quota error starts its provider's cooldown. Runs before the
-    /// status turns final, so a waiter sees the cooldown. A cancelled session is no quota error.
-    pub(super) fn note_session_end(&self, id: &str, code: Option<i32>, failed_turn: bool) -> bool {
+    /// Notes how session `id` ended: a failed turn whose error text (`provider_error`, never assistant
+    /// text) names a quota starts its provider's cooldown. Runs before the status turns final.
+    pub(super) fn note_session_end(&self, id: &str, provider_error: Option<&str>) -> bool {
         let Some(record) = self.snapshot(id) else {
             return false;
         };
         let Some(provider) = record.provider.as_deref() else {
             return false;
         };
-        let quota_error = (code != Some(0) || failed_turn)
-            && record.last_text.as_deref().is_some_and(|text| {
-                lock(&self.providers)
-                    .get(provider)
-                    .is_some_and(|registered| registered.is_quota_failure(text))
-            });
+        let quota_error = provider_error.is_some_and(|text| {
+            lock(&self.providers)
+                .get(provider)
+                .is_some_and(|registered| registered.is_quota_failure(text))
+        });
         if quota_error {
             self.start_cooldown(provider);
             let mut routing = lock(&self.routing);
