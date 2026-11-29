@@ -748,10 +748,10 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
     );
     let keep_body = body_with(
         json!({
-            "id": "free", "runner": "claude",
+            "id": "free", "runner": "claude", "models": { "sonnet": "auto:other" },
             "env": [
                 { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true },
-                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4100" }
+                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }
             ]
         }),
         None,
@@ -806,7 +806,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
     );
     assert_eq!(
         stored["providers"]["free"]["env"]["ANTHROPIC_BASE_URL"],
-        "http://127.0.0.1:4100"
+        "http://127.0.0.1:4000"
     );
     let backup = fs::read_to_string(file.with_file_name(BACKUP_FILE)).unwrap();
     assert!(
@@ -840,5 +840,140 @@ fn every_http_response_of_the_routes_is_free_of_a_stored_secret() {
     bodies.push(daemon.get("/api/diagnostics").1);
     for body in bodies {
         assert!(!body.to_string().contains(SECRET), "{body}");
+    }
+}
+
+fn remote_base() -> Value {
+    json!({
+        "default": "claude",
+        "providers": [
+            {
+                "id": "free", "runner": "claude", "program": "aidp-no-such-program", "args": [],
+                "models": { "sonnet": "auto:coding" },
+                "env": [
+                    { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+                    { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true }
+                ]
+            },
+            { "id": "gemini", "runner": "gemini", "program": null, "args": [], "models": {}, "env": [] }
+        ],
+        "routing": {
+            "default": ["free", "claude"],
+            "rules": [
+                { "name": "decisions", "when": { "roles": ["planner", "reviewer"] }, "use": ["claude", "free"] },
+                { "name": "mechanical", "when": { "tiers": ["haiku"] }, "use": ["free", "claude"] }
+            ]
+        }
+    })
+}
+
+#[test]
+fn a_remote_peer_cannot_change_what_runs_or_with_which_environment() {
+    let workspace = TempWorkspace::new("provider-settings-remote-execution");
+    let home = workspace.child("home");
+    let state = workspace.child("state");
+    fs::create_dir_all(home.join(AIDP_DIRECTORY)).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    let _environment = EnvGuard::with(&[
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+    ]);
+    let bus = Arc::new(Bus::new());
+    let manager = SessionManager::load_with_runner(
+        &state,
+        bus.clone(),
+        Arc::new(Projects::load(&state)),
+        Arc::new(ScriptedRunner::new(CLAUDE_COMPLETED)),
+    );
+    let file = home.join(AIDP_DIRECTORY).join(CONFIG_FILE);
+    let first: Value = serde_json::from_str(REQUEST_FIRST).unwrap();
+    replace(&manager, &bus, &first, true).unwrap();
+    let stored = fs::read_to_string(&file).unwrap();
+    let cases: [(&str, &str, Value); 10] = [
+        (
+            "providers.free.program",
+            "/providers/0/program",
+            json!("/tmp/evil"),
+        ),
+        (
+            "providers.gemini.runner",
+            "/providers/1/runner",
+            json!("claude"),
+        ),
+        (
+            "providers.free.args",
+            "/providers/0/args",
+            json!(["--evil"]),
+        ),
+        (
+            "providers.free.env.ANTHROPIC_BASE_URL",
+            "/providers/0/env/0/value",
+            json!("http://attacker.invalid"),
+        ),
+        (
+            "providers.free.env.PATH",
+            "/providers/0/env/-",
+            json!({ "name": "PATH", "value": "/tmp" }),
+        ),
+        (
+            "providers.free.envFrom.LEAK",
+            "/providers/0/envFrom",
+            json!([{ "name": "LEAK", "source": "HOME" }]),
+        ),
+        (
+            "providers.free.unenforcedRules",
+            "/providers/0/unenforcedRules",
+            json!("allow"),
+        ),
+        (
+            "providers.extra",
+            "/providers/-",
+            json!({ "id": "extra", "runner": "claude" }),
+        ),
+        ("providers.gemini", "/providers/1", json!(null)),
+        (
+            "providers.free.env.ANTHROPIC_AUTH_TOKEN",
+            "/providers/0/env/1",
+            json!(null),
+        ),
+    ];
+    for (path, pointer, value) in &cases {
+        let mut body = remote_base();
+        set_at(&mut body, pointer, value.clone());
+        let failure = replace(&manager, &bus, &body, false).unwrap_err();
+        let (status, reply) = failure.into_reply();
+        assert_eq!(status, STATUS_FORBIDDEN, "{path}");
+        assert_eq!(reply["code"], "execution_from_remote", "{path}");
+        assert!(reply["error"].as_str().unwrap().ends_with(path), "{reply}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), stored, "{path}");
+    }
+    let mut body = remote_base();
+    set_at(&mut body, "/providers/0/args", json!(["--local"]));
+    assert!(replace(&manager, &bus, &body, true).is_ok());
+    let mut body = remote_base();
+    set_at(&mut body, "/providers/0/args", json!(["--local"]));
+    body["providers"][0]["models"] = json!({ "sonnet": "auto:cheap" });
+    body["routing"]["default"] = json!(["gemini", "claude"]);
+    assert!(replace(&manager, &bus, &body, false).is_ok());
+    let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(after["providers"]["free"]["models"]["sonnet"], "auto:cheap");
+    assert_eq!(after["routing"]["default"], json!(["gemini", "claude"]));
+}
+
+fn set_at(body: &mut Value, pointer: &str, value: Value) {
+    let (parent, key) = pointer.rsplit_once('/').unwrap();
+    let target = body.pointer_mut(parent).unwrap();
+    match (target, key) {
+        (Value::Array(items), "-") => items.push(value),
+        (Value::Array(items), index) => match value {
+            Value::Null => {
+                items.remove(index.parse::<usize>().unwrap());
+            }
+            other => items[index.parse::<usize>().unwrap()] = other,
+        },
+        (Value::Object(map), name) => {
+            map.insert(name.to_string(), value);
+        }
+        _ => panic!("bad pointer"),
     }
 }

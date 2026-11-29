@@ -198,7 +198,37 @@ fn an_env_from_link_shows_its_names_and_whether_the_daemon_defines_the_source() 
         [ProviderEnvFromView {
             name: "OPENAI_API_KEY".to_string(),
             source: "FREE_LLM_KEY".to_string(),
-            defined: true,
+            defined: Some(true),
         }]
     );
+}
+
+#[test]
+fn a_remote_view_withholds_defined_masks_args_and_url_userinfo_and_hides_the_version() {
+    let mut config = config();
+    let free = config.entries.get_mut("free").unwrap();
+    free.args = vec!["--api-key".to_string(), "sk-arg-secret".to_string()];
+    free.env.insert(
+        "ANTHROPIC_BASE_URL".to_string(),
+        "http://user:pass@host:4000/path@x".to_string(),
+    );
+    free.env_from
+        .insert("OPENAI_API_KEY".to_string(), "FREE_LLM_KEY".to_string());
+    let health = [probe("free", true)];
+    let remote = build_view(&config, &status(&[]), &health, false, &|_| true);
+    let text = serde_json::to_string(&remote).unwrap();
+    assert!(!text.contains("sk-arg-secret") && !text.contains("user:pass"));
+    assert!(!text.contains("defined") && !text.contains("1.2.3"));
+    assert_eq!(remote.providers[1].args, ["…", "…"]);
+    assert_eq!(
+        remote.providers[1].env[1].value.as_deref(),
+        Some("http://…@host:4000/path@x")
+    );
+    let local = build_view(&config, &status(&[]), &health, true, &|_| true);
+    assert!(serde_json::to_string(&local)
+        .unwrap()
+        .contains("sk-arg-secret"));
+    assert!(serde_json::to_string(&local)
+        .unwrap()
+        .contains("\"defined\":true"));
 }

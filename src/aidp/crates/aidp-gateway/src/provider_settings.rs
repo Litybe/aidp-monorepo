@@ -13,7 +13,7 @@ use crate::bus::Bus;
 use crate::health::{cached_provider_health, invalidate_provider_probe};
 use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
-    DEFAULT_PREVIEW_ROLE, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
+    DEFAULT_PREVIEW_ROLE, MASK, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
     SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, TIERS,
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
@@ -33,7 +33,7 @@ use crate::provider_config_file::{
     config_file, load_document, require_config_file, write_document,
 };
 use crate::provider_settings_input::{
-    is_secret_name, prepare, redact_quoted, refuse_remote_secrets,
+    is_secret_name, prepare, redact_quoted, refuse_remote_execution, refuse_remote_secrets,
 };
 use crate::sessions::SessionManager;
 use crate::sync::lock;
@@ -87,8 +87,11 @@ fn stored_config() -> Result<ProvidersConfig, Failure> {
     let Some(file) = config_file() else {
         return Ok(ProvidersConfig::default());
     };
-    let document = load_document(&file)?;
-    ProvidersConfig::from_config_json(&document).map_err(|error| {
+    stored_providers(&load_document(&file)?)
+}
+
+fn stored_providers(document: &Value) -> Result<ProvidersConfig, Failure> {
+    ProvidersConfig::from_config_json(document).map_err(|error| {
         Failure::Api(
             ApiStatus::Conflict,
             format!("{INVALID_CONFIG}: {}", redact_quoted(&error.to_string())),
@@ -126,7 +129,7 @@ pub fn build_view(
         .filter(|id| *id != CLAUDE_PROVIDER && *id != FAKE_PROVIDER);
     let providers = std::iter::once(CLAUDE_PROVIDER)
         .chain(configured)
-        .map(|id| provider_view(config, status, health, id, defined))
+        .map(|id| provider_view(config, status, health, id, defined, secrets_writable))
         .collect();
     ProviderSettingsView {
         default: config.default.clone(),
@@ -152,6 +155,7 @@ fn provider_view(
     health: &[ProviderHealth],
     id: &str,
     defined: &dyn Fn(&str) -> bool,
+    local: bool,
 ) -> ProviderView {
     let entry = config.entries.get(id).cloned().unwrap_or_default();
     let ProviderEntry {
@@ -174,16 +178,20 @@ fn provider_view(
         builtin: id == CLAUDE_PROVIDER,
         runner: config.runner_of(id).or(runner),
         program,
-        args,
+        args: if local {
+            args
+        } else {
+            args.iter().map(|_| MASK.to_string()).collect()
+        },
         models,
         env: env
             .into_iter()
-            .map(|(name, value)| env_view(name, value))
+            .map(|(name, value)| env_view(name, value, local))
             .collect(),
         env_from: env_from
             .into_iter()
             .map(|(name, source)| ProviderEnvFromView {
-                defined: defined(&source),
+                defined: local.then(|| defined(&source)),
                 name,
                 source,
             })
@@ -191,14 +199,26 @@ fn provider_view(
         unenforced_rules,
         on_subscription: routing.is_some_and(|row| row.on_subscription),
         found: probe.is_some_and(|row| row.found),
-        version: probe.and_then(|row| row.version.clone()),
+        version: probe.filter(|_| local).and_then(|row| row.version.clone()),
         cooldown_until,
         unavailable_reason: routing.and_then(|row| row.unavailable.clone()),
     }
 }
 
-fn env_view(name: String, value: String) -> ProviderEnvView {
+fn mask_userinfo(value: &str) -> String {
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return value.to_string();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}://{MASK}{}", &rest[at..]),
+        None => value.to_string(),
+    }
+}
+
+fn env_view(name: String, value: String, local: bool) -> ProviderEnvView {
     let secret = is_secret_name(&name);
+    let value = if local { value } else { mask_userinfo(&value) };
     ProviderEnvView {
         name,
         secret,
@@ -223,6 +243,9 @@ pub fn replace(
         let _guard = lock(&WRITE_LOCK);
         let current = load_document(&file)?;
         let prepared = prepare(&request, &current)?;
+        if !secrets_writable {
+            refuse_remote_execution(&stored_providers(&current)?, &prepared.config)?;
+        }
         if prepared.document != current {
             write_document(&file, &prepared.document)?;
             bus.emit(
