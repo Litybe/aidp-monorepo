@@ -440,10 +440,21 @@ fn a_rag_launch_runs_without_the_rag_server_and_warns() {
 }
 
 /// New: what the user asked for and Gemini cannot take (`strict_mcp_config`) is refused before a
-/// record exists: the full spec is validated, not a partial one.
+/// record or a queue row exists, even when the lane is busy and the launch would have been queued:
+/// the full spec is validated, not a partial one.
 #[test]
-fn a_strict_mcp_launch_is_refused_before_any_record_exists() {
+fn a_strict_mcp_launch_is_refused_before_it_is_queued() {
     let stack = stack("gemini_strict", ScriptedRunner::new(COMPLETED));
+    let Launch::Started(running) = stack
+        .manager
+        .start(StartRequest {
+            auto_close: Some(false),
+            ..request(&stack.project_id)
+        })
+        .unwrap()
+    else {
+        panic!("the first session must start");
+    };
     let error = stack
         .manager
         .start(StartRequest {
@@ -451,10 +462,12 @@ fn a_strict_mcp_launch_is_refused_before_any_record_exists() {
             ..request(&stack.project_id)
         })
         .err()
-        .expect("the launch is refused")
+        .expect("the launch is refused, not queued")
         .to_string();
     assert!(error.contains("MCP"), "{error}");
-    assert!(stack.manager.list(None, None, 10).is_empty());
+    assert!(stack.manager.queue_list(None).is_empty());
+    assert_eq!(stack.manager.list(None, None, 10).len(), 1);
+    stack.manager.cancel(&running.id).unwrap();
 }
 
 /// New: `auto` on an explicit Gemini launch is refused naming `bypass`, and runs as `yolo` with a
