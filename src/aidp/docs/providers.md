@@ -125,7 +125,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 ```
 
 - `default` names the provider used when nothing else selects one.
-- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch (`AIDP_CLAUDE_BIN` still wins over `program`). Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
+- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch. `AIDP_CLAUDE_BIN` and `AIDP_GEMINI_BIN` replace the default program of the built-in `claude` provider and of an entry that names none; an alias or Gemini entry that sets its own `program` (a wrapper) keeps it, for launches and the doctor probe. The login probe, remote control and the memory one-shot of such a Claude alias still honour `AIDP_CLAUDE_BIN`. Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
 - `runner` (`claude` or `gemini`) makes the entry an alias of the Claude runner (see below) or a [Gemini entry](#gemini-runner). An entry with no `runner` is refused at launch.
 - `env` adds literal variables to every session of the id. `env_from` maps a child variable to the name
@@ -213,7 +213,10 @@ naming the variable. The Claude provider reserves `ANTHROPIC_*`, `CLAUDE_CODE_US
 `CLAUDE_CODE_ORGANIZATION_UUID`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`),
 `CLAUDE_CONFIG_DIR` and `AWS_BEARER_TOKEN_BEDROCK`; the Gemini provider `GEMINI_*` and `GOOGLE_*`
 (any case). The provider also drops them from the launch environment, applies its entry last, and
-removes the inherited `ANTHROPIC_BASE_URL` and keys from an alias on its own endpoint. Loader
+removes the inherited `ANTHROPIC_BASE_URL` and keys from an alias on its own endpoint. Each child
+also loses the inherited variables only another registered provider reserves: a Gemini child never
+sees `ANTHROPIC_*` or the host Claude login, a Claude child never sees `GEMINI_*` or `GOOGLE_*`
+(a Claude entry that needs `GOOGLE_APPLICATION_CREDENTIALS` sets it in its own `env` or `env_from`). Loader
 variables such as `PATH` or `LD_PRELOAD` are not filtered.
 
 ## Delegating a task
@@ -460,7 +463,7 @@ id. There is no built-in `gemini` id: declare the entry, then select it like any
 ```
 
 - The program is `gemini` unless the entry names one; `AIDP_GEMINI_BIN` (an absolute path to a
-  file) wins over it, and a bare name is looked up on `PATH`, which finds `gemini.cmd` on Windows.
+  file) wins over the default, not over a `program` the entry sets, and a bare name is looked up on `PATH`, which finds `gemini.cmd` on Windows.
   The entry's `args` go before the provider's own flags. `aidp doctor` and `GET /api/diagnostics`
   probe the same file.
 - Authentication is the user's: sign in once with `gemini`, then give the cached Google login to the
@@ -504,7 +507,8 @@ denied, and the provider has no host to ask, so `ask` and `deny_unlisted` both r
 |---|---|
 | `ask`, `deny_unlisted` | `default` |
 | `accept_edits` | `auto_edit` |
-| `bypass`, `auto` | `yolo` |
+| `bypass` | `yolo` |
+| `auto` | `yolo`, only under `unenforced_rules: "allow"` (see below) |
 | `plan` | `plan` |
 
 ### What it cannot enforce
@@ -514,18 +518,27 @@ and `yolo` takes no deny rule. AIDP's deny rules are NOT enforced on Gemini.
 
 | Launch carries | On Gemini |
 |---|---|
-| `model`, `resume_session_id`, `add_dirs`, `permission_mode`, `env` | honoured: `--model`, `--resume`, `--include-directories`, `--approval-mode`, the child environment |
+| `model`, `resume_session_id`, `add_dirs`, `permission_mode` (but `auto`), `env` | honoured: `--model`, `--resume`, `--include-directories`, `--approval-mode`, the child environment |
 | `persona` | placed in front of the first message (the CLI has no system-prompt flag) |
-| `effort`, `max_budget_usd`, `allowed_tools`, `ask_questions` | ignored: no such flag; a pre-approval never narrows; a session has no host to relay a question |
-| the autonomous profile, `allowed_push_branch` | restrictions that cannot be enforced: refused unless the entry sets `unenforced_rules: "allow"` |
+| `headless` | honoured by construction: the CLI has no permission host, so what needs approval is refused at once |
+| `effort`, `ask_questions` | ignored preferences: no such flag; a session has no host to relay a question |
+| `max_budget_usd`, `allowed_tools`, permission mode `auto`, the autonomous profile, `allowed_push_branch` | restrictions that cannot be enforced (no cost is reported, no allowlist flag, no guarded unattended mode): refused unless the entry sets `unenforced_rules: "allow"` |
 | `denied_shell_commands`, `denied_mcp_tools` | refused, whatever `unenforced_rules` says |
-| MCP configuration (`mcp_servers`, `strict_mcp_config`, a named or additional configuration) | refused |
+| `mcp_configuration` (a named configuration), `strict_mcp_config`, a non-empty `mcp_servers` | refused, whatever `unenforced_rules` says |
+| the `rag` MCP server the gateway adds itself (`additional_mcp_configuration`) and its tool rule | dropped: the session runs without it and records a warning (a lost capability, never a looser rule) |
 
-Nothing is dropped silently. A launch carrying a restriction that cannot be enforced is refused with an
-error that lists the rules and names `unenforced_rules`. With `"unenforced_rules": "allow"` the launch
-proceeds, the provider logs the rules, and the session record carries each as a warning
-(`gemini does not enforce: ...`). Native autonomous stages carry the autonomous profile: a Gemini
-entry meant for them needs the opt-in.
+Nothing is dropped silently. A launch carrying a restriction that cannot be enforced is refused up
+front, before any session record or queue row exists, with an error that lists the rules and names
+`unenforced_rules`; `auto` also names `bypass` and `accept_edits` as the explicit choices. With
+`"unenforced_rules": "allow"` the launch proceeds, the provider logs the rules, and the session record
+carries each as a warning (`gemini does not enforce: ...`), whatever path launched it (session start,
+native stage, flow, queued replay, resume); `aidp agents run` prints them on stderr. Native
+autonomous stages carry the autonomous profile: a Gemini entry meant for them needs the opt-in.
+
+When a launch is routed with `auto`, a provider whose `validate_spec` refuses the launch is skipped
+like an unavailable one, with the reason (`refuses this launch: ...`) in the decision log
+`skipped[]`, and the next provider of the chain runs it. An explicitly named provider is never
+skipped: it refuses.
 
 ```json
 { "providers": { "gemini": { "runner": "gemini", "unenforced_rules": "allow" } } }
@@ -537,6 +550,15 @@ entry meant for them needs the opt-in.
   permission request cannot be answered, a question cannot be asked), and no cost: tokens are
   counted (`input` excludes the cached tokens, `cached` is `cache_read`), the cost stays empty.
 - A session takes one message at a time; there is no live input while a turn runs.
+- Watchdog: a process that prints nothing for 3 minutes at startup (an authentication prompt looks
+  like silence: the message names `gemini` sign-in and `GEMINI_CLI_TRUST_WORKSPACE`), or nothing for
+  30 minutes mid-turn, is killed with its process tree and the turn fails. After the CLI exited, stdout
+  is read for at most 2 more seconds (a grandchild may keep the pipe open). A non-UTF-8 line is decoded
+  lossily. A clean exit with no `result`, after an `error` event of severity error or with no answer and
+  no tool, is a failed turn. An interrupted turn ends with a turn end whose subtype is `interrupted`
+  (not an error), so turn counts and events match an interactive session.
+- The values of the entry's `env` and `env_from` (8 characters or more) are masked as `<redacted>` in
+  everything the provider reports: events, failure messages, the stderr tail and its debug log.
 - Event translation: `init` is the session start (its `session_id` is the provider session id);
   assistant `message` chunks merge into one `Text`; `tool_use` and `tool_result` map to the tool
   events; an `error` event is a log line; `result` ends the turn; anything else is kept as a `Raw`
