@@ -3345,8 +3345,8 @@ fn route(
             Reply::Json(HTTP_OK, json!(found))
         }
         (Method::Post, ["sessions"]) => {
-            let mut r: StartRequest =
-                serde_json::from_value(body).map_err(|e| anyhow!("invalid body: {e}"))?;
+            let mut r = StartRequest::from_public_body(body)
+                .map_err(|e| anyhow!("invalid body: {e}"))?;
             if r.origin.is_none() {
                 r.origin = Some(Origin::new(ORIGIN_API));
             }
