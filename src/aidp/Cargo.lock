@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-agents"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-cli"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-core"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-state",
  "aidp-testkit",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-flows"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-fsm",
  "serde",
@@ -113,14 +113,14 @@ dependencies = [
 
 [[package]]
 name = "aidp-fsm"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-workspace-hack",
 ]
 
 [[package]]
 name = "aidp-gateway"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-integrations"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-core",
  "aidp-flows",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-memory"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-core",
  "aidp-tickets",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-claude"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-provider-gemini"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-agents",
  "aidp-core",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-state"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-state",
  "aidp-workspace-hack",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-testkit"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-agents",
  "aidp-state",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "aidp-tickets"
-version = "7.14.0"
+version = "8.0.0"
 dependencies = [
  "aidp-core",
  "aidp-fsm",
