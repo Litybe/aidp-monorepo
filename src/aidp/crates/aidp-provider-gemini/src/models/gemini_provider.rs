@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use aidp_agents::ProviderEntry;
 use aidp_core::process_runner::ProcessRunner;
@@ -9,4 +10,6 @@ pub struct GeminiProvider {
     pub(crate) id: String,
     pub(crate) program: String,
     pub(crate) entry: ProviderEntry,
+    pub(crate) startup_timeout: Duration,
+    pub(crate) inactivity_timeout: Duration,
 }

@@ -1,4 +1,6 @@
-//! Program, flags, environment and exit codes of a `gemini` launch.
+//! Program, flags, environment, exit codes and timeouts of a `gemini` launch.
+
+use std::time::Duration;
 
 pub const GEMINI_PROGRAM: &str = "gemini";
 /// Environment variable that overrides the `gemini` executable.
@@ -23,3 +25,11 @@ pub const STDERR_READ_BYTES: usize = 4096;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Name prefixes only a provider entry may set: Gemini and Google account, key and endpoint variables.
 pub const RESERVED_ENV_PREFIXES: [&str; 2] = ["GEMINI_", "GOOGLE_"];
+/// How long a process may print nothing at startup: an authentication prompt looks like silence.
+pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long a process that started may stay silent before its turn is failed.
+pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long the pump keeps reading after the CLI itself exited, for a grandchild holding stdout.
+pub const EXIT_GRACE: Duration = Duration::from_secs(2);
+/// How often the pump looks at the clock and at the child while stdout is quiet.
+pub const PUMP_POLL: Duration = Duration::from_millis(100);

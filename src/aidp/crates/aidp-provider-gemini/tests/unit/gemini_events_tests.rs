@@ -254,3 +254,56 @@ fn a_clean_exit_without_a_result_ends_the_turn() {
     );
     assert!(!translator.failed());
 }
+
+fn ended_without_result(lines: &[&str]) -> Vec<AgentEvent> {
+    let mut translator = GeminiTranslator::default();
+    for line in lines {
+        translator.translate(line);
+    }
+    translator.finish(Some(0), false, "")
+}
+
+fn turn_end(events: &[AgentEvent]) -> (bool, String) {
+    events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::TurnEnded {
+                is_error, result, ..
+            } => Some((*is_error, result.clone())),
+            _ => None,
+        })
+        .expect("a turn end")
+}
+
+/// New: an exit 0 with no result event after an `error` event of severity error is a failed turn
+/// carrying that error's message, even when the assistant had written something.
+#[test]
+fn a_clean_exit_after_an_error_event_fails_with_its_message() {
+    let events = ended_without_result(&[
+        r#"{"type":"message","role":"assistant","content":"partial"}"#,
+        r#"{"type":"error","severity":"error","message":"model overloaded"}"#,
+    ]);
+    assert_eq!(turn_end(&events), (true, "model overloaded".to_string()));
+}
+
+/// New: an exit 0 with no result, no answer and no tool is a failed turn, not a silent success.
+#[test]
+fn a_clean_exit_with_nothing_done_fails() {
+    let events = ended_without_result(&[]);
+    let (failed, message) = turn_end(&events);
+    assert!(failed && message.contains("without a result"), "{message}");
+}
+
+/// New: a warning, or a tool run with no text, keeps the synthetic success.
+#[test]
+fn a_warning_or_tool_activity_keeps_the_synthetic_success() {
+    let warned = ended_without_result(&[
+        r#"{"type":"message","role":"assistant","content":"done"}"#,
+        r#"{"type":"error","severity":"warning","message":"loop detected"}"#,
+    ]);
+    assert_eq!(turn_end(&warned), (false, "done".to_string()));
+    let tooled = ended_without_result(&[
+        r#"{"type":"tool_use","tool_name":"ls","tool_id":"t1","parameters":{}}"#,
+    ]);
+    assert!(!turn_end(&tooled).0);
+}

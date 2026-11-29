@@ -5,6 +5,10 @@ pub struct GeminiTranslator {
     pub(crate) last_reply: String,
     pub(crate) result_seen: bool,
     pub(crate) result_failed: bool,
+    /// The last `error` event of severity error, when one came.
+    pub(crate) last_error: Option<String>,
+    /// The assistant wrote text or ran a tool.
+    pub(crate) worked: bool,
 }
 
 impl GeminiTranslator {
