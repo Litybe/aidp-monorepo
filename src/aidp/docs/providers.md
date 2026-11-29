@@ -287,7 +287,13 @@ of `settings.yaml` (ticket routing).
 - `rules` are evaluated in order; the first rule whose every stated condition holds wins, else `default`.
   `use` is a preference chain, never empty.
 - A chain naming a provider the config does not know is refused at load, with the ids; so is `auto`
-  in a chain, an unknown key, and a `max_utilization` outside (0, 1].
+  in a chain, an unknown key, and a `max_utilization` outside (0, 1]. `claude_max_utilization`, the name
+  an earlier release documented, is read as `max_utilization` and never written.
+- A `providers` or `routing` section the daemon cannot read does not silently turn into the default
+  config: the daemon stays up, logs an error, reports `providersConfig.ok: false` in `GET /api/health`
+  (which turns `ok` false) and refuses every launch that depends on the config (`auto`, an alias, no
+  provider named) with the parse error; only an explicit built-in provider launches. A successful
+  `PUT /api/settings/providers` or a restart on a fixed file clears it.
 - Conditions are all optional and AND-ed; each list matches on any of its items, ignoring case:
 
 | Condition | Matches |

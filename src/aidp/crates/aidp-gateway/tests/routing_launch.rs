@@ -491,3 +491,40 @@ fn a_non_zero_exit_without_a_failed_turn_starts_no_cooldown() {
     assert_eq!(session.status, SessionStatus::Failed);
     assert!(!load_cooldowns(&stack.state_directory, now_ms()).contains_key(CLAUDE));
 }
+
+#[test]
+fn a_providers_config_the_daemon_cannot_read_refuses_auto_and_alias_launches_loudly() {
+    let workspace = TempWorkspace::new("routing_unreadable_config");
+    let state_directory = workspace.child(STATE_DIRECTORY);
+    let project_directory = workspace.child(PROJECT_DIRECTORY);
+    let home = workspace.child(HOME_DIRECTORY);
+    std::fs::create_dir_all(home.join(".aidp")).unwrap();
+    std::fs::create_dir_all(&state_directory).unwrap();
+    std::fs::create_dir_all(&project_directory).unwrap();
+    std::fs::write(
+        home.join(".aidp").join("config.json"),
+        r#"{ "providers": { "default": "auto" }, "routing": { "default": ["claude"], "unknown_key": 1 } }"#,
+    )
+    .unwrap();
+    let skill = fixtures::skill_root();
+    let _environment = EnvGuard::with(&[
+        (SKILL_ROOT_ENV, Some(skill.to_str().unwrap())),
+        (VAULT_ENV, Some(VAULT_DISABLED)),
+        (HOME_ENV, Some(home.to_str().unwrap())),
+        (USERPROFILE_ENV, Some(home.to_str().unwrap())),
+    ]);
+    let projects = Arc::new(Projects::load(&state_directory));
+    let project = projects.add(project_directory.to_str().unwrap());
+    let manager =
+        SessionManager::try_load(&state_directory, Arc::new(Bus::new()), projects).unwrap();
+    assert!(manager.providers_error().unwrap().contains("unknown_key"));
+    for provider in [Some(AUTO), Some(FREE), None] {
+        let mut launch = request(&project.id, AUTO);
+        launch.provider = provider.map(str::to_string);
+        let error = manager.start(launch).err().unwrap().to_string();
+        assert!(error.contains("cannot be read"), "{provider:?}: {error}");
+        assert!(error.contains("unknown_key"), "{error}");
+    }
+    manager.set_providers_config(ProvidersConfig::default());
+    assert!(manager.providers_error().is_none());
+}
