@@ -2630,11 +2630,14 @@ fn a_queued_launch_whose_provider_was_removed_fails_instead_of_running_on_anothe
     };
     manager.set_providers_config(config_with_alias(None));
     manager.cancel(&first.id).unwrap();
-    until("the queued launch to leave the queue", || {
-        manager.queue_depth() == 0
+    until("the queued launch to fail", || {
+        manager
+            .get(&queued.id)
+            .is_some_and(|r| r.status == SessionStatus::Failed)
     });
     let record = manager.get(&queued.id).unwrap();
     assert_eq!(record.status, SessionStatus::Failed, "{record:?}");
+    assert_eq!(manager.queue_depth(), 0);
     assert_eq!(spawned(&runner), 1, "nothing was spawned for it");
 }
 
