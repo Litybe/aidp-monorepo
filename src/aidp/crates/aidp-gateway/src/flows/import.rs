@@ -5,6 +5,7 @@ use super::store::{is_active, Runtime};
 use crate::models::constants::flow_sql::*;
 use crate::models::JournalLine;
 use crate::store::{read_json, read_jsonl};
+use crate::time::now_iso;
 use aidp_flows::FlowState;
 use aidp_state::{import_state, StateDb};
 use rusqlite::{params, OptionalExtension};
@@ -245,13 +246,14 @@ fn write_flow(
         .get(&state.key)
         .cloned()
         .or_else(|| state.started_at.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(now_iso);
     let service = state
         .ticket
         .get(TICKET_SERVICE)
         .and_then(Value::as_str)
         .or_else(|| super::ticket_snapshot::project_name(&state.ticket))
         .map(str::to_string);
+    let split = super::store::split_state(state)?;
     let inserted = transaction.execute(
         INSERT_IMPORTED_FLOW,
         params![
@@ -264,13 +266,14 @@ fn write_flow(
             i64::from(is_active(state.status)),
             updated_at,
             flow.reports,
-            serde_json::to_string(state)?,
+            split.hot,
             serde_json::to_string(&flow.runtime)?
         ],
     )?;
     if inserted == 0 {
         return Ok(None);
     }
+    super::store::write_cold(transaction, &state.key, &split)?;
     for (name, text) in &flow.documents {
         transaction.execute(
             RECORD_LEGACY_DOCUMENT,

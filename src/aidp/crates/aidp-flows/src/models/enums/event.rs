@@ -1,4 +1,4 @@
-use crate::models::enums::{ActionOutcome, ManualRequest};
+use crate::models::enums::{ActionOutcome, ManualRequest, PipelineRunStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -21,7 +21,7 @@ pub enum Event {
     },
     PipelineFinished {
         effect_id: String,
-        run_status: String,
+        run_status: PipelineRunStatus,
         outputs: BTreeMap<String, Value>,
         at: String,
     },

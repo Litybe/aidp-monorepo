@@ -1,0 +1,11 @@
+{
+  "providers": {
+    "default": "claude",
+    "free": {
+      "runner": "claude",
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
+      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+    }
+  }
+}

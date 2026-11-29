@@ -1,8 +1,10 @@
 //! The `sessions` table of the state database: where session records live once written.
 
 use crate::models::constants::session_sql::*;
-use crate::models::enums::SessionStatus;
+use crate::models::enums::queue_reason::QueueReason;
+use crate::models::enums::{SessionEvent, SessionStatus};
 use crate::models::SessionQuery;
+use crate::queue::QueuedLaunch;
 use crate::sessions::{workspace_key_of, SessionRecord};
 use crate::store::read_json;
 use aidp_state::{import_state, StateDb};
@@ -14,7 +16,7 @@ use std::sync::Arc;
 
 /// True for a status no live process or queue entry is waiting on.
 pub fn is_final(status: SessionStatus) -> bool {
-    !matches!(status, SessionStatus::Queued | SessionStatus::Running)
+    status.is_final()
 }
 
 fn write_row(
@@ -22,8 +24,14 @@ fn write_row(
     sql: &str,
     record: &SessionRecord,
 ) -> anyhow::Result<usize> {
-    let data = serde_json::to_string(record)?;
-    Ok(transaction.execute(
+    let mut value = serde_json::to_value(record)?;
+    if let Some(object) = value.as_object_mut() {
+        for key in COLD_KEYS {
+            object.remove(key);
+        }
+    }
+    let data = value.to_string();
+    let changed = transaction.execute(
         sql,
         params![
             record.id,
@@ -44,7 +52,21 @@ fn write_row(
             record.cost_usd,
             data
         ],
-    )?)
+    )?;
+    if !record.prompt.is_empty() || record.inputs.is_some() {
+        transaction.execute(
+            INSERT_SESSION_COLD,
+            params![
+                record.id,
+                record.prompt,
+                serde_json::to_string(&record.inputs)?
+            ],
+        )?;
+    }
+    if is_final(record.status) {
+        transaction.execute(CLEAR_SESSION_REQUEST, [&record.id])?;
+    }
+    Ok(changed)
 }
 
 /// Upserts `record`; false, after a warning naming the session, when the stored record is final
@@ -60,22 +82,281 @@ pub fn save(database: &StateDb, record: &SessionRecord) -> anyhow::Result<bool> 
     Ok(changed)
 }
 
-fn decode(text: String) -> Option<SessionRecord> {
-    serde_json::from_str(&text)
-        .map_err(|error| tracing::warn!(%error, "stored session unreadable"))
+/// Upserts `record` and, when its status moved off `previous`, appends the journal row in one write.
+pub fn save_transition(
+    database: &StateDb,
+    record: &SessionRecord,
+    previous: SessionStatus,
+    event: SessionEvent,
+) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        journal(transaction, record, previous, event)?;
+        if record.status != SessionStatus::Queued {
+            transaction.execute(DELETE_SESSION_QUEUE, [&record.id])?;
+        }
+        Ok(())
+    })
+}
+
+fn journal(
+    transaction: &Transaction,
+    record: &SessionRecord,
+    previous: SessionStatus,
+    event: SessionEvent,
+) -> anyhow::Result<()> {
+    if record.status != previous {
+        transaction.execute(
+            INSERT_TRANSITION,
+            params![
+                TRANSITION_KIND_SESSION,
+                record.id,
+                event.code(),
+                record.status.code(),
+                chrono::Utc::now().timestamp_millis()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// [`save_transition`] of a session that moved to `queued`, with its replay row in the same write.
+pub fn save_requeued(
+    database: &StateDb,
+    record: &SessionRecord,
+    previous: SessionStatus,
+    event: SessionEvent,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = queued_at_millis(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        journal(transaction, record, previous, event)?;
+        transaction.execute(
+            INSERT_SESSION_QUEUE,
+            params![
+                record.id,
+                queued.priority,
+                queued_at_ms,
+                queued.workspace_key,
+                queued.reason.map(QueueReason::code),
+                serde_json::to_string(&queued.request)?
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Keeps `request` beside the prompt of session `id` until the session is final; false when it has no cold row.
+pub fn save_launch_request(
+    database: &StateDb,
+    id: &str,
+    request: &serde_json::Value,
+) -> anyhow::Result<bool> {
+    let text = serde_json::to_string(request)?;
+    let changed = database
+        .write(|transaction| Ok(transaction.execute(SET_SESSION_REQUEST, params![id, text])?))?;
+    Ok(changed > 0)
+}
+
+/// The start request kept for session `id`, if any.
+pub fn launch_request(database: &StateDb, id: &str) -> Option<serde_json::Value> {
+    let text = database
+        .read(|connection| {
+            Ok(connection
+                .query_row(SELECT_SESSION_REQUEST, [id], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .optional()?
+                .flatten())
+        })
+        .ok()??;
+    serde_json::from_str(&text).ok()
+}
+
+/// The epoch milliseconds a `queuedAt` text names; `None` when it is not an RFC 3339 timestamp.
+pub fn queued_at_millis(text: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(text)
         .ok()
+        .map(|instant| instant.timestamp_millis())
+}
+
+/// Upserts the queued `record` and its replay row in one write.
+pub fn save_queued(
+    database: &StateDb,
+    record: &SessionRecord,
+    queued: &QueuedLaunch,
+) -> anyhow::Result<()> {
+    let queued_at_ms = queued_at_millis(&queued.queued_at)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    database.write(|transaction| {
+        write_row(transaction, UPSERT_SESSION, record)?;
+        transaction.execute(
+            INSERT_SESSION_QUEUE,
+            params![
+                record.id,
+                queued.priority,
+                queued_at_ms,
+                queued.workspace_key,
+                queued.reason.map(QueueReason::code),
+                serde_json::to_string(&queued.request)?
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Sets the dispatch priority stored for queued session `id`.
+pub fn set_queue_priority(database: &StateDb, id: &str, priority: i32) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        transaction.execute(UPDATE_QUEUE_PRIORITY, params![id, priority])?;
+        Ok(())
+    })
+}
+
+/// Every launch waiting in the queue, rebuilt from its session row and replay row.
+pub fn queued_launches(database: &StateDb) -> Vec<QueuedLaunch> {
+    let rows = database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_SESSION_QUEUE)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i32>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<u8>>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(
+            |(data, priority, queued_at_ms, workspace_key, reason, request)| {
+                let record = decode(data, StoredCold::default())?;
+                if record.status != SessionStatus::Queued {
+                    return None;
+                }
+                let request = serde_json::from_str(&request)
+                    .map_err(|error| {
+                        tracing::warn!(session_id = %record.id, %error, "queued request unreadable")
+                    })
+                    .ok()?;
+                let queued_at = chrono::DateTime::from_timestamp_millis(queued_at_ms)?
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                Some(QueuedLaunch {
+                    id: record.id,
+                    project_id: record.project_id,
+                    project_name: record.project_name,
+                    template_id: record.template_id,
+                    target: record.target,
+                    engine: record.engine,
+                    priority,
+                    status: SessionStatus::Queued.as_str().to_string(),
+                    queued_at,
+                    origin: record.origin,
+                    workspace_key,
+                    reason: reason.and_then(QueueReason::from_code),
+                    request,
+                })
+            },
+        )
+        .collect()
+}
+
+/// Deletes the replay rows no session row backs; returns how many went.
+pub fn delete_orphan_queue_rows(database: &StateDb) -> anyhow::Result<usize> {
+    database.write(|transaction| Ok(transaction.execute(DELETE_ORPHAN_QUEUE_ROWS, [])?))
+}
+
+/// Deletes the replay row of session `id`, leaving the session row alone.
+pub fn delete_queue_row(database: &StateDb, id: &str) -> anyhow::Result<()> {
+    database.write(|transaction| {
+        transaction.execute(DELETE_SESSION_QUEUE, [id])?;
+        Ok(())
+    })
+}
+
+/// The ids of the sessions that have a replay row, usable or not.
+pub fn queue_row_ids(database: &StateDb) -> Vec<String> {
+    database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_QUEUE_ROW_IDS)?;
+            let ids = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+        .unwrap_or_default()
+}
+
+/// The journaled `(from, event tag, to)` rows of session `id`, oldest first; the first `from` is unknown.
+pub fn transitions_of(
+    database: &StateDb,
+    id: &str,
+) -> Vec<(Option<SessionStatus>, &'static str, SessionStatus)> {
+    let rows = database
+        .read(|connection| {
+            let mut statement = connection.prepare_cached(SELECT_TRANSITIONS)?;
+            let rows = statement
+                .query_map(params![TRANSITION_KIND_SESSION, id], |row| {
+                    Ok((row.get::<_, u8>(0)?, row.get::<_, u8>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default();
+    let mut from = None;
+    let mut journal = Vec::new();
+    for (event, to) in rows {
+        let (Some(tag), Some(to)) = (
+            SessionEvent::tag_of_code(event),
+            SessionStatus::from_code(to),
+        ) else {
+            continue;
+        };
+        journal.push((from, tag, to));
+        from = Some(to);
+    }
+    journal
+}
+
+type StoredCold = (Option<String>, Option<String>);
+
+fn decode(text: String, cold: StoredCold) -> Option<SessionRecord> {
+    let mut record: SessionRecord = serde_json::from_str(&text)
+        .map_err(|error| tracing::warn!(%error, "stored session unreadable"))
+        .ok()?;
+    apply_cold(&mut record, cold);
+    Some(record)
+}
+
+fn apply_cold(record: &mut SessionRecord, (prompt, inputs): StoredCold) {
+    if let Some(prompt) = prompt {
+        record.prompt = prompt;
+    }
+    if let Some(inputs) = inputs {
+        record.inputs = serde_json::from_str(&inputs).unwrap_or_default();
+    }
 }
 
 pub fn get(database: &StateDb, id: &str) -> Option<SessionRecord> {
     database
         .read(|connection| {
             Ok(connection
-                .query_row(SELECT_SESSION, [id], |row| row.get::<_, String>(0))
+                .query_row(SELECT_SESSION, [id], |row| {
+                    Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+                })
                 .optional()?)
         })
         .ok()
         .flatten()
-        .and_then(decode)
+        .and_then(|(data, cold)| decode(data, cold))
 }
 
 pub fn exists(database: &StateDb, id: &str) -> bool {
@@ -90,7 +371,32 @@ pub fn exists(database: &StateDb, id: &str) -> bool {
 }
 
 pub fn delete(database: &StateDb, id: &str) -> anyhow::Result<bool> {
-    database.write(|transaction| Ok(transaction.execute(DELETE_SESSION, [id])? > 0))
+    database.write(|transaction| {
+        transaction.execute(DELETE_SESSION_COLD, [id])?;
+        transaction.execute(DELETE_SESSION_QUEUE, [id])?;
+        transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
+        Ok(transaction.execute(DELETE_SESSION, [id])? > 0)
+    })
+}
+
+/// Drops the cold row and the journal of up to `limit` final, unpinned sessions ended before `cutoff`, keeping their `sessions` rows; returns their ids.
+pub fn purge_details(
+    database: &StateDb,
+    cutoff: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<String>> {
+    database.write(|transaction| {
+        let ids = transaction
+            .prepare_cached(SELECT_PURGEABLE_SESSIONS)?
+            .query_map(params![cutoff, limit as i64], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in &ids {
+            transaction.execute(DELETE_SESSION_COLD, [id])?;
+            transaction.execute(DELETE_TRANSITIONS, params![TRANSITION_KIND_SESSION, id])?;
+            transaction.execute(MARK_DETAIL_PURGED, [id])?;
+        }
+        Ok(ids)
+    })
 }
 
 pub fn count(database: &StateDb) -> usize {
@@ -107,9 +413,14 @@ pub fn open_records(database: &StateDb) -> anyhow::Result<Vec<SessionRecord>> {
     database.read(|connection| {
         let mut statement = connection.prepare_cached(SELECT_OPEN_SESSIONS)?;
         let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.into_iter().filter_map(decode).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(data, cold)| decode(data, cold))
+            .collect())
     })
 }
 
@@ -226,7 +537,7 @@ pub fn query(database: &StateDb, query: &SessionQuery) -> Vec<SessionRecord> {
         .map_err(|error| tracing::warn!(%error, "sessions not read"))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(_, _, data)| decode(data))
+        .filter_map(|(_, _, data)| decode(data, StoredCold::default()))
         .collect()
 }
 
@@ -281,8 +592,10 @@ impl SessionPages {
         if let Some((id, started_at, _)) = rows.last() {
             self.cursor = Some((started_at.clone(), id.clone()));
         }
-        self.buffer
-            .extend(rows.into_iter().filter_map(|(_, _, data)| decode(data)));
+        self.buffer.extend(
+            rows.into_iter()
+                .filter_map(|(_, _, data)| decode(data, StoredCold::default())),
+        );
     }
 }
 

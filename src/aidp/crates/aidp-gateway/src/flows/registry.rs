@@ -701,6 +701,7 @@ impl ManagerSessions {
 }
 
 /// A native run as the executor sees it: running until it settles, then ended.
+/// A paused run ends as failed; the retried step resumes it through `resume_paused`.
 pub(crate) fn native_session_state(view: &NativeRunView) -> SessionState {
     match view.status {
         NativeRunStatus::Pending | NativeRunStatus::Running | NativeRunStatus::WaitingGate => {
@@ -816,7 +817,7 @@ impl SessionPort for ManagerSessions {
             LaunchedRun::Native { run_id } => Ok(SessionStart::Started(run_id)),
             LaunchedRun::Session(Launch::Started(record)) => Ok(SessionStart::Started(record.id)),
             LaunchedRun::Session(Launch::Queued(queued)) => {
-                self.manager.queue_cancel(&queued.id);
+                let _ = self.manager.queue_cancel(&queued.id);
                 Ok(SessionStart::Queued)
             }
         }
@@ -834,7 +835,8 @@ impl SessionPort for ManagerSessions {
             return SessionState::Gone;
         };
         match record.status {
-            SessionStatus::Running | SessionStatus::Queued => SessionState::Running,
+            SessionStatus::Queued => SessionState::Running,
+            status if status.is_live() => SessionState::Running,
             SessionStatus::Orphaned => SessionState::Gone,
             _ => match self.run_outcome(session_id) {
                 Some((run_status, outputs)) => SessionState::Ended {
@@ -859,7 +861,7 @@ impl SessionPort for ManagerSessions {
             return Some(found);
         }
         self.manager
-            .list(Some(SessionStatus::Running), None, 0)
+            .live()
             .iter()
             .filter(|record| {
                 record.origin.is(OriginKind::Run)

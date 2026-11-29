@@ -3,11 +3,14 @@
 //! output for tests.
 
 use std::io::{Read, Write};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
+use std::thread;
 
 use crate::models::constants::process::SCRIPTED_RUNNER_POISONED;
+use crate::models::constants::process_tree::CHILD_EXIT_POLL_INTERVAL;
 use crate::models::port::SharedPort;
+use crate::sync::lock;
 
 pub use crate::models::process::{ProcessSpec, ScriptedOutput};
 
@@ -75,6 +78,9 @@ fn build_command(spec: &ProcessSpec) -> Command {
     }
     for (k, v) in &spec.envs {
         cmd.env(k, v);
+    }
+    for name in &spec.env_remove {
+        cmd.env_remove(name);
     }
     cmd
 }
@@ -317,6 +323,36 @@ impl ProcessRunner for ScriptedProcessRunner {
             stdout: Some(std::io::Cursor::new(stdout)),
             status_code,
         }))
+    }
+}
+
+/// Kill the whole process tree: on Windows a `.cmd` shim spawns `node`, hence `taskkill /T`.
+pub fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use crate::models::constants::process_tree::{HIDDEN_WINDOW, TASKKILL, TASKKILL_FLAGS};
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new(TASKKILL)
+            .args(TASKKILL_FLAGS)
+            .arg(child.id().to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(HIDDEN_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+}
+
+/// Wait for `child` to exit without holding its mutex, so `cancel` and `shutdown` can kill it.
+/// `None` when the status is unreadable or has no code.
+pub fn wait_for_exit(child: &Mutex<Child>) -> Option<i32> {
+    loop {
+        let polled = lock(child).try_wait();
+        match polled {
+            Ok(Some(status)) => return status.code(),
+            Ok(None) => thread::sleep(CHILD_EXIT_POLL_INTERVAL),
+            Err(_) => return None,
+        }
     }
 }
 

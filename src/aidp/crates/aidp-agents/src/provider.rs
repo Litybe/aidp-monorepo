@@ -1,16 +1,127 @@
+use std::path::PathBuf;
+use std::process::Command;
+
 use crate::handle::AgentHandle;
 use crate::models::agent_spec::AgentSpec;
 use crate::models::capabilities::Capabilities;
+use crate::models::completion_request::CompletionRequest;
+use crate::models::constants::routing::GENERIC_QUOTA_MARKERS;
 use crate::models::enums::agent_error::AgentError;
+use crate::models::external_session::ExternalSession;
+use crate::models::external_session_summary::ExternalSessionSummary;
+use crate::models::probe_command::ProbeCommand;
+use crate::models::provider_layout::ProviderLayout;
+use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {
     /// Stable provider id, such as `claude`.
     fn id(&self) -> &str;
 
+    /// Name shown to users in prompts it hosts.
+    fn display_name(&self) -> String {
+        self.id().to_string()
+    }
+
     /// Features this provider supports.
     fn capabilities(&self) -> Capabilities;
 
-    /// Starts the agent and returns its event stream and controls.
+    /// True when this provider's launches draw on a subscription whose rate-limit windows it reports.
+    fn on_subscription(&self) -> bool {
+        false
+    }
+
+    /// True when this provider's subscription is an account of its own, not the one the host's login shares.
+    fn own_subscription(&self) -> bool {
+        false
+    }
+
+    /// Lowercase fragments, beyond the generic ones, of this provider's quota or rate-limit failures.
+    fn quota_markers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// True when `text`, the error a launch ended with, reports an exhausted quota or rate limit.
+    fn is_quota_failure(&self, text: &str) -> bool {
+        has_quota_marker(text, &GENERIC_QUOTA_MARKERS)
+            || has_quota_marker(text, self.quota_markers())
+    }
+
+    /// True when `name` picks this provider's account or endpoint: only its entry may set it, never a launch request.
+    fn reserved_env(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// Refuses a spec the provider cannot run, before anything is queued or spawned.
+    fn validate_spec(&self, _spec: &AgentSpec) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    /// Refuses a session id the provider could not resume.
+    fn validate_session_id(&self, _session_id: &str) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    /// The id of a session this provider ran outside the gateway, for `project_path`.
+    fn find_session(&self, _project_path: &str, _session_id: &str) -> Result<String, AgentError> {
+        Err(AgentError::UnsupportedControl)
+    }
+
+    /// The sessions this provider stored outside the gateway for `project_path`, newest first.
+    fn list_external_sessions(&self, _project_path: &str) -> Vec<ExternalSession> {
+        Vec::new()
+    }
+
+    /// Every interactive session this provider stored outside the gateway, newest first.
+    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+        Vec::new()
+    }
+
+    /// The executable a launch of this provider runs, resolved as a launch does.
+    fn executable(&self) -> Result<PathBuf, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
+    }
+
+    /// The restrictions of `spec` this provider launches without enforcing, one line each; the host records them as session warnings.
+    fn unenforced_restrictions(&self, _spec: &AgentSpec) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The command whose success and output tell whether the user is logged in, when it has one.
+    fn login_probe_command(&self) -> Option<ProbeCommand> {
+        None
+    }
+
+    /// The command that serves this provider's remote control for `work_dir`, named `name`.
+    fn remote_control_command(&self, _name: &str, _work_dir: &str) -> Result<Command, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
+    }
+
+    /// The remote-control URL announced on one output line, if any.
+    fn remote_control_url(&self, _line: &str) -> Option<String> {
+        None
+    }
+
+    /// Repository-relative patterns copied from a checkout into each new worktree.
+    fn workspace_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The directory the provider keeps its own files in, inside a repository or worktree.
+    fn workspace_dir(&self) -> Option<String> {
+        None
+    }
+
+    /// Where this provider keeps agents, commands, skills, settings and transcripts under the user home.
+    fn layout(&self) -> ProviderLayout {
+        ProviderLayout::default()
+    }
+
+    /// Runs one prompt to completion and returns the reply text.
+    fn complete(&self, _request: &CompletionRequest) -> Result<String, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
+    }
+
+    /// Starts the agent and returns its event stream and controls; the first message follows through `send_prompt`.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError>;
 }

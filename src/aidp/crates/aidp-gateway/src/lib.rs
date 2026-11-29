@@ -8,17 +8,16 @@
 //!
 //! `aidp gateway serve` runs the daemon; [`cli_api`] holds the one-shot HTTP client verbs.
 
+pub mod agent_job_machine;
 pub mod aidp_bin;
 pub mod art_assets;
 pub mod attachments;
 pub mod attention;
 pub mod automations;
+pub mod builtin_providers;
 pub mod bus;
 pub mod catalog;
 pub mod changes;
-pub mod claude_provider;
-pub mod claude_runner;
-pub mod claude_sessions;
 pub mod cli_api;
 pub mod client;
 pub mod cost_routes;
@@ -45,7 +44,9 @@ pub mod memory_routes;
 pub mod model_routes;
 pub mod model_service;
 pub mod models;
+pub mod native_run_machine;
 pub mod native_runs;
+pub mod native_stage_machine;
 pub mod net;
 pub mod observability;
 pub mod path_segments;
@@ -64,18 +65,28 @@ pub mod pr_viewed;
 pub mod pr_workspace_holder;
 pub mod presets;
 pub mod projects;
+pub mod provider_config_file;
+pub mod provider_settings;
+pub mod provider_settings_input;
 pub mod prs;
+pub mod purge_loop;
+pub mod purge_paths;
 pub mod queue;
 mod rag_mcp;
 pub mod remote_sessions;
+pub mod retention;
 pub mod route_caches;
 pub mod routes;
+pub mod routing;
 pub mod run_costs;
 pub mod run_files;
 pub mod runs;
 pub mod session_context;
 pub mod session_db;
 pub mod session_error;
+pub mod session_machine;
+pub mod session_resume;
+pub mod session_visibility;
 pub mod sessions;
 pub mod settings_routes;
 pub mod settings_yaml;
@@ -103,8 +114,3 @@ pub mod workspace_resolver;
 pub mod worktrees;
 
 pub mod workflow_progress;
-
-mod mcp_provider;
-#[cfg(test)]
-#[path = "../tests/common_scripted/recording_writer.rs"]
-mod recording_writer;

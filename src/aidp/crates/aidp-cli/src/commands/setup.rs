@@ -1,6 +1,6 @@
 use super::CommandOutput;
 use crate::args::SetupOp;
-use crate::ctx::{claude_agents_dir, Ctx, AGENTS_DIR, CLAUDE_DIR};
+use crate::ctx::{agents_dir, provider_layout, Ctx};
 use crate::models::envelopes::{MergeHooksDone, MergeHooksDryRun, SetupAgentsDone};
 use aidp_core::hooks::{merge_hooks, HookSettings};
 use aidp_core::models::enums::AgentRole;
@@ -100,8 +100,11 @@ fn merge_settings_hooks(
 /// `aidp setup agents`: writes the restricted `aidp-<role>-ro.md` personas to the registry.
 /// An existing target refuses the command unless `force` is set; `executor` has no entry.
 fn setup_agents(ctx: &Ctx, dest: Option<PathBuf>, force: bool) -> anyhow::Result<CommandOutput> {
-    let agents_dir = claude_agents_dir(ctx).ok_or_else(|| {
-        anyhow::anyhow!("home directory not found — cannot locate {CLAUDE_DIR}/{AGENTS_DIR}")
+    let agents_dir = agents_dir(ctx).ok_or_else(|| {
+        anyhow::anyhow!(
+            "home directory not found — cannot locate {}",
+            provider_layout().agents_dir.unwrap_or_default()
+        )
     })?;
     let dest_dir = dest.unwrap_or_else(|| agents_dir.clone());
     std::fs::create_dir_all(&dest_dir)

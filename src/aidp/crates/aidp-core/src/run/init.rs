@@ -15,6 +15,7 @@ use crate::models::run_state::RunPorts;
 use crate::pipeline;
 use crate::pipeline::Stage;
 use crate::stack;
+use crate::usage_reader::NoUsage;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -124,6 +125,7 @@ pub fn init(
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
     init_with(pipeline_path, workspace_root, inputs, vault, &ports)
 }

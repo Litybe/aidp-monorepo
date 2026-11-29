@@ -71,7 +71,7 @@ Moved from `SKILL.md` ("What v7 changes vs v6", "How it differs from v4", "Files
   tokens via `POST /api/events/token`, the `X-Hub-Signature-256` webhook signature), the request-body bound (`AIDP_MAX_BODY_BYTES`,
   `413`), `GET /api/diagnostics` (doctor, hooks, the `aidpBinary` PATH-binary block, Claude login,
   state-dir size, orphaned sessions), the shell-free `claude` spawn and its `AIDP_CLAUDE_BIN` override, and the `POST /api/sessions` input
-  validation (`permissionMode`/`effort` enums, `model` allow-list). It also covers the LOC-29
+  validation (`effort` enum, `permissionMode` neutral names `ask`, `accept_edits`, `plan`, `auto`, `bypass`, `deny_unlisted` with the legacy `default`, `acceptEdits`, `bypassPermissions`, `dontAsk` accepted, `model` allow-list). It also covers the LOC-29
   bounds: `AIDP_MAX_INFLIGHT_REQUESTS` (`503` beyond it, distinct from the `413` body bound),
   bounded SSE streams (a stalled client is disconnected and one `overflow` bus event emitted), a
   tick that can answer `{"mode":"busy"}`, and a clean Ctrl-C stop of `aidp gateway serve` — see its

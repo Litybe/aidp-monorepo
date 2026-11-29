@@ -18,6 +18,9 @@ const KEYED_PREFIXES: [&str; 10] = PATH_KEYED_PREFIXES;
 const SELECT_RUN_PATHS: &str =
     "SELECT run_id, run_dir, workspace_root, vault_root, data, native FROM runs";
 const UPDATE_RUN_PATHS: &str = "UPDATE runs SET run_dir = ?2, workspace_root = ?3, vault_root = ?4, data = ?5, native = ?6, revision = revision + 1 WHERE run_id = ?1";
+const SELECT_RUN_COLD_PATHS: &str =
+    "SELECT r.run_id, c.request, c.state FROM run_cold c JOIN runs r ON r.num = c.run";
+const UPDATE_RUN_COLD_PATHS: &str = "UPDATE run_cold SET request = ?2, state = ?3 WHERE run = (SELECT num FROM runs WHERE run_id = ?1)";
 const SELECT_NOTE_PATHS: &str = "SELECT path FROM ticket_imported_notes";
 const UPDATE_NOTE_PATH: &str = "UPDATE ticket_imported_notes SET path = ?2 WHERE path = ?1";
 const SELECT_MARKERS: &str = "SELECT key, value FROM meta WHERE key LIKE ?1 ESCAPE '\\'";
@@ -180,6 +183,7 @@ fn rewrite_runs(connection: &Connection, mapping: &Mapping) -> anyhow::Result<us
         rows
     };
     let mut rewritten = 0;
+    let mut counted = std::collections::HashSet::new();
     for (run_id, run_dir, workspace, vault, data, native) in rows {
         let new_dir = mapping.value(&run_dir);
         let new_workspace = mapping.value(&workspace);
@@ -205,7 +209,42 @@ fn rewrite_runs(connection: &Connection, mapping: &Mapping) -> anyhow::Result<us
                 ],
             )
             .with_context(|| format!("rewriting the paths of run {run_id}"))?;
+        counted.insert(run_id);
         rewritten += 1;
+    }
+    Ok(rewritten + rewrite_run_cold(connection, mapping, &counted)?)
+}
+
+fn rewrite_run_cold(
+    connection: &Connection,
+    mapping: &Mapping,
+    counted: &std::collections::HashSet<String>,
+) -> anyhow::Result<usize> {
+    let rows: Vec<(String, String, String)> = {
+        let mut statement = connection.prepare(SELECT_RUN_COLD_PATHS)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    let mut rewritten = 0;
+    for (run_id, request, state) in rows {
+        let new_request = mapping.json_text(&request);
+        let new_state = mapping.json_text(&state);
+        if new_request.is_none() && new_state.is_none() {
+            continue;
+        }
+        connection.execute(
+            UPDATE_RUN_COLD_PATHS,
+            rusqlite::params![
+                run_id,
+                new_request.unwrap_or(request),
+                new_state.unwrap_or(state)
+            ],
+        )?;
+        if !counted.contains(&run_id) {
+            rewritten += 1;
+        }
     }
     Ok(rewritten)
 }

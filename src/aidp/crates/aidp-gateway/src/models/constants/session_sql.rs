@@ -22,13 +22,50 @@ ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, project_name = e
 WHERE sessions.is_final = 0 OR excluded.is_final = 1";
 pub const IMPORT_SESSION: &str = "INSERT OR IGNORE INTO sessions (id, project_id, project_name, status, is_final, started_at, ended_at, archived, template_id, target, title, origin_kind, origin_ref, ticket_key, workspace_key, cost_usd, data) \
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
-pub const SELECT_SESSION: &str = "SELECT data FROM sessions WHERE id = ?1";
+/// Keys of the immutable launch fields kept in `session_cold`, never in `sessions.data`.
+pub const COLD_KEYS: [&str; 2] = ["prompt", "inputs"];
+/// The start request a restart replays to relaunch a session, kept beside its prompt.
+pub const SET_SESSION_REQUEST: &str =
+    "UPDATE session_cold SET request = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+/// Drops the stored start request once its session is final: it can hold tokens and is never replayed again.
+pub const CLEAR_SESSION_REQUEST: &str = "UPDATE session_cold SET request = NULL WHERE request IS NOT NULL AND session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION_REQUEST: &str =
+    "SELECT c.request FROM session_cold c JOIN sessions s ON s.num = c.session WHERE s.id = ?1";
+pub const INSERT_SESSION_COLD: &str = "INSERT OR IGNORE INTO session_cold (session, prompt, inputs) SELECT num, ?2, ?3 FROM sessions WHERE id = ?1";
+pub const DELETE_SESSION_COLD: &str =
+    "DELETE FROM session_cold WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.num WHERE s.id = ?1";
 pub const SESSION_EXISTS: &str = "SELECT 1 FROM sessions WHERE id = ?1";
 pub const DELETE_SESSION: &str = "DELETE FROM sessions WHERE id = ?1";
-pub const SELECT_OPEN_SESSIONS: &str =
-    "SELECT data FROM sessions WHERE is_final = 0 ORDER BY started_at";
+pub const SELECT_OPEN_SESSIONS: &str = "SELECT s.data, c.prompt, c.inputs FROM sessions s LEFT JOIN session_cold c ON c.session = s.num WHERE s.is_final = 0 ORDER BY s.started_at";
 pub const COUNT_SESSIONS: &str = "SELECT COUNT(*) FROM sessions";
 pub const SELECT_ORPHANED_IDS: &str =
     "SELECT id FROM sessions WHERE status = 'orphaned' ORDER BY id";
 pub const WORKSPACE_IN_USE: &str =
     "SELECT 1 FROM sessions WHERE workspace_key = ?1 AND archived = 0 AND id != ?2 LIMIT 1";
+
+/// `kind` of the journal rows written for sessions.
+pub const TRANSITION_KIND_SESSION: i64 = 1;
+pub const INSERT_TRANSITION: &str = "INSERT INTO transitions (kind, entity, seq, event, to_state, at_ms) \
+SELECT ?1, num, COALESCE((SELECT MAX(seq) FROM transitions WHERE kind = ?1 AND entity = sessions.num), 0) + 1, ?3, ?4, ?5 FROM sessions WHERE id = ?2";
+pub const SELECT_TRANSITIONS: &str = "SELECT event, to_state FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2) ORDER BY seq";
+pub const DELETE_TRANSITIONS: &str =
+    "DELETE FROM transitions WHERE kind = ?1 AND entity = (SELECT num FROM sessions WHERE id = ?2)";
+/// Most sessions whose detail one start purges.
+pub const SESSION_PURGE_BATCH: usize = 200;
+/// Final, unpinned sessions ended before `?1` whose detail is not purged yet, oldest first; `sessions_purgeable` serves it.
+pub const SELECT_PURGEABLE_SESSIONS: &str = "SELECT id FROM sessions WHERE is_final = 1 AND detail_purged = 0 AND ended_at < ?1 AND COALESCE(json_extract(data, '$.pinned'), 0) = 0 ORDER BY ended_at LIMIT ?2";
+pub const MARK_DETAIL_PURGED: &str = "UPDATE sessions SET detail_purged = 1 WHERE id = ?1";
+
+/// Replay data of a queued session: its dispatch order, wait reason and raw start request.
+pub const INSERT_SESSION_QUEUE: &str = "INSERT OR REPLACE INTO session_queue (session, priority, queued_at_ms, workspace_key, reason, request) SELECT num, ?2, ?3, ?4, ?5, ?6 FROM sessions WHERE id = ?1";
+pub const DELETE_SESSION_QUEUE: &str =
+    "DELETE FROM session_queue WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const UPDATE_QUEUE_PRIORITY: &str = "UPDATE session_queue SET priority = ?2 WHERE session = (SELECT num FROM sessions WHERE id = ?1)";
+pub const SELECT_SESSION_QUEUE: &str = "SELECT s.data, q.priority, q.queued_at_ms, q.workspace_key, q.reason, q.request FROM session_queue q JOIN sessions s ON s.num = q.session";
+pub const DELETE_ORPHAN_QUEUE_ROWS: &str =
+    "DELETE FROM session_queue WHERE session NOT IN (SELECT num FROM sessions)";
+pub const SELECT_QUEUE_ROW_IDS: &str =
+    "SELECT s.id FROM session_queue q JOIN sessions s ON s.num = q.session";
+/// Suffix of the event file of a session, after its id.
+pub const EVENTS_FILE_SUFFIX: &str = ".events.jsonl";

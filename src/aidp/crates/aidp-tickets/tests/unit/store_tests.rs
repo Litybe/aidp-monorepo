@@ -367,6 +367,7 @@ fn the_config_cache_follows_the_files() {
 
 const DIRTY_COUNT: &str = "SELECT COUNT(*) FROM ticket_text_dirty";
 const DIRTY_KEYS: &str = "SELECT key FROM ticket_text_dirty ORDER BY key";
+const CORRUPT_DATA: &str = "UPDATE tickets SET data = 'not json' WHERE key = ?1";
 const CLEAR_DIRTY: &str = "DELETE FROM ticket_text_dirty";
 
 fn dirty_keys(store: &TicketStore) -> Vec<String> {
@@ -487,4 +488,19 @@ fn a_recorded_vault_is_accepted_in_every_spelling_of_the_same_path() {
             .err()
             .unwrap();
     assert!(error.to_string().contains("serves the vault"), "{error}");
+}
+
+#[test]
+fn archive_sweep_skips_a_row_whose_data_is_not_json() {
+    let workspace = TempWorkspace::new("sweep-corrupt");
+    let store = TicketStore::open(workspace.path()).unwrap();
+    let mut broken = local("LOC-1", SERVICE_A);
+    broken.status = Status::Done;
+    broken.updated = chrono::Utc::now() - chrono::Duration::days(400);
+    seed_exact(&store, &broken, false);
+    store
+        .database
+        .write(|transaction| Ok(transaction.execute(CORRUPT_DATA, ["LOC-1"])?))
+        .unwrap();
+    assert_eq!(store.archive_sweep().unwrap(), 0);
 }

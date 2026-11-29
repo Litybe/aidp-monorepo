@@ -8,6 +8,7 @@ use crate::cx::Cx;
 use crate::format::{elapsed, now_ms, parse_rfc3339};
 use crate::realtime::LineKind;
 use crate::session_actions;
+use crate::session_status::{is_live, QUEUED};
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
@@ -46,10 +47,10 @@ fn rank(l: Liveness) -> u8 {
     }
 }
 
-/// Active (running / queued) or ended less than 30 min ago.
+/// Active (live / queued) or ended less than 30 min ago.
 pub fn is_visible(r: &SessionRow, now: f64) -> bool {
     match r.status.as_str() {
-        "running" | "queued" => true,
+        s if is_live(s) || s == QUEUED => true,
         _ => r
             .ended_at
             .as_deref()
@@ -140,9 +141,9 @@ impl AgentsPage {
 }
 
 fn agent_of(cx: &mut Cx, r: &SessionRow, now: f64) -> Agent {
-    let running = r.status == "running";
+    let live = is_live(&r.status);
     let (mut last_event_at, mut last_line, mut asking) = (None, None, false);
-    if running {
+    if live {
         let s = cx.session_stream(&r.id);
         last_event_at = s.last_event_at();
         asking = s.last_kind() == Some(LineKind::Question);
@@ -150,7 +151,7 @@ fn agent_of(cx: &mut Cx, r: &SessionRow, now: f64) -> Agent {
     }
     let input = LivenessInput {
         status: Some(r.status.as_str()),
-        awaiting_reply: r.pending_question.is_some() || (running && asking),
+        awaiting_reply: r.pending_question.is_some() || (live && asking),
         last_event_at,
         started_at: r.started_at.as_deref(),
         now,
@@ -168,7 +169,7 @@ fn agent_of(cx: &mut Cx, r: &SessionRow, now: f64) -> Agent {
 }
 
 fn resume_button(ui: &mut Ui, cx: &mut Cx, r: &SessionRow, key: Option<&str>) {
-    if let (false, Some(cid)) = (r.status == "running", r.claude_session_id.as_deref()) {
+    if let (false, Some(cid)) = (is_live(&r.status), r.resume_id()) {
         let cwd = r.cwd.as_deref().unwrap_or("");
         let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
         if ui::ghost_button(ui, "Reprendre en terminal").clicked() {
@@ -283,7 +284,7 @@ fn agent_card(
                     elapsed(r.started_at.as_deref(), r.ended_at.as_deref(), now)
                 ),
             );
-            if r.status == "running" {
+            if is_live(&r.status) {
                 small(
                     ui,
                     format!("activité : {}", ago_label(a.last_event_at, now)),
@@ -394,6 +395,9 @@ mod tests {
         };
         assert!(is_visible(&row("running", None), t));
         assert!(is_visible(&row("queued", None), t));
+        for s in ["starting", "waiting_user", "cancelling"] {
+            assert!(is_visible(&row(s, None), t), "{s}");
+        }
         assert!(is_visible(&row("done", Some(end)), t + ENDED_WINDOW_MS));
         assert!(!is_visible(
             &row("done", Some(end)),

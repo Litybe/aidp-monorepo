@@ -2,15 +2,16 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::Value;
 
-use crate::models::enums::{ApiStatus, ImageBlockType, ImageSourceType};
-use crate::models::{ApiError, Attachment, ImageBlock, ImageSource};
+use crate::models::enums::ApiStatus;
+use crate::models::{ApiError, Attachment};
+use aidp_agents::AgentImage;
 
 const MAX_DECODED_BYTES: usize = 5 * 1024 * 1024;
 const UNSUPPORTED_MEDIA_TYPE_DETAIL: &str = "unsupported mediaType";
 
-/// Validate each attachment and build the image blocks to send to claude.
+/// Validate each attachment and build the images to send with a message.
 /// A failure is a 400 naming the offending index.
-pub fn validate_and_build(attachments: &[Attachment]) -> Result<Vec<ImageBlock>, ApiError> {
+pub fn validate_and_build(attachments: &[Attachment]) -> Result<Vec<AgentImage>, ApiError> {
     attachments
         .iter()
         .enumerate()
@@ -18,7 +19,7 @@ pub fn validate_and_build(attachments: &[Attachment]) -> Result<Vec<ImageBlock>,
         .collect()
 }
 
-fn build_block(index: usize, attachment: &Attachment) -> Result<ImageBlock, ApiError> {
+fn build_block(index: usize, attachment: &Attachment) -> Result<AgentImage, ApiError> {
     let decoded = STANDARD
         .decode(attachment.data_base64.as_bytes())
         .map_err(|_| rejection(index, "dataBase64 is not valid base64"))?;
@@ -28,13 +29,9 @@ fn build_block(index: usize, attachment: &Attachment) -> Result<ImageBlock, ApiE
             &format!("image exceeds {MAX_DECODED_BYTES} bytes"),
         ));
     }
-    Ok(ImageBlock {
-        block_type: ImageBlockType::Image,
-        source: ImageSource {
-            source_type: ImageSourceType::Base64,
-            media_type: attachment.media_type,
-            data: attachment.data_base64.clone(),
-        },
+    Ok(AgentImage {
+        media_type: attachment.media_type.as_str().to_string(),
+        data_base64: attachment.data_base64.clone(),
     })
 }
 

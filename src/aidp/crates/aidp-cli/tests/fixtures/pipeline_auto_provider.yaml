@@ -1,0 +1,10 @@
+version: 5
+id: auto-provider
+description: Stage and settings naming the reserved auto provider.
+settings:
+  providers:
+    executor: auto
+stages:
+  - name: build
+    agent: executor
+    provider: auto

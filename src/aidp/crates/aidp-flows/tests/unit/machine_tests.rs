@@ -127,7 +127,7 @@ fn fail_with(step: &str, iteration: u32, outcome: ActionOutcome) -> Event {
 fn pipeline_done(step: &str, iteration: u32) -> Event {
     Event::PipelineFinished {
         effect_id: effect_id(step, iteration, EffectName::StartPipeline.as_str()),
-        run_status: PipelineRunStatus::Done.as_str().to_string(),
+        run_status: PipelineRunStatus::Done,
         outputs: BTreeMap::new(),
         at: AT.to_string(),
     }
@@ -823,14 +823,19 @@ fn orphaned_pipeline_fails_the_step_with_reason_orphaned() {
 fn pipeline_run_that_is_not_done_escalates_or_fails() {
     let def = def_with(vec![pipeline("build")]);
     let cases = [
-        ("failed", StepStatus::Failed),
-        ("paused", StepStatus::Escalated),
+        (PipelineRunStatus::Failed, StepStatus::Failed),
+        (PipelineRunStatus::Paused, StepStatus::Escalated),
+        (PipelineRunStatus::WaitingGate, StepStatus::Escalated),
+        (
+            PipelineRunStatus::Other("mystery".to_string()),
+            StepStatus::Escalated,
+        ),
     ];
 
     for (run_status, expected) in cases {
         let event = Event::PipelineFinished {
             effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
-            run_status: run_status.to_string(),
+            run_status: run_status.clone(),
             outputs: BTreeMap::new(),
             at: AT.to_string(),
         };
@@ -838,7 +843,7 @@ fn pipeline_run_that_is_not_done_escalates_or_fails() {
         assert_eq!(
             step_state(&stepped, "build").status,
             expected,
-            "{run_status}"
+            "{run_status:?}"
         );
     }
 }
@@ -941,13 +946,27 @@ fn pipeline_run_statuses_have_stable_wire_strings_and_parse_back() {
         (PipelineRunStatus::Failed, "failed"),
         (PipelineRunStatus::Orphaned, "orphaned"),
         (PipelineRunStatus::Cancelled, "cancelled"),
+        (PipelineRunStatus::Pending, "pending"),
+        (PipelineRunStatus::Running, "running"),
+        (PipelineRunStatus::Paused, "paused"),
+        (PipelineRunStatus::Skipped, "skipped"),
+        (PipelineRunStatus::WaitingGate, "waiting_gate"),
+        (PipelineRunStatus::InProgress, "in_progress"),
+        (PipelineRunStatus::AwaitingGate, "awaiting_gate"),
     ];
+    assert_eq!(expected.len(), PipelineRunStatus::ALL.len());
     for (status, text) in expected {
         assert_eq!(status.as_str(), text);
-        assert_wire(status, text);
+        assert_wire(status.clone(), text);
         assert_eq!(PipelineRunStatus::parse(text), Some(status));
     }
     assert_eq!(PipelineRunStatus::parse("unknown"), None);
+    let other = PipelineRunStatus::Other("mystery".to_string());
+    assert_wire(other.clone(), "mystery");
+    assert_eq!(
+        serde_json::from_value::<PipelineRunStatus>(json!("mystery")).unwrap(),
+        other
+    );
 }
 
 #[test]
@@ -1128,7 +1147,7 @@ fn manual_pipeline_publishes_only_done_with_opt_in() {
                 restored,
                 Event::PipelineFinished {
                     effect_id: effect_id(MANUAL_LABEL, 0, EffectName::StartPipeline.as_str()),
-                    run_status: status.as_str().to_string(),
+                    run_status: status.clone(),
                     outputs: BTreeMap::new(),
                     at: LATER.to_string(),
                 },
@@ -1612,4 +1631,68 @@ fn entry_start_refuses_an_unknown_entry() {
         .reject_reason()
         .expect("a rejected event");
     assert_eq!(reason, RejectReason::UnknownEntry);
+}
+
+const OLD_SHAPE_PIPELINE_FINISHED: &str = r#"{"type":"pipeline_finished","effect_id":"build:0:start_pipeline","run_status":"paused","outputs":{"run_id":"r1"},"at":"2026-10-02T08:00:00Z"}"#;
+
+#[test]
+fn a_pipeline_finished_event_keeps_its_old_serialized_shape() {
+    let event: Event = serde_json::from_str(OLD_SHAPE_PIPELINE_FINISHED).unwrap();
+    match &event {
+        Event::PipelineFinished { run_status, .. } => {
+            assert_eq!(*run_status, PipelineRunStatus::Paused)
+        }
+        other => panic!("expected PipelineFinished, got {other:?}"),
+    }
+    assert_eq!(
+        serde_json::to_string(&event).unwrap(),
+        OLD_SHAPE_PIPELINE_FINISHED
+    );
+}
+
+#[test]
+fn an_unknown_pipeline_run_status_is_kept_verbatim() {
+    let text = OLD_SHAPE_PIPELINE_FINISHED.replace("paused", "exploded");
+    let event: Event = serde_json::from_str(&text).unwrap();
+    assert_eq!(serde_json::to_string(&event).unwrap(), text);
+}
+
+#[test]
+fn a_paused_pipeline_run_escalates_with_its_status_in_the_detail() {
+    let def = def_with(vec![pipeline("build")]);
+    let event = Event::PipelineFinished {
+        effect_id: effect_id("build", 0, EffectName::StartPipeline.as_str()),
+        run_status: PipelineRunStatus::Paused,
+        outputs: BTreeMap::new(),
+        at: AT.to_string(),
+    };
+    let stepped = send(&def, start(&def), event);
+    assert_eq!(
+        step_state(&stepped, "build").detail.as_deref(),
+        Some("pipeline run ended paused")
+    );
+}
+
+#[test]
+fn the_flow_machine_equals_advance_and_keeps_the_definition() {
+    use aidp_fsm::Machine;
+    let def = def_with(vec![action("a", NOOP), action("b", NOOP)]);
+    let started = FlowMachine::advance(
+        FlowState::new(KEY, def.clone()),
+        Event::Start {
+            ticket: json!({"source": SOURCE_JIRA, "key": KEY}),
+            at: AT.to_string(),
+            entry: None,
+        },
+    )
+    .unwrap();
+    let reference = start(&def);
+    assert_eq!(started.0, reference.0);
+    assert_eq!(started.0.def, def);
+    let stepped = FlowMachine::advance(started.0, finish("a", 0)).unwrap();
+    let reference = send(&def, reference, finish("a", 0));
+    assert_eq!(stepped.0, reference.0);
+    assert_eq!(effect_ids(&stepped), effect_ids(&reference));
+    let refused = FlowMachine::advance(stepped.0, finish("a", 0));
+    assert!(refused.is_err());
 }

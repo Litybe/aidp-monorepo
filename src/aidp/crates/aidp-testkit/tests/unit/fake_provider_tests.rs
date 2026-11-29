@@ -44,7 +44,6 @@ fn plays_three_turns_usage_output_and_exits_zero() {
     let provider = FakeProvider::new(script);
     let spec = AgentSpec {
         work_dir: dir.path().to_path_buf(),
-        prompt: "go".to_string(),
         ..AgentSpec::default()
     };
 
@@ -56,7 +55,14 @@ fn plays_three_turns_usage_output_and_exits_zero() {
             text("one"),
             text("two"),
             text("three"),
-            AgentEvent::Usage(USAGE),
+            AgentEvent::TurnEnded {
+                is_error: false,
+                subtype: None,
+                result: String::new(),
+                cost_usd: None,
+                usage: Some(USAGE),
+                duration_ms: None,
+            },
             AgentEvent::Exited {
                 code: Some(0),
                 reason: ExitReason::Completed
@@ -67,7 +73,6 @@ fn plays_three_turns_usage_output_and_exits_zero() {
     assert_eq!(written, OUTPUT_BODY);
     assert_eq!(provider.id(), "fake");
     assert_eq!(provider.launched().len(), 1);
-    assert_eq!(provider.launched()[0].prompt, "go");
 }
 
 #[test]
@@ -96,4 +101,19 @@ fn cancel_mid_script_exits_cancelled() {
         }
     );
     assert_eq!(handle.wait().expect("wait"), ExitReason::Cancelled);
+}
+
+#[test]
+fn records_messages_and_reports_whether_it_resumes() {
+    let provider = FakeProvider::new(FakeScript::new());
+    assert!(provider.capabilities().resume);
+    assert!(
+        !FakeProvider::new(FakeScript::new())
+            .without_resume()
+            .capabilities()
+            .resume
+    );
+    let handle = provider.start(AgentSpec::default()).expect("start");
+    handle.send_prompt("hello").expect("send");
+    assert_eq!(provider.messages(), vec!["hello".to_string()]);
 }

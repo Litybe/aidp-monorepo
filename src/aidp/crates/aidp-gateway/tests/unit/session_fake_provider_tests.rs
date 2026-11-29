@@ -6,8 +6,9 @@ use crate::bus::Bus;
 use crate::models::enums::SessionStatus;
 use crate::projects::Projects;
 use crate::sessions::{Launch, SessionManager, StartRequest};
-use aidp_agents::{AgentEvent, ProviderEntry, ProvidersConfig, TokenUsage};
+use aidp_agents::{ProviderEntry, ProvidersConfig, RouteRequest};
 use aidp_core::process_runner::{ProcessRunner, ScriptedProcessRunner};
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use aidp_testkit::TempWorkspace;
@@ -26,6 +27,7 @@ const WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const BACKSLASH: char = '\\';
 const ENDED_EVENT: &str = "session.ended";
+const CHANGES_EVENT: &str = "session.changes";
 
 fn start_request(project_id: String) -> StartRequest {
     StartRequest {
@@ -62,21 +64,14 @@ fn start_request(project_id: String) -> StartRequest {
 }
 
 fn fake_script() -> FakeScript {
+    let mut normalizer = ClaudeStreamNormalizer::default();
     let mut script = FakeScript::new();
     for line in STREAM.lines() {
-        let raw: Value = serde_json::from_str(line).expect("fixture line is json");
-        script = script.emit(AgentEvent::Raw(raw));
+        for event in normalizer.events_for_line(line) {
+            script = script.emit(event);
+        }
     }
-    script
-        .text("Working on it.")
-        .usage(TokenUsage {
-            input: 10,
-            output: 5,
-            cache_creation: 0,
-            cache_read: 0,
-        })
-        .write_file(REPLY_FILE, "Done.")
-        .exit_code(0)
+    script.write_file(REPLY_FILE, "Done.").exit_code(0)
 }
 
 struct Harness {
@@ -145,6 +140,11 @@ fn scrub(value: &Value, session_id: &str, project_dir: &str) -> Value {
 }
 
 fn run_session(harness: &Harness) -> (String, Vec<Value>) {
+    let (session_id, events, _) = run_session_with_record(harness);
+    (session_id, events)
+}
+
+fn run_session_with_record(harness: &Harness) -> (String, Vec<Value>, Value) {
     let launch = harness
         .manager
         .start(start_request(harness.project_id.clone()))
@@ -155,33 +155,36 @@ fn run_session(harness: &Harness) -> (String, Vec<Value>) {
     };
     wait_until(
         || {
-            harness
-                .manager
-                .get(&session_id)
-                .is_some_and(|record| record.status != SessionStatus::Running)
+            harness.manager.get(&session_id).is_some_and(|record| {
+                !matches!(
+                    record.status,
+                    SessionStatus::Running | SessionStatus::WaitingUser
+                )
+            })
         },
-        "session to leave running",
+        "session to end",
     );
     let status = harness.manager.get(&session_id).unwrap().status;
     assert_eq!(status, SessionStatus::Done);
-    wait_until(
-        || {
-            harness
-                .bus
-                .recent(1000, 0)
-                .iter()
-                .any(|event| event["type"] == ENDED_EVENT)
-        },
-        "session.ended event",
-    );
+    let seen = |kind: &str| {
+        harness
+            .bus
+            .recent(1000, 0)
+            .iter()
+            .any(|event| event["type"] == kind)
+    };
+    wait_until(|| seen(ENDED_EVENT), "session.ended event");
+    wait_until(|| seen(CHANGES_EVENT), "session.changes event");
     let project_dir = harness.project_dir.replace(BACKSLASH, "/");
     let events = harness
         .bus
         .recent(1000, 0)
         .iter()
+        .filter(|event| event["type"] != CHANGES_EVENT)
         .map(|event| scrub(event, &session_id, &project_dir))
         .collect();
-    (session_id, events)
+    let record = serde_json::to_value(harness.manager.get(&session_id).unwrap()).unwrap();
+    (session_id, events, record)
 }
 
 #[test]
@@ -253,13 +256,13 @@ fn configured_tier_maps_to_the_configured_model() {
             .with_providers_config(tiered_config(Some(FAKE_PROVIDER_ID)))
     });
 
-    let (resolved, model) = tiered
+    let launch = tiered
         .manager
-        .resolve_launch_provider(Some(TIER), None)
+        .resolve_launch_provider(Some(TIER), None, &RouteRequest::default(), None)
         .expect("tier resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(launch.model.as_deref(), Some(CONFIGURED_MODEL));
 }
 
 /// The launch override selects the provider although the config default is another one.
@@ -272,13 +275,18 @@ fn launch_override_selects_the_provider() {
             .with_providers_config(tiered_config(None))
     });
 
-    let (resolved, model) = overridden
+    let launch = overridden
         .manager
-        .resolve_launch_provider(Some(TIER), Some(FAKE_PROVIDER_ID))
+        .resolve_launch_provider(
+            Some(TIER),
+            Some(FAKE_PROVIDER_ID),
+            &RouteRequest::default(),
+            None,
+        )
         .expect("override resolves");
 
-    assert_eq!(resolved.id(), FAKE_PROVIDER_ID);
-    assert_eq!(model.as_deref(), Some(CONFIGURED_MODEL));
+    assert_eq!(launch.provider.id(), FAKE_PROVIDER_ID);
+    assert_eq!(launch.model.as_deref(), Some(CONFIGURED_MODEL));
 }
 
 const HOLD: Duration = Duration::from_secs(60);
@@ -422,4 +430,158 @@ fn draining_after_the_ceiling_is_raised_starts_the_queued_launches_under_their_o
     let mut expected = vec![projects[1].clone(), projects[2].clone()];
     expected.sort();
     assert_eq!(started, expected);
+}
+
+const FULL_STREAM: &str = include_str!("../fixtures/fake_provider/stream_full.jsonl");
+const FULL_EXPECTED: &str = include_str!("../fixtures/fake_provider/stream_full.expected.json");
+const RECORD_KEYS: &[&str] = &[
+    "status",
+    "turns",
+    "costUsd",
+    "usage",
+    "lastText",
+    "tasks",
+    "context",
+    "effectivePermissionMode",
+    "claudeSessionId",
+    "providerSessionId",
+    "model",
+    "pendingQuestion",
+    "workflowRunId",
+    "eventCount",
+    "autoClose",
+];
+const TIME_KEYS: &[&str] = &[
+    "ts",
+    "lastCompactedAt",
+    "observedAt",
+    "updatedAt",
+    "startedAt",
+];
+
+fn without_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !TIME_KEYS.contains(&key.as_str()));
+            map.values_mut().for_each(without_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_times),
+        _ => {}
+    }
+}
+
+/// The stream of `stream_full.jsonl` leaves the record, stored events and bus events frozen in
+/// `stream_full.expected.json`, whichever provider produced the messages.
+#[test]
+fn full_stream_produces_the_frozen_record_events_and_bus() {
+    let session = harness("session_full_stream", |manager| manager);
+    let runner: Arc<dyn ProcessRunner> =
+        Arc::new(ScriptedProcessRunner::new().with_spawn_stdout(FULL_STREAM.as_bytes().to_vec()));
+    let manager = SessionManager::load_with_runner(
+        &session._ws.child("state"),
+        session.bus.clone(),
+        Arc::new(Projects::load(&session._ws.child("state"))),
+        runner,
+    );
+    let harness = Harness { manager, ..session };
+    let (session_id, bus, record) = run_session_with_record(&harness);
+    let bus: Vec<Value> = bus
+        .into_iter()
+        .filter(|event| event["type"] != CHANGES_EVENT)
+        .collect();
+    let project_dir = harness.project_dir.replace(BACKSLASH, "/");
+    let stored: Vec<Value> = harness
+        .manager
+        .events(&session_id)
+        .iter()
+        .map(|event| scrub(event, &session_id, &project_dir))
+        .collect();
+    let mut selected = serde_json::Map::new();
+    for key in RECORD_KEYS {
+        selected.insert((*key).to_string(), record[*key].clone());
+    }
+    let mut actual = serde_json::json!({
+        "record": selected,
+        "storedEvents": stored,
+        "bus": bus,
+        "rateLimit": serde_json::to_value(harness.manager.rate_limit()).unwrap(),
+    });
+    without_times(&mut actual);
+    let expected: Value = serde_json::from_str(FULL_EXPECTED).expect("expected json");
+    assert_eq!(
+        actual,
+        expected,
+        "actual:\n{}",
+        serde_json::to_string_pretty(&actual).unwrap()
+    );
+}
+
+const ALPHA_PROVIDER_ID: &str = "alpha";
+const BETA_PROVIDER_ID: &str = "beta";
+const AUTO_CONFIG: &str = include_str!("../fixtures/routing/queued_config.json");
+
+/// New: a queued `auto` launch is routed again when it really starts, so a cooldown begun while it
+/// waited moves it to the next provider, and only the launch that started is logged.
+#[test]
+fn a_queued_auto_launch_is_routed_when_it_starts() {
+    let _settings = SettingsGuard::set_ceiling(1);
+    let (manager, projects, ws) = holding_manager("session_queued_routing");
+    let providers: Vec<_> = [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]
+        .into_iter()
+        .map(|id| {
+            let provider =
+                Arc::new(FakeProvider::new(FakeScript::new().delay(HOLD).exit_code(0)).with_id(id));
+            manager.clone().with_provider(id, provider.clone());
+            provider
+        })
+        .collect();
+    let config = ProvidersConfig::from_config_json(&serde_json::from_str(AUTO_CONFIG).unwrap())
+        .expect("config");
+    manager.clone().with_providers_config(config);
+    let auto = |project_id: &str| StartRequest {
+        provider: Some(aidp_agents::models::constants::routing::AUTO_PROVIDER.to_string()),
+        ..start_request(project_id.to_string())
+    };
+
+    let first = started_id(manager.start(auto(&projects[0])).expect("start"));
+    assert_eq!(
+        manager.get(&first).unwrap().provider.as_deref(),
+        Some(ALPHA_PROVIDER_ID)
+    );
+    let Launch::Queued(queued) = manager.start(auto(&projects[1])).expect("start") else {
+        panic!("the second launch must queue at the ceiling");
+    };
+    let decisions_path = crate::routing::decisions_file(&ws.child("state"));
+    assert_eq!(
+        std::fs::read_to_string(&decisions_path)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    manager.start_cooldown(ALPHA_PROVIDER_ID);
+    manager.cancel(&first).expect("cancel");
+    wait_until(|| manager.queue_depth() == 0, "queued launch to start");
+    wait_until(
+        || manager.get(&queued.id).unwrap().status == SessionStatus::Running,
+        "queued launch to run",
+    );
+
+    assert_eq!(
+        manager.get(&queued.id).unwrap().provider.as_deref(),
+        Some(BETA_PROVIDER_ID)
+    );
+    assert_eq!(providers[1].launched().len(), 1);
+    let text = std::fs::read_to_string(&decisions_path).unwrap();
+    let decisions: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|line: &Value| line["event"] == "decision")
+        .collect();
+    let chosen: Vec<&str> = decisions
+        .iter()
+        .map(|line| line["chosen"].as_str().unwrap())
+        .collect();
+    assert_eq!(chosen, [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]);
 }

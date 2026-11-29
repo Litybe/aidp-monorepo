@@ -14,6 +14,7 @@ use crate::pipeline;
 use crate::plan::{self, Plan};
 use crate::run::{apply_resume, init_with, RunState};
 use crate::skills;
+use crate::usage_reader::NoUsage;
 use crate::workflow_emit::{compile_with_source, Emitted};
 use aidp_testkit::EnvGuard;
 use serde_json::Value;
@@ -124,6 +125,7 @@ fn with_fixed_ports<T>(action: impl FnOnce(&RunPorts) -> T) -> T {
         ids: &ids,
         git: &git,
         prices: &prices,
+        usage: &NoUsage,
     };
     action(&ports)
 }

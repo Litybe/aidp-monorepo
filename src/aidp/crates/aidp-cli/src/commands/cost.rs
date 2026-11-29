@@ -1,7 +1,7 @@
 use super::run_loader::load_run;
 use super::CommandOutput;
 use crate::args::CostOp;
-use crate::ctx::Ctx;
+use crate::ctx::{home_path, provider_layout, Ctx};
 use aidp_core::cost::anomaly::{is_anomaly, median_and_mad, modified_z_scores};
 use aidp_core::cost::repricing::{
     reprice_usage, ALL_BASELINES_SELECTOR, BASELINE_LABEL_PREFIX, COUNTERFACTUAL_BASELINES,
@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 const COST_LEDGER_PRICING_UNAVAILABLE: &str =
     "aidp cost ledger: pricing grid unavailable, cost_usd written as null";
 const REPRICE_PRICING_UNAVAILABLE: &str = "cannot reprice the run";
-const CLAUDE_PROJECTS_ENV: &str = "AIDP_CLAUDE_PROJECTS_DIR";
-const CLAUDE_PROJECTS_RELATIVE: &str = ".claude/projects";
 const LEDGER_MAX_LINES: usize = 20_000;
 const ANOMALY_MIN_POINTS: usize = 3;
 const LEDGER_SCHEMA_VERSION: u32 = 1;
@@ -40,13 +38,14 @@ pub fn run(ctx: &Ctx, op: CostOp) -> anyhow::Result<CommandOutput> {
     }
 }
 
-/// Locate the Claude Code projects directory holding agent transcripts.
-fn claude_projects_dir(ctx: &Ctx) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var(CLAUDE_PROJECTS_ENV) {
+/// Locate the provider's transcripts directory, honouring its environment override.
+fn transcripts_dir(ctx: &Ctx) -> Option<PathBuf> {
+    let layout = provider_layout();
+    if let Some(Ok(p)) = layout.transcripts_env.as_deref().map(std::env::var) {
         let pb = PathBuf::from(p);
         return pb.is_dir().then_some(pb);
     }
-    let dir = ctx.home.as_ref()?.join(CLAUDE_PROJECTS_RELATIVE);
+    let dir = home_path(ctx, layout.transcripts_dir)?;
     dir.is_dir().then_some(dir)
 }
 
@@ -245,8 +244,10 @@ fn append_ledger_rows(
         std::fs::create_dir_all(parent)?;
     }
     rotate_ledger_if_needed(dest);
-    let agents: Vec<aidp_core::tokens::AgentUsage> = match claude_projects_dir(ctx) {
-        Some(dir) => aidp_core::tokens::scan_run_agents(&dir, workspace, &run_state.run_id),
+    let agents: Vec<aidp_core::tokens::AgentUsage> = match transcripts_dir(ctx) {
+        Some(dir) => aidp_gateway::builtin_providers::usage_reader(Some(dir))
+            .run_agents(workspace, &run_state.run_id, None)
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let prices = aidp_core::cost::PriceTable::from_env_or_embedded();
@@ -408,16 +409,14 @@ fn cost_points(vault_root: &Path, repo: &str, template: &Option<String>) -> Vec<
         repo: Some(repo.to_string()),
         ..RunFilter::default()
     };
-    let mut points: Vec<AnomalyPoint> = aidp_core::run::list(&database, &filter)
+    let mut points: Vec<AnomalyPoint> = aidp_core::run::list_summaries(&database, &filter)
         .unwrap_or_default()
         .into_iter()
-        .map(|record| record.state)
-        .filter(|state| template.as_ref().is_none_or(|t| &state.pipeline_id == t))
-        .filter_map(|state| {
-            let total = state.cost.as_ref().and_then(|c| c.total_usd)?;
+        .filter(|run| template.as_ref().is_none_or(|t| &run.pipeline_id == t))
+        .filter_map(|run| {
             Some(AnomalyPoint {
-                run_id: state.run_id,
-                total_usd: total,
+                total_usd: run.cost_usd?,
+                run_id: run.run_id,
             })
         })
         .collect();

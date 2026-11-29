@@ -608,6 +608,27 @@ fn a_value_below_its_minimum_is_refused() {
     );
 }
 
+/// The retention days accept 0 (never purge) and refuse more than 36500; unchecked, a stored 0 would read as 1.
+#[test]
+fn the_retention_days_accept_zero_and_refuse_the_excess() {
+    let vault = vault_with(Some(CONFIG), None);
+    let (body, _) = write(
+        vault.path(),
+        SettingsSection::System,
+        &json!({ "system": { "gateway": { "detail_retention_days": 0 } } }),
+    )
+    .unwrap();
+    assert_eq!(body["system"]["gateway"]["detail_retention_days"], 0);
+    assert_eq!(
+        body["limits"]["gateway"]["detail_retention_days"],
+        json!({ "min": 0, "max": 36500 })
+    );
+    refused_system_put(
+        json!({ "gateway": { "detail_retention_days": 36501 } }),
+        &[("gateway.detail_retention_days", "must be at most 36500")],
+    );
+}
+
 /// An overlap that does not fit below the merged chunk size is refused; the file and the stored chunk size are untouched.
 #[test]
 fn an_overlap_not_below_the_chunk_size_is_refused() {

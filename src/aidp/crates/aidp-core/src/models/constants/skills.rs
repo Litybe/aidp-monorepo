@@ -14,3 +14,8 @@ pub const SKILL_DROPPED_WARNING_PREFIX: &str = "skill dropped, no knowledge grap
 pub const SKILL_DROPPED_WARNING_SEPARATOR: &str = ": ";
 /// Text between the skill name and the stage name in the drop warning.
 pub const SKILL_DROPPED_WARNING_STAGE_TEXT: &str = " removed from stage ";
+pub const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
+pub const CLAUDE_DIRECTORY: &str = ".claude";
+pub const SKILLS_DIRECTORY: &str = "skills";
+pub const INSTALLED_SKILL_DIRECTORY_PREFIX: &str = "ai-dev-pipeline-";
+pub const INSTALLED_SKILL_GENERATIONS: [&str; 4] = ["v7", "v6", "v5", "v4"];

@@ -1,0 +1,6 @@
+{
+  "providers": [
+    { "id": "gemini", "runner": "gemini", "unenforcedRules": "sometimes" }
+  ],
+  "routing": { "default": [], "rules": [] }
+}

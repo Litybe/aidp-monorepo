@@ -10,10 +10,16 @@ pub struct ProcessSpec {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub envs: BTreeMap<String, String>,
+    /// Variables removed from the child environment after `envs` is applied.
+    pub env_remove: Vec<String>,
     pub piped_stdin: bool,
     pub piped_stdout: bool,
     pub piped_stderr: bool,
     pub owned_process_group: bool,
+    /// `program` is a resolved executable: a runner with its own program lookup runs it as given.
+    pub exact_program: bool,
+    /// The entry names this program itself: a runner's override variable does not replace it.
+    pub pinned_program: bool,
 }
 
 impl ProcessSpec {

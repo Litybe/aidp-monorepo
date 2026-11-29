@@ -20,7 +20,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// How long we allow `claude auth status` to run before giving up on the
+/// How long we allow the login probe to run before giving up on the
 /// probe and falling back to the turn-event heuristic.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -56,21 +56,6 @@ const AIDP_BINARY_PROBE_PANICKED: &str = "aidp binary probe panicked";
 
 /// How long a provider `--version` probe may run.
 const PROVIDER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Program run to probe the Claude login.
-const CLAUDE_PROGRAM: &str = "claude";
-
-/// The `claude` program to probe: a non-blank `AIDP_CLAUDE_BIN` value, else `claude`.
-fn claude_program(configured: Option<&str>) -> String {
-    configured
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(CLAUDE_PROGRAM)
-        .to_string()
-}
-
-/// Arguments of the Claude login probe.
-const CLAUDE_AUTH_STATUS_ARGS: [&str; 2] = ["auth", "status"];
 
 /// Arguments of the doctor probe.
 const DOCTOR_ARGS: [&str; 3] = ["doctor", "--format", "json-compact"];
@@ -392,7 +377,7 @@ fn doctor_slot() -> &'static CacheSlot<Value> {
     SLOT.get_or_init(CacheSlot::empty)
 }
 
-/// Process-wide cache of the `claude auth status` probe outcome.
+/// Process-wide cache of the login probe outcome.
 fn login_probe_slot() -> &'static CacheSlot<ProbeOutcome> {
     static SLOT: OnceLock<CacheSlot<ProbeOutcome>> = OnceLock::new();
     SLOT.get_or_init(CacheSlot::empty)
@@ -431,16 +416,17 @@ fn providers_slot() -> &'static CacheSlot<Value> {
     SLOT.get_or_init(CacheSlot::empty)
 }
 
-/// One `{id, program, found, version}` row per probed provider; `probe` returns the version.
+/// One `{id, program, found, version}` row per probed provider; `probe` takes the id and the
+/// program and returns the version.
 pub fn providers_value(
     config: &aidp_agents::ProvidersConfig,
-    probe: impl Fn(&str) -> Option<String>,
+    probe: impl Fn(&str, &str) -> Option<String>,
 ) -> Value {
     let rows: Vec<Value> = config
         .providers_to_probe()
         .into_iter()
         .filter_map(|(id, program)| {
-            let version = probe(&program);
+            let version = probe(&id, &program);
             let row = ProviderHealth {
                 id,
                 program,
@@ -453,22 +439,37 @@ pub fn providers_value(
     Value::Array(rows)
 }
 
-/// First line of `<program> --version`, `None` when absent, failing or timed out.
-fn probe_provider_version(program: &str) -> Option<String> {
-    aidp_core::program::resolve_program(program)?;
-    let mut cmd = Command::new(program);
+/// First line of `<executable> --version` for provider `id`, the executable resolved as its launch
+/// does; `None` when absent, failing or timed out.
+fn probe_provider_version(
+    config: &aidp_agents::ProvidersConfig,
+    id: &str,
+    program: &str,
+) -> Option<String> {
+    let executable = crate::builtin_providers::provider_executable(config, id, program)?;
+    let mut cmd = Command::new(executable);
     cmd.arg(PROVIDER_VERSION_ARG);
     let (success, stdout, _stderr) = run_bounded_with(cmd, PROVIDER_PROBE_TIMEOUT)?;
     success.then(|| stdout.lines().next().unwrap_or_default().trim().to_string())
 }
 
-/// The provider report read from the user config, reused for `PROBE_CACHE_TTL`.
-fn cached_providers_json() -> Value {
+/// Drops the cached provider report, so the next read probes the providers again.
+pub fn invalidate_provider_probe() {
+    *lock(&providers_slot().value) = None;
+}
+
+/// The cached provider report as typed rows.
+pub fn cached_provider_health(sessions: &SessionManager) -> Vec<ProviderHealth> {
+    serde_json::from_value(cached_providers_json(sessions)).unwrap_or_default()
+}
+
+/// The provider report of the running config, reused for `PROBE_CACHE_TTL`.
+fn cached_providers_json(sessions: &SessionManager) -> Value {
     cached(providers_slot(), PROBE_CACHE_TTL, || {
-        let config = aidp_core::vault::home_dir()
-            .and_then(|home| aidp_agents::ProvidersConfig::load(&home).ok())
-            .unwrap_or_default();
-        providers_value(&config, probe_provider_version)
+        let config = sessions.providers_config();
+        providers_value(&config, |id, program| {
+            probe_provider_version(&config, id, program)
+        })
     })
 }
 
@@ -477,26 +478,28 @@ fn cached_doctor_json() -> Value {
     cached(doctor_slot(), PROBE_CACHE_TTL, doctor_json)
 }
 
-/// The `claude auth status` probe outcome, reused for `PROBE_CACHE_TTL`.
-fn cached_login_probe() -> ProbeOutcome {
-    cached(login_probe_slot(), PROBE_CACHE_TTL, probe_claude_login)
+/// The default provider's login probe outcome, reused for `PROBE_CACHE_TTL`.
+fn cached_login_probe(sessions: &SessionManager) -> ProbeOutcome {
+    cached(login_probe_slot(), PROBE_CACHE_TTL, || {
+        probe_login(sessions)
+    })
 }
 
-/// Run `claude auth status`, bounded by `PROBE_TIMEOUT`.
-fn probe_claude_login() -> ProbeOutcome {
-    let configured = std::env::var(crate::models::constants::process::CLAUDE_BIN_ENV).ok();
-    let mut cmd = Command::new(claude_program(configured.as_deref()));
-    cmd.args(CLAUDE_AUTH_STATUS_ARGS);
+/// Run the default provider's login probe, bounded by `PROBE_TIMEOUT`.
+fn probe_login(sessions: &SessionManager) -> ProbeOutcome {
+    let probe = sessions.default_provider().ok()?.login_probe_command()?;
+    let mut cmd = Command::new(probe.program);
+    cmd.args(probe.args);
     run_bounded_with(cmd, PROBE_TIMEOUT)
 }
 
 /// Run the doctor, login and `aidp` binary probes concurrently, so a cold
 /// cache costs one `PROBE_TIMEOUT` rather than several.
-fn probe_health_inputs() -> (Value, ProbeOutcome, Value) {
+fn probe_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value) {
     std::thread::scope(|scope| {
         let doctor_handle = scope.spawn(cached_doctor_json);
         let aidp_binary_handle = scope.spawn(cached_aidp_binary_json);
-        let login_probe = cached_login_probe();
+        let login_probe = cached_login_probe(sessions);
         let doctor = doctor_handle
             .join()
             .unwrap_or_else(|_| DoctorSummary::unavailable(DOCTOR_PROBE_PANICKED).to_value());
@@ -508,12 +511,12 @@ fn probe_health_inputs() -> (Value, ProbeOutcome, Value) {
 fn runtime_health_inputs(sessions: &SessionManager) -> (Value, ProbeOutcome, Value) {
     let environment = sessions.runtime_environment();
     let Some(program) = environment.get(crate::aidp_bin::AIDP_BIN_ENV) else {
-        return probe_health_inputs();
+        return probe_health_inputs(sessions);
     };
     let program = Path::new(program);
     std::thread::scope(|scope| {
         let doctor = scope.spawn(|| doctor_json_for_command(doctor_command(program, &environment)));
-        let login_probe = cached_login_probe();
+        let login_probe = cached_login_probe(sessions);
         let resolved = program.is_file().then(|| program.to_path_buf());
         let binary = aidp_core::aidp_binary::evaluate(aidp_core::aidp_binary::AidpBinaryFacts {
             resolved: resolved.clone(),
@@ -580,13 +583,13 @@ fn now_iso() -> String {
     SystemClock.now_utc().to_rfc3339()
 }
 
-/// Claude login state from the `claude auth status` probe; an inconclusive
+/// Login state from the provider login probe; an inconclusive
 /// probe falls back to the turn-event heuristic over recent sessions.
 pub fn login_state(sessions: &SessionManager) -> Value {
-    login_state_from(cached_login_probe(), sessions)
+    login_state_from(cached_login_probe(sessions), sessions)
 }
 
-/// Turn a `claude auth status` probe outcome into the login state, falling
+/// Turn a login probe outcome into the login state, falling
 /// back to the turn-event heuristic when the probe is inconclusive.
 fn login_state_from(login_probe: ProbeOutcome, sessions: &SessionManager) -> Value {
     if let Some((success, stdout, stderr)) = login_probe {
@@ -642,19 +645,27 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
     let login_expired =
         login.get(LOGIN_STATE_KEY).and_then(Value::as_str) == Some(LoginState::Expired.as_str());
 
+    let provider_login = sessions
+        .default_provider()
+        .map(|provider| json!({ provider.id(): login.clone() }))
+        .unwrap_or_else(|_| json!({}));
+
     let running = sessions.running_count();
     let orphaned = sessions
         .list(Some(SessionStatus::Orphaned), None, 100_000)
         .len();
 
+    let providers_error = sessions.providers_error();
     json!({
-        "ok": doctor_ok && hooks_installed && !login_expired,
+        "ok": doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
+        "providersConfig": { "ok": providers_error.is_none(), "error": providers_error },
         "doctor": doctor,
         "hooks": {
             "webhooksEnabled": hooks_enabled,
             "hooksInstalled": hooks_installed,
         },
         "claudeLogin": login,
+        "providerLogin": provider_login,
         "stateDir": {
             "path": state_dir.display().to_string(),
         },
@@ -663,7 +674,7 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
             "orphaned": orphaned,
         },
         AIDP_BINARY_KEY: aidp_binary,
-        PROVIDERS_KEY: cached_providers_json(),
+        PROVIDERS_KEY: cached_providers_json(sessions),
         WORKTREES_REMOVE_FAILED_KEY: worktree_remove_failures(),
         THREADS_KEY: crate::threads::snapshot(),
     })

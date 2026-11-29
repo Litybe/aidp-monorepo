@@ -13,7 +13,9 @@
 //! constructs them.
 
 use crate::model::{Actor, Status};
-use crate::models::constants::sql::{INSERT_EVENT, INSERT_EVENT_IF_ABSENT, SELECT_EVENTS};
+use crate::models::constants::sql::{
+    INSERT_EVENT, INSERT_EVENT_IF_ABSENT, SELECT_EVENTS, SELECT_EVENTS_OF,
+};
 use crate::state_access;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
@@ -88,8 +90,15 @@ pub fn read(vault_root: &Path, key: Option<&str>, limit: usize) -> Vec<Event> {
     }
     let fetched = state_access::ready(vault_root).and_then(|state| {
         state.database.read(|connection| {
-            let mut statement = connection.prepare_cached(SELECT_EVENTS)?;
-            let rows = statement.query_map(rusqlite::params![key, limit as i64], |row| {
+            let (sql, bound): (&str, Vec<rusqlite::types::Value>) = match key {
+                Some(key) => (
+                    SELECT_EVENTS_OF,
+                    vec![key.to_string().into(), (limit as i64).into()],
+                ),
+                None => (SELECT_EVENTS, vec![(limit as i64).into()]),
+            };
+            let mut statement = connection.prepare_cached(sql)?;
+            let rows = statement.query_map(rusqlite::params_from_iter(bound), |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,

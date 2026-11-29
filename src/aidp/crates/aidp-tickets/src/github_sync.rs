@@ -685,6 +685,10 @@ fn apply_issue(
         return Ok(());
     }
 
+    if store.detail_purged(&key) {
+        report.unchanged += 1;
+        return Ok(());
+    }
     let apply = |current: &mut Ticket, current_body: &mut String| -> anyhow::Result<Vec<Event>> {
         let old = current.clone();
         let old_body = current_body.clone();

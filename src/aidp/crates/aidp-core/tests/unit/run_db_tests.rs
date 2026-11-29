@@ -1,4 +1,5 @@
 use super::*;
+use crate::models::run_journal_entry::RunJournalEntry;
 use crate::run::{import_report, import_tree};
 use crate::run::{StageState, StageStatus};
 use std::path::PathBuf;
@@ -198,7 +199,9 @@ fn a_cli_handle_and_a_daemon_handle_see_each_others_run_writes() {
 
     let unsettled = list_unsettled(&daemon).unwrap();
     assert_eq!(unsettled.len(), 1);
-    assert_eq!(unsettled[0].state.pending_gate.as_deref(), Some("plan"));
+    assert_eq!(unsettled[0].run_id, RUN_ID);
+    let stored = find(&daemon, RUN_ID).unwrap().unwrap();
+    assert_eq!(stored.state.pending_gate.as_deref(), Some("plan"));
     assert_eq!(revision(&daemon, RUN_ID).unwrap().unwrap(), before + 1);
 }
 
@@ -566,4 +569,555 @@ fn an_imported_run_of_another_vault_is_rebased_onto_the_current_vault() {
         imported.stages[0].stage_dir,
         PathBuf::from(format!(r"{current}{RUN_SUFFIX}\plan"))
     );
+}
+
+const JOURNAL_ROWS: &str =
+    "SELECT kind, entity, seq, event, to_state FROM transitions ORDER BY kind, entity, seq";
+const SELECT_NUM: &str = "SELECT num FROM runs WHERE run_id = ?1";
+const STAGE_STATUSES: &str =
+    "SELECT stage, status FROM run_stages WHERE run_id = ?1 ORDER BY position";
+
+fn native_view(text: &str) -> NativeColumns {
+    NativeColumns {
+        status: "running".into(),
+        is_final: false,
+        ended_at: None,
+        json: text.into(),
+    }
+}
+
+fn two_stage_state(dir: &Path) -> RunState {
+    let mut run = state(RUN_ID, dir, StageStatus::Pending);
+    run.stages = ["plan", "build"]
+        .map(|name| StageState {
+            name: name.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    run
+}
+
+#[test]
+fn an_unchanged_native_update_writes_no_row_and_changed_stage_rows_follow_the_state() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &two_stage_state(&dir), Some(&native_view("{}"))).unwrap();
+    let revision = find(&database, RUN_ID).unwrap().unwrap().revision;
+    update_native(&database, RUN_ID, |_, _| Ok((native_view("{}"), ()))).unwrap();
+    assert_eq!(find(&database, RUN_ID).unwrap().unwrap().revision, revision);
+
+    update_native(&database, RUN_ID, |fresh, _| {
+        fresh.stages[1].status = StageStatus::Success;
+        Ok((native_view("{}"), ()))
+    })
+    .unwrap();
+    assert_eq!(
+        find(&database, RUN_ID).unwrap().unwrap().revision,
+        revision + 1
+    );
+    update_native(&database, RUN_ID, |fresh, _| {
+        fresh.stages.remove(0);
+        Ok((native_view("{}"), ()))
+    })
+    .unwrap();
+    let stages: Vec<(String, String)> = database
+        .read(|connection| {
+            let mut select = connection.prepare(STAGE_STATUSES)?;
+            let rows = select.query_map([RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(stages, [("build".to_string(), "success".to_string())]);
+}
+
+#[test]
+fn a_journaled_update_appends_run_and_stage_rows_in_the_same_transaction() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(&database, &two_stage_state(&dir), Some(&native_view("{}"))).unwrap();
+    for to_state in [2, 3] {
+        update_native_journaled(&database, RUN_ID, |_, _, journal| {
+            journal.push(RunJournalEntry {
+                stage_row: None,
+                event: 1,
+                to_state,
+            });
+            journal.push(RunJournalEntry {
+                stage_row: Some(1),
+                event: 4,
+                to_state,
+            });
+            Ok((native_view("{}"), ()))
+        })
+        .unwrap();
+    }
+    let failed = update_native_journaled::<()>(&database, RUN_ID, |_, _, journal| {
+        journal.push(RunJournalEntry {
+            stage_row: None,
+            event: 9,
+            to_state: 9,
+        });
+        anyhow::bail!("refused")
+    });
+    assert!(failed.is_err());
+    let rows: Vec<(i64, i64, i64, i64, i64)> = database
+        .read(|connection| {
+            let mut select = connection.prepare(JOURNAL_ROWS)?;
+            let rows = select.query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    let num: i64 = database
+        .read(|connection| Ok(connection.query_row(SELECT_NUM, [RUN_ID], |row| row.get(0))?))
+        .unwrap();
+    let stage_entity = num * STAGE_JOURNAL_STRIDE + 1;
+    assert_eq!(
+        rows,
+        [
+            (TRANSITION_KIND_RUN, num, 1, 1, 2),
+            (TRANSITION_KIND_RUN, num, 2, 1, 3),
+            (TRANSITION_KIND_STAGE, stage_entity, 1, 4, 2),
+            (TRANSITION_KIND_STAGE, stage_entity, 2, 4, 3),
+        ]
+    );
+}
+
+const LAUNCH_REQUEST: &str =
+    r#"{"projectId":"p","templateId":"dev","inputs":{"prompt":"launch text"}}"#;
+const OLD_RUN_ID: &str = "20250101-000000-cccc";
+
+fn native_with_request(run_id: &str, status: &str, is_final: bool, marker: u32) -> NativeColumns {
+    NativeColumns {
+        status: status.into(),
+        is_final,
+        ended_at: is_final.then(|| "2026-01-05T00:00:00+00:00".to_string()),
+        json: format!(
+            "{{\"runId\":\"{run_id}\",\"status\":\"{status}\",\"marker\":{marker},\"request\":{LAUNCH_REQUEST}}}"
+        ),
+    }
+}
+
+fn heavy_state(run_id: &str, dir: &Path, status: StageStatus) -> RunState {
+    let mut run = state(run_id, dir, status);
+    run.inputs
+        .insert("prompt".into(), serde_json::json!("x".repeat(2000)));
+    run.plan = vec![vec!["plan".into()], vec!["build".into()]];
+    run.init_warnings = vec!["warned".into()];
+    run.repo = Some(REPO.into());
+    run.started_at = "2026-01-01T00:00:00+00:00".into();
+    run
+}
+
+fn json_of(text: Option<&str>) -> serde_json::Value {
+    serde_json::from_str(text.unwrap()).unwrap()
+}
+
+#[test]
+fn every_listing_returns_the_stored_runs_with_their_views_and_columns() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let fixed = [
+        (OLD_RUN_ID, "done", true, StageStatus::Success),
+        (RUN_ID, "running", false, StageStatus::InProgress),
+        (OTHER_RUN_ID, "cancelled", true, StageStatus::Cancel),
+    ];
+    let mut originals = BTreeMap::new();
+    for (index, (run_id, status, is_final, stage)) in fixed.into_iter().enumerate() {
+        let mut run = heavy_state(run_id, &dir, stage);
+        run.started_at = format!("2026-01-0{}T00:00:00+00:00", index + 1);
+        let native = native_with_request(run_id, status, is_final, 7);
+        save_in(&database, &run, Some(&native)).unwrap();
+        originals.insert(run_id, (run, native));
+    }
+    for (run_id, (run, native)) in &originals {
+        let found = find(&database, run_id).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(&found.state).unwrap(),
+            serde_json::to_value(run).unwrap()
+        );
+        assert_eq!(
+            json_of(found.native.as_deref()),
+            json_of(Some(&native.json))
+        );
+        assert_eq!(found.status, native.status);
+        assert_eq!(found.is_final, native.is_final);
+    }
+    let listed = list(
+        &database,
+        &RunFilter {
+            repo: Some(REPO.into()),
+            ..RunFilter::default()
+        },
+    )
+    .unwrap();
+    let order: Vec<&str> = listed.iter().map(|r| r.state.run_id.as_str()).collect();
+    assert_eq!(order, [OTHER_RUN_ID, RUN_ID, OLD_RUN_ID]);
+    for record in &listed {
+        let (run, native) = &originals[record.state.run_id.as_str()];
+        assert_eq!(
+            serde_json::to_value(&record.state).unwrap(),
+            serde_json::to_value(run).unwrap()
+        );
+        assert_eq!(
+            json_of(record.native.as_deref()),
+            json_of(Some(&native.json))
+        );
+    }
+    let unsettled = list_unsettled(&database).unwrap();
+    let views: Vec<serde_json::Value> = unsettled
+        .iter()
+        .map(|record| json_of(record.native.as_deref()))
+        .collect();
+    let ids: Vec<&str> = views
+        .iter()
+        .map(|view| view["runId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [OTHER_RUN_ID, RUN_ID, OLD_RUN_ID]);
+    assert_eq!(views[1]["request"]["templateId"], "dev");
+    let ended = list_ended_since(&database, REPO, 0, 10).unwrap();
+    let ended_ids: Vec<String> = ended
+        .iter()
+        .map(|record| {
+            json_of(record.native.as_deref())["runId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(ended_ids.len(), 2);
+    assert!(
+        ended_ids.contains(&OLD_RUN_ID.to_string())
+            && ended_ids.contains(&OTHER_RUN_ID.to_string())
+    );
+    assert_eq!(
+        ended[0]
+            .native
+            .as_deref()
+            .map(|text| json_of(Some(text))["request"]["projectId"].clone()),
+        Some(serde_json::json!("p"))
+    );
+}
+
+const RUNS_BYTES_PROBE: &str = "CREATE TEMP TABLE runs_log (tbl TEXT NOT NULL, bytes INTEGER NOT NULL); \
+CREATE TEMP TRIGGER runs_log_insert AFTER INSERT ON main.runs BEGIN INSERT INTO runs_log VALUES ('runs', length(CAST(new.data AS BLOB)) + COALESCE(length(CAST(new.native AS BLOB)), 0)); END; \
+CREATE TEMP TRIGGER runs_log_update AFTER UPDATE ON main.runs BEGIN INSERT INTO runs_log VALUES ('runs', length(CAST(new.data AS BLOB)) + COALESCE(length(CAST(new.native AS BLOB)), 0)); END";
+const RUNS_BYTES_REPORT: &str = "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM runs_log";
+
+#[test]
+fn a_native_run_with_launch_data_writes_few_bytes_to_the_runs_table_per_stage_change() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let mut run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    run.stages = (0..6)
+        .map(|index| StageState {
+            name: format!("stage{index}"),
+            ..Default::default()
+        })
+        .collect();
+    let launch = format!(
+        "{{\"runId\":\"{RUN_ID}\",\"status\":\"running\",\"request\":{{\"projectId\":\"p\",\"templateId\":\"dev\",\"inputs\":{{\"prompt\":\"{}\"}}}}}}",
+        "y".repeat(8000)
+    );
+    save_in(
+        &database,
+        &run,
+        Some(&NativeColumns {
+            status: "running".into(),
+            is_final: false,
+            ended_at: None,
+            json: launch.clone(),
+        }),
+    )
+    .unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute_batch(RUNS_BYTES_PROBE)?))
+        .unwrap();
+    for index in 0..6 {
+        update_native(&database, RUN_ID, |fresh, view| {
+            fresh.stages[index].status = StageStatus::Success;
+            let mut next = json_of(view);
+            next["done"] = serde_json::json!(index);
+            Ok((
+                NativeColumns {
+                    status: "running".into(),
+                    is_final: false,
+                    ended_at: None,
+                    json: next.to_string(),
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+    let (writes, bytes): (i64, i64) =
+        database
+            .read(|connection| {
+                Ok(connection
+                    .query_row(RUNS_BYTES_REPORT, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
+            })
+            .unwrap();
+
+    assert_eq!(writes, 6);
+    assert!(bytes < 8000, "{bytes} bytes written to runs");
+    let found = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(
+        json_of(found.native.as_deref())["request"]["inputs"]["prompt"],
+        "y".repeat(8000)
+    );
+    assert_eq!(
+        found.state.inputs["prompt"],
+        serde_json::json!("x".repeat(2000))
+    );
+}
+
+const HOT_TEXT: &str = "SELECT data, native FROM runs WHERE run_id = ?1";
+const COLD_ROWS: &str = "SELECT COUNT(*) FROM run_cold";
+const COLD_TEXT: &str =
+    "SELECT request, state FROM run_cold c JOIN runs r ON r.num = c.run WHERE r.run_id = ?1";
+
+fn hot_text(database: &StateDb, run_id: &str) -> (String, Option<String>) {
+    database
+        .read(|connection| {
+            Ok(connection.query_row(HOT_TEXT, [run_id], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn the_launch_data_sits_in_the_cold_row_and_never_in_the_hot_columns() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    let native = native_with_request(RUN_ID, "running", false, 1);
+    save_in(&database, &run, Some(&native)).unwrap();
+
+    let (data, hot_native) = hot_text(&database, RUN_ID);
+    for cold_key in ["\"inputs\"", "\"plan\":[[", "\"init_warnings\""] {
+        assert!(!data.contains(cold_key), "{cold_key} stayed hot: {data}");
+    }
+    assert!(!hot_native.unwrap().contains("launch text"));
+    let (request, state): (String, String) = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    assert_eq!(json_of(Some(&request)), json_of(Some(LAUNCH_REQUEST)));
+    assert_eq!(json_of(Some(&state))["init_warnings"][0], "warned");
+}
+
+#[test]
+fn a_plain_save_and_a_stage_change_keep_the_cold_request_and_write_it_once() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    save_in(
+        &database,
+        &run,
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute_batch(
+                "CREATE TEMP TABLE cold_writes (n INTEGER); CREATE TEMP TRIGGER cold_updated AFTER UPDATE ON main.run_cold BEGIN INSERT INTO cold_writes VALUES (1); END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    save_in(&database, &run, None).unwrap();
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.stages[0].status = StageStatus::Success;
+        let mut next = json_of(view);
+        next["marker"] = serde_json::json!(2);
+        Ok((
+            NativeColumns {
+                json: next.to_string(),
+                ..native_with_request(RUN_ID, "running", false, 2)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let writes: i64 = database
+        .read(|connection| {
+            Ok(connection.query_row("SELECT COUNT(*) FROM cold_writes", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(writes, 0);
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    let view = json_of(record.native.as_deref());
+    assert_eq!(view["marker"], 2);
+    assert_eq!(view["request"], json_of(Some(LAUNCH_REQUEST)));
+    assert_eq!(record.state.stages[0].status, StageStatus::Success);
+    assert_eq!(record.state.plan, run.plan);
+    assert_eq!(record.state.inputs, run.inputs);
+}
+
+#[test]
+fn a_changed_request_or_a_late_snapshot_rewrites_the_cold_row_and_deleting_a_run_drops_it() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &heavy_state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.knowledge_snapshot = Some(Default::default());
+        fresh.knowledge_snapshot.as_mut().unwrap().entries = vec!["note.md".into()];
+        let next = json_of(view).to_string().replace("\"dev\"", "\"changed\"");
+        Ok((
+            NativeColumns {
+                json: next,
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let record = find(&database, RUN_ID).unwrap().unwrap();
+    assert_eq!(
+        json_of(record.native.as_deref())["request"]["templateId"],
+        "changed"
+    );
+    assert_eq!(
+        record.state.knowledge_snapshot.unwrap().entries,
+        ["note.md"]
+    );
+    database
+        .write(|transaction| {
+            Ok(transaction.execute("DELETE FROM runs WHERE run_id = ?1", [RUN_ID])?)
+        })
+        .unwrap();
+    let rows: i64 = database
+        .read(|connection| Ok(connection.query_row(COLD_ROWS, [], |row| row.get(0))?))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_summary_listing_reads_no_state_document_and_still_shows_the_run() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    save_in(
+        &database,
+        &heavy_state(RUN_ID, &dir, StageStatus::Pending),
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    database
+        .write(|transaction| Ok(transaction.execute("UPDATE runs SET data = 'not json'", [])?))
+        .unwrap();
+    assert!(list(&database, &RunFilter::default()).unwrap().is_empty());
+    let summaries = list_summaries(&database, &RunFilter::default()).unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].run_id, RUN_ID);
+    assert_eq!(summaries[0].status, "running");
+    assert_eq!(
+        json_of(summaries[0].native.as_deref())["request"]["templateId"],
+        "dev"
+    );
+    assert_eq!(
+        find_summary(&database, RUN_ID).unwrap().unwrap().run_id,
+        RUN_ID
+    );
+}
+
+fn reversed_keys(text: &str, extra_null: Option<&str>) -> String {
+    let serde_json::Value::Object(mut members) = serde_json::from_str(text).unwrap() else {
+        panic!("not an object");
+    };
+    if let Some(key) = extra_null {
+        members.insert(key.into(), serde_json::Value::Null);
+    }
+    let parts: Vec<String> = members
+        .iter()
+        .rev()
+        .map(|(key, value)| format!("{}:{value}", serde_json::to_string(key).unwrap()))
+        .collect();
+    format!("{{{}}}", parts.join(","))
+}
+
+fn as_migrated(database: &StateDb) {
+    let (data, native) = hot_text(database, RUN_ID);
+    let (request, state): (String, String) = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    database
+        .write(|transaction| {
+            transaction.execute(
+                "UPDATE runs SET data = ?2, native = ?3 WHERE run_id = ?1",
+                params![RUN_ID, reversed_keys(&data, None), reversed_keys(&native.unwrap(), None)],
+            )?;
+            transaction.execute(
+                "UPDATE run_cold SET request = ?2, state = ?3 WHERE run = (SELECT num FROM runs WHERE run_id = ?1)",
+                params![RUN_ID, reversed_keys(&request, None), reversed_keys(&state, Some("knowledge_graph"))],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn stored_texts(database: &StateDb) -> (i64, (String, Option<String>), (String, String)) {
+    let revision = revision(database, RUN_ID).unwrap().unwrap();
+    let cold = database
+        .read(|connection| {
+            Ok(connection.query_row(COLD_TEXT, [RUN_ID], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap();
+    (revision, hot_text(database, RUN_ID), cold)
+}
+
+#[test]
+fn a_no_op_touch_of_a_migrated_row_writes_nothing_and_a_stage_change_keeps_its_cold_texts() {
+    let database = StateDb::open_in_memory().unwrap();
+    let dir = PathBuf::from("/nonexistent/run-dir");
+    let run = heavy_state(RUN_ID, &dir, StageStatus::Pending);
+    save_in(
+        &database,
+        &run,
+        Some(&native_with_request(RUN_ID, "running", false, 1)),
+    )
+    .unwrap();
+    as_migrated(&database);
+    let before = stored_texts(&database);
+
+    update_native(&database, RUN_ID, |_, view| {
+        Ok((
+            NativeColumns {
+                json: view.unwrap().to_string(),
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    update(&database, RUN_ID, |_| Ok(())).unwrap();
+    assert_eq!(stored_texts(&database), before);
+
+    update_native(&database, RUN_ID, |fresh, view| {
+        fresh.stages[0].status = StageStatus::Success;
+        Ok((
+            NativeColumns {
+                json: view.unwrap().to_string(),
+                ..native_with_request(RUN_ID, "running", false, 1)
+            },
+            (),
+        ))
+    })
+    .unwrap();
+    let after = stored_texts(&database);
+    assert_eq!(after.0, before.0 + 1);
+    assert_eq!(after.2, before.2);
 }

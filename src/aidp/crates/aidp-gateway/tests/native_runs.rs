@@ -19,10 +19,11 @@ use aidp_gateway::bus::Bus;
 use aidp_gateway::flows::registry::AlwaysAllow;
 use aidp_gateway::models::enums::native_run_status::NativeRunStatus;
 use aidp_gateway::models::enums::native_stage_status::NativeStageStatus;
-use aidp_gateway::models::enums::{PermissionMode, SessionStatus};
+use aidp_gateway::models::enums::{PermissionMode, RunMachineEvent, SessionStatus};
 use aidp_gateway::models::native_run_start::StartNativeRun;
 use aidp_gateway::models::native_run_view::NativeRunView;
 use aidp_gateway::models::LocalLock;
+use aidp_gateway::native_runs::state::RunStore;
 use aidp_gateway::native_runs::{http_routes, NativeDeps, NativeRunManager};
 use aidp_gateway::projects::Projects;
 use aidp_gateway::sessions::SessionManager;
@@ -57,16 +58,14 @@ const ASK_STAGE: &str = "ask";
 const AFTER_STAGE: &str = "after";
 const AUTONOMOUS_ENV: &str = "AIDP_AUTONOMOUS";
 const AUTONOMOUS_ENABLED: &str = "1";
-const DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
-const ADD_DIR_FLAG: &str = "--add-dir";
-const BYPASS_MODE: &str = "bypassPermissions";
+const BYPASS_MODE: &str = "bypass";
 const AUTO_MODE: &str = "auto";
-const DEFAULT_MODE: &str = "default";
+const DEFAULT_MODE: &str = "ask";
 const EXPLICIT_PERMISSIONS_TEST: &str = "native-permissions-explicit";
 const REFUSED_OVERRIDE_TEST: &str = "native-permissions-explicit-refused";
 const MODEL_OVERRIDE_TEST: &str = "native-model-effort-overrides";
 const HEADLESS_TEST: &str = "native-permissions-headless";
-const DONT_ASK_MODE: &str = "dontAsk";
+const DONT_ASK_MODE: &str = "deny_unlisted";
 const MALFORMED_REPLY: &str = "not json";
 const FAILED_DRAFT_SESSIONS: usize = 2;
 const SESSIONS_FROM_THE_RETRY: usize = 3;
@@ -74,7 +73,6 @@ const MODEL_OVERRIDE: &str = "custom-native-model";
 const EFFORT_OVERRIDE: &str = "high";
 const LEGACY_PIPELINES_DIR: &str = ".aidp/pipelines";
 const REPLY_REJECTED: &str = "reply rejected after one repair";
-const ASK_USER_QUESTION_TOOL: &str = "AskUserQuestion";
 const QUESTION_ID: &str = "q1";
 const QUESTION_TEXT: &str = "Which database?";
 const RECOMMENDED_CHOICE: &str = "Postgres";
@@ -912,14 +910,8 @@ fn autonomy_session_env_carries_the_switch_and_the_launch_lets_the_stage_agent_a
             spec.env.get(AUTONOMOUS_ENV).map(String::as_str),
             Some(AUTONOMOUS_ENABLED)
         );
-        assert!(spec
-            .extra_args
-            .iter()
-            .any(|argument| argument == DISALLOWED_TOOLS_FLAG));
-        assert!(!spec
-            .extra_args
-            .iter()
-            .any(|argument| argument == ASK_USER_QUESTION_TOOL));
+        assert!(spec.autonomous);
+        assert!(spec.ask_questions);
     }
 }
 
@@ -933,7 +925,7 @@ fn autonomy_is_absent_from_a_run_that_is_not_autonomous() {
     assert_eq!(specs.len(), 2);
     for spec in specs.iter() {
         assert!(!spec.env.contains_key(AUTONOMOUS_ENV));
-        assert!(!spec.extra_args.contains(&DISALLOWED_TOOLS_FLAG.to_string()));
+        assert!(!spec.autonomous);
     }
 }
 
@@ -1019,21 +1011,15 @@ fn asked_modes(harness: &Harness) -> Vec<String> {
     let specs = harness.spy.specs.lock().unwrap();
     specs
         .iter()
-        .map(|spec| spec.extra_args.first().cloned().unwrap_or_default())
+        .map(|spec| spec.permission_mode.as_wire_str().to_string())
         .collect()
 }
 
-/// The directories one launch listed after `--add-dir`.
+/// The directories one launch listed as extra.
 fn added_dirs(spec: &AgentSpec) -> Vec<String> {
-    let position = spec
-        .extra_args
+    spec.add_dirs
         .iter()
-        .position(|argument| argument == ADD_DIR_FLAG)
-        .expect("the launch carries --add-dir");
-    spec.extra_args[position + 1..]
-        .iter()
-        .take_while(|argument| !argument.starts_with("--"))
-        .cloned()
+        .map(|directory| directory.to_string_lossy().to_string())
         .collect()
 }
 
@@ -1115,15 +1101,18 @@ fn permissions_explicit_modes_are_used_on_every_stage_and_persisted() {
     for mode in PermissionMode::ALL {
         let harness = plain_harness(EXPLICIT_PERMISSIONS_TEST, |_| Behaviour::ok());
         let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
-        request.permission_mode = Some(mode.as_str().to_string());
+        request.permission_mode = Some(mode.as_wire_str().to_string());
         let run_id = harness.stack.manager.start(request).unwrap();
         let view = harness.finish(&run_id);
         assert_done(&view);
-        assert_eq!(view.request.permission_mode.as_deref(), Some(mode.as_str()));
+        assert_eq!(
+            view.request.permission_mode.as_deref(),
+            Some(mode.as_wire_str())
+        );
         let modes = asked_modes(&harness);
         assert!(!modes.is_empty());
         assert!(
-            modes.iter().all(|asked| asked == mode.as_str()),
+            modes.iter().all(|asked| asked == mode.as_wire_str()),
             "{modes:?}"
         );
     }
@@ -1137,7 +1126,7 @@ fn permissions_explicit_refusal_never_relaunches_with_fallback() {
         bypass_only: false,
     });
     let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
-    request.permission_mode = Some(PermissionMode::Default.as_str().to_string());
+    request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
     let run_id = harness.stack.manager.start(request).unwrap();
     let view = harness.finish(&run_id);
     assert_eq!(view.status, NativeRunStatus::Failed);
@@ -1156,7 +1145,7 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
     let mut request = harness.request(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
     request.model = Some(MODEL_OVERRIDE.to_string());
     request.effort = Some(EFFORT_OVERRIDE.to_string());
-    request.permission_mode = Some(PermissionMode::Default.as_str().to_string());
+    request.permission_mode = Some(PermissionMode::Default.as_wire_str().to_string());
     request.strict_mcp_config = Some(true);
     request.mcp_servers = Some(Vec::new());
     let run_id = harness.stack.manager.start(request).unwrap();
@@ -1168,13 +1157,13 @@ fn native_model_effort_and_policy_overrides_reach_every_stage() {
         assert_eq!(spec.strict_mcp_config, Some(true));
         assert_eq!(spec.mcp_servers, Some(Vec::new()));
         assert_eq!(
-            spec.permission_policy,
+            spec.permission_mode.policy(spec.headless),
             aidp_agents::PermissionPolicy::Default
         );
     }
 }
 
-/// A headless run asks `dontAsk` with the vault root added, through a restart and a retry.
+/// A headless run asks `deny_unlisted` with the vault root added, through a restart and a retry.
 #[test]
 fn permissions_a_headless_run_never_prompts_through_a_restart_and_a_retry() {
     let draft_sessions = Arc::new(AtomicUsize::new(0));
@@ -1223,7 +1212,7 @@ fn permissions_a_headless_run_never_prompts_through_a_restart_and_a_retry() {
     assert!(modes.iter().all(|mode| mode == DONT_ASK_MODE), "{modes:?}");
     for spec in harness.spy.specs.lock().unwrap().iter() {
         assert_eq!(
-            spec.permission_policy,
+            spec.permission_mode.policy(spec.headless),
             aidp_agents::PermissionPolicy::Headless
         );
         assert_eq!(added_dirs(spec), vec![run_dir.clone(), vault_root.clone()]);
@@ -1344,4 +1333,556 @@ fn step_outputs_fall_back_to_the_signals_of_the_last_stage() {
     let outputs = merged_outputs(&view);
     assert_eq!(outputs["verdict"], serde_json::json!("need-fix"));
     assert_eq!(outputs["passed"], serde_json::json!(true));
+}
+
+const RUN_EVENT_PREFIX: &str = "run.";
+const EVENT_TYPE_KEY: &str = "type";
+const EVENT_DATA_KEY: &str = "data";
+const EVENT_RUN_ID_KEY: &str = "runId";
+const EVENT_STATUS_KEY: &str = "status";
+const EVENT_STAGE_KEY: &str = "stage";
+const EVENT_STAGE_STATUS_KEY: &str = "stageStatus";
+const NO_VALUE: &str = "-";
+const LIFECYCLE_TAG: &str = "native-lifecycle";
+const REASON_PARTS: usize = 2;
+const SECOND_LAUNCH: usize = 2;
+const FIRST_LAUNCH: usize = 1;
+const FAILED_REPLY: &str =
+    r#"{"status":"failed","summary":"left could not finish","outputs":{},"signals":{}}"#;
+const PARALLEL_TEMPLATE: &str = "parallel_pair.yaml";
+const LEFT_STAGE: &str = "left";
+const RIGHT_STAGE: &str = "right";
+const CLOSE_STAGE: &str = "close";
+const SIBLING_HOLD: Duration = Duration::from_secs(3);
+const STILL_EXECUTING: &str = "still executing";
+const SIBLING_FAILED: &str = "left: failed beside a stage at its gate";
+const CANCEL_RACES: usize = 15;
+const STAGE_JOURNAL_KIND: i64 = 3;
+const STAGE_RESET_EVENT: i64 = 7;
+const PENDING_CODE: i64 = 1;
+const LOOP_BODY_ROWS: usize = 2;
+
+fn event_field(data: &Value, key: &str) -> String {
+    data[key].as_str().unwrap_or(NO_VALUE).to_string()
+}
+
+fn lifecycle_snapshot(harness: &Harness, view: &NativeRunView) -> Vec<String> {
+    let rows: Vec<String> = view
+        .stages
+        .iter()
+        .map(|row| format!("{}={}", row.name, row.status.as_str()))
+        .collect();
+    let reason: Vec<&str> = view
+        .reason
+        .as_deref()
+        .map(|text| {
+            text.splitn(REASON_PARTS + 1, ':')
+                .take(REASON_PARTS)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut lines = vec![
+        format!(
+            "run={} reason={}",
+            view.status.as_str(),
+            if reason.is_empty() {
+                NO_VALUE.to_string()
+            } else {
+                reason.join(":")
+            }
+        ),
+        format!("rows={}", rows.join(",")),
+    ];
+    for event in harness.bus.recent(500, 0) {
+        let kind = event[EVENT_TYPE_KEY].as_str().unwrap_or_default();
+        let data = &event[EVENT_DATA_KEY];
+        if kind.starts_with(RUN_EVENT_PREFIX) && data[EVENT_RUN_ID_KEY] == view.run_id.as_str() {
+            lines.push(format!(
+                "{kind} {} {} {}",
+                event_field(data, EVENT_STATUS_KEY),
+                event_field(data, EVENT_STAGE_KEY),
+                event_field(data, EVENT_STAGE_STATUS_KEY)
+            ));
+        }
+    }
+    lines
+}
+
+fn failing_draft(call: &Call) -> Behaviour {
+    if call.label == DRAFT_STAGE && call.nth <= SECOND_LAUNCH {
+        Behaviour::raw(MALFORMED_REPLY)
+    } else {
+        Behaviour::ok()
+    }
+}
+
+fn paused_on_draft() -> (Harness, String) {
+    let harness = plain_harness(LIFECYCLE_TAG, failing_draft);
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Paused);
+    (harness, run_id)
+}
+
+const PAUSED_ON_DRAFT: [&str; 6] = [
+    "run=paused reason=draft: reply rejected after one repair",
+    "rows=draft=failed,ship=pending,finish=pending",
+    "run.started running - -",
+    "run.stage_changed running draft running",
+    "run.stage_changed running draft failed",
+    "run.stage_changed paused - -",
+];
+
+const RESUMED_AFTER_DRAFT: [&str; 14] = [
+    "run=done reason=-",
+    "rows=draft=done,ship=done,finish=done",
+    "run.started running - -",
+    "run.stage_changed running draft running",
+    "run.stage_changed running draft failed",
+    "run.stage_changed paused - -",
+    "run.started running - -",
+    "run.stage_changed running draft running",
+    "run.stage_changed running draft done",
+    "run.stage_changed running ship running",
+    "run.stage_changed running ship done",
+    "run.stage_changed running finish running",
+    "run.stage_changed running finish done",
+    "run.ended done - -",
+];
+
+#[test]
+fn lifecycle_happy_path_snapshot() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=done reason=-",
+            "rows=draft=done,ship=done,finish=done",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.stage_changed running ship running",
+            "run.stage_changed running ship done",
+            "run.stage_changed running finish running",
+            "run.stage_changed running finish done",
+            "run.ended done - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_failing_stage_snapshot() {
+    let (harness, run_id) = paused_on_draft();
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        PAUSED_ON_DRAFT
+    );
+}
+
+#[test]
+fn lifecycle_gate_wait_and_approve_snapshot() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
+    harness.stack.manager.approve(&run_id, GATE_STAGE).unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=done reason=-",
+            "rows=draft=done,ship=done,finish=done",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.waiting_gate waiting_gate ship pending",
+            "run.stage_changed running ship running",
+            "run.stage_changed running ship done",
+            "run.stage_changed running finish running",
+            "run.stage_changed running finish done",
+            "run.ended done - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_retry_of_the_paused_stage_snapshot() {
+    let (harness, run_id) = paused_on_draft();
+    harness.stack.manager.retry(&run_id, DRAFT_STAGE).unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        RESUMED_AFTER_DRAFT
+    );
+}
+
+#[test]
+fn lifecycle_retry_failed_and_retry_from_snapshot() {
+    let (harness, run_id) = paused_on_draft();
+    harness.stack.manager.retry_failed(&run_id).unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        RESUMED_AFTER_DRAFT
+    );
+    let (other, other_id) = paused_on_draft();
+    other
+        .stack
+        .manager
+        .retry_from(&other_id, DRAFT_STAGE)
+        .unwrap();
+    assert_done(&other.finish(&other_id));
+    assert_eq!(
+        lifecycle_snapshot(&other, &other.view(&other_id)),
+        RESUMED_AFTER_DRAFT
+    );
+}
+
+#[test]
+fn lifecycle_skip_of_the_paused_stage_snapshot() {
+    let (harness, run_id) = paused_on_draft();
+    harness.stack.manager.skip(&run_id, DRAFT_STAGE).unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=done reason=-",
+            "rows=draft=skipped,ship=done,finish=done",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft failed",
+            "run.stage_changed paused - -",
+            "run.started running - -",
+            "run.stage_changed running ship running",
+            "run.stage_changed running ship done",
+            "run.stage_changed running finish running",
+            "run.stage_changed running finish done",
+            "run.ended done - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_cancel_while_waiting_on_a_gate_snapshot() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Cancelled);
+    assert!(harness.stack.manager.retry_failed(&run_id).is_err());
+    assert!(harness.stack.manager.cancel(&run_id).is_err());
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=cancelled reason=run cancelled",
+            "rows=draft=done,ship=pending,finish=pending",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.waiting_gate waiting_gate ship pending",
+            "run.ended cancelled - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_cancel_while_running_snapshot() {
+    let harness = plain_harness(LIFECYCLE_TAG, |call| {
+        if call.label == DRAFT_STAGE {
+            Behaviour::hang()
+        } else {
+            Behaviour::ok()
+        }
+    });
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    harness.wait_for_session(&run_id, DRAFT_STAGE);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    harness.finish(&run_id);
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=cancelled reason=run cancelled",
+            "rows=draft=cancelled,ship=pending,finish=pending",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.ended cancelled - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_cancel_while_paused_snapshot() {
+    let (harness, run_id) = paused_on_draft();
+    harness.stack.manager.cancel(&run_id).unwrap();
+    assert_eq!(
+        lifecycle_snapshot(&harness, &harness.view(&run_id)),
+        [
+            "run=cancelled reason=run cancelled",
+            "rows=draft=failed,ship=pending,finish=pending",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft failed",
+            "run.stage_changed paused - -",
+            "run.ended cancelled - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_restart_interrupts_a_running_stage_once_then_fails_it() {
+    let harness = plain_harness(LIFECYCLE_TAG, |call| {
+        if call.label == FINISH_STAGE && call.nth <= SECOND_LAUNCH {
+            Behaviour::hang()
+        } else {
+            Behaviour::ok()
+        }
+    });
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    harness.wait_for_session(&run_id, FINISH_STAGE);
+    let first = harness.restarted_stack();
+    assert_eq!(first.manager.resume_all(), 1);
+    wait_until("the second launch", || {
+        harness.provider.count(FINISH_STAGE) == SECOND_LAUNCH
+    });
+    let second = harness.restarted_stack();
+    assert_eq!(second.manager.resume_all(), 1);
+    let view = second.manager.wait_for(&run_id, SETTLE).unwrap();
+    assert_eq!(
+        lifecycle_snapshot(&harness, &view),
+        [
+            "run=paused reason=finish: interrupted twice",
+            "rows=draft=done,ship=done,finish=failed",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.stage_changed running ship running",
+            "run.stage_changed running ship done",
+            "run.stage_changed running finish running",
+            "run.started running - -",
+            "run.stage_changed running finish running",
+            "run.started running - -",
+            "run.stage_changed paused - -",
+        ]
+    );
+}
+
+#[test]
+fn lifecycle_approve_of_a_cancelled_run_is_refused_and_changes_nothing() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Cancelled);
+    let refusal = harness
+        .stack
+        .manager
+        .approve(&run_id, GATE_STAGE)
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("native_run_terminal"),
+        "{refusal}"
+    );
+    let view = harness.stack.manager.wait_for(&run_id, SETTLE).unwrap();
+    assert_eq!(harness.provider.count(GATE_STAGE), 0);
+    assert_eq!(
+        lifecycle_snapshot(&harness, &view),
+        [
+            "run=cancelled reason=run cancelled",
+            "rows=draft=done,ship=pending,finish=pending",
+            "run.started running - -",
+            "run.stage_changed running draft running",
+            "run.stage_changed running draft done",
+            "run.waiting_gate waiting_gate ship pending",
+            "run.ended cancelled - -",
+        ]
+    );
+}
+
+const SELECT_JOURNAL: &str =
+    "SELECT kind, event, to_state FROM transitions WHERE kind IN (2, 3) ORDER BY kind, entity, seq";
+
+fn run_journal(harness: &Harness, run_id: &str) -> Vec<(i64, i64, i64)> {
+    let view = harness.view(run_id);
+    let vault = aidp_core::vault::resolve_global().expect("the harness sets a vault");
+    let database = aidp_core::run::database_for(Some(&vault.root), &view.workspace).unwrap();
+    database
+        .read(|connection| {
+            let mut select = connection.prepare(SELECT_JOURNAL)?;
+            let rows = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn lifecycle_journal_of_a_happy_run_and_of_a_paused_retry() {
+    let harness = plain_harness(LIFECYCLE_TAG, |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+    assert_done(&harness.finish(&run_id));
+    let stage_pair = [(3, 1, 2), (3, 2, 3)];
+    let mut expected = vec![(2, 1, 2), (2, 6, 5)];
+    for _ in 0..3 {
+        expected.extend(stage_pair);
+    }
+    assert_eq!(run_journal(&harness, &run_id), expected);
+
+    let (paused, paused_id) = paused_on_draft();
+    paused.stack.manager.retry(&paused_id, DRAFT_STAGE).unwrap();
+    assert_done(&paused.finish(&paused_id));
+    assert_eq!(run_journal(&paused, &paused_id), retried_draft_journal());
+}
+
+fn retried_draft_journal() -> Vec<(i64, i64, i64)> {
+    let stage_pair = [(3, 1, 2), (3, 2, 3)];
+    let mut expected = vec![(2, 1, 2), (2, 5, 4), (2, 2, 2), (2, 6, 5)];
+    expected.extend([(3, 1, 2), (3, 3, 4), (3, 7, 1), (3, 1, 2), (3, 2, 3)]);
+    expected.extend(stage_pair);
+    expected.extend(stage_pair);
+    expected
+}
+
+#[test]
+fn a_retry_from_a_stage_journals_only_the_rows_that_changed() {
+    let (harness, run_id) = paused_on_draft();
+    harness
+        .stack
+        .manager
+        .retry_from(&run_id, DRAFT_STAGE)
+        .unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(run_journal(&harness, &run_id), retried_draft_journal());
+}
+
+#[test]
+fn a_loop_journals_one_reset_per_body_row_and_iteration() {
+    let harness = plain_harness("native-journal-loop", loop_behaviour(true, false));
+    let run_id = harness.start(&fixture(CONDITIONS_TEMPLATE), &[]);
+    assert_eq!(harness.finish(&run_id).status, NativeRunStatus::Paused);
+    let resets = run_journal(&harness, &run_id)
+        .into_iter()
+        .filter(|&(kind, event, to_state)| {
+            kind == STAGE_JOURNAL_KIND && event == STAGE_RESET_EVENT && to_state == PENDING_CODE
+        })
+        .count();
+    assert_eq!(resets, LOOP_BODY_ROWS);
+}
+
+fn failing_left_holding_right(call: &Call) -> Behaviour {
+    match call.label.as_str() {
+        LEFT_STAGE if call.nth == FIRST_LAUNCH => Behaviour::raw(FAILED_REPLY),
+        RIGHT_STAGE => Behaviour::ok().hold(SIBLING_HOLD),
+        _ => Behaviour::ok(),
+    }
+}
+
+#[test]
+fn a_sibling_failing_beside_a_running_stage_pauses_the_run_without_failing_it() {
+    let harness = plain_harness("native-parallel-busy", failing_left_holding_right);
+    let run_id = harness.start(&fixture(PARALLEL_TEMPLATE), &[]);
+    let paused = harness.wait_for_status(&run_id, NativeRunStatus::Paused);
+    assert_eq!(row_status(&paused, RIGHT_STAGE), NativeStageStatus::Running);
+    let manager = &harness.stack.manager;
+    for refusal in [
+        manager.retry_from(&run_id, LEFT_STAGE),
+        manager.retry(&run_id, LEFT_STAGE),
+        manager.retry_failed(&run_id),
+        manager.skip(&run_id, LEFT_STAGE),
+    ] {
+        let error = refusal.unwrap_err().to_string();
+        assert!(error.contains(STILL_EXECUTING), "{error}");
+    }
+    let untouched = harness.view(&run_id);
+    assert_eq!(untouched.status, NativeRunStatus::Paused);
+    assert_eq!(
+        row_status(&untouched, LEFT_STAGE),
+        NativeStageStatus::Failed
+    );
+    assert_eq!(
+        row_status(&untouched, RIGHT_STAGE),
+        NativeStageStatus::Running
+    );
+
+    let settled = harness.finish(&run_id);
+    assert_eq!(
+        settled.status,
+        NativeRunStatus::Paused,
+        "{}",
+        describe(&settled)
+    );
+    assert_eq!(row_status(&settled, LEFT_STAGE), NativeStageStatus::Failed);
+    assert_eq!(row_status(&settled, RIGHT_STAGE), NativeStageStatus::Done);
+
+    manager.retry_failed(&run_id).unwrap();
+    assert_done(&harness.finish(&run_id));
+    assert_eq!(harness.provider.count(RIGHT_STAGE), 1);
+    assert_eq!(harness.provider.count(CLOSE_STAGE), 1);
+}
+
+#[test]
+fn cancelling_a_busy_paused_run_stops_the_sibling_and_a_second_cancel_ends_the_run() {
+    let harness = plain_harness("native-parallel-cancel", |call| match call.label.as_str() {
+        LEFT_STAGE if call.nth == FIRST_LAUNCH => Behaviour::raw(FAILED_REPLY),
+        RIGHT_STAGE => Behaviour::hang(),
+        _ => Behaviour::ok(),
+    });
+    let run_id = harness.start(&fixture(PARALLEL_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::Paused);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    let view = harness.finish(&run_id);
+    assert_eq!(view.status, NativeRunStatus::Paused, "{}", describe(&view));
+    assert_eq!(row_status(&view, RIGHT_STAGE), NativeStageStatus::Cancelled);
+    assert_eq!(row_status(&view, LEFT_STAGE), NativeStageStatus::Failed);
+    harness.stack.manager.cancel(&run_id).unwrap();
+    assert_eq!(harness.view(&run_id).status, NativeRunStatus::Cancelled);
+    assert!(harness.stack.manager.cancel(&run_id).is_err());
+}
+
+#[test]
+fn a_cancel_racing_the_end_of_the_executor_always_answers_ok() {
+    for _ in 0..CANCEL_RACES {
+        let harness = plain_harness("native-cancel-race", |call| {
+            if call.label == DRAFT_STAGE {
+                Behaviour::hang()
+            } else {
+                Behaviour::ok()
+            }
+        });
+        let run_id = harness.start(&fixture(GATED_TEMPLATE), &[ALL_GATES]);
+        harness.wait_for_session(&run_id, DRAFT_STAGE);
+        harness.stack.manager.cancel(&run_id).unwrap();
+        let view = harness.finish(&run_id);
+        assert_eq!(
+            view.status,
+            NativeRunStatus::Cancelled,
+            "{}",
+            describe(&view)
+        );
+        assert_eq!(row_status(&view, DRAFT_STAGE), NativeStageStatus::Cancelled);
+    }
+}
+
+#[test]
+fn a_paused_run_with_a_pending_gate_is_approved_after_a_restart() {
+    let harness = plain_harness("native-paused-gate", |_| Behaviour::ok());
+    let run_id = harness.start(&fixture(GATED_TEMPLATE), &[]);
+    harness.wait_for_status(&run_id, NativeRunStatus::WaitingGate);
+    harness.stack.manager.shutdown();
+    let view = harness.view(&run_id);
+    let vault = aidp_core::vault::resolve_global().expect("the harness sets a vault");
+    let database = aidp_core::run::database_for(Some(&vault.root), &view.workspace).unwrap();
+    let store = RunStore::open(&database, &run_id).unwrap();
+    store
+        .transition(RunMachineEvent::Halted, Some(SIBLING_FAILED.to_string()))
+        .unwrap();
+
+    let restarted = harness.restarted_stack();
+    assert_eq!(restarted.manager.resume_all(), 0);
+    let paused = restarted.manager.get(&run_id).unwrap();
+    assert_eq!(paused.status, NativeRunStatus::Paused);
+    assert_eq!(paused.pending_gate.as_deref(), Some(GATE_STAGE));
+    restarted.manager.approve(&run_id, GATE_STAGE).unwrap();
+    assert_done(&restarted.manager.wait_for(&run_id, SETTLE).unwrap());
+    assert_eq!(harness.provider.count(DRAFT_STAGE), 1);
+    assert_eq!(harness.provider.count(GATE_STAGE), 1);
+    restarted.manager.shutdown();
 }

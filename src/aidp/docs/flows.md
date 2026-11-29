@@ -169,8 +169,13 @@ Flow state lives in the SQLite state database (`<state_dir>/state.db`), never in
 
 | Table | Content |
 |---|---|
-| `flows` | One row per ticket key: repo, service, flow, status, current step, activity flag, update time, report counter, the state JSON (the frozen definition with its version, step states, outputs, iterations, timestamps, `effects_applied`; written before each effect) and the runtime JSON (sessions, waits, inbox). The active runs are read through a partial index. |
+| `flows` | One row per ticket key, with a stable integer `num`: repo, service, flow, status, current step, activity flag, update time, report counter, the hot state JSON (step states, outputs, iterations, timestamps, `effects_applied`; written before each effect) and the runtime JSON (sessions, waits, inbox). The active runs are read through a partial index. |
+| `flow_cold` | One row per flow, keyed by `flows.num`: the frozen definition with its version and the ticket snapshot, written when the run starts. `GET /api/flows/<KEY>` joins them back, so the run keeps its shape; the list reads never touch it. |
 | `flow_journal` | One row per transition: step, from, to, reason, actor, time. |
+
+A save writes nothing when the state, the runtime or the cold row is the same as the stored one. One transition saves its state, its marks and its journal lines in one transaction.
+
+A final run (`done` or `aborted`) last changed over `gateway.detail_retention_days` (default 30, `0` never purges, read at each pass; the retention of [sessions](gateway-api.md#the-session-record) too), loses its stored definition, its `flow_journal` rows and its `reports/<n>.md` files in the purge loop that runs after recovery (batches of 200 runs). Its row, its ticket snapshot and its runtime stay: it still lists and loads, with a definition reduced to its `id`, no steps and an empty journal. Events sent to it (manual launch included) answer `409`; starting a new run of the ticket stores a definition again. The `failed` and `escalated` runs wait for a retry and are never purged.
 
 Agents and operators read a run with `aidp flow status <KEY>` (the stored state, JSON) or `GET /api/flows/<KEY>` and `GET /api/flows/<KEY>/journal`. Under `<vault>/Pipelines/<repo>/<KEY>/flow/` only documents remain: `reports/<n>.md` (numbered by the counter of the `flows` row) and `inputs/`.
 
@@ -278,7 +283,7 @@ An action's placeholders the step's `with` leaves out are filled from the run it
 | `gh.pr_create` | `flow pr-create KEY --branch BRANCH --body-file PATH --draft` | `pr`, `number`, `url`, `branch`, `changed` | reuses the open PR of the branch; writes `pr.json` next to the body file |
 | `gh.pr_ready` | `gh pr-ready N` | `changed` | |
 | `gh.merge` | `gh pr-merge N --sha SHA --report-conflict` | `merged`, `conflict` | behind the human gate or the approvals policy; red gate or moved head is escalated. A PR whose gate is closed by a conflict with its base alone (or whose update onto the base conflicts) ends the step `done` with `merged: false`, `conflict: true`: the flow resolves the conflict and merges again, see [Merge conflict fallback](#merge-conflict-fallback). The ticket moves to `done` only when `merged` is true. A merge a human approved (or asked by hand) ignores failing or running checks (`--ignore-checks`); a merge the policy alone authorizes still needs green checks |
-| `approvals.check` | `gh pr-policy N [--code-review pass\|fail] [--reviewed-sha SHA]` | `auto_merge`, `claude_approves`, `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review, reviewed_sha }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer) and, when the review reports it, the commit it read (the verdict is ignored when the head is another commit). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
+| `approvals.check` | `gh pr-policy N [--code-review pass\|fail] [--reviewed-sha SHA]` | `auto_merge`, `ai_reviewer_approves` (and `claude_approves`, same value), `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review, reviewed_sha }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer) and, when the review reports it, the commit it read (the verdict is ignored when the head is another commit). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
 | `gh.issue_label` | `ticket label KEY STATE` | `key`, `label`, `changed`, `removed` | `with: { state }` (`in-progress`, `review`, `fixing`, `testing`, `awaiting-merge`, `done`...): replaces the single `aidp:*` state label of the ticket's issue; a no-op when it already shows it |
 | `gh.issue_comment` | `ticket comment KEY --body-file PATH [--cost-footer]` | `key`, `url`, `costFooter` | `with: { body }` (the report file of a step); `with: { cost_footer: true }` appends the ticket's cost line (contract C7) when the usage source is wired, see below |
 | `gh.pr_comment` | `gh pr-comment REPO N --body-file PATH` | `id`, `url` | `with: { body, body_dir }`: `body` is a report path, a file name looked up under `body_dir` (a stage run folder, e.g. `review.md` under `{{ steps.review.outputs.runDir }}`), or the text. `repo` and `pr` come from the run's pull request. A review posted this way is what the fix stage reads: the art, map and doc review flows post their `review.md` on the PR before the fix. |
@@ -408,7 +413,7 @@ The frozen launch request makes retries idempotent across gateway restarts.
 The ticket snapshot supplies project lookup and action context without requiring a local ticket note.
 Worktrees and branches use the execution key; the PR is resolved from the original ticket key.
 A flow policy applies to each pipeline step, including human questions and gate approvals.
-With `policy.headless: true`, every session the flow starts runs without a permission prompt, retries and native stage sessions included: Claude runs `dontAsk` unless the policy names another mode.
+With `policy.headless: true`, every session the flow starts runs without a permission prompt, retries and native stage sessions included: Claude runs `deny_unlisted` (`dontAsk`) unless the policy names another mode.
 A tool call the provider's allowlist does not grant is denied at once instead of waiting for a human; see the [host API contract](gateway-api.md#host-integration).
 Native runs waiting at a gate remain active from the flow's perspective until a human resolves that gate.
 See the [host API contract](gateway-api.md#host-integration).
@@ -503,6 +508,8 @@ A flow can let the approvals policy of the repository decide the merge ([approva
 - `review` must be the verdict of a review of the head commit. A flow whose fixes are pushed after
   its review runs the `merge-review` pipeline just before the merge and gives its `verdict` and its
   `head_sha` (`reviewed_sha`); without one, a policy that reads `claude/code_review` never approves.
+- The AI reviewer (logins, name, checks) is the `ai_reviewer` block of the policy file, read from the
+  default branch with the rest of the policy; an invalid block refuses the policy (see approvals.md).
 
 ## See also
 

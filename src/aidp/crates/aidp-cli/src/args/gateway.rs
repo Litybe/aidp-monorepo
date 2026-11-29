@@ -49,6 +49,7 @@ pub fn parse_workspace_spec(spec: &str) -> Result<WorkspaceRequest, String> {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Op {
     /// Run the gateway daemon (sessions, automations, HTTP API + SSE).
     Serve {
@@ -101,13 +102,16 @@ pub enum Op {
         inputs: Vec<String>,
         #[arg(long)]
         prompt: Option<String>,
-        /// default | acceptEdits | bypassPermissions | plan
+        /// ask | accept_edits | plan | auto | bypass | deny_unlisted (legacy: default, acceptEdits, bypassPermissions, dontAsk)
         #[arg(long)]
         permission_mode: Option<String>,
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
+        /// Provider id of `~/.aidp/config.json` the session runs on, or `auto` for the routing matrix (default: the configured one).
+        #[arg(long)]
+        provider: Option<String>,
         #[arg(long)]
         max_budget_usd: Option<f64>,
         /// Inject the artefacts of that session's run into the prompt (chains a Study into a Dev, etc).

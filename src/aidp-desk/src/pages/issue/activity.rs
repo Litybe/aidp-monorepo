@@ -9,6 +9,7 @@ use crate::api::types::AskQuestion;
 use crate::cx::Cx;
 use crate::format::{datetime_iso, elapsed, now_ms};
 use crate::realtime::{LineKind, StreamLine, StreamStatus};
+use crate::session_status::is_live;
 use crate::store::State;
 use crate::theme;
 use crate::ui::{self, Tone};
@@ -74,7 +75,7 @@ pub fn load(cx: &mut Cx, id: &str, force: bool, want_lines: bool) -> Activity {
         lines: vec![],
         rec,
     };
-    let running = a.rec.as_ref().is_some_and(|r| r.status == "running");
+    let running = a.rec.as_ref().is_some_and(|r| is_live(&r.status));
     if a.rec.is_some() && (running || force) {
         let s = cx.session_stream(id);
         a.stream = Some(s.status());
@@ -344,7 +345,7 @@ fn session_card(
                         elapsed(r.started_at.as_deref(), r.ended_at.as_deref(), now)
                     ),
                 );
-                if r.status == "running" {
+                if is_live(&r.status) {
                     small(
                         ui,
                         format!("dernière activité : {}", ago_label(a.last_event_at, now)),
@@ -356,8 +357,7 @@ fn session_card(
             }
             ui::session_meter::task_checklist(ui, &r.tasks);
             ui.horizontal_wrapped(|ui| {
-                if let (false, Some(cid)) = (r.status == "running", r.claude_session_id.as_deref())
-                {
+                if let (false, Some(cid)) = (is_live(&r.status), r.resume_id()) {
                     let cwd = r.cwd.as_deref().unwrap_or("");
                     let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
                     if ui.button("Reprendre en terminal").clicked() {

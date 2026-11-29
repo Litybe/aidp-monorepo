@@ -1,3 +1,7 @@
+use std::time::Duration;
+
+/// How long a waiter sleeps between two exit polls of its child.
+pub const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const TASKKILL: &str = "taskkill";
 pub const TASKKILL_FLAGS: [&str; 3] = ["/T", "/F", "/PID"];
 pub const POWERSHELL: &str = "powershell";

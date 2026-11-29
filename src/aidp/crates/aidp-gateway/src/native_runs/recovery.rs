@@ -22,7 +22,7 @@ pub fn resume_all(manager: &Arc<NativeRunManager>) -> usize {
     let Ok(database) = manager.deps().database() else {
         return 0;
     };
-    let open = match aidp_core::run::list(
+    let open = match aidp_core::run::list_summaries(
         &database,
         &aidp_core::models::run_record::RunFilter {
             only_open: true,
@@ -37,7 +37,7 @@ pub fn resume_all(manager: &Arc<NativeRunManager>) -> usize {
         }
     };
     for record in open {
-        let run_id = record.state.run_id;
+        let run_id = record.run_id;
         let store = match RunStore::open(&database, &run_id) {
             Ok(store) => store,
             Err(error) => {

@@ -1,9 +1,8 @@
 use super::CommandOutput;
 use crate::args::SkillsOp;
-use crate::ctx::Ctx;
+use crate::ctx::{home_path, provider_layout, Ctx};
 
 const SKILL_MANIFEST: &str = "SKILL.md";
-const USER_SKILLS_RELATIVE: &str = ".claude/skills";
 const USER_SKILLS_DEPTH: usize = 2;
 
 pub fn run(ctx: &Ctx, op: SkillsOp) -> anyhow::Result<CommandOutput> {
@@ -24,8 +23,7 @@ fn resolve_skill(name: &str) -> anyhow::Result<CommandOutput> {
 
 fn list_skills(ctx: &Ctx) -> anyhow::Result<CommandOutput> {
     let mut out = vec![];
-    if let Some(home) = &ctx.home {
-        let root = home.join(USER_SKILLS_RELATIVE);
+    if let Some(root) = home_path(ctx, provider_layout().skills_dir) {
         if root.exists() {
             for entry in walkdir::WalkDir::new(&root)
                 .max_depth(USER_SKILLS_DEPTH)

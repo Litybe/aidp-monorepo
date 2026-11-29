@@ -1,0 +1,9 @@
+pub const PROMPT_TOOL_FLAG: &str = "--permission-prompt-tool";
+pub const STDIO: &str = "stdio";
+pub const INVALID_REQUEST: &str = "Claude permission request is no longer pending";
+pub const MODE_DEFAULT: &str = "default";
+pub const MODE_ACCEPT_EDITS: &str = "acceptEdits";
+pub const MODE_PLAN: &str = "plan";
+pub const MODE_BYPASS: &str = "bypassPermissions";
+pub const MODE_DONT_ASK: &str = "dontAsk";
+pub const MODE_AUTO: &str = "auto";

@@ -2,13 +2,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use aidp_agents::{AgentControl, AgentError, ExitReason};
+use aidp_agents::{AgentControl, AgentError, AgentImage, ExitReason};
+
+/// What a scripted agent does with each message it receives.
+pub(crate) type MessageHook = Box<dyn Fn(&str) + Send + Sync>;
 
 /// Controls of a scripted agent: cancel flag and worker thread.
 pub(crate) struct FakeControl {
     pub(crate) cancelled: Arc<AtomicBool>,
     pub(crate) worker: Mutex<Option<JoinHandle<ExitReason>>>,
     pub(crate) outcome: Mutex<Option<ExitReason>>,
+    pub(crate) on_message: Option<MessageHook>,
+    pub(crate) messages: Arc<Mutex<Vec<String>>>,
 }
 
 impl AgentControl for FakeControl {
@@ -18,6 +23,21 @@ impl AgentControl for FakeControl {
     }
 
     fn reply_permission(&self, _id: &str, _allow: bool) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    fn send_message(&self, text: &str, _images: &[AgentImage]) -> Result<(), AgentError> {
+        self.messages
+            .lock()
+            .expect("messages lock")
+            .push(text.to_string());
+        if let Some(on_message) = &self.on_message {
+            on_message(text);
+        }
+        Ok(())
+    }
+
+    fn close_input(&self) -> Result<(), AgentError> {
         Ok(())
     }
 

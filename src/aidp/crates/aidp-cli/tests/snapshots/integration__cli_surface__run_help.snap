@@ -16,7 +16,7 @@ Commands:
   reconcile      Fold a Workflow result file (`--from`) back into run-state. Exits 0 even with scope_violations; exits 4 (policy refusal) on a vault leak
   plan-exec      Write the typed execution plan of a run to `execution-plan.json` and print its path
   record-resume  Persist resume state: Workflow runId, approved gates, `--pending-gate`, `--crossed-boundary`, or `--from-result`; explicit flags win over the file
-  stage-tokens   Read a sub-agent's token usage from the Claude projects directory
+  stage-tokens   Read a sub-agent's token usage from the provider transcripts directory
   verify         Replay verify_outputs over a run's declared outputs: annotation only, exits 0. `--stage` restricts to one stage
   help           Print this message or the help of the given subcommand(s)
 

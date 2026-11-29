@@ -1,0 +1,7 @@
+version: 1
+rules:
+  - purpose: "The AI reviewer approves when its review passes."
+    paths: ["**"]
+    verdict: { ai_review: comments, seats: 1 }
+    override:
+      - { if: "claude/code_review = pass", verdict: { ai_review: approves, seats: 1 } }

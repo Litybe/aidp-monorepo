@@ -140,12 +140,14 @@ fn start_body_includes_context_from() {
         permission_mode: None,
         model: None,
         effort: None,
+        provider: Some("free".to_string()),
         max_budget_usd: None,
         context_from: Some("sess-abc".to_string()),
         keep_open: false,
         workspace: None,
     });
     assert_eq!(with_context["contextFrom"], json!("sess-abc"));
+    assert_eq!(with_context["provider"], json!("free"));
 
     // client.rs keeps every optional key present in the body (the daemon
     // ignores nulls — see maxBudgetUsd/permissionMode/model/effort above)
@@ -160,6 +162,7 @@ fn start_body_includes_context_from() {
         permission_mode: None,
         model: None,
         effort: None,
+        provider: None,
         max_budget_usd: None,
         context_from: None,
         keep_open: false,
@@ -167,6 +170,7 @@ fn start_body_includes_context_from() {
     });
     assert_eq!(without_context["contextFrom"], Value::Null);
     assert_eq!(without_context["workspace"], Value::Null);
+    assert_eq!(without_context["provider"], Value::Null);
 }
 
 #[test]
@@ -180,6 +184,7 @@ fn start_body_carries_workspace() {
         permission_mode: None,
         model: None,
         effort: None,
+        provider: None,
         max_budget_usd: None,
         context_from: None,
         keep_open: false,

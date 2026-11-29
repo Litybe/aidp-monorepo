@@ -17,7 +17,8 @@ pub struct NativeRunView {
     pub reason: Option<String>,
     pub workspace: PathBuf,
     pub run_dir: PathBuf,
-    /// The launch request, kept so a restart relaunches with the same settings.
+    /// The launch request, kept so a restart relaunches with the same settings; empty once the run's detail is purged.
+    #[serde(default)]
     pub request: StartNativeRun,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_gate: Option<String>,
@@ -37,6 +38,9 @@ pub struct NativeRunView {
     /// Decisions stages escalated to a human.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub escalations: Vec<Escalation>,
+    /// True once the detail of the final run was purged: only its summary, stages and costs remain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detail_purged: bool,
 }
 
 impl NativeRunView {
@@ -45,14 +49,19 @@ impl NativeRunView {
         self.stages.iter().find(|row| row.name == name)
     }
 
-    /// The row named `name`, appended as pending when absent (plan tasks and shards).
-    pub fn stage_or_insert(&mut self, name: &str) -> &mut NativeStageView {
+    /// The position of the row named `name`, appended as pending when absent (plan tasks and shards).
+    pub fn stage_position_or_insert(&mut self, name: &str) -> usize {
         if let Some(position) = self.stages.iter().position(|row| row.name == name) {
-            return &mut self.stages[position];
+            return position;
         }
         self.stages.push(NativeStageView::pending(name));
-        let last = self.stages.len() - 1;
-        &mut self.stages[last]
+        self.stages.len() - 1
+    }
+
+    /// The row named `name`, appended as pending when absent.
+    pub fn stage_or_insert(&mut self, name: &str) -> &mut NativeStageView {
+        let position = self.stage_position_or_insert(name);
+        &mut self.stages[position]
     }
 
     /// Every session id of the run, in launch order.

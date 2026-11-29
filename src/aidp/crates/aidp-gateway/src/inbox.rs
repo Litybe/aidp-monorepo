@@ -108,9 +108,9 @@ pub fn build_inbox(
 ) -> Vec<InboxEntry> {
     let mut entries: Vec<InboxEntry> = Vec::new();
 
-    // gate: running session with a pending question.
+    // gate: session waiting for the user.
     for s in sessions {
-        if s.status == SessionStatus::Running && s.pending_question.is_some() {
+        if s.status == SessionStatus::WaitingUser && s.pending_question.is_some() {
             entries.push(InboxEntry {
                 kind: "gate".to_string(),
                 action: "reply".to_string(),

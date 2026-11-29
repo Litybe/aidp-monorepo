@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentEvent, AgentHandle, AgentProvider, AgentSpec, Capabilities};
+use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities};
+use aidp_provider_claude::claude_stream::ClaudeStreamNormalizer;
 use aidp_testkit::fake_provider::FakeProvider;
 use aidp_testkit::fake_provider_script::FakeScript;
 use serde_json::Value;
@@ -31,7 +32,7 @@ const STREAM: &str = include_str!("../fixtures/fake_provider/stream.jsonl");
 const SUMMARY: &str = "Scripted reply.";
 const OUTPUT_CONTENT: &str = "scripted output\n";
 const HANG: Duration = Duration::from_secs(600);
-const BYPASS_MODE: &str = "bypassPermissions";
+const BYPASS_MODE: &str = "bypass";
 const PERMISSION_MODE_FIELD: &str = "permissionMode";
 
 #[path = "behaviour.rs"]
@@ -52,6 +53,8 @@ type Decide = dyn Fn(&Call) -> Behaviour + Send + Sync;
 
 /// Provider that plays [`Behaviour`] per launch and records every [`Call`].
 pub struct ScriptedProvider {
+    id: String,
+    me: Weak<ScriptedProvider>,
     decide: Box<Decide>,
     plan_json: Option<String>,
     plans_by_label: BTreeMap<String, String>,
@@ -65,7 +68,19 @@ impl ScriptedProvider {
         plan_json: Option<&str>,
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Arc::new(ScriptedProvider {
+        Self::named(PROVIDER_ID, plan_json, decide)
+    }
+
+    /// Like [`ScriptedProvider::new`], reporting `id` as its provider id.
+    #[allow(dead_code)]
+    pub fn named(
+        id: &str,
+        plan_json: Option<&str>,
+        decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| ScriptedProvider {
+            id: id.to_string(),
+            me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
             plans_by_label: BTreeMap::new(),
@@ -88,7 +103,9 @@ impl ScriptedProvider {
         plans_by_label: &[(&str, &str)],
         decide: impl Fn(&Call) -> Behaviour + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Arc::new(ScriptedProvider {
+        Arc::new_cyclic(|me| ScriptedProvider {
+            id: PROVIDER_ID.to_string(),
+            me: me.clone(),
             decide: Box::new(decide),
             plan_json: plan_json.map(str::to_string),
             plans_by_label: plans_by_label
@@ -170,38 +187,48 @@ impl ScriptedProvider {
 
 impl AgentProvider for ScriptedProvider {
     fn id(&self) -> &str {
-        PROVIDER_ID
+        &self.id
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities {
+            resume: true,
+            ..Capabilities::default()
+        }
     }
 
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
-        let call = self.record(&spec.prompt);
-        let mut behaviour = (self.decide)(&call);
-        let asked = spec.extra_args.first().cloned().unwrap_or_default();
-        let refusal = self
-            .refusal
-            .lock()
-            .expect("refusal lock")
-            .clone()
-            .filter(|refusal| !refusal.bypass_only || asked == BYPASS_MODE);
-        let reported = refusal.map_or(asked.clone(), |refusal| refusal.shown);
-        behaviour.hang |= reported != asked && asked == BYPASS_MODE;
-        FakeProvider::new(self.script_for(&call, &behaviour, &reported)).start(spec)
+        let provider = self.me.upgrade().expect("the provider outlives its agents");
+        let asked = spec.permission_mode.as_wire_str().to_string();
+        FakeProvider::new(FakeScript::new()).start_on_prompt(spec, move |prompt| {
+            let call = provider.record(prompt);
+            let mut behaviour = (provider.decide)(&call);
+            let refusal = provider
+                .refusal
+                .lock()
+                .expect("refusal lock")
+                .clone()
+                .filter(|refusal| !refusal.bypass_only || asked == BYPASS_MODE);
+            let reported = refusal.map_or(asked.clone(), |refusal| refusal.shown);
+            behaviour.hang |= reported != asked && asked == BYPASS_MODE;
+            provider.script_for(&call, &behaviour, &reported)
+        })
     }
 }
 
 /// The init, assistant and result messages of a Claude session, which the session manager reads.
 /// The init message reports `reported_mode` as the permission mode of the session.
 fn stream_script(reported_mode: &str) -> FakeScript {
+    let mut normalizer = ClaudeStreamNormalizer::default();
     STREAM.lines().fold(FakeScript::new(), |script, line| {
         let mut message: Value = serde_json::from_str(line).expect("stream line is json");
         if message.get("subtype").and_then(Value::as_str) == Some("init") {
             message[PERMISSION_MODE_FIELD] = Value::from(reported_mode);
         }
-        script.emit(AgentEvent::Raw(message))
+        normalizer
+            .events_for_line(&message.to_string())
+            .into_iter()
+            .fold(script, FakeScript::emit)
     })
 }
 

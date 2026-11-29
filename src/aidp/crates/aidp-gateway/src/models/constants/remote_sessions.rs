@@ -1,9 +1,5 @@
-//! Arguments, markers and limits of the `claude remote-control` servers and repo cloning.
+//! Limits of the remote-control servers and the repo cloning constants.
 
-pub const REMOTE_CONTROL_ARG: &str = "remote-control";
-pub const NAME_FLAG: &str = "--name";
-pub const URL_SCHEME: &str = "https://";
-pub const URL_HOST_MARKER: &str = "claude.ai";
 pub const KEPT_OUTPUT_LINES: usize = 5;
 pub const ERROR_LINE_SEPARATOR: &str = "\n";
 pub const REMOTE_SESSION_NOT_FOUND: &str = "remote session not found";

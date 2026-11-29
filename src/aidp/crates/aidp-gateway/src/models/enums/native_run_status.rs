@@ -33,4 +33,33 @@ impl NativeRunStatus {
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Done | Self::Failed | Self::Cancelled)
     }
+
+    /// Every status, in code order.
+    pub const ALL: [NativeRunStatus; 7] = [
+        Self::Pending,
+        Self::Running,
+        Self::WaitingGate,
+        Self::Paused,
+        Self::Done,
+        Self::Failed,
+        Self::Cancelled,
+    ];
+
+    /// The stable journal number of this status; never renumber.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Pending => 1,
+            Self::Running => 2,
+            Self::WaitingGate => 3,
+            Self::Paused => 4,
+            Self::Done => 5,
+            Self::Failed => 6,
+            Self::Cancelled => 7,
+        }
+    }
+
+    /// The status journaled under `code`, if any.
+    pub fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.code() == code)
+    }
 }

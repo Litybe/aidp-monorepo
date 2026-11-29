@@ -321,6 +321,42 @@ fn a_closed_issue_cancels_a_waiting_mirror_and_finishes_one_in_review() {
 }
 
 #[test]
+fn a_purged_mirror_is_skipped_by_the_sync_even_when_its_issue_is_open_again() {
+    let workspace = vault("gh-purged");
+    let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1", &["dev", "aidp:ready"])]);
+    run(&workspace, &port);
+    port.close(1);
+    run(&workspace, &port);
+    let store = TicketStore::open(workspace.path()).unwrap();
+    store
+        .database()
+        .write(|transaction| {
+            transaction.execute("UPDATE tickets SET archived = 1 WHERE key = 'GH-1'", [])?;
+            transaction.execute(
+                "UPDATE tickets SET archived_at_ms = 1 WHERE key = 'GH-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        crate::ticket_purge::purge_details(store.database(), i64::MAX, 10).unwrap(),
+        1
+    );
+    port.closed.lock().unwrap().clear();
+    *port.open.lock().unwrap() = vec![issue(1, "Dash", "CA-1 new text", &["dev", "aidp:ready"])];
+
+    let report = run(&workspace, &port);
+
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!((report.updated, report.unchanged), (0, 1));
+    let (ticket, body) = get(&workspace, "GH-1");
+    assert_eq!(ticket.status, Status::Cancelled);
+    assert!(body.is_empty());
+    assert!(port.comments.lock().unwrap().is_empty());
+}
+
+#[test]
 fn local_notes_survive_an_update() {
     let workspace = vault("gh-notes");
     let port = FakeGithub::with_open(vec![issue(1, "Dash", "CA-1 v1", &["dev", "aidp:ready"])]);

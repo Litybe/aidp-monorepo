@@ -1,6 +1,7 @@
 use super::*;
+use crate::models::constants::ai_reviewer::DEFAULT_DIFF_CHECK;
 use crate::models::enums::FileChange;
-use crate::models::ChangedFile;
+use crate::models::{AiReviewer, ChangedFile, FileCounts};
 
 const AUTHOR: &str = "ana-acme";
 const REVIEW: &str = "claude/code_review";
@@ -34,6 +35,7 @@ fn facts() -> PullRequestFacts {
 fn answer(text: &str, facts: &PullRequestFacts) -> ConditionAnswer {
     let scope = ConditionScope {
         facts,
+        reviewer: &AiReviewer::default(),
         pull_request: FileCounts::of(facts.files.iter()),
         rule: FileCounts {
             changed: 2,
@@ -116,7 +118,7 @@ fn claude_diff_is_ordered_and_a_number_answer_compares_as_a_number() {
     let mut facts = facts();
     facts
         .classifiers
-        .insert(CLASSIFIER_DIFF.to_string(), "trivial".to_string());
+        .insert(DEFAULT_DIFF_CHECK.to_string(), "trivial".to_string());
     facts.classifiers.insert(RISK.to_string(), "3".to_string());
     assert_eq!(
         answer("claude/diff <= same_intent", &facts),
@@ -154,4 +156,24 @@ fn refuses_malformed_conditions() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn the_diff_check_of_the_reviewer_is_ordered() {
+    let mut facts = PullRequestFacts::default();
+    facts
+        .classifiers
+        .insert("gamma/diff".to_string(), "trivial".to_string());
+    let reviewer = AiReviewer {
+        diff_check: "gamma/diff".to_string(),
+        ..AiReviewer::default()
+    };
+    let scope = ConditionScope {
+        facts: &facts,
+        reviewer: &reviewer,
+        pull_request: FileCounts::default(),
+        rule: FileCounts::default(),
+    };
+    let condition = parse_condition("gamma/diff <= same_intent").expect("parses");
+    assert_eq!(scope.answer(&condition), ConditionAnswer::True);
 }

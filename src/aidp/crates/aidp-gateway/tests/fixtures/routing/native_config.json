@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "alpha": {},
+    "beta": {}
+  },
+  "routing": {
+    "default": ["beta"],
+    "rules": [
+      { "name": "analysis", "when": { "roles": ["analyzer"], "kinds": ["stage"] }, "use": ["alpha", "beta"] }
+    ]
+  }
+}

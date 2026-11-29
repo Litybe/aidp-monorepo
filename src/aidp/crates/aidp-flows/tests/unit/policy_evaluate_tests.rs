@@ -1,10 +1,14 @@
 use super::*;
+use crate::models::constants::ai_reviewer::{
+    DEFAULT_CODE_REVIEW_CHECK, DEFAULT_DIFF_CHECK, LEGACY_POLICY_FILE_NAMES,
+    LEGACY_PROTECTED_PATTERNS,
+};
 use crate::models::constants::policy::{
-    CLASSIFIER_CODE_REVIEW, CODE_REVIEW_FAIL, CODE_REVIEW_PASS,
+    CODE_REVIEW_FAIL, CODE_REVIEW_PASS, PEOPLE_HUMANS, POLICY_FILE_NAMES, PROTECTED_PATTERNS,
 };
 use crate::models::enums::FileChange;
 use crate::models::PolicyAccount;
-use crate::policy::parse_policy;
+use crate::policy::{admits, parse_policy};
 
 const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
 const SOLO: &str = include_str!("../fixtures/policy/solo.yaml");
@@ -16,6 +20,37 @@ const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
 const AUTHOR: &str = "ana-acme";
 const REVIEWER: &str = "ben-acme";
 const CODE_FILE: &str = "Assets/Scripts/Player.cs";
+const APPROVED: &str = "Approved by Claude";
+const PASSED: &str = "Passed; no approval from Claude";
+const WAITING: &str = "(observe mode) Waiting on human review (1/2)";
+const BLOCKED: &str = "Blocked by policy";
+const NO_RESULT: &str = "A classifier had no result";
+const OBSERVED_APPROVED: &str = "(observe mode) Approved by Claude";
+const LEGACY_APPROVES_KEY: &str = "claude_approves";
+const LEGACY_RULE_KEY: &str = "claude";
+const REVIEW_CHECK: &str = "claude/code_review";
+const DIFF_CHECK: &str = "claude/diff";
+const POLICY_FILES: [&str; 2] = [".claude/approvals.yml", ".claude/approvals.yaml"];
+const NEUTRAL_POLICY_FILES: [&str; 2] = [".aidp/approvals.yml", ".aidp/approvals.yaml"];
+const NEUTRAL_PROTECTED: [&str; 5] = [
+    ".aidp/approvals.yml",
+    ".aidp/approvals.yaml",
+    "**/.aidp/approvals.yml",
+    "**/.aidp/approvals.yaml",
+    ".aidp/classifiers/**",
+];
+const PROTECTED: [&str; 10] = [
+    ".claude/approvals.yml",
+    ".claude/approvals.yaml",
+    "**/.claude/approvals.yml",
+    "**/.claude/approvals.yaml",
+    ".claude/classifiers/**",
+    "REVIEW.md",
+    ".gitmodules",
+    ".gitattributes",
+    "CODEOWNERS",
+    "**/CODEOWNERS",
+];
 
 fn facts(paths: &[&str], review: Option<&str>) -> PullRequestFacts {
     PullRequestFacts {
@@ -32,24 +67,28 @@ fn facts(paths: &[&str], review: Option<&str>) -> PullRequestFacts {
         approved_by: Vec::new(),
         base: "main".to_string(),
         classifiers: review
-            .map(|answer| (CLASSIFIER_CODE_REVIEW.to_string(), answer.to_string()))
+            .map(|answer| (DEFAULT_CODE_REVIEW_CHECK.to_string(), answer.to_string()))
             .into_iter()
             .collect(),
     }
 }
 
 fn decide(policy: &str, facts: &PullRequestFacts) -> PolicyDecision {
-    evaluate(&parse_policy(policy).expect("policy parses"), facts)
+    evaluate(
+        &parse_policy(policy).expect("policy parses"),
+        facts,
+        &AiReviewer::default(),
+    )
 }
 
 #[test]
 fn solo_policy_merges_on_a_passing_review() {
     let decision = decide(SOLO, &facts(&[CODE_FILE], Some(CODE_REVIEW_PASS)));
     assert_eq!(decision.check, PolicyCheck::Pass);
-    assert!(decision.claude_approves);
+    assert!(decision.ai_reviewer_approves);
     assert!(decision.auto_merge);
     assert_eq!(decision.mode, PolicyMode::Enforce);
-    assert_eq!(decision.title, TITLE_APPROVED);
+    assert_eq!(decision.title, APPROVED);
     assert_eq!(decision.seats[0].filled, 1);
 }
 
@@ -58,9 +97,9 @@ fn solo_policy_never_merges_on_a_failing_or_missing_review() {
     for review in [Some(CODE_REVIEW_FAIL), None] {
         let decision = decide(SOLO, &facts(&[CODE_FILE], review));
         assert_eq!(decision.check, PolicyCheck::Pass, "{review:?}");
-        assert!(!decision.claude_approves, "{review:?}");
+        assert!(!decision.ai_reviewer_approves, "{review:?}");
         assert!(!decision.auto_merge, "{review:?}");
-        assert_eq!(decision.title, TITLE_PASSED_NO_APPROVAL);
+        assert_eq!(decision.title, PASSED);
     }
 }
 
@@ -69,7 +108,7 @@ fn the_strictest_rule_wins_on_a_sensitive_path() {
     let paths = [CODE_FILE, ".github/workflows/pr-checks.yml"];
     let decision = decide(SOLO, &facts(&paths, Some(CODE_REVIEW_PASS)));
     assert!(!decision.auto_merge);
-    assert_eq!(decision.rules[1].claude, Some(ClaudeVerdict::Comments));
+    assert_eq!(decision.rules[1].ai_review, Some(AiReviewVerdict::Comments));
     let excluded = decide(
         SOLO,
         &facts(&[".claude/BIBLE/01_canon/a.md"], Some(CODE_REVIEW_PASS)),
@@ -84,15 +123,36 @@ fn a_protected_file_is_never_approved_by_claude() {
     for path in [
         ".claude/approvals.yaml",
         "svc/.claude/approvals.yml",
+        ".aidp/approvals.yml",
         "REVIEW.md",
         "docs/CODEOWNERS",
     ] {
         let decision = decide(policy, &facts(&[path], None));
         assert_eq!(decision.check, PolicyCheck::Pass);
-        assert!(!decision.claude_approves, "{path}");
+        assert!(!decision.ai_reviewer_approves, "{path}");
         assert_eq!(decision.protected, vec![path.to_string()]);
     }
     assert!(decide(policy, &facts(&[CODE_FILE], None)).auto_merge);
+}
+
+#[test]
+fn the_neutral_policy_and_classifier_paths_are_protected_like_the_legacy_ones() {
+    let policy = "version: 1\nrules:\n  - { purpose: \"p\", paths: [\"**\"], verdict: { ai_review: approves, seats: 0 } }\n";
+    let pairs = [
+        (".claude/approvals.yml", ".aidp/approvals.yml"),
+        (".claude/approvals.yaml", ".aidp/approvals.yaml"),
+        ("svc/.claude/approvals.yml", "svc/.aidp/approvals.yml"),
+        ("a/b/.claude/approvals.yaml", "a/b/.aidp/approvals.yaml"),
+        (".claude/classifiers/x", ".aidp/classifiers/x"),
+    ];
+    for (legacy, neutral) in pairs {
+        for path in [legacy, neutral] {
+            let decision = decide(policy, &facts(&[CODE_FILE, path], None));
+            assert!(!decision.ai_reviewer_approves, "{path}");
+            assert!(!decision.auto_merge, "{path}");
+            assert_eq!(decision.protected, vec![path.to_string()], "{path}");
+        }
+    }
 }
 
 #[test]
@@ -101,19 +161,16 @@ fn observe_mode_reports_and_never_merges() {
     facts.approved_by = vec![PolicyAccount::new(REVIEWER, false)];
     let decision = decide(STARTER, &facts);
     assert_eq!(decision.mode, PolicyMode::Observe);
-    assert!(decision.claude_approves);
+    assert!(decision.ai_reviewer_approves);
     assert!(!decision.auto_merge);
-    assert_eq!(
-        decision.title,
-        format!("{TITLE_OBSERVE_PREFIX}{TITLE_APPROVED}")
-    );
+    assert_eq!(decision.title, format!("{TITLE_OBSERVE_PREFIX}{APPROVED}"));
 }
 
 #[test]
 fn a_rule_in_observe_mode_holds_the_merge_only_when_it_applies() {
     assert!(decide(RULE_OBSERVE, &facts(&["src/a.rs"], None)).auto_merge);
     let mixed = decide(RULE_OBSERVE, &facts(&["src/a.rs", "docs/a.md"], None));
-    assert!(mixed.claude_approves);
+    assert!(mixed.ai_reviewer_approves);
     assert!(!mixed.auto_merge);
     assert_eq!(mixed.mode, PolicyMode::Observe);
 }
@@ -155,7 +212,7 @@ fn a_set_that_excludes_authors_needs_someone_else() {
     reviewed.approved_by = vec![PolicyAccount::new(REVIEWER, false)];
     let decision = decide(OUTSIDER, &reviewed);
     assert_eq!(decision.check, PolicyCheck::Pass);
-    assert!(!decision.claude_approves);
+    assert!(!decision.ai_reviewer_approves);
 }
 
 #[test]
@@ -182,7 +239,7 @@ fn rule_conditions_pick_the_rules_that_apply() {
     assert!(!large.auto_merge);
     let small = decide(CONDITIONS, &facts(&["a"], None));
     assert_eq!(small.check, PolicyCheck::Pass);
-    assert!(!small.claude_approves);
+    assert!(!small.ai_reviewer_approves);
     assert_eq!(small.rules[0].note.as_deref(), Some(NOTE_CONDITION_FALSE));
     assert_eq!(small.rules[1].note.as_deref(), Some(NOTE_CONDITION_FALSE));
 }
@@ -205,16 +262,16 @@ fn a_rule_condition_with_no_classifier_result_fails_the_check() {
         &facts(&[CODE_FILE], Some(CODE_REVIEW_FAIL)),
     );
     assert_eq!(failed.uncovered, vec![CODE_FILE.to_string()]);
-    assert!(!failed.claude_approves);
+    assert!(!failed.ai_reviewer_approves);
 }
 
 #[test]
 fn an_uncovered_file_or_an_empty_pull_request_is_not_approved() {
     let partial = decide(RULE_OBSERVE, &facts(&["src/a.rs", "README.md"], None));
     assert_eq!(partial.uncovered, vec!["README.md".to_string()]);
-    assert!(!partial.claude_approves);
+    assert!(!partial.ai_reviewer_approves);
     let empty = decide(SOLO, &facts(&[], Some(CODE_REVIEW_PASS)));
-    assert!(!empty.claude_approves);
+    assert!(!empty.ai_reviewer_approves);
     assert_eq!(empty.rules[0].note.as_deref(), Some(NOTE_NO_FILE));
 }
 
@@ -226,4 +283,83 @@ fn the_decision_serializes_in_snake_case() {
     assert_eq!(json["mode"], "enforce");
     assert_eq!(json["auto_merge"], true);
     assert_eq!(json["rules"][0]["claude"], "approves");
+}
+
+#[test]
+fn titles_and_the_legacy_keys_are_pinned() {
+    let approved = decide(SOLO, &facts(&[CODE_FILE], Some(CODE_REVIEW_PASS)));
+    assert_eq!(approved.title, APPROVED);
+    assert_eq!(decide(SOLO, &facts(&[CODE_FILE], None)).title, PASSED);
+    let observed = decide(STARTER, &facts(&[CODE_FILE], Some(CODE_REVIEW_PASS)));
+    assert_eq!(observed.title, OBSERVED_APPROVED);
+    let waiting = decide(STARTER, &facts(&[CODE_FILE], Some(CODE_REVIEW_FAIL)));
+    assert_eq!(waiting.title, WAITING);
+    assert_eq!(
+        decide(CONDITIONS, &facts(&["a", "b", "c"], None)).title,
+        BLOCKED
+    );
+    assert_eq!(
+        decide(RULE_CLASSIFIER, &facts(&[CODE_FILE], None)).title,
+        NO_RESULT
+    );
+    let json = serde_json::to_value(&approved).expect("serializes");
+    assert_eq!(json[LEGACY_APPROVES_KEY], true);
+    assert_eq!(json["ai_reviewer_approves"], true);
+    assert_eq!(json["rules"][0]["ai_review"], "approves");
+    assert_eq!(json["rules"][0][LEGACY_RULE_KEY], "approves");
+}
+
+#[test]
+fn the_default_names_and_paths_are_pinned() {
+    assert_eq!(DEFAULT_CODE_REVIEW_CHECK, REVIEW_CHECK);
+    assert_eq!(DEFAULT_DIFF_CHECK, DIFF_CHECK);
+    assert_eq!(LEGACY_POLICY_FILE_NAMES, POLICY_FILES);
+    assert_eq!(POLICY_FILE_NAMES, NEUTRAL_POLICY_FILES);
+    assert_eq!(PROTECTED_PATTERNS[..5], NEUTRAL_PROTECTED);
+    assert_eq!(PROTECTED_PATTERNS[5..], PROTECTED[5..]);
+    assert_eq!(LEGACY_PROTECTED_PATTERNS, PROTECTED[..5]);
+}
+
+fn other_reviewer() -> AiReviewer {
+    AiReviewer {
+        logins: vec!["gpt-review".to_string()],
+        name: "Gamma".to_string(),
+        code_review_check: "gamma/review".to_string(),
+        diff_check: "gamma/diff".to_string(),
+    }
+}
+
+#[test]
+fn another_reviewer_name_is_substituted_in_the_titles() {
+    let mut passing = facts(&[CODE_FILE], None);
+    passing
+        .classifiers
+        .insert("gamma/review".to_string(), CODE_REVIEW_PASS.to_string());
+    let policy = parse_policy(&SOLO.replace(DEFAULT_CODE_REVIEW_CHECK, "gamma/review"))
+        .expect("policy parses");
+    let reviewer = other_reviewer();
+    assert_eq!(
+        evaluate(&policy, &passing, &reviewer).title,
+        "Approved by Gamma"
+    );
+    let missing = evaluate(&policy, &facts(&[CODE_FILE], None), &reviewer);
+    assert_eq!(missing.title, "Passed; no approval from Gamma");
+}
+
+#[test]
+fn another_reviewer_login_is_never_a_human_seat() {
+    let humans = vec![PEOPLE_HUMANS.to_string()];
+    let account = PolicyAccount::new("GPT-Review", false);
+    assert!(!admits(
+        &humans,
+        &account,
+        &facts(&[], None),
+        &other_reviewer()
+    ));
+    assert!(admits(
+        &humans,
+        &account,
+        &facts(&[], None),
+        &AiReviewer::default()
+    ));
 }

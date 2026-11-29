@@ -2,7 +2,6 @@
 //! Matches on the run id captured from the session stream, by primary key in the state database.
 
 use crate::models::constants::run_event::EVENT_TICKET_KEY;
-use crate::models::enums::SessionStatus;
 use crate::models::{AidpCommand, CurrentGate};
 use aidp_core::models::run_state::{RunState, StageStatus};
 use aidp_core::run::{read_resume_anchor, ResumeAnchor, WORKFLOW_RESULT_FILE};
@@ -471,7 +470,10 @@ fn negative_cache_ttl(misses: u32) -> Duration {
 
 /// Sleep up to `total`, waking every ~200ms to check the shutdown flag.
 /// Returns false when interrupted, true when the full duration elapsed.
-fn sleep_unless_stopped(shutdown: &crate::shutdown::Shutdown, total: std::time::Duration) -> bool {
+pub(crate) fn sleep_unless_stopped(
+    shutdown: &crate::shutdown::Shutdown,
+    total: std::time::Duration,
+) -> bool {
     let mut elapsed = std::time::Duration::ZERO;
     let slice = std::time::Duration::from_millis(200);
     while elapsed < total {
@@ -518,7 +520,7 @@ fn watch_running_sessions(
     cache: &mut HashMap<String, WatchState>,
     misses: &mut HashMap<String, NegativeEntry>,
 ) {
-    let running = sessions.list(Some(SessionStatus::Running), None, 0);
+    let running = sessions.live();
     let running_ids: std::collections::HashSet<String> =
         running.iter().map(|record| record.id.clone()).collect();
     cache.retain(|id, _| running_ids.contains(id));

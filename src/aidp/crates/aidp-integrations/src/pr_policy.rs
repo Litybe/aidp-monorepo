@@ -15,6 +15,7 @@ use crate::models::constants::pr_policy::{
 };
 use crate::models::pr_policy_inputs::PrPolicyInputs;
 use crate::IntegrationError;
+use aidp_flows::models::constants::ai_reviewer::LEGACY_POLICY_FILE_NAMES;
 use aidp_flows::models::constants::policy::POLICY_FILE_NAMES;
 use aidp_flows::models::enums::FileChange;
 use aidp_flows::models::{ChangedFile, PolicyAccount, PullRequestFacts};
@@ -177,20 +178,34 @@ fn is_not_found(message: &str) -> bool {
     message.contains(NOT_FOUND_MARKER)
 }
 
-/// Reads the policy file of `branch`: the first of the known names that exists.
-fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, IntegrationError> {
-    for path in POLICY_FILE_NAMES {
+/// Reads the first of `names` that exists on `branch`.
+fn first_policy(
+    slug: &str,
+    branch: &str,
+    names: &[&'static str],
+) -> Result<Option<(&'static str, String)>, IntegrationError> {
+    for path in names {
         let endpoint = format!("repos/{slug}/contents/{path}?ref={branch}");
         match gh_stdout(
             POLICY_LABEL,
             &[API_COMMAND, HEADER_FLAG, RAW_ACCEPT_HEADER, &endpoint],
         ) {
-            Ok(text) => return Ok(Some((path.to_string(), text))),
+            Ok(text) => return Ok(Some((path, text))),
             Err(error) if is_not_found(&error.to_string()) => {}
             Err(error) => return Err(upstream(error)),
         }
     }
     Ok(None)
+}
+
+/// Reads the policy file of `branch`: the neutral names first, then the legacy ones. A neutral
+/// file found shadows the legacy location, which is then not read at all.
+fn fetch_policy(slug: &str, branch: &str) -> Result<Option<(String, String)>, IntegrationError> {
+    let found = match first_policy(slug, branch, &POLICY_FILE_NAMES)? {
+        Some(neutral) => Some(neutral),
+        None => first_policy(slug, branch, &LEGACY_POLICY_FILE_NAMES)?,
+    };
+    Ok(found.map(|(path, text)| (path.to_string(), text)))
 }
 
 /// Everything the approvals policy of pull request `pr` is evaluated from.

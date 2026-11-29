@@ -40,6 +40,7 @@ fn empty_yaml_yields_every_default() {
         Duration::from_secs(900)
     );
     assert_eq!(settings.gateway.max_live_sessions(), 32);
+    assert_eq!(settings.gateway.detail_retention_days(), 30);
     assert_eq!(settings.gateway.action_timeout(), Duration::from_secs(300));
     assert_eq!(
         settings.gateway.unity_refresh_timeout(),
@@ -94,10 +95,11 @@ fn one_key_per_section_overrides_only_that_key() {
 #[test]
 fn zero_clamps_to_one() {
     let settings = parse(
-        "network:\n  connect_timeout_seconds: 0\ngateway:\n  max_live_sessions: 0\n  git_push_timeout_seconds: 0\ncaches:\n  swr_max_entries: 0\n  pr_status_ttl_ms: 0\nmemory:\n  busy_timeout_ms: 0\n",
+        "network:\n  connect_timeout_seconds: 0\ngateway:\n  max_live_sessions: 0\n  detail_retention_days: 0\n  git_push_timeout_seconds: 0\ncaches:\n  swr_max_entries: 0\n  pr_status_ttl_ms: 0\nmemory:\n  busy_timeout_ms: 0\n",
     );
     assert_eq!(settings.network.connect_timeout(), Duration::from_secs(2));
     assert_eq!(settings.gateway.max_live_sessions(), 1);
+    assert_eq!(settings.gateway.detail_retention_days(), 0);
     assert_eq!(settings.gateway.git_push_timeout(), Duration::from_secs(5));
     assert_eq!(settings.caches.swr_max_entries(), 1);
     assert_eq!(settings.caches.pr_status_ttl_ms(), 1);
@@ -192,6 +194,8 @@ fn accessors_clamp_to_their_upper_bound() {
     assert_eq!(agent_job.gateway.agent_job_timeout_minutes(), 10_080);
     let days = with("memory", "stale_after_days", "9000000000");
     assert_eq!(days.memory.stale_after_days(), 36_500);
+    let retention = with("gateway", "detail_retention_days", "4000000000");
+    assert_eq!(retention.gateway.detail_retention_days(), 36_500);
     let count = with("gateway", "max_live_sessions", "99999999");
     assert_eq!(count.gateway.max_live_sessions(), 10_000);
     let size = with("memory", "max_file_bytes", &huge);

@@ -1,21 +1,5 @@
-use super::{Engine, MessageRole, SessionEventKind, SessionStatus, StreamMessageType};
+use super::{Engine, SessionEvent, SessionEventKind, SessionStatus};
 use serde_json::json;
-
-#[test]
-fn stream_message_type_user_serializes_to_user() {
-    assert_eq!(
-        serde_json::to_value(StreamMessageType::User).unwrap(),
-        json!("user")
-    );
-}
-
-#[test]
-fn message_role_user_serializes_to_user() {
-    assert_eq!(
-        serde_json::to_value(MessageRole::User).unwrap(),
-        json!("user")
-    );
-}
 
 #[test]
 fn session_event_kind_variants_serialize_to_their_snake_case_string() {
@@ -110,4 +94,46 @@ fn native_reason_texts_cover_isolation_failures() {
         NativeReason::ApplyConflict.to_string(),
         "its changes conflict with the work of an earlier task"
     );
+}
+
+#[test]
+fn session_status_codes_are_pinned() {
+    let pinned = [
+        (SessionStatus::Queued, 1),
+        (SessionStatus::Starting, 2),
+        (SessionStatus::Running, 3),
+        (SessionStatus::WaitingUser, 4),
+        (SessionStatus::Cancelling, 5),
+        (SessionStatus::Done, 6),
+        (SessionStatus::Failed, 7),
+        (SessionStatus::Cancelled, 8),
+        (SessionStatus::Orphaned, 9),
+    ];
+    for (status, code) in pinned {
+        assert_eq!(status.code(), code);
+        assert_eq!(SessionStatus::from_code(code), Some(status));
+    }
+    assert_eq!(SessionStatus::from_code(0), None);
+    assert_eq!(SessionStatus::from_code(10), None);
+}
+
+#[test]
+fn session_event_codes_are_pinned() {
+    let pinned = [
+        (SessionEvent::Launch, 1),
+        (SessionEvent::Started, 2),
+        (SessionEvent::QuestionAsked, 3),
+        (SessionEvent::QuestionAnswered, 4),
+        (SessionEvent::Exited { success: true }, 5),
+        (SessionEvent::Cancel, 6),
+        (SessionEvent::DaemonRestarted { resumable: false }, 7),
+        (SessionEvent::LaunchFailed, 8),
+        (SessionEvent::TurnCompleted, 9),
+    ];
+    for (event, code) in pinned {
+        assert_eq!(event.code(), code);
+        assert_eq!(SessionEvent::tag_of_code(code), Some(event.tag()));
+    }
+    assert_eq!(SessionEvent::tag_of_code(0), None);
+    assert_eq!(SessionEvent::tag_of_code(10), None);
 }

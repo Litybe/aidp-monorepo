@@ -3,14 +3,17 @@ import type { Tone } from '../../components/ui/classes'
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'en attente', tone: 'muted' },
+  starting: { label: 'Démarrage', tone: 'warn' },
   running: { label: 'en cours', tone: 'accent' },
+  waiting_user: { label: 'En attente de réponse', tone: 'warn' },
+  cancelling: { label: 'Annulation…', tone: 'muted' },
   done: { label: 'terminée', tone: 'ok' },
   failed: { label: 'échec', tone: 'danger' },
   cancelled: { label: 'annulée', tone: 'muted' },
   orphaned: { label: 'interrompue', tone: 'warn' },
 }
 
-/** Daemon session status (`running` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
+/** Daemon session status (`queued` | `starting` | `running` | `waiting_user` | `cancelling` | `done` | `failed` | `cancelled` | `orphaned`) as a pill. */
 export function SessionStatusPill({ status }: { status: string }) {
   const known = STATUS[status]
   return (

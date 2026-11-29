@@ -1090,6 +1090,54 @@ fn it_forced_start_during_wait_still_skips_a_busy_project() {
 }
 
 #[test]
+fn it_queue_race_requeue_is_journaled_and_published_with_the_queue_move() {
+    let _claude = stub_claude_bin();
+    let (d, bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("race-events");
+    let _project_ws = TempWorkspace::new("dispatcher-race-events-project");
+    let project = d.projects.add(&_project_ws.path().to_string_lossy());
+    d.sessions
+        .start(StartRequest {
+            project_id: project.id.clone(),
+            engine: Some("v7".to_string()),
+            template_id: Some("dev-force-test".to_string()),
+            origin: Some(Origin {
+                kind: "dispatcher".to_string(),
+                r#ref: Some("OTHER-BUSY".to_string()),
+                label: None,
+            }),
+            ..Default::default()
+        })
+        .expect("occupying start() must succeed");
+    write_force_test_ticket(d.vault_root.as_path(), "RACE-1", &project.name);
+
+    let report = d.tick_local_forced("manual-start", "RACE-1");
+
+    assert_eq!(report["skipped"][0]["reason"], "queue-race", "{report}");
+    let store = TicketStore::open(d.vault_root.as_path()).unwrap();
+    assert_eq!(store.get("RACE-1").unwrap().0.status, Status::Todo);
+    let moves: Vec<_> = ledger::read(d.vault_root.as_path(), Some("RACE-1"), 10)
+        .into_iter()
+        .map(|event| (event.from, event.to))
+        .collect();
+    assert_eq!(
+        moves,
+        vec![
+            (Some(Status::Todo), Status::Queued),
+            (Some(Status::Queued), Status::Todo)
+        ]
+    );
+    let published: Vec<_> = bus
+        .recent(100, 0)
+        .into_iter()
+        .filter(|event| {
+            event["type"] == json!("ticket.status") && event["data"]["key"] == json!("RACE-1")
+        })
+        .map(|event| event["data"]["status"].clone())
+        .collect();
+    assert_eq!(published, vec![json!("queued"), json!("todo")]);
+}
+
+#[test]
 fn it_unrouted_ticket_is_skipped_with_a_stable_reason_and_the_remedy_in_detail() {
     let (d, _bus, _vault_ws, _state_ws, _skill_ws) = dispatcher_waiting_with_template("unrouted");
 

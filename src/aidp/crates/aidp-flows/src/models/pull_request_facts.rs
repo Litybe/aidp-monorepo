@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// What a policy reads about a pull request. `classifiers` holds the answers that exist
-/// (`claude/code_review` to `pass` or `fail`); a missing name has no result.
+/// (the review check of the reviewer to `pass` or `fail`); a missing name has no result.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PullRequestFacts {
     #[serde(default)]

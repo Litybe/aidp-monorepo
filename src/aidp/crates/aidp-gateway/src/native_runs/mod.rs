@@ -28,14 +28,15 @@ use crate::models::agent_heartbeat_request::AgentHeartbeatRequest;
 use crate::models::agent_job_ack::AgentJobAck;
 use crate::models::agent_job_result::AgentJobResult;
 use crate::models::agent_job_summary::AgentJobSummary;
-use crate::models::constants::agent_jobs::{ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
+use crate::models::constants::agent_jobs::{AGENT_JOBS_DIR, ERROR_FOREIGN_JOB, ERROR_NOT_EXTERNAL};
 use crate::models::constants::flow_inputs::INPUT_PROMPT;
 use crate::models::constants::pr_workspace_holder::HOLDER_THREAD_SUFFIX;
+use crate::models::constants::session_sql::SESSION_PURGE_BATCH;
 use crate::models::enums::agent_executor::AgentExecutor;
 use crate::models::enums::native_reason::NativeReason;
 use crate::models::enums::native_run_status::NativeRunStatus;
 use crate::models::enums::native_stage_status::NativeStageStatus;
-use crate::models::enums::{InboxAction, InboxKind};
+use crate::models::enums::{InboxAction, InboxKind, RunMachineEvent};
 use crate::models::native_run_start::StartNativeRun;
 use crate::models::native_run_view::NativeRunView;
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
@@ -50,11 +51,13 @@ use aidp_core::clock::SystemClock;
 use aidp_core::cost::PriceTable;
 use aidp_core::git::{Git, GitCli};
 use aidp_core::id::SystemIdGen;
-use aidp_core::models::run_record::{RunFilter, RunRecord};
+use aidp_core::models::run_record::RunFilter;
 use aidp_core::models::run_state::RunPorts;
+use aidp_core::models::run_summary::RunSummary;
 use aidp_core::pipeline::{self, Pipeline};
 use aidp_core::process_runner::{OsProcessRunner, ProcessRunner};
 use aidp_core::run::{self, INPUT_JIRA_KEY, INPUT_TARGET};
+use aidp_core::usage_reader::NoUsage;
 use aidp_core::vault::Vault;
 use exec_loop::{run_lock_key, RunExec};
 use state::{RunControl, RunStore};
@@ -264,7 +267,9 @@ impl LiveRun {
 
     /// The agent board of the run, loaded from its directory on first use.
     fn open_board(&self) -> anyhow::Result<&agent_board::AgentBoard> {
-        self.control.board.ensure_open(&self.store.run_dir())?;
+        self.control
+            .board
+            .ensure_open(&self.store.run_dir(), crate::time::now_ms())?;
         Ok(&self.control.board)
     }
 
@@ -298,7 +303,7 @@ impl NativeRunManager {
     }
 }
 
-fn view_of(record: &RunRecord) -> Option<NativeRunView> {
+fn view_of(record: &RunSummary) -> Option<NativeRunView> {
     serde_json::from_str(record.native.as_deref()?).ok()
 }
 
@@ -406,6 +411,7 @@ impl NativeRunManager {
             ids: &ids,
             git: git.as_ref(),
             prices: &prices,
+            usage: &NoUsage,
         };
         let mut state = run::init_with_mode(
             &template,
@@ -475,8 +481,12 @@ impl NativeRunManager {
             return Ok(found.clone());
         }
         let database = self.deps.database()?;
-        let store = RunStore::open(&database, run_id)
-            .map_err(|_| not_found(format!("no run `{run_id}`")))?;
+        let store = RunStore::open(&database, run_id).map_err(|error| {
+            match error.downcast_ref::<SessionError>() {
+                Some(SessionError::Conflict(_)) => error,
+                _ => not_found(format!("no run `{run_id}`")),
+            }
+        })?;
         self.register(Arc::new(store))
     }
 
@@ -513,7 +523,7 @@ impl NativeRunManager {
                 if threads::guarded(THREAD_NAME, || exec.run()).is_none() {
                     let _ = live
                         .store
-                        .set_status(NativeRunStatus::Failed, Some(EXECUTOR_PANIC.to_string()));
+                        .transition(RunMachineEvent::Failed, Some(EXECUTOR_PANIC.to_string()));
                 }
                 if let Some(watch) = lock(&watch_for_thread).take() {
                     watch.finish();
@@ -586,7 +596,7 @@ impl NativeRunManager {
             return Some(found.store.view());
         }
         let database = self.deps.database().ok()?;
-        let record = run::find(&database, run_id).ok()??;
+        let record = run::find_summary(&database, run_id).ok()??;
         view_of(&record)
     }
 
@@ -599,7 +609,7 @@ impl NativeRunManager {
             with_native: true,
             ..RunFilter::default()
         };
-        run::list(&database, &filter)
+        run::list_summaries(&database, &filter)
             .unwrap_or_default()
             .iter()
             .filter_map(|record| self.live_or_stored(record))
@@ -614,7 +624,7 @@ impl NativeRunManager {
             return found;
         };
         for record in run::list_unsettled(&database).unwrap_or_default() {
-            let in_memory = lock(&self.live).contains_key(&record.state.run_id);
+            let in_memory = lock(&self.live).contains_key(&record.run_id);
             let Some(view) = self.live_or_stored(&record) else {
                 continue;
             };
@@ -627,8 +637,8 @@ impl NativeRunManager {
         found
     }
 
-    fn live_or_stored(&self, record: &RunRecord) -> Option<NativeRunView> {
-        if let Some(found) = lock(&self.live).get(&record.state.run_id) {
+    fn live_or_stored(&self, record: &RunSummary) -> Option<NativeRunView> {
+        if let Some(found) = lock(&self.live).get(&record.run_id) {
             return Some(found.store.view());
         }
         view_of(record)
@@ -673,7 +683,15 @@ impl NativeRunManager {
                 live.pipe.clone(),
                 live.control.clone(),
             );
-            exec.cancel_idle()?;
+            if let Err(error) = exec.cancel_idle() {
+                return match live.store.status() {
+                    NativeRunStatus::Cancelled => Ok(()),
+                    status if status.is_terminal() => {
+                        Err(conflict(format!("run {run_id} already ended")))
+                    }
+                    _ => Err(error),
+                };
+            }
         }
         Ok(())
     }
@@ -701,8 +719,7 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("stage `{stage}` has nothing to retry")));
         }
-        live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -728,8 +745,7 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("run `{run_id}` has nothing to retry")));
         }
-        live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -758,8 +774,7 @@ impl NativeRunManager {
             })
             .map(|row| row.name.clone())
             .collect();
-        live.store.reset(&rows)?;
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.reset_and_resume(&rows)?;
         self.spawn(live)
     }
 
@@ -800,19 +815,20 @@ impl NativeRunManager {
         if rows.is_empty() {
             return Err(not_found(format!("stage `{stage}` has nothing to skip")));
         }
-        for row in rows {
-            live.store
-                .skip(&row, NativeReason::SkippedByUser.as_str())?;
-        }
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store
+            .skip_and_resume(&rows, NativeReason::SkippedByUser.as_str())?;
         self.spawn(live)
     }
 
+    /// Paused and idle: a sibling stage still executing blocks the change before it touches a row.
     fn require_paused(&self, live: &LiveRun, run_id: &str) -> anyhow::Result<()> {
-        if live.store.status() == NativeRunStatus::Paused {
-            return Ok(());
+        if live.store.status() != NativeRunStatus::Paused {
+            return Err(conflict(format!("run {run_id} is not paused")));
         }
-        Err(conflict(format!("run {run_id} is not paused")))
+        if self.deps.lock.is_busy(&run_lock_key(run_id)) {
+            return Err(conflict(format!("run {run_id} is still executing")));
+        }
+        Ok(())
     }
 
     /// Approves the gate the run waits at; the run goes on from there.
@@ -824,13 +840,55 @@ impl NativeRunManager {
         if view.pending_gate.as_deref() != Some(stage) {
             return Err(conflict(format!("run {run_id} does not wait at `{stage}`")));
         }
-        live.store.approve_gate(stage)?;
         if self.deps.lock.is_busy(&run_lock_key(run_id)) {
+            live.store.approve_gate(stage)?;
             live.control.wake();
             return Ok(());
         }
-        live.store.set_status(NativeRunStatus::Running, None)?;
+        live.store.approve_and_resume(stage)?;
         self.spawn(live)
+    }
+
+    /// Drops, in one batch, the heavy detail of the final runs that ended over `gateway.detail_retention_days` ago (`0`: none) and the legacy import texts of that age; their summary rows stay. Returns the larger of the two counts.
+    pub fn purge_old_details(&self) -> usize {
+        let Ok(database) = self.deps.database() else {
+            return 0;
+        };
+        let Some(cutoff) = crate::retention::detail_cutoff() else {
+            return 0;
+        };
+        let cutoff = cutoff.timestamp_millis();
+        let legacy = match run::purge_legacy_documents(&database, cutoff, SESSION_PURGE_BATCH) {
+            Ok(0) => 0,
+            Ok(count) => {
+                tracing::info!("purged {count} old legacy import document(s)");
+                count
+            }
+            Err(error) => {
+                tracing::warn!("old legacy import documents not purged: {error:#}");
+                0
+            }
+        };
+        let runs = match run::purge_details(&database, cutoff, SESSION_PURGE_BATCH) {
+            Ok(purged) => {
+                for run in &purged {
+                    crate::purge_paths::remove_dir(
+                        &std::path::Path::new(&run.run_dir).join(AGENT_JOBS_DIR),
+                        AGENT_JOBS_DIR,
+                        true,
+                    );
+                }
+                if !purged.is_empty() {
+                    tracing::info!("purged the detail of {} old run(s)", purged.len());
+                }
+                purged.len()
+            }
+            Err(error) => {
+                tracing::warn!("old run detail not purged: {error:#}");
+                0
+            }
+        };
+        legacy.max(runs)
     }
 
     /// Resumes the runs that were executing when the daemon stopped. Call once at daemon start.

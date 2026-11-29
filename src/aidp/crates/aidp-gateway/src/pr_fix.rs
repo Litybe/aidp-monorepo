@@ -20,7 +20,7 @@ use crate::models::enums::pr_fix_phase::PrFixPhase;
 use crate::models::enums::pr_fix_reply_check::PrFixReplyCheck;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::{
-    ApiStatus, Engine, OriginKind, PermissionMode, SessionEventKind, SessionProfile, WorkspaceKind,
+    ApiStatus, Engine, OriginKind, PermissionMode, SessionEventKind, WorkspaceKind,
 };
 use crate::models::fix_tracking::FixTracking;
 use crate::models::fix_workspace::FixWorkspace;
@@ -95,6 +95,12 @@ pub trait PrFixHost: Send + Sync {
     /// Names what occupies the workspace, `None` when it is free.
     fn busy_holder(&self, workspace_key: &str) -> Option<String>;
 
+    /// The directories the registered providers keep inside a worktree.
+    fn workspace_dirs(&self) -> Vec<String>;
+
+    /// Refuses a head branch the session may not be allowed to push.
+    fn validate_push_branch(&self, branch: &str) -> Result<(), String>;
+
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession>;
 
     fn cancel_queued(&self, queue_id: &str);
@@ -131,6 +137,14 @@ impl PrFixHost for SessionsHost {
         self.sessions.workspace_holder(workspace_key)
     }
 
+    fn workspace_dirs(&self) -> Vec<String> {
+        self.sessions.workspace_dirs()
+    }
+
+    fn validate_push_branch(&self, branch: &str) -> Result<(), String> {
+        self.sessions.validate_push_branch(branch)
+    }
+
     fn start(&self, request: StartRequest) -> anyhow::Result<StartedSession> {
         let launch = self.sessions.start(request)?;
         Ok(StartedSession {
@@ -140,7 +154,7 @@ impl PrFixHost for SessionsHost {
     }
 
     fn cancel_queued(&self, queue_id: &str) {
-        self.sessions.queue_cancel(queue_id);
+        let _ = self.sessions.queue_cancel(queue_id);
     }
 
     fn on_end(&self, session_id: &str, hook: SessionEndCallback) {
@@ -444,6 +458,7 @@ fn finish_fix(
     bus: &Bus,
     github: &Arc<dyn PrFixGithub>,
     tracking: &FixTracking,
+    provider_dirs: &[String],
     outcome: SessionOutcome,
 ) {
     let mut event = event_for(tracking, PrFixPhase::Ended);
@@ -473,6 +488,7 @@ fn finish_fix(
                 &tracking.project_path,
                 &tracking.worktree,
                 tracking.number,
+                provider_dirs,
             )
             .map_err(|error| warn!("pr worktree kept: {error}"))
             .is_ok();
@@ -483,14 +499,12 @@ fn finish_fix(
     publish(bus, &event);
 }
 
-/// Tool rules the fix session may use: the base set plus pushes to the head branch only.
-pub fn allowed_tools(head_branch: &str) -> anyhow::Result<Vec<String>> {
-    let mut rules: Vec<String> = PR_FIX_BASE_ALLOWED_TOOLS
+/// Tool rules the fix session may use; the provider adds the pushes to the head branch.
+pub fn allowed_tools() -> Vec<String> {
+    PR_FIX_BASE_ALLOWED_TOOLS
         .iter()
         .map(|rule| rule.to_string())
-        .collect();
-    rules.extend(SessionProfile::push_branch_allow_rules(head_branch)?);
-    Ok(rules)
+        .collect()
 }
 
 fn point_inputs(points: &[String]) -> Vec<SelectionPoint> {
@@ -549,8 +563,10 @@ pub fn fix_pull_request(
         return Err(not_mine());
     }
     check_open(&pull)?;
-    SessionProfile::validate_push_branch(&pull.head_branch)
-        .map_err(|error| failure(ApiStatus::BadRequest, error.to_string()))?;
+    ports
+        .host
+        .validate_push_branch(&pull.head_branch)
+        .map_err(|error| failure(ApiStatus::BadRequest, error))?;
     let document = ports.github.threads(&repo, number)?;
     let (open_threads, dropped_threads) = split_selection(&document, &threads);
     if open_threads.is_empty() && points.is_empty() {
@@ -621,8 +637,8 @@ pub fn fix_pull_request(
                 pull.head_branch.clone(),
             ),
         ]),
-        permission_mode: Some(PermissionMode::DontAsk.as_str().to_string()),
-        allowed_tools: allowed_tools(&pull.head_branch).map_err(start_failure)?,
+        permission_mode: Some(PermissionMode::DontAsk.as_wire_str().to_string()),
+        allowed_tools: allowed_tools(),
         ..Default::default()
     };
     let started = ports.host.start(start).map_err(start_failure)?;
@@ -650,9 +666,20 @@ pub fn fix_pull_request(
         ports.bus.clone(),
         ports.github.clone(),
     );
+    let provider_dirs = ports.host.workspace_dirs();
     ports.host.on_end(
         &started.id,
-        Box::new(move |outcome| finish_fix(&runner, &sleeper, &bus, &github, &tracking, outcome)),
+        Box::new(move |outcome| {
+            finish_fix(
+                &runner,
+                &sleeper,
+                &bus,
+                &github,
+                &tracking,
+                &provider_dirs,
+                outcome,
+            )
+        }),
     );
     serde_json::to_value(PrFixResponse {
         session_id: started.id,

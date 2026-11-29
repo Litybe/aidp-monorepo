@@ -220,3 +220,30 @@ fn repeated_short_verbose_flag_is_counted() {
     let cli = parse(&["-vv", "vault", "status"]).expect("parses");
     assert_eq!(cli.verbose, 2);
 }
+
+/// `--transcripts-dir` and its legacy alias `--claude-projects-dir` fill the same field.
+#[test]
+fn stage_tokens_accepts_the_transcripts_dir_flag_and_its_legacy_alias() {
+    for flag in ["--transcripts-dir", "--claude-projects-dir"] {
+        let cli = parse(&[
+            "run",
+            "stage-tokens",
+            "--session-id",
+            "s",
+            "--agent-id",
+            "a",
+            flag,
+            "/t",
+        ])
+        .unwrap();
+        let Cmd::Run {
+            op: RunOp::StageTokens {
+                transcripts_dir, ..
+            },
+        } = cli.cmd
+        else {
+            panic!("expected run stage-tokens");
+        };
+        assert_eq!(transcripts_dir, Some(PathBuf::from("/t")));
+    }
+}

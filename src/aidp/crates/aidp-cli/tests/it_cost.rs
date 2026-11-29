@@ -1028,7 +1028,7 @@ fn scenario_12_stage_tokens() {
     fs::write(&jsonl_path, &materialized).expect("Failed to write materialized JSONL");
 
     let mut cmd = aidp(&ws);
-    // Don't override env; pass --claude-projects-dir explicitly
+    // Don't override env; pass the legacy --claude-projects-dir alias explicitly
     cmd.arg("run")
         .arg("stage-tokens")
         .arg("--session-id")

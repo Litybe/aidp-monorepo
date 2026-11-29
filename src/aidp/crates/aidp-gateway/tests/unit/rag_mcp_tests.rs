@@ -63,8 +63,8 @@ fn a_run_with_knowledge_enabled_gets_the_rag_project_and_tool() {
     ] {
         let project = project_of(&settings(yaml), "project-id");
         assert_eq!(project.as_deref(), Some("project-id"));
-        let tools = allowed_tools(&["Read".to_string()], project.as_deref());
-        assert_eq!(tools, ["Read", "mcp__rag__rag_search"]);
+        let tools = allowed_tools(project.as_deref());
+        assert_eq!(tools, ["mcp__rag__rag_search"]);
     }
 }
 
@@ -77,5 +77,5 @@ fn a_run_without_knowledge_gets_neither() {
     ] {
         assert!(project_of(&settings(yaml), "project-id").is_none());
     }
-    assert_eq!(allowed_tools(&["Read".to_string()], None), ["Read"]);
+    assert!(allowed_tools(None).is_empty());
 }

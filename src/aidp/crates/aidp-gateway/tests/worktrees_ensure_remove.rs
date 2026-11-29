@@ -198,6 +198,26 @@ fn ensure_creates_the_worktree() {
     assert_eq!(response.base_sha.expect("base sha").len(), SHA_LEN);
 }
 
+/// A first ensure copies the local agent settings and the `.aidp/*.json` files into the worktree.
+#[test]
+fn ensure_copies_the_default_local_files() {
+    let fixture = Fixture::start(None);
+    let settings = fixture.project.join(".claude").join("settings.local.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "{\"copied\":true}").unwrap();
+    let aidp_dir = fixture.project.join(AIDP_DIR);
+    fs::create_dir_all(&aidp_dir).unwrap();
+    fs::write(aidp_dir.join("local.json"), "{}").unwrap();
+    fs::write(aidp_dir.join("local.txt"), "skipped").unwrap();
+
+    let path = PathBuf::from(fixture.ensure(FIRST_KEY).path.expect("path"));
+
+    let copied = path.join(".claude").join("settings.local.json");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "{\"copied\":true}");
+    assert!(path.join(AIDP_DIR).join("local.json").is_file());
+    assert!(!path.join(AIDP_DIR).join("local.txt").exists());
+}
+
 /// A second ensure of the same ticket reuses the worktree and keeps the path.
 #[test]
 fn ensure_reuses_an_existing_worktree() {
@@ -325,4 +345,33 @@ fn branches_and_branch_worktree_create() {
     let existing: serde_json::Value = create("zeta").into_json().unwrap();
     assert!(PathBuf::from(existing["path"].as_str().unwrap()).exists());
     assert_eq!(create("bad..name").status(), 400);
+}
+
+/// A default provider that does not resolve is a config error, never another worktree directory.
+#[test]
+fn branch_worktree_create_surfaces_an_unresolvable_default_provider() {
+    let home = TempWorkspace::new("gw-wt-home");
+    fs::create_dir_all(home.path().join(AIDP_DIR)).unwrap();
+    fs::write(
+        home.path().join(AIDP_DIR).join("config.json"),
+        r#"{"providers":{"default":"fake"}}"#,
+    )
+    .unwrap();
+    let home_path = home.path().to_str().unwrap().to_string();
+    let _home = EnvGuard::with(&[
+        ("HOME", Some(home_path.as_str())),
+        ("USERPROFILE", Some(home_path.as_str())),
+    ]);
+    let fixture = Fixture::start(None);
+    let response = ureq::post(&format!(
+        "http://127.0.0.1:{}{API_BASE}/worktrees/create",
+        fixture.port
+    ))
+    .send_json(
+        serde_json::json!({"path": fixture.project.to_str().unwrap(), "branch": "feat/x", "base": null}),
+    )
+    .unwrap_or_else(|error| error.into_response().unwrap());
+    assert_eq!(response.status(), 503);
+    assert!(!fixture.project.join(AIDP_DIR).join("worktrees").exists());
+    assert!(!fixture.project.join(".claude").join("worktrees").exists());
 }

@@ -21,6 +21,7 @@ pub mod project_stack;
 pub mod rag_search_arguments;
 pub mod rag_search_reply;
 pub mod run_start_envelope;
+pub mod running_agent;
 pub mod scope_check_refusal;
 pub mod ticket_heading;
 pub mod tool_call_params;

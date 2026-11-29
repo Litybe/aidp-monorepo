@@ -24,13 +24,12 @@ pub(crate) fn project_of(settings: &Settings, project_id: &str) -> Option<String
         .then(|| project_id.to_string())
 }
 
-/// `allowed` plus the `rag_search` tool when a `rag` project is set.
-pub(crate) fn allowed_tools(allowed: &[String], rag_project: Option<&str>) -> Vec<String> {
-    let mut tools = allowed.to_vec();
-    if rag_project.is_some() {
-        tools.push(ALLOWED_TOOL.to_string());
-    }
-    tools
+/// The `rag_search` tool the host grants next to the user's own rules when a `rag` project is set.
+pub(crate) fn allowed_tools(rag_project: Option<&str>) -> Vec<String> {
+    rag_project
+        .map(|_| ALLOWED_TOOL.to_string())
+        .into_iter()
+        .collect()
 }
 
 /// The stdio server `aidp mcp rag` for `project`, from the session environment; `None` without an aidp binary.

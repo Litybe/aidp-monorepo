@@ -1,23 +1,20 @@
-//! The `claude remote-control` servers the daemon spawned: in memory, never persisted.
+//! The remote-control servers the daemon spawned through a provider: in memory, never persisted.
 
 use crate::models::constants::remote_sessions::{
-    ERROR_LINE_SEPARATOR, KEPT_OUTPUT_LINES, NAME_FLAG, REMOTE_CONTROL_ARG, SPAWN_ERROR_PREFIX,
-    URL_HOST_MARKER, URL_SCHEME,
+    ERROR_LINE_SEPARATOR, KEPT_OUTPUT_LINES, SPAWN_ERROR_PREFIX,
 };
 use crate::models::enums::remote_session_status::RemoteSessionStatus;
 use crate::models::remote_session::RemoteSession;
 use crate::projects::Project;
-use crate::sessions::{claude_command, kill_tree, wait_for_exit};
 use crate::sync::lock;
 use crate::time::now_iso;
+use aidp_agents::{AgentError, AgentProvider};
+use aidp_core::process_runner::{kill_tree, wait_for_exit};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-
-/// Builds the command for `(args, cwd)`; production resolves `claude`, tests use a fake program.
-pub type CommandBuilder = Box<dyn Fn(&[String], &str) -> anyhow::Result<Command> + Send + Sync>;
 
 struct Entry {
     session: RemoteSession,
@@ -28,26 +25,9 @@ struct Entry {
 
 type Entries = Arc<Mutex<Vec<Entry>>>;
 
+#[derive(Default)]
 pub struct RemoteSessions {
-    build: CommandBuilder,
     entries: Entries,
-}
-
-/// The first `https://` URL on `https://claude.ai` hosts found in `line`.
-pub fn extract_url(line: &str) -> Option<String> {
-    let mut rest = line;
-    while let Some(start) = rest.find(URL_SCHEME) {
-        let candidate = &rest[start..];
-        let end = candidate
-            .find(|c: char| c.is_whitespace() || c.is_control() || c == '"' || c == '\'')
-            .unwrap_or(candidate.len());
-        let url = &candidate[..end];
-        if url.contains(URL_HOST_MARKER) {
-            return Some(url.to_string());
-        }
-        rest = &candidate[URL_SCHEME.len()..];
-    }
-    None
 }
 
 fn with_entry<R>(entries: &Entries, id: &str, apply: impl FnOnce(&mut Entry) -> R) -> Option<R> {
@@ -59,6 +39,7 @@ fn with_entry<R>(entries: &Entries, id: &str, apply: impl FnOnce(&mut Entry) -> 
 
 fn read_lines(
     stream: Option<impl Read + Send + 'static>,
+    provider: Arc<dyn AgentProvider>,
     entries: Entries,
     id: String,
 ) -> Option<thread::JoinHandle<()>> {
@@ -67,7 +48,7 @@ fn read_lines(
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             with_entry(&entries, &id, |entry| {
                 if entry.session.url.is_none() {
-                    if let Some(url) = extract_url(&line) {
+                    if let Some(url) = provider.remote_control_url(&line) {
                         entry.session.url = Some(url);
                         entry.session.status = RemoteSessionStatus::Running;
                     }
@@ -84,18 +65,6 @@ fn read_lines(
 }
 
 impl RemoteSessions {
-    pub fn new(build: CommandBuilder) -> Self {
-        Self {
-            build,
-            entries: Arc::default(),
-        }
-    }
-
-    /// The production manager: spawns the configured `claude` binary.
-    pub fn production() -> Self {
-        Self::new(Box::new(|args, cwd| claude_command(args, cwd, &[])))
-    }
-
     /// Every session, newest first.
     pub fn list(&self) -> Vec<RemoteSession> {
         lock(&self.entries)
@@ -105,8 +74,13 @@ impl RemoteSessions {
             .collect()
     }
 
-    /// Spawns `claude remote-control --name <name>` in the project's directory.
-    pub fn start(&self, project: &Project, name: Option<&str>) -> RemoteSession {
+    /// Spawns the provider's remote-control server named `name` in the project's directory.
+    pub fn start(
+        &self,
+        provider: &Arc<dyn AgentProvider>,
+        project: &Project,
+        name: Option<&str>,
+    ) -> RemoteSession {
         let name = name
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -124,15 +98,20 @@ impl RemoteSessions {
             ended_at: None,
             error: None,
         };
-        let args = vec![REMOTE_CONTROL_ARG.to_string(), NAME_FLAG.to_string(), name];
-        let spawned = (self.build)(&args, &project.path).and_then(|mut command| {
-            command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|error| anyhow::anyhow!("{SPAWN_ERROR_PREFIX}: {error}"))
-        });
+        let spawned = provider
+            .remote_control_command(&name, &project.path)
+            .map_err(|error| match error {
+                AgentError::Spawn(message) => anyhow::anyhow!(message),
+                other => anyhow::anyhow!(other),
+            })
+            .and_then(|mut command| {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|error| anyhow::anyhow!("{SPAWN_ERROR_PREFIX}: {error}"))
+            });
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
@@ -158,8 +137,18 @@ impl RemoteSessions {
             stopped: false,
         });
         let readers: Vec<_> = [
-            read_lines(stdout, Arc::clone(&self.entries), session.id.clone()),
-            read_lines(stderr, Arc::clone(&self.entries), session.id.clone()),
+            read_lines(
+                stdout,
+                Arc::clone(provider),
+                Arc::clone(&self.entries),
+                session.id.clone(),
+            ),
+            read_lines(
+                stderr,
+                Arc::clone(provider),
+                Arc::clone(&self.entries),
+                session.id.clone(),
+            ),
         ]
         .into_iter()
         .flatten()

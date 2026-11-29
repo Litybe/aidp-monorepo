@@ -7,8 +7,10 @@ Discover registered agents
 Usage: <BIN> agents [OPTIONS] <COMMAND>
 
 Commands:
-  list  List the registered agents
-  help  Print this message or the help of the given subcommand(s)
+  list   List the registered agents
+  run    Run one task on a provider and print the agent's final reply: how a session hands work to an agent of another provider. The task is `--prompt`, `--prompt-file`, else stdin
+  route  Print, as JSON, the provider the routing matrix would choose for a launch: the matched rule, the chain, the availability of each provider. Nothing is started or recorded
+  help   Print this message or the help of the given subcommand(s)
 
 Options:
       --workspace-root <PATH>

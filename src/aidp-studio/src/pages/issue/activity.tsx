@@ -8,6 +8,7 @@ import { Pill } from '../../components/ui/Pill'
 import { elapsedLabel, formatDateTime } from '../../lib/format'
 import { useTicker } from '../../realtime/context'
 import { agoLabel, LIVENESS_LABEL, LIVENESS_TONE, livenessOf, type Liveness } from './liveness'
+import { isLive } from '../sessions/sessionState'
 import { QuestionForm } from './SessionPanel'
 import { type StreamState, useSessionStream } from './stream'
 
@@ -43,9 +44,9 @@ export interface Activity {
 /** Session record + SSE stream of one session. The stream opens only while the session runs (or when `forceStream`). */
 export function useSessionActivity(sessionId: string | null, forceStream = false): Activity {
   const query = useSession(sessionId)
-  const running = query.data?.status === 'running'
+  const running = isLive(query.data?.status)
   const stream = useSessionStream(sessionId, query.data !== undefined && (running || forceStream))
-  const awaitingReply = Boolean(query.data?.pendingQuestion) || (running && stream.lastKind === 'question')
+  const awaitingReply = Boolean(query.data?.pendingQuestion) || query.data?.status === 'waiting_user' || (running && stream.lastKind === 'question')
   return { info: query.data, unavailable: query.isError, stream, awaitingReply }
 }
 
@@ -183,7 +184,7 @@ export function SessionCard({ session, activity, current }: { session: SessionRe
           <div>
             durée <Elapsed info={info} />
           </div>
-          {info.status === 'running' ? (
+          {isLive(info.status) ? (
             <div>
               <Ago at={stream.lastEventAt} />
             </div>

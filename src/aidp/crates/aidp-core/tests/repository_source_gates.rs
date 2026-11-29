@@ -6,6 +6,8 @@
 //! - impure calls: only the port files call the wall clock, `git` or spawn a process
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
+//! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
+//! - agents leaf: `aidp-agents` depends on no other workspace crate
 
 use regex::Regex;
 use std::fs;
@@ -30,6 +32,41 @@ const RULE_PANIC_NET: &str = "panic-net";
 const RULE_IMPURE_CALLS: &str = "impure-calls";
 const RULE_PORT_TRAITS: &str = "port-traits";
 const RULE_UREQ: &str = "ureq-free-functions";
+const RULE_PROVIDER_ISOLATION: &str = "provider-isolation";
+const RULE_PROVIDER_LITERALS: &str = "provider-literals";
+const RULE_AGENTS_LEAF: &str = "agents-leaf";
+
+const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
+const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
+
+const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
+const PROVIDER_CRATES: &[&str] = &["aidp_provider_claude", "aidp_provider_gemini"];
+const NEUTRAL_SRC_DIRS: &[&str] = &[
+    "crates/aidp-core/src",
+    "crates/aidp-tickets/src",
+    "crates/aidp-memory/src",
+    "crates/aidp-integrations/src",
+    "crates/aidp-state/src",
+    "crates/aidp-fsm/src",
+    "crates/aidp-agents/src",
+    "crates/aidp-cli/src",
+    "crates/aidp-flows/src",
+];
+const PROVIDER_LITERALS: &[&str] = &[".claude", "ANTHROPIC_", "\"claude\""];
+const PROVIDER_LITERAL_ALLOWLIST: &[&str] = &[
+    "crates/aidp-agents/src/config.rs",
+    "crates/aidp-core/src/models/constants/skills.rs",
+    "crates/aidp-core/src/skills.rs",
+    "crates/aidp-core/src/toolset.rs",
+    "crates/aidp-tickets/src/config.rs",
+    "crates/aidp-memory/src/context.rs",
+    "crates/aidp-memory/src/models/constants/paths.rs",
+    "crates/aidp-cli/src/args.rs",
+    "crates/aidp-cli/src/args/gh.rs",
+    "crates/aidp-flows/src/models/constants/ai_reviewer.rs",
+];
+/// The only source allowed to name a provider crate: the registry that launches them.
+const PROVIDER_CRATE_ALLOWLIST: &[&str] = &["crates/aidp-gateway/src/builtin_providers.rs"];
 
 /// Top-level entries of the skill and of the e2e suite: they are never read from here.
 const FOREIGN_ENTRIES: &[&str] = &[
@@ -388,6 +425,64 @@ fn ureq_rule(sources: &[SourceFile]) -> Vec<String> {
         .collect()
 }
 
+/// No gateway or cli source outside [`PROVIDER_CRATE_ALLOWLIST`] may name a provider crate.
+fn provider_isolation_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| PROVIDER_FENCED_DIRS.iter().any(|dir| under(source, dir)))
+        .filter(|source| {
+            PROVIDER_CRATES
+                .iter()
+                .any(|name| source.content.contains(name))
+        })
+        .filter(|source| {
+            !PROVIDER_CRATE_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
+        .map(|source| {
+            violation_line(
+                RULE_PROVIDER_ISOLATION,
+                source.relative.display().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Neutral crates name no provider path or program outside [`PROVIDER_LITERAL_ALLOWLIST`].
+fn provider_literals_rule(sources: &[SourceFile]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| NEUTRAL_SRC_DIRS.iter().any(|dir| under(source, dir)))
+        .filter(|source| {
+            PROVIDER_LITERALS
+                .iter()
+                .any(|lit| source.content.contains(lit))
+        })
+        .filter(|source| {
+            !PROVIDER_LITERAL_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+        })
+        .map(|source| {
+            violation_line(
+                RULE_PROVIDER_LITERALS,
+                source.relative.display().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `aidp-agents` stays a leaf: no manifest line may depend on another `aidp-*` crate.
+fn agents_leaf_rule(manifest: &str) -> Vec<String> {
+    manifest
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with(WORKSPACE_CRATE_PREFIX) && line.contains('='))
+        .map(|line| violation_line(RULE_AGENTS_LEAF, line.to_string()))
+        .collect()
+}
+
 #[test]
 fn repository_sources_respect_every_gate() {
     let root = workspace_root();
@@ -402,6 +497,11 @@ fn repository_sources_respect_every_gate() {
     violations.extend(impure_calls_rule(&sources));
     violations.extend(port_traits_rule(&sources));
     violations.extend(ureq_rule(&sources));
+    violations.extend(provider_isolation_rule(&sources));
+    violations.extend(provider_literals_rule(&sources));
+    violations.extend(agents_leaf_rule(
+        &fs::read_to_string(root.join(AGENTS_MANIFEST)).unwrap_or_default(),
+    ));
     assert!(
         violations.is_empty(),
         "repository source gates failed:\n{}",
@@ -505,4 +605,67 @@ fn ureq_rule_reports_a_free_function_and_excludes_only_crate_level_unit_tests() 
     assert!(found
         .iter()
         .all(|line| line.starts_with("[ureq-free-functions]")));
+}
+
+#[test]
+fn provider_isolation_rule_reports_a_gateway_file_outside_the_allowlist() {
+    let import = format!("use {}::claude_provider;\n", PROVIDER_CRATES[0]);
+    let gemini_import = format!("use {}::gemini_provider;\n", PROVIDER_CRATES[1]);
+    let registry = fake(
+        PROVIDER_CRATE_ALLOWLIST[0],
+        &format!("{import}{gemini_import}"),
+    );
+    let session_layer = fake("crates/aidp-gateway/src/sessions.rs", &import);
+    let gemini_session_layer = fake("crates/aidp-gateway/src/launcher.rs", &gemini_import);
+    let cli_command = fake("crates/aidp-cli/src/commands/memory_hook.rs", &import);
+    let gemini_cli_command = fake("crates/aidp-cli/src/commands/agents.rs", &gemini_import);
+    let integration_test = fake("crates/aidp-gateway/tests/mcp_providers.rs", &import);
+    let found = provider_isolation_rule(&[
+        registry,
+        session_layer,
+        gemini_session_layer,
+        cli_command,
+        gemini_cli_command,
+        integration_test,
+    ]);
+    assert_eq!(
+        found,
+        vec![
+            "[provider-isolation] crates/aidp-gateway/src/sessions.rs".to_string(),
+            "[provider-isolation] crates/aidp-gateway/src/launcher.rs".to_string(),
+            "[provider-isolation] crates/aidp-cli/src/commands/memory_hook.rs".to_string(),
+            "[provider-isolation] crates/aidp-cli/src/commands/agents.rs".to_string()
+        ]
+    );
+}
+
+#[test]
+fn provider_literals_rule_reports_a_neutral_file_outside_the_allowlist() {
+    let literal = format!("let dir = \"{}/agents\";\n", PROVIDER_LITERALS[0]);
+    let allowed = fake(PROVIDER_LITERAL_ALLOWLIST[0], &literal);
+    let neutral = fake("crates/aidp-cli/src/commands/doctor.rs", &literal);
+    let provider = fake(
+        "crates/aidp-provider-claude/src/claude_provider.rs",
+        &literal,
+    );
+    let flows = fake("crates/aidp-flows/src/policy/parse.rs", &literal);
+    let clean = fake("crates/aidp-core/src/lib.rs", "pub fn f() {}\n");
+    assert_eq!(
+        provider_literals_rule(&[allowed, neutral, provider, flows, clean]),
+        vec![
+            "[provider-literals] crates/aidp-cli/src/commands/doctor.rs".to_string(),
+            "[provider-literals] crates/aidp-flows/src/policy/parse.rs".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn agents_leaf_rule_reports_a_workspace_dependency() {
+    let manifest =
+        "[dependencies]\nserde.workspace = true\naidp-core = { path = \"../aidp-core\" }\n";
+    assert_eq!(
+        agents_leaf_rule(manifest),
+        vec!["[agents-leaf] aidp-core = { path = \"../aidp-core\" }".to_string()]
+    );
+    assert!(agents_leaf_rule("[dependencies]\nserde.workspace = true\n").is_empty());
 }
