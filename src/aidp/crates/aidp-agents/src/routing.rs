@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use crate::config::{ProvidersConfig, CLAUDE_PROVIDER};
 use crate::models::constants::routing::{
     AUTO_PROVIDER, DEFAULT_RULE_NAME, MILLIS_PER_SECOND, REASON_COOLDOWN, REASON_WINDOW,
@@ -20,8 +22,12 @@ fn optional_equal(wanted: &[String], actual: Option<&str>) -> bool {
     wanted.is_empty() || actual.is_some_and(|value| any_equal(wanted, value))
 }
 
-fn conditions_match(conditions: &RoutingConditions, request: &RouteRequest) -> bool {
-    let text = request.text.to_lowercase();
+/// `lowered` holds the lowercase prompt, computed on the first rule that has keywords.
+fn conditions_match(
+    conditions: &RoutingConditions,
+    request: &RouteRequest,
+    lowered: &OnceCell<String>,
+) -> bool {
     (conditions.roles.is_empty() || any_equal(&conditions.roles, &request.role))
         && optional_equal(&conditions.tiers, request.tier.as_deref())
         && (conditions.kinds.is_empty() || conditions.kinds.contains(&request.kind))
@@ -34,10 +40,11 @@ fn conditions_match(conditions: &RoutingConditions, request: &RouteRequest) -> b
             .max_prompt_chars
             .is_none_or(|maximum| request.prompt_chars <= maximum)
         && (conditions.keywords.is_empty()
-            || conditions
-                .keywords
-                .iter()
-                .any(|keyword| text.contains(&keyword.to_lowercase())))
+            || conditions.keywords.iter().any(|keyword| {
+                lowered
+                    .get_or_init(|| request.text.to_lowercase())
+                    .contains(&keyword.to_lowercase())
+            }))
 }
 
 /// The single provider `auto` stands for when the matrix has no chain: the config default, else `claude`.
@@ -54,10 +61,11 @@ fn fallback_chain(config: &ProvidersConfig) -> Vec<String> {
 /// The first rule whose every condition holds, else `default`; with the chain it selects.
 pub fn select_chain(request: &RouteRequest, config: &ProvidersConfig) -> (String, Vec<String>) {
     let routing = &config.routing;
+    let lowered = OnceCell::new();
     let matched = routing
         .rules
         .iter()
-        .find(|rule| conditions_match(&rule.when, request))
+        .find(|rule| conditions_match(&rule.when, request, &lowered))
         .map(|rule| (rule.name.clone(), rule.use_chain.clone()))
         .unwrap_or_else(|| (DEFAULT_RULE_NAME.to_string(), routing.default.clone()));
     if matched.1.is_empty() {
