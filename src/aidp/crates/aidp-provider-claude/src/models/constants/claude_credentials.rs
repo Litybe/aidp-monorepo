@@ -23,3 +23,7 @@ pub const HOST_AUTH_ENV: [&str; 6] = [
     "CLAUDE_CODE_USER_EMAIL",
     "CLAUDE_CODE_ENTRYPOINT",
 ];
+/// Name prefixes only a provider entry may set: endpoint, credentials, cloud backend and auth skips.
+pub const RESERVED_ENV_PREFIXES: [&str; 3] = ["ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_"];
+/// Names only a provider entry may set, besides [`HOST_AUTH_ENV`].
+pub const RESERVED_ENV_NAMES: [&str; 2] = ["CLAUDE_CONFIG_DIR", "AWS_BEARER_TOKEN_BEDROCK"];

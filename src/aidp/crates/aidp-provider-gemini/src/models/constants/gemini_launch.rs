@@ -21,3 +21,5 @@ pub const STDERR_TAIL_CHARS: usize = 1000;
 pub const STDERR_READ_BYTES: usize = 4096;
 /// Windows creation flag that keeps a spawned console process from opening a window.
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Name prefixes only a provider entry may set: Gemini and Google account, key and endpoint variables.
+pub const RESERVED_ENV_PREFIXES: [&str; 2] = ["GEMINI_", "GOOGLE_"];

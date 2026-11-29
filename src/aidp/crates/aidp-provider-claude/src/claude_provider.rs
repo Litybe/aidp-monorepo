@@ -694,6 +694,10 @@ impl AgentProvider for ClaudeCodeProvider {
         QUOTA_MARKERS
     }
 
+    fn reserved_env(&self, name: &str) -> bool {
+        crate::claude_credentials::is_reserved(name)
+    }
+
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
         self.provider_env()?;
         validate_policy_spec(spec)
@@ -774,6 +778,9 @@ impl AgentProvider for ClaudeCodeProvider {
         let provider_env = self.provider_env()?;
         let removals = crate::claude_credentials::removals(&provider_env, self.own_endpoint());
         let mut request = request.clone();
+        request
+            .env
+            .retain(|(name, _)| !crate::claude_credentials::is_reserved(name));
         request.env.extend(provider_env);
         crate::claude_oneshot::complete(&self.program, &request, &removals)
     }
@@ -783,6 +790,7 @@ impl AgentProvider for ClaudeCodeProvider {
         args.extend(claude_session_args(&spec)?);
         let provider_env = self.provider_env()?;
         let mut environment = spec.env.clone();
+        environment.retain(|name, _| !crate::claude_credentials::is_reserved(name));
         environment.extend(provider_env.clone());
         if let Some(configuration) = &spec.mcp_configuration {
             let (json, variables) = crate::mcp_provider::claude_configuration(configuration)?;
