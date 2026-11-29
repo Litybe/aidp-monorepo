@@ -11,7 +11,10 @@ version = 2
 # ureq -> rustls-native-certs, not a direct dependency. It's a maintenance warning,
 # not an active vulnerability. Revisit when ureq drops rustls-pemfile or a
 # maintained replacement lands; track under LOC-B alongside the serde_yaml swap.
-ignore = ["RUSTSEC-2025-0134"]
+#
+# RUSTSEC-2026-0543 (chrono unmaintained): the advisory names no safe upgrade. A maintenance
+# warning, not a vulnerability; moving to jiff or time is its own change.
+ignore = ["RUSTSEC-2025-0134", "RUSTSEC-2026-0543"]
 
 [bans]
 # Known duplicate versions: getrandom, r-efi, webpki-roots, windows-link, windows-sys.

@@ -79,7 +79,7 @@ impl StateDb {
         migrate_plain_paths(&mut connection)?;
         migrate_session_paths(&mut connection)?;
         #[cfg(feature = "statement-trace")]
-        crate::statement_trace::install(&connection);
+        crate::statement_trace::install(&mut connection)?;
         Ok(StateDb {
             connection: Mutex::new(connection),
             path,
