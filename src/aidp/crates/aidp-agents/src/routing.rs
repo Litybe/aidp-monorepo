@@ -109,11 +109,22 @@ pub fn route(
     config: &ProvidersConfig,
     signals: &ProviderSignals,
 ) -> RoutingDecision {
+    route_screened(request, config, signals, &|_| None)
+}
+
+/// [`route`] where `refuses` gives the reason a provider cannot run this launch: it is skipped like an unavailable one.
+pub fn route_screened(
+    request: &RouteRequest,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    refuses: &dyn Fn(&str) -> Option<String>,
+) -> RoutingDecision {
     let (rule, chain) = select_chain(request, config);
     let availability: Vec<ProviderAvailability> = chain
         .iter()
         .map(|provider| {
-            let reason = unavailable_reason(config, signals, provider);
+            let reason =
+                unavailable_reason(config, signals, provider).or_else(|| refuses(provider));
             ProviderAvailability {
                 provider: provider.clone(),
                 available: reason.is_none(),
@@ -144,11 +155,23 @@ pub fn resolve_routed(
     config: &ProvidersConfig,
     signals: &ProviderSignals,
 ) -> Result<(Resolved, Option<RoutingDecision>), AgentError> {
+    resolve_screened(request, route_request, config, signals, &|_| None)
+}
+
+/// [`resolve_routed`] where `refuses` gives the reason a provider cannot run the launch: the
+/// matrix skips it like an unavailable one.
+pub fn resolve_screened(
+    request: &ResolveRequest,
+    route_request: &RouteRequest,
+    config: &ProvidersConfig,
+    signals: &ProviderSignals,
+    refuses: &dyn Fn(&str) -> Option<String>,
+) -> Result<(Resolved, Option<RoutingDecision>), AgentError> {
     let resolved = resolve_provider(request, config)?;
     if resolved.provider != AUTO_PROVIDER {
         return Ok((resolved, None));
     }
-    let decision = route(route_request, config, signals);
+    let decision = route_screened(route_request, config, signals, refuses);
     let chosen = ResolveRequest {
         launch_override: Some(decision.chosen.clone()),
         tier: request.tier.clone(),
