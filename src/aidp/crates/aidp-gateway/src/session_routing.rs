@@ -15,12 +15,22 @@ impl SessionManager {
             .collect()
     }
 
+    /// The ids of the registered providers that draw on a subscription of their own.
+    fn isolated_providers(&self) -> Vec<String> {
+        lock(&self.providers)
+            .iter()
+            .filter(|(_, provider)| provider.on_subscription() && provider.own_subscription())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// The quota signals now: the windows each subscription provider reported and the running cooldowns.
     pub(super) fn routing_signals(&self) -> ProviderSignals {
         let subscription = self.subscription_providers();
         let routing = lock(&self.routing);
         crate::routing::signals(
             &subscription,
+            &self.isolated_providers(),
             &routing.rate_limits,
             &routing.cooldowns,
             now_ms(),

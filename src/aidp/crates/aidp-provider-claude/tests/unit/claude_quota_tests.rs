@@ -42,3 +42,20 @@ fn claude_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("Context limit reached, run /compact"));
     assert!(!provider.is_quota_failure("add a rate limit and a quota to the API"));
 }
+
+/// An alias that sets `CLAUDE_CONFIG_DIR` and no endpoint is on a subscription of its own.
+#[test]
+fn an_alias_with_its_own_config_dir_has_its_own_subscription() {
+    assert!(alias(SUBSCRIPTION_ALIAS, &[("CLAUDE_CONFIG_DIR", "/work")]).own_subscription());
+    assert!(!alias(SUBSCRIPTION_ALIAS, &[("ANTHROPIC_MODEL", "x")]).own_subscription());
+    let plain = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
+    assert!(!plain.own_subscription());
+    assert!(!alias(
+        ENDPOINT_ALIAS,
+        &[
+            (ENDPOINT_KEY, "http://127.0.0.1:4000"),
+            ("CLAUDE_CONFIG_DIR", "/work")
+        ]
+    )
+    .own_subscription());
+}

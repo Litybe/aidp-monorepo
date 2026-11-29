@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     cooldown_end, decision_record, decisions_file, load_cooldowns, outcome_record, prune_decisions,
-    save_cooldowns, signals, signals_from_state_dir,
+    prune_decisions_within, replace_if_unchanged, save_cooldowns, signals, signals_from_state_dir,
 };
 use crate::models::enums::session_status::SessionStatus;
 use crate::sessions::{RateLimitInfo, RateLimitWindow};
@@ -100,6 +100,7 @@ fn rate_limit_windows_become_signals_of_the_subscription_providers() {
     let reported = BTreeMap::from([("claude".to_string(), rate_limit(0.97, 3_000))]);
     let built = signals(
         &subscription(&["claude", "work"]),
+        &[],
         &reported,
         &BTreeMap::new(),
         NOW_MS,
@@ -112,6 +113,7 @@ fn rate_limit_windows_become_signals_of_the_subscription_providers() {
     }
     let none = signals(
         &subscription(&["claude"]),
+        &[],
         &BTreeMap::new(),
         &BTreeMap::new(),
         NOW_MS,
@@ -125,6 +127,7 @@ fn a_snapshot_of_a_provider_off_the_subscription_is_ignored() {
     let reported = BTreeMap::from([("proxy".to_string(), rate_limit(0.99, 3_000))]);
     let built = signals(
         &subscription(&["claude"]),
+        &[],
         &reported,
         &BTreeMap::new(),
         NOW_MS,
@@ -143,6 +146,7 @@ fn the_freshest_subscription_snapshot_wins() {
     ]);
     let built = signals(
         &subscription(&["claude", "work"]),
+        &[],
         &reported,
         &BTreeMap::new(),
         NOW_MS,
@@ -160,7 +164,7 @@ fn signals_from_a_state_dir_read_both_files() {
         directory.path(),
         &BTreeMap::from([("gemini".to_string(), NOW_MS + 1)]),
     );
-    let read = signals_from_state_dir(directory.path(), &subscription(&["claude"]), NOW_MS);
+    let read = signals_from_state_dir(directory.path(), &subscription(&["claude"]), &[], NOW_MS);
     assert_eq!(read.windows["claude"][0].utilization, 0.99);
     assert_eq!(read.cooldowns["gemini"], NOW_MS + 1);
 }
@@ -174,13 +178,13 @@ fn pruning_the_decision_log_drops_only_old_lines_and_rewrites_only_on_change() {
     let recent = json!({"event": "outcome", "at": "2030-01-01T00:00:00.000Z"});
     std::fs::write(&file, format!("{old}\n{recent}\n")).unwrap();
     let cutoff = "2025-01-01T00:00:00.000Z";
-    assert_eq!(prune_decisions(directory.path(), cutoff), 1);
+    assert_eq!(prune_decisions(directory.path(), Some(cutoff)), 1);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         format!("{recent}\n")
     );
     let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
-    assert_eq!(prune_decisions(directory.path(), cutoff), 0);
+    assert_eq!(prune_decisions(directory.path(), Some(cutoff)), 0);
     assert_eq!(
         std::fs::metadata(&file).unwrap().modified().unwrap(),
         modified
@@ -265,4 +269,56 @@ fn a_preview_honours_the_persisted_cooldown_and_only_route_and_record_logs() {
     assert_eq!(decision.chosen, "beta");
     let text = std::fs::read_to_string(decisions_file(directory.path())).unwrap();
     assert_eq!(text.lines().count(), 1);
+}
+
+/// With the retention off only the size bound trims the log, oldest lines first.
+#[test]
+fn the_decision_log_is_bounded_by_size_even_without_a_retention() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = decisions_file(directory.path());
+    let lines: Vec<String> = (0..4)
+        .map(|index| {
+            json!({"event": "decision", "at": "2030-01-01T00:00:00.000Z", "n": index}).to_string()
+        })
+        .collect();
+    std::fs::write(&file, format!("{}\n", lines.join("\n"))).unwrap();
+    assert_eq!(prune_decisions(directory.path(), None), 0);
+    let two_lines = lines[2].len() + lines[3].len() + 2;
+    assert_eq!(prune_decisions_within(directory.path(), None, two_lines), 2);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{}\n{}\n", lines[2], lines[3])
+    );
+}
+
+/// A line another process appended since the read makes the rewrite skip, so it is never lost.
+#[test]
+fn a_rewrite_of_a_log_that_grew_since_it_was_read_is_skipped() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = decisions_file(directory.path());
+    std::fs::write(&file, "{\"a\":1}\n").unwrap();
+    assert!(!replace_if_unchanged(&file, 3, "{}\n"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"a\":1}\n");
+    assert!(replace_if_unchanged(&file, 8, "{}\n"));
+}
+
+/// An alias on its own account takes its windows from its own snapshot only, and gives none to the shared ones.
+#[test]
+fn an_isolated_subscription_alias_does_not_share_the_snapshot() {
+    let mut older = rate_limit(0.1, 3_000);
+    older.observed_at = NOW_MS - 5;
+    let reported = BTreeMap::from([
+        ("claude".to_string(), older),
+        ("other_account".to_string(), rate_limit(0.99, 3_000)),
+    ]);
+    let built = signals(
+        &subscription(&["claude", "other_account", "quiet"]),
+        &subscription(&["other_account", "quiet"]),
+        &reported,
+        &BTreeMap::new(),
+        NOW_MS,
+    );
+    assert_eq!(built.windows["claude"][0].utilization, 0.1);
+    assert_eq!(built.windows["other_account"][0].utilization, 0.99);
+    assert!(!built.windows.contains_key("quiet"));
 }

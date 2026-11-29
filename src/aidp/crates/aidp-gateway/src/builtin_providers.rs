@@ -58,6 +58,15 @@ pub fn subscription_providers(config: &ProvidersConfig) -> Vec<String> {
         .collect()
 }
 
+/// The ids among [`subscription_providers`] that run on an account of their own.
+pub fn isolated_subscription_providers(config: &ProvidersConfig) -> Vec<String> {
+    builtin_providers(production_runner(), config)
+        .into_iter()
+        .filter(|(_, provider)| provider.on_subscription() && provider.own_subscription())
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// The file `id` launches, resolved as its launch does; a provider with no runner is looked up
 /// by `program` on `PATH`.
 pub fn provider_executable(config: &ProvidersConfig, id: &str, program: &str) -> Option<PathBuf> {
