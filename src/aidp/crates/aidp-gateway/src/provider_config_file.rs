@@ -1,6 +1,7 @@
 //! `~/.aidp/config.json` as one JSON document: read as is, rewritten whole with a `.bak` of the
 //! previous copy (secrets included, like the file), every key but the ones the caller replaces kept.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use aidp_agents::ProvidersConfig;
@@ -11,6 +12,11 @@ use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
 use crate::settings_routes::read_text;
 
 const EMPTY_DOCUMENT: &str = "{}";
+const TMP_SUFFIX: &str = ".tmp";
+#[cfg(unix)]
+const OWNER_ONLY_MODE: u32 = 0o600;
+#[cfg(unix)]
+const MODE_MASK: u32 = 0o777;
 
 type Failure = ProviderSettingsFailure;
 
@@ -51,24 +57,53 @@ pub fn backup_path(file: &Path) -> PathBuf {
     PathBuf::from(backup)
 }
 
-/// Replaces `file` atomically with `document`, after copying the previous file to its `.bak`.
+/// A file holding secrets: created with `permissions` (owner only on Unix when there are none), restricted before the first byte, flushed to disk.
+fn write_private(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<&std::fs::Permissions>,
+) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(permissions.map_or(OWNER_ONLY_MODE, |kept| kept.mode() & MODE_MASK));
+    }
+    let mut handle = options.open(path)?;
+    if let Some(kept) = permissions {
+        handle.set_permissions(kept.clone())?;
+    }
+    handle.write_all(bytes)?;
+    handle.sync_all()
+}
+
+/// Replaces `file` atomically with `document`, after copying the previous file to its `.bak`. A
+/// symlinked `file` is followed: the link's target is rewritten and the link stays.
 pub fn write_document(file: &Path, document: &Value) -> Result<(), Failure> {
     let io = |error: std::io::Error| Failure::Api(ApiStatus::Io, error.to_string());
     let mut text = serde_json::to_string_pretty(document)
         .map_err(|error| Failure::Api(ApiStatus::Internal, error.to_string()))?;
     text.push('\n');
-    let permissions = std::fs::metadata(file)
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if let Some(directory) = target.parent() {
+        std::fs::create_dir_all(directory).map_err(io)?;
+    }
+    let permissions = std::fs::metadata(&target)
         .ok()
         .map(|metadata| metadata.permissions());
     if permissions.is_some() {
-        std::fs::copy(file, backup_path(file)).map_err(io)?;
+        let previous = std::fs::read(&target).map_err(io)?;
+        write_private(&backup_path(&target), &previous, permissions.as_ref()).map_err(io)?;
     }
-    crate::store::write_text(file, &text)
-        .map_err(|error| Failure::Api(ApiStatus::Io, error.to_string()))?;
-    if let Some(permissions) = permissions {
-        std::fs::set_permissions(file, permissions).map_err(io)?;
-    }
-    Ok(())
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(TMP_SUFFIX);
+    let tmp = PathBuf::from(tmp);
+    write_private(&tmp, text.as_bytes(), permissions.as_ref()).map_err(io)?;
+    std::fs::rename(&tmp, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        io(error)
+    })
 }
 
 #[cfg(test)]
