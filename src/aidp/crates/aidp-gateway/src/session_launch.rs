@@ -1,0 +1,672 @@
+//! The launch side of the session manager: `start`, provider resolution, admission and spawn.
+
+use super::*;
+
+impl SessionManager {
+    /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
+    /// that entry's session instead and returns `Launch::Queued` when the ceilings still refuse it.
+    #[tracing::instrument(
+        skip_all,
+        fields(run_id = tracing::field::Empty, ticket_key = tracing::field::Empty, session_id = tracing::field::Empty)
+    )]
+    pub(super) fn launch(
+        self: &Arc<Self>,
+        mut req: StartRequest,
+        existing: Option<QueuedLaunch>,
+    ) -> anyhow::Result<Launch> {
+        self.refuse_reserved_env(&req.env)?;
+        AgentSpec {
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            ..AgentSpec::default()
+        }
+        .validate_policy()?;
+        let resuming = existing
+            .as_ref()
+            .and_then(|entry| self.snapshot(&entry.id))
+            .filter(|record| record.resumed);
+        if let Some(record) = &resuming {
+            req.resume_from = None;
+            req.external = None;
+            req.context_from = None;
+            req.prompt = Some(record.prompt.clone());
+            req.inputs = record.inputs.clone();
+            req.provider = record.provider.clone();
+            req.permission_mode = record
+                .effective_permission_mode
+                .clone()
+                .filter(|mode| PermissionMode::parse(mode).is_some())
+                .or(req.permission_mode);
+            req.max_budget_usd = record
+                .max_budget_usd
+                .map(|max| (max - record.cost_usd.unwrap_or(0.0)).max(0.0));
+        }
+        if req.external != Some(true) {
+            if let Some(parent) = req.resume_from.as_deref().and_then(|id| self.snapshot(id)) {
+                let parent_provider = parent.provider.as_deref().unwrap_or(LEGACY_PROVIDER);
+                if req.provider.as_deref().is_some_and(|provider| {
+                    provider != parent_provider && provider != AUTO_PROVIDER
+                }) {
+                    bail!(crate::models::constants::session_resume::RESUME_PROVIDER_MISMATCH);
+                }
+                req.provider = Some(parent_provider.to_string());
+                if req.mcp_config_id.is_none() {
+                    req.mcp_config_id = parent.mcp_config_id;
+                }
+                req.headless |= parent.headless;
+            }
+        }
+        let mcp_configuration = self
+            .mcp_configurations
+            .resolve(req.mcp_config_id.as_deref())?;
+        let project = self.projects.get(&req.project_id).ok_or_else(|| {
+            crate::session_error::SessionError::NotFound("project not found".to_string())
+        })?;
+        let engine = req
+            .engine
+            .clone()
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| {
+                if req.template_id.is_some() {
+                    ENGINE_WORKFLOW.to_string()
+                } else {
+                    ENGINE_PROMPT.to_string()
+                }
+            });
+        if engine != ENGINE_PROMPT
+            && req
+                .template_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .is_none()
+        {
+            bail!("templateId is required");
+        }
+        if engine == ENGINE_PROMPT
+            && req
+                .prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .is_none()
+        {
+            bail!("prompt is required");
+        }
+        if let Some(m) = req.permission_mode.as_deref().filter(|m| !m.is_empty()) {
+            validate_permission_mode(m)?;
+        }
+        if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
+            validate_effort(e)?;
+        }
+        if let Some(m) = req.model.as_deref().filter(|m| !m.is_empty()) {
+            validate_model(m)?;
+        }
+        let route_request = RouteRequest {
+            role: req
+                .route_role
+                .clone()
+                .unwrap_or_else(|| AgentRole::Executor.as_str().to_string()),
+            tier: req.model.clone().filter(|model| !model.is_empty()),
+            kind: if req.route_stage.is_some() {
+                RouteKind::Stage
+            } else {
+                RouteKind::Session
+            },
+            template: req.template_id.clone(),
+            stage: req.route_stage.clone(),
+            prompt_chars: req.prompt.as_deref().map_or(0, |text| text.chars().count()),
+            text: req.prompt.clone().unwrap_or_default(),
+        };
+        let permission_mode = launch_permission_mode(req.permission_mode.as_deref(), req.headless)?;
+        let profile = SessionProfile::from_env(&req.env);
+        let allowed_push_branch = req
+            .env
+            .get(ALLOWED_PUSH_BRANCH_ENV)
+            .filter(|_| profile == SessionProfile::Autonomous)
+            .cloned();
+        let screening_spec = AgentSpec {
+            permission_mode,
+            mcp_configuration: mcp_configuration.clone(),
+            strict_mcp_config: req.strict_mcp_config,
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            max_budget_usd: req.max_budget_usd,
+            allowed_tools: req.allowed_tools.clone(),
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch: allowed_push_branch.clone(),
+            ..AgentSpec::default()
+        };
+        let LaunchProvider {
+            provider,
+            model: launch_model,
+            decision,
+        } = self.resolve_launch_provider(
+            req.model.as_deref().filter(|m| !m.is_empty()),
+            req.provider.as_deref().filter(|p| !p.is_empty()),
+            &route_request,
+            Some(&screening_spec),
+        )?;
+        let resume_session_id = match &resuming {
+            Some(record) => Some(Self::own_session_id(&provider, record)?),
+            None => self.resume_session_id(&provider, &req, &project)?,
+        };
+
+        let id = existing
+            .as_ref()
+            .map_or_else(new_id, |entry| entry.id.clone());
+        let span = tracing::Span::current();
+        span.record(FIELD_SESSION_ID, id.as_str());
+        if let Some(ticket_key) = req.origin.as_ref().and_then(|o| o.r#ref.as_deref()) {
+            span.record(FIELD_TICKET_KEY, ticket_key);
+        }
+
+        let mut chain_depth: Option<u32> = None;
+        let mut chain_block = String::new();
+        let mut resolved_max_budget_usd = req.max_budget_usd;
+        if let Some(pid) = &req.context_from {
+            if let Some(parent) = self.snapshot(pid) {
+                let mut ancestry: Vec<String> = Vec::new();
+                let mut cursor = Some(parent.clone());
+                let mut steps = 0u32;
+                while let Some(cur) = cursor {
+                    ancestry.push(cur.id.clone());
+                    steps += 1;
+                    if steps > max_chain_depth() + 2 {
+                        break;
+                    }
+                    cursor = match &cur.context_from {
+                        Some(next_id) => self.snapshot(next_id),
+                        None => None,
+                    };
+                }
+
+                match decide_chain(&id, &ancestry, parent.chain_depth.unwrap_or(0)) {
+                    ChainDecision::Cycle(cycle_id) => {
+                        bail!("cannot chain: cycle through session {cycle_id}");
+                    }
+                    ChainDecision::TooDeep { depth, max } => {
+                        bail!("cannot chain: depth {depth} exceeds the maximum {max}");
+                    }
+                    ChainDecision::Admit { depth } => {
+                        chain_depth = Some(depth);
+                        resolved_max_budget_usd =
+                            inherit_budget(parent.max_budget_usd, req.max_budget_usd);
+                        if let Some(run_ref) =
+                            crate::runs::resolve_run(&parent.cwd, parent.workflow_run_id.as_deref())
+                        {
+                            if !crate::runs::run_is_gate_blocked(&run_ref.run_dir) {
+                                if let Some(artefacts) =
+                                    crate::runs::read_chain_artefacts(&run_ref.run_dir)
+                                {
+                                    chain_block = crate::runs::build_context_block(&artefacts);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let generation = self
+            .runtime_environment()
+            .get(SKILL_ROOT_ENV)
+            .map(|root| crate::paths::configured_skill_generation(Path::new(root)))
+            .unwrap_or_else(skill_generation);
+        let prompt = build_prompt(&req, &engine, &generation);
+        let prompt = if chain_block.is_empty() {
+            prompt
+        } else {
+            format!("{prompt}\n\n{chain_block}")
+        };
+        let mode = permission_mode.as_wire_str().to_string();
+        let origin = req
+            .origin
+            .clone()
+            .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
+        let auto_close = req.auto_close.unwrap_or(!origin.is(OriginKind::Ui));
+
+        let ask_questions = req
+            .env
+            .contains_key(crate::models::constants::agent_jobs::ENV_RUN);
+        let additional_allowed_tools = crate::rag_mcp::allowed_tools(req.rag_project.as_deref());
+
+        let gates: Vec<&str> = req
+            .auto_approve_gates
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .filter(|g| !g.trim().is_empty())
+            .collect();
+        let mut extra_env: Vec<(String, String)> = Vec::new();
+        if !gates.is_empty() {
+            extra_env.push((AUTO_APPROVE_GATES_ENV.to_string(), gates.join(",")));
+        }
+        let runtime_environment = self.runtime_environment();
+        let configured_binary = runtime_environment.get(crate::aidp_bin::AIDP_BIN_ENV);
+        if let Some(binary) = configured_binary {
+            extra_env.extend(crate::aidp_bin::resolve_child_env(
+                Some(binary.into()),
+                std::env::current_exe(),
+                runtime_environment
+                    .get(crate::aidp_bin::PATH_ENV)
+                    .map(Into::into),
+            )?);
+        } else {
+            extra_env.extend(crate::aidp_bin::child_env_from_process()?);
+        }
+        extra_env.extend(req.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if let Some(environment) = lock(&self.runtime_environment).as_ref() {
+            extra_env.extend(
+                environment
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+        if req.headless {
+            use crate::models::constants::launch_policy::{
+                HEADLESS_SESSION_ENV, HEADLESS_SESSION_VALUE,
+            };
+            extra_env.push((
+                HEADLESS_SESSION_ENV.to_string(),
+                HEADLESS_SESSION_VALUE.to_string(),
+            ));
+        }
+
+        let env_remove = self.strip_foreign_env(&provider, &mut extra_env);
+        let additional_mcp_configuration = req
+            .rag_project
+            .as_deref()
+            .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
+            .map(Arc::new);
+        let mut agent_spec = AgentSpec {
+            mcp_configuration,
+            additional_mcp_configuration,
+            model: launch_model,
+            effort: req.effort.clone(),
+            env: extra_env.iter().cloned().collect(),
+            env_remove,
+            permission_mode,
+            headless: req.headless,
+            resume_session_id,
+            max_budget_usd: resolved_max_budget_usd,
+            allowed_tools: req.allowed_tools.clone(),
+            additional_allowed_tools,
+            add_dirs: req.add_dirs.clone(),
+            strict_mcp_config: req.strict_mcp_config,
+            mcp_servers: req.mcp_servers.clone(),
+            denied_shell_commands: req.denied_shell_commands.clone(),
+            denied_mcp_tools: req.denied_mcp_tools.clone(),
+            ask_questions,
+            autonomous: profile == SessionProfile::Autonomous,
+            allowed_push_branch,
+            ..AgentSpec::default()
+        };
+        provider.validate_spec(&agent_spec)?;
+        let unenforced = provider.unenforced_restrictions(&agent_spec);
+
+        let resolved = match &resuming {
+            Some(record) => ResolvedWorkspace {
+                workspace: record
+                    .workspace
+                    .clone()
+                    .unwrap_or_else(|| project_workspace(&record.cwd)),
+                warnings: record.warnings.clone(),
+            },
+            None => self.resolve_workspace(&req, &origin, &project)?,
+        };
+        let workspace = resolved.workspace;
+        agent_spec.work_dir.clone_from(&workspace.path);
+        if resuming.is_some() && !workspace.path.is_dir() {
+            bail!(crate::models::constants::session_resume::RESUME_WORKSPACE_GONE);
+        }
+        let workspace_key = workspace.key();
+        let start_sha = crate::changes::head(&workspace.path);
+        let mut warnings = resolved.warnings;
+        for rule in unenforced {
+            if !warnings.contains(&rule) {
+                warnings.push(rule);
+            }
+        }
+        let mut rec = SessionRecord {
+            mcp_config_id: req.mcp_config_id.clone(),
+            id: id.clone(),
+            provider: Some(provider.id().to_string()),
+            provider_session_id: None,
+            project_id: project.id.clone(),
+            project_name: project.name.clone(),
+            cwd: workspace.path.to_string_lossy().to_string(),
+            engine: engine.clone(),
+            template_id: req.template_id.clone(),
+            target: req.target.clone(),
+            inputs: req.inputs.clone(),
+            prompt: prompt.clone(),
+            permission_mode: mode.clone(),
+            effective_permission_mode: None,
+            model: req.model.clone(),
+            effort: req.effort.clone(),
+            max_budget_usd: resolved_max_budget_usd,
+            status: SessionStatus::Queued,
+            started_at: now_iso(),
+            ended_at: None,
+            exit_code: None,
+            claude_session_id: None,
+            resumed_from: req.resume_from.clone(),
+            resumed: false,
+            cost_usd: None,
+            cost_base_usd: None,
+            turns: 0,
+            last_text: None,
+            pending_question: None,
+            origin: origin.clone(),
+            automation_id: req.automation_id.clone(),
+            automation_run_id: req.automation_run_id.clone(),
+            workflow_run_id: None,
+            event_count: 0,
+            auto_close,
+            usage: None,
+            title: resolve_title(&req),
+            pinned: false,
+            archived: false,
+            unread: false,
+            start_sha,
+            context_from: req.context_from.clone(),
+            chain_depth,
+            workspace: Some(workspace.clone()),
+            warnings,
+            headless: req.headless,
+            context: None,
+            tasks: Vec::new(),
+        };
+        rec.use_plain_paths();
+
+        let one_session_per_project_gate = lock(&self.admission);
+        if self.shutting_down.load(Ordering::SeqCst) {
+            drop(one_session_per_project_gate);
+            return Err(crate::session_error::SessionError::ShuttingDown.into());
+        }
+        let read_only = permission_mode == PermissionMode::Plan;
+        let (writer_keys, read_only_keys) = self.running_lane_keys();
+        let writer_group = req.shared_writer_group.as_deref();
+        let live_sessions = lock(&self.live).len();
+        let gateway = aidp_core::settings::current().gateway.clone();
+        let lane_busy = crate::queue::admit_lane(
+            &workspace_key,
+            read_only,
+            writer_group,
+            &writer_keys,
+            &read_only_keys,
+            gateway.read_only_sessions(),
+        ) == Admission::Queue;
+        if lane_busy
+            || crate::queue::admit_global(live_sessions, gateway.max_live_sessions())
+                == Admission::Queue
+        {
+            if let Some(entry) = existing {
+                drop(one_session_per_project_gate);
+                return Ok(Launch::Queued(Box::new(QueuedLaunch {
+                    workspace_key: Some(workspace_key),
+                    ..entry
+                })));
+            }
+            let entry = QueuedLaunch {
+                id: id.clone(),
+                project_id: rec.project_id.clone(),
+                project_name: rec.project_name.clone(),
+                template_id: req.template_id.clone(),
+                target: req.target.clone(),
+                engine: rec.engine.clone(),
+                priority: req.priority.unwrap_or(0),
+                status: SessionStatus::Queued.as_str().to_string(),
+                queued_at: rec.started_at.clone(),
+                origin: rec.origin.clone(),
+                workspace_key: Some(workspace_key),
+                reason: Some(if lane_busy {
+                    crate::queue::queue_reason(read_only)
+                } else {
+                    crate::models::enums::queue_reason::QueueReason::GlobalCeiling
+                }),
+                request: serde_json::to_value(&req)?,
+            };
+            let entry = self.queue.enqueue(entry, &rec)?;
+            lock(&self.index).insert(id, rec);
+            drop(one_session_per_project_gate);
+            return Ok(Launch::Queued(Box::new(entry)));
+        }
+        if existing.is_some() {
+            let mut launching = rec.clone();
+            launching.status = SessionStatus::Starting;
+            let keep_stored = resuming.is_some();
+            let launched = self.transition(&id, SessionEvent::Launch, |stored| {
+                if keep_stored {
+                    stored.cost_base_usd = stored.cost_usd;
+                    for warning in &launching.warnings {
+                        if !stored.warnings.contains(warning) {
+                            stored.warnings.push(warning.clone());
+                        }
+                    }
+                    return;
+                }
+                let (prompt, inputs, title) = (
+                    std::mem::take(&mut stored.prompt),
+                    stored.inputs.take(),
+                    stored.title.take(),
+                );
+                let (pinned, archived, unread) = (stored.pinned, stored.archived, stored.unread);
+                *stored = launching;
+                stored.prompt = prompt;
+                stored.inputs = inputs;
+                stored.title = title;
+                (stored.pinned, stored.archived, stored.unread) = (pinned, archived, unread);
+            });
+            match launched {
+                Some(Ok(_)) => {}
+                Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+                _ => bail!(QUEUED_SESSION_GONE),
+            }
+        }
+
+        if let Some(decision) = &decision {
+            let run_id = req.env.get(crate::models::constants::agent_jobs::ENV_RUN);
+            self.record_decision(
+                &id,
+                &route_request,
+                decision,
+                Some(&id),
+                run_id.map(String::as_str),
+            );
+            lock(&self.routing).routed.insert(id.clone());
+        }
+        let handle = match provider.start(agent_spec) {
+            Ok(handle) => handle,
+            Err(error) => {
+                if decision.is_some() {
+                    lock(&self.routing).routed.remove(&id);
+                    let line = crate::routing::outcome_record(
+                        &id,
+                        provider.id(),
+                        SessionStatus::Failed,
+                        false,
+                        None,
+                    );
+                    crate::routing::append_record(&self.state_dir, &line);
+                }
+                return Err(error.into());
+            }
+        };
+        if existing.is_some() {
+            let started = self.transition(&id, SessionEvent::Started, |_| {});
+            if !matches!(started, Some(Ok(_))) {
+                let _ = handle.cancel();
+                let _ = handle.wait();
+                let exited = SessionEvent::Exited { success: false };
+                let _ = self.transition_best_effort(&id, exited, |_| {});
+                drop(one_session_per_project_gate);
+                self.emit_updated(&id);
+                match started {
+                    Some(Err(SessionReject::NotSaved)) => bail!(LAUNCH_NOT_SAVED),
+                    _ => bail!(QUEUED_SESSION_GONE),
+                }
+            }
+        }
+        rec.status = SessionStatus::Running;
+        let (events, control) = handle.split();
+        let live = Arc::new(Live {
+            handle: Mutex::new(Some(control)),
+            events: Mutex::new(crate::models::EventWindow::default()),
+            log: Mutex::new(crate::models::event_log::EventLog::new(
+                self.events_file(&id),
+            )),
+            last_turn_error: AtomicBool::new(false),
+            provider_error: Mutex::new(None),
+            workflow_runs: Mutex::new(HashSet::new()),
+            workflow_stop: Arc::new(AtomicBool::new(false)),
+            permission_requests: Mutex::new(std::collections::VecDeque::new()),
+        });
+        if let Some(group) = req
+            .shared_writer_group
+            .as_ref()
+            .filter(|name| !name.is_empty())
+        {
+            lock(&self.session_writer_groups).insert(id.clone(), group.clone());
+        }
+        if existing.is_none() {
+            self.save(&rec);
+            lock(&self.index).insert(id.clone(), rec.clone());
+        } else if let Some(stored) = self.snapshot(&id) {
+            rec = stored;
+        }
+        if resuming.is_none() && rec.is_free_standing() {
+            self.keep_launch_request(&id, &req);
+        }
+        lock(&self.live).insert(id.clone(), live.clone());
+        drop(one_session_per_project_gate);
+
+        self.bus.emit(EVENT_STARTED, Self::summary(&rec));
+
+        if resuming.is_none() {
+            self.send_initial_prompt(&id, &live, &prompt);
+        }
+        {
+            let (mgr, live2, id2) = (self.clone(), live.clone(), id.clone());
+            thread::spawn(move || {
+                let (code, cancelled) = mgr.pump_agent_events(&id2, &live2, events);
+                mgr.finish(&id2, &live2, code, cancelled);
+            });
+        }
+        Ok(Launch::Started(Box::new(rec)))
+    }
+
+    pub fn start(self: &Arc<Self>, req: StartRequest) -> anyhow::Result<Launch> {
+        self.launch(req, None)
+    }
+
+    /// Keeps `req` without the prompt and inputs the cold row already holds, so a clean restart can
+    /// relaunch the session; a failure only makes it not resumable.
+    pub(super) fn keep_launch_request(&self, id: &str, req: &StartRequest) {
+        let slim = StartRequest {
+            prompt: None,
+            inputs: None,
+            ..req.clone()
+        };
+        let kept = serde_json::to_value(slim)
+            .map_err(anyhow::Error::from)
+            .and_then(|value| crate::session_db::save_launch_request(&self.database, id, &value));
+        if !matches!(kept, Ok(true)) {
+            warn!(session = %id, "launch request not kept: the session cannot resume after a restart");
+        }
+    }
+
+    /// Sends the first prompt once the session is live, before its events are read; a failure becomes an error event.
+    pub(super) fn send_initial_prompt(&self, id: &str, live: &Live, prompt: &str) {
+        if let Err(error) = Self::with_agent(live, |handle| handle.send_prompt(prompt)) {
+            self.push_event(id, live, json!({ "kind": SessionEventKind::Error, "message": format!("{INITIAL_PROMPT_FAILED}: {error}") }));
+        }
+    }
+
+    /// The provider session id to resume: a gateway session's, or an external one the provider finds.
+    pub(super) fn resume_session_id(
+        &self,
+        provider: &Arc<dyn AgentProvider>,
+        req: &StartRequest,
+        project: &crate::projects::Project,
+    ) -> anyhow::Result<Option<String>> {
+        let external = req.external == Some(true);
+        let Some(resume_from) = req.resume_from.as_deref() else {
+            if external {
+                bail!(MISSING_RESUME_ID_MESSAGE);
+            }
+            return Ok(None);
+        };
+        if !provider.capabilities().resume {
+            bail!(crate::models::constants::session_resume::RESUME_UNSUPPORTED);
+        }
+        let session_id = if external {
+            provider
+                .find_session(&project.path, resume_from)
+                .map_err(session_error)?
+        } else {
+            self.snapshot(resume_from)
+                .and_then(|record| record.session_id_for_resume())
+                .ok_or_else(|| anyhow!(crate::models::constants::session_resume::RESUME_MISSING))?
+        };
+        provider
+            .validate_session_id(&session_id)
+            .map_err(session_error)?;
+        Ok(Some(session_id))
+    }
+
+    /// The provider, concrete model and, for `auto`, the matrix decision of a launch with model
+    /// tier `tier`. The decision is only taken here; the launch logs it once it really starts.
+    pub(super) fn resolve_launch_provider(
+        &self,
+        tier: Option<&str>,
+        provider_override: Option<&str>,
+        route: &RouteRequest,
+        screen: Option<&AgentSpec>,
+    ) -> anyhow::Result<LaunchProvider> {
+        if let Some(error) = lock(&self.providers_error).as_deref() {
+            if !provider_override.is_some_and(|id| BUILTIN_PROVIDERS.contains(&id)) {
+                return Err(AgentError::Config(format!(
+                    "{}: {error}",
+                    crate::models::constants::launch_policy::PROVIDERS_REFUSED
+                ))
+                .into());
+            }
+        }
+        let request = ResolveRequest {
+            role: route.role.clone(),
+            tier: tier.map(str::to_string),
+            launch_override: provider_override.map(str::to_string),
+            ..ResolveRequest::default()
+        };
+        let config = lock(&self.providers_config);
+        let signals = self.routing_signals();
+        let refuses = |id: &str| {
+            let spec = screen?;
+            let provider = lock(&self.providers).get(id).cloned()?;
+            provider.validate_spec(spec).err().map(|error| {
+                format!(
+                    "{}: {error}",
+                    crate::models::constants::launch_policy::ROUTING_REFUSED
+                )
+            })
+        };
+        let (resolved, decision) = resolve_screened(&request, route, &config, &signals, &refuses)?;
+        let provider = lock(&self.providers)
+            .get(&resolved.provider)
+            .cloned()
+            .ok_or(AgentError::UnknownProvider {
+                name: resolved.provider,
+                origin: resolved.origin,
+            })?;
+        Ok(LaunchProvider {
+            provider,
+            model: resolved.model,
+            decision,
+        })
+    }
+}
