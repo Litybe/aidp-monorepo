@@ -1849,7 +1849,7 @@ struct ReqAuth<'a> {
     raw_body: &'a [u8],
     /// `Accept-Encoding`, for the precompressed files of the web UI.
     accept_encoding: &'a str,
-    /// The address of the peer, `None` when the transport gives none.
+    /// The address of the peer, `None` when the transport gives none or a loopback peer's `Host` is not this machine's.
     peer: Option<std::net::IpAddr>,
 }
 
@@ -1998,7 +1998,10 @@ fn handle(app: Arc<App>, mut req: Request, slot: InflightSlot) {
                         github_event: &github_event,
                         raw_body: &raw,
                         accept_encoding: &accept_encoding,
-                        peer: req.remote_addr().map(|peer| peer.ip()),
+                        peer: req.remote_addr().map(|peer| peer.ip()).filter(|ip| {
+                            !ip.is_loopback()
+                                || loopback_host_trusted(&host_hdr, &app.allowed_origins)
+                        }),
                     };
                     match route(&app, &method, &path, &query, body_json, &creds) {
                         Ok(r) => r,

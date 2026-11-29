@@ -1,7 +1,7 @@
 //! A `PUT /api/settings/providers` body turned into the config document it stands for, checked
 //! as a whole, every refusal named by the path of the body field at fault.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::{
@@ -18,7 +18,7 @@ use crate::models::constants::provider_settings::{
     MESSAGE_BAD_CONDITION, MESSAGE_BAD_ENV_NAME, MESSAGE_BLANK, MESSAGE_CLAUDE_RUNNER,
     MESSAGE_COOLDOWN, MESSAGE_DUPLICATE_ENV, MESSAGE_DUPLICATE_ID, MESSAGE_NO_STORED_SECRET,
     MESSAGE_NO_VALUE, MESSAGE_RESERVED_ID, MESSAGE_RUNNER_REQUIRED, MESSAGE_UNENFORCED_RULES,
-    MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS,
+    MESSAGE_VALUE_AND_KEEP, SECRET_NAME_MARKERS, SECRET_NAME_WORDS,
 };
 use crate::models::enums::ProviderSettingsFailure;
 use crate::models::provider_env_from_input::ProviderEnvFromInput;
@@ -30,6 +30,7 @@ use crate::models::setting_issue::SettingIssue;
 
 const DEFAULT_KEY: &str = "default";
 const ENV_KEY: &str = "env";
+const ARGS_KEY: &str = "args";
 const ENV_FROM_KEY: &str = "envFrom";
 const ENV_FROM_FILE_KEY: &str = "env_from";
 const UNENFORCED_RULES_KEY: &str = "unenforcedRules";
@@ -50,6 +51,63 @@ pub fn is_secret_name(name: &str) -> bool {
     SECRET_NAME_MARKERS
         .iter()
         .any(|marker| upper.contains(marker))
+        || upper
+            .split('_')
+            .any(|word| SECRET_NAME_WORDS.contains(&word))
+}
+
+fn first_map_difference(
+    stored: &BTreeMap<String, String>,
+    next: &BTreeMap<String, String>,
+) -> Option<String> {
+    stored
+        .keys()
+        .chain(next.keys())
+        .find(|name| stored.get(*name) != next.get(*name))
+        .cloned()
+}
+
+/// Refuses a `next` config that differs from `stored` in what a provider runs or with which
+/// environment, per provider; the failure names the first path at fault. Models and routing are free.
+pub fn refuse_remote_execution(
+    stored: &ProvidersConfig,
+    next: &ProvidersConfig,
+) -> Result<(), ProviderSettingsFailure> {
+    let ids: BTreeSet<&String> = stored.entries.keys().chain(next.entries.keys()).collect();
+    for id in ids {
+        let prefix = format!("{PROVIDERS_KEY}.{id}");
+        let (before, after) = (stored.entries.get(id), next.entries.get(id));
+        if id.as_str() != CLAUDE_PROVIDER && before.is_some() != after.is_some() {
+            return Err(refused(prefix));
+        }
+        let (before, after) = (
+            before.cloned().unwrap_or_default(),
+            after.cloned().unwrap_or_default(),
+        );
+        if before.runner != after.runner {
+            return Err(refused(format!("{prefix}.runner")));
+        }
+        if before.program != after.program {
+            return Err(refused(format!("{prefix}.program")));
+        }
+        if before.args != after.args {
+            return Err(refused(format!("{prefix}.args")));
+        }
+        if let Some(name) = first_map_difference(&before.env, &after.env) {
+            return Err(refused(format!("{prefix}.{ENV_KEY}.{name}")));
+        }
+        if let Some(name) = first_map_difference(&before.env_from, &after.env_from) {
+            return Err(refused(format!("{prefix}.{ENV_FROM_KEY}.{name}")));
+        }
+        if before.unenforced_rules != after.unenforced_rules {
+            return Err(refused(format!("{prefix}.{UNENFORCED_RULES_KEY}")));
+        }
+    }
+    Ok(())
+}
+
+fn refused(path: String) -> ProviderSettingsFailure {
+    ProviderSettingsFailure::ExecutionFromRemote(path)
 }
 
 /// `message` with every double-quoted run replaced, so an echoed value never reaches a reply.
@@ -168,7 +226,10 @@ fn build_entry(
         .map(str::to_string);
     let entry = ProviderEntry {
         program,
-        args: input.args.clone(),
+        args: input
+            .args
+            .clone()
+            .unwrap_or_else(|| stored_field(current, id, ARGS_KEY)),
         models: input.models.clone(),
         runner,
         env,
@@ -176,6 +237,19 @@ fn build_entry(
         unenforced_rules: build_unenforced_rules(id, input, current, &prefix, issues),
     };
     refusal.is_none().then(|| (id.to_string(), entry))
+}
+
+fn stored_field<T: serde::de::DeserializeOwned + Default>(
+    current: &Value,
+    id: &str,
+    key: &str,
+) -> T {
+    current
+        .get(PROVIDERS_KEY)
+        .and_then(|providers| providers.get(id))
+        .and_then(|entry| entry.get(key))
+        .and_then(|stored| serde_json::from_value(stored.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// The value of the body; one left out keeps the stored value, so a page that does not know the key keeps it.

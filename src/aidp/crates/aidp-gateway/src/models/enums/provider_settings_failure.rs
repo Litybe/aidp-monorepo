@@ -1,6 +1,6 @@
 use crate::models::constants::provider_settings::{
-    CODE_INVALID_SETTINGS, CODE_SECRET_FROM_REMOTE, MESSAGE_INVALID_SETTINGS,
-    MESSAGE_SECRET_FROM_REMOTE,
+    CODE_EXECUTION_FROM_REMOTE, CODE_INVALID_SETTINGS, CODE_SECRET_FROM_REMOTE,
+    MESSAGE_EXECUTION_FROM_REMOTE, MESSAGE_INVALID_SETTINGS, MESSAGE_SECRET_FROM_REMOTE,
 };
 use crate::models::enums::{ApiStatus, SettingsFailure};
 use crate::models::provider_settings_error_body::ProviderSettingsErrorBody;
@@ -14,6 +14,8 @@ pub enum ProviderSettingsFailure {
     Invalid(Vec<SettingIssue>),
     /// A secret value came from a peer that is not on loopback.
     SecretFromRemote,
+    /// An execution or environment field, named by its path, changed from a non-loopback peer.
+    ExecutionFromRemote(String),
     /// Any other failure, with its status.
     Api(ApiStatus, String),
 }
@@ -44,6 +46,14 @@ impl ProviderSettingsFailure {
                 ProviderSettingsErrorBody {
                     error: MESSAGE_SECRET_FROM_REMOTE.to_string(),
                     code: CODE_SECRET_FROM_REMOTE,
+                    errors: None,
+                },
+            ),
+            Self::ExecutionFromRemote(path) => (
+                ApiStatus::Forbidden.status(),
+                ProviderSettingsErrorBody {
+                    error: format!("{MESSAGE_EXECUTION_FROM_REMOTE}: {path}"),
+                    code: CODE_EXECUTION_FROM_REMOTE,
                     errors: None,
                 },
             ),

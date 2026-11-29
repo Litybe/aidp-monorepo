@@ -31,10 +31,21 @@ fn a_name_is_secret_when_it_holds_token_key_secret_or_password_in_any_case() {
         "Client_Secret",
         "DB_PASSWORD",
         "MYTOKENX",
+        "GIT_AUTH_HEADER",
+        "AWS_CREDENTIALS",
+        "SESSION_COOKIE",
+        "GITHUB_PAT",
+        "DB_PASS",
     ] {
         assert!(is_secret_name(name), "{name} must be secret");
     }
-    for name in ["ANTHROPIC_BASE_URL", "GOOGLE_GENAI_USE_GCA", "HOME", ""] {
+    for name in [
+        "ANTHROPIC_BASE_URL",
+        "GOOGLE_GENAI_USE_GCA",
+        "HOME",
+        "PATH",
+        "",
+    ] {
         assert!(!is_secret_name(name), "{name} must not be secret");
     }
 }

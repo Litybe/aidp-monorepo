@@ -12,7 +12,7 @@ pub struct ProviderInput {
     pub id: String,
     pub runner: Option<String>,
     pub program: Option<String>,
-    pub args: Vec<String>,
+    pub args: Option<Vec<String>>,
     pub models: BTreeMap<String, String>,
     pub env: Vec<ProviderEnvInput>,
     #[serde(rename = "envFrom")]

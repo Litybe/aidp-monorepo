@@ -11,7 +11,10 @@ pub const SECTION_PROVIDERS: &str = "providers";
 /// Model tiers a provider can map, in display order.
 pub const TIERS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 /// Uppercase fragments that make an environment variable name a secret.
-pub const SECRET_NAME_MARKERS: [&str; 4] = ["TOKEN", "KEY", "SECRET", "PASSWORD"];
+pub const SECRET_NAME_MARKERS: [&str; 7] =
+    ["TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED", "COOKIE"];
+/// Whole `_`-separated words of an environment variable name that make it a secret (`PATH` is not).
+pub const SECRET_NAME_WORDS: [&str; 1] = ["PAT"];
 /// Suffix of the copy of the config file kept before a rewrite.
 pub const BACKUP_SUFFIX: &str = ".bak";
 /// Role of a preview that names none.
@@ -20,9 +23,15 @@ pub const DEFAULT_PREVIEW_ROLE: &str = "executor";
 pub const CODE_INVALID_SETTINGS: &str = "invalid_settings";
 /// Wire code of a secret value sent from a non-loopback peer.
 pub const CODE_SECRET_FROM_REMOTE: &str = "secret_from_remote";
+/// Wire code of an execution field changed from a non-loopback peer.
+pub const CODE_EXECUTION_FROM_REMOTE: &str = "execution_from_remote";
+/// What a masked value or argument shows in a view sent to a non-loopback peer.
+pub const MASK: &str = "…";
 pub const MESSAGE_INVALID_SETTINGS: &str = "invalid provider settings";
 pub const MESSAGE_SECRET_FROM_REMOTE: &str =
     "secret values are accepted from a loopback peer only; send keep: true to keep the stored one";
+pub const MESSAGE_EXECUTION_FROM_REMOTE: &str =
+    "what a provider runs and with which environment is changed from the daemon PC only";
 pub const MESSAGE_NO_HOME: &str = "no home directory to hold config.json";
 pub const MESSAGE_BAD_SHAPE: &str = "the body is not a provider settings document";
 pub const MESSAGE_NO_STORED_SECRET: &str = "no stored value to keep";
