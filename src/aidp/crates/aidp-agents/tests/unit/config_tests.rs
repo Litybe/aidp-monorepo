@@ -240,3 +240,15 @@ fn unenforced_rules_default_to_refuse_and_round_trip() {
     let written = serde_json::to_value(&config.entries[GEMINI_CUSTOM_PROVIDER]).unwrap();
     assert_eq!(written["unenforced_rules"], "allow");
 }
+
+#[test]
+fn the_claude_max_utilization_of_an_earlier_release_is_read_and_never_written() {
+    let json = serde_json::json!({
+        "routing": { "default": ["claude"], "claude_max_utilization": 0.8 }
+    });
+    let config = ProvidersConfig::from_config_json(&json).unwrap();
+    assert_eq!(config.routing.max_utilization, 0.8);
+    let written = serde_json::to_value(&config.routing).unwrap();
+    assert_eq!(written["max_utilization"], 0.8);
+    assert!(written.get("claude_max_utilization").is_none());
+}

@@ -9,6 +9,8 @@ use super::routing_rule::RoutingRule;
 pub struct RoutingConfig {
     pub default: Vec<String>,
     pub rules: Vec<RoutingRule>,
+    /// Read from `claude_max_utilization` too, the name an earlier release documented; written as `max_utilization`.
+    #[serde(alias = "claude_max_utilization")]
     pub max_utilization: f64,
     pub cooldown_minutes: u64,
 }

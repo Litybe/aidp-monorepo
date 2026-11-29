@@ -33,7 +33,7 @@ use crate::store::{ensure_dir, read_jsonl, read_jsonl_page};
 use crate::sync::lock;
 use crate::time::{now_iso, now_ms};
 use crate::worktrees;
-use aidp_agents::config::LEGACY_PROVIDER;
+use aidp_agents::config::{BUILTIN_PROVIDERS, LEGACY_PROVIDER};
 use aidp_agents::identifier::is_safe_identifier;
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
 use aidp_agents::{
@@ -521,15 +521,18 @@ impl StartRequest {
 /// Runs once, after the session `rec` ended and its `session.ended` event was published.
 pub type SessionEndHook = Box<dyn FnOnce(&SessionRecord) + Send>;
 
-/// The user's providers config, or the default one when it is missing or invalid.
-fn load_providers_config() -> ProvidersConfig {
+/// The user's providers config, or the default one and the reason when the file is unreadable.
+fn load_providers_config() -> (ProvidersConfig, Option<String>) {
     let Some(home) = aidp_core::vault::home_dir() else {
-        return ProvidersConfig::default();
+        return (ProvidersConfig::default(), None);
     };
-    ProvidersConfig::load(&home).unwrap_or_else(|error| {
-        warn!("providers config ignored: {error}");
-        ProvidersConfig::default()
-    })
+    match ProvidersConfig::load(&home) {
+        Ok(config) => (config, None),
+        Err(error) => {
+            tracing::error!("providers and routing of config.json refused, auto and alias launches are refused until it is fixed: {error}");
+            (ProvidersConfig::default(), Some(error.to_string()))
+        }
+    }
 }
 
 struct Live {
@@ -581,6 +584,8 @@ pub struct SessionManager {
     providers: Mutex<BTreeMap<String, Arc<dyn AgentProvider>>>,
     /// Provider defaults and tier-to-model mapping; empty unless injected.
     providers_config: Mutex<ProvidersConfig>,
+    /// Why config.json's providers or routing could not be read; launches that depend on them are refused while set.
+    providers_error: Mutex<Option<String>>,
     /// Cooldowns, per-provider rate limits and auto-routed sessions, see `session_routing.rs`.
     routing: Mutex<RoutingState>,
     runtime_environment: Mutex<Option<BTreeMap<String, String>>>,
@@ -1129,13 +1134,16 @@ impl SessionManager {
         bus: Arc<Bus>,
         projects: Arc<Projects>,
     ) -> anyhow::Result<Arc<Self>> {
-        Ok(Self::try_load_with_runner(
+        let (config, refused) = load_providers_config();
+        let manager = Self::try_load_with_runner(
             state_dir,
             bus,
             projects,
             crate::builtin_providers::production_runner(),
         )?
-        .with_providers_config(load_providers_config()))
+        .with_providers_config(config);
+        *lock(&manager.providers_error) = refused;
+        Ok(manager)
     }
 
     /// [`SessionManager::try_load`] for callers with no way to report an error (tests);
@@ -1258,6 +1266,7 @@ impl SessionManager {
             runner,
             providers: Mutex::new(providers),
             providers_config: Mutex::new(ProvidersConfig::default()),
+            providers_error: Mutex::new(None),
             routing: Mutex::new(RoutingState {
                 cooldowns: crate::routing::load_cooldowns(state_dir, now_ms()),
                 rate_limits: seeded_rate_limits,
@@ -1363,6 +1372,7 @@ impl SessionManager {
     /// sessions keep the provider they started with; a provider the config no longer declares
     /// leaves the registry and loses its cooldown and rate-limit snapshot.
     pub fn set_providers_config(&self, config: ProvidersConfig) {
+        *lock(&self.providers_error) = None;
         let rebuilt = crate::builtin_providers::builtin_providers(self.runner.clone(), &config);
         let mut current = lock(&self.providers_config);
         let mut providers = lock(&self.providers);
@@ -1403,6 +1413,11 @@ impl SessionManager {
             ),
             None => Ok(()),
         }
+    }
+
+    /// Why config.json's providers or routing could not be read, `None` when they were.
+    pub fn providers_error(&self) -> Option<String> {
+        lock(&self.providers_error).clone()
     }
 
     /// Every registered provider, by id.
@@ -1454,6 +1469,15 @@ impl SessionManager {
         provider_override: Option<&str>,
         route: &RouteRequest,
     ) -> anyhow::Result<LaunchProvider> {
+        if let Some(error) = lock(&self.providers_error).as_deref() {
+            if !provider_override.is_some_and(|id| BUILTIN_PROVIDERS.contains(&id)) {
+                return Err(AgentError::Config(format!(
+                    "{}: {error}",
+                    crate::models::constants::launch_policy::PROVIDERS_REFUSED
+                ))
+                .into());
+            }
+        }
         let request = ResolveRequest {
             role: route.role.clone(),
             tier: tier.map(str::to_string),

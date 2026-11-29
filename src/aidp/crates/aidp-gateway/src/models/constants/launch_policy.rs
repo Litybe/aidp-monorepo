@@ -10,3 +10,6 @@ pub const HEADLESS_SESSION_REFUSAL: &str =
 /// A launch request that sets an account or endpoint variable only a provider entry may set.
 pub const RESERVED_ENV_REFUSAL: &str =
     "env sets a variable only a provider entry may set; name it in config.json providers";
+/// Start of the refusal of a launch that depends on a providers or routing config the daemon could not read.
+pub const PROVIDERS_REFUSED: &str =
+    "config.json providers or routing cannot be read, so this launch is refused; fix the file or name a built-in provider";

@@ -251,3 +251,17 @@ fn a_bad_env_from_name_is_refused_at_its_path() {
         )]
     );
 }
+
+#[test]
+fn the_claude_max_utilization_field_of_an_earlier_release_is_accepted_and_stored_under_the_new_name(
+) {
+    let body = serde_json::json!({
+        "providers": [],
+        "routing": { "default": ["claude"], "claudeMaxUtilization": 0.8 }
+    });
+    let prepared = prepare(&serde_json::from_value(body).unwrap(), &current()).unwrap();
+    assert_eq!(prepared.document["routing"]["max_utilization"], 0.8);
+    assert!(prepared.document["routing"]
+        .get("claude_max_utilization")
+        .is_none());
+}

@@ -655,8 +655,10 @@ pub fn health_json(state_dir: &Path, sessions: &SessionManager, hooks_enabled: b
         .list(Some(SessionStatus::Orphaned), None, 100_000)
         .len();
 
+    let providers_error = sessions.providers_error();
     json!({
-        "ok": doctor_ok && hooks_installed && !login_expired,
+        "ok": doctor_ok && hooks_installed && !login_expired && providers_error.is_none(),
+        "providersConfig": { "ok": providers_error.is_none(), "error": providers_error },
         "doctor": doctor,
         "hooks": {
             "webhooksEnabled": hooks_enabled,
