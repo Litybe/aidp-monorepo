@@ -88,21 +88,78 @@ fn model_resume_directories_and_fixed_arguments() {
     );
 }
 
-/// Port of THEIRS `effort_budget_allowed_tools_and_questions_are_ignored`.
+/// New: effort, questions and headless are preferences: no flag, no rule, no refusal.
 #[test]
-fn effort_budget_allowed_tools_and_questions_change_no_flag() {
+fn effort_questions_and_headless_change_no_flag_and_no_rule() {
     let plain = spec(PermissionMode::Bypass);
     let mut launch = plain.clone();
     launch.effort = Some("high".to_string());
-    launch.max_budget_usd = Some(5.0);
-    launch.allowed_tools = vec!["mcp__rag__rag_search".to_string()];
     launch.ask_questions = true;
+    launch.headless = true;
+    launch.additional_allowed_tools = vec!["mcp__rag__rag_search".to_string()];
     assert_eq!(
         gemini_args(&launch, &[], None),
         gemini_args(&plain, &[], None)
     );
     assert!(unenforced_restrictions(&launch).is_empty());
     assert!(validate_launch(&launch, UnenforcedRules::Refuse).is_ok());
+}
+
+/// New: a spend cap and a tool allowlist are restrictions the CLI cannot honour: refused by
+/// default naming the key, launched and listed (so recorded as warnings) under the opt-in.
+#[test]
+fn a_budget_cap_and_a_tool_allowlist_are_refused_unless_the_entry_allows_them() {
+    let budget = AgentSpec {
+        max_budget_usd: Some(5.0),
+        ..spec(PermissionMode::Bypass)
+    };
+    let allowlist = AgentSpec {
+        allowed_tools: vec!["Read".to_string()],
+        ..spec(PermissionMode::Bypass)
+    };
+    for (launch, expected) in [(budget, "max_budget_usd"), (allowlist, "allowed_tools")] {
+        let message = refusal(&launch, UnenforcedRules::Refuse);
+        assert!(message.contains(expected) && message.contains("unenforced_rules"));
+        assert!(validate_launch(&launch, UnenforcedRules::Allow).is_ok());
+        let rules = unenforced_restrictions(&launch);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].contains(expected));
+    }
+}
+
+/// New: `auto` is a guarded unattended mode Gemini lacks: refused by default with advice to pick
+/// `bypass` or `accept_edits`, run as `yolo` with a listed warning under the opt-in.
+#[test]
+fn the_auto_mode_is_refused_unless_the_entry_allows_it() {
+    let launch = spec(PermissionMode::Auto);
+    let message = refusal(&launch, UnenforcedRules::Refuse);
+    assert!(message.contains("`bypass`") && message.contains("accept_edits"));
+    assert!(validate_launch(&launch, UnenforcedRules::Allow).is_ok());
+    assert_eq!(gemini_args(&launch, &[], None)[3], "yolo");
+    assert!(unenforced_restrictions(&launch)[0].contains("`auto`"));
+    assert!(validate_launch(&spec(PermissionMode::Bypass), UnenforcedRules::Refuse).is_ok());
+}
+
+/// New: the server the host adds itself (`rag`) is dropped with a notice and never refuses the
+/// launch; an empty server list asks for nothing; what the user asked for stays refused.
+#[test]
+fn the_host_added_mcp_server_is_dropped_with_a_notice() {
+    let added = AgentSpec {
+        additional_mcp_configuration: Some(Default::default()),
+        mcp_servers: Some(Vec::new()),
+        ..spec(PermissionMode::Bypass)
+    };
+    assert!(validate_launch(&added, UnenforcedRules::Refuse).is_ok());
+    let rules = unenforced_restrictions(&added);
+    assert_eq!(rules.len(), 1);
+    assert!(rules[0].contains("`rag`"));
+    let asked = AgentSpec {
+        mcp_configuration: Some(Default::default()),
+        ..spec(PermissionMode::Bypass)
+    };
+    for unenforced in [UnenforcedRules::Refuse, UnenforcedRules::Allow] {
+        assert!(!refusal(&asked, unenforced).is_empty());
+    }
 }
 
 /// Port of THEIRS `persona_is_prepended_to_the_prompt`.
@@ -127,9 +184,9 @@ fn mcp_configuration_and_deny_rules_are_always_refused() {
         .insert("rag".to_string(), vec!["*".to_string()]);
     let mut strict = spec(PermissionMode::Default);
     strict.strict_mcp_config = Some(true);
-    let mut empty_servers = spec(PermissionMode::Default);
-    empty_servers.mcp_servers = Some(Vec::new());
-    for launch in [denied_shell, denied_mcp, strict, empty_servers] {
+    let mut servers = spec(PermissionMode::Default);
+    servers.mcp_servers = Some(vec![serde_json::json!({"name": "x"})]);
+    for launch in [denied_shell, denied_mcp, strict, servers] {
         for unenforced in [UnenforcedRules::Refuse, UnenforcedRules::Allow] {
             assert!(!refusal(&launch, unenforced).is_empty());
         }
@@ -178,7 +235,18 @@ fn the_opt_in_launches_and_lists_the_unenforced_rules() {
 #[test]
 fn the_process_description_is_exact_piped_and_grouped() {
     let env = BTreeMap::from([("GOOGLE_GENAI_USE_GCA".to_string(), "true".to_string())]);
-    let process = gemini_process_spec(Path::new(PROGRAM), Vec::new(), Path::new(WORK_DIR), &env);
+    let removed = [
+        "ANTHROPIC_API_KEY".to_string(),
+        "GOOGLE_GENAI_USE_GCA".to_string(),
+    ];
+    let process = gemini_process_spec(
+        Path::new(PROGRAM),
+        Vec::new(),
+        Path::new(WORK_DIR),
+        &env,
+        &removed,
+    );
+    assert_eq!(process.env_remove, ["ANTHROPIC_API_KEY"]);
     assert_eq!(process.program, PROGRAM);
     assert_eq!(process.cwd.as_deref(), Some(Path::new(WORK_DIR)));
     assert_eq!(process.envs, env);
@@ -197,6 +265,7 @@ fn recorded(
         gemini_args(launch, fixed, resume),
         &launch.work_dir,
         &launch.env,
+        &[],
     );
     serde_json::json!({
         "case": name,

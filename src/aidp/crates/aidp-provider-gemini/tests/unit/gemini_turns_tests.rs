@@ -26,27 +26,42 @@ const SILENCE: Duration = Duration::from_millis(300);
 const POLL: Duration = Duration::from_millis(5);
 const CODE_AUTHENTICATION: i32 = 41;
 const KILLED_CODE: i32 = -1;
+const SHORT: Duration = Duration::from_millis(250);
+const NEVER: Duration = Duration::from_secs(3600);
+const KEY_VALUE: &str = "sk-gemini-0123456789";
 
 #[derive(Clone)]
 struct Turn {
-    stdout: String,
+    stdout: Vec<u8>,
+    stderr: String,
     code: i32,
     hang: bool,
+    /// The process exited but a grandchild keeps stdout open.
+    linger: bool,
 }
 
 fn turn(stdout: &str, code: i32) -> Turn {
     Turn {
-        stdout: stdout.to_string(),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: String::new(),
         code,
         hang: false,
+        linger: false,
     }
 }
 
 fn hanging() -> Turn {
     Turn {
-        stdout: String::new(),
-        code: 0,
         hang: true,
+        ..turn("", 0)
+    }
+}
+
+/// A process that printed `stdout`, then stalls until killed.
+fn stalling(stdout: &str) -> Turn {
+    Turn {
+        hang: true,
+        ..turn(stdout, 0)
     }
 }
 
@@ -79,9 +94,13 @@ struct FakeChild {
     turn: Turn,
     killed: Arc<AtomicBool>,
     kills: Arc<AtomicUsize>,
+    reaped: Arc<AtomicUsize>,
 }
 
 impl SpawnedChild for FakeChild {
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        Some(Box::new(Cursor::new(self.turn.stderr.clone().into_bytes())))
+    }
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         self.stdout.take()
     }
@@ -98,7 +117,11 @@ impl SpawnedChild for FakeChild {
         if self.killed.load(Ordering::SeqCst) {
             return Ok(Some(KILLED_CODE));
         }
-        Ok((!self.turn.hang).then_some(self.turn.code))
+        if self.turn.hang {
+            return Ok(None);
+        }
+        self.reaped.fetch_add(1, Ordering::SeqCst);
+        Ok(Some(self.turn.code))
     }
     fn kill(&mut self) -> std::io::Result<()> {
         self.kills.fetch_add(1, Ordering::SeqCst);
@@ -113,6 +136,7 @@ struct FakeRunner {
     specs: Mutex<Vec<ProcessSpec>>,
     stdins: Mutex<Vec<Arc<Mutex<Vec<u8>>>>>,
     kills: Arc<AtomicUsize>,
+    reaped: Arc<AtomicUsize>,
     refuse_spawn: bool,
 }
 
@@ -135,10 +159,10 @@ impl ProcessRunner for FakeRunner {
         let killed = Arc::new(AtomicBool::new(false));
         let stdin = Arc::new(Mutex::new(Vec::new()));
         self.stdins.lock().unwrap().push(stdin.clone());
-        let stdout: Box<dyn Read + Send> = if turn.hang {
-            Box::new(HangingReader(killed.clone()))
+        let stdout: Box<dyn Read + Send> = if turn.hang || turn.linger {
+            Box::new(Cursor::new(turn.stdout.clone()).chain(HangingReader(killed.clone())))
         } else {
-            Box::new(Cursor::new(turn.stdout.clone().into_bytes()))
+            Box::new(Cursor::new(turn.stdout.clone()))
         };
         Ok(Box::new(FakeChild {
             stdout: Some(stdout),
@@ -146,6 +170,7 @@ impl ProcessRunner for FakeRunner {
             turn,
             killed,
             kills: self.kills.clone(),
+            reaped: self.reaped.clone(),
         }))
     }
 }
@@ -159,17 +184,25 @@ struct Session {
 }
 
 fn session_with(tag: &str, runner: FakeRunner, spec: AgentSpec) -> Session {
+    session_timed(tag, runner, spec, &ProviderEntry::default(), None)
+}
+
+fn session_timed(
+    tag: &str,
+    runner: FakeRunner,
+    spec: AgentSpec,
+    entry: &ProviderEntry,
+    timeouts: Option<(Duration, Duration)>,
+) -> Session {
     let workspace = TempWorkspace::new(tag);
     let binary = workspace.child("gemini-stub");
     std::fs::write(&binary, "").unwrap();
     let guard = EnvGuard::set(GEMINI_BIN_ENV, binary.to_str().unwrap());
     let runner = Arc::new(runner);
-    let provider = GeminiProvider::new(
-        runner.clone(),
-        "gemini",
-        "gemini",
-        &ProviderEntry::default(),
-    );
+    let mut provider = GeminiProvider::new(runner.clone(), "gemini", "gemini", entry);
+    if let Some((startup, inactivity)) = timeouts {
+        provider = provider.with_timeouts(startup, inactivity);
+    }
     let mut handle = provider.start(spec).unwrap();
     let events = handle.take_events();
     Session {
@@ -193,6 +226,25 @@ fn session(tag: &str, turns: Vec<Turn>) -> Session {
         ..AgentSpec::default()
     };
     session_with(tag, runner, spec)
+}
+
+fn timed_session(tag: &str, turns: Vec<Turn>, startup: Duration, inactivity: Duration) -> Session {
+    let runner = FakeRunner {
+        turns: Mutex::new(turns.into()),
+        ..FakeRunner::default()
+    };
+    let spec = AgentSpec {
+        work_dir: PathBuf::from("."),
+        permission_mode: PermissionMode::Bypass,
+        ..AgentSpec::default()
+    };
+    session_timed(
+        tag,
+        runner,
+        spec,
+        &ProviderEntry::default(),
+        Some((startup, inactivity)),
+    )
 }
 
 /// Collects events until `done` accepts one; the matching event is the last of the result.
@@ -419,18 +471,29 @@ fn cancel_ends_a_waiting_session() {
     let session = session("gemini_turns_cancel_idle", vec![turn(SUCCESS, 0)]);
     session.handle.send_prompt(PROMPT).unwrap();
     until(&session.events, turn_ended);
+    let deadline = Instant::now() + WAIT;
+    while session.runner.reaped.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the process was never reaped");
+        std::thread::sleep(POLL);
+    }
     session.handle.cancel().unwrap();
     until(&session.events, exited);
     assert_eq!(session.runner.kills.load(Ordering::SeqCst), 0);
     assert!(session.handle.cancel().is_ok());
 }
 
-/// New: an interrupt stops the process, reports no failure and keeps the session open.
+/// New: an interrupt stops the process, ends its turn as interrupted (not failed) and keeps the session open.
 #[test]
 fn an_interrupt_keeps_the_session_open() {
     let session = session("gemini_turns_interrupt", vec![hanging()]);
     session.handle.send_prompt(PROMPT).unwrap();
     session.handle.interrupt().unwrap();
+    let ended = until(&session.events, turn_ended);
+    assert!(matches!(
+        ended.last(),
+        Some(AgentEvent::TurnEnded { is_error: false, subtype: Some(subtype), result, .. })
+            if subtype == "interrupted" && result == "[interrupted by user]"
+    ));
     assert!(session.events.recv_timeout(SILENCE).is_err());
     assert_eq!(session.runner.kills.load(Ordering::SeqCst), 1);
     session.handle.close_input().unwrap();
@@ -494,4 +557,148 @@ fn the_first_process_of_a_resumed_session_resumes() {
         .position(|argument| argument == "--resume")
         .unwrap();
     assert_eq!(args[resume + 1], SESSION_ID);
+}
+
+fn failed_turn(events: &[AgentEvent]) -> Option<&str> {
+    events.iter().find_map(|event| match event {
+        AgentEvent::TurnEnded {
+            is_error: true,
+            result,
+            ..
+        } => Some(result.as_str()),
+        _ => None,
+    })
+}
+
+/// New: a CLI that prints nothing at startup (an authentication prompt) is killed and fails the
+/// session with a hint about signing in and trusting the workspace.
+#[test]
+fn a_silent_startup_is_killed_and_fails_the_turn() {
+    let session = timed_session("gemini_turns_startup", vec![hanging()], SHORT, NEVER);
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, exited);
+    let message = failed_turn(&events).expect("a failed turn");
+    assert!(message.contains("`gemini`") && message.contains("GEMINI_CLI_TRUST_WORKSPACE"));
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Exited {
+            reason: ExitReason::Failed,
+            ..
+        })
+    ));
+    assert_eq!(session.runner.kills.load(Ordering::SeqCst), 1);
+}
+
+/// New: a process that spoke, then stalls past the inactivity timeout, is killed and fails the turn.
+#[test]
+fn a_stalled_turn_is_killed_and_fails_the_turn() {
+    let init = format!("{}\n", SUCCESS.lines().next().unwrap());
+    let session = timed_session("gemini_turns_stall", vec![stalling(&init)], NEVER, SHORT);
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, exited);
+    let message = failed_turn(&events).expect("a failed turn");
+    assert!(message.contains("no output"), "{message}");
+    assert!(!message.contains("authentication"), "{message}");
+    assert_eq!(session.runner.kills.load(Ordering::SeqCst), 1);
+}
+
+/// New: a line that is not UTF-8 is decoded lossily; the turn is not cut short, so the result
+/// that follows it (and its usage) still arrives.
+#[test]
+fn a_non_utf8_line_does_not_truncate_the_turn() {
+    let mut bytes = Vec::new();
+    for (index, line) in SUCCESS.lines().enumerate() {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+        if index == 0 {
+            bytes.extend_from_slice(b"caf\xe9 \xff banner\n");
+        }
+    }
+    let scripted = Turn {
+        stdout: bytes,
+        ..turn("", 0)
+    };
+    let session = session("gemini_turns_lossy", vec![scripted]);
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, turn_ended);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Log { line } if line.contains('\u{fffd}') && line.contains("banner")
+    )));
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::TurnEnded { usage: Some(_), .. })
+    ));
+}
+
+/// New: a grandchild that keeps stdout open after the CLI exited does not keep the turn pending.
+#[test]
+fn a_grandchild_holding_stdout_does_not_block_the_turn_end() {
+    let lingering = Turn {
+        linger: true,
+        ..turn(SUCCESS, 0)
+    };
+    let session = timed_session("gemini_turns_linger", vec![lingering], NEVER, NEVER);
+    session.handle.send_prompt(PROMPT).unwrap();
+    until(&session.events, turn_ended);
+    session.handle.send_message(FOLLOW_UP, &[]).unwrap_err();
+    session.handle.close_input().unwrap();
+    until(&session.events, exited);
+}
+
+/// New: a provider session id that is not a safe identifier is dropped with a log line, and a
+/// follow-up is refused instead of passing it to `--resume`.
+#[test]
+fn an_unsafe_provider_session_id_is_dropped() {
+    let source = SUCCESS.replace(SESSION_ID, "--yolo");
+    let session = session("gemini_turns_bad_id", vec![turn(&source, 0)]);
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, turn_ended);
+    assert!(matches!(
+        events[0],
+        AgentEvent::SessionStarted {
+            provider_session_id: None,
+            ..
+        }
+    ));
+    assert!(events.iter().any(
+        |event| matches!(event, AgentEvent::Log { line } if line.contains("not a valid identifier"))
+    ));
+    assert!(matches!(
+        session.handle.send_message(FOLLOW_UP, &[]),
+        Err(AgentError::Config(_))
+    ));
+}
+
+/// New: the values of the entry environment never leave the provider: not in events, not in the
+/// failure message built from stderr.
+#[test]
+fn the_entry_secrets_are_masked_in_events_and_stderr() {
+    let entry = ProviderEntry {
+        env: [("GEMINI_API_KEY".to_string(), KEY_VALUE.to_string())].into(),
+        ..ProviderEntry::default()
+    };
+    let leaking = Turn {
+        stderr: format!("bad key {KEY_VALUE}"),
+        ..turn(
+            &format!(r#"{{"type":"message","role":"assistant","content":"key {KEY_VALUE}"}}"#),
+            1,
+        )
+    };
+    let runner = FakeRunner {
+        turns: Mutex::new(vec![leaking].into()),
+        ..FakeRunner::default()
+    };
+    let session = session_timed(
+        "gemini_turns_secrets",
+        runner,
+        AgentSpec::default(),
+        &entry,
+        None,
+    );
+    session.handle.send_prompt(PROMPT).unwrap();
+    let events = until(&session.events, exited);
+    let rendered = format!("{events:?}");
+    assert!(!rendered.contains(KEY_VALUE), "{rendered}");
+    assert!(rendered.contains("bad key <redacted>"), "{rendered}");
 }

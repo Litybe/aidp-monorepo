@@ -5,13 +5,13 @@ use serde_json::Value;
 
 use crate::models::constants::gemini_launch::{EXIT_AUTHENTICATION, EXIT_UNTRUSTED_WORKSPACE};
 use crate::models::constants::gemini_messages::{
-    AUTHENTICATION_MESSAGE, EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, NO_EXIT_CODE_MESSAGE,
-    UNTRUSTED_WORKSPACE_MESSAGE,
+    AUTHENTICATION_MESSAGE, EMPTY_ERROR_MESSAGE, EXIT_MESSAGE_PREFIX, FAILED_TURN_MESSAGE,
+    INTERRUPTED_RESULT, NO_EXIT_CODE_MESSAGE, UNTRUSTED_WORKSPACE_MESSAGE,
 };
 use crate::models::constants::gemini_stream::{
-    ERROR_SUBTYPE, LOG_PREFIX, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE,
+    ERROR_SUBTYPE, INTERRUPTED_SUBTYPE, LOG_PREFIX, MESSAGE_SEPARATOR, SUCCESS_SUBTYPE,
 };
-use crate::models::enums::{GeminiEvent, GeminiRole, GeminiStatus};
+use crate::models::enums::{GeminiEvent, GeminiRole, GeminiSeverity, GeminiStatus};
 use crate::models::{GeminiError, GeminiStats, GeminiTranslator};
 
 /// The last `count` characters of `text`, for a failure message.
@@ -81,6 +81,7 @@ impl GeminiTranslator {
             .and_then(|value| serde_json::from_value::<GeminiEvent>(value.clone()).ok());
         if let Some(GeminiEvent::Message { role, content }) = &event {
             if *role == GeminiRole::Assistant {
+                self.worked = true;
                 self.pending_text.push_str(content);
             }
             return Vec::new();
@@ -110,11 +111,14 @@ impl GeminiTranslator {
                 tool_name,
                 tool_id,
                 parameters,
-            } => vec![AgentEvent::ToolUse {
-                id: tool_id,
-                name: tool_name,
-                input: parameters,
-            }],
+            } => {
+                self.worked = true;
+                vec![AgentEvent::ToolUse {
+                    id: tool_id,
+                    name: tool_name,
+                    input: parameters,
+                }]
+            }
             GeminiEvent::ToolResult {
                 tool_id,
                 status,
@@ -133,12 +137,17 @@ impl GeminiTranslator {
                     is_error: failed,
                 }]
             }
-            GeminiEvent::Error { severity, message } => vec![AgentEvent::Log {
-                line: format!(
-                    "{LOG_PREFIX} {}{MESSAGE_SEPARATOR}{message}",
-                    severity.as_str()
-                ),
-            }],
+            GeminiEvent::Error { severity, message } => {
+                if severity == GeminiSeverity::Error {
+                    self.last_error = Some(message.clone());
+                }
+                vec![AgentEvent::Log {
+                    line: format!(
+                        "{LOG_PREFIX} {}{MESSAGE_SEPARATOR}{message}",
+                        severity.as_str()
+                    ),
+                }]
+            }
             GeminiEvent::Result {
                 status,
                 error,
@@ -162,6 +171,34 @@ impl GeminiTranslator {
         }
     }
 
+    /// The events ending a turn the host cut off: pending text, then a failed turn with `message`.
+    pub fn abort(&mut self, message: &str) -> Vec<AgentEvent> {
+        let mut events = self.flush();
+        if !self.result_seen {
+            self.result_seen = true;
+            self.result_failed = true;
+            events.push(turn_ended(message.to_string(), true, None, None));
+        }
+        events
+    }
+
+    /// The events ending a turn the user interrupted: pending text, then a turn that did not fail.
+    pub fn interrupted(&mut self) -> Vec<AgentEvent> {
+        let mut events = self.flush();
+        if !self.result_seen {
+            self.result_seen = true;
+            events.push(AgentEvent::TurnEnded {
+                is_error: false,
+                subtype: Some(INTERRUPTED_SUBTYPE.to_string()),
+                result: INTERRUPTED_RESULT.to_string(),
+                cost_usd: None,
+                usage: None,
+                duration_ms: None,
+            });
+        }
+        events
+    }
+
     /// The events closing a process that exited with `code`: pending text, then the turn end the
     /// CLI did not report. `silenced` (a cancel or an interrupt) adds none.
     pub fn finish(
@@ -176,6 +213,10 @@ impl GeminiTranslator {
         }
         let message = match code {
             Some(0) if self.result_seen => return events,
+            Some(0) if self.last_error.is_some() || !self.worked => self
+                .last_error
+                .clone()
+                .unwrap_or_else(|| FAILED_TURN_MESSAGE.to_string()),
             Some(0) => {
                 self.result_seen = true;
                 events.push(turn_ended(self.last_reply.clone(), false, None, None));

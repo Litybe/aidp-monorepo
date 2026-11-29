@@ -3,13 +3,16 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProviderEntry};
 use aidp_core::process_runner::ProcessRunner;
 
 use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
-use crate::models::constants::gemini_launch::{DISPLAY_NAME, RESERVED_ENV_PREFIXES};
+use crate::models::constants::gemini_launch::{
+    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+};
 use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
 use crate::models::exit_signal::ExitSignal;
@@ -29,7 +32,16 @@ impl GeminiProvider {
             id: id.to_string(),
             program: program.to_string(),
             entry: entry.clone(),
+            startup_timeout: STARTUP_TIMEOUT,
+            inactivity_timeout: INACTIVITY_TIMEOUT,
         }
+    }
+
+    /// The same provider with its own startup and inactivity timeouts.
+    pub fn with_timeouts(mut self, startup: Duration, inactivity: Duration) -> Self {
+        self.startup_timeout = startup;
+        self.inactivity_timeout = inactivity;
+        self
     }
 
     /// The environment of the entry for this launch: `env` plus the `env_from` variables read now.
@@ -91,16 +103,18 @@ impl AgentProvider for GeminiProvider {
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
-        gemini_program(&self.program)
+        gemini_program(&self.program, self.entry.program.is_some())
     }
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         validate_launch(&spec, self.entry.unenforced_rules)?;
-        let program = gemini_program(&self.program)?;
+        let program = gemini_program(&self.program, self.entry.program.is_some())?;
         let mut env = spec.env.clone();
         env.retain(|name, _| !is_reserved_env(name));
-        env.extend(self.provider_env()?);
+        let provider_env = self.provider_env()?;
+        let secrets = aidp_agents::redact::secret_values(&provider_env);
+        env.extend(provider_env);
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
             tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");
@@ -117,6 +131,9 @@ impl AgentProvider for GeminiProvider {
             changed: Condvar::new(),
             child: Mutex::new(None),
             exit: ExitSignal::default(),
+            secrets,
+            startup_timeout: self.startup_timeout,
+            inactivity_timeout: self.inactivity_timeout,
         });
         Ok(AgentHandle::new(
             receiver,

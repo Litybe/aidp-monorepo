@@ -2,19 +2,24 @@
 //! provider session; the session only ends on a failure, a close or a cancel.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentImage, ExitReason};
 use aidp_core::sync::lock;
 
 use crate::gemini_events::tail_chars;
 use crate::gemini_launch::{gemini_args, gemini_process_spec, gemini_prompt};
-use crate::models::constants::gemini_launch::{STDERR_READ_BYTES, STDERR_TAIL_CHARS};
+use crate::models::constants::gemini_launch::{
+    EXIT_GRACE, PUMP_POLL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
+};
 use crate::models::constants::gemini_messages::{
-    IMAGES_UNSUPPORTED_MESSAGE, INPUT_CLOSED_MESSAGE, NO_SESSION_MESSAGE, NO_STDOUT_MESSAGE,
-    PROMPT_WRITE_LOG_MESSAGE, STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
+    IMAGES_UNSUPPORTED_MESSAGE, INACTIVITY_MESSAGE, INPUT_CLOSED_MESSAGE, NO_SESSION_MESSAGE,
+    NO_STDOUT_MESSAGE, PROMPT_WRITE_LOG_MESSAGE, SESSION_ID_DROPPED_LOG, STARTUP_SILENCE_MESSAGE,
+    STDERR_LOG_MESSAGE, TURN_RUNNING_MESSAGE,
 };
 use crate::models::constants::gemini_stream::ERROR_SUBTYPE;
 use crate::models::enums::GeminiPhase;
@@ -51,7 +56,7 @@ fn wait_for_child(session: &GeminiSession) -> Option<i32> {
 }
 
 /// Keeps the end of the child's stderr, draining it so the child never blocks on it.
-fn collect_stderr(mut stderr: Box<dyn Read + Send>) -> JoinHandle<String> {
+fn collect_stderr(mut stderr: Box<dyn Read + Send>, secrets: Vec<String>) -> JoinHandle<String> {
     thread::spawn(move || {
         let mut tail = String::new();
         let mut chunk = vec![0u8; STDERR_READ_BYTES];
@@ -64,6 +69,7 @@ fn collect_stderr(mut stderr: Box<dyn Read + Send>) -> JoinHandle<String> {
                 }
             }
         }
+        let tail = redact_text(&secrets, &tail);
         tracing::debug!(stderr = %tail, "{STDERR_LOG_MESSAGE}");
         tail
     })
@@ -71,7 +77,7 @@ fn collect_stderr(mut stderr: Box<dyn Read + Send>) -> JoinHandle<String> {
 
 impl GeminiSession {
     fn send(&self, event: AgentEvent) {
-        let _ = self.events.send(event);
+        let _ = self.events.send(redact_event(&self.secrets, event));
     }
 
     /// Records the session end once: the exit event, the waiters and the senders blocked on a turn.
@@ -86,16 +92,30 @@ impl GeminiSession {
     /// Passes one translated event on, keeping the provider session id and the turn-end mark.
     fn forward(&self, event: AgentEvent) {
         let mut state = lock(&self.state);
-        match &event {
+        let mut event = event;
+        let mut dropped = false;
+        match &mut event {
             AgentEvent::SessionStarted {
-                provider_session_id: Some(id),
+                provider_session_id,
                 ..
-            } => state.provider_session_id = Some(id.clone()),
+            } => match provider_session_id.take() {
+                Some(id) if aidp_agents::identifier::is_safe_identifier(&id) => {
+                    state.provider_session_id = Some(id.clone());
+                    *provider_session_id = Some(id);
+                }
+                Some(_) => dropped = true,
+                None => {}
+            },
             AgentEvent::TurnEnded { .. } => state.turn_reported = true,
             _ => {}
         }
         drop(state);
         self.send(event);
+        if dropped {
+            self.send(AgentEvent::Log {
+                line: SESSION_ID_DROPPED_LOG.to_string(),
+            });
+        }
     }
 
     /// Decides what follows a process that exited with `code`: the end of the session, or the wait for the next message.
@@ -135,12 +155,20 @@ impl GeminiSession {
             (Some(id), None)
         };
         let args = gemini_args(&self.spec, &self.fixed_args, resume.as_deref());
-        let process = gemini_process_spec(&self.program, args, &self.spec.work_dir, &self.env);
+        let process = gemini_process_spec(
+            &self.program,
+            args,
+            &self.spec.work_dir,
+            &self.env,
+            &self.spec.env_remove,
+        );
         let mut child = match self.runner.spawn(&process) {
             Ok(child) => child,
             Err(error) => return Err(self.fail_start(state, AgentError::Io(error))),
         };
-        let stderr = child.take_stderr().map(collect_stderr);
+        let stderr = child
+            .take_stderr()
+            .map(|stderr| collect_stderr(stderr, self.secrets.clone()));
         let (Some(stdout), stdin) = (child.take_stdout(), child.take_stdin()) else {
             let _ = child.kill();
             let error = AgentError::Spawn(NO_STDOUT_MESSAGE.to_string());
@@ -192,31 +220,102 @@ impl GeminiSession {
     }
 }
 
-/// Reads stdout to its end, then settles the session; send failures mean the consumer left.
+/// Sends each stdout line, as bytes, until the stream ends; the pump decodes them.
+fn read_lines(stdout: Box<dyn Read + Send>, lines: mpsc::Sender<Vec<u8>>) {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = Vec::new();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if lines.send(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// True once the direct child exited, without taking it from the session.
+fn child_exited(session: &GeminiSession) -> bool {
+    lock(&session.child)
+        .as_mut()
+        .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)) | Err(_)))
+}
+
+/// Reads stdout until it ends, the child has been gone for the grace period, or it stays silent
+/// too long (then the process tree is killed); returns the message of a silence.
+fn read_turn(
+    session: &Arc<GeminiSession>,
+    stdout: Box<dyn Read + Send>,
+    translator: &mut GeminiTranslator,
+) -> Option<&'static str> {
+    let (sender, lines) = mpsc::channel();
+    read_lines(stdout, sender);
+    let mut last_output = Instant::now();
+    let mut heard = false;
+    let mut exited_at: Option<Instant> = None;
+    loop {
+        match lines.recv_timeout(PUMP_POLL) {
+            Ok(bytes) => {
+                heard = true;
+                last_output = Instant::now();
+                let line = String::from_utf8_lossy(&bytes);
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                for event in translator.translate(trimmed) {
+                    session.forward(event);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {
+                if exited_at.is_none() && child_exited(session) {
+                    exited_at = Some(Instant::now());
+                }
+                if exited_at.is_some_and(|at| at.elapsed() >= EXIT_GRACE) {
+                    return None;
+                }
+                let (limit, message) = if heard {
+                    (session.inactivity_timeout, INACTIVITY_MESSAGE)
+                } else {
+                    (session.startup_timeout, STARTUP_SILENCE_MESSAGE)
+                };
+                if exited_at.is_none() && last_output.elapsed() >= limit {
+                    let _ = session.kill_child();
+                    return Some(message);
+                }
+            }
+        }
+    }
+}
+
+/// Reads stdout, then settles the session; send failures mean the consumer left.
 fn pump(
     session: &Arc<GeminiSession>,
     stdout: Box<dyn Read + Send>,
     stderr: Option<JoinHandle<String>>,
 ) {
     let mut translator = GeminiTranslator::default();
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        for event in translator.translate(trimmed) {
-            session.forward(event);
-        }
-    }
+    let silence = read_turn(session, stdout, &mut translator);
     let code = wait_for_child(session);
     let stderr_tail = stderr
         .and_then(|collector| collector.join().ok())
         .unwrap_or_default();
-    let silenced = {
+    let (cancelled, interrupted) = {
         let state = session.lock_state();
-        state.cancelled || state.interrupted
+        (state.cancelled, state.interrupted)
     };
-    for event in translator.finish(code, silenced, &stderr_tail) {
+    let events = match silence {
+        Some(message) => translator.abort(message),
+        None if cancelled => translator.finish(code, true, &stderr_tail),
+        None if interrupted => translator.interrupted(),
+        None => translator.finish(code, false, &stderr_tail),
+    };
+    for event in events {
         session.forward(event);
     }
     session.settle(code, translator.failed());

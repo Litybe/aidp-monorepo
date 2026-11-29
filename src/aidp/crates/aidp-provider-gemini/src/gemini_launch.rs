@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
+use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
 use crate::models::constants::gemini_launch::{
@@ -11,30 +11,52 @@ use crate::models::constants::gemini_launch::{
     OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR, RESUME_FLAG, STREAM_JSON,
 };
 use crate::models::constants::gemini_messages::{
-    AUTONOMOUS_PROFILE_RULE, PUSH_BRANCH_RULE_PREFIX, RULE_SEPARATOR, UNENFORCED_REFUSAL_HEAD,
-    UNENFORCED_REFUSAL_TAIL, UNSUPPORTED_DENY_RULES_MESSAGE, UNSUPPORTED_MCP_MESSAGE,
+    ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, AUTO_MODE_RULE, BUDGET_RULE, MCP_DROPPED_NOTICE,
+    PUSH_BRANCH_RULE_PREFIX, RULE_SEPARATOR, UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL,
+    UNSUPPORTED_DENY_RULES_MESSAGE, UNSUPPORTED_MCP_MESSAGE,
 };
 use crate::models::enums::GeminiApprovalMode;
 
-/// The restrictions of `spec` that no flag of the Gemini CLI enforces, one line each.
-pub fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
-    if !spec.autonomous {
-        return Vec::new();
+/// The restrictions of `spec` the CLI cannot honour: a launch carrying one is refused unless the entry allows it.
+fn refusable_rules(spec: &AgentSpec) -> Vec<String> {
+    let mut rules = Vec::new();
+    if spec.permission_mode == PermissionMode::Auto {
+        rules.push(AUTO_MODE_RULE.to_string());
     }
-    let mut rules = vec![AUTONOMOUS_PROFILE_RULE.to_string()];
-    if let Some(branch) = &spec.allowed_push_branch {
-        rules.push(format!("{PUSH_BRANCH_RULE_PREFIX}{branch}"));
+    if spec.max_budget_usd.is_some() {
+        rules.push(BUDGET_RULE.to_string());
+    }
+    if !spec.allowed_tools.is_empty() {
+        rules.push(ALLOWED_TOOLS_RULE.to_string());
+    }
+    if spec.autonomous {
+        rules.push(AUTONOMOUS_PROFILE_RULE.to_string());
+        if let Some(branch) = &spec.allowed_push_branch {
+            rules.push(format!("{PUSH_BRANCH_RULE_PREFIX}{branch}"));
+        }
     }
     rules
 }
 
-/// Refuses what the CLI cannot honour: MCP configuration and explicit deny rules always, the
-/// autonomous profile and the push-branch rule unless the entry allows launching without them.
+/// What the launch of `spec` runs without, one line each: the refusable restrictions, then the
+/// server the host added itself, which is dropped (a lost capability, never a looser rule).
+pub fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
+    let mut rules = refusable_rules(spec);
+    if spec.additional_mcp_configuration.is_some() {
+        rules.push(MCP_DROPPED_NOTICE.to_string());
+    }
+    rules
+}
+
+/// Refuses what the CLI cannot honour: MCP configuration the user asked for and explicit deny
+/// rules always, every other restriction unless the entry allows launching without it.
 pub fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<(), AgentError> {
     if spec.mcp_configuration.is_some()
-        || spec.additional_mcp_configuration.is_some()
         || spec.strict_mcp_config == Some(true)
-        || spec.mcp_servers.is_some()
+        || spec
+            .mcp_servers
+            .as_ref()
+            .is_some_and(|servers| !servers.is_empty())
     {
         return Err(AgentError::Config(UNSUPPORTED_MCP_MESSAGE.to_string()));
     }
@@ -43,7 +65,7 @@ pub fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<
             UNSUPPORTED_DENY_RULES_MESSAGE.to_string(),
         ));
     }
-    let rules = unenforced_restrictions(spec);
+    let rules = refusable_rules(spec);
     if rules.is_empty() || unenforced == UnenforcedRules::Allow {
         return Ok(());
     }
@@ -94,16 +116,23 @@ pub fn gemini_prompt(persona: Option<&str>, message: &str) -> String {
 }
 
 /// The process description handed to the runner: the resolved program, piped stdio, an owned
-/// process group (a cancel kills the CLI's children too), the working directory and the environment.
+/// process group (a cancel kills the CLI's children too), the working directory, the environment
+/// and the inherited variables to drop, except those the launch sets itself.
 pub fn gemini_process_spec(
     program: &Path,
     args: Vec<String>,
     work_dir: &Path,
     env: &BTreeMap<String, String>,
+    env_remove: &[String],
 ) -> ProcessSpec {
     let mut spec = ProcessSpec::new(program.to_string_lossy()).args(args);
     spec.cwd = Some(work_dir.to_path_buf());
     spec.envs.clone_from(env);
+    spec.env_remove = env_remove
+        .iter()
+        .filter(|name| !env.keys().any(|set| set.eq_ignore_ascii_case(name)))
+        .cloned()
+        .collect();
     spec.piped_stdin = true;
     spec.piped_stdout = true;
     spec.piped_stderr = true;

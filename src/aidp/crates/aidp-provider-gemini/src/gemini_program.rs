@@ -7,13 +7,13 @@ use aidp_agents::AgentError;
 use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
 use crate::models::constants::gemini_messages::NOT_FOUND_MESSAGE;
 
-/// The executable of `program`: `AIDP_GEMINI_BIN` first, else `program`. An absolute `program` is
-/// kept, one with a separator is taken from the daemon's directory, a name from `PATH`
-/// (`gemini.cmd` included on Windows).
-pub fn gemini_program(program: &str) -> Result<PathBuf, AgentError> {
+/// The executable of `program`: `AIDP_GEMINI_BIN` first unless the entry `pinned` its own
+/// `program`, else `program`. An absolute `program` is kept, one with a separator is taken from
+/// the daemon's directory, a name from `PATH` (`gemini.cmd` included on Windows).
+pub fn gemini_program(program: &str, pinned: bool) -> Result<PathBuf, AgentError> {
     if let Some(binary) = std::env::var(GEMINI_BIN_ENV)
         .ok()
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty() && !pinned)
     {
         let path = PathBuf::from(&binary);
         if !path.is_absolute() || !path.is_file() {

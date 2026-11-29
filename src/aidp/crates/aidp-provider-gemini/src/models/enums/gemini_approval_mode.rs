@@ -11,7 +11,7 @@ pub enum GeminiApprovalMode {
 
 impl GeminiApprovalMode {
     /// The approval mode of a neutral permission mode. `ask` and `deny_unlisted` both stay on
-    /// `default`: the CLI has no host to ask, so it refuses what is not pre-approved.
+    /// `default`: the CLI has no host to ask. `auto` maps to `yolo` only once the launch accepted that.
     pub const fn for_permission_mode(mode: PermissionMode) -> Self {
         match mode {
             PermissionMode::AcceptEdits => Self::AutoEdit,
