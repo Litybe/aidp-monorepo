@@ -6,6 +6,8 @@ use crate::output;
 use aidp_core::Format;
 use aidp_gateway::cli_api::{self, Reply, StartParams, TextView};
 use aidp_gateway::client;
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 /// Renders a daemon reply in the requested format.
 fn render(ctx: &Ctx, reply: Reply) -> anyhow::Result<CommandOutput> {
@@ -17,6 +19,14 @@ fn render(ctx: &Ctx, reply: Reply) -> anyhow::Result<CommandOutput> {
     Ok(CommandOutput::text(rendered))
 }
 
+/// The `AIDP_VAULT` value `gateway serve` exports for `--no-vault` or `--vault`, `None` without them.
+fn serve_vault(no_vault: bool, vault: Option<PathBuf>) -> Option<OsString> {
+    if no_vault {
+        return Some("off".into());
+    }
+    vault.map(PathBuf::into_os_string)
+}
+
 pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
     match op {
         Op::Serve {
@@ -25,6 +35,11 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             state_dir,
             ui_dir,
         } => {
+            // The daemon and the sessions it starts read the vault from `AIDP_VAULT`.
+            let vault = ctx.vault_flag().map(|vault| ctx.absolute(vault));
+            if let Some(vault) = serve_vault(ctx.globals.no_vault, vault) {
+                std::env::set_var(aidp_core::vault::VAULT_ENV_VAR, vault);
+            }
             cli_api::serve(bind, port, state_dir, ui_dir)?;
             Ok(CommandOutput::empty())
         }
@@ -156,3 +171,7 @@ fn worktrees(ctx: &Ctx, url: &Option<String>, op: WorktreesOp) -> anyhow::Result
         },
     )
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/serve_vault_tests.rs"]
+mod tests;
