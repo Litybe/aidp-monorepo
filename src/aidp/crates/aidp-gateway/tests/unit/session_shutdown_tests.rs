@@ -66,6 +66,7 @@ fn native_shutdown_propagates_cancel_and_wait_failure_and_retains_session_for_re
             std::path::PathBuf::new(),
         )),
         last_turn_error: AtomicBool::new(false),
+        provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),

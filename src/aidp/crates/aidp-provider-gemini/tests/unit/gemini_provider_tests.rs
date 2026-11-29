@@ -160,8 +160,10 @@ fn gemini_quota_failures_are_recognised() {
     for text in [
         "[API Error: 429 RESOURCE_EXHAUSTED]",
         "You exceeded your current quota",
+        "You have exhausted your capacity on this model. Your quota will reset after 3h",
     ] {
         assert!(provider.is_quota_failure(text), "{text}");
     }
     assert!(!provider.is_quota_failure("tool call failed: no such file"));
+    assert!(!provider.is_quota_failure("explain the quota system"));
 }

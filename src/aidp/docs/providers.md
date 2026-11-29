@@ -312,13 +312,17 @@ The first available provider of the chain is chosen. A provider is skipped when:
   `max_utilization` (default 0.95) and not yet reset. Providers on the subscription share one
   account: each takes the freshest snapshot any of them reported. The gateway keeps the last snapshot
   per provider; the global `gateway.rate_limit` event and `GET /api/usage/rate-limit` are unchanged;
-- it is in cooldown: one of its sessions ended without success and not cancelled, and its failure text
-  is a quota error of that provider (`AgentProvider::is_quota_failure`), fewer than `cooldown_minutes`
+- it is in cooldown: one of its sessions ended on a failed turn (not cancelled, not a bare non-zero exit)
+  whose error text is a quota error of that provider (`AgentProvider::is_quota_failure`), fewer than `cooldown_minutes`
   (default 30) ago. A cooldown starts once: a provider already cooling down keeps its end.
 
-A provider recognises its quota errors itself. The generic markers (rate limit, quota, too many
-requests, status 429) apply to every provider; Claude Code adds its usage-window wording, the Gemini
-CLI its `RESOURCE_EXHAUSTED` status. The text is the last 400 characters of the failed turn.
+A provider recognises its quota errors itself, on the error text of a failed turn (`TurnEnded` with
+`is_error`: its subtype and result, the Gemini exit message and stderr tail included), never on what the
+assistant wrote. The generic phrases are `rate_limit_error`, `rate limit exceeded`, `too many requests`,
+`quota exceeded`, `exceeded your current quota`, `usage limit reached`, `resource_exhausted`,
+`status 429`, `http 429` and `error 429`; a bare `quota` or `rate limit` is no marker. Claude Code adds
+`hour limit reached`, `weekly limit reached`, `session limit reached` and `opus limit reached`, the
+Gemini CLI `exhausted your capacity` and `quota will reset`.
 
 Cooldowns live in memory and in `<state dir>/provider-cooldowns.json`, written only when one starts or
 is cleared (never on a timer, never when nothing changed), so a daemon restart keeps them.
@@ -374,8 +378,9 @@ status of every provider (subscription, cooldown, reason) to the settings UI.
 ### Limits
 
 - Matching sees the launch, not the work: it knows the prompt length and words, not the difficulty.
-- Quota detection reads text: a failure unrelated to the quota that carries a marker word starts a
-  cooldown. A provider that fails without a message is not detected.
+- Quota detection reads the error text of a failed turn: a provider that fails without a message, or
+  with a bare non-zero exit and no failed turn, is not detected. A failed turn that quotes a precise
+  marker for another reason still starts a cooldown.
 - Only the subscription windows are known in advance; the quota of any other provider is learned
   from its first quota failure.
 

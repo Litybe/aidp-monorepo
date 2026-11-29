@@ -59,6 +59,9 @@ The row stays `running` across both sessions: no machine move, the row only coun
 another session id, as a repair does. The first session's usage is added to the stage once, a cancel
 between the two ends the run `cancelled` before the second launch, and a stage pinned to a provider,
 a failure that is not a quota error and a second quota error fail the stage as before.
+The relaunch continues in the same worktree from whatever the first attempt left: a quota error on the
+first request means nothing ran, one after completed turns means the work was partly done and the
+next provider continues it (commits, pushes or comments the first attempt made are not undone).
 
 ### The rag tool
 

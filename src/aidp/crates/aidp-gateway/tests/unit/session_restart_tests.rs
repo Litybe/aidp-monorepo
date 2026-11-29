@@ -164,6 +164,7 @@ fn live_session_exiting(
             std::path::PathBuf::new(),
         )),
         last_turn_error: AtomicBool::new(false),
+        provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),

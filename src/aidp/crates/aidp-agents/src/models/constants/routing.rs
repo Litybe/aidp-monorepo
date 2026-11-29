@@ -10,16 +10,18 @@ pub const DEFAULT_MAX_UTILIZATION: f64 = 0.95;
 pub const DEFAULT_COOLDOWN_MINUTES: u64 = 30;
 pub const MILLIS_PER_MINUTE: i64 = 60_000;
 pub const MILLIS_PER_SECOND: i64 = 1_000;
-/// Lowercase fragments any provider's quota or rate-limit failure may carry; a provider adds its own.
-pub const GENERIC_QUOTA_MARKERS: [&str; 8] = [
-    "rate limit",
-    "rate_limit",
-    "quota",
+/// Lowercase phrases any provider's quota or rate-limit error carries; a bare `quota` or `rate limit` is not one.
+pub const GENERIC_QUOTA_MARKERS: [&str; 10] = [
+    "rate_limit_error",
+    "rate limit exceeded",
     "too many requests",
+    "quota exceeded",
+    "exceeded your current quota",
+    "usage limit reached",
+    "resource_exhausted",
     "status 429",
     "http 429",
     "error 429",
-    "limit exceeded",
 ];
 pub const REASON_COOLDOWN: &str = "cooldown until";
 pub const REASON_WINDOW: &str = "subscription window";

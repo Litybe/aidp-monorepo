@@ -338,7 +338,8 @@ fn generic_quota_markers_are_recognised_and_normal_failures_are_not() {
     for text in [
         "[API Error: 429 Too Many Requests]",
         "You exceeded your current quota",
-        "Rate limit hit, retry later",
+        "Rate limit exceeded, retry later",
+        "{\"type\":\"rate_limit_error\"}",
     ] {
         assert!(has_quota_marker(text, &GENERIC_QUOTA_MARKERS), "{text}");
     }
@@ -346,6 +347,12 @@ fn generic_quota_markers_are_recognised_and_normal_failures_are_not() {
         "compile error in Player.cs",
         &GENERIC_QUOTA_MARKERS
     ));
-    assert!(!has_quota_marker("", &GENERIC_QUOTA_MARKERS));
+    for text in [
+        "the task is about rate limit handling and quota math",
+        "context limit exceeded",
+        "",
+    ] {
+        assert!(!has_quota_marker(text, &GENERIC_QUOTA_MARKERS), "{text}");
+    }
     assert!(has_quota_marker("Usage Limit reached", &["usage limit"]));
 }

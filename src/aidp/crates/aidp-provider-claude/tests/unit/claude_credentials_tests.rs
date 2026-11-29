@@ -169,7 +169,12 @@ fn reserved_names_are_the_account_and_endpoint_variables() {
         assert!(is_reserved(name), "{name}");
         assert!(ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).reserved_env(name));
     }
-    for name in ["AIDP_RUN", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "PATH", "HOME"] {
+    for name in [
+        "AIDP_RUN",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL",
+        "PATH",
+        "HOME",
+    ] {
         assert!(!is_reserved(name), "{name}");
     }
 }
@@ -203,7 +208,10 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
         |runner| ClaudeCodeProvider::new(runner).with_alias(ALIAS_ID, &entry),
         &request,
     );
-    assert_eq!(aliased.envs[ANTHROPIC_BASE_URL_ENV], "http://127.0.0.1:4000");
+    assert_eq!(
+        aliased.envs[ANTHROPIC_BASE_URL_ENV],
+        "http://127.0.0.1:4000"
+    );
     assert_eq!(aliased.envs[ANTHROPIC_AUTH_TOKEN_ENV], "alias-token");
     assert!(!aliased.envs.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
     assert!(!aliased.envs.contains_key("CLAUDE_CONFIG_DIR"));

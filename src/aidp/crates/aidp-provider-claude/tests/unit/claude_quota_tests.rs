@@ -32,9 +32,13 @@ fn claude_quota_failures_are_recognised() {
     for text in [
         "Claude AI usage limit reached|1700000000",
         "5-hour limit reached, resets 3pm",
+        "Weekly limit reached",
+        "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
         "API Error: 429 Too Many Requests",
     ] {
         assert!(provider.is_quota_failure(text), "{text}");
     }
     assert!(!provider.is_quota_failure("compile error in Player.cs"));
+    assert!(!provider.is_quota_failure("Context limit reached, run /compact"));
+    assert!(!provider.is_quota_failure("add a rate limit and a quota to the API"));
 }
