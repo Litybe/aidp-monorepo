@@ -11,6 +11,7 @@ mod notify;
 mod pages;
 mod palette;
 mod panes;
+mod providers;
 mod realtime;
 mod run_dialog;
 mod session_actions;

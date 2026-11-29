@@ -1,4 +1,5 @@
 //! Page « Réglages »: routage, modèles, slots, projet, catalogues, connexion (port of `pages/settings`).
+use super::settings_providers::ProvidersUi;
 use crate::actions::ActionState;
 use crate::api::{
     keys,
@@ -80,6 +81,7 @@ pub struct SettingsPage {
     last_frame: u64,
     routing: Option<RoutingUi>,
     models: Option<ModelsUi>,
+    providers: ProvidersUi,
     system: Option<super::settings_system::SystemUi>,
     from: String,
     url: String,
@@ -88,7 +90,7 @@ pub struct SettingsPage {
 }
 
 /// A select over `ids` (+ the current value when the catalog does not know it). `Some` when changed.
-fn pick(
+pub(super) fn pick(
     ui: &mut Ui,
     salt: impl std::hash::Hash,
     current: &str,
@@ -113,7 +115,7 @@ fn pick(
     out
 }
 
-fn strs(a: &[&str]) -> Vec<String> {
+pub(super) fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
@@ -188,6 +190,7 @@ impl SettingsPage {
             .show(ui, |ui| {
                 self.routing_card(ui, cx);
                 self.models_card(ui, cx);
+                self.providers.card(ui, cx);
                 slots_card(ui, cx);
                 project_card(ui, cx);
                 catalog_card(ui, cx);
