@@ -6,6 +6,7 @@ use crate::ids::new_id;
 use crate::models::constants::engine::{ENGINE_PROMPT, ENGINE_WORKFLOW};
 use crate::models::constants::hosted_permission;
 use crate::models::constants::pr_workspace_holder::{HOLDER_SESSION_PREFIX, HOLDER_WORKFLOW_STAGE};
+use crate::models::constants::session_log::SESSIONS_LOG_TARGET;
 use crate::models::constants::session_sql::{
     DEFAULT_SEARCH_LIMIT, EVENTS_FILE_SUFFIX, SESSION_PURGE_BATCH,
 };

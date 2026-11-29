@@ -103,7 +103,7 @@ impl SessionManager {
             workspace,
             &self.workspace_dirs(),
         ) {
-            warn!(session = %record.id, %error, "cannot release scratch workspace");
+            warn!(target: SESSIONS_LOG_TARGET, session = %record.id, %error, "cannot release scratch workspace");
         }
     }
 

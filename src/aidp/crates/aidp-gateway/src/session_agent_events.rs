@@ -513,7 +513,7 @@ impl SessionManager {
             })
             .unwrap_or(false);
         if captured {
-            info!(
+            info!(target: SESSIONS_LOG_TARGET,
                 session_id = %id,
                 run_id = %run_id,
                 ticket_key = ticket_key.as_deref().unwrap_or_default(),

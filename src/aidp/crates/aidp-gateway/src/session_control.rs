@@ -192,7 +192,7 @@ impl SessionManager {
                 Ok(Some(_)) => return true,
                 Ok(None) => {}
                 Err(error) => {
-                    warn!(session = %id, "cannot delete queued session: {error:#}");
+                    warn!(target: SESSIONS_LOG_TARGET, session = %id, "cannot delete queued session: {error:#}");
                     return false;
                 }
             }
@@ -250,7 +250,7 @@ impl SessionManager {
     pub(super) fn close_input(live: &Live) {
         if let Some(handle) = Self::agent(live) {
             if let Err(error) = handle.close_input() {
-                warn!("cannot close the agent input, cancelling the agent instead: {error}");
+                warn!(target: SESSIONS_LOG_TARGET, "cannot close the agent input, cancelling the agent instead: {error}");
                 let _ = handle.cancel();
             }
         }
@@ -269,7 +269,7 @@ impl SessionManager {
     /// Holds the `admission` gate so a just-admitted session is fully registered first.
     pub fn shutdown(&self) {
         if let Err(error) = self.try_shutdown() {
-            warn!(%error, "session manager shutdown could not confirm every agent stopped");
+            warn!(target: SESSIONS_LOG_TARGET, %error, "session manager shutdown could not confirm every agent stopped");
         }
     }
 
