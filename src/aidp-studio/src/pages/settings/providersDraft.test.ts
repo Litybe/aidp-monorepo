@@ -105,7 +105,7 @@ describe('providersDraft', () => {
   it('sends env_from links, drops half-filled rows and flags a change as dirty', () => {
     const view = providersView()
     const draft = viewToDraft(view)
-    expect(draftToPut(draft, false).providers[0]?.envFrom).toEqual([{ name: 'OPENAI_API_KEY', source: 'FREE_LLM_KEY' }])
+    expect(draftToPut(draft, false).providers[0]?.envFrom).toEqual([{ name: 'OPENAI_API_KEY', source: 'FREELLMAPI_KEY' }])
     expect(envFromToPut([{ ...newEnvFrom(), name: ' A ', source: ' B ' }, { ...newEnvFrom(), name: 'C' }])).toEqual([{ name: 'A', source: 'B' }])
     draft.providers[1]!.envFrom = [...draft.providers[1]!.envFrom, { ...newEnvFrom(), name: 'X', source: 'Y' }]
     expect(isDirty(draft, view)).toBe(true)

@@ -3091,10 +3091,10 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
       "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
       "onSubscription": true, "found": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
     { "id": "free", "builtin": false, "runner": "claude", "program": null, "args": [],
-      "models": { "sonnet": "auto:coding" },
-      "env": [ { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" },
+      "models": { "sonnet": "auto" },
+      "env": [ { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:3001" },
                { "name": "LEGACY_TOKEN", "secret": true, "set": true, "value": null } ],
-      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREE_LLM_KEY", "defined": true } ],
+      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREELLMAPI_KEY", "defined": true } ],
       "unenforcedRules": "refuse",
       "onSubscription": false, "found": true, "version": "2.1.0",
       "cooldownUntil": "2026-11-27T10:30:00.000Z", "unavailableReason": "cooldown until 1795775400000" }
@@ -3121,10 +3121,10 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
   "providers": [
     { "id": "claude", "models": { "opus": "claude-opus-5-5" }, "args": [], "env": [] },
     { "id": "free", "runner": "claude", "program": null, "args": [],
-      "models": { "sonnet": "auto:coding" },
-      "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+      "models": { "sonnet": "auto" },
+      "env": [ { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" },
                { "name": "LEGACY_TOKEN", "keep": true } ],
-      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREE_LLM_KEY" } ] }
+      "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREELLMAPI_KEY" } ] }
   ],
   "routing": {
     "default": ["free", "claude"],

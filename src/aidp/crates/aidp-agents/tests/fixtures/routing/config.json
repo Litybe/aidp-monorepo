@@ -3,7 +3,7 @@
     "default": "auto",
     "free": {
       "runner": "claude",
-      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:3001" },
       "models": { "haiku": "auto:fast" }
     },
     "gemini": { "runner": "gemini", "models": { "opus": "pro" } }

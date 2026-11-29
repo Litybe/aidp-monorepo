@@ -235,7 +235,7 @@ fn put_then_get_round_trips_and_a_secret_is_never_echoed() {
         free["env"],
         json!([
             { "name": "ANTHROPIC_AUTH_TOKEN", "secret": true, "set": true, "value": null },
-            { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" }
+            { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:3001" }
         ])
     );
     assert_eq!(get["default"], "claude");
@@ -533,7 +533,7 @@ fn a_put_reloads_a_running_session_manager_without_a_restart() {
             .envs
             .get("ANTHROPIC_BASE_URL")
             .map(String::as_str),
-        Some("http://127.0.0.1:4000")
+        Some("http://127.0.0.1:3001")
     );
     assert_eq!(
         processes[0]
@@ -591,7 +591,7 @@ fn env_from_round_trips_with_names_only_and_reports_whether_the_daemon_defines_t
     let body = body_with(
         json!({
             "id": "free", "runner": "claude",
-            "env": [{ "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }],
+            "env": [{ "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" }],
             "envFrom": [
                 { "name": "ANTHROPIC_AUTH_TOKEN", "source": FREE_KEY_VARIABLE },
                 { "name": "OTHER_TOKEN", "source": "AIDP_TEST_UNDEFINED_SOURCE" }
@@ -741,7 +741,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
             "id": "free", "runner": "claude",
             "env": [
                 { "name": "ANTHROPIC_AUTH_TOKEN", "value": LEAK_SENTINEL },
-                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }
+                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" }
             ]
         }),
         None,
@@ -751,7 +751,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
             "id": "free", "runner": "claude", "models": { "sonnet": "auto:other" },
             "env": [
                 { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true },
-                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" }
+                { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" }
             ]
         }),
         None,
@@ -806,7 +806,7 @@ fn a_secret_value_reaches_no_response_event_log_or_backup_but_the_config_file_it
     );
     assert_eq!(
         stored["providers"]["free"]["env"]["ANTHROPIC_BASE_URL"],
-        "http://127.0.0.1:4000"
+        "http://127.0.0.1:3001"
     );
     let backup = fs::read_to_string(file.with_file_name(BACKUP_FILE)).unwrap();
     assert!(
@@ -849,9 +849,9 @@ fn remote_base() -> Value {
         "providers": [
             {
                 "id": "free", "runner": "claude", "program": "aidp-no-such-program", "args": [],
-                "models": { "sonnet": "auto:coding" },
+                "models": { "sonnet": "auto" },
                 "env": [
-                    { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+                    { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" },
                     { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true }
                 ]
             },

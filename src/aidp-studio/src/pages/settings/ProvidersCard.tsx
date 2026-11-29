@@ -132,7 +132,7 @@ function EnvFromRow({
         <input
           className={FIELD}
           aria-label={`Variable du daemon ${n} de ${providerId}`}
-          placeholder="FREE_LLM_KEY"
+          placeholder="FREELLMAPI_KEY"
           value={link.source}
           readOnly={!writable}
           onChange={(event) => onChange({ source: event.target.value, defined: false })}

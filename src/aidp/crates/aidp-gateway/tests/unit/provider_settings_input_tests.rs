@@ -216,20 +216,20 @@ fn env_from_is_written_in_the_file_shape_and_kept_when_the_body_leaves_it_out() 
     sent.providers[1].env_from = Some(vec![
         crate::models::provider_env_from_input::ProviderEnvFromInput {
             name: TOKEN_NAME.to_string(),
-            source: "FREE_LLM_KEY".to_string(),
+            source: "FREELLMAPI_KEY".to_string(),
         },
     ]);
     let prepared = prepare(&sent, &current()).unwrap();
     assert_eq!(
         prepared.document["providers"]["free"]["env_from"],
-        serde_json::json!({ TOKEN_NAME: "FREE_LLM_KEY" })
+        serde_json::json!({ TOKEN_NAME: "FREELLMAPI_KEY" })
     );
     let mut without = request(REQUEST_VALID);
     without.providers[1].env.truncate(1);
     let kept = prepare(&without, &prepared.document).unwrap();
     assert_eq!(
         kept.document["providers"]["free"]["env_from"],
-        serde_json::json!({ TOKEN_NAME: "FREE_LLM_KEY" })
+        serde_json::json!({ TOKEN_NAME: "FREELLMAPI_KEY" })
     );
 }
 

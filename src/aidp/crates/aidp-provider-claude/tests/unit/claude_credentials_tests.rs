@@ -201,7 +201,7 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
     let _env = EnvGuard::with(&[(SOURCE, Some("alias-token"))]);
     let entry = ProviderEntry {
         env_from: env(&[(ANTHROPIC_AUTH_TOKEN_ENV, SOURCE)]),
-        env: env(&[(ANTHROPIC_BASE_URL_ENV, "http://127.0.0.1:4000")]),
+        env: env(&[(ANTHROPIC_BASE_URL_ENV, "http://127.0.0.1:3001")]),
         ..ProviderEntry::default()
     };
     let aliased = launched_with(
@@ -210,7 +210,7 @@ fn request_env_never_reaches_a_reserved_variable_of_the_child() {
     );
     assert_eq!(
         aliased.envs[ANTHROPIC_BASE_URL_ENV],
-        "http://127.0.0.1:4000"
+        "http://127.0.0.1:3001"
     );
     assert_eq!(aliased.envs[ANTHROPIC_AUTH_TOKEN_ENV], "alias-token");
     assert!(!aliased.envs.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));

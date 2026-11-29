@@ -19,11 +19,11 @@ describe('ProvidersCard', () => {
     const free = screen.getByRole('group', { name: 'Fournisseur free' })
     expect(within(free).getByText('programme introuvable')).toBeInTheDocument()
     expect(within(free).getByText(/en pause jusqu’à/)).toBeInTheDocument()
-    expect(within(free).getByLabelText('Modèle sonnet de free')).toHaveValue('auto:coding')
+    expect(within(free).getByLabelText('Modèle sonnet de free')).toHaveValue('auto')
     expect(within(free).getByText('définie')).toBeInTheDocument()
     expect(within(free).getByText(/uniquement depuis le PC du daemon/)).toBeInTheDocument()
     expect(within(free).queryByLabelText('Valeur de la variable 1 de free')).not.toBeInTheDocument()
-    expect(within(free).getByLabelText('Valeur de la variable 2 de free')).toHaveValue('http://127.0.0.1:4000')
+    expect(within(free).getByLabelText('Valeur de la variable 2 de free')).toHaveValue('http://127.0.0.1:3001')
     expect(screen.getByRole('button', { name: 'Enregistrer les fournisseurs' })).toBeDisabled()
   })
 
@@ -74,9 +74,9 @@ describe('ProvidersCard', () => {
           id: 'free',
           runner: 'claude',
           program: null,
-          models: { sonnet: 'auto:coding' },
+          models: { sonnet: 'auto' },
           env: [{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', keep: true }],
-          envFrom: [{ name: 'OPENAI_API_KEY', source: 'FREE_LLM_KEY' }],
+          envFrom: [{ name: 'OPENAI_API_KEY', source: 'FREELLMAPI_KEY' }],
         },
       ],
       routing: {

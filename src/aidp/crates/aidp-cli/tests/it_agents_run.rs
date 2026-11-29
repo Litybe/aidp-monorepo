@@ -4,7 +4,7 @@ use crate::common::*;
 
 const ALIAS_PROVIDER: &str = "free";
 const NO_RUNNER_PROVIDER: &str = "other";
-const SOURCE_VARIABLE: &str = "FREE_LLM_KEY";
+const SOURCE_VARIABLE: &str = "FREELLMAPI_KEY";
 #[cfg(unix)]
 const SECRET: &str = "sk-router-secret-91c2";
 #[cfg(unix)]
@@ -13,7 +13,7 @@ const INHERITED_API_KEY: &str = "inherited-api-key";
 const HOST_TOKEN: &str = "host-oauth-token";
 #[cfg(unix)]
 const REPLY: &str = "pong from the alias";
-const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:4000"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREE_LLM_KEY"},"models":{"sonnet":"auto:coding"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
+const CONFIG: &str = r#"{"providers":{"free":{"runner":"claude","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:3001"},"env_from":{"ANTHROPIC_AUTH_TOKEN":"FREELLMAPI_KEY"},"models":{"sonnet":"auto"}},"other":{"program":"other-cli"},"gem":{"runner":"gemini","env":{"GOOGLE_GENAI_USE_GCA":"true"},"models":{"sonnet":"pro"}}}}"#;
 
 fn write_config(ws: &aidp_testkit::TempWorkspace) {
     let directory = ws.child("home").join(".aidp");
@@ -62,7 +62,7 @@ fn alias_task_prints_the_reply_and_keeps_its_own_credentials() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), REPLY);
     assert_eq!(
         std::fs::read_to_string(report).unwrap(),
-        format!("{SECRET}|||http://127.0.0.1:4000")
+        format!("{SECRET}|||http://127.0.0.1:3001")
     );
     let shown = format!("{output:?}");
     assert!(!shown.contains(SECRET));

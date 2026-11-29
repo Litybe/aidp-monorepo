@@ -92,5 +92,5 @@ fn alias_maps_tiers_through_its_own_models() {
     asked.tier = Some("sonnet".to_string());
     let resolved = resolve_provider(&asked, &config).unwrap();
     assert_eq!(resolved.provider, "free");
-    assert_eq!(resolved.model.as_deref(), Some("auto:coding"));
+    assert_eq!(resolved.model.as_deref(), Some("auto"));
 }

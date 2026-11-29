@@ -631,7 +631,7 @@ fn provider_block(
                     });
                     ui.horizontal(|ui| {
                         let source = egui::TextEdit::singleline(&mut l.source)
-                            .hint_text("FREE_LLM_KEY")
+                            .hint_text("FREELLMAPI_KEY")
                             .desired_width(WIDTH);
                         if ui.add_enabled(view.secrets_writable, source).changed() {
                             l.defined = false;

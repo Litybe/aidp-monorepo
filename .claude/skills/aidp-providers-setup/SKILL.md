@@ -2,10 +2,10 @@
 name: aidp-providers-setup
 description: >
   Assistant interactif (Windows, PowerShell) pour installer et declarer les
-  providers d'aidp : Gemini CLI, Free-LLM (routeur local de LLM gratuits),
+  providers d'aidp : Gemini CLI, FreeLLMAPI (routeur local de LLM gratuits, ancien Free-LLM),
   creation des comptes et cles gratuits, config ~/.aidp/config.json et routage
   automatique, puis verification de chaque lien. A utiliser quand l'utilisateur
-  parle d'installer ou configurer Gemini CLI, Free-LLM, du provider free ou
+  parle d'installer ou configurer Gemini CLI, FreeLLMAPI, Free-LLM, free-llm, du provider free ou
   gemini, du routage auto d'aidp, ou de "setup des providers".
 ---
 
@@ -16,41 +16,47 @@ Reference de la config aidp : `src/aidp/docs/providers.md` (alias Claude, runner
 ## Regles de conduite
 
 - Parler francais, ton direct et bref, sans emoji.
-- Checklist de phases 0 a 6 (ci-dessous). Au depart, detecter ce qui est deja fait (commandes presentes, `free-llm keys`, entrees de config) et sauter les etapes terminees : le skill est relancable.
-- Une etape a la fois : lancer la commande de controle, lire le resultat, puis continuer. Ne jamais dire qu'une etape fonctionne sans avoir lance son controle dans cette session. En cas d'echec : montrer l'erreur, diagnostiquer (`free-llm doctor`, codes de sortie), proposer le correctif, ne pas avancer en silence.
-- Annoncer en une ligne avant d'executer tout ce qui modifie la machine : installation npm globale, `free-llm service install`, ecriture de `~/.aidp/config.json`, redemarrage du daemon.
-- **Secrets** : ne jamais demander de cle (fournisseur ou routeur) dans le chat, ne jamais en afficher une, ne jamais en ecrire dans un fichier du depot ni dans une commande que la transcription garderait. L'utilisateur lance lui-meme `free-llm keys add <provider> <cle>` dans son terminal, ou colle la cle dans le dashboard ; Claude verifie ensuite avec `free-llm keys` (masque) et `free-llm keys test`.
-- Ne jamais lancer `free-llm setup claude` : il reecrit `~/.claude/settings.json` et envoie TOUT le trafic Claude Code, abonnement compris, vers les modeles gratuits. aidp choisit par tache. S'il a deja ete lance : `free-llm setup claude --remove`.
+- Checklist de phases 0 a 6 (ci-dessous). Au depart, detecter ce qui est deja fait (commandes presentes, cle `FREELLMAPI_KEY`, entrees de config) et sauter les etapes terminees : le skill est relancable.
+- Une etape a la fois : lancer la commande de controle, lire le resultat, puis continuer. Ne jamais dire qu'une etape fonctionne sans avoir lance son controle dans cette session. En cas d'echec : montrer l'erreur, diagnostiquer (dashboard, logs, codes de sortie), proposer le correctif, ne pas avancer en silence.
+- Annoncer en une ligne avant d'executer tout ce qui modifie la machine : installation de FreeLLMAPI (Docker ou npm), ecriture de `~/.aidp/config.json`, redemarrage du daemon.
+- **Secrets** : ne jamais demander de cle (fournisseur ou routeur) dans le chat, ne jamais en afficher une, ne jamais en ecrire dans un fichier du depot ni dans une commande que la transcription garderait. L'utilisateur ajoute lui-meme les cles fournisseurs dans le dashboard (page Keys) et definit lui-meme `FREELLMAPI_KEY` ; Claude verifie ensuite via le dashboard ou `npx freellmapi keys list`/`test <platform>` (masque).
+- FreeLLMAPI ne s'utilise avec Claude Code QUE via le provider `free` d'aidp (runner claude, `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` injectes par lancement). Ne jamais ecrire `~/.claude/settings.json` ni de variable `ANTHROPIC_*` globale. `free` et `claude` (abonnement Anthropic) coexistent : env par processus, abonnement intact.
 
 ## Phase 0 - Prerequis
 
-Controler : `node --version` (>= 20 pour Gemini CLI, >= 18.17 pour Free-LLM), `npm --version`, `claude --version`, `aidp --version`.
+Controler : `node --version` (>= 20 pour Gemini CLI, >= 20 pour FreeLLMAPI), `npm --version`, `claude --version`, `aidp --version`.
 aidp doit etre >= 8.0.0 (provider `gemini`, routage `auto`, carte Fournisseurs). Sinon : demander a l'utilisateur de mettre a jour la branche et de lancer `bootstrap.ps1` depuis `D:\AIDP\src\aidp`, puis revenir.
 
-## Phase 1 - Installer Free-LLM
+## Phase 1 - Installer FreeLLMAPI
 
-Si `free-llm --version` echoue : annoncer puis `npm install -g github:nejib1/Free-LLM` (alternative : `irm https://free-llm.com/install.ps1 | iex`). Controler avec `free-llm status`. Echec : `free-llm doctor`.
+Migration si Free-LLM etait installe : `free-llm service uninstall` (si installe), `npm uninstall -g free-llm`, puis mettre a jour `providers.free` (phase 5).
+Choisir, annoncer, puis installer (https://github.com/tashfeenahmed/freellmapi, MIT) :
+- Windows, le plus simple : application Microsoft Store ou `.exe` des Releases (le port de l'app peut differer : lire l'URL de base dans le dashboard ou la zone de notification).
+- Docker : `git clone https://github.com/tashfeenahmed/freellmapi.git`, `cd freellmapi`, `.env` avec `ENCRYPTION_KEY=<openssl rand -hex 32>` et `PORT=3001`, puis `docker compose up -d`.
+- Node 20+ : `npm install`, `.\scripts\dev-bootstrap.ps1`, `npm run dev` (production : `npm run build` puis `node server/dist/index.js`).
+Installation serveur : ouvrir `http://localhost:3001` et creer le compte du dashboard (e-mail + mot de passe). URL de base pour aidp : `http://127.0.0.1:3001`.
 
 ## Phase 2 - Comptes et cles gratuits
 
-Claude ne peut pas creer de compte. La liste des fournisseurs gratuits change souvent : toujours la lire dans `free-llm providers` (et `--all` si besoin), ne jamais la coder en dur. Points de depart possibles d'apres le README de Free-LLM, a confirmer par cette liste : Google AI Studio, Groq, OpenRouter (sans carte), puis NVIDIA, Cloudflare Workers AI (demande `--account-id`), Cohere. 2 ou 3 cles suffisent pour commencer ; plus de cles = plus de capacite.
+Claude ne peut pas creer de compte. La liste des fournisseurs gratuits (Groq, Google, OpenRouter...) change souvent : la lire dans la page Keys du dashboard, ne jamais la coder en dur. 2 ou 3 cles suffisent pour commencer.
 
-Faire d'abord `free-llm keys` : sauter les fournisseurs deja pourvus. Puis, pour chaque fournisseur choisi par l'utilisateur :
-1. Donner le lien d'inscription de `free-llm providers` et dire ce qu'il exige (e-mail, telephone, carte, selon la liste).
+Pour chaque fournisseur choisi par l'utilisateur :
+1. Donner le lien d'inscription et dire ce qu'il exige (e-mail, telephone, carte).
 2. Dire ou creer la cle chez le fournisseur.
-3. L'utilisateur l'ajoute lui-meme (`free-llm keys add <provider> <cle>`, avec `--account-id <id>` pour Cloudflare) ; attendre qu'il confirme.
-4. Controler : `free-llm keys` puis `free-llm keys test <provider>`. Une cle refusee n'est pas gardee (sauf `--force`) : diagnostiquer, ne pas forcer.
+3. L'utilisateur l'ajoute lui-meme dans le dashboard (page Keys), puis ordonne la Fallback Chain ; alternative CLI : `npx freellmapi keys add|list|remove|test <platform>` avec `FREELLMAPI_DASHBOARD_TOKEN`. Attendre sa confirmation.
+4. Controler : `npx freellmapi keys list` puis `keys test <platform>`. Diagnostiquer une cle refusee, ne pas forcer.
 
-Un seul compte par fournisseur : ne pas aider a en creer plusieurs chez le meme fournisseur pour contourner les limites (interdit par les conditions des fournisseurs et par la FAQ du routeur). Rappeler une fois que chaque offre gratuite a ses propres conditions (usage personnel, limites de debit, usage des donnees).
+Un seul compte par fournisseur : ne pas aider a en creer plusieurs pour contourner les limites. Rappeler une fois que chaque offre gratuite a ses propres conditions (usage personnel, limites de debit, usage des donnees).
 
-## Phase 3 - Service du routeur et test de chaine
+## Phase 3 - Cle client et test de chaine
 
-1. Annoncer puis `free-llm service install` (demarrage a l'ouverture de session, Windows supporte). Controler : `free-llm status` ; `free-llm models` doit lister des modeles prets. Dashboard : `http://localhost:4000`. Sans service : `free-llm start --daemon`.
-2. Test de la chaine Claude Code -> routeur, dans un terminal jetable, sans afficher la cle :
+1. Cle client unifiee `freellmapi-...` : a copier depuis l'en-tete de la page Keys (ou "Copy Key" du menu de la zone de notification). L'utilisateur la definit lui-meme, sans la coller dans le chat : `[Environment]::SetEnvironmentVariable('FREELLMAPI_KEY', '<cle>', 'User')`.
+2. Verification (sans afficher la cle), l'en-tete `X-Routed-Via: <plateforme>/<modele>` indique le fournisseur reel :
 ```powershell
-$env:ANTHROPIC_BASE_URL='http://127.0.0.1:4000'; $h=if($env:FREE_LLM_HOME){$env:FREE_LLM_HOME}else{"$env:USERPROFILE\.free-llm"}; $env:ANTHROPIC_AUTH_TOKEN=(Get-Content "$h\config.json" -Raw | ConvertFrom-Json).api_key; claude -p "bonjour"; Remove-Item Env:ANTHROPIC_BASE_URL, Env:ANTHROPIC_AUTH_TOKEN
+$r = Invoke-WebRequest -Method Post -Uri http://127.0.0.1:3001/v1/messages -Headers @{ Authorization = "Bearer $env:FREELLMAPI_KEY"; 'anthropic-version' = '2023-06-01' } -ContentType 'application/json' -Body '{"model":"auto","max_tokens":32,"messages":[{"role":"user","content":"bonjour"}]}'
+$r.Headers['X-Routed-Via']
 ```
-Une reponse = OK. (Le routeur lit `FREE_LLM_HOME` s'il est defini, sinon `~/.free-llm`.) (La cle du routeur `fllm-...` est aussi visible avec `free-llm config` : ne pas la relayer dans le chat.)
+Une valeur affichee = OK. Modeles : `auto`, `auto:fast`, `auto:smart`, `auto:<profil>`, `fusion` ou un id precis (pas de `auto:coding`).
 
 ## Phase 4 - Gemini CLI
 
@@ -70,16 +76,15 @@ Attendu : des lignes JSON, premiere = evenement `init`, derniere = `result` avec
 ## Phase 5 - Config aidp
 
 Fichier : `~/.aidp/config.json` (`C:\Users\<user>\.aidp\config.json`), peut deja contenir d'autres cles (ex. `vault`) : FUSIONNER, jamais ecraser. Entrees (syntaxe exacte dans `providers.md`, sections Claude aliases, Gemini runner, Automatic routing) :
-- `providers.free` : `runner: "claude"`, `env` (`ANTHROPIC_BASE_URL` = `http://127.0.0.1:4000`), `env_from` (`ANTHROPIC_AUTH_TOKEN` -> `FREE_LLM_KEY`, le NOM d'une variable d'environnement du daemon qui porte la cle du routeur ; la cle n'est pas dans `config.json`), `models` fable/opus -> `auto:smart`, sonnet -> `auto:coding`, haiku -> `auto:fast`. Variante : `env.ANTHROPIC_AUTH_TOKEN` litteral (`$LiteralKey = $true` dans le script) ; la cle est alors en clair dans `config.json` et `config.json.bak`.
+- `providers.free` : `runner: "claude"`, `env` (`ANTHROPIC_BASE_URL` = `http://127.0.0.1:3001`), `env_from` (`ANTHROPIC_AUTH_TOKEN` -> `FREELLMAPI_KEY`, le NOM d'une variable d'environnement du daemon qui porte la cle client FreeLLMAPI ; la cle n'est pas dans `config.json`), `models` fable/opus -> `auto:smart`, sonnet -> `auto`, haiku -> `auto:fast`. Variante : `env.ANTHROPIC_AUTH_TOKEN` litteral (`$LiteralKey = $true` dans le script) ; la cle est alors en clair dans `config.json` et `config.json.bak`.
 - `providers.gemini` : `runner: "gemini"`, `env` `GOOGLE_GENAI_USE_GCA: "true"`, `models` fable/opus/sonnet -> `pro`, haiku -> `flash`.
 - `routing` de depart : chaine par defaut gemini, free, claude ; regle planner/reviewer -> claude, gemini, free ; opus/fable -> claude, gemini, free ; haiku -> free, gemini, claude ; `min_prompt_chars` 60000 -> gemini, claude, free.
 
-Avant le script, mettre la cle du routeur dans l'environnement du daemon (variante `env_from` ; sans objet avec `$LiteralKey`). Annoncer, puis lancer, sans rien afficher :
+Avant le script, mettre la cle client FreeLLMAPI dans l'environnement du daemon (variante `env_from` ; sans objet avec `$LiteralKey`). Annoncer, puis lancer, sans rien afficher :
 ```powershell
-$h = if ($env:FREE_LLM_HOME) { $env:FREE_LLM_HOME } else { Join-Path $env:USERPROFILE '.free-llm' }
-[Environment]::SetEnvironmentVariable('FREE_LLM_KEY', (Get-Content (Join-Path $h 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).api_key, 'User')
+[Environment]::SetEnvironmentVariable('FREELLMAPI_KEY', '<cle saisie par l utilisateur>', 'User')
 ```
-Attention, dire honnetement : `SetEnvironmentVariable(..., 'User')` range la cle du routeur EN CLAIR dans l'environnement utilisateur Windows (registre `HKCU\Environment`), lisible par tout processus lance sous ce compte. C'est mieux que le fichier `config.json` (qui est copie en `.bak` et lu par l'API de reglages), mais ce n'est pas un coffre : la cle ne protege qu'un routeur local sur `127.0.0.1`, d'ou un risque limite. Le daemon ne voit pas la variable tant qu'il n'a pas ete REDEMARRE depuis un terminal ouvert apres cette commande. La carte "Fournisseurs et routage des modeles" de Studio (Reglages) et de aidp-desk montre ensuite `FREE_LLM_KEY` comme "definie dans le daemon" ou non : c'est le controle.
+Attention, dire honnetement : `SetEnvironmentVariable(..., 'User')` range la cle client FreeLLMAPI EN CLAIR dans l'environnement utilisateur Windows (registre `HKCU\Environment`), lisible par tout processus lance sous ce compte. C'est mieux que le fichier `config.json` (qui est copie en `.bak` et lu par l'API de reglages), mais ce n'est pas un coffre : la cle ne protege qu'un routeur local sur `127.0.0.1`, d'ou un risque limite. Le daemon ne voit pas la variable tant qu'il n'a pas ete REDEMARRE depuis un terminal ouvert apres cette commande. La carte "Fournisseurs et routage des modeles" de Studio (Reglages) et de aidp-desk montre ensuite `FREELLMAPI_KEY` comme "definie dans le daemon" ou non : c'est le controle.
 
 Voie recommandee : la carte "Fournisseurs et routage des modeles" de Studio (Reglages) ou de aidp-desk, ou `PUT /api/settings/providers` (voir `docs/gateway-api.md`), depuis le PC du daemon. Elles ne reecrivent que `providers` et `routing`, sans aller-retour JSON sur les autres cles. Le script ci-dessous est le secours.
 
@@ -96,13 +101,12 @@ $cfg = if ($raw -and $raw.Trim()) { $raw | ConvertFrom-Json } else { [pscustomob
 function Put($o, $n, $v) { if ($o.PSObject.Properties[$n]) { $o.$n = $v } else { Add-Member -InputObject $o -NotePropertyName $n -NotePropertyValue $v } }
 if (-not $cfg.PSObject.Properties['providers']) { Put $cfg 'providers' ([pscustomobject]@{}) }
 $free = [ordered]@{ runner = 'claude'
-  env = [ordered]@{ ANTHROPIC_BASE_URL = 'http://127.0.0.1:4000' }
-  env_from = [ordered]@{ ANTHROPIC_AUTH_TOKEN = 'FREE_LLM_KEY' }
-  models = [ordered]@{ fable = 'auto:smart'; opus = 'auto:smart'; sonnet = 'auto:coding'; haiku = 'auto:fast' } }
+  env = [ordered]@{ ANTHROPIC_BASE_URL = 'http://127.0.0.1:3001' }
+  env_from = [ordered]@{ ANTHROPIC_AUTH_TOKEN = 'FREELLMAPI_KEY' }
+  models = [ordered]@{ fable = 'auto:smart'; opus = 'auto:smart'; sonnet = 'auto'; haiku = 'auto:fast' } }
 if ($LiteralKey) {
-  $h = if ($env:FREE_LLM_HOME) { $env:FREE_LLM_HOME } else { Join-Path $env:USERPROFILE '.free-llm' }
-  $key = (Get-Content (Join-Path $h 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).api_key
-  if (-not $key) { throw "api_key introuvable dans $h\config.json" }
+  $key = $env:FREELLMAPI_KEY
+  if (-not $key) { throw 'FREELLMAPI_KEY absente' }
   $free.env.ANTHROPIC_AUTH_TOKEN = $key
   $free.Remove('env_from') }
 $gemini = [ordered]@{ runner = 'gemini'
@@ -125,7 +129,7 @@ if ($Apply) {
   'config ecrite' }
 ```
 
-Apres l'ecriture : annoncer et redemarrer le daemon aidp (commande exacte a verifier avec `aidp --help` ; `aidp doctor` indique s'il tourne). Chaque `$Apply=$true` laisse une copie `config.json.<date>.bak` horodatee qui n'est jamais purgee : avec `$LiteralKey` elles contiennent la cle du routeur en clair. Les supprimer apres verification (`Remove-Item "$env:USERPROFILE\.aidp\config.json.*.bak"`, en gardant au plus la derniere si besoin) et, si une cle a deja ete copiee ailleurs que dans `config.json`, la regenerer. Avec `env_from`, le fichier ne contient que le nom `FREE_LLM_KEY`. Avec `$LiteralKey`, il contient la cle du routeur en clair (et sa copie `.bak`) : le garder prive. Les modifications faites ensuite par la carte Fournisseurs de Studio ou de aidp-desk sont prises en compte par le daemon sans redemarrage ; une modification a la main du fichier ne l'est qu'au redemarrage.
+Apres l'ecriture : annoncer et redemarrer le daemon aidp (commande exacte a verifier avec `aidp --help` ; `aidp doctor` indique s'il tourne). Chaque `$Apply=$true` laisse une copie `config.json.<date>.bak` horodatee qui n'est jamais purgee : avec `$LiteralKey` elles contiennent la cle client FreeLLMAPI en clair. Les supprimer apres verification (`Remove-Item "$env:USERPROFILE\.aidp\config.json.*.bak"`, en gardant au plus la derniere si besoin) et, si une cle a deja ete copiee ailleurs que dans `config.json`, la regenerer. Avec `env_from`, le fichier ne contient que le nom `FREELLMAPI_KEY`. Avec `$LiteralKey`, il contient la cle client FreeLLMAPI en clair (et sa copie `.bak`) : le garder prive. Les modifications faites ensuite par la carte Fournisseurs de Studio ou de aidp-desk sont prises en compte par le daemon sans redemarrage ; une modification a la main du fichier ne l'est qu'au redemarrage.
 
 ## Phase 6 - Verification finale
 
@@ -136,4 +140,4 @@ Lancer chacune, lire le resultat :
 4. `aidp agents route --role planner --model opus --kind stage` (regle et chaine attendues : `decisions`, claude en premier)
 5. `aidp agents run --provider auto --model haiku --prompt "bonjour"`
 
-Terminer par un tableau : lien (Claude, Free-LLM + cles, routeur/service, Gemini, config aidp, routage) / etat (fonctionne, bloque, non verifie) / prochaine action. Ne mettre "fonctionne" que pour ce dont le controle a ete lance et reussi dans cette session.
+Terminer par un tableau : lien (Claude, FreeLLMAPI + cles, Gemini, config aidp, routage) / etat (fonctionne, bloque, non verifie) / prochaine action. Ne mettre "fonctionne" que pour ce dont le controle a ete lance et reussi dans cette session.

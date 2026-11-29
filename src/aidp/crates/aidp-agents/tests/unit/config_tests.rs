@@ -91,7 +91,7 @@ fn providers_to_probe_defaults_to_claude() {
 
 const ALIAS_FIXTURE: &str = include_str!("../fixtures/providers_config_claude_alias.json");
 const ALIAS_PROVIDER: &str = "free";
-const SOURCE_VARIABLE: &str = "FREE_LLM_KEY";
+const SOURCE_VARIABLE: &str = "FREELLMAPI_KEY";
 const TARGET_VARIABLE: &str = "ANTHROPIC_AUTH_TOKEN";
 const SECRET: &str = "sk-secret-value";
 
@@ -109,7 +109,7 @@ fn alias_entry_parses_and_runs_the_runner_program() {
     let entry = &config.entries[ALIAS_PROVIDER];
     assert_eq!(entry.runner, Some(ProviderRunner::Claude));
     assert_eq!(entry.env_from[TARGET_VARIABLE], SOURCE_VARIABLE);
-    assert_eq!(entry.models["sonnet"], "auto:coding");
+    assert_eq!(entry.models["sonnet"], "auto");
     assert_eq!(
         config.runner_of(ALIAS_PROVIDER),
         Some(ProviderRunner::Claude)
@@ -170,7 +170,7 @@ fn env_from_resolves_and_names_a_missing_source() {
     let lookup = |name: &str| (name == SOURCE_VARIABLE).then(|| SECRET.to_string());
     let resolved = entry.resolved_env(ALIAS_PROVIDER, lookup).unwrap();
     assert_eq!(resolved[TARGET_VARIABLE], SECRET);
-    assert_eq!(resolved["ANTHROPIC_BASE_URL"], "http://127.0.0.1:4000");
+    assert_eq!(resolved["ANTHROPIC_BASE_URL"], "http://127.0.0.1:3001");
     for missing in [None, Some(String::new())] {
         let error = entry
             .resolved_env(ALIAS_PROVIDER, |_| missing.clone())

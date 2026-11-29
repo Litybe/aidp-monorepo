@@ -116,9 +116,9 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
     },
     "free": {
       "runner": "claude",
-      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
-      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
-      "models": { "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:3001" },
+      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREELLMAPI_KEY" },
+      "models": { "opus": "auto:smart", "sonnet": "auto", "haiku": "auto:fast" }
     }
   }
 }
@@ -161,25 +161,28 @@ An entry with `runner: "claude"` launches the same Claude Code sessions as the b
 the entry's `env` and `models`, under its own id. Typical use: a local router of free models that speaks
 the Anthropic Messages API, while `claude` keeps the CLI login.
 
-Example: [`nejib1/Free-LLM`](https://github.com/nejib1/Free-LLM) serves `http://127.0.0.1:4000`; its key
-sits in `$FREE_LLM_HOME/config.json` (default `~/.free-llm`). Export it in the daemon's environment
-(`FREE_LLM_KEY`), then:
+Example: [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) serves `http://127.0.0.1:3001`
+(Anthropic Messages at `/v1/messages`); its unified client key (`freellmapi-...`, copied from the
+dashboard Keys page) goes in a user environment variable `FREELLMAPI_KEY` of the daemon, read only
+through `env_from`. Models: `auto`, `auto:fast`, `auto:smart`.
 
 ```json
 {
   "providers": {
     "free": {
       "runner": "claude",
-      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" },
-      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREE_LLM_KEY" },
-      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto:coding", "haiku": "auto:fast" }
+      "env": { "ANTHROPIC_BASE_URL": "http://127.0.0.1:3001" },
+      "env_from": { "ANTHROPIC_AUTH_TOKEN": "FREELLMAPI_KEY" },
+      "models": { "fable": "auto:smart", "opus": "auto:smart", "sonnet": "auto", "haiku": "auto:fast" }
     }
   }
 }
 ```
 
-Never run `free-llm setup claude`: it rewrites the Claude Code login settings, and `claude` would stop
-using the subscription.
+Use FreeLLMAPI with Claude Code only through this entry: `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`
+are injected per launch. Never write them to `~/.claude/settings.json` or to a global environment.
+`free` and `claude` coexist: the variables live in the child process only, so the `claude` provider
+keeps the Anthropic subscription untouched.
 
 - The endpoint must speak the Anthropic Messages API. The model ids are the endpoint's own.
 - Put tokens in `env_from`, not in `env`: `config.json` then holds no secret. A missing or empty source

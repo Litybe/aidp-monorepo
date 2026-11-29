@@ -654,9 +654,9 @@ mod tests {
     const GET: &str = r#"{"default":"claude","tiers":["fable","opus","sonnet","haiku"],"runners":["claude","gemini"],
  "providers":[
   {"id":"claude","builtin":true,"runner":"claude","program":null,"args":[],"models":{},"env":[],"onSubscription":true,"found":true,"version":"2.1.332 (Claude Code)","cooldownUntil":null,"unavailableReason":null},
-  {"id":"free","builtin":false,"runner":"claude","program":null,"args":[],"models":{"sonnet":"auto:coding"},
-   "env":[{"name":"ANTHROPIC_AUTH_TOKEN","secret":true,"set":true,"value":null},{"name":"ANTHROPIC_BASE_URL","secret":false,"set":true,"value":"http://127.0.0.1:4000"}],
-   "envFrom":[{"name":"OPENAI_API_KEY","source":"FREE_LLM_KEY","defined":true}],"unenforcedRules":"refuse",
+  {"id":"free","builtin":false,"runner":"claude","program":null,"args":[],"models":{"sonnet":"auto"},
+   "env":[{"name":"ANTHROPIC_AUTH_TOKEN","secret":true,"set":true,"value":null},{"name":"ANTHROPIC_BASE_URL","secret":false,"set":true,"value":"http://127.0.0.1:3001"}],
+   "envFrom":[{"name":"OPENAI_API_KEY","source":"FREELLMAPI_KEY","defined":true}],"unenforcedRules":"refuse",
    "onSubscription":false,"found":false,"version":null,"cooldownUntil":"2026-11-27T10:30:00.000Z","unavailableReason":"cooldown until 4102444800000"}],
  "routing":{"default":["free","claude"],"rules":[{"name":"decisions","when":{"roles":["planner"]},"use":["claude","free"]}],"maxUtilization":0.95,"cooldownMinutes":30},
  "secretsWritable":true}"#;
@@ -711,14 +711,14 @@ mod tests {
             ps[0]["env"],
             json!([
                 {"name":"ANTHROPIC_AUTH_TOKEN","keep":true},
-                {"name":"ANTHROPIC_BASE_URL","value":"http://127.0.0.1:4000"}
+                {"name":"ANTHROPIC_BASE_URL","value":"http://127.0.0.1:3001"}
             ])
         );
         assert_eq!(
             ps[0]["envFrom"],
-            json!([{"name":"OPENAI_API_KEY","source":"FREE_LLM_KEY"}])
+            json!([{"name":"OPENAI_API_KEY","source":"FREELLMAPI_KEY"}])
         );
-        assert_eq!(ps[0]["models"], json!({"sonnet":"auto:coding"}));
+        assert_eq!(ps[0]["models"], json!({"sonnet":"auto"}));
         assert_eq!(ps[0]["program"], Value::Null);
         assert_eq!(body["default"], "claude");
         assert_eq!(body["routing"]["maxUtilization"], json!(0.95));
@@ -803,7 +803,7 @@ mod tests {
         assert_eq!(
             b["providers"][0]["envFrom"],
             json!([
-                {"name":"OPENAI_API_KEY","source":"FREE_LLM_KEY"},
+                {"name":"OPENAI_API_KEY","source":"FREELLMAPI_KEY"},
                 {"name":"B","source":"C"}
             ])
         );

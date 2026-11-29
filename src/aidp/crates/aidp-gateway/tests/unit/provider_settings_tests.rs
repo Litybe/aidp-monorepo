@@ -90,7 +90,7 @@ fn a_secret_variable_never_carries_its_value() {
                 name: "ANTHROPIC_BASE_URL".to_string(),
                 secret: false,
                 set: true,
-                value: Some("http://127.0.0.1:4000".to_string()),
+                value: Some("http://127.0.0.1:3001".to_string()),
             },
         ]
     );
@@ -189,15 +189,15 @@ fn an_env_from_link_shows_its_names_and_whether_the_daemon_defines_the_source() 
         .get_mut("free")
         .unwrap()
         .env_from
-        .insert("OPENAI_API_KEY".to_string(), "FREE_LLM_KEY".to_string());
+        .insert("OPENAI_API_KEY".to_string(), "FREELLMAPI_KEY".to_string());
     let view = build_view(&config, &status(&[]), &[], true, &|name| {
-        name == "FREE_LLM_KEY"
+        name == "FREELLMAPI_KEY"
     });
     assert_eq!(
         view.providers[1].env_from,
         [ProviderEnvFromView {
             name: "OPENAI_API_KEY".to_string(),
-            source: "FREE_LLM_KEY".to_string(),
+            source: "FREELLMAPI_KEY".to_string(),
             defined: Some(true),
         }]
     );
@@ -213,7 +213,7 @@ fn a_remote_view_withholds_defined_masks_args_and_url_userinfo_and_hides_the_ver
         "http://user:pass@host:4000/path@x".to_string(),
     );
     free.env_from
-        .insert("OPENAI_API_KEY".to_string(), "FREE_LLM_KEY".to_string());
+        .insert("OPENAI_API_KEY".to_string(), "FREELLMAPI_KEY".to_string());
     let health = [probe("free", true)];
     let remote = build_view(&config, &status(&[]), &health, false, &|_| true);
     let text = serde_json::to_string(&remote).unwrap();

@@ -22,7 +22,7 @@ fn an_endpoint_alias_is_off_the_subscription() {
     let plain = ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner));
     assert!(plain.on_subscription());
     assert!(alias(SUBSCRIPTION_ALIAS, &[("ANTHROPIC_MODEL", "x")]).on_subscription());
-    assert!(!alias(ENDPOINT_ALIAS, &[(ENDPOINT_KEY, "http://127.0.0.1:4000")]).on_subscription());
+    assert!(!alias(ENDPOINT_ALIAS, &[(ENDPOINT_KEY, "http://127.0.0.1:3001")]).on_subscription());
 }
 
 /// Usage-window failures and the generic markers are quota errors; an ordinary failure is not.
@@ -53,7 +53,7 @@ fn an_alias_with_its_own_config_dir_has_its_own_subscription() {
     assert!(!alias(
         ENDPOINT_ALIAS,
         &[
-            (ENDPOINT_KEY, "http://127.0.0.1:4000"),
+            (ENDPOINT_KEY, "http://127.0.0.1:3001"),
             ("CLAUDE_CONFIG_DIR", "/work")
         ]
     )

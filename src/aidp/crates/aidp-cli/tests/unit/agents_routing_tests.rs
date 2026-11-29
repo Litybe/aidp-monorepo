@@ -80,5 +80,5 @@ fn the_chosen_provider_becomes_a_delegated_launch() {
         Path::new("."),
     )
     .unwrap();
-    assert_eq!(spec.model.as_deref(), Some("auto:coding"));
+    assert_eq!(spec.model.as_deref(), Some("auto"));
 }

@@ -4,7 +4,7 @@
     { "id": "claude", "runner": null, "program": null, "args": [], "models": { "opus": "claude-opus-5-5" }, "env": [], "builtin": true, "found": true },
     {
       "id": "free", "runner": "claude", "program": null, "args": [],
-      "models": { "sonnet": "auto:coding" },
+      "models": { "sonnet": "auto" },
       "env": [
         { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4100" },
         { "name": "ANTHROPIC_AUTH_TOKEN", "keep": true }

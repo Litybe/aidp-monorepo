@@ -3,9 +3,9 @@
   "providers": [
     {
       "id": "free", "runner": "claude", "program": "aidp-no-such-program", "args": [],
-      "models": { "sonnet": "auto:coding" },
+      "models": { "sonnet": "auto" },
       "env": [
-        { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:4000" },
+        { "name": "ANTHROPIC_BASE_URL", "value": "http://127.0.0.1:3001" },
         { "name": "ANTHROPIC_AUTH_TOKEN", "value": "sk-first-secret" }
       ]
     },

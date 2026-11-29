@@ -6,10 +6,10 @@
     "free": {
       "runner": "claude",
       "env": {
-        "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:3001",
         "ANTHROPIC_AUTH_TOKEN": "stored-secret-value"
       },
-      "models": { "sonnet": "auto:coding" }
+      "models": { "sonnet": "auto" }
     }
   },
   "routing": {
