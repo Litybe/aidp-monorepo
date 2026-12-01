@@ -90,7 +90,7 @@ stages:
   - name: fix
     agent: pixel-fixer
     model: sonnet
-    skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     needs: [prepare, plan]
     scope: { mode: repo_wide }
     policy:
@@ -108,7 +108,7 @@ stages:
       context: "{{ stages.prepare.outputs.context }}"
       plan: "{{ stages.plan.outputs.fix-plan }}"
       task: >
-        Charger le skill `pixellab-pip:pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage.
+        Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage.
         `context.has_open_items` false: nothing to fix. Write fix.json with
         pushed false, commits [], items [], write result.json with the pr,
         branch, a summary « rien à corriger » and pushed false, post nothing
