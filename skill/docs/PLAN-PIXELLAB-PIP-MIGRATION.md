@@ -108,3 +108,10 @@ Restent : étape 6 (run réel payant) et étape 7 (suppression de l'ancien skill
 - Pro interdit mais palette seulement en Pro : accepter le remap local (recommandé) ?
 - Créer `PIXELLAB_SECRET` (utile au secours REST) ?
 - Agents `pixel-*` : rester dans `~/.claude/agents` (C:) ou passer en `.claude/` projet sur D: ?
+
+## 8. Correctif 2026-12-01
+- Le skill du plugin n'a jamais été chargé par les pipelines : aidp ne résout que `~/.claude/skills/<nom>/SKILL.md`, les skills de plugin vivent dans le cache du plugin.
+- Pip est maintenant installé comme skill brut : copie complète du dossier `skills/pixellab-pip/` (v3.3.0) dans `~/.claude/skills/pixellab-pip` (pas de lien vers D:, demande utilisateur 2026-12-01) ; plugin `pixellab-pip@pixellab-pip-plugins` désactivé. Mise à jour : `/pixellab-pip update`.
+- Auto on / bark off sont stockés dans `~/.claude/skills/pixellab-pip/pixellab-pip.json` ; les revérifier après une mise à jour (`bark.py status`).
+- Les templates listent `pixellab-pip` dans `skills:` des stages de génération (art-produce : generate_pixellab, animate ; pixelart : generate, animate ; art-fix : fix) ; le nom `pixellab-pip:pixellab-pip` est abandonné.
+- Le fichier de style du projet Unity doit être committé dans le dépôt Unity : les fichiers non suivis sont perdus par les clean et absents des worktrees.
