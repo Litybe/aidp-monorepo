@@ -1,5 +1,6 @@
 import { QueryClient, useQuery } from '@tanstack/react-query'
-import { apiGet, isUnreachable } from './client'
+import { ApiError, apiGet, isUnreachable } from './client'
+import type { ProviderQuotas } from '../lib/quotas'
 import type { DispatcherBudget, GatewayStatus, InboxEntry, Project, RateLimitSnapshot } from './types'
 
 /** Every query key of the app. Prefix keys (`budget`) invalidate all the queries they start. */
@@ -71,6 +72,21 @@ export function useLastRateLimit(enabled: boolean) {
     queryFn: ({ signal }) => apiGet<RateLimitSnapshot[]>('/usage/rate-limit?limit=1', signal),
     select: (history: RateLimitSnapshot[]) => history[0] ?? null,
     enabled,
+  })
+}
+
+/** Provider quotas; an older daemon answers 404: no data. */
+export function useProviderQuotas() {
+  return useQuery({
+    queryKey: ['usage', 'provider-quotas'] as const,
+    queryFn: ({ signal }) =>
+      apiGet<ProviderQuotas>('/usage/provider-quotas', signal).catch((error: unknown): ProviderQuotas => {
+        if (error instanceof ApiError && error.status === 404) return { providers: [] }
+        throw error
+      }),
+    select: (data: ProviderQuotas) => data.providers,
+    // eslint-disable-next-line no-restricted-syntax -- the daemon has no quota SSE event
+    refetchInterval: 60_000,
   })
 }
 

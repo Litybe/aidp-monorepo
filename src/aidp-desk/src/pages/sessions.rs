@@ -495,8 +495,13 @@ impl SessionsPage {
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show_inside(ui, |ui| {
-                if self.term.has_tabs() && ui.button("Fermer le terminal").clicked() {
-                    self.term.close_active();
+                if self.term.has_tabs() {
+                    ui.horizontal(|ui| {
+                        if ui.button("Fermer le terminal").clicked() {
+                            self.term.close_active();
+                        }
+                        self.term.dictate_button(ui);
+                    });
                 }
                 self.term.show_embedded(ui, cx);
             });

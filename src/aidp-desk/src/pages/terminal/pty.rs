@@ -668,7 +668,15 @@ mod tests {
             "-Command".into(),
             "echo okcheck; exit 3".into(),
         ];
-        let p = Pty::spawn(&ctx, ".", "powershell.exe".into(), args, Default::default(), 500).unwrap();
+        let p = Pty::spawn(
+            &ctx,
+            ".",
+            "powershell.exe".into(),
+            args,
+            Default::default(),
+            500,
+        )
+        .unwrap();
         let t0 = std::time::Instant::now();
         while p.meta.lock().unwrap().exit.is_none() && t0.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(50));

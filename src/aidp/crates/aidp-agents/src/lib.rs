@@ -37,6 +37,9 @@ pub use models::probe_command::ProbeCommand;
 pub use models::provider_availability::ProviderAvailability;
 pub use models::provider_entry::ProviderEntry;
 pub use models::provider_layout::ProviderLayout;
+pub use models::provider_quota::{
+    parse_reset_time, ProviderQuota, QuotaGroup, QuotaReport, QuotaUsage, QuotaWindow,
+};
 pub use models::provider_signals::ProviderSignals;
 pub use models::rate_limit_window::RateLimitWindow;
 pub use models::rate_window_signal::RateWindowSignal;
