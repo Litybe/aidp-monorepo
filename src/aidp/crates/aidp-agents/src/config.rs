@@ -11,6 +11,7 @@ use crate::models::routing_config::RoutingConfig;
 pub const CLAUDE_PROVIDER: &str = "claude";
 pub const CLAUDE_PROGRAM: &str = "claude";
 pub const GEMINI_PROGRAM: &str = "gemini";
+pub const ANTIGRAVITY_PROGRAM: &str = "agy";
 /// The provider of records that name none: they predate multiple providers.
 pub const LEGACY_PROVIDER: &str = CLAUDE_PROVIDER;
 pub const FAKE_PROVIDER: &str = "fake";
@@ -189,6 +190,7 @@ impl ProvidersConfig {
         Some(configured.unwrap_or_else(|| match self.runner_of(id) {
             Some(ProviderRunner::Claude) => CLAUDE_PROGRAM.to_string(),
             Some(ProviderRunner::Gemini) => GEMINI_PROGRAM.to_string(),
+            Some(ProviderRunner::Antigravity) => ANTIGRAVITY_PROGRAM.to_string(),
             None => id.to_string(),
         }))
     }

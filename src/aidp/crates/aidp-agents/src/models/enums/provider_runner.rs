@@ -8,17 +8,19 @@ use crate::config::CLAUDE_PROVIDER;
 pub enum ProviderRunner {
     Claude,
     Gemini,
+    Antigravity,
 }
 
 impl ProviderRunner {
     /// Every runner, in display order.
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Gemini];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Gemini, Self::Antigravity];
 
     /// The word the config file uses.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => CLAUDE_PROVIDER,
             Self::Gemini => "gemini",
+            Self::Antigravity => "antigravity",
         }
     }
 }
