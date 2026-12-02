@@ -113,9 +113,15 @@ impl Provider {
 
 /// Picker list: built-in Claude, then the config entries with a known runner (all three runners when no config).
 pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
-    let Some(map) = cfg.and_then(|c| c.get("providers")).and_then(Value::as_object) else {
+    let Some(map) = cfg
+        .and_then(|c| c.get("providers"))
+        .and_then(Value::as_object)
+    else {
         let mut v = vec![Provider::builtin("claude", Runner::Claude)];
-        for (id, r) in [("gemini", Runner::Gemini), ("antigravity", Runner::Antigravity)] {
+        for (id, r) in [
+            ("gemini", Runner::Gemini),
+            ("antigravity", Runner::Antigravity),
+        ] {
             if on_path(r.program()) {
                 v.push(Provider::builtin(id, r));
             }
@@ -147,7 +153,11 @@ pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
             args: v
                 .get("args")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(Into::into)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(Into::into))
+                        .collect()
+                })
                 .unwrap_or_default(),
             env: strs(v, "env"),
             env_from: strs(v, "env_from"),
@@ -186,11 +196,23 @@ mod tests {
             l[3].line("claude", "", Some("c1"), false),
             r"& 'C:\a b\it''s.exe' 'x y' 'i''m'"
         );
-        assert_eq!(l[1].line("claude", "", Some("ab-1"), true), "& claude --session-id ab-1");
-        assert_eq!(l[0].line("claude", "--x", Some("ab-1"), true), "& claude --x --session-id ab-1");
-        assert_eq!(l[2].line("claude", "--x", Some("ab-1"), false), "& gemini.cmd");
+        assert_eq!(
+            l[1].line("claude", "", Some("ab-1"), true),
+            "& claude --session-id ab-1"
+        );
+        assert_eq!(
+            l[0].line("claude", "--x", Some("ab-1"), true),
+            "& claude --x --session-id ab-1"
+        );
+        assert_eq!(
+            l[2].line("claude", "--x", Some("ab-1"), false),
+            "& gemini.cmd"
+        );
         assert_eq!(l[0].line("claude", "", Some("a; rm"), false), "& claude");
-        assert_eq!(l[0].line("claude", " --x ", Some("ab-1"), false), "& claude --x --resume ab-1");
+        assert_eq!(
+            l[0].line("claude", " --x ", Some("ab-1"), false),
+            "& claude --x --resume ab-1"
+        );
         let e = l[1].resolved_env().unwrap_err();
         assert!(e.contains("AIDP_DESK_NOPE_XYZ"));
     }

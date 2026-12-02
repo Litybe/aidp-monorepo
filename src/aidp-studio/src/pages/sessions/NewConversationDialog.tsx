@@ -2,8 +2,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useProviders } from '../../api/f1queries'
-import { queryKeys, useProjects } from '../../api/queries'
+import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
+import { DictationButton } from '../../components/DictationButton'
+import { appendText } from '../../components/useDictation'
+import { Pill } from '../../components/ui/Pill'
+import { minRemaining, percentLabel } from '../../lib/quotas'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
@@ -31,6 +35,8 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const provider = usable.find((candidate) => candidate.id === (providerId || providers.data?.default))
   const caps = capabilitiesOf(provider?.runner)
   const effectiveMode = caps.modes.includes(mode) ? mode : (caps.modes[0] ?? 'default')
+  const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (provider?.id ?? providerId))
+  const lowest = minRemaining(quota)
   const models = Object.keys(provider?.models ?? {})
 
   const start = useMutation({
@@ -82,7 +88,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </select>
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
-          <span>Fournisseur</span>
+          <span className="flex items-center gap-2">
+            Fournisseur
+            {quota?.error ? <Pill tone="muted">{quota.error}</Pill> : lowest !== null ? <Pill tone={lowest < 0.15 ? 'danger' : lowest < 0.4 ? 'warn' : 'ok'}>quota {percentLabel(lowest)}</Pill> : null}
+          </span>
           <select
             className={`${SELECT} min-h-11 w-full`}
             value={providerId}
@@ -125,7 +134,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Premier message</span>
-          <textarea className={`${INPUT} w-full`} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+          <span className="flex flex-wrap items-start gap-2">
+            <textarea className={`${INPUT} min-w-0 flex-1`} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+            <DictationButton onAppend={(t) => setPrompt((v) => appendText(v, t))} />
+          </span>
         </label>
         {start.error ? (
           <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">

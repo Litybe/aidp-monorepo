@@ -66,6 +66,7 @@ pub mod pr_workspace_holder;
 pub mod presets;
 pub mod projects;
 pub mod provider_config_file;
+pub mod provider_quotas;
 pub mod provider_settings;
 pub mod provider_settings_input;
 pub mod prs;

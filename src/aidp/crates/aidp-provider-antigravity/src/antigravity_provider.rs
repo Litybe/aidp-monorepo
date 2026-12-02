@@ -106,6 +106,15 @@ impl AgentProvider for AntigravityProvider {
         antigravity_program(&self.program, self.entry.program.is_some())
     }
 
+    fn quota(&self) -> Option<aidp_agents::QuotaReport> {
+        let read = || -> Result<_, AgentError> {
+            let program = self.executable()?;
+            let env: Vec<_> = self.provider_env()?.into_iter().collect();
+            Ok(crate::antigravity_usage::read_usage(&program, &env))
+        };
+        Some(read().unwrap_or_else(|error| aidp_agents::QuotaReport::failed(error.to_string())))
+    }
+
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
     fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
         validate_launch(&spec, self.entry.unenforced_rules)?;

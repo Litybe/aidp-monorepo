@@ -4,6 +4,8 @@ import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
+import { DictationButton } from '../../components/DictationButton'
+import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
@@ -90,7 +92,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
         }
       }}
     >
-      <div className="flex items-end gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <textarea
           aria-label="Message à Claude"
           className={`${INPUT} min-h-11 min-w-0 flex-1`}
@@ -100,6 +102,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
+        {replyable ? <DictationButton onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
         {busy ? (
           <button type="button" className={`${BUTTON} min-h-11`} disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
             Interrompre

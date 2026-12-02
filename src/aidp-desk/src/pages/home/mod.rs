@@ -3,7 +3,8 @@ pub mod columns;
 pub mod summary;
 
 use crate::api::types::{
-    DispatcherBudget, InboxEntry, List, Project, RateLimitSnapshot, Ticket, UnityStatus,
+    DispatcherBudget, InboxEntry, List, Project, ProviderQuotas, RateLimitSnapshot, Ticket,
+    UnityStatus,
 };
 use crate::api::{keys, types::ticket_label};
 use crate::cx::Cx;
@@ -140,6 +141,7 @@ impl HomePage {
                 let mut section = |ui: &mut Ui, is_right: bool| {
                     if is_right {
                         budget_card(ui, cx);
+                        quotas_card(ui, cx);
                         ui.add_space(theme::CARD_GAP);
                         unity_card(ui, cx);
                         return;
@@ -544,4 +546,58 @@ mod tests {
         assert_eq!(flow_status("waiting_human").0, "décision attendue");
         assert_eq!(plural_s(2, "attend", "attendent"), "attendent");
     }
+}
+
+/// « Quotas fournisseurs »: one bar per quota window (used = 1 - remaining), usage line, error muted.
+fn quotas_card(ui: &mut Ui, cx: &mut Cx) {
+    // A daemon without the route answers 404: shown as empty. The store refetches after 60 s.
+    let q = cx
+        .store
+        .get_with::<ProviderQuotas>("usage/provider-quotas", |c| {
+            match c.get::<ProviderQuotas>("/usage/provider-quotas") {
+                Err(e) if e.is_not_found() => Ok(ProviderQuotas::default()),
+                r => r,
+            }
+        });
+    let Some(data) = q.data.as_deref().filter(|d| !d.providers.is_empty()) else {
+        return;
+    };
+    ui.add_space(theme::CARD_GAP);
+    let now = format::now_ms();
+    let t = theme::get();
+    ui::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_head(ui, "Quotas fournisseurs", None, "");
+        for p in &data.providers {
+            ui.label(RichText::new(&p.provider).strong());
+            if let Some(e) = &p.error {
+                ui::muted(ui, e);
+            }
+            for w in p.groups.iter().flat_map(|g| &g.windows) {
+                let input = gauge::GaugeInput {
+                    utilization: Some(1.0 - w.remaining_fraction),
+                    resets_at_ms: w.reset_at.as_deref().and_then(gauge::reset_from_str),
+                    limit: 1.0,
+                };
+                gauge::gauge_large(
+                    ui,
+                    &format!("{} {}", w.label, w.window),
+                    gauge::Source::Live,
+                    &input,
+                    now,
+                );
+            }
+            if let Some(u) = &p.usage {
+                ui.label(
+                    RichText::new(format!(
+                        "{} req · {} ce mois",
+                        format::int(u.requests as i64),
+                        format::tokens(u.tokens as f64)
+                    ))
+                    .color(t.ink_muted),
+                );
+            }
+            ui.add_space(4.0);
+        }
+    });
 }
