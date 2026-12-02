@@ -129,6 +129,7 @@ dependencies = [
  "aidp-fsm",
  "aidp-integrations",
  "aidp-memory",
+ "aidp-provider-antigravity",
  "aidp-provider-claude",
  "aidp-provider-gemini",
  "aidp-state",
@@ -208,6 +209,20 @@ dependencies = [
  "tracing",
  "ureq",
  "walkdir",
+]
+
+[[package]]
+name = "aidp-provider-antigravity"
+version = "8.0.0"
+dependencies = [
+ "aidp-agents",
+ "aidp-core",
+ "aidp-testkit",
+ "aidp-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

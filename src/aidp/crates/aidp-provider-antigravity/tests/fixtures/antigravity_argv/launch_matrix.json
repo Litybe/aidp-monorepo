@@ -1,0 +1,54 @@
+[
+  {
+    "args": [
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--disable-slash-commands",
+      "--dangerously-skip-permissions",
+      "-p="
+    ],
+    "case": "minimal",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/agy/bin/agy"
+  },
+  {
+    "args": [
+      "--debug",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--disable-slash-commands",
+      "--dangerously-skip-permissions",
+      "--model",
+      "pro",
+      "--conversation",
+      "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60",
+      "--add-dir",
+      "/runs/one",
+      "--add-dir",
+      "/vault",
+      "-p="
+    ],
+    "case": "model_resume_dirs_env_fixed_args",
+    "cwd": "/work/project",
+    "envs": {
+      "AIDP_RUN": "run-1",
+      "GOOGLE_GENAI_USE_GCA": "true"
+    },
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/agy/bin/agy"
+  }
+]

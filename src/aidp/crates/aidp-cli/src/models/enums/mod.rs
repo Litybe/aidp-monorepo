@@ -6,6 +6,7 @@ pub mod engine_arg;
 pub mod memory_hook_event;
 pub mod review_event_arg;
 pub mod route_kind_arg;
+pub mod shared_target;
 pub mod switch_arg;
 mod validation_status;
 

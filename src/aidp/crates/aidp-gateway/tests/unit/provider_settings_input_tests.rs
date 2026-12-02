@@ -169,7 +169,10 @@ fn a_refused_body_names_every_field_at_fault() {
             "routing.rules.1.name",
         ]
     );
-    assert_eq!(issues[1].message, "unknown runner, use claude or gemini");
+    assert_eq!(
+        issues[1].message,
+        "unknown runner, use claude or gemini or antigravity"
+    );
 }
 
 #[test]
