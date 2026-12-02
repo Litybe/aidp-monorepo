@@ -5,7 +5,7 @@ const ALL: readonly PermissionMode[] = ['default', 'acceptEdits', 'bypass', 'pla
 /** Per provider runner: modes it accepts, and a note when it cannot ask for a manual validation. Unknown runner: everything. */
 const BY_RUNNER: Record<string, { modes: readonly PermissionMode[]; note?: string }> = {
   claude: { modes: ALL },
-  antigravity: { modes: ['acceptEdits', 'bypass', 'plan'], note: 'validation manuelle non supportée' },
+  antigravity: { modes: ['bypass'], note: 'toujours autonome : validation manuelle non supportée' },
   gemini: { modes: ['acceptEdits', 'bypass', 'plan'], note: 'validation manuelle non supportée' },
 }
 

@@ -4,7 +4,7 @@ describe('capabilitiesOf', () => {
   it('limits gemini, frees claude and unknown runners', () => {
     expect(capabilitiesOf('gemini').modes).not.toContain('auto')
     expect(capabilitiesOf('gemini').note).toMatch(/manuelle/)
-    expect(capabilitiesOf('antigravity').modes).toEqual(['acceptEdits', 'bypass', 'plan'])
+    expect(capabilitiesOf('antigravity').modes).toEqual(['bypass'])
     expect(capabilitiesOf('antigravity').note).toMatch(/manuelle/)
     expect(capabilitiesOf('claude').modes).toContain('auto')
     expect(capabilitiesOf('whatever').modes).toContain('auto')
