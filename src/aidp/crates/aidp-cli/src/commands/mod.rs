@@ -23,6 +23,7 @@ pub mod run;
 pub mod run_loader;
 pub mod scope;
 pub mod setup;
+pub mod shared;
 pub mod skill_rules;
 pub mod skills;
 pub mod stage_knowledge;

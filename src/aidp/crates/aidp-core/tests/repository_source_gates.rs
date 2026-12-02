@@ -40,7 +40,11 @@ const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
 
 const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
-const PROVIDER_CRATES: &[&str] = &["aidp_provider_claude", "aidp_provider_gemini"];
+const PROVIDER_CRATES: &[&str] = &[
+    "aidp_provider_claude",
+    "aidp_provider_gemini",
+    "aidp_provider_antigravity",
+];
 const NEUTRAL_SRC_DIRS: &[&str] = &[
     "crates/aidp-core/src",
     "crates/aidp-tickets/src",

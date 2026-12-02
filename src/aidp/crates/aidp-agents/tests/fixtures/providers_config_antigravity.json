@@ -1,0 +1,6 @@
+{
+  "providers": {
+    "antigravity": { "runner": "antigravity" },
+    "pinned": { "runner": "antigravity", "program": "/opt/agy/agy" }
+  }
+}

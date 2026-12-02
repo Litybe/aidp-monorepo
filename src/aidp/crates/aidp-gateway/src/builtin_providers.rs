@@ -7,6 +7,7 @@ use std::sync::Arc;
 use aidp_agents::{AgentProvider, ProviderRunner, ProvidersConfig};
 use aidp_core::process_runner::ProcessRunner;
 use aidp_core::usage_reader::UsageReader;
+use aidp_provider_antigravity::antigravity_provider::AntigravityProvider;
 use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_ID};
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
 use aidp_provider_claude::models::ClaudeUsageReader;
@@ -33,6 +34,12 @@ pub fn builtin_providers(
                     }
                 }
                 ProviderRunner::Gemini => Arc::new(GeminiProvider::new(
+                    runner.clone(),
+                    id,
+                    &config.program_for(id)?,
+                    &entry,
+                )),
+                ProviderRunner::Antigravity => Arc::new(AntigravityProvider::new(
                     runner.clone(),
                     id,
                     &config.program_for(id)?,

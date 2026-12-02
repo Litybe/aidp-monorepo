@@ -526,6 +526,13 @@ pub enum SetupOp {
         #[arg(long)]
         force: bool,
     },
+    /// Share the skills in `~/.agents/skills` and the MCP servers in `~/.agents/mcp.json`
+    /// with every provider (Claude, Antigravity). Dry run unless `--apply`.
+    Shared {
+        /// Execute the plan instead of only printing it.
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Subcommand)]
