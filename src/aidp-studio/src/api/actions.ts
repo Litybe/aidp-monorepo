@@ -114,6 +114,7 @@ export const routes = {
   prUpdateBranch: '/prs/update-branch',
   queuePromote: (id: string) => `/queue/${seg(id)}/promote`,
   sessionReply: (id: string) => `/sessions/${seg(id)}/reply`,
+  sessionResume: (id: string) => `/sessions/${seg(id)}/resume`,
   sessionInterrupt: (id: string) => `/sessions/${seg(id)}/interrupt`,
 }
 
