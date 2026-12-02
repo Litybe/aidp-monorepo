@@ -23,6 +23,7 @@ pub fn run(ctx: &Ctx, op: SetupOp) -> anyhow::Result<CommandOutput> {
             dry_run,
         } => merge_settings_hooks(&example, &target, dry_run),
         SetupOp::Agents { dest, force } => setup_agents(ctx, dest, force),
+        SetupOp::Shared { apply } => super::shared::run(ctx, apply),
     }
 }
 
