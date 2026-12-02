@@ -1,0 +1,146 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
+import { useProviders } from '../../api/f1queries'
+import { queryKeys, useProjects } from '../../api/queries'
+import { apiSend } from '../../api/send'
+import { Modal } from '../../components/run/Modal'
+import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
+import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
+
+/** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
+interface Launched {
+  id: string
+  status: string
+}
+
+/** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
+export default function NewConversationDialog({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const projects = useProjects()
+  const providers = useProviders()
+  const [projectId, setProjectId] = useState('')
+  const [providerId, setProviderId] = useState('')
+  const [model, setModel] = useState('')
+  const [mode, setMode] = useState<PermissionMode>('default')
+  const [prompt, setPrompt] = useState('')
+  const [queued, setQueued] = useState(false)
+
+  const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
+  const provider = usable.find((candidate) => candidate.id === (providerId || providers.data?.default))
+  const caps = capabilitiesOf(provider?.runner)
+  const effectiveMode = caps.modes.includes(mode) ? mode : (caps.modes[0] ?? 'default')
+  const models = Object.keys(provider?.models ?? {})
+
+  const start = useMutation({
+    retry: false,
+    mutationFn: () =>
+      apiSend<Launched>('POST', '/sessions', {
+        projectId,
+        prompt: prompt.trim(),
+        origin: { kind: 'studio-chat' },
+        autoClose: false,
+        permissionMode: effectiveMode,
+        ...(providerId ? { provider: providerId } : {}),
+        ...(model.trim() ? { model: model.trim() } : {}),
+      }),
+    onSuccess: (launched) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      if (launched.status === 'queued') setQueued(true)
+      else void navigate({ to: '/sessions/$id', params: { id: launched.id } })
+    },
+  })
+
+  if (queued)
+    return (
+      <Modal title="Nouvelle conversation" onClose={onClose}>
+        <p className="text-sm text-ink">Projet occupé : la conversation est en file d'attente.</p>
+        <button type="button" className={`${BUTTON} mt-3 min-h-11`} onClick={onClose}>
+          Fermer
+        </button>
+      </Modal>
+    )
+  return (
+    <Modal title="Nouvelle conversation" onClose={onClose}>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          start.mutate()
+        }}
+      >
+        <label className="block space-y-1 text-xs text-ink-muted">
+          <span>Projet</span>
+          <select className={`${SELECT} min-h-11 w-full`} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">—</option>
+            {(projects.data ?? []).map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1 text-xs text-ink-muted">
+          <span>Fournisseur</span>
+          <select
+            className={`${SELECT} min-h-11 w-full`}
+            value={providerId}
+            onChange={(event) => {
+              setProviderId(event.target.value)
+              setModel('')
+            }}
+          >
+            <option value="">Par défaut{providers.data?.default ? ` (${providers.data.default})` : ''}</option>
+            {usable.map((candidate) => {
+              const reason = candidate.unavailableReason ?? (candidate.cooldownUntil ? `pause jusqu'à ${candidate.cooldownUntil}` : null)
+              return (
+                <option key={candidate.id} value={candidate.id} disabled={reason !== null}>
+                  {candidate.id}
+                  {reason ? ` — ${reason}` : ''}
+                </option>
+              )
+            })}
+          </select>
+        </label>
+        <label className="block space-y-1 text-xs text-ink-muted">
+          <span>Modèle (facultatif)</span>
+          <input className={`${INPUT} min-h-11 w-full`} list="conversation-models" value={model} onChange={(event) => setModel(event.target.value)} />
+          <datalist id="conversation-models">
+            {models.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </label>
+        <label className="block space-y-1 text-xs text-ink-muted">
+          <span>Permissions</span>
+          <select className={`${SELECT} min-h-11 w-full`} value={effectiveMode} onChange={(event) => setMode(event.target.value as PermissionMode)}>
+            {caps.modes.map((value) => (
+              <option key={value} value={value}>
+                {MODE_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          {caps.note ? <span className="text-amber-300">Note : {caps.note}.</span> : null}
+        </label>
+        <label className="block space-y-1 text-xs text-ink-muted">
+          <span>Premier message</span>
+          <textarea className={`${INPUT} w-full`} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+        </label>
+        {start.error ? (
+          <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
+            {start.error.message}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
+            Annuler
+          </button>
+          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim()}>
+            {start.isPending ? 'Démarrage…' : 'Démarrer'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

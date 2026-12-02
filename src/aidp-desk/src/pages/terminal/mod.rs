@@ -1,5 +1,6 @@
 //! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
+mod provider;
 mod pty;
 pub(crate) mod sessions;
 
@@ -56,6 +57,8 @@ pub struct SavedTab {
     pub kind: Kind,
     pub title: String,
     pub claude_session_id: Option<String>,
+    /// Provider id (`~/.aidp/config.json`); empty = Claude.
+    pub provider: String,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -192,26 +195,6 @@ fn prep(state: &ActionState, path: Option<&str>) -> Prep {
     }
 }
 
-fn claude_args(cfg: &Saved, resume: Option<&str>, fresh: bool) -> Vec<String> {
-    vec![
-        "-NoLogo".into(),
-        "-Command".into(),
-        claude_line(cfg, resume, fresh),
-    ]
-}
-
-/// `powershell -Command` line for a Claude session (the id is validated: it ends up in a command line).
-fn claude_line(cfg: &Saved, resume: Option<&str>, fresh: bool) -> String {
-    let mut l = format!("& {} {}", cfg.claude_cmd, cfg.claude_args);
-    if let Some(id) =
-        resume.filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-    {
-        let flag = if fresh { "--session-id" } else { "--resume" };
-        l.push_str(&format!(" {flag} {id}"));
-    }
-    l
-}
-
 pub struct TerminalPage {
     slot: u32,
     /// Settings last written to the prefs (several terminal panes must not overwrite each other every frame).
@@ -238,6 +221,9 @@ pub struct TerminalPage {
     embedded: bool,
     /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
     fresh: std::collections::HashSet<String>,
+    /// Providers offered by the picker, and the selected id.
+    providers: Vec<provider::Provider>,
+    provider: String,
 }
 
 impl TerminalPage {
@@ -264,6 +250,8 @@ impl TerminalPage {
             settings: false,
             embedded: false,
             fresh: Default::default(),
+            providers: provider::list(),
+            provider: "claude".into(),
         }
     }
 
@@ -347,14 +335,21 @@ impl Default for TerminalPage {
 
 impl TerminalPage {
     pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
-        let claude_session_id = self.new_id();
+        let p = self.provider.clone();
+        let claude = p == "claude";
+        let runner_claude = self
+            .providers
+            .iter()
+            .any(|x| x.id == p && x.runner == provider::Runner::Claude);
+        let claude_session_id = if runner_claude { self.new_id() } else { None };
         self.open(
             ctx,
             SavedTab {
                 cwd: cwd.into(),
                 kind: Kind::Claude,
-                title: title.into(),
+                title: if claude { title.into() } else { format!("{title} · {p}") },
                 claude_session_id,
+                provider: if claude { String::new() } else { p },
             },
         );
     }
@@ -400,6 +395,7 @@ impl TerminalPage {
                 kind: Kind::Claude,
                 title: title.into(),
                 claude_session_id: Some(claude_session_id.into()),
+                provider: String::new(),
             },
         );
     }
@@ -412,6 +408,7 @@ impl TerminalPage {
                 kind: Kind::Shell,
                 title: "Shell".into(),
                 claude_session_id: None,
+                provider: String::new(),
             },
         );
     }
@@ -440,6 +437,7 @@ impl TerminalPage {
                 kind: Kind::Claude,
                 title: title.into(),
                 claude_session_id,
+                provider: String::new(),
             },
             pty: None,
             err: None,
@@ -462,12 +460,29 @@ impl TerminalPage {
             (t.pty, t.err) = (None, Some("pas de dossier de travail".into()));
             return;
         }
+        let mut env = Default::default();
         let args = match t.saved.kind {
             Kind::Shell => vec!["-NoLogo".to_string()],
             Kind::Claude => {
                 let id = t.saved.claude_session_id.as_deref();
                 let fresh = id.is_some_and(|i| self.fresh.remove(i));
-                claude_args(&self.cfg, id, fresh)
+                let want = if t.saved.provider.is_empty() { "claude" } else { &t.saved.provider };
+                let Some(p) = self.providers.iter().find(|p| p.id == want) else {
+                    (t.pty, t.err) = (None, Some(format!("fournisseur inconnu : {want}")));
+                    return;
+                };
+                match p.resolved_env() {
+                    Ok(e) => env = e,
+                    Err(e) => {
+                        (t.pty, t.err) = (None, Some(e));
+                        return;
+                    }
+                }
+                vec![
+                    "-NoLogo".into(),
+                    "-Command".into(),
+                    p.line(&self.cfg.claude_cmd, &self.cfg.claude_args, id, fresh),
+                ]
             }
         };
         match Pty::spawn(
@@ -475,6 +490,7 @@ impl TerminalPage {
             &t.saved.cwd,
             "powershell.exe".into(),
             args,
+            env,
             self.cfg.scrollback,
         ) {
             Ok(p) => {
@@ -1171,7 +1187,14 @@ impl TerminalPage {
                         .wrap(),
                 );
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Nouvelle session Claude").clicked() {
+                    egui::ComboBox::from_id_salt(("term-provider", &title))
+                        .selected_text(self.provider.clone())
+                        .show_ui(ui, |ui| {
+                            for p in &self.providers {
+                                ui.selectable_value(&mut self.provider, p.id.clone(), &p.id);
+                            }
+                        });
+                    if ui.button("Nouvelle session").clicked() {
                         self.open_new(cx.ctx, &path, &title);
                     }
                     if ui.button("Shell").clicked() {
@@ -1202,12 +1225,14 @@ mod tests {
                     kind: Kind::Claude,
                     title: "A".into(),
                     claude_session_id: Some("abc-1".into()),
+                    provider: String::new(),
                 },
                 SavedTab {
                     cwd: "D:/q".into(),
                     kind: Kind::Shell,
                     title: "Shell".into(),
                     claude_session_id: None,
+                    provider: String::new(),
                 },
             ],
             ..Default::default()
@@ -1219,24 +1244,6 @@ mod tests {
         assert_eq!(
             (d.scrollback, d.claude_cmd.as_str(), d.layout),
             (5000, "claude", Layout::One)
-        );
-    }
-
-    #[test]
-    fn claude_command_line() {
-        let c = Saved {
-            claude_args: "--x".into(),
-            ..Default::default()
-        };
-        assert_eq!(claude_line(&c, None, false), "& claude --x");
-        assert_eq!(
-            claude_line(&c, Some("ab-12"), false),
-            "& claude --x --resume ab-12"
-        );
-        assert_eq!(claude_line(&c, Some("a; rm"), false), "& claude --x");
-        assert_eq!(
-            claude_args(&c, Some("ab-12"), false),
-            ["-NoLogo", "-Command", "& claude --x --resume ab-12"]
         );
     }
 

@@ -277,3 +277,30 @@ export function useInboxTotal(): number {
   }).data
   return (entries ?? 0) + (blocked ?? 0)
 }
+
+export interface ProviderOption {
+  id: string
+  runner: string | null
+  models: Record<string, string>
+  found: boolean
+  cooldownUntil: string | null
+  unavailableReason: string | null
+}
+
+/** Providers the daemon can launch (`GET /settings/providers`). */
+export function useProviders() {
+  return useQuery({
+    queryKey: ['settings', 'providers'] as const,
+    queryFn: ({ signal }) => apiGet<{ default?: string; providers: ProviderOption[] }>('/settings/providers', signal),
+    ...NO_RETRY,
+  })
+}
+
+/** Newest daemon sessions (all origins); the page keeps the `studio-chat` ones. */
+export function useChatSessions() {
+  return useQuery({
+    queryKey: [...queryKeys.sessions, 'list'] as const,
+    queryFn: ({ signal }) => apiGet<SessionInfo[]>('/sessions?limit=100', signal),
+    ...NO_RETRY,
+  })
+}
