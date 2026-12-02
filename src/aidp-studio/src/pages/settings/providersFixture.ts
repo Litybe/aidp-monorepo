@@ -5,7 +5,7 @@ export function providersView(overrides: Partial<ProviderSettings> = {}): Provid
   return {
     default: 'claude',
     tiers: ['fable', 'opus', 'sonnet', 'haiku'],
-    runners: ['claude', 'gemini'],
+    runners: ['claude', 'gemini', 'antigravity'],
     providers: [
       { id: 'claude', builtin: true, runner: 'claude', program: null, args: [], models: {}, env: [], envFrom: [], unenforcedRules: 'refuse', onSubscription: true, found: true, version: '2.1.332 (Claude Code)', cooldownUntil: null, unavailableReason: null },
       {

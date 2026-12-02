@@ -2,10 +2,10 @@
 name: aidp-providers-setup
 description: >
   Assistant interactif (Windows, PowerShell) pour installer et declarer les
-  providers d'aidp : Gemini CLI, Free-LLM (routeur local de LLM gratuits),
+  providers d'aidp : Gemini CLI, Antigravity CLI (agy), Free-LLM (routeur local de LLM gratuits),
   creation des comptes et cles gratuits, config ~/.aidp/config.json et routage
   automatique, puis verification de chaque lien. A utiliser quand l'utilisateur
-  parle d'installer ou configurer Gemini CLI, Free-LLM, du provider free ou
+  parle d'installer ou configurer Gemini CLI, Antigravity CLI (agy), Free-LLM, du provider free ou
   gemini, du routage auto d'aidp, ou de "setup des providers".
 ---
 
@@ -65,7 +65,22 @@ Attendu : des lignes JSON, premiere = evenement `init`, derniere = `result` avec
    - Code 55 : espace de travail non approuve ; correctif documente par le CLI : option `--skip-trust` ou variable `GEMINI_CLI_TRUST_WORKSPACE=true` (dans aidp, a mettre dans le `env` du provider `gemini`).
 4. Quotas : dans une session interactive, `/stats` ; `/auth` pour se reconnecter si les quotas Pro ne sont pas reconnus.
 
-**Mise en garde a dire honnetement** : la page de depreciation de Google (developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals, maj 2026-10-09) indique que depuis le 18 juin 2026 "Login with Google" ne sert plus les comptes individuels Google AI Pro/Ultra dans le Gemini CLI et renvoie vers l'Antigravity CLI, alors que les pages d'authentification et de quotas du Gemini CLI decrivent encore la connexion AI Pro (1 500 requetes/jour). Les sources se contredisent : le controle de l'etape 3 tranche. S'il echoue parce que la connexion est refusee : ARRETER la partie Gemini, le dire clairement a l'utilisateur, lui demander de le signaler (le runner Gemini d'aidp devrait etre adapte a l'Antigravity CLI), et ne PAS basculer sur une cle API. Continuer avec `free` et `claude` seulement : ne pas declarer `gemini` dans la phase 5, et retirer `gemini` des chaines de routage.
+**Mise en garde a dire honnetement** : la page de depreciation de Google (developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals, maj 2026-10-09) indique que depuis le 18 juin 2026 "Login with Google" ne sert plus les comptes individuels Google AI Pro/Ultra dans le Gemini CLI et renvoie vers l'Antigravity CLI, alors que les pages d'authentification et de quotas du Gemini CLI decrivent encore la connexion AI Pro (1 500 requetes/jour). Les sources se contredisent : le controle de l'etape 3 tranche. S'il echoue parce que la connexion est refusee : ARRETER la partie Gemini, le dire clairement a l'utilisateur, lui demander de le signaler (passer a la phase 4 bis : le runner `antigravity` d'aidp pilote l'Antigravity CLI), et ne PAS basculer sur une cle API. Continuer avec `free` et `claude` seulement : ne pas declarer `gemini` dans la phase 5, et retirer `gemini` des chaines de routage.
+
+## Phase 4 bis - Antigravity CLI (`agy`)
+
+Remplace le Gemini CLI quand "Login with Google" est refuse en phase 4. Jamais sur C: : l'executable portable va dans `D:\DevTools\agy\agy.exe`.
+
+1. Si `D:\DevTools\agy\agy.exe --version` echoue : recuperer dans le manifest winget de l'Antigravity CLI (depot `microsoft/winget-pkgs`, dossier `manifests/g/Google/`, fichier `*.installer.yaml`) l'`InstallerUrl` et l'`InstallerSha256` de la version voulue. Annoncer le nom, la source et la taille, obtenir l'accord de l'utilisateur, puis telecharger dans `D:\DevTools\agy\` (pas d'installeur, pas de `winget install`).
+2. Verifier : `(Get-FileHash D:\DevTools\agy\agy.exe -Algorithm SHA256).Hash` doit etre egal a `InstallerSha256` (casse ignoree). Different : supprimer le fichier et s'arreter. Ne pas ajouter au `PATH` : aidp utilise le `program` du provider.
+3. L'utilisateur lance `D:\DevTools\agy\agy.exe` une fois (TUI) et se connecte avec son compte Google. La connexion est interactive : ne pas la faire a sa place.
+4. `D:\DevTools\agy\agy.exe models` : noter les slugs a mettre dans `models` (la liste depend des droits du compte ; des slugs `claude-*` existent aussi ; quotas separes Gemini / Claude et GPT, voir `agy usage`).
+5. Controle decisif (ce que lance aidp ; `-p=` en dernier, le prompt vient de stdin) :
+```powershell
+'{"event":"user","message":{"content":"bonjour"}}' | D:\DevTools\agy\agy.exe --input-format stream-json --output-format stream-json --disable-slash-commands --dangerously-skip-permissions -p=
+```
+Attendu : des lignes JSON, premiere = `init`, derniere = `result` avec `"status":"SUCCESS"`. Un `result` de statut `ERROR` porte le message (modele inconnu, connexion absente) ; code 2 = erreur d'arguments.
+6. A dire honnetement : aidp lance toujours `agy` avec `--dangerously-skip-permissions` (autonome, aucune permission demandee), et la FAQ de Google dirait que l'enrober avec `agy -p` n'est pas supporte sur les comptes grand public. Entree de config : `providers.antigravity` avec `runner: "antigravity"`, `program: "D:\\DevTools\\agy\\agy.exe"` et `models` exemple : haiku -> `gemini-4-hydrogen-low`, sonnet -> `gemini-4-carbon-medium`, opus et fable -> `gemini-4-neon-high` (a adapter a la sortie de `agy models`) (syntaxe exacte dans `providers.md`, section Antigravity runner). Verification : `aidp agents run --provider antigravity --prompt "bonjour"`.
 
 ## Phase 5 - Config aidp
 
@@ -133,7 +148,14 @@ Lancer chacune, lire le resultat :
 1. `aidp doctor` (check `providers` : binaire trouve, repond a `--version`).
 2. `aidp agents run --provider free --prompt "bonjour"`
 3. `aidp agents run --provider gemini --prompt "bonjour"` (sauf si bloque en phase 4)
+   et, si la phase 4 bis a ete faite, `aidp agents run --provider antigravity --prompt "bonjour"`
 4. `aidp agents route --role planner --model opus --kind stage` (regle et chaine attendues : `decisions`, claude en premier)
 5. `aidp agents run --provider auto --model haiku --prompt "bonjour"`
 
 Terminer par un tableau : lien (Claude, Free-LLM + cles, routeur/service, Gemini, config aidp, routage) / etat (fonctionne, bloque, non verifie) / prochaine action. Ne mettre "fonctionne" que pour ce dont le controle a ete lance et reussi dans cette session.
+
+## Skills et MCP partages (~/.agents)
+
+Apres l'installation d'un provider, lancer `aidp setup shared` (plan a blanc), lire le plan, puis `aidp setup shared --apply` : les skills de `~/.agents/skills` et les serveurs de `~/.agents/mcp.json` sont relies a Claude et Antigravity. Une fois, pour les plugins Claude (caveman, unity...) : `agy plugin import claude` (copie, ne suit pas les mises a jour). Limite : les skills de projet `<repo>/.claude/skills` ne sont pas partages.
+
+`aidp setup shared` copie aussi `~/.agents/AGENTS.md` vers `~/.gemini/AGENTS.md` (copie generee, avec en-tete ; un fichier ecrit a la main n'est jamais ecrase) et avertit si `~/.claude/CLAUDE.md` ne contient pas `@~/.agents/AGENTS.md`.

@@ -1,6 +1,7 @@
 //! Integration tests, linked into one binary: one test binary per file cost
 //! a full link of the crate's dependency graph each.
 mod access_guard;
+mod antigravity_provider_launch;
 mod clock_port;
 mod common_scripted;
 mod concurrency;

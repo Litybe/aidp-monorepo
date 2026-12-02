@@ -3,14 +3,14 @@
 ## Overview
 
 A provider runs agent conversations and streams their events. Claude Code is built in; the Google
-Gemini CLI runs on a config entry that declares [`runner: "gemini"`](#gemini-runner); `fake`, from
+Gemini CLI and Google's Antigravity CLI run on config entries that declare [`runner: "gemini"`](#gemini-runner) or [`runner: "antigravity"`](#antigravity-runner); `fake`, from
 `aidp-testkit`, replays scripted events in tests. A config entry can also declare an
 [alias](#claude-aliases) of Claude Code: the same runner on another endpoint, under its own id. The native Rust
 executor and the legacy Workflow execution both run on Claude Code.
 
 `aidp-agents` is a leaf crate: it depends on no other workspace crate, and the repository gate fails
-if that changes. The Claude Code provider lives in `aidp-provider-claude` and the Gemini CLI provider in
-`aidp-provider-gemini`; each implements the traits below, depends on `aidp-agents` and `aidp-core`,
+if that changes. The Claude Code provider lives in `aidp-provider-claude` and the Gemini CLI and Antigravity CLI providers in
+`aidp-provider-gemini` and `aidp-provider-antigravity`; each implements the traits below, depends on `aidp-agents` and `aidp-core`,
 never on `aidp-gateway` nor on the other provider crate. The gateway registers them in
 `builtin_providers.rs`; the gate fails when any other gateway or cli source names a provider crate.
 
@@ -99,6 +99,7 @@ Implementations:
 
 - `ClaudeCodeProvider` in `aidp-provider-claude` builds the `claude` argv and env, writes the stream-json lines and applies the Claude deny rules. Argv, env and stdin lines are pinned by golden tests.
 - `GeminiProvider` in `aidp-provider-gemini` runs `gemini` once per message, translates its events and refuses or reports what it cannot enforce (see [Gemini runner](#gemini-runner)).
+- `AntigravityProvider` in `aidp-provider-antigravity` runs `agy` once per message, always autonomous, and translates its events (see [Antigravity runner](#antigravity-runner)).
 - `FakeProvider` in `aidp-testkit` plays a scripted list of events and files.
 
 ## Config
@@ -125,9 +126,9 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 ```
 
 - `default` names the provider used when nothing else selects one.
-- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch. `AIDP_CLAUDE_BIN` and `AIDP_GEMINI_BIN` replace the default program of the built-in `claude` provider and of an entry that names none; an alias or Gemini entry that sets its own `program` (a wrapper) keeps it, for launches and the doctor probe. The login probe, remote control and the memory one-shot of such a Claude alias still honour `AIDP_CLAUDE_BIN`. Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
+- `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch. `AIDP_CLAUDE_BIN`, `AIDP_GEMINI_BIN` and `AIDP_ANTIGRAVITY_BIN` replace the default program of the built-in `claude` provider and of an entry that names none; an alias or Gemini entry that sets its own `program` (a wrapper) keeps it, for launches and the doctor probe. The login probe, remote control and the memory one-shot of such a Claude alias still honour `AIDP_CLAUDE_BIN`. Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
 - `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
-- `runner` (`claude` or `gemini`) makes the entry an alias of the Claude runner (see below) or a [Gemini entry](#gemini-runner). An entry with no `runner` is refused at launch.
+- `runner` (`claude`, `gemini` or `antigravity`) makes the entry an alias of the Claude runner (see below), a [Gemini entry](#gemini-runner) or an [Antigravity entry](#antigravity-runner). An entry with no `runner` is refused at launch.
 - `env` adds literal variables to every session of the id. `env_from` maps a child variable to the name
   of a variable of the daemon's environment, read at each launch; use it for tokens. The same variable
   in both is refused.
@@ -212,7 +213,7 @@ naming the variable. The Claude provider reserves `ANTHROPIC_*`, `CLAUDE_CODE_US
 `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`, `CLAUDE_CODE_ACCOUNT_UUID`,
 `CLAUDE_CODE_ORGANIZATION_UUID`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ENTRYPOINT`),
 `CLAUDE_CONFIG_DIR` and `AWS_BEARER_TOKEN_BEDROCK`; the Gemini provider `GEMINI_*` and `GOOGLE_*`
-(any case). The provider also drops them from the launch environment, applies its entry last, and
+and the Antigravity provider `AGY_*`, `GEMINI_*` and `GOOGLE_*` (any case). The provider also drops them from the launch environment, applies its entry last, and
 removes the inherited `ANTHROPIC_BASE_URL` and keys from an alias on its own endpoint. Each child
 also loses the inherited variables only another registered provider reserves: a Gemini child never
 sees `ANTHROPIC_*` or the host Claude login, a Claude child never sees `GEMINI_*` or `GOOGLE_*`
@@ -568,3 +569,87 @@ skipped: it refuses.
   never observed on a real run.
 - `login_probe_command`, remote control, external transcripts and the one-shot `complete` of the
   memory hook are not provided: the diagnostics report no login state for a Gemini entry.
+
+## Antigravity runner
+
+An entry with `runner: "antigravity"` launches sessions on Google's Antigravity CLI (`agy`), headless,
+under its own id. Declare the entry, then select it like any provider:
+
+```json
+{
+  "providers": {
+    "antigravity": {
+      "runner": "antigravity",
+      "program": "D:\\DevTools\\agy\\agy.exe",
+      "models": {
+        "haiku": "gemini-4-hydrogen-low",
+        "sonnet": "gemini-4-carbon-medium",
+        "opus": "gemini-4-neon-high",
+        "fable": "gemini-4-neon-high"
+      }
+    }
+  }
+}
+```
+
+- The program is `agy` (found on `PATH`) unless the entry names one; `AIDP_ANTIGRAVITY_BIN` (an
+  absolute path to a file) wins over the default, not over a `program` the entry sets. The entry's
+  `args` go before the provider's own flags. `aidp doctor` and `GET /api/diagnostics` probe
+  `agy --version` on the same file.
+- Authentication is the user's: sign in once by running `agy` (its TUI). Auth and quota failures are
+  not recognised by exit code: they surface as a `result` with a status other than `SUCCESS` and
+  its error text, and the session ends failed with that text. No quota marker is known.
+- `models` maps a tier to a slug printed by `agy models` (run it: the list depends on the account's
+  entitlements; the example maps small, medium and large to `gemini-4-hydrogen-low`,
+  `gemini-4-carbon-medium` and `gemini-4-neon-high`). `claude-*` slugs exist on Antigravity too. A tier
+  with no mapping is passed unchanged. Quotas are separate for "Gemini Models" and "Claude and GPT
+  models" (5 hours and weekly windows, see `agy usage`).
+- Always autonomous: every launch passes `--dangerously-skip-permissions`, whatever the permission
+  mode. `auto` and the autonomous profile are not refused; the autonomous deny list is not enforced
+  and is recorded as a session warning. MCP configuration, deny rules, a spend cap (`max_budget_usd`)
+  and a tool allowlist cannot be enforced and are refused like on Gemini (see
+  [Launches the CLI cannot honour](#what-it-cannot-enforce)); `unenforced_rules: "allow"`
+  lets the last two through. Images are refused. The structured-output capability is off.
+- Terms of use: Google's FAQ reportedly calls wrapping `agy -p` unsupported on consumer plans. Check
+  it before relying on this path.
+
+### One prompt per process (agy)
+
+`agy` answers one turn per process, so the provider chains processes like the Gemini one:
+
+- argv, in this order: the entry's `args`, `--input-format stream-json --output-format stream-json
+  --disable-slash-commands --dangerously-skip-permissions [--model m] [--conversation id]
+  [--add-dir d]...` (one flag per directory), then `-p=` last. `-p=` is a single token that makes the
+  CLI read the prompt from stdin; a bare `-p` would swallow the next token.
+- stdin is one UTF-8 line `{"event":"user","message":{"content":"<persona>\n\n<message>"}}`, then
+  closed. A follow-up resumes with `--conversation <conversation id>` and the message alone.
+- stdout events: `init` (conversation id, model), `step_update` (`agent_response` text deltas are the
+  assistant text; a `tool` step `ACTIVE` is the tool call, `DONE` or `ERROR` its result) and `result`.
+  The turn succeeds or fails on `result.status` (`SUCCESS` or not), not on the exit code. Exit 1
+  comes with a `result` of status `ERROR` (a bad model for instance). Exit 2 is an argument error
+  (an aidp bug: the message carries the stderr tail). A clean exit with no `result` is a failure.
+  A leading byte order mark and non-JSON lines are tolerated (the latter become log lines).
+- Timeouts as Gemini: 180 s of silence at startup, 30 minutes without output during a turn.
+
+## Shared skills and MCP: ~/.agents
+
+One home read by every provider: skills in `~/.agents/skills/<name>/SKILL.md`, MCP servers in
+`~/.agents/mcp.json` (Claude `.mcp.json` format). `aidp setup shared` prints the plan (dry run);
+`aidp setup shared --apply` executes it and is idempotent. It exits 4 on a conflict, before any change.
+
+- Skills: each entry of `~/.claude/skills` (except `synced`, `.trash` and links already into
+  `~/.agents/skills`) is renamed into `~/.agents/skills`, then every shared skill gets a directory
+  junction (symlink off Windows) in `~/.claude/skills`. A name present on both sides is a conflict:
+  nothing is overwritten or deleted. Antigravity (`agy`) reads `~/.agents/skills` natively.
+- MCP: a missing `~/.agents/mcp.json` is seeded from the top-level `mcpServers` of `~/.claude.json`.
+  Claude is updated through `claude mcp remove|add-json --scope user` (never by writing
+  `~/.claude.json`); servers only in Claude are kept. Antigravity gets
+  `~/.gemini/config/mcp_config.json` rewritten (`url` becomes `serverUrl`, `type` dropped, SSE servers
+  skipped with a warning, previous file saved as `.bak`). Plans list server names, never `env` or
+  `headers` values.
+- Limit: project skills in `<repo>/.claude/skills` are not shared yet.
+- Instructions: `~/.agents/AGENTS.md` is the shared source (skipped silently when absent). Antigravity
+  gets a generated copy in `~/.gemini/AGENTS.md`, headed by a `Generated by aidp setup shared` comment
+  line; a destination without that header is never overwritten (warning). Claude reads it through
+  `@~/.agents/AGENTS.md` in `~/.claude/CLAUDE.md`, kept by hand; the command only warns when the import
+  is missing.

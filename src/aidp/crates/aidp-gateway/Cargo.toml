@@ -17,6 +17,7 @@ aidp-core = { path = "../aidp-core" }
 aidp-integrations = { path = "../aidp-integrations" }
 aidp-agents = { path = "../aidp-agents" }
 aidp-provider-claude = { path = "../aidp-provider-claude" }
+aidp-provider-antigravity = { path = "../aidp-provider-antigravity" }
 aidp-provider-gemini = { path = "../aidp-provider-gemini" }
 aidp-tickets = { path = "../aidp-tickets" }
 aidp-memory = { path = "../aidp-memory" }
