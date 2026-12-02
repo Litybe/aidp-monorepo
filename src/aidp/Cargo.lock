@@ -35,6 +35,7 @@ dependencies = [
 name = "aidp-agents"
 version = "8.0.0"
 dependencies = [
+ "chrono",
  "serde",
  "serde_json",
  "thiserror",
@@ -317,6 +318,7 @@ dependencies = [
  "linux-raw-sys",
  "log",
  "memchr",
+ "num-traits",
  "once_cell",
  "ppv-lite86",
  "proc-macro2",

@@ -1,5 +1,6 @@
 //! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
+mod dictate;
 mod provider;
 mod pty;
 pub(crate) mod sessions;
@@ -204,6 +205,9 @@ pub struct TerminalPage {
     next: u64,
     active: u64,
     grab: bool,
+    /// Frames to wait (focus must land on the terminal first) before sending Win+H; 0 = idle.
+    dictate: u8,
+    dictate_failed: bool,
     dirty: bool,
     offer: bool,
     inited: bool,
@@ -236,6 +240,8 @@ impl TerminalPage {
             next: 1,
             active: 0,
             grab: false,
+            dictate: 0,
+            dictate_failed: false,
             dirty: false,
             offer: false,
             inited: false,
@@ -347,7 +353,11 @@ impl TerminalPage {
             SavedTab {
                 cwd: cwd.into(),
                 kind: Kind::Claude,
-                title: if claude { title.into() } else { format!("{title} · {p}") },
+                title: if claude {
+                    title.into()
+                } else {
+                    format!("{title} · {p}")
+                },
                 claude_session_id,
                 provider: if claude { String::new() } else { p },
             },
@@ -466,7 +476,11 @@ impl TerminalPage {
             Kind::Claude => {
                 let id = t.saved.claude_session_id.as_deref();
                 let fresh = id.is_some_and(|i| self.fresh.remove(i));
-                let want = if t.saved.provider.is_empty() { "claude" } else { &t.saved.provider };
+                let want = if t.saved.provider.is_empty() {
+                    "claude"
+                } else {
+                    &t.saved.provider
+                };
                 let Some(p) = self.providers.iter().find(|p| p.id == want) else {
                     (t.pty, t.err) = (None, Some(format!("fournisseur inconnu : {want}")));
                     return;
@@ -692,6 +706,23 @@ impl TerminalPage {
         }
     }
 
+    /// « Dicter »: focuses the active terminal, then (next frame) presses Win+H.
+    pub fn dictate_button(&mut self, ui: &mut egui::Ui) {
+        if !self.tabs.is_empty()
+            && ui
+                .button("🎤 Dicter")
+                .on_hover_text("Dictée Windows (Win+H)")
+                .clicked()
+        {
+            self.grab = true;
+            self.dictate = 2;
+            self.dictate_failed = false;
+        }
+        if self.dictate_failed {
+            ui.colored_label(ui.visuals().error_fg_color, "Dictée Windows indisponible");
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut self.side, "Sessions");
@@ -706,6 +737,7 @@ impl TerminalPage {
                 }
             }
             ui.toggle_value(&mut self.settings, "Réglages");
+            self.dictate_button(ui);
         });
         if self.settings {
             ui.horizontal_wrapped(|ui| {
@@ -1006,6 +1038,14 @@ impl TerminalPage {
             }
         }
         self.grab = false;
+        if self.dictate > 0 {
+            self.dictate -= 1;
+            if self.dictate == 0 {
+                self.dictate_failed = !dictate::send_win_h();
+            } else {
+                cx.ctx.request_repaint();
+            }
+        }
         if let Some(id) = act {
             self.active = id;
         }

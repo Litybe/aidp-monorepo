@@ -28,6 +28,7 @@ getrandom = { version = "0.3", default-features = false, features = ["std", "was
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
+num-traits = { version = "0.2", default-features = false, features = ["i128", "std"] }
 once_cell = { version = "1" }
 ppv-lite86 = { version = "0.2", default-features = false, features = ["simd", "std"] }
 rand = { version = "0.9" }

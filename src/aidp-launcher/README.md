@@ -28,6 +28,8 @@ copy target\release\aidp-launcher.exe D:\AIDP\bin\
 
 `daemon_script` n'existe plus (ancien champ ignoré). `start-daemon.ps1` n'est plus utilisé par le launcher.
 
+Pour ouvrir Studio depuis le téléphone avec le micro (bouton « Dicter »), voir [docs/phone-https.md](../aidp/docs/phone-https.md).
+
 ## Démarrage natif, handles, ré-attachement
 
 Aucun PowerShell, `cmd`, `tasklist` ni `taskkill` : les services sont lancés par `CreateProcess` (`std::process::Command`, sans fenêtre) et le launcher garde un HANDLE par service (`src/process_handle.rs`, seul module Win32, `windows-sys`).

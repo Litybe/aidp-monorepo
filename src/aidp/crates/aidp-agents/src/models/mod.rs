@@ -17,6 +17,7 @@ pub mod probe_command;
 pub mod provider_availability;
 pub mod provider_entry;
 pub mod provider_layout;
+pub mod provider_quota;
 pub mod provider_signals;
 pub mod providers_config;
 pub mod rate_limit_window;

@@ -3764,6 +3764,19 @@ fn route(
                 )),
             )
         }
+        (Method::Get, ["usage", "provider-quotas"]) => {
+            let config = match aidp_core::vault::home_dir() {
+                Some(home) => match aidp_agents::ProvidersConfig::load(&home) {
+                    Ok(config) => config,
+                    Err(error) => return Ok(err(HTTP_INTERNAL_ERROR, error)),
+                },
+                None => Default::default(),
+            };
+            Reply::Json(
+                HTTP_OK,
+                json!({ "providers": crate::provider_quotas::provider_quotas(&config) }),
+            )
+        }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(
             HTTP_OK,
             json!(app.sessions.rate_limit_history(qn(QUERY_LIMIT, 200))),
