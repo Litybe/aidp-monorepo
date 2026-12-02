@@ -19,6 +19,12 @@ Sans cette origine, l'app affiche « Daemon injoignable » alors que le daemon r
 
 Au premier lancement, l'app demande l'adresse du daemon (ex. `http://192.168.1.10:3001`) et le jeton.
 
+## Dictée vocale
+
+Le bouton micro utilise le `SpeechRecognizer` natif d'Android (pont JS `AidpSpeech` dans `MainActivity.kt`).
+La permission micro est demandée au premier usage. Il faut un service de reconnaissance vocale sur le
+téléphone (ex. Google).
+
 ## Récupérer l'APK
 
 Workflow GitHub `android` (`.github/workflows/android.yml`) : lancé au merge sur `main` d'une PR qui

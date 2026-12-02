@@ -40,4 +40,28 @@ describe('DictationButton', () => {
     })
     expect(onAppend.mock.calls).toEqual([['a'], ['b']])
   })
+
+  describe('native bridge', () => {
+    afterEach(() => {
+      const w = window as unknown as Record<string, unknown>
+      delete w['AidpSpeech']
+      delete w['__aidpSpeech']
+    })
+    it('shows without secure context, final -> onAppend, error shown', () => {
+      Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true })
+      const bridge = { start: vi.fn(), stop: vi.fn() }
+      ;(window as unknown as Record<string, unknown>)['AidpSpeech'] = bridge
+      const onAppend = vi.fn()
+      render(<DictationButton onAppend={onAppend} />)
+      fireEvent.click(screen.getByLabelText('Dicter'))
+      expect(bridge.start).toHaveBeenCalledWith('fr-FR')
+      const emit = (e: unknown) => act(() => (window as unknown as { __aidpSpeech: (e: unknown) => void }).__aidpSpeech(e))
+      emit({ type: 'final', text: ' bonjour ' })
+      expect(onAppend).toHaveBeenCalledWith('bonjour')
+      emit({ type: 'error', code: 'not-allowed', message: 'permission' })
+      expect(screen.getByRole('status').textContent).toBe('Micro refusé.')
+      emit({ type: 'end' })
+      expect((window as unknown as Record<string, unknown>)['__aidpSpeech']).toBeUndefined()
+    })
+  })
 })
