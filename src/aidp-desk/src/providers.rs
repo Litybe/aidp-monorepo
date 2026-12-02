@@ -651,7 +651,7 @@ pub fn errors_under(errors: &[String], prefix: &str) -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
-    const GET: &str = r#"{"default":"claude","tiers":["fable","opus","sonnet","haiku"],"runners":["claude","gemini"],
+    const GET: &str = r#"{"default":"claude","tiers":["fable","opus","sonnet","haiku"],"runners":["claude","gemini","antigravity"],
  "providers":[
   {"id":"claude","builtin":true,"runner":"claude","program":null,"args":[],"models":{},"env":[],"onSubscription":true,"found":true,"version":"2.1.332 (Claude Code)","cooldownUntil":null,"unavailableReason":null},
   {"id":"free","builtin":false,"runner":"claude","program":null,"args":[],"models":{"sonnet":"auto:coding"},

@@ -3085,7 +3085,7 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
 {
   "default": "claude",
   "tiers": ["fable", "opus", "sonnet", "haiku"],
-  "runners": ["claude", "gemini"],
+  "runners": ["claude", "gemini", "antigravity"],
   "providers": [
     { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
       "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
@@ -3136,7 +3136,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 ```
 
 - An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused. `envFrom` and `unenforcedRules` (`refuse` or `allow`) are optional: a body that leaves one out keeps the stored value.
-- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude` or `gemini`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
+- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude`, `gemini` or `antigravity`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
 - The rest is validated by the loader the daemon itself uses, once: the reserved id `auto`, a built-in id declared with a `runner`, `env` or `envFrom`, the same variable in `env` and `envFrom`, an empty variable name, an unknown `default`, a chain that is empty, names an unknown provider or contains `auto`, a `maxUtilization` outside `(0, 1]`. Such a refusal carries the loader's message under the path `""`, except the routing ones, which carry the field: `routing.maxUtilization`, `routing.default` or `routing.rules.<index>.use`. A `default` that names a provider the body removes is refused this way.
 - The file is written atomically (temporary file and rename, `~/.aidp/` created when missing, permissions kept); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
 - On success the running daemon uses the new config at once, with no restart: new launches, queued launches (resolved when they start), the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. A session already running keeps the provider, the credentials and the process it started with. A queued launch whose provider was removed fails when it starts. A provider the body removes loses its cooldown and rate-limit snapshot; a session of a removed provider is not resumed after a restart. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed. A hand edit of the file is read at the next restart or the next `PUT`.
@@ -3144,7 +3144,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 
 ```json
 { "error": "invalid provider settings", "code": "invalid_settings",
-  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini" },
+  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini or antigravity" },
               { "path": "routing.rules.0.when.colour", "message": "unknown or malformed condition: ..." } ] }
 ```
 

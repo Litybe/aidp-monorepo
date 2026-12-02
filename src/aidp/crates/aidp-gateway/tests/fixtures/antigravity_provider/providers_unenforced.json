@@ -1,0 +1,9 @@
+{
+  "default": "claude",
+  "antigravity": {
+    "runner": "antigravity",
+    "env": { "AIDP_TEST_MARK": "1" },
+    "models": { "sonnet": "gemini-4-hydrogen-high" },
+    "unenforced_rules": "allow"
+  }
+}
