@@ -20,6 +20,18 @@ function ctor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
+/** Android shell bridge (MainActivity.kt): native recognizer, events pushed to `window.__aidpSpeech`. */
+interface NativeSpeech {
+  start(lang: string): void
+  stop(): void
+}
+type NativeEvent = { type: 'partial' | 'final'; text: string } | { type: 'error'; code: string | number; message: string } | { type: 'end' }
+type SpeechWindow = { AidpSpeech?: NativeSpeech; __aidpSpeech?: ((event: NativeEvent) => void) | undefined }
+
+function native(): NativeSpeech | null {
+  return typeof window === 'undefined' ? null : ((window as unknown as SpeechWindow).AidpSpeech ?? null)
+}
+
 const ERRORS: Record<string, string> = {
   'not-allowed': 'Micro refusé.',
   'service-not-allowed': 'Micro refusé.',
@@ -28,7 +40,7 @@ const ERRORS: Record<string, string> = {
 
 /** fr-FR dictation: final text goes to `onFinal`, never sent. `supported` is false without the API or a secure context. */
 export function useDictation(onFinal: (text: string) => void) {
-  const supported = ctor() !== null
+  const supported = native() !== null || ctor() !== null
   const [recording, setRecording] = useState(false)
   const [interim, setInterim] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -37,8 +49,14 @@ export function useDictation(onFinal: (text: string) => void) {
   useEffect(() => {
     callback.current = onFinal
   })
+  const nativeOn = useRef(false)
   useEffect(
     () => () => {
+      if (nativeOn.current) {
+        delete (window as unknown as SpeechWindow).__aidpSpeech
+        nativeOn.current = false
+        native()?.stop()
+      }
       const r = recognition.current
       if (!r) return
       r.onresult = null
@@ -50,6 +68,33 @@ export function useDictation(onFinal: (text: string) => void) {
     [],
   )
   const toggle = useCallback(() => {
+    const bridge = native()
+    if (bridge) {
+      if (nativeOn.current) {
+        bridge.stop()
+        return
+      }
+      const w = window as unknown as SpeechWindow
+      w.__aidpSpeech = (event) => {
+        if (event.type === 'partial') setInterim(event.text)
+        else if (event.type === 'final') {
+          const text = event.text.trim()
+          if (text) callback.current(text)
+          setInterim('')
+        } else if (event.type === 'error') setError(ERRORS[String(event.code)] ?? `Dictée : ${event.message}`)
+        else {
+          delete w.__aidpSpeech
+          nativeOn.current = false
+          setRecording(false)
+          setInterim('')
+        }
+      }
+      nativeOn.current = true
+      setError(null)
+      setRecording(true)
+      bridge.start('fr-FR')
+      return
+    }
     if (recognition.current) {
       recognition.current.stop()
       return

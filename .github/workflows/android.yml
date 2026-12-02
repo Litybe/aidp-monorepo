@@ -46,6 +46,14 @@ jobs:
         run: |
           test -f src-tauri/gen/android/app/src/main/java/dev/aidp/android/MainActivity.kt
           cp android/MainActivity.kt src-tauri/gen/android/app/src/main/java/dev/aidp/android/MainActivity.kt
+      # Native dictation: microphone permission and package visibility of the recognition service (Android 11+).
+      - name: Speech manifest
+        run: |
+          M=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.RECORD_AUDIO' "$M" || sed -i '0,/<application/s|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" /> &|' "$M"
+          grep -q 'android.speech.RecognitionService' "$M" || sed -i '0,/<application/s|<application|<queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries> &|' "$M"
+          grep -q 'android.permission.RECORD_AUDIO' "$M"
+          grep -q 'android.speech.RecognitionService' "$M"
       # Same signing key on every run, so a new APK installs over the previous one.
       - name: Signing key
         run: mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
