@@ -37,10 +37,14 @@ jobs:
         working-directory: src/aidp-studio
       # Gradle calls back `npm run tauri`, so the CLI is a local dependency.
       - run: npm ci
-      - name: Icons and Android project
+      # Icons after init: `tauri icon` writes the launcher icons into gen/android only once it exists,
+      # otherwise the APK keeps Tauri's default icons. icon.json: full logo + a foreground that fits the
+      # adaptive icon's circular mask.
+      - name: Android project and icons
         run: |
-          npm run tauri -- icon src-tauri/icons/icon.png
           npm run tauri -- android init --ci
+          npm run tauri -- icon src-tauri/icons/icon.json
+          test src-tauri/gen/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png -nt src-tauri/gen/android/app/build.gradle.kts
       # Pads the webview clear of the system bars; the generated activity draws under them.
       - name: MainActivity
         run: |
