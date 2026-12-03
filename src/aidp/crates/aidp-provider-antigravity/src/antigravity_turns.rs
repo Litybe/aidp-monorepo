@@ -12,7 +12,9 @@ use aidp_agents::{AgentControl, AgentError, AgentEvent, AgentImage, ExitReason};
 use aidp_core::sync::lock;
 
 use crate::antigravity_events::tail_chars;
-use crate::antigravity_launch::{antigravity_args, antigravity_process_spec, antigravity_prompt};
+use crate::antigravity_launch::{
+    antigravity_args, antigravity_process_spec, antigravity_prompt, with_denied_mcp_note,
+};
 use crate::models::constants::antigravity_launch::{
     EXIT_GRACE, PUMP_POLL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
@@ -183,7 +185,7 @@ impl AntigravitySession {
         let session = self.clone();
         thread::spawn(move || pump(&session, stdout, stderr));
         if let Some(mut stdin) = stdin {
-            let prompt = antigravity_prompt(persona, message);
+            let prompt = antigravity_prompt(persona, &with_denied_mcp_note(&self.spec, message));
             thread::spawn(move || {
                 let written = stdin
                     .write_all(prompt.as_bytes())

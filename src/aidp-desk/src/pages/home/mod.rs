@@ -517,36 +517,6 @@ pub fn unity_lock_text(s: &UnityStatus) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::types::{LockHolder, UnityLock};
-
-    #[test]
-    fn lock_text() {
-        let mut s = UnityStatus::default();
-        assert_eq!(unity_lock_text(&s), "libre");
-        s.lock = UnityLock {
-            held: true,
-            holder: None,
-        };
-        assert_eq!(unity_lock_text(&s), "pris, détenteur inconnu");
-        s.lock.holder = Some(LockHolder {
-            ticket_key: "GH-214".into(),
-            step_id: "compile".into(),
-            ..Default::default()
-        });
-        assert_eq!(unity_lock_text(&s), "#214 · compile");
-    }
-
-    #[test]
-    fn meanings() {
-        assert_eq!(verdict_meaning("paused").1, Tone::Danger);
-        assert_eq!(verdict_meaning("").0, "pas encore de tick");
-        assert_eq!(flow_status("waiting_human").0, "décision attendue");
-        assert_eq!(plural_s(2, "attend", "attendent"), "attendent");
-    }
-}
 
 /// « Quotas fournisseurs »: one bar per quota window (used = 1 - remaining), usage line, error muted.
 fn quotas_card(ui: &mut Ui, cx: &mut Cx) {
@@ -600,4 +570,35 @@ fn quotas_card(ui: &mut Ui, cx: &mut Cx) {
             ui.add_space(4.0);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::types::{LockHolder, UnityLock};
+
+    #[test]
+    fn lock_text() {
+        let mut s = UnityStatus::default();
+        assert_eq!(unity_lock_text(&s), "libre");
+        s.lock = UnityLock {
+            held: true,
+            holder: None,
+        };
+        assert_eq!(unity_lock_text(&s), "pris, détenteur inconnu");
+        s.lock.holder = Some(LockHolder {
+            ticket_key: "GH-214".into(),
+            step_id: "compile".into(),
+            ..Default::default()
+        });
+        assert_eq!(unity_lock_text(&s), "#214 · compile");
+    }
+
+    #[test]
+    fn meanings() {
+        assert_eq!(verdict_meaning("paused").1, Tone::Danger);
+        assert_eq!(verdict_meaning("").0, "pas encore de tick");
+        assert_eq!(flow_status("waiting_human").0, "décision attendue");
+        assert_eq!(plural_s(2, "attend", "attendent"), "attendent");
+    }
 }

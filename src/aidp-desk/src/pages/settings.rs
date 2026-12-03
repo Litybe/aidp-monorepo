@@ -7,8 +7,8 @@ use crate::api::{
 };
 use crate::cx::Cx;
 use crate::forms::{
-    self, CatalogFlow, CatalogTemplate, ModelPolicy, Routing, RuleDraft, CAT_FLOWS, CAT_TEMPLATES,
-    MODEL_IDS, ROUTES, TRACKS,
+    self, tier_label, CatalogFlow, CatalogTemplate, ModelPolicy, Routing, RuleDraft, CAT_FLOWS,
+    CAT_TEMPLATES, MODEL_IDS, ROUTES, TRACKS,
 };
 use crate::theme;
 use crate::ui::{self, Tone};
@@ -99,7 +99,11 @@ pub(super) fn pick(
 ) -> Option<String> {
     let mut out = None;
     egui::ComboBox::from_id_salt(salt)
-        .selected_text(if current.is_empty() { empty } else { current })
+        .selected_text(if current.is_empty() {
+            empty.to_string()
+        } else {
+            tier_label(current)
+        })
         .show_ui(ui, |ui| {
             if ui.selectable_label(current.is_empty(), empty).clicked() {
                 out = Some(String::new());
@@ -107,7 +111,7 @@ pub(super) fn pick(
             let extra = (!current.is_empty() && !ids.iter().any(|i| i == current))
                 .then(|| current.to_string());
             for id in ids.iter().chain(extra.iter()) {
-                if ui.selectable_label(id == current, id).clicked() {
+                if ui.selectable_label(id == current, tier_label(id)).clicked() {
                     out = Some(id.clone());
                 }
             }

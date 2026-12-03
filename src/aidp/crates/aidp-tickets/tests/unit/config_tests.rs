@@ -50,7 +50,7 @@ fn models_policy_parses() {
     let cfg: Config = serde_yaml::from_str("models:\n  art:\n    review: sonnet\n").unwrap();
     assert_eq!(
         cfg.models["art"]["review"],
-        aidp_core::models::enums::ModelTier::Sonnet
+        aidp_core::models::enums::ModelTier::Medium
     );
 }
 

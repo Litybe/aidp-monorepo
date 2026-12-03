@@ -43,7 +43,7 @@ stages:
   - name: brief
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
-    model: opus
+    model: high
     skills: [pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     scope: { mode: stage_dir_only }
     policy:
@@ -74,7 +74,7 @@ stages:
   - name: generate
     description: Generate the base asset with the best Pixellab tool, lock it on the palette and import it into Aseprite.
     agent: pixel-artist
-    model: opus
+    model: high
     needs: [brief]
     skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-tileset]
     scope: { mode: production }
@@ -105,7 +105,7 @@ stages:
   - name: animate
     description: Animate the asset per the brief (Pixellab + Aseprite timing); pass-through for a static asset.
     agent: pixel-animator
-    model: opus
+    model: high
     needs: [generate]
     skills: [pixellab-pip, pixel-animation, pixel-art, pixel-palette]
     scope: { mode: production }
@@ -130,7 +130,7 @@ stages:
   - name: verify
     description: Scored studio-level review of the asset against the brief and the pro standards.
     agent: pixel-reviewer
-    model: sonnet
+    model: medium
     needs: [animate]
     skills: [pixel-review, pixel-animation, pixel-palette]
     scope: { mode: stage_dir_only }
@@ -160,7 +160,7 @@ stages:
     body:
       - name: fix
         agent: pixel-fixer
-        model: opus
+        model: high
         skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
         scope: { mode: production }
         policy:
@@ -180,7 +180,7 @@ stages:
         outputs: [fix.json]
       - name: recheck
         agent: pixel-reviewer
-        model: sonnet
+        model: medium
         needs: [fix]
         skills: [pixel-review, pixel-animation]
         scope: { mode: stage_dir_only }

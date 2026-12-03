@@ -36,7 +36,7 @@ fn stage(role: AgentRole) -> StageSpec {
         name: STAGE_NAME.to_string(),
         agent: role,
         agent_type: role.as_str().to_string(),
-        model: ModelTier::Sonnet,
+        model: ModelTier::Medium,
         effort: Some(EffortLevel::High),
         skills: Vec::new(),
         needs: Vec::new(),
@@ -117,7 +117,7 @@ fn a_stage_job_carries_the_agent_the_prompt_and_the_reply_location() {
     assert_eq!(job.job_kind, AgentJobKind::Initial);
     assert_eq!(job.agent.role, "executor");
     assert_eq!(job.agent.provider, PROVIDER);
-    assert_eq!(job.agent.tier, "sonnet");
+    assert_eq!(job.agent.tier, "medium");
     assert_eq!(job.agent.model, None);
     assert_eq!(job.agent.effort.as_deref(), Some("high"));
     assert_eq!(job.prompt.text, PROMPT);
@@ -156,7 +156,7 @@ fn the_run_request_model_and_effort_win_over_the_stage() {
     );
     assert_eq!(job.agent.model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(job.agent.effort.as_deref(), Some("max"));
-    assert_eq!(job.agent.tier, "sonnet");
+    assert_eq!(job.agent.tier, "medium");
 }
 
 #[test]

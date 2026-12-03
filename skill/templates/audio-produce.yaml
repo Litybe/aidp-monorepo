@@ -47,7 +47,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -76,7 +76,7 @@ stages:
   - name: brief
     description: Audio direction - kind, file name and path, composition or synthesis plan, acceptance criteria.
     agent: audio-director
-    model: sonnet
+    model: medium
     needs: [prepare]
     scope: { mode: stage_dir_only }
     policy:
@@ -119,7 +119,7 @@ stages:
   - name: generate
     description: Compose or synthesize the audio by code, render it into the project and measure it.
     agent: audio-producer
-    model: sonnet
+    model: medium
     needs: [brief]
     scope: { mode: production }
     policy:
@@ -148,7 +148,7 @@ stages:
   # Commit, push, draft PR. Pixellab usage of the whole run is summed in the PR body.
   - name: report
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [generate]
     scope: { mode: repo_wide }

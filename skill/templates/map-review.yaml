@@ -36,7 +36,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -69,7 +70,8 @@ stages:
 
   - name: review
     agent: executor
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [prepare]
     skills: [map-create, map-world-design, map-room-design, ldtk]
     scope: { mode: stage_dir_only }
@@ -115,7 +117,8 @@ stages:
 
   - name: verdict
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     needs: [review]
     scope: { mode: stage_dir_only }

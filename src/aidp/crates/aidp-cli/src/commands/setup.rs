@@ -117,7 +117,7 @@ fn setup_agents(ctx: &Ctx, dest: Option<PathBuf>, force: bool) -> anyhow::Result
         let src = agents_dir.join(format!("{role_name}.md"));
         let body = std::fs::read_to_string(&src)
             .map_err(|e| anyhow::anyhow!("read source persona {}: {e}", src.display()))?;
-        let model = role.default_model().as_str();
+        let model = aidp_core::models::enums::ModelTier::claude_alias(role.default_model());
         let text =
             aidp_core::toolset::render_registry_md(role_name, model, &body).ok_or_else(|| {
                 anyhow::anyhow!("aidp_core::toolset has no matrix entry for role `{role_name}`")

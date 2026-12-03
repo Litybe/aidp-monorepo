@@ -41,7 +41,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -80,7 +81,7 @@ stages:
   # stage leaves `repro` empty for the plan and the implementer.
   - name: repro
     agent: unity-issue-implementer
-    model: sonnet
+    model: medium
     needs: [prepare]
     scope: { mode: repo_wide }
     when: "{{ inputs.track == 'bug' }}"
@@ -131,7 +132,7 @@ stages:
   # PlaytestDriver scenarios later.
   - name: plan
     agent: planner
-    model: opus
+    model: high
     skills: [unity-csharp-dev]
     needs: [prepare, repro]
     scope: { mode: stage_dir_only }
@@ -209,7 +210,7 @@ stages:
 
   - name: implement
     agent: unity-issue-implementer
-    model: sonnet
+    model: medium
     needs: [plan]
     scope: { mode: repo_wide }
     policy:
@@ -280,7 +281,8 @@ stages:
 
   - name: report
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     needs: [implement]
     scope: { mode: stage_dir_only }
