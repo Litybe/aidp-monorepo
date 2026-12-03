@@ -2,6 +2,7 @@
 """Recupere le resultat du job GHA `Tests Unity` d'une PR et l'ecrit au format de unity_tests.py.
 
   python gha_unity_results.py --repo OWNER/NAME --pr N --out DIR [--check "Tests Unity"] [--wait 1200] [--poll 30]
+                              [--absent-grace 180] [--queued-grace 300]
 
 Ecrit <out>/unity-tests.json (meme forme que unity_tests.py, plus `source: "gha"` et `run_url`).
 Codes : 0 resultats ecrits ; 3 indisponible (pas de check, timeout, artefact absent, infra_error,
@@ -65,22 +66,29 @@ def merge_results(results):
     return out
 
 
-def wait_check(repo, sha, name, wait, poll):
-    """Check run termine, ou Unavailable. Un check absent attend aussi (il peut etre en file)."""
+def wait_check(repo, sha, name, wait, poll, absent_grace=180, queued_grace=300):
+    """Check run termine, ou Unavailable. Attend `wait` s au plus un check qui tourne ; abandonne plus tot un check
+    encore absent apres `absent_grace` s (pas de job pour ce commit) ou encore en file apres `queued_grace` s
+    (runner auto-heberge eteint)."""
     t0 = time.time()
     while True:
         data = json.loads(gh("api", "repos/%s/commits/%s/check-runs?per_page=100" % (repo, sha)))
         c = pick_check_run(data.get("check_runs", []), name)
         if c and c.get("status") == "completed":
             return c
-        if time.time() - t0 >= wait:
-            raise Unavailable("check %r %s apres %ds" % (name, "non termine" if c else "absent", wait))
+        elapsed = time.time() - t0
+        if not c and elapsed >= min(absent_grace, wait):
+            raise Unavailable("check %r absent apres %ds" % (name, elapsed))
+        if c and c.get("status") == "queued" and elapsed >= min(queued_grace, wait):
+            raise Unavailable("check %r toujours en file apres %ds (runner hors ligne ?)" % (name, elapsed))
+        if elapsed >= wait:
+            raise Unavailable("check %r non termine apres %ds" % (name, wait))
         time.sleep(poll)
 
 
-def fetch(repo, pr, out, check, wait, poll):
+def fetch(repo, pr, out, check, wait, poll, absent_grace=180, queued_grace=300):
     sha = gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid").strip()
-    c = wait_check(repo, sha, check, wait, poll)
+    c = wait_check(repo, sha, check, wait, poll, absent_grace, queued_grace)
     run_id = run_id_from_check(c)
     if not run_id:
         raise Unavailable("run id introuvable (details_url)")
@@ -111,9 +119,11 @@ def main(argv=None):
     ap.add_argument("--check", default="Tests Unity")
     ap.add_argument("--wait", type=int, default=1200)
     ap.add_argument("--poll", type=int, default=30)
+    ap.add_argument("--absent-grace", type=int, default=180)
+    ap.add_argument("--queued-grace", type=int, default=300)
     a = ap.parse_args(argv)
     try:
-        fetch(a.repo, a.pr, a.out, a.check, a.wait, a.poll)
+        fetch(a.repo, a.pr, a.out, a.check, a.wait, a.poll, a.absent_grace, a.queued_grace)
     except (Unavailable, ValueError, OSError, subprocess.SubprocessError) as e:
         print("gha unavailable: %s" % e, file=sys.stderr)
         return 3
