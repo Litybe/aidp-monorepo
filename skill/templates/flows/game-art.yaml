@@ -1,5 +1,5 @@
 # Game art development lane: pixel art asset issue to the `awaiting-merge` status ("A merge"). Claim, worktree and branch,
-# art-produce, devil's advocate art-review, then a human fix_approval gate (ok = art-fix, ko = keep the sprite). Then the PR
+# art-produce, devil's advocate art-review <-> art-fix loop. Then the PR
 # is marked ready (after `art-meta`, which creates the missing Unity .meta on the PR branch), the issue gets the `aidp:awaiting-merge` label and the human step merge_approval waits (the board's merge
 # button); approve runs `gh.merge` (merge-conflict fallback, `blocked` after settings.max_merge_rounds), then the issue gets
 # `aidp:done`, the worktree is removed and the flow ends `done`. No Unity test lane: no `game-test-art`, no art-headless; the `.meta` come from `art-meta` (step `meta`) before `ready`.
@@ -34,7 +34,7 @@ steps:
     kind: loop
     phase: Revue
     max: 2
-    until: "steps.review.outputs.verdict == 'done' || steps.fix_approval.outputs.ok == false || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
+    until: "steps.review.outputs.verdict == 'done' || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
     body:
       - { id: review_label, kind: action, use: gh.issue_label, with: { state: review } }
       - { id: review, kind: pipeline, use: art-review, pushes: false }
@@ -50,18 +50,11 @@ steps:
         with: { body: "review.md", body_dir: "{{ steps.review.outputs.runDir }}" }
         when: "steps.review.outputs.verdict == 'need-fix'"
         on_error: warn
-      # No automatic art fix: the sprite out of art-produce is usually better than after a fix. A human reads the review
-      # (review.md on the PR, previews in the review run dir) and decides: ok = run art-fix, ko = skip the fix.
-      - id: fix_approval
-        kind: human
-        choices: [ok, ko]
-        prompt: "Revue art : need-fix. Lire les preuves (review.md commenté sur la PR, aperçus dans le dossier du run de revue). ok = lancer le fix, ko = garder le sprite."
-        when: "steps.review.outputs.verdict == 'need-fix'"
       - id: fix
         kind: pipeline
         use: art-fix
         pushes: true
-        when: "steps.review.outputs.verdict == 'need-fix' && steps.fix_approval.outputs.ok == true"
+        when: "steps.review.outputs.verdict == 'need-fix'"
         with: { fix_from: review }
   # A review that is not done after the last round is not a stop: the open findings go on the issue and the PR goes to the human merge.
   - id: review_left_open
@@ -69,14 +62,7 @@ steps:
     use: gh.issue_comment
     phase: Revue
     with: { body: "Revue non convergée après {{ settings.max_review_rounds }} tours : les constats restants restent ouverts (voir la dernière revue et le corps de la PR). La PR passe à merge, le merge humain tranche." }
-    when: "steps.review.outputs.verdict != 'done' && steps.fix_approval.outputs.ok != false"
-    on_error: warn
-  - id: fix_declined
-    kind: action
-    use: gh.issue_comment
-    phase: Revue
-    with: { body: "Fix de la revue refusé par l'humain : le sprite de la production est gardé, les constats restent ouverts. La PR passe à merge." }
-    when: "steps.fix_approval.outputs.ok == false"
+    when: "steps.review.outputs.verdict != 'done'"
     on_error: warn
   # The art route has no test lane, so nothing else creates the Unity .meta: art-meta makes the missing ones on the PR branch
   # BEFORE the PR is marked ready. A failure is a warning: the repository's .meta CI check stays the safety net.

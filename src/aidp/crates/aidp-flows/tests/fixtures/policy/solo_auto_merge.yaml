@@ -1,0 +1,10 @@
+version: 1
+rules:
+  - purpose: "Claude approves when its review passes and no file is deleted."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 1 }
+    override:
+      - { if: "claude/code_review = pass AND pr/files_removed = 0", verdict: { claude: approves, seats: 1 } }
+  - purpose: "CI definition and aidp config stay a human decision."
+    paths: [".github/**", ".aidp/**"]
+    verdict: { claude: comments, seats: 1 }

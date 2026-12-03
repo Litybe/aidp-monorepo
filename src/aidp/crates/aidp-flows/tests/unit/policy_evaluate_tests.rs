@@ -12,6 +12,7 @@ use crate::policy::{admits, parse_policy};
 
 const STARTER: &str = include_str!("../fixtures/policy/starter.yaml");
 const SOLO: &str = include_str!("../fixtures/policy/solo.yaml");
+const SOLO_AUTO_MERGE: &str = include_str!("../fixtures/policy/solo_auto_merge.yaml");
 const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
 const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
 const CONDITIONS: &str = include_str!("../fixtures/policy/conditions.yaml");
@@ -101,6 +102,18 @@ fn solo_policy_never_merges_on_a_failing_or_missing_review() {
         assert!(!decision.auto_merge, "{review:?}");
         assert_eq!(decision.title, PASSED);
     }
+}
+
+#[test]
+fn the_solo_auto_merge_policy_merges_only_a_clean_passing_review() {
+    let pass = Some(CODE_REVIEW_PASS);
+    assert!(decide(SOLO_AUTO_MERGE, &facts(&[CODE_FILE], pass)).auto_merge);
+    let mut removed = facts(&[CODE_FILE], pass);
+    removed.files[0].change = FileChange::Removed;
+    assert!(!decide(SOLO_AUTO_MERGE, &removed).auto_merge);
+    let ci = facts(&[CODE_FILE, ".github/workflows/pr-checks.yml"], pass);
+    assert!(!decide(SOLO_AUTO_MERGE, &ci).auto_merge);
+    assert!(!decide(SOLO_AUTO_MERGE, &facts(&[CODE_FILE], None)).auto_merge);
 }
 
 #[test]

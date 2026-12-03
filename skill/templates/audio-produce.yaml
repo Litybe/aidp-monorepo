@@ -21,8 +21,11 @@ description: >
 
   Agents cannot listen: they judge on measures (duration, peak, clipping,
   loop seam) from `aidp_audio.py measure`. Output read by the flow (contract
-  C9): result.json {pr, branch, summary} of the report stage (mirrored in
-  signals; pr.json keeps the details). Stage ids are prepare, brief,
+  C9): result.json {pr, branch, summary, verdict} of the report stage
+  (mirrored in signals; pr.json keeps the details); verdict is `done` only
+  when every measurable criterion of the brief holds (duration, format, peak,
+  clipping, loop seam, path), else `need-fix`: the flow gives it to the
+  approvals policy. Stage ids are prepare, brief,
   generate, report; the model policy of the daemon overrides the models
   written here. Needs the agents audio-director and audio-producer under
   ~/.claude/agents (copy them from D:/AIDP/skill/agents/).
@@ -181,7 +184,12 @@ stages:
         sentence>", "url": "<url>", "generations": <n>}. Also write
         result.json, the file the flows read (contract C9, flat object):
         {"pr": <PR number>, "branch": "<branch>", "summary": "<one or two
-        sentences: what was produced, what is left>"}. Mirror pr, branch and
-        summary as signals of the reply envelope. Status blocked: the reason
+        sentences: what was produced, what is left>", "verdict": "done" |
+        "need-fix"}. verdict is "done" only when generation.json.measures
+        satisfy EVERY measurable acceptance criterion of the brief (duration
+        range, format, peak at most -1 dBFS, clipped_samples 0, loop seam
+        and loop points for a loop, file at the target path); any criterion
+        missing, unmeasured or failed: "need-fix". Mirror pr, branch, summary
+        and verdict as signals of the reply envelope. Status blocked: the reason
         goes in signals.blocked_reason.
     outputs: [pr.json, result.json, knowledge-proposals.json]
