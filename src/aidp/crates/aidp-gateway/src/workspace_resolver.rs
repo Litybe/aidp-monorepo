@@ -48,14 +48,17 @@ pub fn is_valid_scratch_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == NAME_SEPARATOR)
 }
 
-/// Roots from the raw env value, else every project path plus the vault root.
+/// Roots from the raw env value plus every registered project path, else every project path
+/// plus the vault root.
 pub fn allowed_roots(
     env_value: Option<OsString>,
     project_paths: &[PathBuf],
     vault: Option<&Path>,
 ) -> Vec<PathBuf> {
     match env_value {
-        Some(value) if !value.is_empty() => std::env::split_paths(&value).collect(),
+        Some(value) if !value.is_empty() => std::env::split_paths(&value)
+            .chain(project_paths.iter().cloned())
+            .collect(),
         _ => project_paths
             .iter()
             .cloned()

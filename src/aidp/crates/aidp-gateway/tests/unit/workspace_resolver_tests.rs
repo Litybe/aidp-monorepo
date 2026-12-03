@@ -109,12 +109,12 @@ fn relative_or_missing_path_is_a_bad_request() {
 }
 
 #[test]
-fn env_roots_replace_the_defaults() {
+fn env_roots_replace_the_vault_and_keep_the_projects() {
     let first = PathBuf::from("a");
     let second = PathBuf::from("b");
     let joined = std::env::join_paths([&first, &second]).unwrap();
     let from_env = allowed_roots(Some(joined), &[PathBuf::from("p")], Some(Path::new("v")));
-    assert_eq!(from_env, vec![first, second]);
+    assert_eq!(from_env, vec![first, second, PathBuf::from("p")]);
 }
 
 #[test]

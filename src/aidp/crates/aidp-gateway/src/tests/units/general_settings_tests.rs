@@ -107,6 +107,10 @@ fn call_sites_read_the_config_and_the_env_wins() {
     let roots = allowed_roots(allowed_roots_joined(&doc), &[], None);
     assert_eq!(roots.len(), 2);
     let env = std::ffi::OsString::from(abs("env"));
-    let roots = allowed_roots(Some(env), &[], None);
+    let roots = allowed_roots(Some(env.clone()), &[], None);
     assert_eq!(roots.len(), 1);
+    let project = std::path::PathBuf::from(abs("project"));
+    let roots = allowed_roots(Some(env), std::slice::from_ref(&project), None);
+    assert_eq!(roots.len(), 2);
+    assert!(roots.contains(&project));
 }
