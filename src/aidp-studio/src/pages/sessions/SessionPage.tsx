@@ -1,9 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
-import { FeedbackLine } from '../../components/ActionControls'
+import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
@@ -13,7 +14,8 @@ import { Pill } from '../../components/ui/Pill'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
-import { canReply, isFinal, isLive } from './sessionState'
+import { queryKeys } from '../../api/queries'
+import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -132,6 +134,8 @@ export default function SessionPage() {
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
   )
+  const queryClient = useQueryClient()
+  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const info = useSession(id)
   const session = info.data
   const stream = useSessionStream(id, session !== undefined)
@@ -157,6 +161,11 @@ export default function SessionPage() {
         {session.provider ? <Pill tone="muted">{session.provider}</Pill> : null}
         <SessionStatusPill status={session.status} />
       </header>
+      {session.workspace?.kind === 'path' ? (
+        <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
+          Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}
+        </p>
+      ) : null}
       <div
         ref={list}
         role="log"
@@ -192,6 +201,12 @@ export default function SessionPage() {
           </button>
           {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
           <FeedbackLine feedback={resume.feedback} />
+        </div>
+      ) : null}
+      {isCancellable(session.status) ? (
+        <div className="shrink-0 space-y-1">
+          <ActionButton label="Terminer" tone="danger" confirm="Terminer cette session ?" disabled={cancel.feedback.pending || session.status === 'cancelling'} onRun={() => cancel.run()} />
+          <FeedbackLine feedback={cancel.feedback} />
         </div>
       ) : null}
       <Composer sessionId={id} status={session.status} busy={busy} />

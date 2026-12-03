@@ -130,6 +130,7 @@ describe('SessionPage', () => {
       'GET /sessions/s1': { body: record },
       'POST /sessions/s1/reply': { body: {} },
       'POST /sessions/s1/interrupt': { body: {} },
+      'POST /sessions/s1/cancel': { body: {} },
     })
     const base = globalThis.fetch
     const encoder = new TextEncoder()
@@ -168,6 +169,20 @@ describe('SessionPage', () => {
     expect(calls.some((call) => call.path === '/sessions/s1/interrupt')).toBe(true)
     emit(recorded({ kind: 'turn_end', result: 'Bonjour !', isError: false }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull())
+  })
+
+  it('ends a live session after a confirmation, and offers nothing once it is over', async () => {
+    const calls = open(session({}))
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminer' }))
+    expect(calls.some((call) => call.path === '/sessions/s1/cancel')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, confirmer' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions/s1/cancel')).toBe(true))
+  })
+
+  it('has no Terminer button on a finished session', async () => {
+    open(session({ status: 'done' }))
+    await screen.findByLabelText('Message à Claude')
+    expect(screen.queryByRole('button', { name: 'Terminer' })).toBeNull()
   })
 
   it('answers a tool permission prompt', async () => {
