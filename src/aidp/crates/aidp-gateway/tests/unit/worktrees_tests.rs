@@ -4,6 +4,10 @@ use std::process::{ExitStatus, Output};
 use std::sync::Mutex;
 
 use aidp_core::process_runner::SpawnedChild;
+use aidp_core::vault::WORKTREE_ROOT_ENV_VAR;
+use aidp_testkit::EnvGuard;
+
+const HOME_VARIABLES: [&str; 2] = ["HOME", "USERPROFILE"];
 
 struct Rule {
     needle: &'static str,
@@ -93,8 +97,18 @@ fn nowhere() -> PathBuf {
 
 fn no_sleep(_: Duration) {}
 
+/// Pins the default worktrees root: no `AIDP_WORKTREE_ROOT`, a home without `~/.aidp/config.json`.
+fn default_root(home: &Path) -> EnvGuard {
+    let home = home.to_string_lossy();
+    let mut pairs: Vec<(&str, Option<&str>)> = vec![(WORKTREE_ROOT_ENV_VAR, None)];
+    pairs.extend(HOME_VARIABLES.map(|name| (name, Some(home.as_ref()))));
+    EnvGuard::with(&pairs)
+}
+
 #[test]
 fn worktree_path_joins_the_ticket_layout() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = default_root(home.path());
     let path = worktree_path(Path::new("/v"), "repo", "K-1");
     assert_eq!(path, Path::new("/v/Pipelines/repo/K-1/.worktree"));
 }
@@ -112,6 +126,8 @@ fn parse_worktree_list_reads_every_field() {
 
 #[test]
 fn under_pipelines_keeps_only_vault_worktrees() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = default_root(home.path());
     let entries = parse_worktree_list(PORCELAIN);
     let kept = under_pipelines(&entries, Path::new("C:/CODE/AIDP"));
     let branches: Vec<_> = kept.iter().filter_map(|e| e.branch.as_deref()).collect();
@@ -398,6 +414,8 @@ fn scratch_workspace_round_trips() {
 
 #[test]
 fn scratch_paths_and_branches_are_named_after_the_scratch() {
+    let home = tempfile::tempdir().unwrap();
+    let _env = default_root(home.path());
     let path = scratch_path(Path::new("v"), "r", "idea");
     assert!(path.ends_with("Pipelines/r/scratch-idea/.worktree"));
     assert_eq!(scratch_branch_for("idea"), "scratch/idea");
@@ -412,4 +430,38 @@ fn only_owned_leftovers_follow_the_given_provider_dirs() {
     assert!(only_owned_leftovers(dir.path(), &[".agent".to_string()]));
     std::fs::create_dir(dir.path().join(AIDP_DIR)).unwrap();
     assert!(only_owned_leftovers(dir.path(), &[".agent".to_string()]));
+}
+
+/// `AIDP_WORKTREE_ROOT` moves every worktree off the vault, and `list` follows it.
+#[test]
+fn worktrees_live_under_the_configured_root() {
+    let vault = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set(WORKTREE_ROOT_ENV_VAR, &root.path().to_string_lossy());
+    let base = root.path().join("repo");
+    assert_eq!(
+        worktree_path(vault.path(), "repo", "K-1"),
+        base.join("K-1").join(WORKTREE_DIR)
+    );
+    assert_eq!(
+        pr_worktree_path(vault.path(), "repo", 7),
+        base.join("PR-7").join(WORKTREE_DIR)
+    );
+    assert_eq!(
+        scratch_path(vault.path(), "repo", "idea"),
+        base.join("scratch-idea").join(WORKTREE_DIR)
+    );
+    let in_vault = vault.path().join("Pipelines").join("repo").join("K-1");
+    let moved = base.join("K-3").join(WORKTREE_DIR);
+    let porcelain = format!(
+        "worktree {}\nHEAD bbb222\nbranch refs/heads/feat/K-1\n\n\
+         worktree {}\nHEAD eee555\nbranch refs/heads/feat/K-3\n",
+        in_vault.join(WORKTREE_DIR).display(),
+        moved.display()
+    );
+    let runner = FakeRunner::default().rule("worktree list", 0, &porcelain);
+    let listed = list(&runner, &nowhere(), vault.path());
+    let branches: Vec<_> = listed.iter().filter_map(|e| e.branch.as_deref()).collect();
+    assert_eq!(branches, ["feat/K-3"]);
+    assert_eq!(worktree_owner(&listed[0].path), Some("K-3".to_string()));
 }

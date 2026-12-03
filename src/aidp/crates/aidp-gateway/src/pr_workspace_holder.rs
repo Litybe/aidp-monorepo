@@ -1,11 +1,11 @@
 //! The holder of a pull request branch, kept as a state file in the vault.
 
+use crate::models::constants::pr_fix::PR_WORKTREE_DIR_PREFIX;
 use crate::models::constants::pr_workspace_holder::{
     HOLDER_FILE_NAME, HOLDER_TEMP_SUFFIX, INPUT_PR, INPUT_PR_NUMBER, INPUT_TARGET,
     PR_REFERENCE_PREFIX, PULL_URL_SEGMENT,
 };
 use crate::models::pr_workspace_holder::PrWorkspaceHolder;
-use crate::worktrees::pr_worktree_path;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,11 +41,11 @@ fn pr_number_from_text(text: &str) -> Option<u64> {
 
 /// `<vault>/Pipelines/<repo>/PR-<number>/workspace-holder.json`.
 pub fn holder_path(vault: &Path, repo_segment: &str, number: u64) -> PathBuf {
-    let directory = pr_worktree_path(vault, repo_segment, number)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    directory.join(HOLDER_FILE_NAME)
+    vault
+        .join(aidp_core::vault::PIPELINES_DIR)
+        .join(repo_segment)
+        .join(format!("{PR_WORKTREE_DIR_PREFIX}{number}"))
+        .join(HOLDER_FILE_NAME)
 }
 
 /// Writes the holder file atomically: a temporary sibling renamed over the target.
