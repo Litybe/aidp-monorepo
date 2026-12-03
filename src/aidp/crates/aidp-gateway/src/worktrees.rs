@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::safe_name;
+use aidp_core::vault::worktrees_root;
 
 use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
 pub use crate::models::enums::WorkspaceKind;
@@ -170,17 +171,6 @@ struct GitOutput {
     success: bool,
     stdout: String,
     stderr: String,
-}
-
-/// [`aidp_core::vault::worktrees_root`], minus the user's `~/.aidp/config.json` in this crate's tests: a real
-/// `worktree_root` there would send the tests' worktrees into it. `AIDP_WORKTREE_ROOT` still applies.
-pub(crate) fn worktrees_root(vault: &Path) -> PathBuf {
-    if cfg!(test) {
-        let env = std::env::var(aidp_core::vault::WORKTREE_ROOT_ENV_VAR).ok();
-        aidp_core::vault::worktrees_root_from(env.as_deref(), None, vault)
-    } else {
-        aidp_core::vault::worktrees_root(vault)
-    }
 }
 
 /// Path of a ticket's worktree. The key must already satisfy [`safe_name::check`].

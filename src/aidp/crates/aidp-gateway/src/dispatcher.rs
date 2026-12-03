@@ -385,7 +385,7 @@ fn visible_subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
 /// Every `<worktrees root>/<repo>/<KEY>/.worktree` on disk, as `(repo, key, path)`.
 fn worktree_dirs(vault_root: &Path) -> Vec<(String, String, PathBuf)> {
     let mut found = Vec::new();
-    for (repo, repo_dir) in visible_subdirs(&worktrees::worktrees_root(vault_root)) {
+    for (repo, repo_dir) in visible_subdirs(&aidp_core::vault::worktrees_root(vault_root)) {
         for (key, key_dir) in visible_subdirs(&repo_dir) {
             let path = key_dir.join(worktrees::WORKTREE_DIR);
             if path.is_dir() {
