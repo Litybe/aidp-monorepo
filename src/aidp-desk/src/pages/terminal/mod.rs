@@ -340,28 +340,50 @@ impl Default for TerminalPage {
 }
 
 impl TerminalPage {
-    pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
+    /// Provider ids offered, with whether their CLI is installed.
+    pub fn provider_choices(&self) -> Vec<(String, bool)> {
+        self.providers
+            .iter()
+            .map(|p| (p.id.clone(), p.found()))
+            .collect()
+    }
+
+    /// Selects the provider of the next new tab; the error says which secret variable is missing.
+    pub fn select_provider(&mut self, id: &str) -> Result<(), String> {
+        let p = self
+            .providers
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| format!("fournisseur inconnu : {id}"))?;
+        p.resolved_env()?;
+        self.provider = id.into();
+        Ok(())
+    }
+
+    /// Tab of a new session for the selected provider (`claude` keeps the plain title).
+    fn new_saved(&mut self, cwd: &str, title: &str) -> SavedTab {
         let p = self.provider.clone();
         let claude = p == "claude";
         let runner_claude = self
             .providers
             .iter()
             .any(|x| x.id == p && x.runner == provider::Runner::Claude);
-        let claude_session_id = if runner_claude { self.new_id() } else { None };
-        self.open(
-            ctx,
-            SavedTab {
-                cwd: cwd.into(),
-                kind: Kind::Claude,
-                title: if claude {
-                    title.into()
-                } else {
-                    format!("{title} · {p}")
-                },
-                claude_session_id,
-                provider: if claude { String::new() } else { p },
+        SavedTab {
+            cwd: cwd.into(),
+            kind: Kind::Claude,
+            title: if claude {
+                title.into()
+            } else {
+                format!("{p} · {title}")
             },
-        );
+            claude_session_id: if runner_claude { self.new_id() } else { None },
+            provider: if claude { String::new() } else { p },
+        }
+    }
+
+    pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
+        let saved = self.new_saved(cwd, title);
+        self.open(ctx, saved);
     }
 
     /// Embedded host only: a random v4 uuid for `claude --session-id`, so the tab is known before the gateway lists it.
@@ -439,16 +461,9 @@ impl TerminalPage {
 
     /// A Claude tab shown at once, started by `poll` when the gateway has prepared the worktree.
     pub fn open_pending(&mut self, action: String, title: &str) {
-        let claude_session_id = self.new_id();
         let t = Tab {
             id: self.next,
-            saved: SavedTab {
-                cwd: String::new(),
-                kind: Kind::Claude,
-                title: title.into(),
-                claude_session_id,
-                provider: String::new(),
-            },
+            saved: self.new_saved("", title),
             pty: None,
             err: None,
             wait: Some((action, std::time::Instant::now())),

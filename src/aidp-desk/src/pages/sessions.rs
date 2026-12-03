@@ -3,6 +3,7 @@
 //! Filtering / grouping / sorting are pure functions rebuilt only when an input changes, never per row per frame.
 use super::issue::util::enc;
 use super::terminal::{sessions::Worktree, TerminalPage};
+use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
@@ -403,6 +404,10 @@ struct Dlg {
     base: String,
     branch: String,
     err: String,
+    /// `auto` (the daemon's routing decides) or a provider id.
+    provider: String,
+    /// Id of the route-preview action an « Auto » launch waits for.
+    auto: Option<String>,
     /// Native folder picker running on its own thread.
     pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
 }
@@ -414,6 +419,37 @@ struct Branches {
     is_repo: bool,
     current: Option<String>,
     branches: Vec<String>,
+}
+
+const PROVIDER_PREF: &str = "sessions/provider";
+const AUTO: &str = "auto";
+
+/// Last choice if it is still offered and installed, else « Auto ».
+fn initial_provider(saved: Option<&str>, choices: &[(String, bool)]) -> String {
+    saved
+        .filter(|s| choices.iter().any(|(id, found)| id == s && *found))
+        .unwrap_or(AUTO)
+        .to_string()
+}
+
+/// Provider the route preview picked (`chosen`, else the head of `chain`); « claude » plus a note when the
+/// call failed or named an unknown provider.
+fn auto_pick(
+    reply: Option<&serde_json::Value>,
+    ids: &[(String, bool)],
+) -> (String, Option<String>) {
+    let chosen = reply.and_then(|r| r["chosen"].as_str().or_else(|| r["chain"].get(0)?.as_str()));
+    match chosen {
+        Some(c) if ids.iter().any(|(id, found)| id == c && *found) => (c.into(), None),
+        Some(c) => (
+            "claude".into(),
+            Some(format!("Routage auto : « {c} » indisponible, claude lancé")),
+        ),
+        None => (
+            "claude".into(),
+            Some("Routage auto indisponible, claude lancé".into()),
+        ),
+    }
 }
 
 fn branch_ok(b: &str) -> bool {
@@ -541,6 +577,11 @@ impl SessionsPage {
                 base: String::new(),
                 branch: format!("claude/{:x}", now_ms() as u64 & 0xff_ffff),
                 err: String::new(),
+                provider: initial_provider(
+                    cx.prefs().get(PROVIDER_PREF),
+                    &self.term.provider_choices(),
+                ),
+                auto: None,
                 pick: None,
             });
         }
@@ -643,6 +684,7 @@ impl SessionsPage {
                 Err(_) => d.pick = None,
             }
         }
+        let choices = self.term.provider_choices();
         let mut browse = false;
         let (mut go, mut cancel) = (false, false);
         let esc = ui::modal(cx.ctx, "sessions_new", "Nouvelle session", |ui| {
@@ -675,6 +717,27 @@ impl SessionsPage {
             if !r.has_focus() {
                 d.fetch_for = d.folder.trim().to_string();
             }
+            ui.add_space(4.0);
+            ui.label("Fournisseur");
+            egui::ComboBox::from_id_salt("sess_provider")
+                .selected_text(if d.provider == AUTO {
+                    "Auto"
+                } else {
+                    &d.provider
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.provider, AUTO.to_string(), "Auto");
+                    for (id, found) in &choices {
+                        ui.add_enabled_ui(*found, |ui| {
+                            let l = if *found {
+                                id.clone()
+                            } else {
+                                format!("{id} (introuvable)")
+                            };
+                            ui.selectable_value(&mut d.provider, id.clone(), l);
+                        });
+                    }
+                });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_enabled(
@@ -712,7 +775,9 @@ impl SessionsPage {
             }
             ui::modal_footer(ui, |ui| {
                 let wt = d.worktree && is_repo;
-                let ok = !d.folder.trim().is_empty() && (!wt || branch_ok(&d.branch));
+                let ok = d.auto.is_none()
+                    && !d.folder.trim().is_empty()
+                    && (!wt || branch_ok(&d.branch));
                 let t = crate::theme::get();
                 go = ui
                     .add_enabled(
@@ -751,23 +816,63 @@ impl SessionsPage {
             d.err = "Dossier introuvable.".into();
             go = false;
         }
+        let mut done = false;
+        let mut launch = None;
         if go {
-            if d.worktree && is_repo {
+            d.err.clear();
+            if d.provider == AUTO {
                 self.wt_seq += 1;
-                let id = format!("sess-wt-{}", self.wt_seq);
-                let branch = d.branch.trim().to_string();
+                let id = format!("sess-auto-{}", self.wt_seq);
                 cx.post(
                     &id,
-                    "/worktrees/create",
-                    Some(serde_json::json!({"path": folder, "branch": branch, "base": d.base})),
+                    "/settings/providers/route-preview",
+                    Some(serde_json::json!({})),
                     None,
                 );
-                self.term.open_pending(id, &branch);
+                d.auto = Some(id);
             } else {
-                self.term.open_new(cx.ctx, &folder, &project_name(&folder));
+                launch = Some(d.provider.clone());
             }
         }
-        if !(go || cancel || esc) {
+        if let Some(id) = d.auto.clone() {
+            match cx.actions.state(&id) {
+                ActionState::Pending => cx
+                    .ctx
+                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                st => {
+                    d.auto = None;
+                    let reply = (st == ActionState::Done)
+                        .then(|| cx.actions.take_result(&id))
+                        .flatten();
+                    let (p, note) = auto_pick(reply.as_ref(), &choices);
+                    if let Some(n) = note {
+                        cx.toasts.err(&n);
+                    }
+                    launch = Some(p);
+                }
+            }
+        }
+        if let Some(p) = launch {
+            match self.term.select_provider(&p) {
+                Err(e) => d.err = e,
+                Ok(()) => {
+                    cx.prefs().set(PROVIDER_PREF, &d.provider);
+                    if d.worktree && is_repo {
+                        self.wt_seq += 1;
+                        let id = format!("sess-wt-{}", self.wt_seq);
+                        let branch = d.branch.trim().to_string();
+                        let body =
+                            serde_json::json!({"path": folder, "branch": branch, "base": d.base});
+                        cx.post(&id, "/worktrees/create", Some(body), None);
+                        self.term.open_pending(id, &branch);
+                    } else {
+                        self.term.open_new(cx.ctx, &folder, &project_name(&folder));
+                    }
+                    done = true;
+                }
+            }
+        }
+        if !(done || cancel || esc) {
             self.dlg = Some(d);
         }
     }
@@ -1335,6 +1440,34 @@ mod tests {
         let m = Metas::update(&p, "c", |m| m.pinned = true);
         assert_eq!(m.sessions.len(), 3);
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn provider_choice() {
+        let ch = vec![
+            ("claude".to_string(), true),
+            ("agy".into(), false),
+            ("free".into(), true),
+        ];
+        assert_eq!(initial_provider(Some("free"), &ch), "free");
+        assert_eq!(initial_provider(Some("agy"), &ch), "auto");
+        assert_eq!(initial_provider(Some("zzz"), &ch), "auto");
+        assert_eq!(initial_provider(None, &ch), "auto");
+        let mut p = crate::config::Prefs::new(Default::default());
+        p.set(PROVIDER_PREF, "free");
+        assert_eq!(initial_provider(p.get(PROVIDER_PREF), &ch), "free");
+        let r = |v: &str| serde_json::from_str::<serde_json::Value>(v).unwrap();
+        assert_eq!(
+            auto_pick(Some(&r(r#"{"chosen":"free"}"#)), &ch),
+            ("free".into(), None)
+        );
+        assert_eq!(
+            auto_pick(Some(&r(r#"{"chain":["free","claude"]}"#)), &ch).0,
+            "free"
+        );
+        assert!(auto_pick(Some(&r(r#"{"chosen":"agy"}"#)), &ch).1.is_some());
+        assert_eq!(auto_pick(None, &ch).0, "claude");
+        assert!(auto_pick(Some(&r("{}")), &ch).1.is_some());
     }
 
     #[test]
