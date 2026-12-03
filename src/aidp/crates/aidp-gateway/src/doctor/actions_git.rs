@@ -12,7 +12,7 @@ use crate::models::constants::doctor::{
     WORKTREES_DIR,
 };
 use crate::models::enums::DoctorActionResult;
-use crate::worktrees::WORKTREE_DIR;
+use crate::worktrees::worktree_path;
 use std::path::{Path, PathBuf};
 
 use DoctorActionResult::{Done, Failed, Refused};
@@ -101,10 +101,7 @@ pub(super) fn prune_worktrees(target: &ActionTarget<'_>) -> DoctorActionResult {
         {
             continue;
         }
-        let path = executor
-            .store()
-            .ticket_dir(&entry.repo, &key)
-            .join(WORKTREE_DIR);
+        let path = worktree_path(executor.store().vault_root(), &entry.repo, &key);
         if !path.exists() {
             continue;
         }

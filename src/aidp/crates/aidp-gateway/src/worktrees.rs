@@ -1,4 +1,4 @@
-//! One git worktree per ticket at `<vault>/Pipelines/<repo>/<KEY>/.worktree`, on `feat/<KEY>`.
+//! One git worktree per ticket at `<root>/<repo>/<KEY>/.worktree` ([`worktrees_root`]), on `feat/<KEY>`.
 //! Every git call goes through [`ProcessRunner`] so tests can script it.
 
 use std::path::{Path, PathBuf};
@@ -31,7 +31,6 @@ pub const REMOVE_ATTEMPTS: u32 = 3;
 pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(2);
 
 const AIDP_JSON_FILES: &str = ".aidp/*.json";
-pub(crate) const PIPELINES_DIR: &str = "Pipelines";
 const KEY_FIELD: &str = "key";
 const GIT_PROGRAM: &str = "git";
 const GIT_DIR_FLAG: &str = "-C";
@@ -173,10 +172,20 @@ struct GitOutput {
     stderr: String,
 }
 
+/// [`aidp_core::vault::worktrees_root`], minus the user's `~/.aidp/config.json` in this crate's tests: a real
+/// `worktree_root` there would send the tests' worktrees into it. `AIDP_WORKTREE_ROOT` still applies.
+pub(crate) fn worktrees_root(vault: &Path) -> PathBuf {
+    if cfg!(test) {
+        let env = std::env::var(aidp_core::vault::WORKTREE_ROOT_ENV_VAR).ok();
+        aidp_core::vault::worktrees_root_from(env.as_deref(), None, vault)
+    } else {
+        aidp_core::vault::worktrees_root(vault)
+    }
+}
+
 /// Path of a ticket's worktree. The key must already satisfy [`safe_name::check`].
 pub fn worktree_path(vault: &Path, repo: &str, key: &str) -> PathBuf {
-    vault
-        .join(PIPELINES_DIR)
+    worktrees_root(vault)
         .join(repo)
         .join(key)
         .join(WORKTREE_DIR)
@@ -190,10 +199,9 @@ pub(crate) fn worktree_owner(path: &Path) -> Option<String> {
     Some(path.parent()?.file_name()?.to_str()?.to_string())
 }
 
-/// Path of a pull request's worktree: `<vault>/Pipelines/<repo>/PR-<number>/.worktree`.
+/// Path of a pull request's worktree: `<root>/<repo>/PR-<number>/.worktree`.
 pub fn pr_worktree_path(vault: &Path, repo: &str, number: u64) -> PathBuf {
-    vault
-        .join(PIPELINES_DIR)
+    worktrees_root(vault)
         .join(repo)
         .join(format!("{PR_WORKTREE_DIR_PREFIX}{number}"))
         .join(PR_WORKTREE_DIR)
@@ -280,9 +288,9 @@ pub fn parse_worktree_list(porcelain: &str) -> Vec<WorktreeEntry> {
     entries
 }
 
-/// Entries whose path lies under `<vault>/Pipelines/`.
+/// Entries whose path lies under [`worktrees_root`].
 pub fn under_pipelines(entries: &[WorktreeEntry], vault: &Path) -> Vec<WorktreeEntry> {
-    let root = format!("{}/", normalize_path(&vault.join(PIPELINES_DIR)));
+    let root = format!("{}/", normalize_path(&worktrees_root(vault)));
     entries
         .iter()
         .filter(|entry| normalize_path(&entry.path).starts_with(&root))
@@ -465,7 +473,7 @@ fn all_entries(runner: &dyn ProcessRunner, project: &Path) -> Vec<WorktreeEntry>
         .unwrap_or_default()
 }
 
-/// The project's worktrees that live under `<vault>/Pipelines/`.
+/// The project's worktrees that live under [`worktrees_root`].
 pub fn list(runner: &dyn ProcessRunner, project: &Path, vault: &Path) -> Vec<WorktreeEntry> {
     under_pipelines(&all_entries(runner, project), vault)
 }
@@ -817,10 +825,9 @@ pub fn existing_for_branch(
         .map(|entry| worktree_workspace(entry.path, branch.to_string()))
 }
 
-/// Path of a scratch worktree: `<vault>/Pipelines/<repo>/scratch-<name>/.worktree`.
+/// Path of a scratch worktree: `<root>/<repo>/scratch-<name>/.worktree`.
 pub fn scratch_path(vault: &Path, repo: &str, name: &str) -> PathBuf {
-    vault
-        .join(PIPELINES_DIR)
+    worktrees_root(vault)
         .join(repo)
         .join(format!("{SCRATCH_DIR_PREFIX}{name}"))
         .join(WORKTREE_DIR)
