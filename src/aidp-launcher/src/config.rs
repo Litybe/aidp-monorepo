@@ -58,7 +58,7 @@ impl Default for Config {
             skill_root: "D:\\AIDP\\skill".into(),
             vault: "D:\\AIDP\\Vault".into(),
             source_root: "D:\\AIDP\\src\\aidp".into(),
-            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP\\Vault;C:\\UNITY_PROJECT\\PixelHood;C:\\UNITY_PROJECT\\PixelHood_lane_dev;C:\\UNITY_PROJECT\\PixelHood_lane_bug".into(),
+            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP\\Vault;W:\\PixelHood;W:\\wt".into(),
             ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
             lan_access: true,
             ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(c.ui_dir, "D:\\AIDP\\src\\aidp-studio\\dist");
         assert_eq!(c.ui_token_file, "D:\\AIDP\\gateway\\ui-token.txt");
         assert!(c.lan_access);
-        assert_eq!(c.allowed_roots.split(';').count(), 5);
+        assert_eq!(c.allowed_roots.split(';').count(), 4);
     }
 
     #[test]
