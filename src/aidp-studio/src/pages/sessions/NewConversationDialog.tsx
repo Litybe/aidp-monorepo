@@ -2,9 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { routes } from '../../api/actions'
-import { useProviders } from '../../api/f1queries'
+import { f1Keys, useGithubRepos, useProviders } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
+import type { Project } from '../../api/types'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
@@ -32,6 +33,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const navigate = useNavigate()
   const projects = useProjects()
   const providers = useProviders()
+  const repos = useGithubRepos()
   const [projectId, setProjectId] = useState('')
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
@@ -40,8 +42,11 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const [queued, setQueued] = useState(false)
   const [worktree, setWorktree] = useState(false)
   const [branch, setBranch] = useState(defaultBranch)
+  const [cloning, setCloning] = useState(false)
   // A worktree already created by a failed launch is reused on retry (the branch exists by then).
   const createdWorktree = useRef<{ branch: string; path: string } | null>(null)
+  // A repo already cloned by a failed launch is not cloned again on retry.
+  const clonedRepo = useRef<{ repo: string; project: Project } | null>(null)
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
   const provider = usable.find((candidate) => candidate.id === (providerId || providers.data?.default))
@@ -55,19 +60,34 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
     retry: false,
     mutationFn: async () => {
       let created: { path: string; branch: string } | null = null
+      let id = projectId
+      let projectPath = (projects.data ?? []).find((project) => project.id === projectId)?.path
+      if (projectId.startsWith('g:')) {
+        const repo = projectId.slice(2)
+        if (clonedRepo.current?.repo !== repo) {
+          setCloning(true)
+          try {
+            clonedRepo.current = { repo, project: await apiSend<Project>('POST', '/projects/clone', { repo }) }
+          } finally {
+            setCloning(false)
+          }
+        }
+        id = clonedRepo.current.project.id
+        projectPath = clonedRepo.current.project.path
+      }
       if (worktree) {
         const reuse = createdWorktree.current
         created =
           reuse && reuse.branch === branch.trim()
             ? reuse
             : await apiSend<{ path: string; branch: string }>('POST', routes.worktreeCreate, {
-                path: (projects.data ?? []).find((project) => project.id === projectId)?.path,
+                path: projectPath,
                 branch: branch.trim(),
               })
         createdWorktree.current = created
       }
       return apiSend<Launched>('POST', '/sessions', {
-        projectId,
+        projectId: id,
         prompt: prompt.trim(),
         origin: { kind: 'studio-chat' },
         autoClose: false,
@@ -79,6 +99,8 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
     },
     onSuccess: (launched) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
+      void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
       if (launched.status === 'queued') setQueued(true)
       else void navigate({ to: '/sessions/$id', params: { id: launched.id } })
     },
@@ -106,12 +128,25 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           <span>Projet</span>
           <select className={`${SELECT} min-h-11 w-full`} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
             <option value="">—</option>
-            {(projects.data ?? []).map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
+            <optgroup label="Projets">
+              {(projects.data ?? []).map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="GitHub (sera cloné)">
+              {(repos.data ?? [])
+                .filter((repo) => !repo.projectId)
+                .map((repo) => (
+                  <option key={repo.nameWithOwner} value={`g:${repo.nameWithOwner}`}>
+                    {repo.nameWithOwner}
+                    {repo.isPrivate ? ' (privé)' : ''}
+                  </option>
+                ))}
+            </optgroup>
           </select>
+          {repos.isError ? <span className="text-rose-300">GitHub indisponible : {repos.error.message}</span> : null}
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span className="flex items-center gap-2">
@@ -185,7 +220,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             Annuler
           </button>
           <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim() || (worktree && !branch.trim())}>
-            {start.isPending ? 'Démarrage…' : 'Démarrer'}
+            {cloning ? 'Clonage…' : start.isPending ? 'Démarrage…' : 'Démarrer'}
           </button>
         </div>
       </form>

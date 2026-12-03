@@ -1,9 +1,11 @@
 import { PageHeader } from '../../components/ui/PageHeader'
-import { CARD, H2 } from '../../components/ui/classes'
+import { BUTTON, CARD, H2, INPUT } from '../../components/ui/classes'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { memo, useState } from 'react'
 import { clearToken } from '../../api/auth'
-import { useGatewayStatus, useProjects } from '../../api/queries'
-import type { GatewayStatus } from '../../api/types'
+import { queryKeys, useGatewayStatus, useProjects } from '../../api/queries'
+import { apiSend } from '../../api/send'
+import type { GatewayStatus, Project } from '../../api/types'
 import type { ModelsSettings, RoutingSettings } from '../../api/types/settings'
 import { Async } from '../../components/Async'
 import { formatDateTime } from '../../lib/format'
@@ -66,6 +68,35 @@ const selectDaemon = (status: GatewayStatus) => ({
   startedAt: status.startedAt,
 })
 
+/** Edits the local checkout path of one project (`PUT /api/projects/:id`). */
+function ProjectPathRow({ project }: { project: Project }) {
+  const queryClient = useQueryClient()
+  const [path, setPath] = useState(project.path)
+  const save = useMutation({
+    retry: false,
+    mutationFn: () => apiSend('PUT', `/projects/${encodeURIComponent(project.id)}`, { path: path.trim() }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+  })
+  return (
+    <li className="flex flex-col gap-1">
+      <label className="text-ink" htmlFor={`path-${project.id}`}>
+        {project.name}
+      </label>
+      <span className="flex gap-2">
+        <input id={`path-${project.id}`} className={`${INPUT} min-h-11 min-w-0 flex-1`} value={path} onChange={(event) => setPath(event.target.value)} />
+        <button type="button" className={`${BUTTON} min-h-11`} disabled={save.isPending || !path.trim() || path.trim() === project.path} onClick={() => save.mutate()}>
+          {save.isPending ? 'Enregistrement…' : 'Enregistrer'}
+        </button>
+      </span>
+      {save.error ? (
+        <span className="text-rose-300" role="alert">
+          {save.error.message}
+        </span>
+      ) : null}
+    </li>
+  )
+}
+
 const ProjectCard = memo(function ProjectCard() {
   const daemon = useGatewayStatus(selectDaemon).data
   const projects = useProjects().data
@@ -85,11 +116,9 @@ const ProjectCard = memo(function ProjectCard() {
         </dl>
       ) : null}
       {projects && projects.length > 0 ? (
-        <ul className="mt-2 flex flex-col gap-0.5 text-xs">
+        <ul className="mt-2 flex flex-col gap-2 text-xs">
           {projects.map((project) => (
-            <li key={project.id}>
-              <span className="text-ink">{project.name}</span> <span className="text-ink-faint break-all">{project.path}</span>
-            </li>
+            <ProjectPathRow key={project.id} project={project} />
           ))}
         </ul>
       ) : null}
