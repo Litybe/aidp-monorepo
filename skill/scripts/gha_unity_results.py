@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Recupere le resultat du job GHA `Tests Unity` d'une PR et l'ecrit au format de unity_tests.py.
 
-  python gha_unity_results.py --repo OWNER/NAME --pr N --out DIR [--check "Tests Unity"] [--wait 1200] [--poll 30]
+  python gha_unity_results.py --repo OWNER/NAME --pr N --out DIR [--check "Tests Unity"] [--wait 1800] [--poll 30]
                               [--absent-grace 180] [--queued-grace 300]
 
 Ecrit <out>/unity-tests.json (meme forme que unity_tests.py, plus `source: "gha"` et `run_url`).
@@ -117,7 +117,7 @@ def main(argv=None):
     ap.add_argument("--pr", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--check", default="Tests Unity")
-    ap.add_argument("--wait", type=int, default=1200)
+    ap.add_argument("--wait", type=int, default=1800)
     ap.add_argument("--poll", type=int, default=30)
     ap.add_argument("--absent-grace", type=int, default=180)
     ap.add_argument("--queued-grace", type=int, default=300)
