@@ -150,7 +150,7 @@ stages:
         (assert state instead). (B3) Verification proof: the PR body must
         show a real unity_lane verify result (compile, EditMode, PlayMode);
         « deferred » or no result is a blocking finding, kind code. A
-        failure listed in D:/AIDP/cache/unity-baseline/PixelHood/latest.json
+        failure listed in W:/aidp-cache/unity-baseline/PixelHood/latest.json
         pre-exists on main: not a finding.
         FINDING FIELDS. Each finding carries: `kind` — `code` (fixable by
         editing files in the worktree), `editor` (only what needs the
