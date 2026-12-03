@@ -66,6 +66,8 @@ const HTTP_OK: u16 = 200;
 const KEY_PROVIDER: &str = "provider";
 const BODY_TEST_CHECKOUT: &str = "testCheckout";
 const TEST_CHECKOUT_NOT_STRING: &str = "testCheckout must be a string or null";
+const BODY_PATH: &str = "path";
+const PATH_NOT_STRING: &str = "path must be a string";
 /// Segment of `POST /api/projects/discover`.
 const DISCOVER_SEGMENT: &str = "discover";
 /// Body key listing the folders `discover` scans; the parents of the registered checkouts when absent.
@@ -3565,7 +3567,11 @@ fn route(
                 Ok(name) => name,
                 Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
             };
-            let plan = match crate::github_repos::plan_clone(&app.projects.parent_roots(), name) {
+            let config = crate::provider_config_file::config_file()
+                .and_then(|file| crate::provider_config_file::load_document(&file).ok())
+                .unwrap_or_default();
+            let roots = crate::github_repos::clone_roots(&config, app.projects.parent_roots());
+            let plan = match crate::github_repos::plan_clone(&roots, name) {
                 Ok(plan) => plan,
                 Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
             };
@@ -3636,21 +3642,30 @@ fn route(
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Put | Method::Patch, ["projects", id]) => {
-            if let Some(value) = body.get(BODY_TEST_CHECKOUT) {
-                let path = value.as_str();
-                if !value.is_null() && path.is_none() {
-                    return Ok(err(HTTP_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+            let new_path = body.get(BODY_PATH);
+            if new_path.is_some_and(|value| !value.is_string()) {
+                return Ok(err(HTTP_BAD_REQUEST, PATH_NOT_STRING));
+            }
+            let checkout = body.get(BODY_TEST_CHECKOUT);
+            if checkout.is_some_and(|value| !value.is_null() && !value.is_string()) {
+                return Ok(err(HTTP_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+            }
+            let mut updated = app.projects.get(id);
+            if let Some(path) = new_path.and_then(Value::as_str) {
+                match app.projects.set_path(id, path) {
+                    Ok(project) => updated = project,
+                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
                 }
-                match app.projects.set_test_checkout(id, path) {
-                    Ok(Some(project)) => Reply::Json(HTTP_OK, json!(project)),
-                    Ok(None) => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-                    Err(message) => err(HTTP_BAD_REQUEST, message),
+            }
+            if let Some(value) = checkout {
+                match app.projects.set_test_checkout(id, value.as_str()) {
+                    Ok(project) => updated = project,
+                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
                 }
-            } else {
-                match app.projects.get(id) {
-                    Some(project) => Reply::Json(HTTP_OK, json!(project)),
-                    None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-                }
+            }
+            match updated {
+                Some(project) => Reply::Json(HTTP_OK, json!(project)),
+                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["projects", id]) => {

@@ -18,7 +18,7 @@ Set-Effective 'AIDP_GATEWAY_DIR' (Join-Path $root 'gateway')
 Set-Effective 'AIDP_SKILL_ROOT' (Join-Path $root 'skill')
 Set-Effective 'AIDP_VAULT' (Join-Path $root 'Vault')
 Set-Effective 'AIDP_SOURCE_ROOT' (Join-Path $root 'src\aidp')
-Set-Effective 'AIDP_ALLOWED_ROOTS' "D:\CLAUDE_UNITY\mixandjam-celestemovement;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug"
+Set-Effective 'AIDP_ALLOWED_ROOTS' "D:\CLAUDE_UNITY;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug"
 $binDir = if ($env:AIDP_INSTALL_DIR) { $env:AIDP_INSTALL_DIR } else { Join-Path $root 'bin' }
 $aidpExe = Join-Path $binDir 'aidp.exe'
 Write-Host "aidp.exe = $aidpExe $(if ($env:AIDP_INSTALL_DIR) { '(env)' } else { '(default)' })"
