@@ -227,7 +227,10 @@ impl SessionManager {
             .origin
             .clone()
             .unwrap_or_else(|| Origin::new(OriginKind::Api.as_str()));
-        let auto_close = req.auto_close.unwrap_or(!origin.is(OriginKind::Ui));
+        let auto_close = req
+            .auto_close
+            .or_else(|| crate::general_settings::auto_close(&crate::general_settings::stored()))
+            .unwrap_or(!origin.is(OriginKind::Ui));
 
         let ask_questions = req
             .env

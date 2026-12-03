@@ -737,6 +737,39 @@ Body `{roots?: string[]}`. Registers every git repository directly under each ro
 folders holding the registered checkouts), then the vault repos whose working copy is found. Idempotent.
 Answers `200 {roots, scanned, added: Project[], already, unresolved: string[]}`.
 
+## General settings — `/api/settings/general`
+
+The general keys of `~/.aidp/config.json`, written with the same whole-file writer as `/api/settings/providers`
+(a `.bak` of the previous copy, every other key kept). Precedence for each key: environment variable (when set)
+> `config.json` > built-in default.
+
+```jsonc
+{
+  "vault": "D:/AIDP/Vault",              // AIDP_VAULT overrides; restart
+  "clone_root": "D:/CLAUDE_UNITY",       // no env; read per clone request
+  "daemon": {
+    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault
+    "allowed_origins": ["http://tauri.localhost"], // AIDP_ALLOWED_ORIGINS (',' list); restart
+    "max_chain_depth": 3,                        // AIDP_MAX_CHAIN_DEPTH, 1..=10
+    "automation_max_utilization": 0.9            // AIDP_MAX_UTILIZATION, 0.1..=1.0
+  },
+  "sessions": {
+    "auto_close": null,                  // null = UI sessions stay open, others close; true/false = default when the request omits autoClose (forced closes unchanged)
+    "max_parallel": 3,                   // parallel stages when a pipeline has no settings.max_parallel, 1..=16
+    "default_permission_mode": "default" // default|acceptEdits|plan|bypassPermissions; stored for the UIs only
+  }
+}
+```
+
+`GET` answers `200 {values, effective, env, defaults, restart}`: `values` is what the file holds (absent = `null`),
+`effective` has env overrides and defaults applied, `env` maps each dotted key currently overridden by a set variable
+to that variable's name, `restart` lists the dotted keys that need a daemon restart (`vault`, `daemon.allowed_origins`);
+every other key is read at use time.
+`PUT` takes any subset of the keys above; nested objects merge field by field and `null` removes a key. It answers the
+`GET` body plus `reloadRequired` (true when a changed key is in `restart`), or `400 {error, code, issues: [{key, message}]}`
+for a relative path, an origin not starting with `http://` or `https://`, a number out of range, an unknown key or a
+permission mode outside the list.
+
 ### `GET /api/projects/:id/external-sessions`
 
 Provider transcripts on disk for the project, as

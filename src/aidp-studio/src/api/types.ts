@@ -113,6 +113,8 @@ export interface Project {
   name: string
   path: string
   runsCount: number
+  /** Separate checkout the test runs use; absent or null when none. */
+  testCheckout?: string | null
 }
 
 /** One frame of `GET /api/events` (a `Bus` event). `id` grows by one per event. */

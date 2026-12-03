@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { BUTTON, INPUT, SELECT } from '../../components/ui/classes'
 import { addToChain, moveItem, removeAt, toggleValue } from './providersDraft'
 
@@ -118,6 +118,69 @@ export function ChipSelect({ label, options, value, onChange, free = false, labe
           </button>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+interface ChipInputProps {
+  label: string
+  value: string[]
+  onChange: (value: string[]) => void
+  /** Offered while typing; any other text can still be added. */
+  suggestions?: readonly string[]
+  placeholder?: string
+  disabled?: boolean
+}
+
+/** A list of free texts as removable chips; Entrée or « Ajouter » adds the typed text, suggestions come from a datalist. */
+export function ChipInput({ label, value, onChange, suggestions = [], placeholder = 'ajouter…', disabled = false }: ChipInputProps) {
+  const [text, setText] = useState('')
+  const listId = useId()
+  const add = () => {
+    const item = text.trim()
+    if (item !== '' && !value.includes(item)) onChange([...value, item])
+    setText('')
+  }
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
+      {value.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {value.map((item) => (
+            <li key={item} className="inline-flex min-h-8 max-w-full items-center gap-1 break-all rounded-full border border-accent-strong/40 bg-accent-soft pl-3 text-xs text-accent">
+              {item}
+              <button type="button" disabled={disabled} className="min-h-8 px-2 hover:text-ink disabled:opacity-50" aria-label={`Retirer ${item} (${label})`} onClick={() => onChange(value.filter((other) => other !== item))}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {disabled ? null : (
+        <div className="flex gap-1.5">
+          <input
+            className={FIELD}
+            list={listId}
+            aria-label={`Ajouter (${label})`}
+            placeholder={placeholder}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                add()
+              }
+            }}
+          />
+          <datalist id={listId}>
+            {suggestions.filter((item) => !value.includes(item)).map((item) => (
+              <option key={item} value={item} />
+            ))}
+          </datalist>
+          <button type="button" className={BTN} disabled={text.trim() === ''} onClick={add} aria-label={`Valider l’ajout (${label})`}>
+            Ajouter
+          </button>
+        </div>
+      )}
     </div>
   )
 }

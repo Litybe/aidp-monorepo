@@ -131,15 +131,6 @@ impl RuleDraft {
         }
         json!({ "match": m, "service": self.service.trim() })
     }
-
-    /// Adds a known label once (the "+ label" select).
-    pub fn add_label(&mut self, label: &str) {
-        let mut l = to_list(&self.labels);
-        if !l.iter().any(|x| x == label) {
-            l.push(label.into());
-            self.labels = l.join(", ");
-        }
-    }
 }
 
 /// `game-art` -> `art` when the flow id ends with a known route.

@@ -1515,8 +1515,12 @@ pub fn serve(
         }
     }
     log_max_inflight_requests_override();
-    let allowed_origins =
+    let mut allowed_origins =
         parse_allowed_origins(&std::env::var(ENV_ALLOWED_ORIGINS).unwrap_or_default());
+    if allowed_origins.is_empty() {
+        allowed_origins =
+            crate::general_settings::allowed_origins(&crate::general_settings::stored());
+    }
     if allowed_origins.is_empty() {
         info!(
             "AIDP_ALLOWED_ORIGINS not set — only the daemon's own origins (loopback, plus the LAN address when bound off-loopback; port {port}) may send mutating requests with an Origin; set it to also allow a dev server such as http://127.0.0.1:5173"
@@ -3224,6 +3228,9 @@ fn route(
 
     if let Some((status, reply)) = crate::provider_settings::handle(app, m, path, &body, creds.peer)
     {
+        return Ok(Reply::Json(status, reply));
+    }
+    if let Some((status, reply)) = crate::general_settings::handle(m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }
     if let Some((status, reply)) = crate::settings_routes::handle(app, m, path, &body) {

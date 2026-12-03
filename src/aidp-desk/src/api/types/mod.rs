@@ -209,6 +209,7 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub runs_count: u32,
+    pub test_checkout: Option<String>,
 }
 
 /// One frame of `GET /api/events`; `id` grows by one per event, `ts` is UNIX ms.
