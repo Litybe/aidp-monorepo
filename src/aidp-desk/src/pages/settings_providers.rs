@@ -547,12 +547,16 @@ fn provider_block(
                 });
                 ui.end_row();
                 for tier in &view.tiers {
-                    ui::muted(ui, &format!("Modèle {tier}"));
+                    ui::muted(ui, &format!("Modèle {}", crate::forms::tier_label(tier)));
+                    let hint = match crate::forms::claude_alias(tier) {
+                        Some(a) if p.builtin && p.runner == "claude" => a,
+                        _ => "non mappé",
+                    };
                     let mut cur = p.models.get(tier).cloned().unwrap_or_default();
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut cur)
-                                .hint_text("non mappé")
+                                .hint_text(hint)
                                 .desired_width(WIDTH),
                         )
                         .changed()
@@ -703,7 +707,7 @@ fn rule_block(
             .show(ui, |ui| {
                 for (label, text, hint) in [
                     ("Rôles", &mut r.roles, "analyzer, planner"),
-                    ("Tiers", &mut r.tiers, "opus, sonnet"),
+                    ("Tiers", &mut r.tiers, "high, medium"),
                     ("Natures", &mut r.kinds, "stage, session, delegation"),
                     ("Templates", &mut r.templates, "ids de templates"),
                     ("Stages", &mut r.stages, "ids de stages"),

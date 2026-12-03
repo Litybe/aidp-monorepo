@@ -114,7 +114,7 @@
         "agent": { "type": "string" },
         "model": {
           "type": "string",
-          "enum": ["sonnet", "opus", "haiku", "fable"],
+          "enum": ["low", "medium", "high", "fabulous", "sonnet", "opus", "haiku", "fable"],
           "description": "Model family for this stage's sub-agent. Passed to the Claude Code Task tool as the `model` parameter. Omitting it does NOT inherit the session's model: the emitter always resolves and writes one via `AgentRole::default_model` — `opus` for a `planner`, `sonnet` for every other role."
         },
         "effort": {

@@ -1,3 +1,4 @@
+import { CLAUDE_ALIASES, tierLabel } from '../../api/types/settings'
 import { useState, type FormEvent } from 'react'
 import { ApiError } from '../../api/client'
 import { ApiValidationError, fieldErrors, isMissing } from '../../api/send'
@@ -228,9 +229,10 @@ function ProviderBlock({
         <div className="grid gap-3 md:grid-cols-2">
           {modelTiers(provider, settings.tiers).map((tier) => (
             <label key={tier} className={LABEL}>
-              {tier}
+              {tierLabel(tier)}
               <input
                 className={FIELD}
+                placeholder={provider.builtin && id === 'claude' ? CLAUDE_ALIASES[tier] : undefined}
                 aria-label={`Modèle ${tier} de ${id}`}
                 value={provider.models[tier] ?? ''}
                 onChange={(event) => onChange({ models: { ...provider.models, [tier]: event.target.value } })}
@@ -340,7 +342,7 @@ function RuleBlock({
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-xs text-ink-muted">Tiers</span>
-          <ChipSelect label={`Tiers de la règle ${n}`} options={settings.tiers} value={rule.tiers} onChange={(tiers) => onChange({ tiers })} />
+          <ChipSelect label={`Tiers de la règle ${n}`} options={settings.tiers} labelOf={tierLabel} value={rule.tiers} onChange={(tiers) => onChange({ tiers })} />
           <Errors messages={at('when.tiers')} />
         </div>
         <div className="flex flex-col gap-1">

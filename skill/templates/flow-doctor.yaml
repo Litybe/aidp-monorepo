@@ -32,7 +32,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -70,7 +71,8 @@ stages:
 
   - name: diagnose
     agent: executor
-    model: opus
+    model: high
+    provider: auto
     needs: [prepare]
     scope: { mode: stage_dir_only }
     policy:
@@ -152,7 +154,8 @@ stages:
 
   - name: report
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     needs: [diagnose]
     scope: { mode: stage_dir_only }

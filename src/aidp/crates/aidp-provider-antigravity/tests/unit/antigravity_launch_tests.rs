@@ -5,7 +5,7 @@ use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 
 use super::{
     antigravity_args, antigravity_process_spec, antigravity_prompt, unenforced_restrictions,
-    validate_launch,
+    validate_launch, with_denied_mcp_note,
 };
 
 const UPDATE_ENV: &str = "UPDATE_GOLDEN";
@@ -162,19 +162,44 @@ fn the_prompt_is_one_json_user_event_line() {
 fn mcp_configuration_and_deny_rules_are_always_refused() {
     let mut denied_shell = spec(PermissionMode::Default);
     denied_shell.denied_shell_commands = vec!["rm".to_string()];
-    let mut denied_mcp = spec(PermissionMode::Default);
-    denied_mcp
-        .denied_mcp_tools
-        .insert("rag".to_string(), vec!["*".to_string()]);
     let mut strict = spec(PermissionMode::Default);
     strict.strict_mcp_config = Some(true);
     let mut servers = spec(PermissionMode::Default);
     servers.mcp_servers = Some(vec![serde_json::json!({"name": "x"})]);
-    for launch in [denied_shell, denied_mcp, strict, servers] {
+    for launch in [denied_shell, strict, servers] {
         for unenforced in [UnenforcedRules::Refuse, UnenforcedRules::Allow] {
             assert!(!refusal(&launch, unenforced).is_empty());
         }
     }
+}
+
+/// Denied MCP tools never refuse: they are an unenforced rule and a line of the prompt.
+#[test]
+fn denied_mcp_tools_are_accepted_and_put_in_the_prompt() {
+    let mut launch = spec(PermissionMode::Default);
+    launch
+        .denied_mcp_tools
+        .insert("unity-mcp".to_string(), vec!["*".to_string()]);
+    for unenforced in [UnenforcedRules::Refuse, UnenforcedRules::Allow] {
+        assert!(validate_launch(&launch, unenforced).is_ok());
+    }
+    assert_eq!(unenforced_restrictions(&launch).len(), 1);
+    assert_eq!(
+        with_denied_mcp_note(&launch, PROMPT),
+        format!(
+            "{PROMPT}
+
+Do not use these MCP tools: unity-mcp (all tools)."
+        )
+    );
+    launch
+        .denied_mcp_tools
+        .insert("rag".to_string(), vec!["a".to_string(), "b".to_string()]);
+    assert!(with_denied_mcp_note(&launch, PROMPT).ends_with("rag (a, b), unity-mcp (all tools)."));
+    assert_eq!(
+        with_denied_mcp_note(&spec(PermissionMode::Default), PROMPT),
+        PROMPT
+    );
 }
 
 /// New: the process description runs the resolved program as given, piped, in its own group.

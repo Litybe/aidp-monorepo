@@ -18,10 +18,10 @@ const ROUTING = {
 }
 
 const MODELS = {
-  models: { code: { review: 'sonnet' }, doc: { custom_stage: 'haiku' } },
+  models: { code: { review: 'medium' }, doc: { custom_stage: 'low' } },
   routes: ['code', 'art', 'map', 'doc', 'audio'],
   stages: ['prepare', 'plan', 'review', 'report'],
-  tiers: ['haiku', 'sonnet', 'opus', 'fable'],
+  tiers: ['low', 'medium', 'high', 'fabulous'],
 }
 
 const SAVED = { reloadRequired: false, changed: true }
@@ -30,7 +30,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('Réglages', () => {
   it('drops empty model choices', () => {
-    expect(cleanModels({ code: { plan: 'opus', test: '' }, art: { brief: '' } })).toEqual({ code: { plan: 'opus' } })
+    expect(cleanModels({ code: { plan: 'high', test: '' }, art: { brief: '' } })).toEqual({ code: { plan: 'high' } })
   })
 
   it('writes the list criteria only when they hold something and keeps the others', () => {
@@ -133,13 +133,13 @@ describe('Réglages', () => {
     })
     renderPage(<SettingsPage />)
     const select = await screen.findByLabelText('art report')
-    expect(screen.getByLabelText('doc custom_stage')).toHaveValue('haiku')
-    expect(within(select).getByRole('option', { name: 'fable' })).toBeInTheDocument()
-    await userEvent.selectOptions(select, 'haiku')
+    expect(screen.getByLabelText('doc custom_stage')).toHaveValue('low')
+    expect(within(select).getByRole('option', { name: 'fabulous (Fable)' })).toBeInTheDocument()
+    await userEvent.selectOptions(select, 'low')
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les modèles' }))
     expect(await screen.findByText('Enregistré.')).toBeInTheDocument()
     expect(calls.filter((call) => call.method === 'PUT').at(-1)?.body).toEqual({
-      models: { code: { review: 'sonnet' }, doc: { custom_stage: 'haiku' }, art: { report: 'haiku' } },
+      models: { code: { review: 'medium' }, doc: { custom_stage: 'low' }, art: { report: 'low' } },
     })
   })
 

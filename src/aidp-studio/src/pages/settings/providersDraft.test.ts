@@ -71,8 +71,8 @@ describe('providersDraft', () => {
 
   it('sends claude when it carries models', () => {
     const draft = viewToDraft(providersView())
-    draft.providers[0]!.models = { opus: ' x ' }
-    expect(draftToPut(draft, false).providers[0]).toMatchObject({ id: 'claude', runner: 'claude', models: { opus: 'x' } })
+    draft.providers[0]!.models = { high: ' x ' }
+    expect(draftToPut(draft, false).providers[0]).toMatchObject({ id: 'claude', runner: 'claude', models: { high: 'x' } })
   })
 
   it('reorders chains and rules, adds once, removes', () => {
@@ -99,7 +99,7 @@ describe('providersDraft', () => {
   })
 
   it('builds the preview body with the model and only filled fields', () => {
-    expect(previewBody({ role: 'planner', model: 'opus', kind: '', template: '', stage: ' s ', prompt: '' })).toEqual({ model: 'opus', role: 'planner', stage: 's' })
+    expect(previewBody({ role: 'planner', model: 'high', kind: '', template: '', stage: ' s ', prompt: '' })).toEqual({ model: 'high', role: 'planner', stage: 's' })
   })
 
   it('sends env_from links, drops half-filled rows and flags a change as dirty', () => {

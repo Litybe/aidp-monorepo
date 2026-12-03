@@ -620,7 +620,7 @@ pub struct Config {
     pub budget: BudgetConfig,
     pub local: LocalConfig,
     pub github: GithubConfig,
-    /// `models: { <route>: { <stageId>: haiku|sonnet|opus } }`, applied when a pipeline is compiled.
+    /// `models: { <route>: { <stageId>: low|medium|high|fabulous } }`, applied when a pipeline is compiled.
     pub models: ModelPolicy,
     /// The pipeline doctor: automatic investigation of broken flows and runs.
     pub doctor: DoctorConfig,
@@ -1038,8 +1038,8 @@ doctor:                          # investigates a failed, escalated or stuck flo
 
 # Model policy, applied when a pipeline is compiled (CLI override, then this, then the template).
 # models:
-#   code: { report: haiku, review: sonnet }
-#   art: { review: sonnet }
+#   code: { report: low, review: medium }
+#   art: { review: medium }
 "#
 }
 

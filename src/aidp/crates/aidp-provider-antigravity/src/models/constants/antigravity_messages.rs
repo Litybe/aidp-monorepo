@@ -6,7 +6,7 @@ pub const NO_STDOUT_MESSAGE: &str = "no stdout";
 pub const UNSUPPORTED_MCP_MESSAGE: &str =
     "the Antigravity provider takes no MCP configuration from aidp (strict mode, servers or a named configuration): remove it or use another provider";
 pub const UNSUPPORTED_DENY_RULES_MESSAGE: &str =
-    "the Antigravity provider cannot enforce denied shell commands or denied MCP tools: remove them or use another provider";
+    "the Antigravity provider cannot enforce denied shell commands: remove them or use another provider";
 pub const UNENFORCED_REFUSAL_HEAD: &str =
     "the Antigravity provider cannot enforce these restrictions: ";
 pub const UNENFORCED_REFUSAL_TAIL: &str =
@@ -39,3 +39,9 @@ pub const INACTIVITY_MESSAGE: &str =
 pub const INTERRUPTED_RESULT: &str = "[interrupted by user]";
 pub const SESSION_ID_DROPPED_LOG: &str = "agy reported a conversation id that is not a valid identifier: it is ignored and the session cannot be continued";
 pub const FAILED_TURN_MESSAGE: &str = "Antigravity CLI ended without a result";
+pub const DENIED_MCP_RULE: &str = "the denied MCP tools `denied_mcp_tools` (agy cannot block them per session: the prompt asks it not to use them)";
+pub const DENIED_MCP_NOTE_PREFIX: &str = "
+
+Do not use these MCP tools: ";
+pub const ALL_TOOLS: &str = "*";
+pub const ALL_TOOLS_LABEL: &str = "(all tools)";

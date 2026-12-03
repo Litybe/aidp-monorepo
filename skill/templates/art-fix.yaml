@@ -29,7 +29,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -60,7 +60,7 @@ stages:
 
   - name: plan
     agent: planner
-    model: opus
+    model: high
     skills: [pixel-review, pixel-art, pixel-palette]
     needs: [prepare]
     scope: { mode: stage_dir_only }
@@ -89,7 +89,8 @@ stages:
 
   - name: fix
     agent: pixel-fixer
-    model: sonnet
+    model: medium
+    provider: auto
     skills: [pixellab-pip, pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     needs: [prepare, plan]
     scope: { mode: repo_wide }

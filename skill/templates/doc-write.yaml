@@ -37,7 +37,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -64,7 +64,8 @@ stages:
 
   - name: write
     agent: executor
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [prepare]
     scope: { mode: repo_wide }
     policy:
@@ -92,7 +93,7 @@ stages:
 
   - name: report
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [write]
     scope: { mode: repo_wide }

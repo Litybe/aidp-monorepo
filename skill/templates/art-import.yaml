@@ -40,7 +40,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -67,7 +67,7 @@ stages:
 
   - name: import
     agent: executor
-    model: sonnet
+    model: medium
     needs: [prepare]
     scope: { mode: repo_wide }
     policy:
@@ -120,7 +120,7 @@ stages:
 
   - name: report
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [import]
     scope: { mode: stage_dir_only }

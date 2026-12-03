@@ -94,3 +94,19 @@ fn alias_maps_tiers_through_its_own_models() {
     assert_eq!(resolved.provider, "free");
     assert_eq!(resolved.model.as_deref(), Some("auto:coding"));
 }
+
+#[test]
+fn tier_lookup_prefers_the_tier_name_then_the_legacy_alias_then_the_claude_alias() {
+    let json = serde_json::json!({"providers": {"claude": {"models": {"high": "new", "opus": "old", "sonnet": "legacy"}}}});
+    let config = ProvidersConfig::from_config_json(&json).unwrap();
+    let model_of = |tier: &str| {
+        let mut req = request(None, None, None);
+        req.tier = Some(tier.to_string());
+        resolve_provider(&req, &config).unwrap().model
+    };
+    assert_eq!(model_of("high").as_deref(), Some("new"));
+    assert_eq!(model_of("opus").as_deref(), Some("new"));
+    assert_eq!(model_of("medium").as_deref(), Some("legacy"));
+    assert_eq!(model_of("low").as_deref(), Some("haiku"));
+    assert_eq!(model_of("fabulous").as_deref(), Some("fable"));
+}
