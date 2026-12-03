@@ -27,6 +27,7 @@ pub mod daemon_lock;
 pub mod dispatcher;
 pub mod doctor;
 pub mod flows;
+pub mod general_settings;
 pub mod github_rate_limit;
 pub mod github_repos;
 pub mod health;

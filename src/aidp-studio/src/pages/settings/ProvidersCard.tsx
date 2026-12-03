@@ -1,10 +1,9 @@
 import { CLAUDE_ALIASES, tierLabel } from '../../api/types/settings'
-import { useState, type FormEvent } from 'react'
+import { createContext, useContext, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { ApiError } from '../../api/client'
 import { ApiValidationError, fieldErrors, isMissing } from '../../api/send'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings, type ProviderView } from '../../api/types/providers'
-import { SaveStatus } from '../../components/SaveStatus'
-import { BUTTON_DANGER, BUTTON_PRIMARY, CARD, H2, H3 } from '../../components/ui/classes'
+import { BUTTON_DANGER, H3 } from '../../components/ui/classes'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -29,8 +28,9 @@ import {
   type ProvidersDraft,
   type RuleDraft,
 } from './providersDraft'
-import { BTN, ChainEditor, ChipSelect, Errors, FIELD, SELECT_FIELD } from './providersParts'
-import { useClearCooldown, useProviders, useSaveProviders } from './queries'
+import { BTN, ChainEditor, ChipInput, ChipSelect, Errors, FIELD, SELECT_FIELD } from './providersParts'
+import { useCatalogTemplates, useClearCooldown, useModels, useProviders, useSaveProviders } from './queries'
+import { SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 import { RoutePreviewPanel } from './RoutePreviewPanel'
 
 const SECRET_NOTE = 'Les clés se saisissent uniquement depuis le PC du daemon'
@@ -184,7 +184,9 @@ function ProviderBlock({
           <Pill tone="muted">nouveau (non enregistré)</Pill>
         )}
         {view?.cooldownUntil ? (
-          <button type="button" className={BTN} disabled={clear.isPending} onClick={() => clear.mutate(id)}>
+          <button type="button" className={BTN} disabled={clear.isPending} onClick={() => {
+              if (window.confirm(`Lever la pause de ${id} ? Le prochain appel pourra l’utiliser tout de suite.`)) clear.mutate(id)
+            }}>
             Lever la pause
           </button>
         ) : null}
@@ -298,6 +300,8 @@ function RuleBlock({
   count,
   providerIds,
   settings,
+  templateIds,
+  stageIds,
   error,
   onChange,
   onMove,
@@ -308,6 +312,8 @@ function RuleBlock({
   count: number
   providerIds: string[]
   settings: ProviderSettings
+  templateIds: string[]
+  stageIds: string[]
   error: unknown
   onChange: (patch: Partial<RuleDraft>) => void
   onMove: (delta: -1 | 1) => void
@@ -350,21 +356,21 @@ function RuleBlock({
           <ChipSelect label={`Natures de la règle ${n}`} options={PROVIDER_KINDS} value={rule.kinds} onChange={(kinds) => onChange({ kinds })} />
           <Errors messages={at('when.kinds')} />
         </div>
-        <label className={LABEL}>
-          Templates (séparés par des virgules)
-          <input className={FIELD} aria-label={`Templates de la règle ${n}`} value={rule.templates} onChange={(event) => onChange({ templates: event.target.value })} />
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-ink-muted">Templates</span>
+          <ChipInput label={`Templates de la règle ${n}`} value={rule.templates} suggestions={templateIds} onChange={(templates) => onChange({ templates })} />
           <Errors messages={at('when.templates')} />
-        </label>
-        <label className={LABEL}>
-          Stages (séparés par des virgules)
-          <input className={FIELD} aria-label={`Stages de la règle ${n}`} value={rule.stages} onChange={(event) => onChange({ stages: event.target.value })} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-ink-muted">Étapes (stages)</span>
+          <ChipInput label={`Stages de la règle ${n}`} value={rule.stages} suggestions={stageIds} onChange={(stages) => onChange({ stages })} />
           <Errors messages={at('when.stages')} />
-        </label>
-        <label className={LABEL}>
-          Mots-clés (séparés par des virgules)
-          <input className={FIELD} aria-label={`Mots-clés de la règle ${n}`} value={rule.keywords} onChange={(event) => onChange({ keywords: event.target.value })} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-ink-muted">Mots-clés du prompt</span>
+          <ChipInput label={`Mots-clés de la règle ${n}`} value={rule.keywords} onChange={(keywords) => onChange({ keywords })} />
           <Errors messages={at('when.keywords')} />
-        </label>
+        </div>
         <label className={LABEL}>
           Prompt : minimum de caractères
           <input
@@ -402,24 +408,77 @@ function RuleBlock({
   )
 }
 
-function ProvidersForm({ settings }: { settings: ProviderSettings }) {
+/** The providers draft and its save, shared by the « Fournisseurs » and « Routage » sections (one `PUT`). */
+interface ProvidersState {
+  settings: ProviderSettings
+  draft: ProvidersDraft
+  setDraft: Dispatch<SetStateAction<ProvidersDraft>>
+  save: ReturnType<typeof useSaveProviders>
+  dirty: boolean
+  submit: (event: FormEvent) => void
+  cancel: () => void
+}
+
+const ProvidersContext = createContext<ProvidersState | null>(null)
+
+function useProvidersState(): ProvidersState {
+  const state = useContext(ProvidersContext)
+  if (!state) throw new Error('ProvidersProvider manquant')
+  return state
+}
+
+function ProvidersLoaded({ settings, children }: { settings: ProviderSettings; children: ReactNode }) {
   const save = useSaveProviders()
   const [draft, setDraft] = useState<ProvidersDraft>(() => viewToDraft(settings))
+  const state: ProvidersState = {
+    settings,
+    draft,
+    setDraft,
+    save,
+    dirty: isDirty(draft, settings),
+    submit: (event) => {
+      event.preventDefault()
+      save.mutate(draftToPut(draft, settings.secretsWritable), { onSuccess: (saved) => setDraft(viewToDraft(saved)) })
+    },
+    cancel: () => setDraft(viewToDraft(settings)),
+  }
+  return <ProvidersContext.Provider value={state}>{children}</ProvidersContext.Provider>
+}
+
+/** Loads `GET /settings/providers` once for both sections; a missing route or an error shows one line instead. */
+export function ProvidersProvider({ children }: { children: ReactNode }) {
+  const query = useProviders()
+  const error = query.error
+  if (query.isError) {
+    return isMissing(error) ? (
+      <p className="text-xs text-ink-faint" data-testid="providers-unsupported">
+        Le daemon ne gère pas encore les fournisseurs (mise à jour requise)
+      </p>
+    ) : (
+      <p className="text-xs text-rose-400" role="alert">
+        Fournisseurs : {error instanceof ApiError || error instanceof Error ? error.message : 'erreur'}
+      </p>
+    )
+  }
+  if (query.data === undefined) return <p className="text-xs text-ink-faint">Fournisseurs : chargement…</p>
+  return <ProvidersLoaded settings={query.data}>{children}</ProvidersLoaded>
+}
+
+function ProvidersFooter() {
+  const { dirty, save, cancel } = useProvidersState()
+  useReportDirty(dirty)
+  return <SectionFooter dirty={dirty} pending={save.isPending} error={save.error} saved={save.data ? { reloadRequired: false, changed: true } : undefined} onCancel={cancel} />
+}
+
+/** « Fournisseurs »: the agents' backends, their models per tier, pauses and a routing preview. */
+export function ProvidersSection() {
+  const { settings, draft, setDraft, save, submit } = useProvidersState()
   const [newId, setNewId] = useState('')
   const [newRunner, setNewRunner] = useState(settings.runners[0] ?? '')
   const [idProblem, setIdProblem] = useState<string | null>(null)
-  const dirty = isDirty(draft, settings)
   const providerIds = draft.providers.map((provider) => provider.id)
-  const patch = (next: Partial<ProvidersDraft>) => setDraft((current) => ({ ...current, ...next }))
   const setProvider = (key: number, change: Partial<ProviderDraft>) =>
     setDraft((current) => ({ ...current, providers: current.providers.map((provider) => (provider.key === key ? { ...provider, ...change } : provider)) }))
-  const setRule = (key: number, change: Partial<RuleDraft>) =>
-    setDraft((current) => ({ ...current, rules: current.rules.map((rule) => (rule.key === key ? { ...rule, ...change } : rule)) }))
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    save.mutate(draftToPut(draft, settings.secretsWritable), { onSuccess: (saved) => setDraft(viewToDraft(saved)) })
-  }
 
   function addProvider() {
     const problem = providerIdProblem(newId, providerIds)
@@ -431,10 +490,9 @@ function ProvidersForm({ settings }: { settings: ProviderSettings }) {
 
   const defaultOptions = providerIds.filter((id) => id !== 'claude')
   return (
-    <div className="flex flex-col gap-6">
-      <form onSubmit={submit} className="flex flex-col gap-6" aria-label="Fournisseurs et routage">
-        <section className="flex flex-col gap-3" aria-label="Fournisseurs">
-          <h3 className={H3}>Fournisseurs</h3>
+    <>
+      <form onSubmit={submit} className="flex flex-col gap-6" aria-label="Fournisseurs">
+        <section className="flex flex-col gap-3" aria-label="Liste des fournisseurs">
           {draft.providers.map((provider) => (
             <ProviderBlock
               key={provider.key}
@@ -475,7 +533,7 @@ function ProvidersForm({ settings }: { settings: ProviderSettings }) {
           <h3 className={H3}>Fournisseur par défaut</h3>
           <label className={LABEL}>
             Fournisseur par défaut
-            <select className={`${SELECT_FIELD} md:max-w-sm`} value={draft.default} onChange={(event) => patch({ default: event.target.value })}>
+            <select className={`${SELECT_FIELD} md:max-w-sm`} value={draft.default} onChange={(event) => setDraft((current) => ({ ...current, default: event.target.value }))}>
               <option value={DEFAULT_CLAUDE}>(claude)</option>
               {defaultOptions.map((id) => (
                 <option key={id} value={id}>
@@ -487,96 +545,85 @@ function ProvidersForm({ settings }: { settings: ProviderSettings }) {
           </label>
           <Errors messages={errorsAt(save.error, 'default')} />
         </section>
-
-        <section className="flex flex-col gap-3" aria-label="Matrice de routage">
-          <h3 className={H3}>Matrice de routage</h3>
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-xs text-ink-muted">Chaîne par défaut (dans l’ordre)</span>
-            <ChainEditor label="Chaîne par défaut" chain={draft.chain} candidates={providerIds} onChange={(chain) => patch({ chain })} />
-            <Errors messages={fieldErrors(save.error, 'routing.default')} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-ink-muted">Règles (la première qui correspond gagne)</span>
-            {draft.rules.length === 0 ? <p className="text-xs text-ink-faint">Aucune règle.</p> : null}
-            <ol className="flex flex-col gap-3">
-              {draft.rules.map((rule, index) => (
-                <RuleBlock
-                  key={rule.key}
-                  rule={rule}
-                  index={index}
-                  count={draft.rules.length}
-                  providerIds={providerIds}
-                  settings={settings}
-                  error={save.error}
-                  onChange={(change) => setRule(rule.key, change)}
-                  onMove={(delta) => setDraft((current) => ({ ...current, rules: moveItem(current.rules, index, delta) }))}
-                  onRemove={() => setDraft((current) => ({ ...current, rules: removeAt(current.rules, index) }))}
-                />
-              ))}
-            </ol>
-            <div>
-              <button type="button" className={BTN} onClick={() => patch({ rules: [...draft.rules, newRule()] })}>
-                Ajouter une règle
-              </button>
-            </div>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className={LABEL}>
-              Seuil d’usage de l’abonnement claude (%)
-              <input
-                className={FIELD}
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={100}
-                step="any"
-                value={draft.maxPercent}
-                onChange={(event) => patch({ maxPercent: event.target.value })}
-              />
-              <Errors messages={fieldErrors(save.error, 'routing.maxUtilization')} />
-            </label>
-            <label className={LABEL}>
-              Pause après échec (minutes)
-              <input className={FIELD} type="number" inputMode="numeric" min={0} value={draft.cooldown} onChange={(event) => patch({ cooldown: event.target.value })} />
-              <Errors messages={fieldErrors(save.error, 'routing.cooldownMinutes')} />
-            </label>
-          </div>
-        </section>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11 md:min-h-0 max-md:w-full`} disabled={!dirty || save.isPending}>
-            Enregistrer les fournisseurs
-          </button>
-          <SaveStatus error={save.error} saved={save.data ? { reloadRequired: false, changed: true } : undefined} />
-        </div>
+        <ProvidersFooter />
       </form>
       <RoutePreviewPanel settings={settings} />
-    </div>
+    </>
   )
 }
 
-/** « Fournisseurs et routage des modèles »: providers, default provider, routing matrix, preview. */
-export function ProvidersCard() {
-  const query = useProviders()
-  const error = query.error
+/** « Routage »: which provider each kind of call uses (default chain, rules, thresholds). */
+export function RoutingMatrixSection() {
+  const { settings, draft, setDraft, save, submit } = useProvidersState()
+  const templateIds = (useCatalogTemplates().data ?? []).map((template) => template.id)
+  const stageIds = useModels().data?.stages ?? []
+  const providerIds = draft.providers.map((provider) => provider.id)
+  const patch = (next: Partial<ProvidersDraft>) => setDraft((current) => ({ ...current, ...next }))
+  const setRule = (key: number, change: Partial<RuleDraft>) =>
+    setDraft((current) => ({ ...current, rules: current.rules.map((rule) => (rule.key === key ? { ...rule, ...change } : rule)) }))
   return (
-    <section className={`${CARD} min-w-0`} aria-label="Fournisseurs et routage des modèles">
-      <h2 className={H2}>Fournisseurs et routage des modèles</h2>
-      {query.isError ? (
-        isMissing(error) ? (
-          <p className="text-xs text-ink-faint" data-testid="providers-unsupported">
-            Le daemon ne gère pas encore les fournisseurs (mise à jour requise)
-          </p>
-        ) : (
-          <p className="text-xs text-rose-400" role="alert">
-            Fournisseurs : {error instanceof ApiError || error instanceof Error ? error.message : 'erreur'}
-          </p>
-        )
-      ) : query.data === undefined ? (
-        <p className="text-xs text-ink-faint">Fournisseurs : chargement…</p>
-      ) : (
-        <ProvidersForm settings={query.data} />
-      )}
-    </section>
+    <form onSubmit={submit} className="flex flex-col gap-6" aria-label="Routage des fournisseurs">
+      <section className="flex flex-col gap-3" aria-label="Matrice de routage">
+        <h3 className={H3}>Fournisseur selon l’appel</h3>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-xs text-ink-muted">Chaîne par défaut (dans l’ordre)</span>
+          <ChainEditor label="Chaîne par défaut" chain={draft.chain} candidates={providerIds} onChange={(chain) => patch({ chain })} />
+          <Errors messages={fieldErrors(save.error, 'routing.default')} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-ink-muted">Règles (la première qui correspond gagne)</span>
+          {draft.rules.length === 0 ? <p className="text-xs text-ink-faint">Aucune règle.</p> : null}
+          <ol className="flex flex-col gap-3">
+            {draft.rules.map((rule, index) => (
+              <RuleBlock
+                key={rule.key}
+                rule={rule}
+                index={index}
+                count={draft.rules.length}
+                providerIds={providerIds}
+                settings={settings}
+                templateIds={templateIds}
+                stageIds={stageIds}
+                error={save.error}
+                onChange={(change) => setRule(rule.key, change)}
+                onMove={(delta) => setDraft((current) => ({ ...current, rules: moveItem(current.rules, index, delta) }))}
+                onRemove={() => setDraft((current) => ({ ...current, rules: removeAt(current.rules, index) }))}
+              />
+            ))}
+          </ol>
+          <div>
+            <button type="button" className={BTN} onClick={() => patch({ rules: [...draft.rules, newRule()] })}>
+              Ajouter une règle
+            </button>
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className={LABEL}>
+            Seuil d’usage de l’abonnement claude (%)
+            <span className="text-ink-faint">Au-delà, les appels passent au fournisseur suivant de la chaîne.</span>
+            <input className={FIELD} type="number" inputMode="decimal" min={0} max={100} step="any" value={draft.maxPercent} onChange={(event) => patch({ maxPercent: event.target.value })} />
+            <Errors messages={fieldErrors(save.error, 'routing.maxUtilization')} />
+          </label>
+          <label className={LABEL}>
+            Pause après échec (minutes)
+            <span className="text-ink-faint">Durée pendant laquelle un fournisseur en échec est évité.</span>
+            <input className={FIELD} type="number" inputMode="numeric" min={0} value={draft.cooldown} onChange={(event) => patch({ cooldown: event.target.value })} />
+            <Errors messages={fieldErrors(save.error, 'routing.cooldownMinutes')} />
+          </label>
+        </div>
+      </section>
+        <ProvidersFooter />
+    </form>
+  )
+}
+
+/** The « Fournisseurs » section with its data. */
+export function ProvidersPanel() {
+  return (
+    <SectionShell title="Fournisseurs" description="Les moteurs d’IA que AIDP peut lancer, le modèle utilisé pour chaque niveau (tier) et le fournisseur choisi par défaut.">
+      <ProvidersProvider>
+        <ProvidersSection />
+      </ProvidersProvider>
+    </SectionShell>
   )
 }

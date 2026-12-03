@@ -1,46 +1,31 @@
-import { INPUT } from '../../components/ui/classes'
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES, type Route } from '../../api/types/budget'
 import { TRACKS, type RoutingRepo, type RoutingRule, type RoutingSettings, type RuleMatch, type Track } from '../../api/types/settings'
-import { SaveStatus } from '../../components/SaveStatus'
+import { BTN, ChipInput, Errors, SELECT_FIELD } from './providersParts'
 import { useCatalogFlows, useCatalogTemplates, useSaveRouting } from './queries'
+import { SectionFooter, useReportDirty } from './settingsParts'
 
-const BUTTON = 'rounded border border-line-strong px-2 py-1 text-xs hover:bg-raised'
 const NONE = ''
 
-function Errors({ messages }: { messages: string[] }) {
-  return messages.length === 0 ? null : (
-    <span role="alert" className="text-xs text-rose-400">
-      {messages.join(' ; ')}
-    </span>
-  )
-}
-
-/** A rule as the form edits it: the two list criteria as comma-separated texts, the rest kept as it came. */
+/** A rule as the form edits it: the two list criteria as chips, the rest kept as it came. */
 interface RuleDraft {
-  labels: string
-  keywords: string
+  labels: string[]
+  keywords: string[]
   service: string
   others: RuleMatch
 }
 
-const toList = (text: string): string[] =>
-  text
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item !== '')
-
 function toDraft(rule: RoutingRule): RuleDraft {
   const { label, labels, keywords, ...others } = rule.match
-  return { labels: [...(label === undefined ? [] : [label]), ...(labels ?? [])].join(', '), keywords: (keywords ?? []).join(', '), service: rule.service, others }
+  return { labels: [...(label === undefined ? [] : [label]), ...(labels ?? [])], keywords: [...(keywords ?? [])], service: rule.service, others }
 }
 
 /** The rule the daemon stores: `labels` and `keywords` only when they hold something. */
 export function toRule(draft: RuleDraft): RoutingRule {
   const match: RuleMatch = { ...draft.others }
-  const labels = toList(draft.labels)
-  const keywords = toList(draft.keywords)
+  const labels = draft.labels.map((item) => item.trim()).filter((item) => item !== '')
+  const keywords = draft.keywords.map((item) => item.trim()).filter((item) => item !== '')
   if (labels.length > 0) match.labels = labels
   if (keywords.length > 0) match.keywords = keywords
   return { match, service: draft.service.trim() }
@@ -74,7 +59,7 @@ interface PickProps {
 
 function Pick({ label, value, ids, empty, onChange }: PickProps) {
   return (
-    <select className={`${INPUT} w-full`} aria-label={label} value={value ?? NONE} onChange={(event) => onChange(event.target.value)}>
+    <select className={SELECT_FIELD} aria-label={label} value={value ?? NONE} onChange={(event) => onChange(event.target.value)}>
       <option value={NONE}>{empty}</option>
       {withCurrent(ids, value).map((id) => (
         <option key={id} value={id}>
@@ -87,7 +72,13 @@ function Pick({ label, value, ids, empty, onChange }: PickProps) {
 
 const TH = 'px-1 py-1 text-left text-xs font-normal text-ink-muted'
 
-/** Labels and keywords to route targets, per-target flow, template, route and track, default track. */
+const LABEL_SUGGESTIONS = ROUTES.map((route) => `aidp:${route}`)
+
+/** The two stored forms of a routing, as the form would write them back (to tell whether anything changed). */
+const snapshot = (track: string, rules: RuleDraft[], repos: Record<string, RoutingRepo>): string =>
+  JSON.stringify({ defaults: track === NONE ? {} : { track }, rules: rules.map(toRule), repos })
+
+/** Which flow handles which issue: labels and keywords to targets, per-target flow, template, route and track, default track. */
 export function RoutingForm({ settings }: { settings: RoutingSettings }) {
   const save = useSaveRouting()
   const flowIds = (useCatalogFlows().data ?? []).map((flow) => flow.id)
@@ -95,15 +86,21 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
   const [track, setTrack] = useState<string>(settings.defaults.track ?? NONE)
   const [rules, setRules] = useState<RuleDraft[]>(() => settings.rules.map(toDraft))
   const [repos, setRepos] = useState<Record<string, RoutingRepo>>(() => structuredClone(settings.repos))
-  const [raw, setRaw] = useState('')
-  const [rawError, setRawError] = useState('')
   const [pending, setPending] = useState('')
+  const dirty = snapshot(track, rules, repos) !== snapshot(settings.defaults.track ?? NONE, settings.rules.map(toDraft), settings.repos)
+  useReportDirty(dirty)
 
   const current = (): RoutingSettings => ({ defaults: track === NONE ? {} : { track: track as Track }, rules: rules.map(toRule), repos })
 
   function submit(event: FormEvent) {
     event.preventDefault()
     save.mutate(current())
+  }
+
+  function cancel() {
+    setTrack(settings.defaults.track ?? NONE)
+    setRules(settings.rules.map(toDraft))
+    setRepos(structuredClone(settings.repos))
   }
 
   const targets = Object.keys(repos)
@@ -126,30 +123,22 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
       if (id in repos) continue
       const route = inferRoute(id)
       created[id] = route === undefined ? { flow: id } : { flow: id, route }
-      if (route !== undefined) wanted.push({ labels: `aidp:${route}`, keywords: '', service: id, others: {} })
+      if (route !== undefined) wanted.push({ labels: [`aidp:${route}`], keywords: [], service: id, others: {} })
     }
     setRepos((list) => ({ ...list, ...created }))
     setRules((list) => [...list, ...wanted])
     setPending('')
   }
 
-  function applyRaw() {
-    try {
-      const parsed = JSON.parse(raw) as Partial<RoutingSettings>
-      setTrack(parsed.defaults?.track ?? NONE)
-      setRules((parsed.rules ?? []).map(toDraft))
-      setRepos(parsed.repos ?? {})
-      setRawError('')
-    } catch (error) {
-      setRawError(`JSON invalide : ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Routage">
-      <label className="flex flex-wrap items-center gap-2">
-        <span className="w-32 text-ink-muted">Track par défaut</span>
-        <select className={INPUT} value={track} onChange={(event) => setTrack(event.target.value)} aria-label="Track par défaut">
+    <form onSubmit={submit} className="flex flex-col gap-5" aria-label="Routage des issues">
+      <div>
+        <h3 className="text-sm font-semibold text-ink">Routage des issues vers un flow</h3>
+        <p className="text-xs text-ink-faint">Les labels et mots-clés d’une issue décident quel flow la traite.</p>
+      </div>
+      <label className="flex max-w-xs flex-col gap-1 text-xs text-ink-muted">
+        Vitesse de traitement par défaut (track)
+        <select className={SELECT_FIELD} value={track} onChange={(event) => setTrack(event.target.value)} aria-label="Track par défaut">
           <option value={NONE}>aucun</option>
           {TRACKS.map((name) => (
             <option key={name} value={name}>
@@ -160,7 +149,7 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
         <Errors messages={fieldErrors(save.error, 'defaults.track')} />
       </label>
       <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1 text-xs text-ink-muted">Flows ciblés (flow, template, route, track)</legend>
+        <legend className="mb-1 text-xs text-ink-muted">Cibles : flow, template, route et track de chaque cible</legend>
         {targets.length === 0 ? <p className="text-xs text-ink-faint">Aucune cible : ajoutez les flows connus du daemon.</p> : null}
         {targets.length > 0 ? (
           <div className="overflow-x-auto">
@@ -196,7 +185,7 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
                     <td className="px-1 py-0.5">
                       <button
                         type="button"
-                        className={BUTTON}
+                        className={BTN}
                         aria-label={`Retirer la cible ${name}`}
                         onClick={() => setRepos((list) => Object.fromEntries(Object.entries(list).filter(([key]) => key !== name)))}
                       >
@@ -211,10 +200,10 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={BUTTON} disabled={missingFlows.length === 0} onClick={() => addFlows(missingFlows)}>
+          <button type="button" className={BTN} disabled={missingFlows.length === 0} onClick={() => addFlows(missingFlows)}>
             Ajouter tous les flows connus{missingFlows.length > 0 ? ` (${missingFlows.length})` : ''}
           </button>
-          <select className={INPUT} aria-label="Flow à ajouter" value={pending} onChange={(event) => setPending(event.target.value)}>
+          <select className={`${SELECT_FIELD} md:w-auto`} aria-label="Flow à ajouter" value={pending} onChange={(event) => setPending(event.target.value)}>
             <option value={NONE}>Choisir un flow…</option>
             {missingFlows.map((id) => (
               <option key={id} value={id}>
@@ -222,49 +211,35 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
               </option>
             ))}
           </select>
-          <button type="button" className={BUTTON} disabled={pending === NONE} onClick={() => addFlows([pending])}>
+          <button type="button" className={BTN} disabled={pending === NONE} onClick={() => addFlows([pending])}>
             Ajouter ce flow
           </button>
         </div>
       </fieldset>
-      <fieldset className="flex flex-col gap-1">
+      <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-xs text-ink-muted">Règles (la première qui correspond gagne)</legend>
         {rules.map((rule, index) => (
-          <div key={index} className="flex flex-wrap items-center gap-2">
-            <input
-              className={INPUT}
-              value={rule.labels}
-              onChange={(event) => setRule(index, { labels: event.target.value })}
-              aria-label={`Labels ${index + 1}`}
-              placeholder="labels : aidp:art, pixel:*"
-            />
-            <select
-              className={INPUT}
-              aria-label={`Label connu ${index + 1}`}
-              value={NONE}
-              onChange={(event) => {
-                const label = event.target.value
-                if (label !== NONE && !toList(rule.labels).includes(label)) setRule(index, { labels: [...toList(rule.labels), label].join(', ') })
-              }}
-            >
-              <option value={NONE}>+ label</option>
-              {ROUTES.map((route) => (
-                <option key={route} value={`aidp:${route}`}>{`aidp:${route}`}</option>
-              ))}
-            </select>
-            <input
-              className={INPUT}
-              value={rule.keywords}
-              onChange={(event) => setRule(index, { keywords: event.target.value })}
-              aria-label={`Mots-clés ${index + 1}`}
-              placeholder="mots-clés : sprite, tileset"
-            />
-            <span aria-hidden="true">vers</span>
-            <Pick label={`Service ${index + 1}`} value={rule.service} ids={targets} empty="cible…" onChange={(value) => setRule(index, { service: value })} />
-            <button type="button" className={BUTTON} onClick={() => setRules((list) => list.filter((_, at) => at !== index))}>
-              Retirer
-            </button>
-            {Object.keys(rule.others).length > 0 ? <span className="text-xs text-ink-faint">{describeOthers(rule.others)}</span> : null}
+          <div key={index} className="flex min-w-0 flex-col gap-2 rounded-card border border-line p-3">
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs text-ink-muted">Labels de l’issue</span>
+                <ChipInput label={`Labels ${index + 1}`} value={rule.labels} suggestions={LABEL_SUGGESTIONS} placeholder="aidp:art, pixel:*" onChange={(labels) => setRule(index, { labels })} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-xs text-ink-muted">Mots-clés du titre ou de la description</span>
+                <ChipInput label={`Mots-clés ${index + 1}`} value={rule.keywords} placeholder="sprite, tileset" onChange={(keywords) => setRule(index, { keywords })} />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-ink-muted">Alors utiliser la cible</span>
+              <div className="min-w-40">
+                <Pick label={`Service ${index + 1}`} value={rule.service} ids={targets} empty="cible…" onChange={(value) => setRule(index, { service: value })} />
+              </div>
+              <button type="button" className={BTN} aria-label={`Retirer la règle de routage ${index + 1}`} onClick={() => setRules((list) => list.filter((_, at) => at !== index))}>
+                Retirer
+              </button>
+              {Object.keys(rule.others).length > 0 ? <span className="text-xs text-ink-faint">{describeOthers(rule.others)}</span> : null}
+            </div>
             <Errors
               messages={[
                 ...fieldErrors(save.error, `rules.${index}.match`),
@@ -278,37 +253,13 @@ export function RoutingForm({ settings }: { settings: RoutingSettings }) {
           </div>
         ))}
         <div>
-          <button type="button" className={BUTTON} onClick={() => setRules((list) => [...list, { labels: '', keywords: '', service: targets[0] ?? '', others: {} }])}>
+          <button type="button" className={BTN} onClick={() => setRules((list) => [...list, { labels: [], keywords: [], service: targets[0] ?? '', others: {} }])}>
             Ajouter une règle
           </button>
         </div>
         <Errors messages={fieldErrors(save.error, 'rules')} />
       </fieldset>
-      <details
-        className="text-xs"
-        onToggle={(event) => {
-          if (event.currentTarget.open) setRaw(JSON.stringify(current(), null, 2))
-        }}
-      >
-        <summary className="cursor-pointer text-ink-muted">Édition avancée (JSON brut)</summary>
-        <textarea className={`${INPUT} mt-1 h-48 w-full font-mono`} aria-label="Routage JSON" value={raw} onChange={(event) => setRaw(event.target.value)} />
-        <div className="mt-1 flex items-center gap-2">
-          <button type="button" className={BUTTON} onClick={applyRaw}>
-            Appliquer au formulaire
-          </button>
-          {rawError === '' ? null : (
-            <span role="alert" className="text-rose-400">
-              {rawError}
-            </span>
-          )}
-        </div>
-      </details>
-      <div className="flex items-center gap-3">
-        <button type="submit" className="rounded bg-accent-strong px-3 py-1.5 font-medium text-white hover:bg-accent disabled:opacity-50" disabled={save.isPending}>
-          Enregistrer le routage
-        </button>
-        <SaveStatus error={save.error} saved={save.data} />
-      </div>
+      <SectionFooter dirty={dirty} pending={save.isPending} error={save.error} saved={save.data} onCancel={cancel} />
     </form>
   )
 }

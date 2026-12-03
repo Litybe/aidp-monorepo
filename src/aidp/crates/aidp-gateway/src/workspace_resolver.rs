@@ -152,7 +152,12 @@ fn resolve_path(
     project_paths: &[PathBuf],
     vault: Option<&Path>,
 ) -> Result<Workspace, ApiError> {
-    let roots = allowed_roots(std::env::var_os(ALLOWED_ROOTS_ENV), project_paths, vault);
+    let env_roots = std::env::var_os(ALLOWED_ROOTS_ENV)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            crate::general_settings::allowed_roots_joined(&crate::general_settings::stored())
+        });
+    let roots = allowed_roots(env_roots, project_paths, vault);
     check_path_allowed(raw, &roots).map(|path| Workspace {
         kind: WorkspaceKind::Path,
         path,

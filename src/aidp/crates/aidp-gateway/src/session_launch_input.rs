@@ -185,7 +185,10 @@ pub(super) fn resolve_cap(raw: Option<String>) -> u32 {
 /// Effective chain-depth cap: `AIDP_MAX_CHAIN_DEPTH` when parsable, else [`MAX_CHAIN_DEPTH`].
 /// Every chain bound must read this, never the bare constant.
 pub fn max_chain_depth() -> u32 {
-    resolve_cap(std::env::var(MAX_CHAIN_DEPTH_ENV).ok())
+    resolve_cap(std::env::var(MAX_CHAIN_DEPTH_ENV).ok().or_else(|| {
+        crate::general_settings::max_chain_depth(&crate::general_settings::stored())
+            .map(|depth| depth.to_string())
+    }))
 }
 
 /// The outcome of admitting (or refusing) a chained launch.

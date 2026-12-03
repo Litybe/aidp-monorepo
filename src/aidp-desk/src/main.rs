@@ -16,6 +16,7 @@ mod realtime;
 mod run_dialog;
 mod session_actions;
 mod session_status;
+mod settings_form;
 mod shell;
 mod shortcuts;
 mod shots;
