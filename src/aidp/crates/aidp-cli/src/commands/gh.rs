@@ -275,6 +275,7 @@ fn pr_policy_command(
         .policy
         .as_deref()
         .map(aidp_flows::policy::parse_policy);
+    let mut decisions = Default::default();
     let (decision, error) = match parsed {
         None => (
             PolicyDecision::undecided(PolicyCheck::Pass, TITLE_NO_POLICY),
@@ -287,6 +288,7 @@ fn pr_policy_command(
                     answer.answer().to_string(),
                 );
             }
+            decisions = policy.decisions.clone();
             (
                 aidp_flows::policy::evaluate(&policy, &inputs.facts, &policy.reviewer),
                 None,
@@ -302,6 +304,7 @@ fn pr_policy_command(
         path: inputs.policy_path,
         head_sha: inputs.head_sha,
         error,
+        decisions,
         decision,
     })?))
 }

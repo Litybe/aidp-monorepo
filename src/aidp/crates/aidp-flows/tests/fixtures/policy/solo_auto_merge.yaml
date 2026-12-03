@@ -8,3 +8,19 @@ rules:
   - purpose: "CI definition and aidp config stay a human decision."
     paths: [".github/**", ".aidp/**"]
     verdict: { claude: comments, seats: 1 }
+decisions:
+  format.bloquant: fix
+  format.majeur: fix
+  format.mineur: accept
+  criterion.bloquant: ask
+  criterion.majeur: ask
+  criterion.mineur: accept
+  animation.bloquant: ask
+  animation.majeur: ask
+  animation.mineur: accept
+  drawing.bloquant: ask
+  drawing.majeur: accept
+  drawing.mineur: accept
+  spec.bloquant: fix
+  spec.majeur: ask
+  spec.mineur: accept

@@ -11,7 +11,7 @@
 # (the last iteration only reviews). The fix is skipped when the review has no fixable_open item. `until` stops the loop
 # before `max` so that the blocked label and the business `fail` run (a loop ended by `max` alone escalates the run at once).
 # A review `done` with spec_issues (spec differs, not code) comments them on the issue, then `review.decide` applies
-# settings.decision_table (`spec.<severity>`): fix = unity-fix on them (fix_spec, limited to `fix_ids`), ask = the human step
+# the decision table of the approvals policy of the repository (`spec.<severity>`): fix = unity-fix on them (fix_spec, limited to `fix_ids`), ask = the human step
 # spec_approval (ok = unity-fix, ko = gaps kept), accept = gaps kept. Never blocked, it goes on to test.
 # Start with POST /api/tickets/:key/flow {"flow": "game-code"}; the ticket track (`bug` writes the repro test first) reaches the pipelines by itself.
 id: game-code
@@ -20,12 +20,6 @@ inputs:
   ticket: { required: true }
 settings:
   max_review_rounds: 2
-  # Decision table of review.decide for the spec_issues of the review (category `spec`): fix, ask (a human) or accept. A cell
-  # that is missing here asks.
-  decision_table:
-    spec.bloquant: fix
-    spec.majeur: ask
-    spec.mineur: accept
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
@@ -73,7 +67,7 @@ steps:
     kind: action
     use: review.decide
     phase: Revue
-    with: { findings: "{{ steps.review.outputs.spec_issues }}", category: spec, table: "{{ settings.decision_table }}", review: "{{ steps.review.outputs.verdict }}" }
+    with: { findings: "{{ steps.review.outputs.spec_issues }}", category: spec, review: "{{ steps.review.outputs.verdict }}" }
     when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
   - id: spec_approval
     kind: human

@@ -109,6 +109,19 @@ A classifier is an answer the caller gives; `aidp` runs none by itself.
 A classifier with no answer has no result: in a rule's `if` the check fails, in an `override` the
 reading stops there and the rule's own verdict applies.
 
+## decisions
+
+Optional top-level key: the decision table of `review.decide`, a flat map `"<category>.<severity>"` to `fix`, `ask` or `accept`.
+
+```yaml
+decisions:
+  format.bloquant: fix
+  drawing.majeur: accept
+  spec.majeur: ask
+```
+
+Any other value refuses the whole file (`decisions.<cell>: the value is one of fix, ask, accept`). A file without `decisions` stays valid. The section does not change the pull request verdict. `aidp gh pr-policy` prints it as `decisions` (empty when absent or when the file is refused). `review.decide` answers `ask` when there is no policy file, the file is refused, `decisions` is absent, a cell is missing or the read fails. The file is a protected file: a pull request that changes the table never auto-merges.
+
 ## In a flow
 
 The `approvals.check` action runs the command on the run's pull request. `gh.merge` into the default

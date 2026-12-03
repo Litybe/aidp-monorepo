@@ -1,4 +1,4 @@
-use super::decide;
+use super::decide as decide_with;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -20,14 +20,20 @@ const ART_TABLE: &[(&str, &str)] = &[
     ("spec.mineur", "accept"),
 ];
 
-fn with_findings(findings: Value) -> BTreeMap<String, Value> {
-    let table: serde_json::Map<String, Value> = ART_TABLE
+fn art_table() -> BTreeMap<String, String> {
+    ART_TABLE
         .iter()
-        .map(|(cell, action)| (cell.to_string(), json!(action)))
-        .collect();
+        .map(|(cell, action)| (cell.to_string(), action.to_string()))
+        .collect()
+}
+
+fn decide(with: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    decide_with(with, &art_table())
+}
+
+fn with_findings(findings: Value) -> BTreeMap<String, Value> {
     BTreeMap::from([
         ("findings".to_string(), findings),
-        ("table".to_string(), Value::Object(table)),
         ("review".to_string(), json!("need-fix")),
     ])
 }
@@ -122,4 +128,21 @@ fn a_findings_file_is_read_and_a_missing_one_asks() {
     let outputs = decide(&with_findings(json!(missing.to_string_lossy())));
     assert_eq!(output(&outputs, "action"), "ask");
     assert_eq!(output(&outputs, "review"), "need-fix");
+}
+
+#[test]
+fn no_policy_table_asks_for_every_finding() {
+    let with = with_findings(json!([finding("A1", "drawing", "mineur")]));
+    let outputs = decide_with(&with, &BTreeMap::new());
+    assert_eq!(output(&outputs, "action"), "ask");
+    assert_eq!(output(&outputs, "review"), "need-fix");
+}
+
+#[test]
+fn a_failed_policy_read_gives_an_empty_table() {
+    assert!(super::table_of(aidp_flows::ActionOutcome::TechnicalError("x".into())).is_empty());
+    assert!(super::table_of(aidp_flows::ActionOutcome::Ok(BTreeMap::new())).is_empty());
+    let cells = BTreeMap::from([("decisions".to_string(), json!({ "spec.mineur": "accept" }))]);
+    let table = super::table_of(aidp_flows::ActionOutcome::Ok(cells));
+    assert_eq!(table["spec.mineur"], "accept");
 }

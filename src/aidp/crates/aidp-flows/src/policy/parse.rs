@@ -4,18 +4,20 @@
 use super::condition::parse_condition;
 use crate::models::constants::ai_reviewer::LEGACY_KEY_CLAUDE;
 use crate::models::constants::policy::{
-    AI_REVIEWER_KEYS, KEY_AI_REVIEW, KEY_AI_REVIEWER, KEY_CODE_REVIEW_CHECK, KEY_COUNT,
-    KEY_DIFF_CHECK, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_LOGINS, KEY_MODE, KEY_NAME, KEY_NESTED,
-    KEY_OVERRIDE, KEY_PATHS, KEY_PURPOSE, KEY_RULES, KEY_RUN, KEY_SEATS, KEY_USE, KEY_VERDICT,
-    KEY_VERSION, LOCAL_REFERENCE_PREFIX, MAX_SEATS, MAX_SEAT_SETS, NEGATION_PREFIX, NESTED_VALUES,
-    OVERRIDE_EFFECT_KEYS, OVERRIDE_KEYS, PATH_SEPARATOR, PEOPLE_HUMANS, POLICY_VERSION,
-    RULE_EFFECT_KEYS, RULE_KEYS, RUN_VALUES, SEAT_SET_KEYS, TOP_LEVEL_KEYS, VERDICT_KEYS,
+    AI_REVIEWER_KEYS, DECISION_VALUES, KEY_AI_REVIEW, KEY_AI_REVIEWER, KEY_CODE_REVIEW_CHECK,
+    KEY_COUNT, KEY_DECISIONS, KEY_DIFF_CHECK, KEY_FROM, KEY_IF, KEY_LOCALS, KEY_LOGINS, KEY_MODE,
+    KEY_NAME, KEY_NESTED, KEY_OVERRIDE, KEY_PATHS, KEY_PURPOSE, KEY_RULES, KEY_RUN, KEY_SEATS,
+    KEY_USE, KEY_VERDICT, KEY_VERSION, LOCAL_REFERENCE_PREFIX, MAX_SEATS, MAX_SEAT_SETS,
+    NEGATION_PREFIX, NESTED_VALUES, OVERRIDE_EFFECT_KEYS, OVERRIDE_KEYS, PATH_SEPARATOR,
+    PEOPLE_HUMANS, POLICY_VERSION, RULE_EFFECT_KEYS, RULE_KEYS, RUN_VALUES, SEAT_SET_KEYS,
+    TOP_LEVEL_KEYS, VERDICT_KEYS,
 };
 use crate::models::enums::{AiReviewVerdict, PolicyCondition, PolicyError, PolicyMode};
 use crate::models::{
     AiReviewer, ApprovalPolicy, PolicyAccount, PolicyOverride, PolicyRule, PolicyVerdict, SeatSet,
 };
 use serde_yaml::{Mapping, Value};
+use std::collections::BTreeMap;
 
 const ROOT: &str = "policy";
 const MAX_LOCAL_DEPTH: usize = 8;
@@ -381,6 +383,31 @@ fn ai_reviewer(map: &Mapping) -> Result<AiReviewer, PolicyError> {
     })
 }
 
+/// Reads the optional `decisions` table: every value is one of [`DECISION_VALUES`].
+fn decisions(map: &Mapping) -> Result<BTreeMap<String, String>, PolicyError> {
+    let Some(found) = map.get(KEY_DECISIONS) else {
+        return Ok(BTreeMap::new());
+    };
+    mapping(found, KEY_DECISIONS)?
+        .iter()
+        .map(|(cell, action)| {
+            let cell = cell
+                .as_str()
+                .ok_or_else(|| invalid(KEY_DECISIONS, "keys are plain text"))?;
+            let at = format!("{KEY_DECISIONS}.{cell}");
+            match action.as_str() {
+                Some(value) if DECISION_VALUES.contains(&value) => {
+                    Ok((cell.to_string(), value.to_string()))
+                }
+                _ => Err(invalid(
+                    &at,
+                    format!("the value is one of {}", DECISION_VALUES.join(", ")),
+                )),
+            }
+        })
+        .collect()
+}
+
 /// Parses the text of a policy file, or says why the file is refused.
 pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
     let document: Value =
@@ -394,6 +421,7 @@ pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
     one_of(map, KEY_RUN, &RUN_VALUES, ROOT)?;
     let file_mode = mode(map, PolicyMode::default(), ROOT)?;
     let reviewer = ai_reviewer(map)?;
+    let decisions = decisions(map)?;
     let empty = Mapping::new();
     let locals = match map.get(KEY_LOCALS) {
         Some(found) => mapping(found, KEY_LOCALS)?,
@@ -415,6 +443,7 @@ pub fn parse_policy(text: &str) -> Result<ApprovalPolicy, PolicyError> {
         mode: file_mode,
         rules,
         reviewer,
+        decisions,
     })
 }
 

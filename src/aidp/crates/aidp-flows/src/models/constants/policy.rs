@@ -29,8 +29,9 @@ pub const KEY_LOGINS: &str = "logins";
 pub const KEY_NAME: &str = "name";
 pub const KEY_CODE_REVIEW_CHECK: &str = "code_review_check";
 pub const KEY_DIFF_CHECK: &str = "diff_check";
+pub const KEY_DECISIONS: &str = "decisions";
 
-pub const TOP_LEVEL_KEYS: [&str; 7] = [
+pub const TOP_LEVEL_KEYS: [&str; 8] = [
     KEY_VERSION,
     KEY_RULES,
     KEY_MODE,
@@ -38,6 +39,7 @@ pub const TOP_LEVEL_KEYS: [&str; 7] = [
     KEY_RUN,
     KEY_LOCALS,
     KEY_AI_REVIEWER,
+    KEY_DECISIONS,
 ];
 pub const AI_REVIEWER_KEYS: [&str; 4] =
     [KEY_LOGINS, KEY_NAME, KEY_CODE_REVIEW_CHECK, KEY_DIFF_CHECK];
@@ -71,6 +73,8 @@ pub const VERDICT_KEYS: [&str; 4] = [KEY_AI_REVIEW, LEGACY_KEY_CLAUDE, KEY_SEATS
 pub const SEAT_SET_KEYS: [&str; 2] = [KEY_COUNT, KEY_FROM];
 pub const NESTED_VALUES: [&str; 2] = ["overwrite", "inherit"];
 pub const RUN_VALUES: [&str; 2] = ["sequential", "parallel"];
+/// Values of a cell of `decisions`: what to do with a review finding.
+pub const DECISION_VALUES: [&str; 3] = ["fix", "ask", "accept"];
 
 pub const MAX_SEATS: u64 = 16;
 pub const MAX_SEAT_SETS: usize = 8;

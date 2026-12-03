@@ -2,7 +2,7 @@
 # The bug issue is a sub-issue of its parent, carries the labels `bug` and `bug:art` (routing.yaml: `pixelhood-bug-art`) and a body marker
 # `<!-- aidp:bug parent=<n> base=feat/GH-<n> -->` that gives the mirror its base branch. Claim, worktree and branch (`fix/GH-<bug>`,
 # created from `origin/feat/GH-<parent>`, never from the default branch), art-produce (the bug report is the demand),
-# devil's advocate art-review <-> art-fix loop; `review.decide` applies the decision table of settings.decision_table to each review (fix on its own, human step fix_approval, or accept the defects). The PR of the bug targets `feat/GH-<parent>`, never `main` (the pipelines read the
+# devil's advocate art-review <-> art-fix loop; `review.decide` applies the decision table of the approvals policy of the repository (`decisions` in .aidp/approvals.yml) to each review (fix on its own, human step fix_approval, or accept the defects). The PR of the bug targets `feat/GH-<parent>`, never `main` (the pipelines read the
 # `base_branch` input the daemon takes from the ticket).
 # MERGE: a merge into the default branch is validated by a human, a bug PR into its parent branch is not. `art-meta` (missing Unity .meta, pushed on the PR branch), `gh.pr_ready`, label `awaiting-merge`, then the human step
 # `merge_approval` (only when the ticket's base is `main`/`master` or absent; a bug PR into `feat/GH-<parent>` merges with no human), then `gh.merge` merges the PR into `feat/GH-<parent>` (`gh.merge` keeps its head check and its merge gate: a red gate or a moved head escalates the step). A loop that runs out of
@@ -19,22 +19,6 @@ inputs:
   ticket: { required: true }
 settings:
   max_merge_rounds: 2
-  # Decision table of review.decide: `<category>.<severity>` of an art-review finding gives `fix` (art-fix on its own),
-  # `ask` (the human step fix_approval) or `accept` (the defect stays, no fix). The most cautious finding wins (ask, fix, accept);
-  # a cell that is missing here asks.
-  decision_table:
-    format.bloquant: fix
-    format.majeur: fix
-    format.mineur: accept
-    criterion.bloquant: ask
-    criterion.majeur: ask
-    criterion.mineur: accept
-    animation.bloquant: ask
-    animation.majeur: ask
-    animation.mineur: accept
-    drawing.bloquant: ask
-    drawing.majeur: accept
-    drawing.mineur: accept
   max_review_rounds: 2
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
@@ -70,14 +54,14 @@ steps:
         with: { body: "review.md", body_dir: "{{ steps.review.outputs.runDir }}" }
         when: "steps.review.outputs.verdict == 'need-fix'"
         on_error: warn
-      # The decision table (settings.decision_table) is applied by code, not by an agent: action fix = art-fix on the findings it
+      # The decision table (`decisions` of the approvals policy of the repository) is applied by code, not by an agent: action fix = art-fix on the findings it
       # names (fix_ids), ask = a human reads the review (review.md on the PR, previews in the review run dir) and decides,
       # accept = the defects stay and the loop ends. `review` is the verdict the approvals policy reads: done when every
       # finding is accepted.
       - id: decide
         kind: action
         use: review.decide
-        with: { findings: "{{ steps.review.outputs.findings }}", table: "{{ settings.decision_table }}", review: "{{ steps.review.outputs.verdict }}" }
+        with: { findings: "{{ steps.review.outputs.findings }}", review: "{{ steps.review.outputs.verdict }}" }
       - id: fix_approval
         kind: human
         choices: [ok, ko]

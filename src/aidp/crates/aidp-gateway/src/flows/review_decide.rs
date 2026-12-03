@@ -1,7 +1,9 @@
 //! `review.decide`: the decision table applied to the findings of a review, without an agent.
 
-use super::registry::{ActionContext, FlowAction};
-use crate::models::constants::flow_actions::{REVIEW_VERDICT_DONE, WITH_REVIEW};
+use super::registry::{ActionContext, FlowAction, SubprocessAction};
+use crate::models::constants::flow_actions::{
+    PLACEHOLDER_PR_ARG, REVIEW_VERDICT_DONE, VERB_GH, VERB_GH_PR_POLICY, WITH_REVIEW,
+};
 use crate::models::constants::review_decide::*;
 use crate::models::enums::ReviewDecision;
 use aidp_flows::ActionOutcome;
@@ -12,13 +14,44 @@ use std::collections::BTreeMap;
 #[path = "../../tests/unit/review_decide_tests.rs"]
 mod tests;
 
-/// `review.decide`: `with.findings` (a list, or the path of a findings file), `with.table`, `with.category`
-/// (for findings without one) and `with.review` (the verdict). Outputs `action`, `fix_ids` and `review`.
+/// `review.decide`: `with.findings` (a list, or the path of a findings file), `with.category`
+/// (for findings without one) and `with.review` (the verdict). The table is the `decisions` section of the
+/// approvals policy of the repository, read through `aidp gh pr-policy` on the run's pull request (a few `gh`
+/// calls per run of the action, no cache); any failure to read it gives an empty table, so everything asks.
+/// Outputs `action`, `fix_ids` and `review`.
 pub struct ReviewDecideAction;
 
+impl ReviewDecideAction {
+    fn command() -> SubprocessAction {
+        SubprocessAction::new([VERB_GH, VERB_GH_PR_POLICY, PLACEHOLDER_PR_ARG])
+    }
+}
+
+/// The table of the `pr-policy` outputs; empty when the read failed or the policy has none.
+fn table_of(outcome: ActionOutcome) -> BTreeMap<String, String> {
+    let ActionOutcome::Ok(outputs) = outcome else {
+        return BTreeMap::new();
+    };
+    outputs
+        .get(POLICY_DECISIONS_KEY)
+        .and_then(Value::as_object)
+        .map(|cells| {
+            cells
+                .iter()
+                .filter_map(|(cell, action)| Some((cell.clone(), action.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 impl FlowAction for ReviewDecideAction {
-    fn run(&self, _context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
-        ActionOutcome::Ok(decide(with))
+    fn placeholders(&self) -> Vec<String> {
+        Self::command().placeholders()
+    }
+
+    fn run(&self, context: &ActionContext<'_>, with: &BTreeMap<String, Value>) -> ActionOutcome {
+        let table = table_of(Self::command().run(context, with));
+        ActionOutcome::Ok(decide(with, &table))
     }
 }
 
@@ -40,7 +73,11 @@ fn text_of<'a>(finding: &'a Value, key: &str) -> Option<&'a str> {
     finding.get(key).and_then(Value::as_str)
 }
 
-fn decision_of(finding: &Value, with: &BTreeMap<String, Value>) -> ReviewDecision {
+fn decision_of(
+    finding: &Value,
+    with: &BTreeMap<String, Value>,
+    table: &BTreeMap<String, String>,
+) -> ReviewDecision {
     let category = text_of(finding, FINDING_CATEGORY_KEY)
         .or_else(|| with.get(WITH_DEFAULT_CATEGORY).and_then(Value::as_str));
     let severity = text_of(finding, FINDING_SEVERITY_KEY);
@@ -48,10 +85,9 @@ fn decision_of(finding: &Value, with: &BTreeMap<String, Value>) -> ReviewDecisio
         return ReviewDecision::Ask;
     };
     let cell = format!("{category}{TABLE_KEY_SEPARATOR}{severity}");
-    with.get(WITH_TABLE)
-        .and_then(|table| table.get(&cell))
-        .and_then(Value::as_str)
-        .and_then(ReviewDecision::parse)
+    table
+        .get(&cell)
+        .and_then(|action| ReviewDecision::parse(action))
         .unwrap_or(ReviewDecision::Ask)
 }
 
@@ -65,7 +101,10 @@ fn id_of(finding: &Value) -> Option<String> {
 
 /// The most cautious decision of the findings; any unreadable input asks. The `review` output is
 /// `done` when every finding is accepted, else the verdict given.
-pub fn decide(with: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+pub fn decide(
+    with: &BTreeMap<String, Value>,
+    table: &BTreeMap<String, String>,
+) -> BTreeMap<String, Value> {
     let verdict = with
         .get(WITH_REVIEW)
         .and_then(Value::as_str)
@@ -75,7 +114,7 @@ pub fn decide(with: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
         Some(findings) => {
             let decisions: Vec<ReviewDecision> = findings
                 .iter()
-                .map(|finding| decision_of(finding, with))
+                .map(|finding| decision_of(finding, with, table))
                 .collect();
             let action = decisions
                 .iter()
@@ -89,7 +128,11 @@ pub fn decide(with: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
                 .filter_map(|(finding, _)| id_of(finding))
                 .collect();
             let all_accepted = action == ReviewDecision::Accept && !findings.is_empty();
-            let review = if all_accepted { REVIEW_VERDICT_DONE } else { verdict };
+            let review = if all_accepted {
+                REVIEW_VERDICT_DONE
+            } else {
+                verdict
+            };
             (action, fix_ids, review)
         }
     };

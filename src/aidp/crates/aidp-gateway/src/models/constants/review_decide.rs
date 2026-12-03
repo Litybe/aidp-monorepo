@@ -3,8 +3,8 @@
 pub const ACTION_REVIEW_DECIDE: &str = "review.decide";
 /// `with` key: the findings, a list or the path of a findings file holding a `findings` list.
 pub const WITH_FINDINGS: &str = "findings";
-/// `with` key: the decision table, a map `<category>.<severity>` to `fix`, `ask` or `accept`.
-pub const WITH_TABLE: &str = "table";
+/// Output key of `aidp gh pr-policy` holding the decision table, a map `<category>.<severity>` to `fix`, `ask` or `accept`.
+pub const POLICY_DECISIONS_KEY: &str = "decisions";
 /// `with` key: the category of the findings that carry none (`spec` for the spec issues).
 pub const WITH_DEFAULT_CATEGORY: &str = "category";
 pub const OUTPUT_ACTION: &str = "action";

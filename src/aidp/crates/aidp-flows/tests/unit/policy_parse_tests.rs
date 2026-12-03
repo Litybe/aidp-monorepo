@@ -5,6 +5,7 @@ const LOCALS: &str = include_str!("../fixtures/policy/locals.yaml");
 const OUTSIDER: &str = include_str!("../fixtures/policy/outsider.yaml");
 const RULE_OBSERVE: &str = include_str!("../fixtures/policy/rule_observe.yaml");
 const REVIEWER_POLICY: &str = include_str!("../fixtures/policy/reviewer.yaml");
+const SOLO_AUTO_MERGE: &str = include_str!("../fixtures/policy/solo_auto_merge.yaml");
 const NEUTRAL: &str = include_str!("../fixtures/policy/neutral.yaml");
 const BOTH_KEYS: &str = "rules[0].verdict: `ai_review` and `claude` are one key: write only one";
 const SEATS_BESIDE_BLOCKS_NEUTRAL: &str =
@@ -298,4 +299,35 @@ fn a_bad_reviewer_block_refuses_the_whole_policy_and_names_the_key() {
             .to_string();
         assert!(error.contains(expected), "{block}: {error}");
     }
+}
+
+#[test]
+fn the_decisions_table_is_read_from_the_fixture() {
+    let policy = parse_policy(SOLO_AUTO_MERGE).expect("fixture parses");
+    assert_eq!(policy.decisions.len(), 15);
+    assert_eq!(policy.decisions["format.bloquant"], "fix");
+    assert_eq!(policy.decisions["drawing.majeur"], "accept");
+    assert_eq!(policy.decisions["spec.majeur"], "ask");
+}
+
+#[test]
+fn a_bad_decision_value_refuses_the_file() {
+    let text = format!(
+        "{HEADER}{RULE}decisions:
+  format.bloquant: maybe
+"
+    );
+    let error = parse_policy(&text).expect_err("policy is refused");
+    assert_eq!(
+        error.to_string(),
+        "decisions.format.bloquant: the value is one of fix, ask, accept"
+    );
+}
+
+#[test]
+fn a_policy_without_decisions_has_an_empty_table() {
+    assert!(parse_policy(STARTER)
+        .expect("starter parses")
+        .decisions
+        .is_empty());
 }
