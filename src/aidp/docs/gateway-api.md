@@ -725,7 +725,8 @@ The reason is the `reason` field of the queue entry.
 ### `PUT /api/projects/:id`
 
 Sets the test checkout of a project: body `{ "testCheckout": "<absolute path>" }`; `null` or a blank string clears it.
-Answers `200` with the project, `400` for a relative path or a non-string value, `404` for an unknown project.
+Body `{ "path": "<absolute path>" }` moves the project to another existing directory (id and name kept; a path another project has is refused); both fields may be sent together.
+Answers `200` with the project, `400` for a relative, missing or taken path or a non-string value, `404` for an unknown project.
 A project with a `testCheckout` lists it in `GET /api/projects` (`"testCheckout": "C:/UNITY_PROJECT"`); without one the
 field is absent. `workspace: project` flows (the test lane), their sessions and `GET /api/unity/status` use it instead
 of `path`. CLI: `aidp gateway projects test-checkout <id> <path>`, `aidp gateway projects test-checkout <id> --clear`.
