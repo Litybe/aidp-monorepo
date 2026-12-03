@@ -66,6 +66,8 @@ const HTTP_OK: u16 = 200;
 const KEY_PROVIDER: &str = "provider";
 const BODY_TEST_CHECKOUT: &str = "testCheckout";
 const TEST_CHECKOUT_NOT_STRING: &str = "testCheckout must be a string or null";
+const BODY_PATH: &str = "path";
+const PATH_NOT_STRING: &str = "path must be a string";
 /// Segment of `POST /api/projects/discover`.
 const DISCOVER_SEGMENT: &str = "discover";
 /// Body key listing the folders `discover` scans; the parents of the registered checkouts when absent.
@@ -1065,6 +1067,12 @@ fn serve_locked(
     automations.set_launcher(launcher.clone());
     automations.start_threads(shutdown.clone());
     crate::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
+    let warm_sessions = sessions.clone();
+    std::thread::spawn(move || {
+        for provider in warm_sessions.providers() {
+            provider.list_all_external_sessions();
+        }
+    });
     let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
     let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
         config.vault_root.clone(),
@@ -1513,8 +1521,12 @@ pub fn serve(
         }
     }
     log_max_inflight_requests_override();
-    let allowed_origins =
+    let mut allowed_origins =
         parse_allowed_origins(&std::env::var(ENV_ALLOWED_ORIGINS).unwrap_or_default());
+    if allowed_origins.is_empty() {
+        allowed_origins =
+            crate::general_settings::allowed_origins(&crate::general_settings::stored());
+    }
     if allowed_origins.is_empty() {
         info!(
             "AIDP_ALLOWED_ORIGINS not set — only the daemon's own origins (loopback, plus the LAN address when bound off-loopback; port {port}) may send mutating requests with an Origin; set it to also allow a dev server such as http://127.0.0.1:5173"
@@ -3224,6 +3236,9 @@ fn route(
     {
         return Ok(Reply::Json(status, reply));
     }
+    if let Some((status, reply)) = crate::general_settings::handle(m, path, &body) {
+        return Ok(Reply::Json(status, reply));
+    }
     if let Some((status, reply)) = crate::settings_routes::handle(app, m, path, &body) {
         return Ok(Reply::Json(status, reply));
     }
@@ -3565,7 +3580,11 @@ fn route(
                 Ok(name) => name,
                 Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
             };
-            let plan = match crate::github_repos::plan_clone(&app.projects.parent_roots(), name) {
+            let config = crate::provider_config_file::config_file()
+                .and_then(|file| crate::provider_config_file::load_document(&file).ok())
+                .unwrap_or_default();
+            let roots = crate::github_repos::clone_roots(&config, app.projects.parent_roots());
+            let plan = match crate::github_repos::plan_clone(&roots, name) {
                 Ok(plan) => plan,
                 Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
             };
@@ -3636,21 +3655,30 @@ fn route(
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Put | Method::Patch, ["projects", id]) => {
-            if let Some(value) = body.get(BODY_TEST_CHECKOUT) {
-                let path = value.as_str();
-                if !value.is_null() && path.is_none() {
-                    return Ok(err(HTTP_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+            let new_path = body.get(BODY_PATH);
+            if new_path.is_some_and(|value| !value.is_string()) {
+                return Ok(err(HTTP_BAD_REQUEST, PATH_NOT_STRING));
+            }
+            let checkout = body.get(BODY_TEST_CHECKOUT);
+            if checkout.is_some_and(|value| !value.is_null() && !value.is_string()) {
+                return Ok(err(HTTP_BAD_REQUEST, TEST_CHECKOUT_NOT_STRING));
+            }
+            let mut updated = app.projects.get(id);
+            if let Some(path) = new_path.and_then(Value::as_str) {
+                match app.projects.set_path(id, path) {
+                    Ok(project) => updated = project,
+                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
                 }
-                match app.projects.set_test_checkout(id, path) {
-                    Ok(Some(project)) => Reply::Json(HTTP_OK, json!(project)),
-                    Ok(None) => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-                    Err(message) => err(HTTP_BAD_REQUEST, message),
+            }
+            if let Some(value) = checkout {
+                match app.projects.set_test_checkout(id, value.as_str()) {
+                    Ok(project) => updated = project,
+                    Err(message) => return Ok(err(HTTP_BAD_REQUEST, message)),
                 }
-            } else {
-                match app.projects.get(id) {
-                    Some(project) => Reply::Json(HTTP_OK, json!(project)),
-                    None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
-                }
+            }
+            match updated {
+                Some(project) => Reply::Json(HTTP_OK, json!(project)),
+                None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
             }
         }
         (Method::Delete, ["projects", id]) => {
@@ -3762,6 +3790,19 @@ fn route(
                     key,
                     &all
                 )),
+            )
+        }
+        (Method::Get, ["usage", "provider-quotas"]) => {
+            let config = match aidp_core::vault::home_dir() {
+                Some(home) => match aidp_agents::ProvidersConfig::load(&home) {
+                    Ok(config) => config,
+                    Err(error) => return Ok(err(HTTP_INTERNAL_ERROR, error)),
+                },
+                None => Default::default(),
+            };
+            Reply::Json(
+                HTTP_OK,
+                json!({ "providers": crate::provider_quotas::provider_quotas(&config) }),
             )
         }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(

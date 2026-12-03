@@ -14,6 +14,14 @@ use std::time::{Duration, Instant};
 
 /// Data older than this is refetched on its next `get`.
 const STALE_AFTER: Duration = Duration::from_secs(60);
+/// Keys that change rarely and are slow to build keep their data longer (refresh button and SSE still invalidate).
+fn stale_after(key: &str) -> Duration {
+    if key == "claude-sessions" {
+        Duration::from_secs(300)
+    } else {
+        STALE_AFTER
+    }
+}
 /// A key fetched more recently than this is not refetched on invalidation yet (coalesces SSE bursts).
 const MIN_REFETCH_INTERVAL: Duration = Duration::from_secs(2);
 /// An entry nobody read for this long is dropped.
@@ -123,7 +131,7 @@ impl Store {
             return false;
         }
         if (e.value.is_none() && e.error.is_none())
-            || e.fetched.is_some_and(|t| t.elapsed() > STALE_AFTER)
+            || e.fetched.is_some_and(|t| t.elapsed() > stale_after(key))
         {
             return true;
         }

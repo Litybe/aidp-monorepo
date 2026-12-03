@@ -6,7 +6,26 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const TRACKS: [&str; 4] = ["quick", "standard", "deep", "bug"];
 pub const ROUTES: [&str; 5] = ["code", "art", "map", "doc", "audio"];
-pub const MODEL_IDS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+pub const MODEL_IDS: [&str; 4] = ["low", "medium", "high", "fabulous"];
+
+/// Display label of a model tier (with its Claude alias); other ids unchanged.
+pub fn tier_label(id: &str) -> String {
+    match claude_alias(id) {
+        Some(a) => format!("{id} ({})", a[..1].to_uppercase() + &a[1..]),
+        None => id.to_string(),
+    }
+}
+
+/// Claude alias a tier falls back to on the builtin claude provider.
+pub fn claude_alias(tier: &str) -> Option<&'static str> {
+    match tier {
+        "low" => Some("haiku"),
+        "medium" => Some("sonnet"),
+        "high" => Some("opus"),
+        "fabulous" => Some("fable"),
+        _ => None,
+    }
+}
 pub const STAGE_IDS: [&str; 16] = [
     "prepare",
     "plan",
@@ -111,15 +130,6 @@ impl RuleDraft {
             }
         }
         json!({ "match": m, "service": self.service.trim() })
-    }
-
-    /// Adds a known label once (the "+ label" select).
-    pub fn add_label(&mut self, label: &str) {
-        let mut l = to_list(&self.labels);
-        if !l.iter().any(|x| x == label) {
-            l.push(label.into());
-            self.labels = l.join(", ");
-        }
     }
 }
 
@@ -518,7 +528,7 @@ mod tests {
         let mut m = ModelPolicy::new();
         m.entry("code".into())
             .or_default()
-            .insert("plan".into(), "opus".into());
+            .insert("plan".into(), "high".into());
         m.entry("code".into())
             .or_default()
             .insert("fix".into(), String::new());

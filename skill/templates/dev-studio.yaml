@@ -58,7 +58,7 @@ stages:
   # Cut the feature branch off an up-to-date default branch first, so every
   # later stage's writes, commits and the PR land on feat/<feature>.
   - name: prepare_branch
-    model: haiku   # delibere : setup de branche mecanique, aucun raisonnement - haiku suffit
+    model: low   # delibere : setup de branche mecanique, aucun raisonnement - haiku suffit
     agent: executor
     inputs:
       branch: "feat/{{ feature }}"
@@ -88,7 +88,7 @@ stages:
   # `needs` on `knowledge`, so both run in one parallel() block.
   - name: read_front
     agent: analyzer
-    model: haiku   # delibere : lecture ciblee, pas de synthese - haiku suffit
+    model: low   # delibere : lecture ciblee, pas de synthese - haiku suffit
     skills: [graphify]
     needs: [prepare_branch]
     inputs:
@@ -108,7 +108,7 @@ stages:
   # Synthesis: one context note the plan is written from.
   - name: discover
     agent: analyzer
-    model: haiku   # delibere : fusion de deux lectures courtes - haiku suffit
+    model: low   # delibere : fusion de deux lectures courtes - haiku suffit
     needs: [knowledge, read_front]
     inputs:
       knowledge_context: "{{ stages.knowledge.outputs.knowledge_context }}"
@@ -213,7 +213,7 @@ stages:
     when: "{{ stages.review.outputs.findings.has_blocking_findings }}"
     max_iterations: "{{ settings.max_correction_iterations }}"
     body:
-      - { name: replan, agent: planner, model: sonnet, with: { mode: correction }, inputs: { findings: "{{ stages.review.outputs.findings }}" } }   # delibere : une reprise de plan est un delta, pas une conception - opus serait surpaye
+      - { name: replan, agent: planner, model: medium, with: { mode: correction }, inputs: { findings: "{{ stages.review.outputs.findings }}" } }   # delibere : une reprise de plan est un delta, pas une conception - opus serait surpaye
       # A failing check in the findings is fixed here, even one that also fails
       # on the default branch: the run has no other place to fix it. Still red
       # after the fix: reply `needs_review` naming the checks; the loop's
@@ -226,7 +226,7 @@ stages:
     policy:
       - "Open the PR with `rtk aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
     agent: executor
-    model: haiku   # delibere : commit et ouverture de PR, mecanique - haiku suffit
+    model: low   # delibere : commit et ouverture de PR, mecanique - haiku suffit
     needs: [verify, review]
     inputs:
       pr_draft: "{{ settings.pr_draft }}"

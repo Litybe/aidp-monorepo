@@ -238,7 +238,11 @@ pub(crate) fn delegated_launch(
         persona: persona
             .filter(|text| !text.trim().is_empty())
             .map(str::to_string),
-        model: Some(resolved.model.unwrap_or_else(|| tier.to_string())),
+        model: Some(
+            resolved
+                .model
+                .unwrap_or_else(|| aidp_agents::claude_alias(tier)),
+        ),
         permission_mode: mode,
         headless: true,
         ..AgentSpec::default()

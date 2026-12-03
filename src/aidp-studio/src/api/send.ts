@@ -53,7 +53,7 @@ function pushEntry(entry: unknown, fields: FieldError[], general: string[]): voi
   const record = entry as Record<string, unknown>
   const message = typeof record['message'] === 'string' ? record['message'] : typeof record['error'] === 'string' ? record['error'] : null
   if (message === null) return
-  const path = [record['field'], record['path'], record['pointer']].find((value) => typeof value === 'string' && value !== '')
+  const path = [record['field'], record['path'], record['pointer'], record['key']].find((value) => typeof value === 'string' && value !== '')
   if (typeof path === 'string') fields.push({ path: normalizePath(path), message })
   else general.push(message)
 }
@@ -66,7 +66,7 @@ export function parseValidationBody(body: unknown): { fields: FieldError[]; gene
   if (typeof body === 'object' && body !== null) {
     const record = body as Record<string, unknown>
     if (typeof record['error'] === 'string') message = record['error']
-    const list = record['errors'] ?? record['details']
+    const list = record['errors'] ?? record['details'] ?? record['issues']
     if (Array.isArray(list)) {
       for (const entry of list) pushEntry(entry, fields, general)
     } else if (typeof list === 'object' && list !== null) {

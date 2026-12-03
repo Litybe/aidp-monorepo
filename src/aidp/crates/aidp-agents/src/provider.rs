@@ -11,6 +11,7 @@ use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
+use crate::models::provider_quota::QuotaReport;
 use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
@@ -115,6 +116,11 @@ pub trait AgentProvider: Send + Sync {
     /// Where this provider keeps agents, commands, skills, settings and transcripts under the user home.
     fn layout(&self) -> ProviderLayout {
         ProviderLayout::default()
+    }
+
+    /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
+    fn quota(&self) -> Option<QuotaReport> {
+        None
     }
 
     /// Runs one prompt to completion and returns the reply text.

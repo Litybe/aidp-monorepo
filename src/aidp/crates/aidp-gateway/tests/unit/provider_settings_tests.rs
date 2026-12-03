@@ -65,8 +65,8 @@ fn claude_comes_first_without_an_entry_and_the_others_follow_by_id() {
     assert!(view.providers[0].builtin);
     assert_eq!(view.providers[0].runner, Some(ProviderRunner::Claude));
     assert!(!view.providers[1].builtin);
-    assert_eq!(view.tiers, ["fable", "opus", "sonnet", "haiku"]);
-    assert_eq!(view.runners, ["claude", "gemini"]);
+    assert_eq!(view.tiers, ["low", "medium", "high", "fabulous"]);
+    assert_eq!(view.runners, ["claude", "gemini", "antigravity"]);
     assert!(view.secrets_writable);
     assert_eq!(view.default.as_deref(), Some("claude"));
 }

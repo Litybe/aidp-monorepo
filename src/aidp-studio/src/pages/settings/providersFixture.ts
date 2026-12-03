@@ -4,8 +4,8 @@ import type { ProviderSettings } from '../../api/types/providers'
 export function providersView(overrides: Partial<ProviderSettings> = {}): ProviderSettings {
   return {
     default: 'claude',
-    tiers: ['fable', 'opus', 'sonnet', 'haiku'],
-    runners: ['claude', 'gemini'],
+    tiers: ['fabulous', 'high', 'medium', 'low'],
+    runners: ['claude', 'gemini', 'antigravity'],
     providers: [
       { id: 'claude', builtin: true, runner: 'claude', program: null, args: [], models: {}, env: [], envFrom: [], unenforcedRules: 'refuse', onSubscription: true, found: true, version: '2.1.332 (Claude Code)', cooldownUntil: null, unavailableReason: null },
       {
@@ -14,7 +14,7 @@ export function providersView(overrides: Partial<ProviderSettings> = {}): Provid
         runner: 'claude',
         program: null,
         args: [],
-        models: { sonnet: 'auto:coding' },
+        models: { medium: 'auto:coding' },
         env: [
           { name: 'ANTHROPIC_AUTH_TOKEN', secret: true, set: true, value: null },
           { name: 'ANTHROPIC_BASE_URL', secret: false, set: true, value: 'http://127.0.0.1:4000' },

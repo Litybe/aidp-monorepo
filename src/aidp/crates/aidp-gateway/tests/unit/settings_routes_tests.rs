@@ -317,7 +317,7 @@ fn the_model_policy_is_read_replaced_and_dropped() {
     );
     assert_eq!(
         read_back["tiers"],
-        json!(["haiku", "sonnet", "opus", "fable"])
+        json!(["low", "medium", "high", "fabulous"])
     );
     assert!(read_back["stages"]
         .as_array()
@@ -328,7 +328,7 @@ fn the_model_policy_is_read_replaced_and_dropped() {
     let (reply, changed) = write(vault.path(), SettingsSection::Models, &body).unwrap();
 
     assert!(changed);
-    assert_eq!(reply["models"]["code"]["report"], "haiku");
+    assert_eq!(reply["models"]["code"]["report"], "low");
     assert_eq!(load_policy(&todo_file(vault.path(), CONFIG_FILE)).len(), 2);
     let text = text_of(&vault, CONFIG_FILE);
     assert!(text.contains("# aidp ticket dispatcher configuration"));

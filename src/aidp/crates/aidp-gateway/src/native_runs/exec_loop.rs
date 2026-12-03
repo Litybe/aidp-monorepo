@@ -123,7 +123,13 @@ pub fn max_parallel(settings: &Settings) -> usize {
         .extra
         .get(MAX_PARALLEL_SETTING)
         .and_then(|value| value.as_u64())
-        .map_or(DEFAULT_MAX_PARALLEL, |count| count as usize)
+        .map_or_else(
+            || {
+                crate::general_settings::max_parallel(&crate::general_settings::stored())
+                    .unwrap_or(DEFAULT_MAX_PARALLEL)
+            },
+            |count| count as usize,
+        )
         .min(ceiling)
         .max(1)
 }

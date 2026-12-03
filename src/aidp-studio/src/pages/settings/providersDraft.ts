@@ -57,10 +57,9 @@ export interface RuleDraft {
   roles: string[]
   tiers: string[]
   kinds: string[]
-  /** Comma-separated. */
-  templates: string
-  stages: string
-  keywords: string
+  templates: string[]
+  stages: string[]
+  keywords: string[]
   minChars: string
   maxChars: string
   use: string[]
@@ -85,14 +84,6 @@ export const looksSecret = (name: string): boolean => SECRET_NAME.test(name)
 
 export const isSecretRow = (env: EnvDraft): boolean => (env.existing ? env.secret : looksSecret(env.name))
 
-export function parseList(text: string): string[] {
-  return text
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item !== '')
-}
-
-const joinList = (list: string[] | undefined): string => (list ?? []).join(', ')
 
 /** `null` when empty, `NaN` when not a number. */
 function parseNumber(text: string): number | null {
@@ -132,9 +123,9 @@ export function ruleToDraft(rule: RoutingRuleView): RuleDraft {
     roles: [...(when.roles ?? [])],
     tiers: [...(when.tiers ?? [])],
     kinds: [...(when.kinds ?? [])],
-    templates: joinList(when.templates),
-    stages: joinList(when.stages),
-    keywords: joinList(when.keywords),
+    templates: [...(when.templates ?? [])],
+    stages: [...(when.stages ?? [])],
+    keywords: [...(when.keywords ?? [])],
     minChars: when.min_prompt_chars == null ? '' : String(when.min_prompt_chars),
     maxChars: when.max_prompt_chars == null ? '' : String(when.max_prompt_chars),
     use: [...rule.use],
@@ -206,9 +197,9 @@ export function whenToPut(rule: RuleDraft): RuleWhen {
   if (rule.roles.length > 0) when.roles = [...rule.roles]
   if (rule.tiers.length > 0) when.tiers = [...rule.tiers]
   if (rule.kinds.length > 0) when.kinds = [...rule.kinds]
-  const templates = parseList(rule.templates)
-  const stages = parseList(rule.stages)
-  const keywords = parseList(rule.keywords)
+  const templates = rule.templates.filter((item) => item.trim() !== '')
+  const stages = rule.stages.filter((item) => item.trim() !== '')
+  const keywords = rule.keywords.filter((item) => item.trim() !== '')
   if (templates.length > 0) when.templates = templates
   if (stages.length > 0) when.stages = stages
   if (keywords.length > 0) when.keywords = keywords
@@ -277,7 +268,7 @@ export function newProvider(id: string, runner: string): ProviderDraft {
 }
 
 export function newRule(): RuleDraft {
-  return { key: nextKey(), name: '', roles: [], tiers: [], kinds: [], templates: '', stages: '', keywords: '', minChars: '', maxChars: '', use: [] }
+  return { key: nextKey(), name: '', roles: [], tiers: [], kinds: [], templates: [], stages: [], keywords: [], minChars: '', maxChars: '', use: [] }
 }
 
 export function newEnvFrom(): EnvFromDraft {

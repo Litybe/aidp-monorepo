@@ -725,7 +725,8 @@ The reason is the `reason` field of the queue entry.
 ### `PUT /api/projects/:id`
 
 Sets the test checkout of a project: body `{ "testCheckout": "<absolute path>" }`; `null` or a blank string clears it.
-Answers `200` with the project, `400` for a relative path or a non-string value, `404` for an unknown project.
+Body `{ "path": "<absolute path>" }` moves the project to another existing directory (id and name kept; a path another project has is refused); both fields may be sent together.
+Answers `200` with the project, `400` for a relative, missing or taken path or a non-string value, `404` for an unknown project.
 A project with a `testCheckout` lists it in `GET /api/projects` (`"testCheckout": "C:/UNITY_PROJECT"`); without one the
 field is absent. `workspace: project` flows (the test lane), their sessions and `GET /api/unity/status` use it instead
 of `path`. CLI: `aidp gateway projects test-checkout <id> <path>`, `aidp gateway projects test-checkout <id> --clear`.
@@ -735,6 +736,39 @@ of `path`. CLI: `aidp gateway projects test-checkout <id> <path>`, `aidp gateway
 Body `{roots?: string[]}`. Registers every git repository directly under each root (by default the
 folders holding the registered checkouts), then the vault repos whose working copy is found. Idempotent.
 Answers `200 {roots, scanned, added: Project[], already, unresolved: string[]}`.
+
+## General settings — `/api/settings/general`
+
+The general keys of `~/.aidp/config.json`, written with the same whole-file writer as `/api/settings/providers`
+(a `.bak` of the previous copy, every other key kept). Precedence for each key: environment variable (when set)
+> `config.json` > built-in default.
+
+```jsonc
+{
+  "vault": "D:/AIDP/Vault",              // AIDP_VAULT overrides; restart
+  "clone_root": "D:/CLAUDE_UNITY",       // no env; read per clone request
+  "daemon": {
+    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault
+    "allowed_origins": ["http://tauri.localhost"], // AIDP_ALLOWED_ORIGINS (',' list); restart
+    "max_chain_depth": 3,                        // AIDP_MAX_CHAIN_DEPTH, 1..=10
+    "automation_max_utilization": 0.9            // AIDP_MAX_UTILIZATION, 0.1..=1.0
+  },
+  "sessions": {
+    "auto_close": null,                  // null = UI sessions stay open, others close; true/false = default when the request omits autoClose (forced closes unchanged)
+    "max_parallel": 3,                   // parallel stages when a pipeline has no settings.max_parallel, 1..=16
+    "default_permission_mode": "default" // default|acceptEdits|plan|bypassPermissions; stored for the UIs only
+  }
+}
+```
+
+`GET` answers `200 {values, effective, env, defaults, restart}`: `values` is what the file holds (absent = `null`),
+`effective` has env overrides and defaults applied, `env` maps each dotted key currently overridden by a set variable
+to that variable's name, `restart` lists the dotted keys that need a daemon restart (`vault`, `daemon.allowed_origins`);
+every other key is read at use time.
+`PUT` takes any subset of the keys above; nested objects merge field by field and `null` removes a key. It answers the
+`GET` body plus `reloadRequired` (true when a changed key is in `restart`), or `400 {error, code, issues: [{key, message}]}`
+for a relative path, an origin not starting with `http://` or `https://`, a number out of range, an unknown key or a
+permission mode outside the list.
 
 ### `GET /api/projects/:id/external-sessions`
 
@@ -3085,7 +3119,7 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
 {
   "default": "claude",
   "tiers": ["fable", "opus", "sonnet", "haiku"],
-  "runners": ["claude", "gemini"],
+  "runners": ["claude", "gemini", "antigravity"],
   "providers": [
     { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
       "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
@@ -3136,7 +3170,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 ```
 
 - An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused. `envFrom` and `unenforcedRules` (`refuse` or `allow`) are optional: a body that leaves one out keeps the stored value.
-- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude` or `gemini`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
+- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude`, `gemini` or `antigravity`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
 - The rest is validated by the loader the daemon itself uses, once: the reserved id `auto`, a built-in id declared with a `runner`, `env` or `envFrom`, the same variable in `env` and `envFrom`, an empty variable name, an unknown `default`, a chain that is empty, names an unknown provider or contains `auto`, a `maxUtilization` outside `(0, 1]`. Such a refusal carries the loader's message under the path `""`, except the routing ones, which carry the field: `routing.maxUtilization`, `routing.default` or `routing.rules.<index>.use`. A `default` that names a provider the body removes is refused this way.
 - The file is written atomically (temporary file and rename, `~/.aidp/` created when missing, permissions kept); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
 - On success the running daemon uses the new config at once, with no restart: new launches, queued launches (resolved when they start), the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. A session already running keeps the provider, the credentials and the process it started with. A queued launch whose provider was removed fails when it starts. A provider the body removes loses its cooldown and rate-limit snapshot; a session of a removed provider is not resumed after a restart. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed. A hand edit of the file is read at the next restart or the next `PUT`.
@@ -3144,7 +3178,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 
 ```json
 { "error": "invalid provider settings", "code": "invalid_settings",
-  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini" },
+  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini or antigravity" },
               { "path": "routing.rules.0.when.colour", "message": "unknown or malformed condition: ..." } ] }
 ```
 

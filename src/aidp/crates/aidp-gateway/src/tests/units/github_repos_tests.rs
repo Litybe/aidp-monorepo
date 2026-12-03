@@ -27,6 +27,22 @@ fn rejects_malformed_repos() {
 }
 
 #[test]
+fn clone_root_of_the_config_wins_over_the_project_parents() {
+    let fallback = vec![PathBuf::from("/parents")];
+    let set = serde_json::json!({ "clone_root": " /d/code " });
+    assert_eq!(
+        clone_roots(&set, fallback.clone()),
+        vec![PathBuf::from("/d/code")]
+    );
+    for unset in [
+        serde_json::json!({}),
+        serde_json::json!({ "clone_root": " " }),
+    ] {
+        assert_eq!(clone_roots(&unset, fallback.clone()), fallback);
+    }
+}
+
+#[test]
 fn plan_needs_a_root() {
     assert!(plan_clone(&[], "x").is_err());
 }

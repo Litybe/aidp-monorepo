@@ -184,6 +184,7 @@ fn env_from_resolves_and_names_a_missing_source() {
 }
 
 const GEMINI_FIXTURE: &str = include_str!("../fixtures/providers_config_gemini.json");
+const ANTIGRAVITY_FIXTURE: &str = include_str!("../fixtures/providers_config_antigravity.json");
 const GEMINI_PROVIDER: &str = "gemini";
 const GEMINI_CUSTOM_PROVIDER: &str = "pro-router";
 const GEMINI_CUSTOM_PROGRAM: &str = "gemini-nightly";
@@ -220,6 +221,21 @@ fn gemini_entries_run_the_gemini_runner_with_their_program_and_env() {
     assert!(config
         .providers_to_probe()
         .contains(&(GEMINI_PROVIDER.to_string(), GEMINI_PROVIDER.to_string())));
+}
+
+/// New: an `antigravity` entry runs the `agy` program unless it names its own.
+#[test]
+fn antigravity_entries_run_the_agy_program() {
+    let config = config_from(ANTIGRAVITY_FIXTURE);
+    assert_eq!(
+        config.runner_of("antigravity"),
+        Some(ProviderRunner::Antigravity)
+    );
+    assert_eq!(config.program_for("antigravity").as_deref(), Some("agy"));
+    assert_eq!(
+        config.program_for("pinned").as_deref(),
+        Some("/opt/agy/agy")
+    );
 }
 
 /// New: `unenforced_rules` refuses by default, `allow` is read, and the default is not written back.

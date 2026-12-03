@@ -1,8 +1,19 @@
 package dev.aidp.android
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import org.json.JSONObject
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -12,6 +23,87 @@ import androidx.core.view.WindowInsetsCompat
 // Android draws the app under the system bars; the webview does not report them as CSS safe areas,
 // so the content view is padded here: status bar, navigation bar, display cutout and keyboard.
 class MainActivity : TauriActivity() {
+  private val main = Handler(Looper.getMainLooper())
+  private var recognizer: SpeechRecognizer? = null
+  private var web: WebView? = null
+
+  // Native dictation for the studio front: window.AidpSpeech.start(lang) / stop(), events back through
+  // window.__aidpSpeech({type: partial|final|error|end, ...}). The webview has no Web Speech API.
+  override fun onWebViewCreate(webView: WebView) {
+    web = webView
+    webView.addJavascriptInterface(object {
+      @JavascriptInterface
+      fun start(lang: String) { main.post { startListening(lang) } }
+
+      // Ends the utterance: the recognizer still delivers the final result, then onResults releases it.
+      @JavascriptInterface
+      fun stop() { main.post { recognizer?.stopListening() } }
+    }, "AidpSpeech")
+  }
+
+  private fun emit(vararg fields: Pair<String, Any>) {
+    val json = JSONObject()
+    fields.forEach { json.put(it.first, it.second) }
+    web?.evaluateJavascript("window.__aidpSpeech && window.__aidpSpeech($json)", null)
+  }
+
+  private fun stopListening() {
+    recognizer?.destroy()
+    recognizer = null
+  }
+
+  private fun startListening(lang: String) {
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { granted ->
+        if (granted == true) startListening(lang)
+        else { emit("type" to "error", "code" to "not-allowed", "message" to "permission"); emit("type" to "end") }
+      }
+      return
+    }
+    if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+      emit("type" to "error", "code" to "unavailable", "message" to "no recognition service")
+      emit("type" to "end")
+      return
+    }
+    stopListening()
+    val r = SpeechRecognizer.createSpeechRecognizer(this)
+    recognizer = r
+    r.setRecognitionListener(object : RecognitionListener {
+      private fun text(b: Bundle?) =
+        b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+
+      override fun onPartialResults(partialResults: Bundle?) { emit("type" to "partial", "text" to text(partialResults)) }
+      override fun onResults(results: Bundle?) {
+        emit("type" to "final", "text" to text(results))
+        emit("type" to "end")
+        stopListening()
+      }
+      override fun onError(error: Int) {
+        emit("type" to "error", "code" to error, "message" to "speech error $error")
+        emit("type" to "end")
+        stopListening()
+      }
+      override fun onReadyForSpeech(params: Bundle?) {}
+      override fun onBeginningOfSpeech() {}
+      override fun onRmsChanged(rmsdB: Float) {}
+      override fun onBufferReceived(buffer: ByteArray?) {}
+      override fun onEndOfSpeech() {}
+      override fun onEvent(eventType: Int, params: Bundle?) {}
+    })
+    r.startListening(
+      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+      }
+    )
+  }
+
+  override fun onDestroy() {
+    stopListening()
+    super.onDestroy()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // The app is always dark: light icons on both bars.
     enableEdgeToEdge(
