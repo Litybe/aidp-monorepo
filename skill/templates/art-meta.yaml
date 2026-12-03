@@ -31,7 +31,7 @@ settings:
 stages:
   - name: meta
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:

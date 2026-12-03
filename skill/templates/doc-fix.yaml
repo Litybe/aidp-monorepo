@@ -26,7 +26,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -54,7 +54,7 @@ stages:
 
   - name: plan
     agent: planner
-    model: opus
+    model: high
     needs: [prepare]
     scope: { mode: stage_dir_only }
     policy:
@@ -81,7 +81,7 @@ stages:
 
   - name: fix
     agent: executor
-    model: sonnet
+    model: medium
     needs: [prepare, plan]
     scope: { mode: repo_wide }
     policy:

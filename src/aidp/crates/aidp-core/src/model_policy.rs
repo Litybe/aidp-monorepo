@@ -1,4 +1,4 @@
-//! Model policy: `models: { <route>: { <stageId>: haiku|sonnet|opus } }` in `config.yaml` of the state directory,
+//! Model policy: `models: { <route>: { <stageId>: low|medium|high|fabulous } }` in `config.yaml` of the state directory,
 //! frozen into the run at init so every re-emit compiles the same models.
 //! Precedence per stage: CLI override, then the policy, then the template's `model:`.
 
@@ -43,7 +43,7 @@ pub fn parse_cli_overrides(specs: &[String]) -> Result<BTreeMap<String, ModelTie
             .filter(|(stage, _)| !stage.trim().is_empty())
             .ok_or_else(|| format!("`{spec}` must be stage=tier"))?;
         let tier: ModelTier = serde_yaml::from_str(tier.trim())
-            .map_err(|_| format!("`{tier}` is not a model tier (haiku, sonnet, opus)"))?;
+            .map_err(|_| format!("`{tier}` is not a model tier (low, medium, high, fabulous)"))?;
         overrides.insert(stage.trim().to_string(), tier);
     }
     Ok(overrides)
@@ -106,7 +106,7 @@ pub fn effective_tiers(
 pub fn is_heavy(pipe: &Pipeline, overrides: &BTreeMap<String, ModelTier>) -> bool {
     effective_tiers(pipe, overrides)
         .iter()
-        .any(|(_, tier)| *tier == ModelTier::Opus)
+        .any(|(_, tier)| *tier == ModelTier::High)
 }
 
 #[cfg(test)]

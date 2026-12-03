@@ -69,11 +69,11 @@ fn orchestration_section_only_for_effective_opus_stage() {
     let mut overridden = fixture_state();
     overridden
         .model_overrides
-        .insert(STAGE_NAME.into(), ModelTier::Opus);
+        .insert(STAGE_NAME.into(), ModelTier::High);
     let text = build_prompt_text(&pipe, &overridden, STAGE_NAME).unwrap();
     assert!(text.contains(ORCHESTRATION_HEADING));
 
-    pipe.stages[0].model = Some(ModelTier::Opus);
+    pipe.stages[0].model = Some(ModelTier::High);
     let text = build_prompt_text(&pipe, &state, STAGE_NAME).unwrap();
     assert!(text.contains(ORCHESTRATION_HEADING));
 }

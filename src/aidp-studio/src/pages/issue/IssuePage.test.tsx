@@ -259,13 +259,13 @@ describe('ticket tabs', () => {
     mockApi({
       ...ROUTES,
       'GET /flows/GH-12': { body: { ...flow, status: 'running', current: 'implement', steps: { ...flow.steps, implement: { status: 'running' }, merge_gate: { status: 'pending' } } } },
-      'GET /sessions/run-b': { body: { id: 'run-b', status: 'running', model: 'opus', startedAt: new Date().toISOString(), pendingQuestion: null } },
+      'GET /sessions/run-b': { body: { id: 'run-b', status: 'running', model: 'high', startedAt: new Date().toISOString(), pendingQuestion: null } },
       'GET /sessions/run-a': { body: { id: 'run-a', status: 'done', startedAt: '2026-11-06T10:00:00Z', endedAt: '2026-11-06T10:05:00Z' } },
     })
     render12('')
     await waitFor(() => expect(screen.getByRole('tab', { name: /Activité/ })).toHaveAttribute('aria-selected', 'true'))
     expect(await screen.findByRole('region', { name: 'Session implement' })).toBeInTheDocument()
-    expect(await screen.findByText('modèle opus')).toBeInTheDocument()
+    expect(await screen.findByText('modèle high')).toBeInTheDocument()
     expect((await screen.findAllByText('travaille')).length).toBeGreaterThan(0)
     expect(await screen.findByText('terminé')).toBeInTheDocument()
   })

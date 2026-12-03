@@ -14,7 +14,8 @@ use crate::models::constants::antigravity_launch::{
     STREAM_JSON, USER_EVENT,
 };
 use crate::models::constants::antigravity_messages::{
-    ALLOWED_TOOLS_RULE, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE, MCP_DROPPED_NOTICE, RULE_SEPARATOR,
+    ALLOWED_TOOLS_RULE, ALL_TOOLS, ALL_TOOLS_LABEL, AUTONOMOUS_PROFILE_RULE, BUDGET_RULE,
+    DENIED_MCP_NOTE_PREFIX, DENIED_MCP_RULE, MCP_DROPPED_NOTICE, RULE_SEPARATOR,
     UNENFORCED_REFUSAL_HEAD, UNENFORCED_REFUSAL_TAIL, UNSUPPORTED_DENY_RULES_MESSAGE,
     UNSUPPORTED_MCP_MESSAGE,
 };
@@ -41,11 +42,36 @@ pub fn unenforced_restrictions(spec: &AgentSpec) -> Vec<String> {
     if spec.additional_mcp_configuration.is_some() {
         rules.push(MCP_DROPPED_NOTICE.to_string());
     }
+    if !spec.denied_mcp_tools.is_empty() {
+        rules.push(DENIED_MCP_RULE.to_string());
+    }
     rules
 }
 
-/// Refuses what the CLI cannot honour: MCP configuration the user asked for and explicit deny
-/// rules always, every other restriction unless the entry allows launching without it.
+/// `message` followed by an instruction not to use the MCP tools `spec` denies (agy cannot enforce them); unchanged when none.
+pub fn with_denied_mcp_note(spec: &AgentSpec, message: &str) -> String {
+    if spec.denied_mcp_tools.is_empty() {
+        return message.to_string();
+    }
+    let denied: Vec<String> = spec
+        .denied_mcp_tools
+        .iter()
+        .map(|(server, tools)| {
+            if tools.is_empty() || tools.iter().any(|tool| tool == ALL_TOOLS) {
+                format!("{server} {ALL_TOOLS_LABEL}")
+            } else {
+                format!("{server} ({})", tools.join(RULE_SEPARATOR))
+            }
+        })
+        .collect();
+    format!(
+        "{message}{DENIED_MCP_NOTE_PREFIX}{}.",
+        denied.join(RULE_SEPARATOR)
+    )
+}
+
+/// Refuses what the CLI cannot honour: MCP configuration the user asked for and denied shell
+/// commands always (denied MCP tools are only asked of the model), every other restriction unless the entry allows launching without it.
 pub fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<(), AgentError> {
     if spec.mcp_configuration.is_some()
         || spec.strict_mcp_config == Some(true)
@@ -56,7 +82,7 @@ pub fn validate_launch(spec: &AgentSpec, unenforced: UnenforcedRules) -> Result<
     {
         return Err(AgentError::Config(UNSUPPORTED_MCP_MESSAGE.to_string()));
     }
-    if !spec.denied_shell_commands.is_empty() || !spec.denied_mcp_tools.is_empty() {
+    if !spec.denied_shell_commands.is_empty() {
         return Err(AgentError::Config(
             UNSUPPORTED_DENY_RULES_MESSAGE.to_string(),
         ));

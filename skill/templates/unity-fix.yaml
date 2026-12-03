@@ -42,7 +42,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -85,7 +86,7 @@ stages:
 
   - name: plan
     agent: planner
-    model: opus
+    model: high
     skills: [unity-csharp-dev]
     needs: [prepare]
     scope: { mode: stage_dir_only }
@@ -116,7 +117,7 @@ stages:
 
   - name: fix
     agent: unity-review-fixer
-    model: sonnet
+    model: medium
     skills: [unity-csharp-dev]
     needs: [prepare, plan]
     scope: { mode: repo_wide }

@@ -9,6 +9,7 @@ pub mod provider;
 pub mod redact;
 pub mod resolve;
 pub mod routing;
+pub mod tier;
 
 pub use config::{ProvidersConfig, PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 pub use handle::{AgentControl, AgentHandle};
@@ -52,3 +53,4 @@ pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};
 pub use routing::{has_quota_marker, resolve_routed, resolve_screened, route, route_screened};
+pub use tier::{canonical_models, canonical_tier, claude_alias};

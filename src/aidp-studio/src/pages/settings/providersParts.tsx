@@ -68,10 +68,11 @@ interface ChipProps {
   onChange: (value: string[]) => void
   /** Offers a text input for values outside `options`. */
   free?: boolean
+  labelOf?: (item: string) => string
 }
 
 /** Multi-select as toggle chips (`aria-pressed`), plus free values when `free`. */
-export function ChipSelect({ label, options, value, onChange, free = false }: ChipProps) {
+export function ChipSelect({ label, options, value, onChange, free = false, labelOf = (item) => item }: ChipProps) {
   const [text, setText] = useState('')
   const all = [...options, ...value.filter((item) => !options.includes(item))]
   const add = () => {
@@ -92,7 +93,7 @@ export function ChipSelect({ label, options, value, onChange, free = false }: Ch
               onClick={() => onChange(toggleValue(value, item))}
               className={`min-h-11 max-w-full break-all rounded-full border px-3 text-xs md:min-h-8 ${on ? 'border-accent-strong/40 bg-accent-soft text-accent' : 'border-line-strong text-ink-muted hover:bg-raised'}`}
             >
-              {item}
+              {labelOf(item)}
             </button>
           )
         })}

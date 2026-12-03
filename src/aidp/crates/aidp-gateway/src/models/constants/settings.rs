@@ -114,7 +114,7 @@ pub const MODEL_STAGES: [&str; 16] = [
     "write",
 ];
 /// Model tiers a policy may use.
-pub const MODEL_TIERS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+pub const MODEL_TIERS: [&str; 4] = ["low", "medium", "high", "fabulous"];
 
 /// Most dispatcher slots a settings update accepts.
 pub const MAX_SLOTS: u64 = 32;

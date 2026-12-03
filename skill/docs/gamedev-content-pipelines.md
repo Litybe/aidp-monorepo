@@ -37,6 +37,8 @@ le modèle écrit dans le template ; les valeurs écrites sont les défauts.
 
 ## art-produce
 
+Paliers de modele : `low` (type Haiku), `medium` (Sonnet), `high` (Opus), `fabulous` (Fable). Dans cette section, haiku/sonnet/opus se lisent low/medium/high ; chaque provider les mappe sur ses propres modeles dans `~/.aidp/config.json` `providers.<id>.models` (editable dans les reglages Studio/Desk).
+
 Issu de `pixelart` (conservé). `prepare` (haiku : issue, branche `art/<n>-<slug>`) →
 `brief` (sonnet, `pixel-art-director`) → `generate_reference` (opus, `executor`, MCP Aseprite seul :
 référence dessinée à la main) → `generate_pixellab` (sonnet, `pixel-artist`, Pixellab depuis cette référence) → `animate`

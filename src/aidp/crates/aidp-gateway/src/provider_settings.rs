@@ -183,7 +183,7 @@ fn provider_view(
         } else {
             args.iter().map(|_| MASK.to_string()).collect()
         },
-        models,
+        models: aidp_agents::canonical_models(&models),
         env: env
             .into_iter()
             .map(|(name, value)| env_view(name, value, local))

@@ -13,6 +13,7 @@ use crate::models::route_request::RouteRequest;
 use crate::models::routing_conditions::RoutingConditions;
 use crate::models::routing_decision::RoutingDecision;
 use crate::resolve::resolve_provider;
+use crate::tier::canonical_tier;
 
 fn any_equal(wanted: &[String], actual: &str) -> bool {
     wanted.iter().any(|item| item.eq_ignore_ascii_case(actual))
@@ -29,7 +30,14 @@ fn conditions_match(
     lowered: &OnceCell<String>,
 ) -> bool {
     (conditions.roles.is_empty() || any_equal(&conditions.roles, &request.role))
-        && optional_equal(&conditions.tiers, request.tier.as_deref())
+        && (conditions.tiers.is_empty()
+            || request.tier.as_deref().is_some_and(|tier| {
+                let tier = canonical_tier(tier);
+                conditions
+                    .tiers
+                    .iter()
+                    .any(|wanted| canonical_tier(wanted) == tier)
+            }))
         && (conditions.kinds.is_empty() || conditions.kinds.contains(&request.kind))
         && optional_equal(&conditions.templates, request.template.as_deref())
         && optional_equal(&conditions.stages, request.stage.as_deref())

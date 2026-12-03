@@ -1,7 +1,7 @@
 //! Defaults and markers of `aidp agents run`.
 
 /// Model tier a delegated agent runs on when none is named.
-pub const DEFAULT_TIER: &str = "sonnet";
+pub const DEFAULT_TIER: &str = "medium";
 /// Agent role of a delegated task or a routing preview when none is named.
 pub const DEFAULT_ROLE: &str = "executor";
 /// Permission mode of a delegated agent when none is named.

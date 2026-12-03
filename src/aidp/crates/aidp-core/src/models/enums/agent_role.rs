@@ -45,8 +45,8 @@ impl AgentRole {
     /// Model a stage runs on when it pins none: planners get the strongest one.
     pub const fn default_model(&self) -> ModelTier {
         match self {
-            Self::Planner => ModelTier::Opus,
-            _ => ModelTier::Sonnet,
+            Self::Planner => ModelTier::High,
+            _ => ModelTier::Medium,
         }
     }
 
