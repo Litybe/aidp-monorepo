@@ -3,6 +3,8 @@ import { ApiError, apiGet } from '../../api/client'
 import { f2Keys } from '../../api/f2Keys'
 import { apiSend, retryOptional, withoutSaveFlags } from '../../api/send'
 import type { ProviderSettings, ProviderSettingsPut, RoutePreview, RoutePreviewRequest } from '../../api/types/providers'
+import type { GeneralPatch, GeneralReply, GeneralSettings } from '../../api/types/general'
+import type { SystemSettings } from './systemDraft'
 import type { SaveFlags } from '../../api/types/budget'
 import type { CatalogFlow, CatalogTemplate, DispatcherSlots, ModelPolicy, ModelsSettings, RoutingSettings } from '../../api/types/settings'
 import { asList } from '../../lib/format'
@@ -92,5 +94,44 @@ export function useClearCooldown() {
 export function useRoutePreview() {
   return useMutation({
     mutationFn: (body: RoutePreviewRequest) => apiSend<RoutePreview>('POST', '/settings/providers/route-preview', body),
+  })
+}
+
+/** `GET /api/settings/general`: stored values, effective values, env overrides, defaults, restart keys. */
+export function useGeneral() {
+  return useQuery({
+    queryKey: f2Keys.settings('general'),
+    queryFn: ({ signal }) => apiGet<GeneralSettings>('/settings/general', signal),
+    retry: retryOptional,
+  })
+}
+
+/** `PUT /api/settings/general` (field-by-field merge, `null` resets a key); the cache takes the reply. */
+export function useSaveGeneral() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: GeneralPatch): Promise<GeneralSettings & SaveFlags> => {
+      const reply = await apiSend<GeneralReply>('PUT', '/settings/general', body)
+      return { ...reply, reloadRequired: reply.reloadRequired === true, changed: reply.changed !== false }
+    },
+    onSuccess: (saved) => client.setQueryData(f2Keys.settings('general'), withoutSaveFlags(saved)),
+  })
+}
+
+/** `GET /api/settings/system`: the schema-driven `config.yaml` tuning keys. */
+export function useSystem() {
+  return useQuery({
+    queryKey: f2Keys.settings('system'),
+    queryFn: ({ signal }) => apiGet<SystemSettings>('/settings/system', signal),
+    retry: retryOptional,
+  })
+}
+
+/** `PUT /api/settings/system { system: <changed leaves> }`. */
+export function useSaveSystem() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: object) => apiSend<SystemSettings & SaveFlags>('PUT', '/settings/system', body),
+    onSuccess: (saved) => client.setQueryData(f2Keys.settings('system'), withoutSaveFlags(saved)),
   })
 }

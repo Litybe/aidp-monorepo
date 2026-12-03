@@ -1,15 +1,20 @@
-//! Page « Réglages »: routage, modèles, slots, projet, catalogues, connexion (port of `pages/settings`).
-use super::settings_providers::ProvidersUi;
+//! Page « Réglages »: side menu + one section at a time (Général, Projets, Fournisseurs, Routage,
+//! Modèles, Système, Avancé). This file holds the shell and the routing / models / advanced cards.
+use super::settings_general::GeneralUi;
+use super::settings_projects::ProjectsUi;
+use super::settings_providers::{Part, ProvidersUi};
+use super::settings_widgets::{chips_text_ui, field, save_bar};
 use crate::actions::ActionState;
 use crate::api::{
     keys,
-    types::{DispatcherState, GatewayStatus, List, Project},
+    types::{DispatcherState, List},
 };
 use crate::cx::Cx;
 use crate::forms::{
     self, tier_label, CatalogFlow, CatalogTemplate, ModelPolicy, Routing, RuleDraft, CAT_FLOWS,
     CAT_TEMPLATES, MODEL_IDS, ROUTES, TRACKS,
 };
+use crate::settings_form::{move_item, switch_guard, Section, Switch};
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
@@ -19,14 +24,17 @@ use serde_json::Value;
 const ROUTING_ID: &str = "settings:routing";
 const MODELS_ID: &str = "settings:models";
 const USAGE_DAYS: u64 = 30;
+const PREF_SECTION: &str = "settings.section";
+/// Width of the side menu.
+const MENU_W: f32 = 150.0;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct ModelsSettings {
-    models: ModelPolicy,
-    routes: Vec<String>,
-    stages: Vec<String>,
-    tiers: Vec<String>,
+pub(super) struct ModelsSettings {
+    pub models: ModelPolicy,
+    pub routes: Vec<String>,
+    pub stages: Vec<String>,
+    pub tiers: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -62,8 +70,9 @@ pub fn since_date(days: u64, now_ms: f64) -> String {
 #[derive(Default)]
 struct RoutingUi {
     form: Routing,
+    /// What the daemon holds: the unsaved-changes check compares against it.
+    base: Routing,
     raw: String,
-    raw_open: bool,
     raw_error: String,
     pending_flow: String,
     saved: String,
@@ -72,6 +81,7 @@ struct RoutingUi {
 #[derive(Default)]
 struct ModelsUi {
     models: ModelPolicy,
+    base: ModelPolicy,
     saved: String,
 }
 
@@ -79,14 +89,16 @@ struct ModelsUi {
 pub struct SettingsPage {
     /// Frame of the last draw: a gap means the page was left, so the forms reload (like a React remount).
     last_frame: u64,
+    section: Section,
+    /// Section asked while the current one has unsaved changes (waits for the user's answer).
+    pending: Option<Section>,
+    general: GeneralUi,
+    projects: ProjectsUi,
     routing: Option<RoutingUi>,
     models: Option<ModelsUi>,
     providers: ProvidersUi,
     system: Option<super::settings_system::SystemUi>,
     from: String,
-    url: String,
-    token: String,
-    remember: bool,
 }
 
 /// A select over `ids` (+ the current value when the catalog does not know it). `Some` when changed.
@@ -183,29 +195,201 @@ impl SettingsPage {
         if frame > self.last_frame + 1 || self.from.is_empty() {
             *self = SettingsPage {
                 from: since_date(USAGE_DAYS, crate::format::now_ms()),
-                url: cx.client.base(),
+                general: GeneralUi::new(cx.client.base()),
+                section: cx
+                    .prefs()
+                    .get(PREF_SECTION)
+                    .and_then(Section::from_key)
+                    .unwrap_or_default(),
                 ..Default::default()
             };
         }
         self.last_frame = frame;
         ui::page_title(ui, "Réglages");
+        if ui.available_width() < theme::BP_NARROW {
+            self.picker(ui, cx);
+            self.content(ui, cx);
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(MENU_W, ui.available_height()),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.menu(ui, cx),
+                );
+                ui.separator();
+                ui.vertical(|ui| self.content(ui, cx));
+            });
+        }
+    }
+
+    /// Unsaved edits of `s`.
+    fn dirty(&self, s: Section) -> bool {
+        match s {
+            Section::General => self.general.dirty(),
+            Section::Projects => self.general.dirty() || self.projects.dirty(),
+            Section::Providers => self.providers.dirty(),
+            Section::Routing => {
+                self.providers.dirty() || self.routing.as_ref().is_some_and(|r| r.form != r.base)
+            }
+            Section::Models => self
+                .models
+                .as_ref()
+                .is_some_and(|m| forms::clean_models(&m.models) != forms::clean_models(&m.base)),
+            Section::System => self
+                .system
+                .as_ref()
+                .is_some_and(super::settings_system::SystemUi::is_dirty),
+            Section::Advanced => false,
+        }
+    }
+
+    /// Forgets the edits of `s` (the form reloads from the daemon).
+    fn discard(&mut self, s: Section) {
+        match s {
+            Section::General => self.general.discard(),
+            Section::Projects => {
+                self.general.discard();
+                self.projects = ProjectsUi::default();
+            }
+            Section::Providers => self.providers = ProvidersUi::default(),
+            Section::Routing => {
+                self.providers = ProvidersUi::default();
+                self.routing = None;
+            }
+            Section::Models => self.models = None,
+            Section::System => self.system = None,
+            Section::Advanced => {}
+        }
+    }
+
+    fn go(&mut self, to: Section, cx: &mut Cx) {
+        self.section = to;
+        self.pending = None;
+        cx.prefs().set(PREF_SECTION, to.key());
+    }
+
+    fn select(&mut self, to: Section, cx: &mut Cx) {
+        match switch_guard(self.section, to, self.dirty(self.section)) {
+            Switch::Go => self.go(to, cx),
+            Switch::Ask => self.pending = Some(to),
+        }
+    }
+
+    fn label(&self, s: Section) -> String {
+        if self.dirty(s) {
+            format!("{} •", s.label())
+        } else {
+            s.label().to_string()
+        }
+    }
+
+    fn menu(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        for s in Section::ALL {
+            let r = ui.add_sized(
+                [ui.available_width(), theme::BTN_H],
+                egui::SelectableLabel::new(self.section == s, self.label(s)),
+            );
+            if r.clicked() {
+                self.select(s, cx);
+            }
+        }
+    }
+
+    /// Narrow window: the menu becomes a select.
+    fn picker(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let mut to = None;
+        egui::ComboBox::from_id_salt("settings-section")
+            .selected_text(self.label(self.section))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for s in Section::ALL {
+                    if ui
+                        .selectable_label(self.section == s, self.label(s))
+                        .clicked()
+                    {
+                        to = Some(s);
+                    }
+                }
+            });
+        if let Some(s) = to {
+            self.select(s, cx);
+        }
+        ui.add_space(theme::GAP);
+    }
+
+    fn content(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let here = self.section;
+        if let Some(to) = self.pending {
+            ui::card(ui, |ui| {
+                ui.colored_label(
+                    Tone::Warn.color(),
+                    format!(
+                        "Des modifications de « {} » ne sont pas enregistrées. Quitter sans enregistrer ?",
+                        here.label()
+                    ),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Quitter sans enregistrer").clicked() {
+                        self.discard(here);
+                        self.go(to, cx);
+                    }
+                    if ui.button("Rester").clicked() {
+                        self.pending = None;
+                    }
+                });
+            });
+            ui.add_space(theme::GAP);
+        }
+        ui::section_title(ui, here.label());
+        ui::muted(ui, here.description());
+        ui.add_space(theme::GAP);
         egui::ScrollArea::vertical()
+            .id_salt(("settings-scroll", here.key()))
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.routing_card(ui, cx);
-                self.models_card(ui, cx);
-                self.providers.card(ui, cx);
-                slots_card(ui, cx);
-                project_card(ui, cx);
-                catalog_card(ui, cx);
-                notify_card(ui, cx);
-                self.connection_card(ui, cx);
-                super::settings_system::system_card(ui, cx, &mut self.system);
+            .show(ui, |ui| match here {
+                Section::General => self.general.ui(ui, cx),
+                Section::Projects => self.projects.ui(&mut self.general, ui, cx),
+                Section::Providers => self.providers.card(ui, cx, Part::Providers),
+                Section::Routing => {
+                    self.providers.card(ui, cx, Part::Routing);
+                    self.labels_card(ui, cx);
+                }
+                Section::Models => self.models_card(ui, cx),
+                Section::System => super::settings_system::system_card(ui, cx, &mut self.system),
+                Section::Advanced => {
+                    slots_card(ui, cx);
+                    catalog_card(ui, cx);
+                    self.raw_card(ui, cx);
+                }
             });
     }
 
-    fn routing_card(&mut self, ui: &mut Ui, cx: &mut Cx) {
+    /// Loads `/settings/routing` into `self.routing` and collects a finished save. False while there is nothing to draw.
+    fn load_routing(&mut self, ui: &mut Ui, cx: &mut Cx) -> bool {
         let q = cx.get::<Value>(&keys::settings("routing"), "/settings/routing");
+        if waiting(ui, &q, "Routage") {
+            return false;
+        }
+        let Some(data) = &q.data else { return false };
+        let r = self.routing.get_or_insert_with(|| {
+            let form = Routing::from_json(data);
+            RoutingUi {
+                base: form.clone(),
+                form,
+                ..Default::default()
+            }
+        });
+        if cx.action_state(ROUTING_ID) == ActionState::Done {
+            if let Some(reply) = cx.actions.take_result(ROUTING_ID) {
+                r.saved = saved_text(&reply);
+                r.base = r.form.clone();
+                cx.invalidate(&keys::settings("routing"));
+            }
+        }
+        true
+    }
+
+    fn labels_card(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let flows = cx
             .get::<List<CatalogFlow>>(CAT_FLOWS, "/catalog/flows")
             .data;
@@ -219,35 +403,86 @@ impl SettingsPage {
             .as_deref()
             .map_or(vec![], |l| l.0.iter().map(|f| f.id.clone()).collect());
         let state = cx.action_state(ROUTING_ID);
-        section(ui, "Routage labels vers flow", |ui| {
-            if waiting(ui, &q, "Routage") {
+        section(ui, "Routage des tickets : labels vers flow", |ui| {
+            ui::muted(
+                ui,
+                "Quel flow traite un ticket selon ses labels GitHub. La première règle qui correspond gagne.",
+            );
+            ui.add_space(4.0);
+            if !self.load_routing(ui, cx) {
                 return;
             }
-            let Some(data) = &q.data else { return };
-            let r = self.routing.get_or_insert_with(|| RoutingUi {
-                form: Routing::from_json(data),
-                ..Default::default()
-            });
-            if state == ActionState::Done {
-                if let Some(reply) = cx.actions.take_result(ROUTING_ID) {
-                    r.saved = saved_text(&reply);
-                    cx.invalidate(&keys::settings("routing"));
-                }
-            }
+            let Some(r) = self.routing.as_mut() else {
+                return;
+            };
             routing_form(ui, r, &flow_ids, &template_ids);
-            ui.horizontal(|ui| {
-                let pending = state == ActionState::Pending;
+            let (save, cancel) = save_bar(ui, r.form != r.base, &state, &r.saved);
+            if cancel {
+                r.form = r.base.clone();
+            }
+            if save {
+                r.saved.clear();
+                cx.put(
+                    ROUTING_ID,
+                    "/settings/routing",
+                    Some(r.form.to_json()),
+                    None,
+                );
+            }
+        });
+    }
+
+    /// Advanced: the routing as raw JSON (applied and saved in one go).
+    fn raw_card(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let state = cx.action_state(ROUTING_ID);
+        section(ui, "Routage des tickets : JSON brut", |ui| {
+            ui::muted(
+                ui,
+                "Pour les cas que le formulaire de « Routage » ne couvre pas. Remplace tout le routage des tickets.",
+            );
+            if !self.load_routing(ui, cx) {
+                return;
+            }
+            let Some(r) = self.routing.as_mut() else {
+                return;
+            };
+            if r.raw.is_empty() {
+                r.raw = serde_json::to_string_pretty(&r.form.to_json()).unwrap_or_default();
+            }
+            ui.add(
+                egui::TextEdit::multiline(&mut r.raw)
+                    .code_editor()
+                    .desired_rows(10)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!pending, egui::Button::new("Enregistrer le routage"))
+                    .add_enabled(
+                        state != ActionState::Pending,
+                        egui::Button::new("Appliquer et enregistrer"),
+                    )
                     .clicked()
                 {
                     r.saved.clear();
-                    cx.put(
-                        ROUTING_ID,
-                        "/settings/routing",
-                        Some(r.form.to_json()),
-                        None,
-                    );
+                    match r.form.apply_raw(&r.raw) {
+                        Ok(()) => {
+                            r.raw_error.clear();
+                            cx.put(
+                                ROUTING_ID,
+                                "/settings/routing",
+                                Some(r.form.to_json()),
+                                None,
+                            );
+                        }
+                        Err(e) => r.raw_error = e,
+                    }
+                }
+                if ui.button("Recharger depuis le formulaire").clicked() {
+                    r.raw.clear();
+                    r.raw_error.clear();
+                }
+                if !r.raw_error.is_empty() {
+                    ui.colored_label(Tone::Danger.color(), &r.raw_error);
                 }
                 status_ui(ui, &state, &r.saved);
             });
@@ -261,18 +496,24 @@ impl SettingsPage {
             &format!("/usage?groupBy=stage&from={}", self.from),
         );
         let state = cx.action_state(MODELS_ID);
-        section(ui, "Politique de modèles (route x stage)", |ui| {
+        section(ui, "Modèle par étape et par type de ticket", |ui| {
+            ui::muted(
+                ui,
+                "« défaut » laisse le daemon choisir. La dernière colonne aide à jauger le coût d'une étape.",
+            );
             if waiting(ui, &q, "Politique de modèles") {
                 return;
             }
             let Some(s) = &q.data else { return };
             let m = self.models.get_or_insert_with(|| ModelsUi {
                 models: s.models.clone(),
+                base: s.models.clone(),
                 ..Default::default()
             });
             if state == ActionState::Done {
                 if let Some(reply) = cx.actions.take_result(MODELS_ID) {
                     m.saved = saved_text(&reply);
+                    m.base = m.models.clone();
                     cx.invalidate(&keys::settings("models"));
                 }
             }
@@ -299,7 +540,7 @@ impl SettingsPage {
                 .unwrap_or_default();
             hscroll(ui).id_salt("models-scroll").show(ui, |ui| {
                 egui::Grid::new("models-grid").striped(true).show(ui, |ui| {
-                    ui::muted(ui, "Stage");
+                    ui::muted(ui, "Étape");
                     for r in &routes {
                         ui::muted(ui, r);
                     }
@@ -333,84 +574,37 @@ impl SettingsPage {
                     }
                 });
             });
-            ui.horizontal_wrapped(|ui| {
-                let pending = state == ActionState::Pending;
-                if ui
-                    .add_enabled(!pending, egui::Button::new("Enregistrer les modèles"))
-                    .clicked()
-                {
-                    m.saved.clear();
-                    let body = serde_json::json!({ "models": forms::clean_models(&m.models) });
-                    cx.put(MODELS_ID, "/settings/models", Some(body), None);
-                }
-                status_ui(ui, &state, &m.saved);
-            });
-        });
-    }
-
-    fn connection_card(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        section(ui, "Connexion", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Daemon");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.url)
-                        .desired_width(320.0_f32.min(ui.available_width())),
-                );
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Jeton");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.token)
-                        .password(true)
-                        .hint_text(if cx.client.has_token() {
-                            "défini"
-                        } else {
-                            "aucun"
-                        })
-                        .desired_width(320.0_f32.min(ui.available_width())),
-                );
-                ui.checkbox(&mut self.remember, "Se souvenir");
-            });
-            ui.horizontal_wrapped(|ui| {
-                let url = self.url.trim().to_string();
-                if ui
-                    .add_enabled(
-                        !url.is_empty(),
-                        egui::Button::new("Enregistrer et reconnecter"),
-                    )
-                    .clicked()
-                {
-                    let token = Some(self.token.trim().to_string()).filter(|t| !t.is_empty());
-                    cx.connect(&url, token, self.remember);
-                    self.token.clear();
-                }
-                if ui
-                    .button("Oublier le jeton enregistré")
-                    .on_hover_text(
-                        "Le jeton n'est plus écrit sur disque; la session en cours continue.",
-                    )
-                    .clicked()
-                {
-                    cx.connect(&cx.client.base(), None, false);
-                }
-                if ui::confirm_button(ui, "settings-logout", "Se déconnecter", Tone::Danger) {
-                    cx.logout();
-                }
-            });
+            let dirty = forms::clean_models(&m.models) != forms::clean_models(&m.base);
+            let (save, cancel) = save_bar(ui, dirty, &state, &m.saved);
+            if cancel {
+                m.models = m.base.clone();
+            }
+            if save {
+                m.saved.clear();
+                let body = serde_json::json!({ "models": forms::clean_models(&m.models) });
+                cx.put(MODELS_ID, "/settings/models", Some(body), None);
+            }
         });
     }
 }
 
 fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_ids: &[String]) {
-    ui.horizontal(|ui| {
-        ui.label("Track par défaut");
-        let cur = r.form.track.clone();
-        if let Some(v) = pick(ui, "rt-track", &cur, &strs(&TRACKS), "aucun") {
-            r.form.track = v;
-        }
-    });
-    ui.add_space(4.0);
-    ui::muted(ui, "Flows ciblés (flow, template, route, track)");
+    field(
+        ui,
+        "Niveau d'effort par défaut",
+        "defaults.track",
+        "Utilisé quand une règle ne précise pas le sien.",
+        |ui| {
+            let cur = r.form.track.clone();
+            if let Some(v) = pick(ui, "rt-track", &cur, &strs(&TRACKS), "aucun") {
+                r.form.track = v;
+            }
+        },
+    );
+    ui::muted(
+        ui,
+        "Cibles : un flow, son template, sa route et son niveau d'effort",
+    );
     if r.form.repos.is_empty() {
         ui::muted(ui, "Aucune cible : ajoutez les flows connus du daemon.");
     } else {
@@ -418,7 +612,7 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
         let names: Vec<String> = r.form.repos.keys().cloned().collect();
         hscroll(ui).id_salt("repos-scroll").show(ui, |ui| {
             egui::Grid::new("repos-grid").striped(true).show(ui, |ui| {
-                for h in ["Cible", "Flow", "Template", "Route", "Track", ""] {
+                for h in ["Cible", "Flow", "Template", "Route", "Effort", ""] {
                     ui::muted(ui, h);
                 }
                 ui.end_row();
@@ -435,7 +629,7 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
                         ("flow", flow_ids.to_vec(), "flow : aucun"),
                         ("template", template_ids.to_vec(), "template : aucun"),
                         ("route", strs(&ROUTES), "route : nom"),
-                        ("track", strs(&TRACKS), "track : défaut"),
+                        ("track", strs(&TRACKS), "effort : défaut"),
                     ] {
                         let cur = get(r, field);
                         if let Some(v) = pick(ui, ("repo", name, field), &cur, &ids, empty) {
@@ -485,32 +679,50 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
     ui::muted(ui, "Règles (la première qui correspond gagne)");
     let targets: Vec<String> = r.form.repos.keys().cloned().collect();
     let mut remove = None;
+    let mut shift: Option<(usize, isize)> = None;
     let known: Vec<String> = ROUTES.iter().map(|x| format!("aidp:{x}")).collect();
+    let count = r.form.rules.len();
     for (i, rule) in r.form.rules.iter_mut().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut rule.labels)
-                    .hint_text("labels : aidp:art, pixel:*")
-                    .desired_width(170.0),
+        ui.group(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{}.", i + 1)).family(theme::bold_family()));
+                ui.label("Envoyer vers");
+                let cur = rule.service.clone();
+                if let Some(v) = pick(ui, ("rule-svc", i), &cur, &targets, "cible…") {
+                    rule.service = v;
+                }
+                if ui.add_enabled(i > 0, egui::Button::new("Monter")).clicked() {
+                    shift = Some((i, -1));
+                }
+                if ui
+                    .add_enabled(i + 1 < count, egui::Button::new("Descendre"))
+                    .clicked()
+                {
+                    shift = Some((i, 1));
+                }
+                if ui.button("Retirer").clicked() {
+                    remove = Some(i);
+                }
+            });
+            field(
+                ui,
+                "Labels du ticket",
+                "labels",
+                "Le ticket doit porter un de ces labels (joker : pixel:*).",
+                |ui| {
+                    chips_text_ui(ui, ("rule-labels", i), &mut rule.labels, &known, "label");
+                },
             );
-            if let Some(l) =
-                pick(ui, ("rule-label", i), "", &known, "+ label").filter(|l| !l.is_empty())
-            {
-                rule.add_label(&l);
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut rule.keywords)
-                    .hint_text("mots-clés : sprite, tileset")
-                    .desired_width(170.0),
+            field(
+                ui,
+                "Mots-clés",
+                "keywords",
+                "Mots présents dans le titre ou la description.",
+                |ui| {
+                    chips_text_ui(ui, ("rule-kw", i), &mut rule.keywords, &[], "mot-clé");
+                },
             );
-            ui.label("vers");
-            let cur = rule.service.clone();
-            if let Some(v) = pick(ui, ("rule-svc", i), &cur, &targets, "cible…") {
-                rule.service = v;
-            }
-            if ui.button("Retirer").clicked() {
-                remove = Some(i);
-            }
             if !rule.others.is_empty() {
                 let d: Vec<String> = rule
                     .others
@@ -519,12 +731,19 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
                         format!("{k}: {}", v.as_str().map_or(v.to_string(), String::from))
                     })
                     .collect();
-                ui::muted(ui, &d.join(" · "));
+                ui::muted(
+                    ui,
+                    &format!("Autres critères conservés : {}", d.join(" · ")),
+                );
             }
         });
+        ui.add_space(4.0);
     }
     if let Some(i) = remove {
         r.form.rules.remove(i);
+    }
+    if let Some((i, d)) = shift {
+        move_item(&mut r.form.rules, i, d);
     }
     if ui.button("Ajouter une règle").clicked() {
         r.form.rules.push(RuleDraft {
@@ -533,56 +752,12 @@ fn routing_form(ui: &mut Ui, r: &mut RoutingUi, flow_ids: &[String], template_id
         });
     }
     ui.add_space(theme::GAP);
-    let head = egui::CollapsingHeader::new("Édition avancée (JSON brut)").show(ui, |ui| {
-        if !r.raw_open {
-            r.raw_open = true;
-            r.raw = serde_json::to_string_pretty(&r.form.to_json()).unwrap_or_default();
-        }
-        ui.label("Routage JSON");
-        ui.add(
-            egui::TextEdit::multiline(&mut r.raw)
-                .code_editor()
-                .desired_rows(10)
-                .desired_width(f32::INFINITY),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Appliquer au formulaire").clicked() {
-                r.raw_error = r.form.apply_raw(&r.raw).err().unwrap_or_default();
-            }
-            if !r.raw_error.is_empty() {
-                ui.colored_label(Tone::Danger.color(), &r.raw_error);
-            }
-        });
-    });
-    if head.fully_closed() {
-        r.raw_open = false;
-    }
-    ui.add_space(theme::GAP);
-}
-
-fn notify_card(ui: &mut Ui, cx: &mut Cx) {
-    section(ui, "Notifications Windows", |ui| {
-        for (key, label) in [
-            (
-                crate::notify::PREF_WAIT,
-                "Un agent ou un flow attend ma réponse (question, merge à approuver)",
-            ),
-            (
-                crate::notify::PREF_DONE,
-                "Un flow ou un ticket est terminé (échec et escalade inclus)",
-            ),
-        ] {
-            let mut on = cx.prefs().parse::<bool>(key).unwrap_or(true);
-            if ui.checkbox(&mut on, label).changed() {
-                cx.prefs().set(key, &on.to_string());
-            }
-        }
-    });
 }
 
 fn slots_card(ui: &mut Ui, cx: &mut Cx) {
     let q = cx.get::<DispatcherState>(keys::DISPATCHER, "/dispatcher");
     section(ui, "Slots du dispatcher", |ui| {
+        ui::muted(ui, "Exécutions simultanées autorisées (lecture seule).");
         if waiting(ui, &q, "Slots") {
             return;
         }
@@ -592,59 +767,6 @@ fn slots_card(ui: &mut Ui, cx: &mut Cx) {
             } else {
                 "non communiqués par le daemon".to_string()
             });
-        }
-    });
-}
-
-fn project_card(ui: &mut Ui, cx: &mut Cx) {
-    let status = cx
-        .get::<GatewayStatus>(keys::GATEWAY_STATUS, "/gateway/status")
-        .data;
-    let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
-    section(ui, "Projet et chemins", |ui| {
-        if let Some(s) = &status {
-            hscroll(ui).id_salt("paths-scroll").show(ui, |ui| {
-                egui::Grid::new("daemon-paths").show(ui, |ui| {
-                    for (k, v) in [
-                        ("Vault", s.vault.clone().unwrap_or("désactivé".into())),
-                        ("État du daemon", s.state_dir.clone()),
-                        ("Skill", s.skill_root.clone().unwrap_or("—".into())),
-                        ("Démarré", s.started_at.clone()),
-                    ] {
-                        ui::muted(ui, k);
-                        ui.label(v);
-                        ui.end_row();
-                    }
-                });
-            });
-        }
-        if let Some(list) = &projects {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Projet courant");
-                let shown = cx
-                    .project
-                    .as_deref()
-                    .and_then(|id| list.0.iter().find(|p| p.id == id))
-                    .map_or("Tous les projets", |p| p.name.as_str());
-                egui::ComboBox::from_id_salt("settings-project")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut *cx.project, None, "Tous les projets");
-                        for p in &list.0 {
-                            ui.selectable_value(&mut *cx.project, Some(p.id.clone()), &p.name);
-                        }
-                    });
-            });
-            for p in &list.0 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&p.name);
-                    ui.add(
-                        egui::Label::new(RichText::new(&p.path).color(theme::get().ink_faint))
-                            .wrap(),
-                    );
-                });
-            }
         }
     });
 }
@@ -689,7 +811,7 @@ fn catalog_card(ui: &mut Ui, cx: &mut Cx) {
 
 /// Zone défilante horizontale ; sans barre quand elle démarre sous la zone visible (egui
 /// ramène sinon sa barre dans le clip, interactive, alors que la zone est hors écran).
-fn hscroll(ui: &Ui) -> egui::ScrollArea {
+pub(super) fn hscroll(ui: &Ui) -> egui::ScrollArea {
     let a = egui::ScrollArea::horizontal();
     if ui.cursor().top() >= ui.clip_rect().bottom() {
         a.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)

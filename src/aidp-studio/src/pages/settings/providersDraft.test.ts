@@ -48,7 +48,7 @@ describe('providersDraft', () => {
   it('omits empty conditions and parses lists and numbers', () => {
     const view = providersView()
     const draft = viewToDraft(view)
-    const rule = { ...newRule(), name: ' r ', templates: 'a, b,,', minChars: '10', use: ['free'] }
+    const rule = { ...newRule(), name: ' r ', templates: ['a', 'b', ''], minChars: '10', use: ['free'] }
     draft.rules = [rule]
     expect(draftToPut(draft, false).routing.rules).toEqual([{ name: 'r', when: { templates: ['a', 'b'], min_prompt_chars: 10 }, use: ['free'] }])
   })
