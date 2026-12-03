@@ -82,7 +82,7 @@ fn a_valid_body_replaces_providers_and_routing_and_keeps_the_other_keys() {
     assert_eq!(document["notifications"]["channel"], "general");
     assert_eq!(document["providers"]["default"], "auto");
     assert_eq!(
-        document["providers"]["claude"]["models"]["opus"],
+        document["providers"]["claude"]["models"]["high"],
         "claude-opus-5-5"
     );
     assert_eq!(
@@ -289,4 +289,21 @@ fn a_loader_refusal_of_a_routing_field_is_reported_at_that_field() {
         let issues = issues_of(prepare(&request(&body.to_string()), &current()).unwrap_err());
         assert_eq!(issues[0].path, path, "{issues:?}");
     }
+}
+
+#[test]
+fn legacy_model_keys_are_saved_under_the_tier_names_and_the_entry_is_kept() {
+    let mut sent = request(REQUEST_VALID);
+    sent.providers[0].models.clear();
+    sent.providers[0]
+        .models
+        .insert("opus".to_string(), "claude-x".to_string());
+    sent.providers[0]
+        .models
+        .insert("low".to_string(), "claude-y".to_string());
+    let prepared = prepare(&sent, &current()).unwrap();
+    let models = &prepared.document["providers"]["claude"]["models"];
+    assert_eq!(models["high"], "claude-x");
+    assert_eq!(models["low"], "claude-y");
+    assert!(models.get("opus").is_none());
 }

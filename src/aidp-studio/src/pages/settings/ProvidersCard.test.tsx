@@ -19,7 +19,7 @@ describe('ProvidersCard', () => {
     const free = screen.getByRole('group', { name: 'Fournisseur free' })
     expect(within(free).getByText('programme introuvable')).toBeInTheDocument()
     expect(within(free).getByText(/en pause jusqu’à/)).toBeInTheDocument()
-    expect(within(free).getByLabelText('Modèle sonnet de free')).toHaveValue('auto:coding')
+    expect(within(free).getByLabelText('Modèle medium de free')).toHaveValue('auto:coding')
     expect(within(free).getByText('définie')).toBeInTheDocument()
     expect(within(free).getByText(/uniquement depuis le PC du daemon/)).toBeInTheDocument()
     expect(within(free).queryByLabelText('Valeur de la variable 1 de free')).not.toBeInTheDocument()
@@ -74,7 +74,7 @@ describe('ProvidersCard', () => {
           id: 'free',
           runner: 'claude',
           program: null,
-          models: { sonnet: 'auto:coding' },
+          models: { medium: 'auto:coding' },
           env: [{ name: 'ANTHROPIC_AUTH_TOKEN', keep: true }, { name: 'ANTHROPIC_BASE_URL', keep: true }],
           envFrom: [{ name: 'OPENAI_API_KEY', source: 'FREE_LLM_KEY' }],
         },
@@ -136,7 +136,7 @@ describe('ProvidersCard', () => {
     })
     renderPage(<ProvidersCard />)
     const free = await screen.findByRole('group', { name: 'Fournisseur free' })
-    await userEvent.type(within(free).getByLabelText('Modèle opus de free'), 'x')
+    await userEvent.type(within(free).getByLabelText('Modèle high de free'), 'x')
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les fournisseurs' }))
     expect(await within(free).findByText('runner inconnu')).toBeInTheDocument()
     const rule = screen.getByRole('listitem', { name: 'Règle 1' })
@@ -159,14 +159,14 @@ describe('ProvidersCard', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une règle' }))
     const rule = screen.getByRole('listitem', { name: 'Règle 2' })
     await userEvent.type(within(rule).getByLabelText('Nom de la règle 2'), 'quick')
-    await userEvent.click(within(rule).getByRole('button', { name: 'haiku' }))
+    await userEvent.click(within(rule).getByRole('button', { name: 'low (Haiku)' }))
     await userEvent.selectOptions(within(rule).getByLabelText('Ajouter à Chaîne de la règle 2'), 'free')
     await userEvent.click(screen.getByRole('button', { name: 'Monter la règle 2' }))
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les fournisseurs' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'PUT')).toBe(true))
     const body = calls.find((call) => call.method === 'PUT')?.body as { routing: { rules: { name: string; when: unknown }[] } }
     expect(body.routing.rules.map((r) => r.name)).toEqual(['quick', 'decisions'])
-    expect(body.routing.rules[0]?.when).toEqual({ tiers: ['haiku'] })
+    expect(body.routing.rules[0]?.when).toEqual({ tiers: ['low'] })
   })
 
   it('previews the routing of the saved configuration', async () => {
@@ -189,7 +189,7 @@ describe('ProvidersCard', () => {
     expect(await screen.findByText('Fournisseur choisi :')).toBeInTheDocument()
     expect(screen.getByText('en pause')).toBeInTheDocument()
     expect(screen.getByText('claude → free')).toBeInTheDocument()
-    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ model: 'opus', role: 'planner' })
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ model: 'high', role: 'planner' })
   })
 
   it('says clearly when no provider is available', async () => {

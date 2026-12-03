@@ -167,7 +167,7 @@ fn build_prompt_with_form(
         s.push('\n');
     }
 
-    if effective_tier(stage, &state.model_overrides) == ModelTier::Opus {
+    if effective_tier(stage, &state.model_overrides) == ModelTier::High {
         s.push_str(OPUS_ORCHESTRATION_SECTION);
     }
 

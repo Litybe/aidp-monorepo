@@ -49,7 +49,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -97,7 +97,8 @@ stages:
   - name: brief
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [prepare]
     skills: [pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     scope: { mode: stage_dir_only }
@@ -167,7 +168,8 @@ stages:
   - name: generate_pixellab
     description: Generate the base asset with Pixellab from the issue's reference, lock it on the palette and import it into Aseprite.
     agent: pixel-artist
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [brief]
     skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-tileset]
     scope: { mode: production }
@@ -206,7 +208,8 @@ stages:
   - name: animate
     description: Animate the asset per the brief (Pixellab + Aseprite timing); pass-through for a static asset.
     agent: pixel-animator
-    model: opus
+    model: high
+    provider: auto
     needs: [generate_pixellab]
     skills: [pixellab-pip, pixel-animation, pixel-art, pixel-palette]
     scope: { mode: production }
@@ -237,7 +240,7 @@ stages:
   # Commit, push, draft PR. Pixellab usage of the whole run is summed in the PR body.
   - name: report
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [animate]
     scope: { mode: repo_wide }

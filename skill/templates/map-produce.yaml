@@ -45,7 +45,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: repo_wide }
     policy:
@@ -81,7 +81,7 @@ stages:
   - name: graph
     description: World graph - rooms, doors, locks, abilities; validated by script before any geometry.
     agent: executor
-    model: opus
+    model: high
     needs: [prepare]
     skills: [map-create, map-world-design]
     scope: { mode: repo_wide }
@@ -110,7 +110,7 @@ stages:
   - name: rooms
     description: One brief per room, then blockout, gameplay and detail in LDtk, rendered and measured at each pass.
     agent: executor
-    model: opus
+    model: high
     needs: [graph]
     skills: [map-create, map-room-design, ldtk, ldtk-delete]
     scope: { mode: repo_wide }
@@ -143,7 +143,7 @@ stages:
   - name: report
     description: Whole-map metrics, PNG renders, commit, push, draft PR.
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [rooms]
     scope: { mode: repo_wide }

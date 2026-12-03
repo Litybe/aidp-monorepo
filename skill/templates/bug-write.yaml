@@ -38,7 +38,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -73,7 +74,8 @@ stages:
 
   - name: write
     agent: executor
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [prepare]
     skills: [github-issue-ticket, unity-csharp-dev]
     scope: { mode: stage_dir_only }

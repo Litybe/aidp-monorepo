@@ -627,7 +627,7 @@ commits étrangers, par exemple) sort en code 6. Un flow peut attendre un évén
 étape `wait` (sonde `pr.reviews` : les revues humaines de la PR sont arrivées). `gh.merge` ne s'exécute
 qu'après le clic de la personne qui valide : le flow s'arrête sur une approbation, jamais de lui-même.
 Si la PR est en conflit avec sa branche de base (et que rien d'autre ne bloque le merge), `gh.merge` ne
-bloque plus le ticket : il rend `conflict: true`, la pipeline `merge-conflict` (Sonnet, effort `low`)
+bloque plus le ticket : il rend `conflict: true`, la pipeline `merge-conflict` (`medium`, effort `low`)
 merge la base dans la branche de la PR dans son propre worktree, pousse, puis le merge est relancé.
 Conflit toujours là après `max_merge_rounds` : le ticket passe `blocked`.
 
@@ -730,9 +730,10 @@ settings:
 stages:
   - name: discover                  # id unique du stage
     agent: analyzer                 # analyzer | planner | executor | reviewer
-    model: sonnet                   # sonnet | opus | haiku — omis, PAS "modèle de la session" : l'émetteur
-                                     # écrit toujours un model: résolu par défaut (opus pour un planner,
-                                     # sonnet pour tout le reste, cf. "Nouvelles clés (Lot T)" ci-dessous)
+    model: medium                   # low | medium | high | fabulous (Haiku-, Sonnet-, Opus-, Fable-type) — omis, PAS "modèle de la session" : l'émetteur
+                                     # écrit toujours un model: résolu par défaut (high pour un planner,
+                                     # medium pour tout le reste, cf. "Nouvelles clés (Lot T)" ci-dessous)
+                                     # Chaque provider mappe ces paliers sur ses propres modeles : ~/.aidp/config.json `providers.<id>.models` (editable dans les reglages Studio/Desk). Anciens noms haiku/sonnet/opus/fable toujours lus.
     skills: [graphify]              # ← c'est ça qui spécialise l'agent
     inputs: { issue: "{{ inputs.issue }}" }
     outputs: [context.md]           # artefacts que le sous-agent DOIT produire

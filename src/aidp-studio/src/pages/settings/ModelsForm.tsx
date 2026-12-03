@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES } from '../../api/types/budget'
-import { MODEL_IDS, STAGE_IDS, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
+import { MODEL_IDS, STAGE_IDS, tierLabel, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
 import { formatTokens } from '../../components/BarChart'
 import { SaveStatus } from '../../components/SaveStatus'
 import { useSaveModels } from './queries'
@@ -76,7 +76,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                         <option value={DEFAULT_CHOICE}>défaut</option>
                         {tiers.map((model) => (
                           <option key={model} value={model}>
-                            {model}
+                            {tierLabel(model)}
                           </option>
                         ))}
                       </select>
