@@ -1067,6 +1067,12 @@ fn serve_locked(
     automations.set_launcher(launcher.clone());
     automations.start_threads(shutdown.clone());
     crate::runs::start_watcher(sessions.clone(), bus.clone(), shutdown.clone());
+    let warm_sessions = sessions.clone();
+    std::thread::spawn(move || {
+        for provider in warm_sessions.providers() {
+            provider.list_all_external_sessions();
+        }
+    });
     let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
     let dispatcher = crate::dispatcher::Dispatcher::new_with_launcher(
         config.vault_root.clone(),

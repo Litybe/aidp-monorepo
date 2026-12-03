@@ -11,3 +11,4 @@ pub mod launch_policy;
 pub mod mcp;
 pub mod process;
 pub mod prompt_tags;
+pub mod session_scan;
