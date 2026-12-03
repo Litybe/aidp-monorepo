@@ -100,7 +100,7 @@ stages:
         Lancé par aidp » and templates/recipes/unity-verify.md say; the recipe
         is the contract of C1 and C2, follow it to the letter. (0) GitHub
         Actions first: `rtk python D:/AIDP/skill/scripts/gha_unity_results.py --repo <owner/name> --pr <context.pr> --out <your stage dir>`
-        (waits up to 20 minutes for the check `Tests Unity`, then reads the artifact `unity-tests`).
+        (waits up to 20 minutes for the check `Tests Unity` to finish, 3 if it does not exist, 5 if it stays queued; then reads the artifact `unity-tests`).
         Exit 0 = the suites ran in CI: use its unity-tests.json (same shape, plus `source: "gha"` and `run_url`),
         skip steps (1) and (2) (CI compiles; no compile gate, no local suite run) and say in the report and
         the PR comment « suites from GitHub Actions » with `run_url`. Exit 3 (no check, timeout, no

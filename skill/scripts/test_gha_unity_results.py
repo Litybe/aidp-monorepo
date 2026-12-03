@@ -52,7 +52,7 @@ class Main(unittest.TestCase):
     CHECK = [{"name": "Tests Unity", "status": "completed", "started_at": "1",
               "details_url": "https://github.com/o/r/actions/runs/42/job/1"}]
 
-    def run_main(self, results, checks, out):
+    def run_main(self, results, checks, out, extra=("--wait", "0")):
         def fake_gh(*args):
             if args[0] == "pr":
                 return "abc123\n"
@@ -67,7 +67,7 @@ class Main(unittest.TestCase):
             raise AssertionError(args)
 
         with mock.patch.object(g, "gh", fake_gh), mock.patch.object(g.time, "sleep"):
-            return g.main(["--repo", "o/r", "--pr", "1", "--out", out, "--wait", "0"])
+            return g.main(["--repo", "o/r", "--pr", "1", "--out", out] + list(extra))
 
     def both(self, **kw):
         return {m: res(m, **kw) for m in g.MODES}
@@ -95,6 +95,16 @@ class Main(unittest.TestCase):
     def test_not_completed(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(self.run_main(self.both(), [dict(self.CHECK[0], status="in_progress")], d), 3)
+
+    def test_absent_gives_up_before_wait(self):
+        with tempfile.TemporaryDirectory() as d:
+            extra = ("--wait", "1200", "--absent-grace", "0")
+            self.assertEqual(self.run_main(self.both(), [], d, extra), 3)
+
+    def test_queued_gives_up_before_wait(self):
+        with tempfile.TemporaryDirectory() as d:
+            extra = ("--wait", "1200", "--queued-grace", "0")
+            self.assertEqual(self.run_main(self.both(), [dict(self.CHECK[0], status="queued")], d, extra), 3)
 
     def test_schema(self):
         with tempfile.TemporaryDirectory() as d:
