@@ -306,6 +306,7 @@ fn validation_errors(body: &Value) -> Vec<String> {
     let Some(list) = body
         .get("errors")
         .or_else(|| body.get("details"))
+        .or_else(|| body.get("issues"))
         .and_then(Value::as_array)
     else {
         return vec![];
@@ -316,7 +317,7 @@ fn validation_errors(body: &Value) -> Vec<String> {
             Value::Object(o) => {
                 let msg = o.get("message").and_then(Value::as_str)?;
                 // `path: message` when the daemon names the faulty field (pages split it back).
-                let path = ["path", "field"]
+                let path = ["path", "field", "key"]
                     .iter()
                     .find_map(|k| o.get(*k).and_then(Value::as_str))
                     .filter(|p| !p.is_empty());
@@ -333,6 +334,11 @@ mod tests {
 
     #[test]
     fn validation_list() {
+        let i: Value = serde_json::json!({"error":"bad","issues":[{"key":"daemon.max_chain_depth","message":"m"}]});
+        assert_eq!(
+            validation_errors(&i),
+            vec!["daemon.max_chain_depth: m".to_string()]
+        );
         let b: Value = serde_json::json!({"error":"bad","errors":["a",{"message":"b"},3]});
         assert_eq!(validation_errors(&b), vec!["a", "b"]);
         assert!(validation_errors(&Value::Null).is_empty());

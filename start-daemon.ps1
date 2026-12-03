@@ -18,7 +18,7 @@ Set-Effective 'AIDP_GATEWAY_DIR' (Join-Path $root 'gateway')
 Set-Effective 'AIDP_SKILL_ROOT' (Join-Path $root 'skill')
 Set-Effective 'AIDP_VAULT' (Join-Path $root 'Vault')
 Set-Effective 'AIDP_SOURCE_ROOT' (Join-Path $root 'src\aidp')
-Set-Effective 'AIDP_ALLOWED_ROOTS' "D:\CLAUDE_UNITY;$($env:AIDP_VAULT);C:\UNITY_PROJECT\PixelHood;C:\UNITY_PROJECT\PixelHood_lane_dev;C:\UNITY_PROJECT\PixelHood_lane_bug"
+# Dossiers autorisés et origines (APK) : ~/.aidp/config.json, section daemon (Réglages > Général / Projets).
 $binDir = if ($env:AIDP_INSTALL_DIR) { $env:AIDP_INSTALL_DIR } else { Join-Path $root 'bin' }
 $aidpExe = Join-Path $binDir 'aidp.exe'
 Write-Host "aidp.exe = $aidpExe $(if ($env:AIDP_INSTALL_DIR) { '(env)' } else { '(default)' })"
@@ -39,8 +39,6 @@ if (-not $LocalOnly) {
     }
     $env:AIDP_UI_TOKEN = (Get-Content $tokenFile -Raw).Trim()
     $serveArgs += @('--bind', '0.0.0.0')
-    # Origine de la WebView de l'app Android (src/aidp-android).
-    if (-not $env:AIDP_ALLOWED_ORIGINS) { $env:AIDP_ALLOWED_ORIGINS = 'http://tauri.localhost' }
 }
 
 $p = Start-Process -PassThru -WindowStyle Hidden -FilePath $aidpExe -ArgumentList $serveArgs `

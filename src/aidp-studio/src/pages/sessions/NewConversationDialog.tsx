@@ -12,12 +12,19 @@ import { Pill } from '../../components/ui/Pill'
 import { minRemaining, percentLabel } from '../../lib/quotas'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
-import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
+import { useGeneral } from '../settings/queries'
+import { capabilitiesOf, MODE_LABELS, PERMISSION_MODE_LIST, type PermissionMode } from './chatCapabilities'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
 interface Launched {
   id: string
   status: string
+}
+
+/** The daemon stores `bypassPermissions` where the chat says `bypass`; anything unknown is the usual default. */
+function storedMode(stored: string | null | undefined): PermissionMode {
+  const mode = stored === 'bypassPermissions' ? 'bypass' : stored
+  return PERMISSION_MODE_LIST.find((known) => known === mode) ?? 'default'
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -37,7 +44,9 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const [projectId, setProjectId] = useState('')
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
-  const [mode, setMode] = useState<PermissionMode>('default')
+  const general = useGeneral()
+  const [picked, setMode] = useState<PermissionMode | null>(null)
+  const mode = picked ?? storedMode(general.data?.effective.sessions?.default_permission_mode)
   const [prompt, setPrompt] = useState('')
   const [queued, setQueued] = useState(false)
   const [worktree, setWorktree] = useState(false)

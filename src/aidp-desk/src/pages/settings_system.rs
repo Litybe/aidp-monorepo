@@ -3,6 +3,7 @@ use super::settings::{saved_text, section, status_ui, waiting};
 use crate::actions::ActionState;
 use crate::api::{client::ApiError, keys};
 use crate::cx::Cx;
+use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{RichText, Ui};
 use serde_json::{Map, Value};
@@ -11,7 +12,7 @@ use std::collections::BTreeSet;
 const SYSTEM_ID: &str = "settings:system";
 const SYSTEM_NAME: &str = "system";
 const SYSTEM_PATH: &str = "/settings/system";
-const CARD_TITLE: &str = "Réglages système";
+const CARD_TITLE: &str = "Réglages du daemon (config.yaml)";
 const SYSTEM_FIELD: &str = "system";
 const DEFAULTS_FIELD: &str = "defaults";
 const PATH_SEP: char = '.';
@@ -648,6 +649,11 @@ impl SystemUi {
     fn body(&self) -> Option<Value> {
         put_body(&self.base, &self.draft)
     }
+
+    /// Edits not saved yet.
+    pub fn is_dirty(&self) -> bool {
+        self.body().is_some()
+    }
 }
 
 /// One editable leaf; `Some` with the new value when the user changed it.
@@ -856,19 +862,23 @@ pub fn system_card(ui: &mut Ui, cx: &mut Cx, slot: &mut Option<SystemUi>) {
             if st.draft.get(name).is_none() {
                 continue;
             }
-            egui::CollapsingHeader::new(*title)
-                .id_salt((INDENT_ID, name))
-                .default_open(false)
-                .show(ui, |ui| fields_ui(ui, st, name));
+            ui.add_space(theme::GAP);
+            ui::section_title(ui, title);
+            ui.add_space(4.0);
+            fields_ui(ui, st, name);
         }
         ui.add_space(4.0);
         if st.reload {
             ui.colored_label(Tone::Warn.color(), RELOAD_NOTICE);
         }
         let body = st.body();
-        ui.horizontal(|ui| {
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
             let pending = state == ActionState::Pending;
             let has_changes = body.is_some();
+            if has_changes {
+                ui.colored_label(Tone::Warn.color(), "modifications non enregistrées");
+            }
             if ui
                 .add_enabled(
                     save_enabled(has_changes, pending, fetch_error.is_some()),

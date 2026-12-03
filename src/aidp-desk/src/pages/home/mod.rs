@@ -517,7 +517,6 @@ pub fn unity_lock_text(s: &UnityStatus) -> String {
     }
 }
 
-
 /// « Quotas fournisseurs »: one bar per quota window (used = 1 - remaining), usage line, error muted.
 fn quotas_card(ui: &mut Ui, cx: &mut Cx) {
     // A daemon without the route answers 404: shown as empty. The store refetches after 60 s.

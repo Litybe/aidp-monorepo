@@ -9,8 +9,11 @@ pub mod issue;
 pub mod memory;
 pub mod sessions;
 pub mod settings;
+mod settings_general;
+mod settings_projects;
 mod settings_providers;
 pub mod settings_system;
+mod settings_widgets;
 pub mod terminal;
 pub mod unity;
 
