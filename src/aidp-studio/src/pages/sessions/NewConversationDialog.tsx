@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { routes } from '../../api/actions'
 import { useProviders } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
@@ -18,6 +19,13 @@ interface Launched {
   status: string
 }
 
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** `session/yyyyMMdd-HHmm`, the default branch of a session worktree. */
+export function defaultBranch(now = new Date()): string {
+  return `session/${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`
+}
+
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
 export default function NewConversationDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
@@ -30,6 +38,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const [mode, setMode] = useState<PermissionMode>('default')
   const [prompt, setPrompt] = useState('')
   const [queued, setQueued] = useState(false)
+  const [worktree, setWorktree] = useState(false)
+  const [branch, setBranch] = useState(defaultBranch)
+  // A worktree already created by a failed launch is reused on retry (the branch exists by then).
+  const createdWorktree = useRef<{ branch: string; path: string } | null>(null)
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
   const provider = usable.find((candidate) => candidate.id === (providerId || providers.data?.default))
@@ -41,8 +53,20 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
 
   const start = useMutation({
     retry: false,
-    mutationFn: () =>
-      apiSend<Launched>('POST', '/sessions', {
+    mutationFn: async () => {
+      let created: { path: string; branch: string } | null = null
+      if (worktree) {
+        const reuse = createdWorktree.current
+        created =
+          reuse && reuse.branch === branch.trim()
+            ? reuse
+            : await apiSend<{ path: string; branch: string }>('POST', routes.worktreeCreate, {
+                path: (projects.data ?? []).find((project) => project.id === projectId)?.path,
+                branch: branch.trim(),
+              })
+        createdWorktree.current = created
+      }
+      return apiSend<Launched>('POST', '/sessions', {
         projectId,
         prompt: prompt.trim(),
         origin: { kind: 'studio-chat' },
@@ -50,7 +74,9 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         permissionMode: effectiveMode,
         ...(providerId ? { provider: providerId } : {}),
         ...(model.trim() ? { model: model.trim() } : {}),
-      }),
+        ...(created ? { workspace: { kind: 'path', path: created.path } } : {}),
+      })
+    },
     onSuccess: (launched) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       if (launched.status === 'queued') setQueued(true)
@@ -139,6 +165,16 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             <DictationButton onAppend={(t) => setPrompt((v) => appendText(v, t))} />
           </span>
         </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm text-ink">
+          <input type="checkbox" className="size-5" checked={worktree} onChange={(event) => setWorktree(event.target.checked)} />
+          Nouveau worktree
+        </label>
+        {worktree ? (
+          <label className="block space-y-1 text-xs text-ink-muted">
+            <span>Branche du worktree</span>
+            <input className={`${INPUT} min-h-11 w-full`} value={branch} onChange={(event) => setBranch(event.target.value)} />
+          </label>
+        ) : null}
         {start.error ? (
           <p className="rounded-md border border-rose-900/60 bg-rose-950/30 p-2 text-xs text-rose-300" role="alert">
             {start.error.message}
@@ -148,7 +184,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
             Annuler
           </button>
-          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim()}>
+          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim() || (worktree && !branch.trim())}>
             {start.isPending ? 'Démarrage…' : 'Démarrer'}
           </button>
         </div>
