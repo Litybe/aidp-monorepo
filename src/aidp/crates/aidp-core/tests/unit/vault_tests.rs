@@ -483,4 +483,8 @@ fn worktrees_root_prefers_env_then_config_then_the_vault() {
         worktrees_root_from(Some(&env_value), Some(&config), &vault),
         from_env
     );
+    assert_eq!(
+        worktrees_root_from(Some(WORKTREE_ROOT_VAULT_VALUE), Some(&config), &vault),
+        vault.join(PIPELINES_DIR)
+    );
 }

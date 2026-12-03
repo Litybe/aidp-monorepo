@@ -63,7 +63,7 @@ pub fn allowed_roots(
             .iter()
             .cloned()
             .chain(vault.map(Path::to_path_buf))
-            .chain(vault.map(crate::worktrees::worktrees_root))
+            .chain(vault.map(aidp_core::vault::worktrees_root))
             .collect(),
     }
 }

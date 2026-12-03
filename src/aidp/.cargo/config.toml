@@ -12,6 +12,8 @@ AIDP_CLAUDE_PROJECTS_DIR = { value = ".cargo/test-claude-projects", relative = t
 # When sccache is the rustc wrapper (user config, never required), strip this checkout's path from
 # its cache keys so a second worktree reuses the dependencies the first one compiled.
 SCCACHE_BASEDIRS = { value = ".", relative = true, force = false }
+# Keeps tests off the user's `worktree_root` (~/.aidp/config.json): "vault" means <vault>/Pipelines.
+AIDP_WORKTREE_ROOT = { value = "vault", force = false }
 
 [target.x86_64-pc-windows-msvc]
 # rust-lld ships with the toolchain; linking the many test binaries was ~12% faster than link.exe.
