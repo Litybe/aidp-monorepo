@@ -119,7 +119,7 @@ stages:
         repro.json and the reason in signals.blocked_reason. Red: keep the
         test and its .meta committed locally. Exit 2 twice: « blocked:
         unity-lane ». A failing name listed in
-        D:/AIDP/cache/unity-baseline/PixelHood/latest.json (`failing` or
+        W:/aidp-cache/unity-baseline/PixelHood/latest.json (`failing` or
         `flaky`) pre-exists on main, it is not the repro. Write repro.json: {"test":
         "<fully qualified name or scenario id>", "file": "<path>", "kind":
         "editmode|scenario", "red": true, "failure": "<the failing assertion
@@ -256,7 +256,7 @@ stages:
         is not finished while compile or a test of your own change is red.
         Exit 2 twice: reply blocked, « blocked: unity-lane », never
         « deferred ». A failure whose full name is in
-        D:/AIDP/cache/unity-baseline/PixelHood/latest.json (`failing` or
+        W:/aidp-cache/unity-baseline/PixelHood/latest.json (`failing` or
         `flaky`) pre-exists on main: report it, do not fix it, it does not
         block. A prefab, scene or .meta change goes through unity_batch.py
         on the worktree, then the same verify. The PR is

@@ -13,12 +13,13 @@ Points d'entree du projet PixelHood (Assets/Scripts/Editor/Cli/) :
   Game.Cli.Editor.CliCommands.Reimport     [--arg paths=Assets/A;Assets/B]   (genere aussi les .meta manquants)
 
 Regles :
-- Refuse tout projet sous un dossier vivant (AIDP_UNITY_LIVE, defaut C:/UNITY_PROJECT) : l'editeur ouvert n'est jamais touche.
-- Un seul Unity batch a la fois (verrou D:/AIDP/cache/unity-batch.lock, attente bornee), pour la memoire et le CPU.
+- Refuse tout projet sous un dossier vivant (AIDP_UNITY_LIVE, defaut W:/PixelHood;C:/UNITY_PROJECT) : l'editeur ouvert
+  n'est jamais touche.
+- Un seul Unity batch a la fois (verrou W:/aidp-cache/unity-batch.lock, attente bornee), pour la memoire et le CPU.
 - Les paquets integres gitignores (Packages/com.*, ex. Animancer) sont copies depuis AIDP_UNITY_EMBEDDED
-  (defaut C:/UNITY_PROJECT/PixelHood/Packages) quand ils manquent : sans eux rien ne compile dans un worktree.
-- Library : copiee depuis le cache D:/AIDP/cache/unity-library-seed si absente (premier import evite) ; le cache est
-  rempli par la premiere execution reussie.
+  (defaut W:/PixelHood/Packages) quand ils manquent : sans eux rien ne compile dans un worktree.
+- Library absente : clonee en copy-on-write depuis le golden uwt (`uwt hydrate`, Dev Drive ReFS, meme volume que le
+  depot), sinon copiee depuis le cache W:/aidp-cache/unity-library-seed (rempli par la premiere execution reussie).
 - Seul le processus lance ici est tue (par PID) en cas de depassement de delai. La ligne de commande Unity n'est jamais affichee.
 """
 import argparse
@@ -30,10 +31,14 @@ import sys
 import time
 
 DEFAULT_EDITOR = "C:/Unity_Install/6000.6.8f1/Editor/Unity.exe"
-DEFAULT_LIVE = "C:/UNITY_PROJECT"
-DEFAULT_EMBEDDED = "C:/UNITY_PROJECT/PixelHood/Packages"
-SEED_DIR = "D:/AIDP/cache/unity-library-seed"
-LOCK_FILE = "D:/AIDP/cache/unity-batch.lock"
+DEFAULT_LIVE = "W:/PixelHood;C:/UNITY_PROJECT"
+DEFAULT_EMBEDDED = "W:/PixelHood/Packages"
+SEED_DIR = "W:/aidp-cache/unity-library-seed"
+LOCK_FILE = "W:/aidp-cache/unity-batch.lock"
+# uwt (Unity-Technologies/unity-worktree-cow), skill partage ; Git Bash par son chemin complet (pas le bash de WSL).
+DEFAULT_UWT = os.path.expanduser("~/.agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh")
+DEFAULT_GIT_BASH = "D:/Program Files/Git/bin/bash.exe"
+UWT_TIMEOUT = 900
 DEFAULT_TIMEOUT = 1800
 DEFAULT_LOCK_WAIT = 900
 POLL_SECONDS = 2
@@ -118,11 +123,31 @@ def prepare_packages(project):
     return copied
 
 
-def seed_library(project):
-    lib = os.path.join(project, "Library")
-    if os.path.isdir(lib) or not os.path.isdir(SEED_DIR):
+def uwt_hydrate(project):
+    """Library du golden uwt en copy-on-write. Faux si uwt, Git Bash ou le golden manquent, ou volume different."""
+    uwt = os.environ.get("AIDP_UWT", DEFAULT_UWT)
+    bash = os.environ.get("AIDP_GIT_BASH", DEFAULT_GIT_BASH)
+    if not (os.path.isfile(uwt) and os.path.isfile(bash)):
         return False
-    return robocopy(SEED_DIR, lib)
+    real = norm(os.path.realpath(project))  # chemin reel : uwt compare les volumes
+    try:
+        r = subprocess.run([bash, uwt, "hydrate", real, "--json"], cwd=real, capture_output=True, text=True,
+                           timeout=UWT_TIMEOUT, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and os.path.isdir(os.path.join(project, "Library"))
+
+
+def seed_library(project):
+    """'uwt', 'copy' ou '' selon la facon dont Library a ete remplie."""
+    lib = os.path.join(project, "Library")
+    if os.path.isdir(lib):
+        return ""
+    if uwt_hydrate(project):
+        return "uwt"
+    if os.path.isdir(SEED_DIR) and robocopy(SEED_DIR, lib):
+        return "copy"
+    return ""
 
 
 def kill_tree(pid):
@@ -175,10 +200,10 @@ def main():
         print(json.dumps({"ok": False, "error": "verrou Unity batch occupe"}))
         return 1
     start = time.time()
-    code, timed_out, seeded = -1, False, False
+    code, timed_out, seeded = -1, False, ""
     try:
         packages = prepare_packages(project)
-        seeded = False if a.no_seed else seed_library(project)
+        seeded = "" if a.no_seed else seed_library(project)
         prep = round(time.time() - start)
         run_start = time.time()
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)

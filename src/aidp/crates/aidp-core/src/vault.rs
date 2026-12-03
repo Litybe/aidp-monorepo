@@ -39,6 +39,12 @@ pub const NOTE_PREFIX: &str = "_";
 const PREFERRED_VAULT_NAME: &str = "aidp";
 
 pub const VAULT_ENV_VAR: &str = "AIDP_VAULT";
+/// Overrides the folder holding ticket, PR and scratch worktrees; see [`worktrees_root`].
+pub const WORKTREE_ROOT_ENV_VAR: &str = "AIDP_WORKTREE_ROOT";
+/// Key of `~/.aidp/config.json` overriding the worktrees folder, after [`WORKTREE_ROOT_ENV_VAR`].
+pub const CONFIG_WORKTREE_ROOT_KEY: &str = "worktree_root";
+/// [`WORKTREE_ROOT_ENV_VAR`] value that forces `<vault>/Pipelines` and skips the config file (test runs).
+pub const WORKTREE_ROOT_VAULT_VALUE: &str = "vault";
 const OBSIDIAN_DIR: &str = ".obsidian";
 const GIT_DIR: &str = ".git";
 const GIT_CONFIG_FILE: &str = "config";
@@ -208,6 +214,39 @@ fn from_config() -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(expand_home(raw)))
+}
+
+/// Folder holding `<repo>/<KEY>/.worktree`: `AIDP_WORKTREE_ROOT`, then `worktree_root` of
+/// `~/.aidp/config.json`, else `<vault>/Pipelines`. Run artefacts stay in the vault whatever it says.
+pub fn worktrees_root(vault: &Path) -> PathBuf {
+    let env_value = std::env::var(WORKTREE_ROOT_ENV_VAR).ok();
+    worktrees_root_from(env_value.as_deref(), config_file().as_deref(), vault)
+}
+
+/// [`worktrees_root`] from a given env value and config file; blank values fall through and
+/// [`WORKTREE_ROOT_VAULT_VALUE`] means `<vault>/Pipelines` without reading the config.
+pub fn worktrees_root_from(
+    env_value: Option<&str>,
+    config: Option<&Path>,
+    vault: &Path,
+) -> PathBuf {
+    let env_value = env_value.map(str::trim);
+    if env_value == Some(WORKTREE_ROOT_VAULT_VALUE) {
+        return vault.join(PIPELINES_DIR);
+    }
+    env_value
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| config.and_then(|path| config_string(path, CONFIG_WORKTREE_ROOT_KEY)))
+        .map(|raw| normalize(Path::new(&expand_home(&raw))))
+        .unwrap_or_else(|| vault.join(PIPELINES_DIR))
+}
+
+fn config_string(path: &Path, key: &str) -> Option<String> {
+    let text = aidp_state::read_text_file(path).ok()?;
+    let document: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let raw = document.get(key)?.as_str()?.trim();
+    (!raw.is_empty()).then(|| raw.to_string())
 }
 
 /// Search outwards from the workspace for a directory holding `.obsidian/`, testing each ancestor then its children.

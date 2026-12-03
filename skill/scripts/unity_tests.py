@@ -4,7 +4,7 @@
     python unity_tests.py --project <projectRoot> --out <dir> [--timeout 600] [--budget 2400]
                           [--baseline <file> | --no-baseline]
 
-Baseline de main (défaut D:/AIDP/cache/unity-baseline/PixelHood/latest.json si présent) :
+Baseline de main (défaut W:/aidp-cache/unity-baseline/PixelHood/latest.json si présent) :
 {"sha","failing":[...],"flaky":[...],"totals":{}}. Un échec dont le nom y figure est `known_on_base: true` : jamais
 rejoué, rangé dans `known_failures`, hors ko/flaky/order_dependent/unverified et hors code de sortie. Sortie :
 `baseline` {sha, path} ou null.
@@ -24,7 +24,7 @@ import sys
 import time
 
 RERUNS = 2
-DEFAULT_BASELINE = "D:/AIDP/cache/unity-baseline/PixelHood/latest.json"
+DEFAULT_BASELINE = "W:/aidp-cache/unity-baseline/PixelHood/latest.json"
 
 
 class Unreachable(Exception):

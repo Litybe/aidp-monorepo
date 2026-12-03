@@ -706,7 +706,9 @@ branch checked out elsewhere; `503` when ticket or scratch is requested with no 
 
 **`AIDP_ALLOWED_ROOTS`.** Roots a `path` workspace may live under, separated like `PATH` (`;` on
 Windows, `:` elsewhere). When unset or empty, the roots are every registered project path plus the
-vault root. It is read from the daemon's environment on each resolution.
+vault root and the worktrees root. It is read from the daemon's environment on each resolution.
+
+**`AIDP_WORKTREE_ROOT`.** Folder of the ticket, PR and scratch worktrees (`<root>/<repo>/<KEY>/.worktree`), else the `worktree_root` key of `~/.aidp/config.json`, else `<vault>/Pipelines`; run artefacts stay in the vault.
 
 **Scratch lifecycle.** A scratch worktree is reused by name. Archiving a scratch session releases it:
 unsaved work is saved under `refs/aidp-wip/scratch-<name>-<sha12>`, then the worktree is removed.
@@ -748,7 +750,7 @@ The general keys of `~/.aidp/config.json`, written with the same whole-file writ
   "vault": "D:/AIDP/Vault",              // AIDP_VAULT overrides; restart
   "clone_root": "D:/CLAUDE_UNITY",       // no env; read per clone request
   "daemon": {
-    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault
+    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault + worktrees root
     "allowed_origins": ["http://tauri.localhost"], // AIDP_ALLOWED_ORIGINS (',' list); restart
     "max_chain_depth": 3,                        // AIDP_MAX_CHAIN_DEPTH, 1..=10
     "automation_max_utilization": 0.9            // AIDP_MAX_UTILIZATION, 0.1..=1.0

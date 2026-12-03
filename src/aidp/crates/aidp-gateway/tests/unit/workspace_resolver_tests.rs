@@ -118,9 +118,21 @@ fn env_roots_replace_the_vault_and_keep_the_projects() {
 }
 
 #[test]
-fn default_roots_are_projects_and_vault() {
+fn default_roots_are_projects_vault_and_worktrees_root() {
+    let worktrees = tempfile::tempdir().unwrap();
+    let _env = aidp_testkit::EnvGuard::set(
+        aidp_core::vault::WORKTREE_ROOT_ENV_VAR,
+        &worktrees.path().to_string_lossy(),
+    );
     let defaults = allowed_roots(None, &[PathBuf::from("p")], Some(Path::new("v")));
-    assert_eq!(defaults, vec![PathBuf::from("p"), PathBuf::from("v")]);
+    assert_eq!(
+        defaults,
+        vec![
+            PathBuf::from("p"),
+            PathBuf::from("v"),
+            worktrees.path().to_path_buf()
+        ]
+    );
     let empty = allowed_roots(Some(OsString::new()), &[PathBuf::from("p")], None);
     assert_eq!(empty, vec![PathBuf::from("p")]);
 }
