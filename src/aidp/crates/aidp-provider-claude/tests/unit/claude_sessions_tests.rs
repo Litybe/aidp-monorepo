@@ -253,3 +253,57 @@ fn tags_only_record_is_skipped_for_next_prompt() {
     let file = slug_dir(home.path(), PROJECT_A).join("s3.jsonl");
     assert_eq!(first_prompt(&file), "second");
 }
+
+#[test]
+fn persisted_cache_is_reused_and_changed_files_reparsed() {
+    let home = tempfile::tempdir().unwrap();
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "a",
+        &head_line(ENTRY_CLI, false, "one"),
+    );
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "b",
+        &head_line(ENTRY_CLI, false, "two"),
+    );
+    let file = home.path().join(SESSION_CACHE_FILE);
+    let mut first = SessionScan::default();
+    first.list_all(home.path());
+    first.save(&file).unwrap();
+    let mut second = SessionScan::load(&file);
+    assert_eq!(second.list_all(home.path()).len(), 2);
+    assert_eq!((second.scanned, second.parsed), (2, 0));
+    write_transcript(
+        home.path(),
+        PROJECT_A,
+        "a",
+        &head_line(ENTRY_CLI, false, "changed"),
+    );
+    let sessions = second.list_all(home.path());
+    assert_eq!(second.parsed, 1);
+    assert!(sessions.iter().any(|s| s.first_prompt == "changed"));
+}
+
+#[test]
+fn unreadable_cache_file_seeds_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(SESSION_CACHE_FILE);
+    fs::write(&file, "not json").unwrap();
+    assert!(SessionScan::load(&file).cache.is_empty());
+}
+
+#[test]
+fn monster_head_line_is_skipped_and_prompt_still_found() {
+    let home = tempfile::tempdir().unwrap();
+    let monster = format!(
+        "{{\"type\":\"file-history-snapshot\",\"pad\":\"{}\"}}\n",
+        "x".repeat(MAX_HEAD_LINE_BYTES as usize + 10)
+    );
+    let body = format!("{monster}{}", head_line(ENTRY_CLI, false, "after monster"));
+    write_transcript(home.path(), PROJECT_A, "m", &body);
+    let sessions = SessionScan::default().list_all(home.path());
+    assert_eq!(sessions[0].first_prompt, "after monster");
+}
