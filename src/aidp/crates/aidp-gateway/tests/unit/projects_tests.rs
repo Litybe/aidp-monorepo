@@ -137,6 +137,42 @@ fn test_checkout_refuses_a_relative_path_and_ignores_an_unknown_project() {
         .is_none());
 }
 
+#[test]
+fn set_path_moves_the_project_and_persists() {
+    let workspace = TempWorkspace::new("projects_set_path");
+    let state = workspace.child(STATE_DIR);
+    let projects = Projects::load(&state);
+    let project = projects.add(&repo(&workspace, ALPHA).to_string_lossy());
+    let moved = repo(&workspace, BETA);
+    let raw = format!("{}\\", moved.to_string_lossy());
+
+    let updated = projects.set_path(&project.id, &raw).unwrap().unwrap();
+
+    assert_eq!(
+        (updated.id.as_str(), updated.name.as_str()),
+        (project.id.as_str(), ALPHA)
+    );
+    assert!(!updated.path.contains('\\') && !updated.path.ends_with('/'));
+    assert_eq!(
+        Projects::load(&state).get(ALPHA).unwrap().path,
+        updated.path
+    );
+    assert!(projects.set_path("missing", &raw).unwrap().is_none());
+}
+
+#[test]
+fn set_path_refuses_relative_missing_blank_and_taken_paths() {
+    let workspace = TempWorkspace::new("projects_set_path_refused");
+    let projects = Projects::load(&workspace.child(STATE_DIR));
+    let alpha = projects.add(&repo(&workspace, ALPHA).to_string_lossy());
+    let beta = projects.add(&repo(&workspace, BETA).to_string_lossy());
+    let missing = workspace.child("nowhere");
+    for bad in ["relative/dir", " ", &missing.to_string_lossy(), &beta.path] {
+        assert!(projects.set_path(&alpha.id, bad).is_err(), "{bad}");
+    }
+    assert_eq!(projects.get(ALPHA).unwrap().path, alpha.path);
+}
+
 const CORRUPT_DOCUMENT: &str = "[{ \"id\": \"broken";
 const PROJECTS_FILE_NAME: &str = "projects.json";
 
