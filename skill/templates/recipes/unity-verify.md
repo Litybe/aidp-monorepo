@@ -18,7 +18,7 @@ au dossier de stage. `.aidp/` est ignoré par git : ne le commite jamais.
 
 ## Lane dev / bug : vérification batch
 
-Les lanes dev et bug ont chacune un projet Unity permanent (`C:/UNITY_PROJECT/PixelHood_lane_dev`, `..._lane_bug`),
+Les lanes dev et bug ont chacune un projet Unity permanent (worktrees uwt `W:/wt/PixelHood/lane-dev`, `.../lane-bug`, Dev Drive),
 utilisé en batchmode, sans éditeur ouvert. `implement`, `repro` et `fix` en mode revue vérifient donc **avant tout
 push**, plus jamais en mode différé :
 
@@ -32,7 +32,7 @@ python D:/AIDP/skill/scripts/unity_lane.py baseline --lane dev [--ref origin/mai
 `{ok, lane, project, ref, sha, compile:{ok, errors:[{file,line,message}]}, tests:{EditMode:{total, passed, failed,
 skipped, failures:[{name,message,stack}]}}, seconds, log}`. Code 0 ok, 1 compilation ou test KO, 2 infrastructure
 (verrou, Unity ou projet absent) : le 2 n'est pas un échec du code, rapporte-le tel quel. Corrige jusqu'à `ok: true`.
-`baseline` (lance par l'orchestrateur) écrit `D:/AIDP/cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
+`baseline` (lance par l'orchestrateur) écrit `W:/aidp-cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
 deux fois sur main) et `flaky`. `verify` marque ces échecs `known_on_base: true`, les exclut de `ok` et du code de sortie, et donne `new_failed` par mode : seuls les nouveaux échecs sont à corriger.
 
 Le pont de l'éditeur ouvert (sections suivantes) ne sert plus qu'à la lane test.

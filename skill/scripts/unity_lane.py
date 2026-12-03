@@ -7,7 +7,7 @@
 
 Un JSON sur stdout. Code 0 ok, 1 pas ok, 2 erreur d'infrastructure (verrou, Unity ou projet absent, git).
 Lane dev/bug : AIDP_UNITY_LANE_DEV / AIDP_UNITY_LANE_BUG. Jamais le projet de la lane test. Library et paquets ignores
-restent (git clean sans -x). Logs et XML : D:/AIDP/cache/unity-lane/<lane>/.
+restent (git clean sans -x). Logs et XML : W:/aidp-cache/unity-lane/<lane>/. Lanes : worktrees uwt du depot W:/PixelHood.
 """
 import argparse
 import json
@@ -21,10 +21,10 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unity_batch as ub  # noqa: E402
 
-LANES = {"dev": ("AIDP_UNITY_LANE_DEV", "C:/UNITY_PROJECT/PixelHood_lane_dev"),
-         "bug": ("AIDP_UNITY_LANE_BUG", "C:/UNITY_PROJECT/PixelHood_lane_bug")}
-OUT_DIR = "D:/AIDP/cache/unity-lane"
-BASELINE_DIR = "D:/AIDP/cache/unity-baseline/PixelHood"
+LANES = {"dev": ("AIDP_UNITY_LANE_DEV", "W:/wt/PixelHood/lane-dev"),
+         "bug": ("AIDP_UNITY_LANE_BUG", "W:/wt/PixelHood/lane-bug")}
+OUT_DIR = "W:/aidp-cache/unity-lane"
+BASELINE_DIR = "W:/aidp-cache/unity-baseline/PixelHood"
 STACK_MAX = 2000
 LOCK_WAIT = 900
 ERR_RE = re.compile(r"^(?P<file>[^\r\n(]+)\((?P<line>\d+),\d+\): error (?P<code>CS\d+): (?P<msg>.*)$")
