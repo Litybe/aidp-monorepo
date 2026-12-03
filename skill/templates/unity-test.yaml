@@ -98,7 +98,14 @@ stages:
       task: >
         Test the PR `context.pr` in the open Unity Editor, as your section «
         Lancé par aidp » and templates/recipes/unity-verify.md say; the recipe
-        is the contract of C1 and C2, follow it to the letter. (1) Compile
+        is the contract of C1 and C2, follow it to the letter. (0) GitHub
+        Actions first: `rtk python D:/AIDP/skill/scripts/gha_unity_results.py --repo <owner/name> --pr <context.pr> --out <your stage dir>`
+        (waits up to 30 minutes for the check `Tests Unity` to finish, 3 if it does not exist, 5 if it stays queued; then reads the artifact `unity-tests`).
+        Exit 0 = the suites ran in CI: use its unity-tests.json (same shape, plus `source: "gha"` and `run_url`),
+        skip steps (1) and (2) (CI compiles; no compile gate, no local suite run) and say in the report and
+        the PR comment « suites from GitHub Actions » with `run_url`. Exit 3 (no check, timeout, no
+        artifact, infra_error) = GHA unavailable: do (1) and (2) locally as below, unchanged.
+        (1) Compile
         gate C1 (§1): errors mean the test stops there, passed false, with
         the error list. (2) EditMode and PlayMode suites: never run them yourself. Run `rtk python D:/AIDP/skill/scripts/unity_tests.py --project <projectRoot> --out <your stage dir>` (it focuses the Editor, runs both suites through the file bridge, isolates and reruns every failing test alone twice; allow up to 40 minutes, `--budget` 2400 s). Exit 2 = `blocked: unity-editor`, cause in the `error` field. Read unity-tests.json: `ko` (fails both isolated reruns) is the only list you triage (`known_failures`, already present on main, are never triaged); `flaky` (mixed), `order_dependent` (fails in the suite only) and `unverified` (rerun matched no test) are listed in the report as `minor` and never fail the run. Counts come from `editmode` / `playmode`. (3) One scenario per CA-n of
         `context.criteria`: keep the file of `context.existing_scenarios`

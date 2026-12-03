@@ -5,7 +5,7 @@ Source de vérité pour les agents qui travaillent en parallèle. Le plan comple
 ton rapport : d'autres lots codent contre lui en même temps.
 
 Projet Unity de référence : `D:\CLAUDE_UNITY\mixandjam-celestemovement` (PixelHood, dépôt GitHub
-`Litybe/PixelHood`), Unity `6000.6.7f1` (`D:\Program Files\Hub\Edditor\6000.6.7f1\Editor\Unity.exe`),
+`Litybe/PixelHood`), Unity `6000.6.8f1` (`C:/Unity_Install/6000.6.8f1/Editor/Unity.exe`),
 `com.unity.inputsystem` 1.20.1, MCP Unity `com.unity.ai.assistant` 2.21.0-pre.2. L'éditeur est
 **ouvert par l'utilisateur** sur ce projet : n'y touche pas (pas de batchmode sur ce dossier, pas de
 changement de branche, pas d'écriture dans ce checkout).
@@ -21,7 +21,7 @@ changement de branche, pas d'écriture dans ce checkout).
 - Résultat : `<projet>/.aidp/compile/results/<requestId>.json`
   ```json
   { "id": "...", "ok": true, "errors": [ { "file": "Assets/...cs", "line": 12, "column": 5, "message": "CS0103: ..." } ],
-    "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.7f1", "finishedAt": "2026-11-06T16:00:00Z" }
+    "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.8f1", "finishedAt": "2026-11-06T16:00:00Z" }
   ```
 - Lecture côté pipeline : attendre le fichier (timeout 180 s). MCP muet ou pas de fichier →
   l'étape sort `blocked: unity-mcp`. Le contrat d'usage est écrit dans `unity-verify.md` du skill.
