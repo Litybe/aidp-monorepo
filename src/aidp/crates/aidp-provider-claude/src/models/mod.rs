@@ -18,6 +18,7 @@ pub mod mcp_provider_server;
 pub mod permission_decision;
 pub mod question_answers_input;
 pub mod reply_content;
+pub mod session_cache_record;
 pub mod session_permissions;
 pub mod text_block;
 pub mod tool_result_block;

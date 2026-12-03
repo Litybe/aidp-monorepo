@@ -96,6 +96,15 @@ impl Provider {
         parts.join(" ")
     }
 
+    /// The CLI can be started: a configured program that exists or is on PATH, a default program on PATH
+    /// (the claude runner is always offered: the desk's own command setting decides).
+    pub fn found(&self) -> bool {
+        match &self.program {
+            Some(p) => std::path::Path::new(p).is_file() || on_path(p),
+            None => self.runner == Runner::Claude || on_path(self.runner.program()),
+        }
+    }
+
     /// `env` plus each `env_from` read from this process's environment. Error names the variable, never a value.
     pub fn resolved_env(&self) -> Result<HashMap<String, String>, String> {
         let mut e = self.env.clone();
@@ -215,5 +224,19 @@ mod tests {
         );
         let e = l[1].resolved_env().unwrap_err();
         assert!(e.contains("AIDP_DESK_NOPE_XYZ"));
+    }
+
+    #[test]
+    fn env_and_env_from_resolve() {
+        let c = serde_json::json!({"providers": {"free": {"runner": "claude",
+            "env": {"A": "b"}, "env_from": {"T": "PATH"}},
+            "agy": {"runner": "antigravity", "program": "C:/nope/agy.exe"}}});
+        let l = from_config(Some(&c));
+        let by = |id: &str| l.iter().find(|p| p.id == id).unwrap();
+        let e = by("free").resolved_env().unwrap();
+        assert_eq!(e["A"], "b");
+        assert_eq!(e["T"], std::env::var("PATH").unwrap());
+        assert_eq!(by("free").line("claude", "", None, false), "& claude");
+        assert!(by("claude").found() && !by("agy").found());
     }
 }
