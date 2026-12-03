@@ -16,11 +16,12 @@ const PROGRAM: &str = "aidp";
 const TICKET: &str = "PIXEL-12";
 const STATUS_KEY: &str = "in-progress";
 
-/// Actions that spawn no command: `unity.refresh` waits on the editor through the wait extensions.
-const NON_SPAWNING_ACTIONS: [BuiltinAction; 3] = [
+/// Actions that spawn no command: `review.decide` computes in process and `unity.refresh` waits on the editor through the wait extensions.
+const NON_SPAWNING_ACTIONS: [BuiltinAction; 4] = [
     BuiltinAction::Noop,
     BuiltinAction::Fail,
     BuiltinAction::UnityRefresh,
+    BuiltinAction::ReviewDecide,
 ];
 
 /// Records the spawned arguments and reports a clean exit.

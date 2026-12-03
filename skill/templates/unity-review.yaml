@@ -179,7 +179,12 @@ stages:
         blocking + major findings of kind code, ❌ criteria included),
         "criteria": [{id, status, proof}], "to_test": [ids of the 🧪 rows
         and of the open kind `editor` findings], "spec_issues": [{id,
-        criterion, title, closes_when} of the open kind `spec` findings],
+        criterion, title, severity, closes_when} of the open kind `spec`
+        findings; `severity` (a flow decides from it by code, so grade
+        exactly) is `bloquant` when the PR contradicts an acceptance criterion
+        of the issue, `majeur` when its behaviour differs from the issue text
+        outside the acceptance criteria, `mineur` for a naming, a tuning value
+        or a detail with no effect in game],
         "previous": [{id, state: fixed|partial|not_fixed, proof}] (round >= 2)}
         and findings.json (the comments, as the findings schema of the skill
         and references/github.md define them, with `kind`, `criterion`,

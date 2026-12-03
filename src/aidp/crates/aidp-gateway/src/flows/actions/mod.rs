@@ -1,6 +1,7 @@
 //! The deterministic flow actions, each an `aidp` subprocess over one verb.
 
 use super::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
+use super::review_decide::ReviewDecideAction;
 use super::unity_wait::UnityRefreshAction;
 use crate::models::constants::flow_actions::*;
 use crate::models::enums::BuiltinAction;
@@ -505,6 +506,10 @@ pub fn register(registry: &mut Registry) {
     registry.register_action(
         BuiltinAction::ApprovalsCheck.as_str(),
         Arc::new(ApprovalsCheckAction),
+    );
+    registry.register_action(
+        BuiltinAction::ReviewDecide.as_str(),
+        Arc::new(ReviewDecideAction),
     );
     registry.register_action(BuiltinAction::BugCreate.as_str(), Arc::new(BugCreateAction));
     // A bug merged into its parent's branch does not close its issue by itself.

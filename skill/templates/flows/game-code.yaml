@@ -10,8 +10,9 @@
 # a u32); keep it equal to settings.max_review_rounds + 1: max_review_rounds fixes at most, and the last fix is reviewed once more
 # (the last iteration only reviews). The fix is skipped when the review has no fixable_open item. `until` stops the loop
 # before `max` so that the blocked label and the business `fail` run (a loop ended by `max` alone escalates the run at once).
-# A review `done` with spec_issues (spec differs, not code) comments them on the issue and runs unity-fix on them (fix_spec);
-# never blocked, it goes on to test.
+# A review `done` with spec_issues (spec differs, not code) comments them on the issue, then `review.decide` applies
+# settings.decision_table (`spec.<severity>`): fix = unity-fix on them (fix_spec, limited to `fix_ids`), ask = the human step
+# spec_approval (ok = unity-fix, ko = gaps kept), accept = gaps kept. Never blocked, it goes on to test.
 # Start with POST /api/tickets/:key/flow {"flow": "game-code"}; the ticket track (`bug` writes the repro test first) reaches the pipelines by itself.
 id: game-code
 version: 1
@@ -19,6 +20,12 @@ inputs:
   ticket: { required: true }
 settings:
   max_review_rounds: 2
+  # Decision table of review.decide for the spec_issues of the review (category `spec`): fix, ask (a human) or accept. A cell
+  # that is missing here asks.
+  decision_table:
+    spec.bloquant: fix
+    spec.majeur: ask
+    spec.mineur: accept
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
@@ -62,13 +69,40 @@ steps:
     with: { body: "Écarts de spec relevés par la revue (code conforme, la spec diffère) : {{ steps.review.outputs.spec_issues }}" }
     when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
     on_error: warn
+  - id: spec_decide
+    kind: action
+    use: review.decide
+    phase: Revue
+    with: { findings: "{{ steps.review.outputs.spec_issues }}", category: spec, table: "{{ settings.decision_table }}", review: "{{ steps.review.outputs.verdict }}" }
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
+  - id: spec_approval
+    kind: human
+    phase: Revue
+    choices: [ok, ko]
+    prompt: "Revue done mais écarts de spec (commentés sur l'issue). ok = corriger la PR pour coller à la spec, ko = garder les écarts. Dans les deux cas le ticket passe en test."
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues && steps.spec_decide.outputs.action == 'ask'"
   - id: spec_fix
     kind: pipeline
     use: unity-fix
     phase: Revue
     pushes: true
-    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues"
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues && steps.spec_decide.outputs.action == 'fix'"
+    with: { fix_from: review, fix_spec: true, only_ids: "{{ steps.spec_decide.outputs.fix_ids }}" }
+    on_error: warn
+  - id: spec_fix_approved
+    kind: pipeline
+    use: unity-fix
+    phase: Revue
+    pushes: true
+    when: "steps.spec_approval.outputs.ok == true"
     with: { fix_from: review, fix_spec: true }
+    on_error: warn
+  - id: spec_kept
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Écarts de spec gardés (table de décision ou décision humaine) : la PR passe en test telle quelle." }
+    when: "steps.review.outputs.verdict == 'done' && steps.review.outputs.spec_issues && (steps.spec_decide.outputs.action == 'accept' || steps.spec_approval.outputs.ok == false)"
     on_error: warn
   - { id: to_test, kind: action, use: ticket.to_test, phase: Passage en test }
   - { id: clean, kind: action, use: worktree.remove, phase: Nettoyage, on_error: warn }

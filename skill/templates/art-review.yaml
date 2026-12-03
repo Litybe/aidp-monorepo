@@ -108,9 +108,24 @@ stages:
         proving. (D) AI defects and the scored grid of pixel-review (silhouette,
         clusters, outline, shading, boil, loop). Every finding carries its evidence:
         a human approves the fix from it, so a finding without a measure and a
-        preview is not made. Write review.md (the report in
+        preview is not made. GRADING GRID (a flow decides from it by code, so
+        grade exactly): the category of a finding is `format` for measured
+        file facts (canvas size, file or path, required tags, locked palette),
+        `criterion` for an acceptance criterion of the issue that is not met,
+        `animation` for a measured loop seam, anchor drift or frame duration,
+        `drawing` for a judgement on silhouette, shading, outline or clusters.
+        The severity is `bloquant` when the asset cannot go into the game as
+        is, `majeur` when it is usable but the defect shows in game at 1x
+        scale, `mineur` when it shows only when zoomed or is a matter of taste
+        (a minor finding is never fixed). Canvas rule: a canvas larger than
+        expected is normal (animation headroom, stretched poses), so it is a
+        finding only when its width or height exceeds the expected size by
+        MORE than 30 %: then category `format`, severity `bloquant`; at or
+        under +30 % there is no finding at all. AI artefacts are never graded
+        `majeur`: at most `mineur`. Write review.md (the report in
         Markdown, embedding each finding's preview and evidence, headed « ## Revue avocat du diable — verdict : done |
-        need-fix ») and findings.json: {"findings": [{id, severity
+        need-fix ») and findings.json: {"findings": [{id, category
+        (format|criterion|animation|drawing), severity
         (bloquant|majeur|mineur), criterion, file, where, measure, expected,
         fix, evidence {measure: the tool and its raw output, preview: path of a PNG in your stage dir showing the defect (preview at the largest integer nearest-neighbour scale keeping the longest side at 768 px or less, cropped to the defect or as one strip, never smoothed; the area circled or listed by coordinates), why: what a player sees, risk: what the fix could make worse (a fix often degrades the Pixellab render)}}], "fix_needed": <bool>, "criteria": [{id, status, proof}], "deferred": [{id, criterion,
         kind: "unity-import", expected}]}. `expected` is the value art-import

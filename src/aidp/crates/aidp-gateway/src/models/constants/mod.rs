@@ -32,6 +32,7 @@ pub mod pr_fix;
 pub mod pr_fix_keys;
 pub mod pr_fix_limits;
 pub mod pr_fix_messages;
+pub mod review_decide;
 pub mod pr_fix_permissions;
 pub mod pr_fix_recipe;
 pub mod pr_status_keys;

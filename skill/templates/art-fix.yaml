@@ -17,6 +17,7 @@ inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
   fix_from: { required: false, kind: enum, values: [review, test], default: review, description: "What to fix: review = the ❌/⚠️ points and open threads of the last art-review; test = the failures of the last art-import / art-headless report." }
+  only_ids: { required: false, kind: string, default: "", description: "Comma-separated ids of review findings; when not empty, only the items with these ids are fixed (the flow gives the findings its decision table says to fix by themselves). Empty: every item." }
   base_branch: { required: false, kind: string, default: "", description: "Branch the ticket starts from and its PR targets, when it is not the default one (a bug ticket: its parent's branch). Empty: the default branch." }
   feature: { required: false, kind: string, description: "Feature or ticket label; names the vault run folder." }
 settings:
@@ -39,6 +40,7 @@ stages:
       issue: "{{ inputs.issue }}"
       pr: "{{ inputs.pr }}"
       fix_from: "{{ inputs.fix_from }}"
+      only_ids: "{{ inputs.only_ids }}"
       base_branch: "{{ inputs.base_branch }}"
     with:
       instructions: >
@@ -49,7 +51,7 @@ stages:
         blocked. (3) The issue: `issue`, else the `Closes #<n>` of the PR
         body. (4) `rtk git status --porcelain`, ignoring untracked *.meta and what the Unity Editor rewrites alone (Packages/packages-lock.json, ProjectSettings/, UserSettings/), not empty: blocked. Check out
         the PR head branch (`rtk gh pr checkout <pr>`) when it is not the
-        current one. (5) What to fix. By `fix_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `art-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `art-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. test: the last PR comment holding the `art-import / art-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
+        current one. (5) What to fix. By `fix_from`. review: the unresolved review threads, the ❌ / ⚠️ rows of the « À corriger » list of the last PR comment headed « Revue avocat du diable » that no `art-fix-summary` comment answered yet, and the general PR comments of a human posted after it. When none of those yields an item, read the newest `../../*/review/findings.json` (the review runs of the same feature, newest first, relative to your stage dir; its `findings` array, ref `<run>/review/findings.json#<id>`, kind review-point, skipping the ids a later `art-fix-summary` comment already answered): `has_open_items` is false only when that file lists no finding either. Say in `assumptions` which source you used. When `only_ids` is not empty, keep in `items` only those whose id is in that comma-separated list and leave out all the others. test: the last PR comment holding the `art-import / art-headless` report (its failed rows: path or scenario, criterion, expected, actual, message), plus the unresolved threads. (6) Fix round: 1 + the
         number of PR comments containing `art-fix-summary`. (7) Write
         context.json: repo, projectRoot, baseBranch, branch (the PR head),
         issue, pr, fix_from, fix_round, items [{id, kind thread|review-point|test-ko,

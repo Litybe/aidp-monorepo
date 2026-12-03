@@ -1,5 +1,7 @@
 # Game art development lane: pixel art asset issue to the `awaiting-merge` status ("A merge"). Claim, worktree and branch,
-# art-produce, devil's advocate art-review <-> art-fix loop. Then the PR
+# art-produce, devil's advocate art-review <-> art-fix loop: `review.decide` applies the decision table of settings.decision_table (category and
+# severity of each finding) to every review, which either fixes on its own (art-fix limited to the ids of `fix_ids`), asks the human step
+# fix_approval (ok = art-fix on all bloquant and majeur findings, ko = keep the sprite) or accepts the defects (comment, no fix, loop ends). Then the PR
 # is marked ready (after `art-meta`, which creates the missing Unity .meta on the PR branch), the issue gets the `aidp:awaiting-merge` label and the human step merge_approval waits (the board's merge
 # button); approve runs `gh.merge` (merge-conflict fallback, `blocked` after settings.max_merge_rounds), then the issue gets
 # `aidp:done`, the worktree is removed and the flow ends `done`. No Unity test lane: no `game-test-art`, no art-headless; the `.meta` come from `art-meta` (step `meta`) before `ready`.
@@ -16,6 +18,22 @@ inputs:
 settings:
   max_review_rounds: 2
   max_merge_rounds: 2
+  # Decision table of review.decide: `<category>.<severity>` of an art-review finding gives `fix` (art-fix on its own),
+  # `ask` (the human step fix_approval) or `accept` (the defect stays, no fix). The most cautious finding wins (ask, fix, accept);
+  # a cell that is missing here asks.
+  decision_table:
+    format.bloquant: fix
+    format.majeur: fix
+    format.mineur: accept
+    criterion.bloquant: ask
+    criterion.majeur: ask
+    criterion.mineur: accept
+    animation.bloquant: ask
+    animation.majeur: ask
+    animation.mineur: accept
+    drawing.bloquant: ask
+    drawing.majeur: accept
+    drawing.mineur: accept
 # Forced moves (POST /api/tickets/:key/force): each entry lands on `step`, runs only the `keep` steps before it and
 # assumes `outputs` for the skipped ones, so the conditions after it hold.
 entries:
@@ -34,7 +52,7 @@ steps:
     kind: loop
     phase: Revue
     max: 2
-    until: "steps.review.outputs.verdict == 'done' || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.fix.outputs.pushed != true)"
+    until: "steps.review.outputs.verdict == 'done' || !(steps.review_loop.iteration < settings.max_review_rounds) || (steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action == 'accept') || (steps.decide.outputs.action == 'ask' && steps.fix_approval.outputs.ok == false) || (steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action != 'accept' && steps.fix.outputs.pushed != true && steps.fix_all.outputs.pushed != true)"
     body:
       - { id: review_label, kind: action, use: gh.issue_label, with: { state: review } }
       - { id: review, kind: pipeline, use: art-review, pushes: false }
@@ -50,19 +68,51 @@ steps:
         with: { body: "review.md", body_dir: "{{ steps.review.outputs.runDir }}" }
         when: "steps.review.outputs.verdict == 'need-fix'"
         on_error: warn
+      # The decision table (settings.decision_table) is applied by code, not by an agent: action fix = art-fix on the findings it
+      # names (fix_ids), ask = a human reads the review (review.md on the PR, previews in the review run dir) and decides,
+      # accept = the defects stay and the loop ends. `review` is the verdict the approvals policy reads: done when every
+      # finding is accepted.
+      - id: decide
+        kind: action
+        use: review.decide
+        with: { findings: "{{ steps.review.outputs.findings }}", table: "{{ settings.decision_table }}", review: "{{ steps.review.outputs.verdict }}" }
+      - id: fix_approval
+        kind: human
+        choices: [ok, ko]
+        prompt: "Revue art : need-fix. Lire les preuves (review.md commenté sur la PR, aperçus dans le dossier du run de revue). ok = lancer le fix, ko = garder le sprite."
+        when: "steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action == 'ask'"
       - id: fix
         kind: pipeline
         use: art-fix
         pushes: true
-        when: "steps.review.outputs.verdict == 'need-fix'"
+        when: "steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action == 'fix'"
+        with: { fix_from: review, only_ids: "{{ steps.decide.outputs.fix_ids }}" }
+      - id: fix_all
+        kind: pipeline
+        use: art-fix
+        pushes: true
+        when: "steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action == 'ask' && steps.fix_approval.outputs.ok == true"
         with: { fix_from: review }
+      - id: fix_accepted
+        kind: action
+        use: gh.issue_comment
+        with: { body: "Revue art : les constats restants sont acceptés par la table de décision, aucun fix. Constats : {{ steps.review.outputs.findings }}" }
+        when: "steps.review.outputs.verdict == 'need-fix' && steps.decide.outputs.action == 'accept'"
+        on_error: warn
   # A review that is not done after the last round is not a stop: the open findings go on the issue and the PR goes to the human merge.
   - id: review_left_open
     kind: action
     use: gh.issue_comment
     phase: Revue
     with: { body: "Revue non convergée après {{ settings.max_review_rounds }} tours : les constats restants restent ouverts (voir la dernière revue et le corps de la PR). La PR passe à merge, le merge humain tranche." }
-    when: "steps.review.outputs.verdict != 'done'"
+    when: "steps.review.outputs.verdict != 'done' && steps.decide.outputs.action != 'accept' && steps.fix_approval.outputs.ok != false"
+    on_error: warn
+  - id: fix_declined
+    kind: action
+    use: gh.issue_comment
+    phase: Revue
+    with: { body: "Fix de la revue refusé par l'humain : le sprite de la production est gardé, les constats restent ouverts. La PR passe à merge." }
+    when: "steps.fix_approval.outputs.ok == false"
     on_error: warn
   # The art route has no test lane, so nothing else creates the Unity .meta: art-meta makes the missing ones on the PR branch
   # BEFORE the PR is marked ready. A failure is a warning: the repository's .meta CI check stays the safety net.
@@ -73,7 +123,7 @@ steps:
   # allows the merge (`auto_merge`), the human approval below is skipped and `gh.merge` is pinned to the commit the policy read
   # (a branch that moved since, a merge-conflict fix included, is refused and escalates). Observe mode, no policy file, a policy
   # that does not approve, or a failed read (`on_error: warn`): the human approves as before.
-  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.review.outputs.verdict }}" }, on_error: warn }
+  - { id: policy, kind: action, use: approvals.check, phase: Merge, with: { review: "{{ steps.decide.outputs.review }}" }, on_error: warn }
   - { id: merge_approval, kind: human, phase: Merge, prompt: "Merger la PR ?", choices: [approve], when: "steps.policy.outputs.auto_merge != true" }
   # Merge with a conflict fallback, as in game-test-art: `gh.merge` reports `conflict: true` instead of failing; the next round
   # runs `merge-conflict` and merges again. Still not merged after settings.max_merge_rounds: label `blocked`, run escalated.

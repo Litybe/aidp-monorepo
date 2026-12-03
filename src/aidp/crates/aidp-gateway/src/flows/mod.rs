@@ -17,6 +17,7 @@ pub mod pipeline_inputs;
 pub mod probes;
 pub mod process_runner;
 pub mod recovery;
+pub mod review_decide;
 pub mod registry;
 pub mod step_outputs;
 pub mod store;

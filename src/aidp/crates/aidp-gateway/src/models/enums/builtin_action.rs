@@ -5,6 +5,7 @@ use crate::models::constants::flow_actions::{
     ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP, ACTION_TICKET_TO_TEST,
     ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
 };
+use crate::models::constants::review_decide::ACTION_REVIEW_DECIDE;
 
 /// Actions every registry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,11 +35,13 @@ pub enum BuiltinAction {
     GhIssueClose,
     /// Asks the approvals policy whether the pull request may merge without a person.
     ApprovalsCheck,
+    /// Applies the decision table to the findings of a review: fix, ask a person or accept.
+    ReviewDecide,
 }
 
 impl BuiltinAction {
     /// Every action the registry registers by name.
-    pub const ALL: [BuiltinAction; 19] = [
+    pub const ALL: [BuiltinAction; 20] = [
         BuiltinAction::Noop,
         BuiltinAction::Fail,
         BuiltinAction::GitWorktree,
@@ -58,6 +61,7 @@ impl BuiltinAction {
         BuiltinAction::BugCreate,
         BuiltinAction::GhIssueClose,
         BuiltinAction::ApprovalsCheck,
+        BuiltinAction::ReviewDecide,
     ];
 
     /// The registry name of the action.
@@ -82,6 +86,7 @@ impl BuiltinAction {
             BuiltinAction::BugCreate => ACTION_BUG_CREATE,
             BuiltinAction::GhIssueClose => ACTION_GH_ISSUE_CLOSE,
             BuiltinAction::ApprovalsCheck => ACTION_APPROVALS_CHECK,
+            BuiltinAction::ReviewDecide => ACTION_REVIEW_DECIDE,
         }
     }
 }
