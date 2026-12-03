@@ -33,7 +33,7 @@ stages:
   # `domain.md`, which is the rot this split exists to prevent.
   - name: knowledge_update
     agent: executor
-    model: haiku
+    model: low
     knowledge: service
     scope: { mode: stage_dir_only }
     inputs:
@@ -65,7 +65,7 @@ stages:
   # notes that are already corrected.
   - name: knowledge_feature_update
     agent: executor
-    model: haiku
+    model: low
     skills: [graphify]
     knowledge: feature
     scope: { mode: stage_dir_only }

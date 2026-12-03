@@ -239,7 +239,7 @@ fn build_entry(
             .args
             .clone()
             .unwrap_or_else(|| stored_field(current, id, ARGS_KEY)),
-        models: input.models.clone(),
+        models: aidp_agents::canonical_models(&input.models),
         runner,
         env,
         env_from: build_env_from(id, input, current, &prefix, issues),

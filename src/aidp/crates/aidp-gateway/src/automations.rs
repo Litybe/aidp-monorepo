@@ -949,6 +949,11 @@ impl AutomationEngine {
         let default_max = std::env::var("AIDP_MAX_UTILIZATION")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
+            .or_else(|| {
+                crate::general_settings::automation_max_utilization(
+                    &crate::general_settings::stored(),
+                )
+            })
             .unwrap_or(0.9);
         let max = limit.unwrap_or(default_max).clamp(0.0, 1.0);
         let rl = self.sessions.rate_limit()?;

@@ -21,8 +21,8 @@ driver: the five pixel agents (`pixel-art-director`, `pixel-artist`, `pixel-anim
 3. `rtk aidp vault status --format json-compact` once: warn if no vault is configured, then go on.
 4. The MCP servers `pixellab` and `aseprite` must be connected (ToolSearch `pixellab` / `aseprite`).
    Missing → stop and say which one.
-   The plugin `pixellab-pip` must be installed and enabled (`claude plugin list`), with Auto on
-   (`python <pixellab-pip skill dir>/assets/bark.py status` shows "auto": true): pipeline stages cannot
+   The skill `pixellab-pip` must be present in ~/.claude/skills (full copy of the repo folder `skills/pixellab-pip/`, with its `pixellab-pip.json`; update with `/pixellab-pip update`), with Auto on
+   (`python ~/.claude/skills/pixellab-pip/assets/bark.py status` shows "auto": true): pipeline stages cannot
    answer its cost-approval card; spend is capped by the aidp gateway budget.
 
 ## 2. Read the issue

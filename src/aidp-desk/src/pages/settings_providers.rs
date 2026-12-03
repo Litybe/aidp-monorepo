@@ -1,9 +1,11 @@
-//! Card « Fournisseurs et routage des modèles » of the settings page (`/settings/providers`).
+//! Sections « Fournisseurs » and « Routage » (provider part) of the settings page (`/settings/providers`).
 //! Drawing and daemon calls only; every rule of the form lives in `crate::providers`.
-use super::settings::{pick, section, status_ui, strs};
+use super::settings::{pick, section, strs, ModelsSettings};
+use super::settings_widgets::{chips_text_ui, field, save_bar};
 use crate::actions::ActionState;
 use crate::api::{client::ApiError, keys};
 use crate::cx::Cx;
+use crate::forms::{self, CatalogTemplate, CAT_TEMPLATES};
 use crate::providers::{
     self as pv, EnvDraft, EnvFromDraft, Preview, PreviewDraft, ProviderDraft, ProviderInfo,
     ProvidersForm, ProvidersView, RuleDraft,
@@ -17,6 +19,36 @@ const SAVE_ID: &str = "settings:providers";
 const PREVIEW_ID: &str = "settings:providers:preview";
 const LIFT_PREFIX: &str = "settings:providers:lift:";
 const WIDTH: f32 = 320.0;
+
+/// Which half of the one providers form a section draws; both save the whole form.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Providers,
+    Routing,
+}
+
+/// Known values offered by the chip lists.
+#[derive(Default)]
+struct Suggest {
+    templates: Vec<String>,
+    stages: Vec<String>,
+}
+
+impl Suggest {
+    fn load(cx: &mut Cx) -> Suggest {
+        let templates = cx
+            .get::<crate::api::types::List<CatalogTemplate>>(CAT_TEMPLATES, "/catalog/templates")
+            .data
+            .map_or(vec![], |l| l.0.iter().map(|t| t.id.clone()).collect());
+        let stages = cx
+            .get::<ModelsSettings>(&keys::settings("models"), "/settings/models")
+            .data
+            .map_or(strs(&forms::STAGE_IDS), |m| {
+                forms::stage_rows(&m.stages, &m.models)
+            });
+        Suggest { templates, stages }
+    }
+}
 
 #[derive(Default)]
 pub struct ProvidersUi {
@@ -51,9 +83,15 @@ fn text_edit(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
     );
 }
 
-/// A chain field (comma-separated provider ids) with the unknown ids called out.
-fn chain_edit(ui: &mut Ui, text: &mut String, hint: &str, known: &[String]) {
-    text_edit(ui, text, hint, WIDTH);
+/// A chain (ordered provider ids) as chips, with the unknown ids called out.
+fn chain_edit(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash,
+    text: &mut String,
+    hint: &str,
+    known: &[String],
+) {
+    chips_text_ui(ui, salt, text, known, hint);
     let unknown = pv::unknown_ids(text, known);
     if !unknown.is_empty() {
         warn(ui, &format!("fournisseur inconnu : {}", unknown.join(", ")));
@@ -61,11 +99,25 @@ fn chain_edit(ui: &mut Ui, text: &mut String, hint: &str, known: &[String]) {
 }
 
 impl ProvidersUi {
-    pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx) {
+    /// Unsaved edits in the providers form (both parts share it).
+    pub fn dirty(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| *f != self.base)
+    }
+
+    pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx, part: Part) {
+        let sugg = if part == Part::Routing {
+            Suggest::load(cx)
+        } else {
+            Suggest::default()
+        };
         let q = cx.get::<ProvidersView>(&keys::settings("providers"), "/settings/providers");
         let save_state = cx.action_state(SAVE_ID);
         let preview_state = cx.action_state(PREVIEW_ID);
-        section(ui, "Fournisseurs et routage des modèles", |ui| {
+        let title = match part {
+            Part::Providers => "Fournisseurs LLM",
+            Part::Routing => "Règles de choix du fournisseur",
+        };
+        section(ui, title, |ui| {
             let Some(view) = q.data.clone() else {
                 match &q.error {
                     // Older daemon: no such route.
@@ -81,7 +133,16 @@ impl ProvidersUi {
             };
             self.sync(&view, cx, &save_state, &preview_state);
             let mut form = self.form.take().unwrap_or_default();
-            self.body(ui, cx, &view, &mut form, &save_state, &preview_state);
+            self.body(
+                ui,
+                cx,
+                &view,
+                &mut form,
+                &save_state,
+                &preview_state,
+                part,
+                &sugg,
+            );
             self.form = Some(form);
         });
     }
@@ -132,6 +193,7 @@ impl ProvidersUi {
         self.lifting = still;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn body(
         &mut self,
         ui: &mut Ui,
@@ -140,6 +202,8 @@ impl ProvidersUi {
         form: &mut ProvidersForm,
         save_state: &ActionState,
         preview_state: &ActionState,
+        part: Part,
+        sugg: &Suggest,
     ) {
         let mut errors: Vec<String> = match save_state {
             ActionState::Failed(ApiError::Http { errors, .. }) => errors.clone(),
@@ -150,209 +214,234 @@ impl ProvidersUi {
 
         ui::muted(
             ui,
-            "Fournisseurs LLM, fournisseur par défaut et matrice de routage des modèles (distinct du routage des tickets).",
+            match part {
+                Part::Providers => "Les LLM que le daemon peut appeler, et celui utilisé par défaut.",
+                Part::Routing => "Dans quel ordre essayer les fournisseurs selon la demande (distinct du routage des tickets vers les flows).",
+            },
         );
         ui.add_space(theme::GAP);
 
-        // 1. Fournisseurs
-        ui::section_label(ui, "Fournisseurs");
-        if !view.secrets_writable {
-            warn(
+        if part == Part::Providers {
+            // 1. Fournisseurs
+            ui::section_label(ui, "Fournisseurs");
+            if !view.secrets_writable {
+                warn(
                 ui,
                 "Clés, programme, arguments, variables et fournisseurs en lecture seule : modifiables uniquement depuis le PC du daemon.",
             );
-        }
-        for e in pv::errors_at(&errors, "providers") {
-            danger(ui, &e);
-        }
-        let mut remove = None;
-        for i in 0..form.providers.len() {
-            let info = view.provider(&form.providers[i].id);
-            let out = provider_block(
-                ui,
-                &mut form.providers[i],
-                info,
-                view,
-                &errors,
-                crate::format::now_ms(),
-            );
-            if out.remove {
-                remove = Some(i);
             }
-            if out.lift {
-                let id = form.providers[i].id.clone();
-                let action = format!("{LIFT_PREFIX}{id}");
-                cx.delete(
-                    &action,
-                    &format!("/settings/providers/{id}/cooldown"),
-                    None,
-                    Some("Pause levée"),
-                );
-                self.lifting.push(id);
-            }
-        }
-        if let Some(i) = remove {
-            form.remove_provider(i);
-        }
-        if view.secrets_writable {
-            ui.horizontal(|ui| {
-                text_edit(
-                    ui,
-                    &mut self.new_id,
-                    "identifiant du nouveau fournisseur",
-                    220.0,
-                );
-                let cur = self.new_runner.clone();
-                if let Some(v) = pick(ui, "pv-new-runner", &cur, &view.runners, "runner : choisir")
-                {
-                    self.new_runner = v;
-                }
-                let check = pv::valid_new_id(&self.new_id, &ids);
-                let ok = check.is_ok() && !self.new_runner.is_empty();
-                if ui
-                    .add_enabled(ok, egui::Button::new("Ajouter un fournisseur"))
-                    .clicked()
-                    && form.add_provider(&self.new_id, &self.new_runner)
-                {
-                    self.new_id.clear();
-                }
-                if let (false, Err(why)) = (self.new_id.trim().is_empty(), check) {
-                    warn(ui, &why);
-                }
-            });
-        }
-        ui.add_space(theme::GAP);
-
-        // 2. Fournisseur par défaut
-        ui.horizontal(|ui| {
-            ui.label("Fournisseur par défaut");
-            let shown = match form.default.as_str() {
-                "" => "(claude)".to_string(),
-                pv::AUTO => "auto : choisi par la matrice".to_string(),
-                id => id.to_string(),
-            };
-            egui::ComboBox::from_id_salt("pv-default")
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut form.default, String::new(), "(claude)");
-                    for id in &ids {
-                        ui.selectable_value(&mut form.default, id.clone(), id);
-                    }
-                    ui.selectable_value(
-                        &mut form.default,
-                        pv::AUTO.to_string(),
-                        "auto : choisi par la matrice",
-                    );
-                });
-            for e in pv::errors_at(&errors, "default") {
+            for e in pv::errors_at(&errors, "providers") {
                 danger(ui, &e);
             }
-        });
-        ui.add_space(theme::GAP);
-
-        // 3. Matrice de routage
-        ui::section_label(ui, "Matrice de routage");
-        ui::muted(
-            ui,
-            "Chaînes : identifiants séparés par des virgules, dans l'ordre d'essai. La première règle dont toutes les conditions correspondent gagne; une condition vide est ignorée.",
-        );
-        ui.horizontal(|ui| {
-            ui.label("Chaîne par défaut");
-            chain_edit(ui, &mut form.route_default, "free, claude", &ids);
-        });
-        for e in pv::errors_at(&errors, "routing.default") {
-            danger(ui, &e);
-        }
-        let mut remove = None;
-        let mut shift: Option<(usize, isize)> = None;
-        let count = form.rules.len();
-        for (i, r) in form.rules.iter_mut().enumerate() {
-            rule_block(ui, i, count, r, &ids, &errors, &mut remove, &mut shift);
-        }
-        if let Some(i) = remove {
-            form.rules.remove(i);
-        }
-        if let Some((i, d)) = shift {
-            form.move_rule(i, d);
-        }
-        if ui.button("Ajouter une règle").clicked() {
-            form.rules.push(RuleDraft {
-                use_: form.route_default.clone(),
-                ..Default::default()
-            });
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("Seuil d'utilisation Claude (abonnement)");
-            text_edit(ui, &mut form.max_utilization, "95", 60.0);
-            ui.label("%");
-            ui.add_space(theme::GAP);
-            ui.label("Pause après limite");
-            text_edit(ui, &mut form.cooldown_minutes, "30", 60.0);
-            ui.label("min");
-        });
-        for p in ["routing.maxUtilization", "routing.cooldownMinutes"] {
-            for e in pv::errors_at(&errors, p) {
-                danger(ui, &format!("{p} : {e}"));
+            let mut remove = None;
+            for i in 0..form.providers.len() {
+                let info = view.provider(&form.providers[i].id);
+                let out = provider_block(
+                    ui,
+                    &mut form.providers[i],
+                    info,
+                    view,
+                    &errors,
+                    crate::format::now_ms(),
+                );
+                if out.remove {
+                    remove = Some(i);
+                }
+                if out.lift {
+                    let id = form.providers[i].id.clone();
+                    let action = format!("{LIFT_PREFIX}{id}");
+                    cx.delete(
+                        &action,
+                        &format!("/settings/providers/{id}/cooldown"),
+                        None,
+                        Some("Pause levée"),
+                    );
+                    self.lifting.push(id);
+                }
             }
-        }
-        ui.add_space(theme::GAP);
+            if let Some(i) = remove {
+                form.remove_provider(i);
+            }
+            if view.secrets_writable {
+                ui.horizontal(|ui| {
+                    text_edit(
+                        ui,
+                        &mut self.new_id,
+                        "identifiant du nouveau fournisseur",
+                        220.0,
+                    );
+                    let cur = self.new_runner.clone();
+                    if let Some(v) =
+                        pick(ui, "pv-new-runner", &cur, &view.runners, "runner : choisir")
+                    {
+                        self.new_runner = v;
+                    }
+                    let check = pv::valid_new_id(&self.new_id, &ids);
+                    let ok = check.is_ok() && !self.new_runner.is_empty();
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Ajouter un fournisseur"))
+                        .clicked()
+                        && form.add_provider(&self.new_id, &self.new_runner)
+                    {
+                        self.new_id.clear();
+                    }
+                    if let (false, Err(why)) = (self.new_id.trim().is_empty(), check) {
+                        warn(ui, &why);
+                    }
+                });
+            }
+            ui.add_space(theme::GAP);
 
+            // 2. Fournisseur par défaut
+            ui.horizontal(|ui| {
+                ui.label("Fournisseur par défaut");
+                let shown = match form.default.as_str() {
+                    "" => "(claude)".to_string(),
+                    pv::AUTO => "auto : choisi par la matrice".to_string(),
+                    id => id.to_string(),
+                };
+                egui::ComboBox::from_id_salt("pv-default")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut form.default, String::new(), "(claude)");
+                        for id in &ids {
+                            ui.selectable_value(&mut form.default, id.clone(), id);
+                        }
+                        ui.selectable_value(
+                            &mut form.default,
+                            pv::AUTO.to_string(),
+                            "auto : choisi par la matrice",
+                        );
+                    });
+                for e in pv::errors_at(&errors, "default") {
+                    danger(ui, &e);
+                }
+            });
+            ui.add_space(theme::GAP);
+        }
+        if part == Part::Routing {
+            // 3. Matrice de routage
+            ui::section_label(ui, "Matrice de routage");
+            ui::muted(
+            ui,
+            "Une chaîne est l'ordre dans lequel les fournisseurs sont essayés. La première règle dont toutes les conditions correspondent gagne; une condition vide est ignorée.",
+        );
+            field(
+                ui,
+                "Chaîne par défaut",
+                "routing.default",
+                "Utilisée quand aucune règle ne correspond.",
+                |ui| {
+                    chain_edit(
+                        ui,
+                        "rt-default",
+                        &mut form.route_default,
+                        "fournisseur…",
+                        &ids,
+                    )
+                },
+            );
+            for e in pv::errors_at(&errors, "routing.default") {
+                danger(ui, &e);
+            }
+            let mut remove = None;
+            let mut shift: Option<(usize, isize)> = None;
+            let count = form.rules.len();
+            for (i, r) in form.rules.iter_mut().enumerate() {
+                rule_block(
+                    ui,
+                    i,
+                    count,
+                    r,
+                    &ids,
+                    sugg,
+                    view,
+                    &errors,
+                    &mut remove,
+                    &mut shift,
+                );
+            }
+            if let Some(i) = remove {
+                form.rules.remove(i);
+            }
+            if let Some((i, d)) = shift {
+                form.move_rule(i, d);
+            }
+            if ui.button("Ajouter une règle").clicked() {
+                form.rules.push(RuleDraft {
+                    use_: form.route_default.clone(),
+                    ..Default::default()
+                });
+            }
+            ui.add_space(4.0);
+            field(
+                ui,
+                "Seuil d'utilisation Claude (abonnement)",
+                "routing.maxUtilization",
+                "Au-delà de ce taux, Claude est considéré comme indisponible.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        text_edit(ui, &mut form.max_utilization, "95", 60.0);
+                        ui.label("%");
+                    });
+                },
+            );
+            field(
+                ui,
+                "Pause après limite",
+                "routing.cooldownMinutes",
+                "Durée pendant laquelle un fournisseur ayant atteint sa limite est évité.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        text_edit(ui, &mut form.cooldown_minutes, "30", 60.0);
+                        ui.label("min");
+                    });
+                },
+            );
+            for p in ["routing.maxUtilization", "routing.cooldownMinutes"] {
+                for e in pv::errors_at(&errors, p) {
+                    danger(ui, &format!("{p} : {e}"));
+                }
+            }
+            ui.add_space(theme::GAP);
+        }
         // 4. Enregistrer
         let dirty = *form != self.base;
-        ui.horizontal(|ui| {
-            let pending = *save_state == ActionState::Pending;
-            if ui
-                .add_enabled(
-                    dirty && !pending,
-                    egui::Button::new("Enregistrer les fournisseurs"),
-                )
-                .clicked()
-            {
-                self.saved.clear();
-                self.local_errors.clear();
-                let unknown = form.unknown_chain_ids();
-                if !unknown.is_empty() {
-                    self.local_errors = unknown
-                        .into_iter()
-                        .map(|(path, ids)| {
-                            format!("{path}: fournisseur inconnu : {}", ids.join(", "))
-                        })
-                        .collect();
-                } else {
-                    match form.to_body(view.secrets_writable) {
-                        Ok(body) => cx.put(SAVE_ID, "/settings/providers", Some(body), None),
-                        Err(es) => {
-                            self.local_errors = es
-                                .into_iter()
-                                .map(|e| format!("{}: {}", e.path, e.message))
-                                .collect();
-                        }
+        let (save, cancel) = save_bar(ui, dirty, save_state, &self.saved);
+        if save {
+            self.saved.clear();
+            self.local_errors.clear();
+            let unknown = form.unknown_chain_ids();
+            if !unknown.is_empty() {
+                self.local_errors = unknown
+                    .into_iter()
+                    .map(|(path, ids)| format!("{path}: fournisseur inconnu : {}", ids.join(", ")))
+                    .collect();
+            } else {
+                match form.to_body(view.secrets_writable) {
+                    Ok(body) => cx.put(SAVE_ID, "/settings/providers", Some(body), None),
+                    Err(es) => {
+                        self.local_errors = es
+                            .into_iter()
+                            .map(|e| format!("{}: {}", e.path, e.message))
+                            .collect();
                     }
                 }
             }
-            if ui
-                .add_enabled(
-                    dirty && !pending,
-                    egui::Button::new("Annuler les modifications"),
-                )
-                .clicked()
-            {
-                *form = self.base.clone();
-                self.local_errors.clear();
-            }
-            if dirty {
-                ui::muted(ui, "modifications non enregistrées");
-            }
-            status_ui(ui, save_state, &self.saved);
-        });
+        }
+        if cancel {
+            *form = self.base.clone();
+            self.local_errors.clear();
+        }
         for e in &self.local_errors {
             danger(ui, e);
         }
         ui.add_space(theme::GAP);
 
         // 5. Aperçu
-        self.preview_ui(ui, cx, view, dirty, preview_state);
+        if part == Part::Providers {
+            self.preview_ui(ui, cx, view, dirty, preview_state);
+        }
     }
 
     fn preview_ui(
@@ -547,12 +636,16 @@ fn provider_block(
                 });
                 ui.end_row();
                 for tier in &view.tiers {
-                    ui::muted(ui, &format!("Modèle {tier}"));
+                    ui::muted(ui, &format!("Modèle {}", crate::forms::tier_label(tier)));
+                    let hint = match crate::forms::claude_alias(tier) {
+                        Some(a) if p.builtin && p.runner == "claude" => a,
+                        _ => "non mappé",
+                    };
                     let mut cur = p.models.get(tier).cloned().unwrap_or_default();
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut cur)
-                                .hint_text("non mappé")
+                                .hint_text(hint)
                                 .desired_width(WIDTH),
                         )
                         .changed()
@@ -676,6 +769,8 @@ fn rule_block(
     count: usize,
     r: &mut RuleDraft,
     known: &[String],
+    sugg: &Suggest,
+    view: &ProvidersView,
     errors: &[String],
     remove: &mut Option<usize>,
     shift: &mut Option<(usize, isize)>,
@@ -698,33 +793,84 @@ fn rule_block(
                 *remove = Some(i);
             }
         });
-        egui::Grid::new(("pv-rule", i))
-            .num_columns(2)
-            .show(ui, |ui| {
-                for (label, text, hint) in [
-                    ("Rôles", &mut r.roles, "analyzer, planner"),
-                    ("Tiers", &mut r.tiers, "opus, sonnet"),
-                    ("Natures", &mut r.kinds, "stage, session, delegation"),
-                    ("Templates", &mut r.templates, "ids de templates"),
-                    ("Stages", &mut r.stages, "ids de stages"),
-                    ("Mots-clés", &mut r.keywords, "refactor, migration"),
-                ] {
-                    ui::muted(ui, label);
-                    text_edit(ui, text, hint, WIDTH);
-                    ui.end_row();
-                }
-                ui::muted(ui, "Taille du prompt");
+        let roles = strs(&pv::ROLES);
+        let kinds = strs(&pv::KINDS);
+        let none: [String; 0] = [];
+        for (label, key, help, text, list, hint) in [
+            (
+                "Rôles",
+                "roles",
+                "Rôle de l'agent qui demande.",
+                &mut r.roles,
+                &roles[..],
+                "rôle",
+            ),
+            (
+                "Niveaux de modèle",
+                "tiers",
+                "Niveau demandé (low à fabulous).",
+                &mut r.tiers,
+                &view.tiers[..],
+                "niveau",
+            ),
+            (
+                "Natures",
+                "kinds",
+                "Type d'appel : étape, session, délégation.",
+                &mut r.kinds,
+                &kinds[..],
+                "nature",
+            ),
+            (
+                "Templates",
+                "templates",
+                "Pipelines concernés.",
+                &mut r.templates,
+                &sugg.templates[..],
+                "template",
+            ),
+            (
+                "Étapes",
+                "stages",
+                "Étapes de pipeline concernées.",
+                &mut r.stages,
+                &sugg.stages[..],
+                "étape",
+            ),
+            (
+                "Mots-clés",
+                "keywords",
+                "Mots présents dans le prompt.",
+                &mut r.keywords,
+                &none[..],
+                "mot-clé",
+            ),
+        ] {
+            field(ui, label, key, help, |ui| {
+                chips_text_ui(ui, ("pv-rule", i, key), text, list, hint);
+            });
+        }
+        field(
+            ui,
+            "Taille du prompt",
+            "minChars / maxChars",
+            "Longueur du prompt en caractères; vide : pas de borne.",
+            |ui| {
                 ui.horizontal(|ui| {
                     text_edit(ui, &mut r.min_chars, "min", 80.0);
                     ui.label("à");
                     text_edit(ui, &mut r.max_chars, "max", 80.0);
                     ui.label("caractères");
                 });
-                ui.end_row();
-                ui::muted(ui, "Chaîne (use)");
-                ui.horizontal(|ui| chain_edit(ui, &mut r.use_, "claude, free", known));
-                ui.end_row();
-            });
+            },
+        );
+        field(
+            ui,
+            "Fournisseurs à essayer (dans l'ordre)",
+            "use",
+            "La chaîne utilisée quand cette règle correspond.",
+            |ui| chain_edit(ui, ("pv-rule-use", i), &mut r.use_, "fournisseur…", known),
+        );
         for (path, msg) in pv::errors_under(errors, &format!("routing.rules.{i}")) {
             danger(ui, &format!("{path} : {msg}"));
         }

@@ -41,7 +41,8 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -73,7 +74,8 @@ stages:
 
   - name: review
     agent: pixel-reviewer
-    model: sonnet
+    model: medium
+    provider: auto
     needs: [prepare]
     skills: [pixel-review, pixel-animation, pixel-palette]
     scope: { mode: stage_dir_only }
@@ -121,7 +123,8 @@ stages:
 
   - name: verdict
     agent: executor
-    model: haiku
+    model: low
+    provider: auto
     effort: low
     needs: [review]
     scope: { mode: stage_dir_only }

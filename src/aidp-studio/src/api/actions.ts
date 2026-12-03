@@ -114,7 +114,10 @@ export const routes = {
   prUpdateBranch: '/prs/update-branch',
   queuePromote: (id: string) => `/queue/${seg(id)}/promote`,
   sessionReply: (id: string) => `/sessions/${seg(id)}/reply`,
+  sessionResume: (id: string) => `/sessions/${seg(id)}/resume`,
   sessionInterrupt: (id: string) => `/sessions/${seg(id)}/interrupt`,
+  sessionCancel: (id: string) => `/sessions/${seg(id)}/cancel`,
+  worktreeCreate: '/worktrees/create',
 }
 
 /** True when a human step answers `ok` / `ko` (game-art fix_approval): it then decides through `verdict`. */

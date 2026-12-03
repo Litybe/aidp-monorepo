@@ -1,8 +1,13 @@
 //! Lists the Claude Code transcripts stored under `~/.claude/projects/<slug>/`.
 
 use crate::models::constants::prompt_tags::{BLOCK_TAGS, UNWRAP_TAGS};
+use crate::models::constants::session_scan::{
+    GATEWAY_DIR_ENV, GATEWAY_DIR_NAME, HOME_AIDP_DIR, MAX_HEAD_LINE_BYTES, SESSION_CACHE_FILE,
+    SESSION_CACHE_TEMP_EXT,
+};
 use crate::models::enums::content_part_type::ContentPartType;
 use crate::models::enums::StreamMessageType;
+use crate::models::session_cache_record::SessionCacheRecord;
 use crate::models::transcript_line::TranscriptLine;
 use crate::models::transcript_message::TranscriptMessage;
 use crate::models::transcript_part::TranscriptPart;
@@ -13,7 +18,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const CLAUDE_DIR: &str = ".claude";
 const PROJECTS_DIR: &str = "projects";
@@ -219,14 +224,38 @@ fn read_tail_record(file: &Path) -> Option<HeadRecord> {
     (record.kind.as_deref() == Some(COST_RECORD)).then_some(record)
 }
 
+/// Reads the next line into `line`; `Some(false)` when it exceeded the cap and was skipped, `None` at the end.
+fn next_head_line<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> Option<bool> {
+    line.clear();
+    let read = reader
+        .by_ref()
+        .take(MAX_HEAD_LINE_BYTES)
+        .read_until(b'\n', line)
+        .ok()?;
+    if read == 0 {
+        return None;
+    }
+    if line.last() == Some(&b'\n') || (read as u64) < MAX_HEAD_LINE_BYTES {
+        return Some(true);
+    }
+    reader.skip_until(b'\n').ok()?;
+    Some(false)
+}
+
 /// The summary of one transcript, or `None` for a headless, sub-agent or user-less file.
 fn summarize(file: &Path, modified: String) -> Option<ExternalSessionSummary> {
     let id = file.file_stem()?.to_str()?.to_string();
     let mut first: Option<HeadRecord> = None;
     let mut prompt = None;
-    let lines = BufReader::new(fs::File::open(file).ok()?).lines();
-    for line in lines.map_while(Result::ok).take(MAX_HEAD_LINES) {
-        let Ok(mut record) = serde_json::from_str::<HeadRecord>(&line) else {
+    let mut reader = BufReader::new(fs::File::open(file).ok()?);
+    let mut line = Vec::new();
+    for _ in 0..MAX_HEAD_LINES {
+        match next_head_line(&mut reader, &mut line) {
+            None => break,
+            Some(false) => continue,
+            Some(true) => {}
+        }
+        let Ok(mut record) = serde_json::from_slice::<HeadRecord>(&line) else {
             continue;
         };
         if record.kind.as_deref() != Some(USER_RECORD) {
@@ -270,6 +299,11 @@ fn summarize(file: &Path, modified: String) -> Option<ExternalSessionSummary> {
 
 type CacheEntry = (SystemTime, u64, Option<ExternalSessionSummary>);
 
+fn nanos_of(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+}
+
 /// Parsed transcripts keyed by path, valid while mtime and size are unchanged.
 #[derive(Default)]
 pub struct SessionScan {
@@ -281,11 +315,48 @@ pub struct SessionScan {
 }
 
 impl SessionScan {
+    /// A scan seeded with the cache persisted in `file`; a missing or unreadable file seeds nothing.
+    pub fn load(file: &Path) -> Self {
+        let records = fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<SessionCacheRecord>>(&bytes).ok())
+            .unwrap_or_default();
+        let cache = records
+            .into_iter()
+            .map(|r| {
+                let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(r.mtime_nanos);
+                (PathBuf::from(r.path), (time, r.size, r.summary))
+            })
+            .collect();
+        Self {
+            cache,
+            ..Self::default()
+        }
+    }
+
+    /// Writes the cache to `file` through a temporary file and a rename.
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        let records: Vec<SessionCacheRecord> = self
+            .cache
+            .iter()
+            .map(|(path, (time, size, summary))| SessionCacheRecord {
+                path: path.to_string_lossy().into_owned(),
+                mtime_nanos: nanos_of(*time),
+                size: *size,
+                summary: summary.clone(),
+            })
+            .collect();
+        let temp = file.with_extension(SESSION_CACHE_TEMP_EXT);
+        fs::write(&temp, serde_json::to_vec(&records)?)?;
+        fs::rename(&temp, file)
+    }
+
     /// Every interactive session under `home/.claude/projects/*/`, newest first.
     pub fn list_all(&mut self, home: &Path) -> Vec<ExternalSessionSummary> {
         let started = Instant::now();
         self.parsed = 0;
         self.scanned = 0;
+        let mut previous = std::mem::take(&mut self.cache);
         let mut found: Vec<(SystemTime, ExternalSessionSummary)> = Vec::new();
         let projects = fs::read_dir(home.join(CLAUDE_DIR).join(PROJECTS_DIR));
         for folder in projects.into_iter().flatten().filter_map(Result::ok) {
@@ -305,17 +376,18 @@ impl SessionScan {
                 self.scanned += 1;
                 let time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 let size = meta.len();
-                let fresh =
-                    matches!(self.cache.get(&path), Some((t, n, _)) if *t == time && *n == size);
-                if !fresh {
-                    self.parsed += 1;
-                    let modified = chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
-                    let summary = summarize(&path, modified);
-                    self.cache.insert(path.clone(), (time, size, summary));
-                }
-                if let Some((_, _, Some(summary))) = self.cache.get(&path) {
+                let entry = match previous.remove(&path) {
+                    Some(entry) if entry.0 == time && entry.1 == size => entry,
+                    _ => {
+                        self.parsed += 1;
+                        let modified = chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339();
+                        (time, size, summarize(&path, modified))
+                    }
+                };
+                if let Some(summary) = &entry.2 {
                     found.push((time, summary.clone()));
                 }
+                self.cache.insert(path, entry);
             }
         }
         found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
@@ -330,14 +402,47 @@ impl SessionScan {
     }
 }
 
+fn cache_file() -> Option<PathBuf> {
+    let state_dir = std::env::var(GATEWAY_DIR_ENV)
+        .ok()
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            aidp_core::vault::home_dir().map(|h| h.join(HOME_AIDP_DIR).join(GATEWAY_DIR_NAME))
+        })?;
+    Some(state_dir.join(SESSION_CACHE_FILE))
+}
+
+static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
+static LAST: Mutex<Option<Vec<ExternalSessionSummary>>> = Mutex::new(None);
+
 /// Every interactive Claude Code session on this machine, through the process-wide cache.
+/// One scan runs at a time; a caller arriving meanwhile gets the previous result at once.
 pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
-    static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
-    let mut scan = SCAN
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    scan.list_all(home)
+    let cell = SCAN.get_or_init(|| {
+        Mutex::new(cache_file().map_or_else(SessionScan::default, |f| SessionScan::load(&f)))
+    });
+    let mut scan = match cell.try_lock() {
+        Ok(scan) => scan,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match last {
+                Some(last) => return last,
+                None => cell.lock().unwrap_or_else(|e| e.into_inner()),
+            }
+        }
+    };
+    let listed = scan.list_all(home);
+    if scan.parsed > 0 {
+        if let Some(file) = cache_file() {
+            if let Err(error) = scan.save(&file) {
+                tracing::warn!(%error, "could not persist the claude session cache");
+            }
+        }
+    }
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.clone());
+    listed
 }
 
 #[cfg(test)]

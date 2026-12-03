@@ -81,12 +81,46 @@ impl Drop for Pty {
 
 const FONT: f32 = 13.0;
 
+/// Colour capabilities announced to the child (ConPTY sets none): a provider value still wins.
+const COLOR_ENV: [(&str, &str); 3] = [
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("FORCE_COLOR", "3"),
+];
+/// Auth of a host Claude Code session the desk may have been started from: blanked, otherwise
+/// it overrides a provider's own `ANTHROPIC_*` endpoint and credentials (free would run on Max).
+const HOST_AUTH_ENV: [&str; 8] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_USER_EMAIL",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "NO_COLOR",
+];
+
+/// Environment of a terminal child: the provider's, colour defaults, host auth blanked.
+/// ConPTY inherits the desk's environment for every name not listed here.
+pub fn child_env(
+    mut env: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    for (name, value) in COLOR_ENV {
+        env.entry(name.into()).or_insert_with(|| value.into());
+    }
+    for name in HOST_AUTH_ENV {
+        env.entry(name.into()).or_default();
+    }
+    env
+}
+
 impl Pty {
     pub fn spawn(
         ctx: &egui::Context,
         cwd: &str,
         program: String,
         args: Vec<String>,
+        env: std::collections::HashMap<String, String>,
         scrollback: usize,
     ) -> std::io::Result<Self> {
         let size = TermSize::new(100, 30);
@@ -99,6 +133,7 @@ impl Pty {
         let opts = tty::Options {
             shell: Some(tty::Shell::new(program, args)),
             working_directory: Some(Path::new(cwd).to_path_buf()).filter(|p| p.is_dir()),
+            env: child_env(env),
             ..Default::default()
         };
         let pty = tty::new(&opts, win, 0)?;
@@ -644,6 +679,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn child_env_adds_colours_and_blanks_host_auth() {
+        let mut given = std::collections::HashMap::new();
+        given.insert("TERM".to_string(), "mine".to_string());
+        given.insert("ANTHROPIC_AUTH_TOKEN".to_string(), "t".to_string());
+        let env = child_env(given);
+        assert_eq!(env["TERM"], "mine");
+        assert_eq!(env["COLORTERM"], "truecolor");
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "t");
+        assert_eq!(env["CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH"], "");
+        assert_eq!(env["CLAUDECODE"], "");
+        assert_eq!(env["NO_COLOR"], "");
+    }
+
+    #[test]
     fn keys() {
         let n = Modifiers::NONE;
         assert_eq!(key_bytes(Key::Enter, n, false), Some(b"\r".to_vec()));
@@ -666,7 +715,15 @@ mod tests {
             "-Command".into(),
             "echo okcheck; exit 3".into(),
         ];
-        let p = Pty::spawn(&ctx, ".", "powershell.exe".into(), args, 500).unwrap();
+        let p = Pty::spawn(
+            &ctx,
+            ".",
+            "powershell.exe".into(),
+            args,
+            Default::default(),
+            500,
+        )
+        .unwrap();
         let t0 = std::time::Instant::now();
         while p.meta.lock().unwrap().exit.is_none() && t0.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(50));

@@ -944,7 +944,10 @@ fn agent_opts_with_skills(spec: &StageSpec, label_expr: &str, skills: &[String])
         sc = schema_const(spec.reply_schema, !skills.is_empty()),
         a = js_str(&spec.agent_type)
     );
-    opts.push_str(&format!(", model: {}", js_str(spec.model.as_str())));
+    opts.push_str(&format!(
+        ", model: {}",
+        js_str(crate::models::enums::ModelTier::claude_alias(spec.model))
+    ));
     if let Some(effort) = &spec.effort {
         opts.push_str(&format!(", effort: {}", js_str(effort.as_str())));
     }

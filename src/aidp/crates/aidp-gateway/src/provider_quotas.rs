@@ -1,0 +1,190 @@
+//! `GET /api/usage/provider-quotas`: the quota of every provider with a source, cached 60 s.
+//! Read only: nothing here feeds the Claude rate-limit snapshot the dispatcher routes on.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use aidp_agents::{
+    AgentProvider, ProviderEntry, ProviderQuota, ProviderRunner, ProvidersConfig, QuotaReport,
+    QuotaUsage,
+};
+use serde_json::Value;
+
+use crate::builtin_providers::{builtin_providers, production_runner};
+
+const CACHE_TTL: Duration = Duration::from_secs(60);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+const BASE_URL_ENV: &str = "ANTHROPIC_BASE_URL";
+const KEY_ENVS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
+const USAGE_PATH: &str = "/v1/usage";
+const STATUS_UNAUTHORIZED: u16 = 401;
+const STATUS_FORBIDDEN: u16 = 403;
+const ERROR_NO_KEY: &str = "no API key resolved for the gateway";
+const ERROR_PANICKED: &str = "quota read panicked";
+const ERROR_REFUSED: &str = "usage refused: the gateway needs its unified API key";
+
+type Cache = Mutex<HashMap<String, (Instant, Option<ProviderQuota>)>>;
+type Flights = Mutex<HashMap<String, Arc<Mutex<()>>>>;
+
+fn cache() -> &'static Cache {
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Cache::default)
+}
+
+fn flights() -> &'static Flights {
+    static FLIGHTS: std::sync::OnceLock<Flights> = std::sync::OnceLock::new();
+    FLIGHTS.get_or_init(Flights::default)
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The quota entries of every configured provider that has a source, queried concurrently.
+pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
+    let providers = builtin_providers(production_runner(), config);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = providers
+            .iter()
+            .map(|(id, provider)| (id, scope.spawn(move || cached_quota(config, id, provider))))
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|(id, handle)| match handle.join() {
+                Ok(quota) => quota,
+                Err(_) => Some(failed_quota(config, id, ERROR_PANICKED)),
+            })
+            .collect()
+    })
+}
+
+fn failed_quota(config: &ProvidersConfig, id: &str, message: &str) -> ProviderQuota {
+    ProviderQuota {
+        provider: id.to_string(),
+        runner: config
+            .runner_of(id)
+            .map(|runner| runner.as_str().to_string())
+            .unwrap_or_default(),
+        report: QuotaReport::failed(message),
+        fetched_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    }
+}
+
+/// The id with what its source reads (base URL, program), so a config change is not served stale.
+fn cache_key(config: &ProvidersConfig, id: &str) -> String {
+    let entry = config.entries.get(id);
+    let base = entry.and_then(|entry| entry.env.get(BASE_URL_ENV));
+    let program = entry.and_then(|entry| entry.program.as_ref());
+    format!(
+        "{id}|{}|{}",
+        base.map_or("", String::as_str),
+        program.map_or("", String::as_str)
+    )
+}
+
+fn fresh(key: &str) -> Option<Option<ProviderQuota>> {
+    let guard = locked(cache());
+    let (at, quota) = guard.get(key)?;
+    (at.elapsed() < CACHE_TTL).then(|| quota.clone())
+}
+
+fn cached_quota(
+    config: &ProvidersConfig,
+    id: &str,
+    provider: &Arc<dyn AgentProvider>,
+) -> Option<ProviderQuota> {
+    let key = cache_key(config, id);
+    if let Some(quota) = fresh(&key) {
+        return quota;
+    }
+    let flight = Arc::clone(locked(flights()).entry(key.clone()).or_default());
+    let _in_flight = locked(&flight);
+    if let Some(quota) = fresh(&key) {
+        return quota;
+    }
+    let quota = fetch_quota(config, id, provider.as_ref());
+    locked(cache()).insert(key, (Instant::now(), quota.clone()));
+    quota
+}
+
+fn fetch_quota(
+    config: &ProvidersConfig,
+    id: &str,
+    provider: &dyn AgentProvider,
+) -> Option<ProviderQuota> {
+    let runner = config.runner_of(id)?;
+    let report = match provider.quota() {
+        Some(report) => report,
+        None if runner == ProviderRunner::Claude => free_llm_report(id, config.entries.get(id)?)?,
+        None => return None,
+    };
+    Some(ProviderQuota {
+        provider: id.to_string(),
+        runner: runner.as_str().to_string(),
+        report,
+        fetched_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    })
+}
+
+/// The FreeLLMAPI usage behind a claude-runner entry whose `ANTHROPIC_BASE_URL` serves `/v1/usage`;
+/// `None` when the entry has no base URL or the server has no such route.
+fn free_llm_report(id: &str, entry: &ProviderEntry) -> Option<QuotaReport> {
+    let env = entry.resolved_env(id, |name| std::env::var(name).ok());
+    let base = entry.env.get(BASE_URL_ENV)?.trim_end_matches('/');
+    let key = env
+        .ok()
+        .and_then(|env| KEY_ENVS.iter().find_map(|name| env.get(*name).cloned()));
+    let Some(key) = key else {
+        return Some(QuotaReport::failed(ERROR_NO_KEY));
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout(HTTP_TIMEOUT)
+        .redirects(0)
+        .build();
+    match agent
+        .get(&format!("{base}{USAGE_PATH}"))
+        .set("Authorization", &format!("Bearer {key}"))
+        .call()
+    {
+        Ok(response) => {
+            let body: Value = response.into_json().ok()?;
+            map_free_usage(&body).map(|usage| QuotaReport {
+                usage: Some(usage),
+                ..QuotaReport::default()
+            })
+        }
+        Err(ureq::Error::Status(STATUS_UNAUTHORIZED | STATUS_FORBIDDEN, _)) => {
+            Some(QuotaReport::failed(ERROR_REFUSED))
+        }
+        Err(_) => None,
+    }
+}
+
+/// Maps a FreeLLMAPI `/v1/usage` body; `None` without a `month`. A cap is the sum of the keys'
+/// caps, `None` as soon as one key has none (unlimited).
+pub fn map_free_usage(body: &Value) -> Option<QuotaUsage> {
+    let period = body.get("month")?.as_str()?.to_string();
+    let keys = body.get("byKey").and_then(Value::as_array);
+    let cap = |field: &str| {
+        let caps: Option<Vec<u64>> = keys?.iter().map(|key| key[field].as_u64()).collect();
+        caps.filter(|caps| !caps.is_empty())
+            .map(|caps| caps.into_iter().fold(0u64, u64::saturating_add))
+    };
+    Some(QuotaUsage {
+        period,
+        requests: body["requests"].as_u64().unwrap_or_default(),
+        tokens: body["tokens"].as_u64().unwrap_or_default(),
+        reset_at: body["resetsAt"]
+            .as_str()
+            .and_then(aidp_agents::parse_reset_time),
+        request_cap: cap("requestCap"),
+        token_cap: cap("tokenCap"),
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_quotas_tests.rs"]
+mod tests;

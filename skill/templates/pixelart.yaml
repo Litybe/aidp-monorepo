@@ -15,7 +15,7 @@ description: >
   animation and map assets (biome mockup + tileset + props; the LDtk layout
   itself belongs to the map-create skill). Palette Rosy 42 by default.
 
-  Needs the MCP servers `pixellab` and `aseprite`, the plugin `pixellab-pip` (installed and enabled) with
+  Needs the MCP servers `pixellab` and `aseprite`, the skill `pixellab-pip` (~/.claude/skills/pixellab-pip) with
   D:/AIDP/skill/art/pixellab-aidp/, the skills `pixel-art`, `pixel-palette`, `pixel-character`, `pixel-animation`,
   `pixel-tileset` and `pixel-review`, and the agents pixel-art-director,
   pixel-artist, pixel-animator, pixel-reviewer and pixel-fixer under
@@ -43,7 +43,7 @@ stages:
   - name: brief
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
-    model: opus
+    model: high
     skills: [pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
     scope: { mode: stage_dir_only }
     policy:
@@ -74,12 +74,12 @@ stages:
   - name: generate
     description: Generate the base asset with the best Pixellab tool, lock it on the palette and import it into Aseprite.
     agent: pixel-artist
-    model: opus
+    model: high
     needs: [brief]
-    skills: [pixel-art, pixel-palette, pixel-character, pixel-tileset]
+    skills: [pixellab-pip, pixel-art, pixel-palette, pixel-character, pixel-tileset]
     scope: { mode: production }
     policy:
-      - "Charger le skill `pixellab-pip:pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
+      - "Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
       - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption. max_cost is the approval: no cost confirmation is needed below it."
       - "Use the brief's Pixellab plan and the best tools of D:/AIDP/skill/art/pixellab-aidp/RULES.md; never standard, pixflux, bitforge or legacy endpoints."
       - "Price every call before submitting it; never exceed max_cost in total. Wait with wait_for_jobs; retry a failed or unusable job at most once."
@@ -105,12 +105,12 @@ stages:
   - name: animate
     description: Animate the asset per the brief (Pixellab + Aseprite timing); pass-through for a static asset.
     agent: pixel-animator
-    model: opus
+    model: high
     needs: [generate]
-    skills: [pixel-animation, pixel-art, pixel-palette]
+    skills: [pixellab-pip, pixel-animation, pixel-art, pixel-palette]
     scope: { mode: production }
     policy:
-      - "Charger le skill `pixellab-pip:pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
+      - "Charger le skill `pixellab-pip` (outil Skill) pour le routage et les appels PixelLab ; la politique de ce stage et RULES.md gagnent en cas de conflit ; envoyer description/action en anglais exact tels que fournis par le brief ; écrire les sorties dans le dossier du stage."
       - "Ask only if blocked on an owner decision not derivable from the ticket, code or conventions: one AskUserQuestion batch, 3 questions max, with options and a recommended default. Else decide and record an assumption."
       - "Static asset_kind (no _animation suffix): write asset.json from generation.json with animated false and call no tool."
       - "Spend only what is left of max_cost after the generate stage. Every animation ends on the palette, with ms timings, holds, a stable anchor and a clean loop."
@@ -130,7 +130,7 @@ stages:
   - name: verify
     description: Scored studio-level review of the asset against the brief and the pro standards.
     agent: pixel-reviewer
-    model: sonnet
+    model: medium
     needs: [animate]
     skills: [pixel-review, pixel-animation, pixel-palette]
     scope: { mode: stage_dir_only }
@@ -160,7 +160,7 @@ stages:
     body:
       - name: fix
         agent: pixel-fixer
-        model: opus
+        model: high
         skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
         scope: { mode: production }
         policy:
@@ -180,7 +180,7 @@ stages:
         outputs: [fix.json]
       - name: recheck
         agent: pixel-reviewer
-        model: sonnet
+        model: medium
         needs: [fix]
         skills: [pixel-review, pixel-animation]
         scope: { mode: stage_dir_only }

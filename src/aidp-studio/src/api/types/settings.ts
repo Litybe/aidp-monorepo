@@ -57,7 +57,16 @@ export const STAGE_IDS = [
   'write',
 ] as const
 
-export const MODEL_IDS = ['haiku', 'sonnet', 'opus', 'fable'] as const
+export const MODEL_IDS = ['low', 'medium', 'high', 'fabulous'] as const
+
+/** Claude alias each tier falls back to on the builtin claude provider when unmapped. */
+export const CLAUDE_ALIASES: Record<string, string> = { low: 'haiku', medium: 'sonnet', high: 'opus', fabulous: 'fable' }
+
+/** Display label of a tier: "low (Haiku)"; unknown tiers are shown as is. */
+export function tierLabel(tier: string): string {
+  const alias = CLAUDE_ALIASES[tier]
+  return alias ? `${tier} (${alias[0]!.toUpperCase()}${alias.slice(1)})` : tier
+}
 
 /** `models: { <route>: { <stageId>: tier } }` (C5). */
 export type ModelPolicy = Record<string, Record<string, string>>

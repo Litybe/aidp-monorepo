@@ -1,5 +1,7 @@
 //! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
+mod dictate;
+mod provider;
 mod pty;
 pub(crate) mod sessions;
 
@@ -56,6 +58,8 @@ pub struct SavedTab {
     pub kind: Kind,
     pub title: String,
     pub claude_session_id: Option<String>,
+    /// Provider id (`~/.aidp/config.json`); empty = Claude.
+    pub provider: String,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -192,26 +196,6 @@ fn prep(state: &ActionState, path: Option<&str>) -> Prep {
     }
 }
 
-fn claude_args(cfg: &Saved, resume: Option<&str>, fresh: bool) -> Vec<String> {
-    vec![
-        "-NoLogo".into(),
-        "-Command".into(),
-        claude_line(cfg, resume, fresh),
-    ]
-}
-
-/// `powershell -Command` line for a Claude session (the id is validated: it ends up in a command line).
-fn claude_line(cfg: &Saved, resume: Option<&str>, fresh: bool) -> String {
-    let mut l = format!("& {} {}", cfg.claude_cmd, cfg.claude_args);
-    if let Some(id) =
-        resume.filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-    {
-        let flag = if fresh { "--session-id" } else { "--resume" };
-        l.push_str(&format!(" {flag} {id}"));
-    }
-    l
-}
-
 pub struct TerminalPage {
     slot: u32,
     /// Settings last written to the prefs (several terminal panes must not overwrite each other every frame).
@@ -221,6 +205,9 @@ pub struct TerminalPage {
     next: u64,
     active: u64,
     grab: bool,
+    /// Frames to wait (focus must land on the terminal first) before sending Win+H; 0 = idle.
+    dictate: u8,
+    dictate_failed: bool,
     dirty: bool,
     offer: bool,
     inited: bool,
@@ -238,6 +225,9 @@ pub struct TerminalPage {
     embedded: bool,
     /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
     fresh: std::collections::HashSet<String>,
+    /// Providers offered by the picker, and the selected id.
+    providers: Vec<provider::Provider>,
+    provider: String,
 }
 
 impl TerminalPage {
@@ -250,6 +240,8 @@ impl TerminalPage {
             next: 1,
             active: 0,
             grab: false,
+            dictate: 0,
+            dictate_failed: false,
             dirty: false,
             offer: false,
             inited: false,
@@ -264,6 +256,8 @@ impl TerminalPage {
             settings: false,
             embedded: false,
             fresh: Default::default(),
+            providers: provider::list(),
+            provider: "claude".into(),
         }
     }
 
@@ -346,17 +340,50 @@ impl Default for TerminalPage {
 }
 
 impl TerminalPage {
-    pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
-        let claude_session_id = self.new_id();
-        self.open(
-            ctx,
-            SavedTab {
-                cwd: cwd.into(),
-                kind: Kind::Claude,
-                title: title.into(),
-                claude_session_id,
+    /// Provider ids offered, with whether their CLI is installed.
+    pub fn provider_choices(&self) -> Vec<(String, bool)> {
+        self.providers
+            .iter()
+            .map(|p| (p.id.clone(), p.found()))
+            .collect()
+    }
+
+    /// Selects the provider of the next new tab; the error says which secret variable is missing.
+    pub fn select_provider(&mut self, id: &str) -> Result<(), String> {
+        let p = self
+            .providers
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| format!("fournisseur inconnu : {id}"))?;
+        p.resolved_env()?;
+        self.provider = id.into();
+        Ok(())
+    }
+
+    /// Tab of a new session for the selected provider (`claude` keeps the plain title).
+    fn new_saved(&mut self, cwd: &str, title: &str) -> SavedTab {
+        let p = self.provider.clone();
+        let claude = p == "claude";
+        let runner_claude = self
+            .providers
+            .iter()
+            .any(|x| x.id == p && x.runner == provider::Runner::Claude);
+        SavedTab {
+            cwd: cwd.into(),
+            kind: Kind::Claude,
+            title: if claude {
+                title.into()
+            } else {
+                format!("{p} · {title}")
             },
-        );
+            claude_session_id: if runner_claude { self.new_id() } else { None },
+            provider: if claude { String::new() } else { p },
+        }
+    }
+
+    pub fn open_new(&mut self, ctx: &egui::Context, cwd: &str, title: &str) {
+        let saved = self.new_saved(cwd, title);
+        self.open(ctx, saved);
     }
 
     /// Embedded host only: a random v4 uuid for `claude --session-id`, so the tab is known before the gateway lists it.
@@ -400,6 +427,7 @@ impl TerminalPage {
                 kind: Kind::Claude,
                 title: title.into(),
                 claude_session_id: Some(claude_session_id.into()),
+                provider: String::new(),
             },
         );
     }
@@ -412,6 +440,7 @@ impl TerminalPage {
                 kind: Kind::Shell,
                 title: "Shell".into(),
                 claude_session_id: None,
+                provider: String::new(),
             },
         );
     }
@@ -432,15 +461,9 @@ impl TerminalPage {
 
     /// A Claude tab shown at once, started by `poll` when the gateway has prepared the worktree.
     pub fn open_pending(&mut self, action: String, title: &str) {
-        let claude_session_id = self.new_id();
         let t = Tab {
             id: self.next,
-            saved: SavedTab {
-                cwd: String::new(),
-                kind: Kind::Claude,
-                title: title.into(),
-                claude_session_id,
-            },
+            saved: self.new_saved("", title),
             pty: None,
             err: None,
             wait: Some((action, std::time::Instant::now())),
@@ -462,12 +485,33 @@ impl TerminalPage {
             (t.pty, t.err) = (None, Some("pas de dossier de travail".into()));
             return;
         }
+        let mut env = Default::default();
         let args = match t.saved.kind {
             Kind::Shell => vec!["-NoLogo".to_string()],
             Kind::Claude => {
                 let id = t.saved.claude_session_id.as_deref();
                 let fresh = id.is_some_and(|i| self.fresh.remove(i));
-                claude_args(&self.cfg, id, fresh)
+                let want = if t.saved.provider.is_empty() {
+                    "claude"
+                } else {
+                    &t.saved.provider
+                };
+                let Some(p) = self.providers.iter().find(|p| p.id == want) else {
+                    (t.pty, t.err) = (None, Some(format!("fournisseur inconnu : {want}")));
+                    return;
+                };
+                match p.resolved_env() {
+                    Ok(e) => env = e,
+                    Err(e) => {
+                        (t.pty, t.err) = (None, Some(e));
+                        return;
+                    }
+                }
+                vec![
+                    "-NoLogo".into(),
+                    "-Command".into(),
+                    p.line(&self.cfg.claude_cmd, &self.cfg.claude_args, id, fresh),
+                ]
             }
         };
         match Pty::spawn(
@@ -475,6 +519,7 @@ impl TerminalPage {
             &t.saved.cwd,
             "powershell.exe".into(),
             args,
+            env,
             self.cfg.scrollback,
         ) {
             Ok(p) => {
@@ -676,6 +721,23 @@ impl TerminalPage {
         }
     }
 
+    /// « Dicter »: focuses the active terminal, then (next frame) presses Win+H.
+    pub fn dictate_button(&mut self, ui: &mut egui::Ui) {
+        if !self.tabs.is_empty()
+            && ui
+                .button("🎤 Dicter")
+                .on_hover_text("Dictée Windows (Win+H)")
+                .clicked()
+        {
+            self.grab = true;
+            self.dictate = 2;
+            self.dictate_failed = false;
+        }
+        if self.dictate_failed {
+            ui.colored_label(ui.visuals().error_fg_color, "Dictée Windows indisponible");
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut self.side, "Sessions");
@@ -690,6 +752,7 @@ impl TerminalPage {
                 }
             }
             ui.toggle_value(&mut self.settings, "Réglages");
+            self.dictate_button(ui);
         });
         if self.settings {
             ui.horizontal_wrapped(|ui| {
@@ -990,6 +1053,14 @@ impl TerminalPage {
             }
         }
         self.grab = false;
+        if self.dictate > 0 {
+            self.dictate -= 1;
+            if self.dictate == 0 {
+                self.dictate_failed = !dictate::send_win_h();
+            } else {
+                cx.ctx.request_repaint();
+            }
+        }
         if let Some(id) = act {
             self.active = id;
         }
@@ -1171,7 +1242,14 @@ impl TerminalPage {
                         .wrap(),
                 );
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Nouvelle session Claude").clicked() {
+                    egui::ComboBox::from_id_salt(("term-provider", &title))
+                        .selected_text(self.provider.clone())
+                        .show_ui(ui, |ui| {
+                            for p in &self.providers {
+                                ui.selectable_value(&mut self.provider, p.id.clone(), &p.id);
+                            }
+                        });
+                    if ui.button("Nouvelle session").clicked() {
                         self.open_new(cx.ctx, &path, &title);
                     }
                     if ui.button("Shell").clicked() {
@@ -1202,12 +1280,14 @@ mod tests {
                     kind: Kind::Claude,
                     title: "A".into(),
                     claude_session_id: Some("abc-1".into()),
+                    provider: String::new(),
                 },
                 SavedTab {
                     cwd: "D:/q".into(),
                     kind: Kind::Shell,
                     title: "Shell".into(),
                     claude_session_id: None,
+                    provider: String::new(),
                 },
             ],
             ..Default::default()
@@ -1219,24 +1299,6 @@ mod tests {
         assert_eq!(
             (d.scrollback, d.claude_cmd.as_str(), d.layout),
             (5000, "claude", Layout::One)
-        );
-    }
-
-    #[test]
-    fn claude_command_line() {
-        let c = Saved {
-            claude_args: "--x".into(),
-            ..Default::default()
-        };
-        assert_eq!(claude_line(&c, None, false), "& claude --x");
-        assert_eq!(
-            claude_line(&c, Some("ab-12"), false),
-            "& claude --x --resume ab-12"
-        );
-        assert_eq!(claude_line(&c, Some("a; rm"), false), "& claude --x");
-        assert_eq!(
-            claude_args(&c, Some("ab-12"), false),
-            ["-NoLogo", "-Command", "& claude --x --resume ab-12"]
         );
     }
 

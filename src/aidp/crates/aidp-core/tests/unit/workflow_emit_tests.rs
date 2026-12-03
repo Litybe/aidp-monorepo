@@ -717,8 +717,8 @@ fn default_model_per_role() {
         js.contains("agentType: \"planner\", model: \"opus\""),
         "planner keeps its pin"
     );
-    assert_eq!(AgentRole::Planner.default_model().as_str(), "opus");
-    assert_eq!(AgentRole::Reviewer.default_model().as_str(), "sonnet");
+    assert_eq!(AgentRole::Planner.default_model().claude_alias(), "opus");
+    assert_eq!(AgentRole::Reviewer.default_model().claude_alias(), "sonnet");
 
     // The `plan` stage above pins `model: opus` explicitly, so it alone
     // cannot prove the *default* for an unpinned planner is opus too (a

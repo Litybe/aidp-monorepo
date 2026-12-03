@@ -28,7 +28,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -63,7 +63,7 @@ stages:
 
   - name: fix
     agent: unity-review-fixer
-    model: sonnet
+    model: medium
     needs: [prepare]
     scope: { mode: repo_wide }
     inputs:
@@ -85,7 +85,7 @@ stages:
 
   - name: playtest
     agent: unity-playtester
-    model: sonnet
+    model: medium
     needs: [fix]
     scope: { mode: stage_dir_only }
     when: "{{ inputs.playtest }}"
@@ -113,7 +113,7 @@ stages:
 
   - name: ready
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [fix, playtest]
     scope: { mode: stage_dir_only }

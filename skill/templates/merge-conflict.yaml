@@ -28,7 +28,7 @@ settings:
 stages:
   - name: resolve
     agent: executor
-    model: sonnet
+    model: medium
     effort: low
     scope: { mode: repo_wide }
     policy:

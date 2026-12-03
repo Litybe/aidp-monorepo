@@ -1,16 +1,21 @@
-import { Link, useParams } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
-import { FeedbackLine } from '../../components/ActionControls'
+import { ActionButton, FeedbackLine } from '../../components/ActionControls'
+import { DictationButton } from '../../components/DictationButton'
+import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
+import { Pill } from '../../components/ui/Pill'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
-import { canReply, isFinal } from './sessionState'
+import { queryKeys } from '../../api/queries'
+import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -89,7 +94,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
         }
       }}
     >
-      <div className="flex items-end gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <textarea
           aria-label="Message à Claude"
           className={`${INPUT} min-h-11 min-w-0 flex-1`}
@@ -99,6 +104,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
+        {replyable ? <DictationButton onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
         {busy ? (
           <button type="button" className={`${BUTTON} min-h-11`} disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
             Interrompre
@@ -120,6 +126,16 @@ const FOLLOW_SLACK_PX = 80
 /** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
 export default function SessionPage() {
   const { id = '' } = useParams({ strict: false })
+  const navigate = useNavigate()
+  const [queued, setQueued] = useState(false)
+  const resume = useApiAction(() =>
+    apiPost<{ id: string; status: string }>(routes.sessionResume(id), { origin: { kind: 'studio-chat' }, autoClose: false }).then((next) => {
+      if (next.status === 'queued') setQueued(true)
+      else return navigate({ to: '/sessions/$id', params: { id: next.id } })
+    }),
+  )
+  const queryClient = useQueryClient()
+  const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const info = useSession(id)
   const session = info.data
   const stream = useSessionStream(id, session !== undefined)
@@ -142,8 +158,14 @@ export default function SessionPage() {
           <Icon name="chevronLeft" size={16} />
         </Link>
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
+        {session.provider ? <Pill tone="muted">{session.provider}</Pill> : null}
         <SessionStatusPill status={session.status} />
       </header>
+      {session.workspace?.kind === 'path' ? (
+        <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
+          Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}
+        </p>
+      ) : null}
       <div
         ref={list}
         role="log"
@@ -171,6 +193,21 @@ export default function SessionPage() {
         <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
       ) : questions ? (
         <QuestionForm sessionId={id} questions={questions} />
+      ) : null}
+      {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
+        <div className="shrink-0">
+          <button type="button" className={`${BUTTON} min-h-11 w-full`} disabled={resume.feedback.pending} onClick={() => resume.run()}>
+            Reprendre
+          </button>
+          {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+          <FeedbackLine feedback={resume.feedback} />
+        </div>
+      ) : null}
+      {isCancellable(session.status) ? (
+        <div className="shrink-0 space-y-1">
+          <ActionButton label="Terminer" tone="danger" confirm="Terminer cette session ?" disabled={cancel.feedback.pending || session.status === 'cancelling'} onRun={() => cancel.run()} />
+          <FeedbackLine feedback={cancel.feedback} />
+        </div>
       ) : null}
       <Composer sessionId={id} status={session.status} busy={busy} />
     </div>

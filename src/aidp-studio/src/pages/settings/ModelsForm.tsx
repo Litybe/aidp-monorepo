@@ -1,10 +1,32 @@
 import { useState, type FormEvent } from 'react'
 import { fieldErrors } from '../../api/send'
 import { ROUTES } from '../../api/types/budget'
-import { MODEL_IDS, STAGE_IDS, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
+import { MODEL_IDS, STAGE_IDS, tierLabel, type ModelPolicy, type ModelsSettings } from '../../api/types/settings'
 import { formatTokens } from '../../components/BarChart'
-import { SaveStatus } from '../../components/SaveStatus'
+import { SELECT } from '../../components/ui/classes'
 import { useSaveModels } from './queries'
+import { SectionFooter, useReportDirty } from './settingsParts'
+
+/** Readable names of the routes (kinds of work) and of the usual stages; an unknown id is shown as is. */
+const ROUTE_LABELS: Record<string, string> = { code: 'Code', art: 'Pixel art', map: 'Maps', doc: 'Documentation', audio: 'Audio' }
+const STAGE_LABELS: Record<string, string> = {
+  prepare: 'Préparation',
+  plan: 'Plan',
+  implement: 'Implémentation',
+  repro: 'Reproduction du bug',
+  review: 'Revue',
+  verdict: 'Verdict',
+  fix: 'Correction',
+  test: 'Tests',
+  report: 'Rapport',
+  brief: 'Brief',
+  generate: 'Génération',
+  animate: 'Animation',
+  import: 'Import',
+  graph: 'Graphe',
+  rooms: 'Salles',
+  write: 'Rédaction',
+}
 
 /** Without an entry the template's own model applies. */
 const DEFAULT_CHOICE = ''
@@ -34,6 +56,9 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
   const routes = settings.routes.length > 0 ? settings.routes : [...ROUTES]
   const tiers = settings.tiers.length > 0 ? settings.tiers : [...MODEL_IDS]
 
+  const dirty = JSON.stringify(cleanModels(models)) !== JSON.stringify(cleanModels(settings.models))
+  useReportDirty(dirty)
+
   function submit(event: FormEvent) {
     event.preventDefault()
     save.mutate({ models: cleanModels(models) })
@@ -45,10 +70,10 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
         <table className="text-left text-xs">
           <thead className="text-ink-muted">
             <tr>
-              <th className="pr-3 font-normal">Stage</th>
+              <th className="pr-3 font-normal">Étape</th>
               {routes.map((route) => (
                 <th key={route} className="pr-2 font-normal">
-                  {route}
+                  {ROUTE_LABELS[route] ?? route}
                 </th>
               ))}
               <th className="pl-2 text-right font-normal">Moy. tokens / session</th>
@@ -57,13 +82,16 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
           <tbody>
             {stageRows(settings).map((stage) => (
               <tr key={stage}>
-                <td className="pr-3 text-ink-soft">{stage}</td>
+                <td className="pr-3 text-ink-soft">
+                  {STAGE_LABELS[stage] ?? stage}
+                  {STAGE_LABELS[stage] ? <span className="ml-1 text-ink-faint">{stage}</span> : null}
+                </td>
                 {routes.map((route) => {
                   const errors = fieldErrors(save.error, `models.${route}.${stage}`)
                   return (
                     <td key={route} className="pr-2 py-0.5">
                       <select
-                        className="rounded border border-line-strong bg-canvas px-1 py-0.5"
+                        className={`${SELECT} py-0.5 text-xs`}
                         aria-label={`${route} ${stage}`}
                         aria-invalid={errors.length > 0}
                         title={errors.join(' ; ')}
@@ -76,7 +104,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
                         <option value={DEFAULT_CHOICE}>défaut</option>
                         {tiers.map((model) => (
                           <option key={model} value={model}>
-                            {model}
+                            {tierLabel(model)}
                           </option>
                         ))}
                       </select>
@@ -94,12 +122,7 @@ export function ModelsForm({ settings, averages }: { settings: ModelsSettings; a
           </tbody>
         </table>
       </div>
-      <div className="flex items-center gap-3">
-        <button type="submit" className="rounded bg-accent-strong px-3 py-1.5 font-medium text-white hover:bg-accent disabled:opacity-50" disabled={save.isPending}>
-          Enregistrer les modèles
-        </button>
-        <SaveStatus error={save.error} saved={save.data} />
-      </div>
+      <SectionFooter dirty={dirty} pending={save.isPending} error={save.error} saved={save.data} onCancel={() => setModels(structuredClone(settings.models))} />
     </form>
   )
 }

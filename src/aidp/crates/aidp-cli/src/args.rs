@@ -526,6 +526,13 @@ pub enum SetupOp {
         #[arg(long)]
         force: bool,
     },
+    /// Share the skills in `~/.agents/skills` and the MCP servers in `~/.agents/mcp.json`
+    /// with every provider (Claude, Antigravity). Dry run unless `--apply`.
+    Shared {
+        /// Execute the plan instead of only printing it.
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -583,7 +590,7 @@ pub enum RunOp {
         /// immune to shell quoting of accented text.
         #[arg(long, conflicts_with = "inputs")]
         inputs_file: Option<PathBuf>,
-        /// Pin a stage to a model tier, `STAGE=TIER` (haiku|sonnet|opus); repeatable.
+        /// Pin a stage to a model tier, `STAGE=TIER` (low|medium|high|fabulous); repeatable.
         /// Wins over the vault's `models:` policy and over the template.
         #[arg(long = "stage-model", value_name = "STAGE=TIER")]
         stage_model: Vec<String>,

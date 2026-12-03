@@ -40,8 +40,8 @@ fn state_for_route(route: Option<&str>) -> RunState {
 fn policy_is_read_from_the_vault_config() {
     let vault = vault_with_config("policy-read");
     let policy = load_policy(&vault.path().join("config.yaml"));
-    assert_eq!(policy["code"]["report"], ModelTier::Haiku);
-    assert_eq!(policy["art"]["review"], ModelTier::Sonnet);
+    assert_eq!(policy["code"]["report"], ModelTier::Low);
+    assert_eq!(policy["art"]["review"], ModelTier::Medium);
 }
 
 #[test]
@@ -65,8 +65,8 @@ fn apply_pins_the_stages_of_the_input_route() {
         ),
         2
     );
-    assert_eq!(state.model_overrides["report"], ModelTier::Haiku);
-    assert_eq!(state.model_overrides["review"], ModelTier::Opus);
+    assert_eq!(state.model_overrides["report"], ModelTier::Low);
+    assert_eq!(state.model_overrides["review"], ModelTier::High);
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn cli_override_wins_over_the_policy() {
     let mut state = state_for_route(Some("code"));
     let cli = parse_cli_overrides(&["report=opus".to_string()]).unwrap();
     apply(&mut state, Some(&vault.path().join("config.yaml")), &cli);
-    assert_eq!(state.model_overrides["report"], ModelTier::Opus);
-    assert_eq!(state.model_overrides["review"], ModelTier::Opus);
+    assert_eq!(state.model_overrides["report"], ModelTier::High);
+    assert_eq!(state.model_overrides["review"], ModelTier::High);
 }
 
 #[test]
@@ -102,18 +102,40 @@ fn malformed_cli_override_is_refused() {
 
 #[test]
 fn effective_tiers_follow_override_then_template_then_role() {
-    let overrides = BTreeMap::from([("report".to_string(), ModelTier::Haiku)]);
+    let overrides = BTreeMap::from([("report".to_string(), ModelTier::Low)]);
     let tiers: BTreeMap<String, ModelTier> =
         effective_tiers(&pipe(), &overrides).into_iter().collect();
-    assert_eq!(tiers["plan"], ModelTier::Opus);
-    assert_eq!(tiers["implement"], ModelTier::Sonnet);
-    assert_eq!(tiers["review"], ModelTier::Sonnet);
-    assert_eq!(tiers["report"], ModelTier::Haiku);
+    assert_eq!(tiers["plan"], ModelTier::High);
+    assert_eq!(tiers["implement"], ModelTier::Medium);
+    assert_eq!(tiers["review"], ModelTier::Medium);
+    assert_eq!(tiers["report"], ModelTier::Low);
 }
 
 #[test]
 fn a_run_is_heavy_while_an_opus_stage_remains() {
     assert!(is_heavy(&pipe(), &BTreeMap::new()));
-    let downgraded = BTreeMap::from([("plan".to_string(), ModelTier::Sonnet)]);
+    let downgraded = BTreeMap::from([("plan".to_string(), ModelTier::Medium)]);
     assert!(!is_heavy(&pipe(), &downgraded));
+}
+
+#[test]
+fn legacy_claude_aliases_still_deserialize_and_serialize_as_tier_names() {
+    for (legacy, tier) in [
+        ("haiku", ModelTier::Low),
+        ("sonnet", ModelTier::Medium),
+        ("opus", ModelTier::High),
+        ("fable", ModelTier::Fabulous),
+    ] {
+        assert_eq!(serde_yaml::from_str::<ModelTier>(legacy).unwrap(), tier);
+        assert_eq!(
+            serde_yaml::from_str::<ModelTier>(tier.as_str()).unwrap(),
+            tier
+        );
+        assert_eq!(tier.claude_alias(), legacy);
+    }
+    assert_eq!(serde_json::to_string(&ModelTier::High).unwrap(), "\"high\"");
+    assert_eq!(
+        parse_cli_overrides(&["a=opus".to_string()]).unwrap()["a"],
+        ModelTier::High
+    );
 }

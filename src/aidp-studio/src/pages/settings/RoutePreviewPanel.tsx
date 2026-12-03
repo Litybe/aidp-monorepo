@@ -1,3 +1,4 @@
+import { tierLabel } from '../../api/types/settings'
 import { useState, type FormEvent } from 'react'
 import { PROVIDER_KINDS, PROVIDER_ROLES, type ProviderSettings } from '../../api/types/providers'
 import { H3 } from '../../components/ui/classes'
@@ -11,7 +12,7 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
   const preview = useRoutePreview()
   const [draft, setDraft] = useState<PreviewDraft>({
     role: '',
-    model: settings.tiers.includes('opus') ? 'opus' : (settings.tiers[0] ?? 'opus'),
+    model: settings.tiers.includes('high') ? 'high' : (settings.tiers[0] ?? 'high'),
     kind: '',
     template: '',
     stage: '',
@@ -44,7 +45,7 @@ export function RoutePreviewPanel({ settings }: { settings: ProviderSettings }) 
           <select className={SELECT_FIELD} value={draft.model} onChange={(event) => set({ model: event.target.value })}>
             {settings.tiers.map((tier) => (
               <option key={tier} value={tier}>
-                {tier}
+                {tierLabel(tier)}
               </option>
             ))}
           </select>

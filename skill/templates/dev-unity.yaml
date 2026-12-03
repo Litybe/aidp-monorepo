@@ -42,7 +42,7 @@ settings:
 stages:
   - name: prepare
     agent: executor
-    model: haiku
+    model: low
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -81,7 +81,7 @@ stages:
   # the implementation plan the implementer follows, plus the playtest scenarios the playtester plays.
   - name: plan
     agent: planner
-    model: opus
+    model: high
     skills: [unity-csharp-dev]
     needs: [prepare]
     scope: { mode: stage_dir_only }
@@ -124,7 +124,7 @@ stages:
 
   - name: implement
     agent: unity-issue-implementer
-    model: sonnet
+    model: medium
     needs: [plan]
     scope: { mode: repo_wide }
     inputs:
@@ -142,7 +142,7 @@ stages:
 
   - name: playtest
     agent: unity-playtester
-    model: sonnet
+    model: medium
     needs: [implement]
     scope: { mode: stage_dir_only }
     when: "{{ inputs.playtest }}"
@@ -170,7 +170,7 @@ stages:
     body:
       - name: fix_playtest
         agent: unity-issue-implementer
-        model: sonnet
+        model: medium
         scope: { mode: repo_wide }
         policy:
           - "The PR already exists: never open a new one, never switch to the base branch."
@@ -191,7 +191,7 @@ stages:
         outputs: [implementation.json, pr.json]
       - name: retest
         agent: unity-playtester
-        model: sonnet
+        model: medium
         needs: [fix_playtest]
         scope: { mode: stage_dir_only }
         policy:
@@ -212,7 +212,7 @@ stages:
 
   - name: report
     agent: executor
-    model: haiku
+    model: low
     effort: low
     needs: [playtest_fix]
     scope: { mode: stage_dir_only }

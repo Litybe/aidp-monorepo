@@ -732,7 +732,7 @@ fn normalize_models(body: &Value) -> Result<ModelPolicy, Vec<SettingIssue>> {
                         .or_default()
                         .insert(stage.clone(), tier);
                 }
-                Err(_) => issues.push(issue(path, "must be haiku, sonnet, opus or fable")),
+                Err(_) => issues.push(issue(path, "must be low, medium, high or fabulous")),
             }
         }
     }

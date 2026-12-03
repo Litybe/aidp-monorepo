@@ -62,7 +62,7 @@ stages:
   # below reads `needs` on it, so it runs alone, before the fan-out.
   - name: prepare_branch
     agent: executor
-    model: haiku   # delibere : setup de branche mecanique, aucun raisonnement - haiku suffit
+    model: low   # delibere : setup de branche mecanique, aucun raisonnement - haiku suffit
     inputs:
       branch: "feat/{{ feature }}"
       task: >
@@ -93,7 +93,7 @@ stages:
   # gateway. No `needs` on `knowledge`, so both run in one parallel() block.
   - name: read_rust
     agent: analyzer
-    model: haiku   # delibere : lecture ciblee d'une couche, pas de synthese - haiku suffit
+    model: low   # delibere : lecture ciblee d'une couche, pas de synthese - haiku suffit
     skills: [graphify]
     needs: [prepare_branch]
     inputs:
@@ -113,7 +113,7 @@ stages:
   # Synthesis: one context note the plan is written from.
   - name: discover
     agent: analyzer
-    model: haiku   # delibere : fusion de deux lectures courtes - haiku suffit
+    model: low   # delibere : fusion de deux lectures courtes - haiku suffit
     needs: [knowledge, read_rust]
     inputs:
       knowledge_context: "{{ stages.knowledge.outputs.knowledge_context }}"
@@ -231,13 +231,13 @@ stages:
     when: "{{ stages.review.outputs.findings.has_blocking_findings }}"
     max_iterations: "{{ settings.max_correction_iterations }}"
     body:
-      - { name: replan, agent: planner, model: sonnet, with: { mode: correction }, inputs: { findings: "{{ stages.review.outputs.findings }}" } }   # delibere : une reprise de plan est un delta, pas une conception - opus serait surpaye
+      - { name: replan, agent: planner, model: medium, with: { mode: correction }, inputs: { findings: "{{ stages.review.outputs.findings }}" } }   # delibere : une reprise de plan est un delta, pas une conception - opus serait surpaye
       # A failing test in the findings is fixed here, even one that also fails on
       # the default branch: the run has no other place to fix it. Still red after
       # the fix: reply `needs_review` naming the tests; the engine passes that on
       # to `rereview` instead of pausing, and the loop's exhaustion guard is the
       # human checkpoint.
-      - { name: refix, agent: executor, model: haiku, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run from the repository root as the pipeline policy says: `rtk cargo fmt --all -- --check`, `rtk cargo clippy --workspace --all-targets --all-features -- -D warnings`, `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration`, `rtk cargo test --workspace --doc`, plus `rtk cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
+      - { name: refix, agent: executor, model: low, scope: { mode: repo_wide }, needs: [replan], inputs: { task: "Apply the correction plan, following AGENTS.md at the repository root. Fix every blocking finding, failing tests first, including tests that look pre-existing or unrelated to this change. Then re-run from the repository root as the pipeline policy says: `rtk cargo fmt --all -- --check`, `rtk cargo clippy --workspace --all-targets --all-features -- -D warnings`, `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration`, `rtk cargo test --workspace --doc`, plus `rtk cargo run -p aidp-cli -- validate --all` with AIDP_SKILL_ROOT set. If anything is still red, reply `needs_review`, name each failing test in `summary` and set `signals.tests_failed`." } }
       # Re-review the fixed code: the loop must re-produce the `findings` output it loops on, otherwise the loop condition never changes and the review stage is not linked back to the loop.
       - { name: rereview, agent: reviewer, skills: [graphify], needs: [refix], inputs: { task: "Re-review the fixed tree against AGENTS.md. Re-run `rtk cargo nextest run --workspace`, `rtk cargo nextest run --workspace -P integration` and `rtk cargo test --workspace --doc` from the repository root (as the pipeline policy says) yourself rather than trusting refix's report: each failing test is a `blocking` finding (category `tests`), pre-existing or not. Also run `rtk aidp skill-rules check --base <default branch> --out <your stage_dir>/skill-rules.json` from the repo root (<default branch> is `main` when it exists, else `master`) and turn every finding in that file into a `blocking` finding (category `conventions`) in your own findings.json." }, outputs: [findings.json, summary.md] }
 
@@ -245,7 +245,7 @@ stages:
     policy:
       - "Open the PR with `rtk aidp gh pr-create --draft` only when the stage input pr_draft is true; otherwise open a regular PR."
     agent: executor
-    model: haiku   # delibere : commit et ouverture de PR, mecanique - haiku suffit
+    model: low   # delibere : commit et ouverture de PR, mecanique - haiku suffit
     needs: [implement, review]
     inputs:
       pr_draft: "{{ settings.pr_draft }}"

@@ -9,6 +9,7 @@ pub mod provider;
 pub mod redact;
 pub mod resolve;
 pub mod routing;
+pub mod tier;
 
 pub use config::{ProvidersConfig, PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 pub use handle::{AgentControl, AgentHandle};
@@ -37,6 +38,9 @@ pub use models::probe_command::ProbeCommand;
 pub use models::provider_availability::ProviderAvailability;
 pub use models::provider_entry::ProviderEntry;
 pub use models::provider_layout::ProviderLayout;
+pub use models::provider_quota::{
+    parse_reset_time, ProviderQuota, QuotaGroup, QuotaReport, QuotaUsage, QuotaWindow,
+};
 pub use models::provider_signals::ProviderSignals;
 pub use models::rate_limit_window::RateLimitWindow;
 pub use models::rate_window_signal::RateWindowSignal;
@@ -49,3 +53,4 @@ pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};
 pub use routing::{has_quota_marker, resolve_routed, resolve_screened, route, route_screened};
+pub use tier::{canonical_models, canonical_tier, claude_alias};

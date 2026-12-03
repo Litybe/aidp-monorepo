@@ -14,6 +14,7 @@ const GENERATED_PREFIX: char = '_';
 const BACKSLASH: char = '\\';
 const SLASH: char = '/';
 const SLASH_STR: &str = "/";
+const PATH_BLANK: &str = "path must not be blank";
 
 /// Outcome of a discovery pass (roots + vault).
 #[derive(Serialize, Debug, Default)]
@@ -181,6 +182,38 @@ impl Projects {
             },
         };
         l[index].test_checkout = norm;
+        let updated = l[index].clone();
+        self.save(&l);
+        Ok(Some(updated))
+    }
+
+    /// Moves a project to another existing absolute directory, keeping its id and name.
+    /// `Ok(None)` for an unknown project; `Err` for a blank, relative, missing or taken path.
+    pub fn set_path(&self, id_or_name: &str, path: &str) -> Result<Option<Project>, String> {
+        let Some(norm) = normalized_checkout(path) else {
+            return Err(PATH_BLANK.to_string());
+        };
+        if !Path::new(&norm).is_absolute() {
+            return Err(format!("path must be an absolute path: `{norm}`"));
+        }
+        if !Path::new(&norm).is_dir() {
+            return Err(format!("path is not an existing directory: `{norm}`"));
+        }
+        let mut l = lock(&self.list);
+        let Some(index) = l
+            .iter()
+            .position(|p| p.id == id_or_name)
+            .or_else(|| l.iter().position(|p| p.name == id_or_name))
+        else {
+            return Ok(None);
+        };
+        if l.iter()
+            .enumerate()
+            .any(|(other, p)| other != index && to_forward_slashes(&p.path) == norm)
+        {
+            return Err(format!("another project already has the path `{norm}`"));
+        }
+        l[index].path = norm;
         let updated = l[index].clone();
         self.save(&l);
         Ok(Some(updated))

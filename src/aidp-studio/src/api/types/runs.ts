@@ -77,6 +77,9 @@ export interface SessionInfo {
   eventCount?: number
   target?: string
   lastText?: string
+  provider?: string | null
+  origin?: { kind: string } | null
+  workspace?: { kind: string; path: string; branch?: string | null } | null
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
 }
 

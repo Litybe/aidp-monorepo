@@ -9,7 +9,7 @@ pub const SEGMENT_COOLDOWN: &str = "cooldown";
 /// Value of the `section` field of the `settings.changed` event.
 pub const SECTION_PROVIDERS: &str = "providers";
 /// Model tiers a provider can map, in display order.
-pub const TIERS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+pub const TIERS: [&str; 4] = ["low", "medium", "high", "fabulous"];
 /// Uppercase fragments that make an environment variable name a secret.
 pub const SECRET_NAME_MARKERS: [&str; 7] =
     ["TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED", "COOKIE"];

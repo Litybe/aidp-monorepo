@@ -8,6 +8,8 @@ use crate::models::github_repo::GithubRepo;
 use crate::projects::Project;
 use std::path::{Path, PathBuf};
 
+const CLONE_ROOT_KEY: &str = "clone_root";
+
 /// What `POST /api/projects/clone` has to do for a destination.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ClonePlan {
@@ -34,6 +36,19 @@ pub fn validate_repo(repo: &str) -> Result<&str, &'static str> {
         Ok(name)
     } else {
         Err(REPO_INVALID_MESSAGE)
+    }
+}
+
+/// The roots to clone into: the `clone_root` of the user config when set, else `fallback`.
+pub fn clone_roots(config: &serde_json::Value, fallback: Vec<PathBuf>) -> Vec<PathBuf> {
+    match config
+        .get(CLONE_ROOT_KEY)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+    {
+        Some(root) => vec![PathBuf::from(root)],
+        None => fallback,
     }
 }
 

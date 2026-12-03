@@ -651,10 +651,10 @@ pub fn errors_under(errors: &[String], prefix: &str) -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
-    const GET: &str = r#"{"default":"claude","tiers":["fable","opus","sonnet","haiku"],"runners":["claude","gemini"],
+    const GET: &str = r#"{"default":"claude","tiers":["fabulous","high","medium","low"],"runners":["claude","gemini","antigravity"],
  "providers":[
   {"id":"claude","builtin":true,"runner":"claude","program":null,"args":[],"models":{},"env":[],"onSubscription":true,"found":true,"version":"2.1.332 (Claude Code)","cooldownUntil":null,"unavailableReason":null},
-  {"id":"free","builtin":false,"runner":"claude","program":null,"args":[],"models":{"sonnet":"auto:coding"},
+  {"id":"free","builtin":false,"runner":"claude","program":null,"args":[],"models":{"medium":"auto:coding"},
    "env":[{"name":"ANTHROPIC_AUTH_TOKEN","secret":true,"set":true,"value":null},{"name":"ANTHROPIC_BASE_URL","secret":false,"set":true,"value":"http://127.0.0.1:4000"}],
    "envFrom":[{"name":"OPENAI_API_KEY","source":"FREE_LLM_KEY","defined":true}],"unenforcedRules":"refuse",
    "onSubscription":false,"found":false,"version":null,"cooldownUntil":"2026-11-27T10:30:00.000Z","unavailableReason":"cooldown until 4102444800000"}],
@@ -718,7 +718,7 @@ mod tests {
             ps[0]["envFrom"],
             json!([{"name":"OPENAI_API_KEY","source":"FREE_LLM_KEY"}])
         );
-        assert_eq!(ps[0]["models"], json!({"sonnet":"auto:coding"}));
+        assert_eq!(ps[0]["models"], json!({"medium":"auto:coding"}));
         assert_eq!(ps[0]["program"], Value::Null);
         assert_eq!(body["default"], "claude");
         assert_eq!(body["routing"]["maxUtilization"], json!(0.95));
@@ -815,10 +815,10 @@ mod tests {
         let mut f = ProvidersForm::from_view(&view());
         f.providers[0]
             .models
-            .insert("opus".into(), " opus-x ".into());
+            .insert("high".into(), " opus-x ".into());
         let b = f.to_body(true).unwrap();
         assert_eq!(b["providers"][0]["id"], "claude");
-        assert_eq!(b["providers"][0]["models"], json!({"opus":"opus-x"}));
+        assert_eq!(b["providers"][0]["models"], json!({"high":"opus-x"}));
     }
 
     #[test]
@@ -966,13 +966,13 @@ mod tests {
     fn preview_body_and_reply() {
         let d = PreviewDraft {
             role: "planner".into(),
-            model: "opus".into(),
+            model: "high".into(),
             kind: "stage".into(),
             ..Default::default()
         };
         assert_eq!(
             d.to_body(),
-            json!({"role":"planner","model":"opus","kind":"stage"})
+            json!({"role":"planner","model":"high","kind":"stage"})
         );
         let p: Preview = serde_json::from_str(
             r#"{"rule":"decisions","chain":["claude","free"],"availability":[{"provider":"claude","available":true},{"provider":"free","available":false,"reason":"x"}],"chosen":"claude","noneAvailable":false}"#,
