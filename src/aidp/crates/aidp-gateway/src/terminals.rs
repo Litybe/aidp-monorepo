@@ -24,6 +24,8 @@ pub struct TerminalInfo {
     pub cwd: String,
     pub kind: String,
     pub provider: String,
+    pub provider_session_id: Option<String>,
+    /// The same id as `provider_session_id`, kept for clients that predate it.
     pub claude_session_id: Option<String>,
     pub alive: bool,
     pub exit_code: Option<i32>,
@@ -39,7 +41,11 @@ pub struct StartTerminalRequest {
     pub title: String,
     pub kind: String,
     pub provider: String,
+    /// The session to open: resumed when `resume`, else the id of the new one.
+    pub provider_session_id: Option<String>,
+    /// Legacy name of `provider_session_id`; still read.
     pub claude_session_id: Option<String>,
+    pub resume: bool,
     pub program: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
@@ -114,6 +120,7 @@ impl TerminalManager {
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
 
+        let session_id = req.provider_session_id.or(req.claude_session_id);
         let id = format!("term-{}", uuid::Uuid::new_v4());
         let info = TerminalInfo {
             id: id.clone(),
@@ -129,7 +136,8 @@ impl TerminalManager {
                 req.kind
             },
             provider: req.provider,
-            claude_session_id: req.claude_session_id,
+            provider_session_id: session_id.clone(),
+            claude_session_id: session_id,
             alive: true,
             exit_code: None,
             cols,

@@ -5,13 +5,16 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProviderEntry};
+use aidp_agents::{
+    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, InteractiveCommand,
+    InteractiveRequest, ProviderEntry,
+};
 use aidp_core::process_runner::ProcessRunner;
 
 use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
 use crate::models::constants::gemini_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
 };
 use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
@@ -104,6 +107,32 @@ impl AgentProvider for GeminiProvider {
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
         gemini_program(&self.program, self.entry.program.is_some())
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.entry.args.clone();
+        let mut session_id = None;
+        if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
+            self.validate_session_id(id)?;
+            if request.resume {
+                args.extend([RESUME_FLAG.to_string(), id.to_string()]);
+                session_id = Some(id.to_string());
+            }
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
     }
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
