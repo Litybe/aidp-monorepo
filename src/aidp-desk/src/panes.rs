@@ -5,7 +5,7 @@ use crate::cx::Cx;
 use crate::nav::{Nav, Route, SessionRequest};
 use crate::pages::Pages;
 use crate::theme;
-use egui::{pos2, vec2, Rect, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -215,7 +215,16 @@ struct SavedPane {
     active: usize,
 }
 
+/// A detached pane: outer position (points, screen space) and inner size.
+#[derive(Clone, Serialize, Deserialize)]
+struct SavedWin {
+    pane: SavedPane,
+    pos: Option<[f32; 2]>,
+    size: [f32; 2],
+}
+
 /// `tabs` is absent in layouts saved before tabs existed: each leaf is then a pane with one tab of the same id.
+/// `detached` is absent in layouts saved before panes could leave the main window.
 #[derive(Serialize, Deserialize)]
 struct Saved {
     tree: Node,
@@ -224,6 +233,8 @@ struct Saved {
     routes: Vec<(u32, String)>,
     #[serde(default)]
     tabs: Vec<SavedPane>,
+    #[serde(default)]
+    detached: Vec<SavedWin>,
 }
 
 /// What a tab is: its own `Nav` and pages.
@@ -257,6 +268,49 @@ impl Pane {
     }
 }
 
+/// A pane torn out of the main window into its own OS window (a viewport). Its `Pane` stays in
+/// `Panes::panes` (same slots, same pages), just not in the tree.
+struct Detached {
+    id: u32,
+    /// Outer position, points in screen space; `None` lets the OS place it.
+    pos: Option<Pos2>,
+    size: Vec2,
+    /// Title last sent to the OS window.
+    title: String,
+    /// Position already checked against the desktop (restored windows start unchecked).
+    checked: bool,
+}
+
+/// True when `p` (points) is on the desktop (all monitors), so a restored window cannot be stranded off-screen.
+#[cfg(windows)]
+fn on_screen(p: Pos2, ppp: f32) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    // SAFETY: plain integer query, no pointers.
+    let m = |i| unsafe { GetSystemMetrics(i) } as f32;
+    // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN.
+    let (x, y, w, h) = (m(76), m(77), m(78), m(79));
+    let (px, py) = (p.x * ppp, p.y * ppp);
+    px >= x && py >= y && px <= x + w - 100.0 && py <= y + h - 100.0
+}
+#[cfg(not(windows))]
+fn on_screen(_: Pos2, _: f32) -> bool {
+    true
+}
+
+/// Pointer in screen space (this viewport's inner origin added), so positions compare across windows.
+fn screen_pos(ctx: &egui::Context) -> Option<Pos2> {
+    ctx.input(|i| {
+        let o = i
+            .viewport()
+            .inner_rect
+            .map_or(Vec2::ZERO, |r| r.min.to_vec2());
+        Some(i.pointer.latest_pos()? + o)
+    })
+}
+
 /// Side-by-side needs room for two panes; a known-narrow pane stacks instead.
 fn split_dir(dir: Dir, pane_w: Option<f32>) -> Dir {
     match pane_w {
@@ -278,6 +332,12 @@ pub struct Panes {
     maximized: bool,
     /// Tab being dragged: (pane, slot).
     drag: Option<(u32, u32)>,
+    /// Last pointer position of the drag, screen space (the cursor may have left every window).
+    drag_at: Option<Pos2>,
+    /// Panes living in their own OS window.
+    detached: Vec<Detached>,
+    /// Main window inner rectangle, screen space (`NOTHING` until known).
+    main_inner: Rect,
 }
 
 fn slot() -> Slot {
@@ -300,6 +360,9 @@ impl Panes {
             root: Rect::NOTHING,
             maximized: false,
             drag: None,
+            drag_at: None,
+            detached: Vec::new(),
+            main_inner: Rect::NOTHING,
         };
         let Some(s) = parsed else {
             return p;
@@ -323,10 +386,36 @@ impl Panes {
                 })
                 .collect()
         };
+        let det: Vec<(Pane, Detached)> = s
+            .detached
+            .iter()
+            .filter(|w| !w.pane.tabs.is_empty())
+            .map(|w| {
+                let pane = Pane {
+                    tabs: w.pane.tabs.clone(),
+                    active: w.pane.active.min(w.pane.tabs.len() - 1),
+                };
+                let win = Detached {
+                    id: w.pane.id,
+                    pos: w.pos.map(|[x, y]| pos2(x, y)),
+                    size: vec2(w.size[0], w.size[1]).max(vec2(MIN_PANE_W, 200.0)),
+                    title: String::new(),
+                    checked: false,
+                };
+                (pane, win)
+            })
+            .collect();
+        let mut dids: Vec<u32> = det.iter().map(|(_, d)| d.id).collect();
+        dids.sort_unstable();
+        dids.dedup();
         let mut uniq = ids.clone();
         uniq.sort_unstable();
         uniq.dedup();
-        let mut all: Vec<u32> = panes.values().flat_map(|q| q.tabs.clone()).collect();
+        let mut all: Vec<u32> = panes
+            .values()
+            .chain(det.iter().map(|(q, _)| q))
+            .flat_map(|q| q.tabs.clone())
+            .collect();
         let n = all.len();
         all.sort_unstable();
         all.dedup();
@@ -336,6 +425,8 @@ impl Panes {
                 .iter()
                 .all(|i| panes.get(i).is_some_and(|q| !q.tabs.is_empty()))
             || all.len() != n
+            || dids.len() != det.len()
+            || dids.iter().any(|i| ids.contains(i))
         {
             return p;
         }
@@ -348,9 +439,14 @@ impl Panes {
             .last()
             .copied()
             .max(all.last().copied())
+            .max(dids.last().copied())
             .map_or(0, |m| m.saturating_add(1));
         p.slots = all.iter().map(|i| (*i, slot())).collect();
         p.panes = panes;
+        for (q, d) in det {
+            p.panes.insert(d.id, q);
+            p.detached.push(d);
+        }
         p.tree = s.tree;
         let fs = p.panes[&p.focus].slot();
         for (id, r) in s.routes {
@@ -364,9 +460,13 @@ impl Panes {
         p
     }
 
-    /// Number of panes.
+    /// Number of panes in the main window (detached ones excluded).
     pub fn len(&self) -> usize {
-        self.panes.len()
+        self.panes.len() - self.detached.len()
+    }
+
+    fn is_detached(&self, id: u32) -> bool {
+        self.detached.iter().any(|d| d.id == id)
     }
 
     /// The pref value; the focused route is `nav.route`.
@@ -376,6 +476,7 @@ impl Panes {
         let fs = self.panes[&self.focus].slot();
         let routes = ids
             .iter()
+            .chain(self.detached.iter().map(|d| &d.id))
             .flat_map(|i| self.panes[i].tabs.iter().copied())
             .map(|s| {
                 let r = if s == fs {
@@ -399,6 +500,19 @@ impl Panes {
             focus: self.focus,
             routes,
             tabs,
+            detached: self
+                .detached
+                .iter()
+                .map(|d| SavedWin {
+                    pane: SavedPane {
+                        id: d.id,
+                        tabs: self.panes[&d.id].tabs.clone(),
+                        active: self.panes[&d.id].active,
+                    },
+                    pos: d.pos.map(|p| [p.x, p.y]),
+                    size: [d.size.x, d.size.y],
+                })
+                .collect(),
         })
         .unwrap_or_default()
     }
@@ -414,7 +528,7 @@ impl Panes {
 
     /// Makes pane `id` the focused one.
     pub fn focus(&mut self, id: u32, nav: &mut Nav) {
-        if id == self.focus || !self.panes.contains_key(&id) {
+        if id == self.focus || !self.panes.contains_key(&id) || self.is_detached(id) {
             return;
         }
         self.swap_focus(nav);
@@ -422,14 +536,16 @@ impl Panes {
         self.swap_focus(nav);
     }
 
-    /// Activates tab `idx` of pane `id` and focuses the pane.
+    /// Activates tab `idx` of pane `id` and focuses the pane (a detached pane keeps its window, not the focus).
     pub fn activate(&mut self, id: u32, idx: usize, nav: &mut Nav) {
         if self.panes.get(&id).is_none_or(|p| idx >= p.tabs.len()) {
             return;
         }
         self.swap_focus(nav);
         self.panes.get_mut(&id).unwrap().active = idx;
-        self.focus = id;
+        if !self.is_detached(id) {
+            self.focus = id;
+        }
         self.swap_focus(nav);
     }
 
@@ -445,7 +561,9 @@ impl Panes {
         let p = self.panes.get_mut(&id).unwrap();
         p.tabs.push(s);
         p.active = p.tabs.len() - 1;
-        self.focus = id;
+        if !self.is_detached(id) {
+            self.focus = id;
+        }
         self.swap_focus(nav);
     }
 
@@ -493,7 +611,7 @@ impl Panes {
         let mut order = Vec::new();
         self.tree.leaves(&mut order);
         let Some(at) = order.iter().position(|i| *i == id) else {
-            return;
+            return self.drop_window(id, nav);
         };
         if order.len() < 2 {
             return;
@@ -514,6 +632,107 @@ impl Panes {
             }
         }
         self.swap_focus(nav);
+    }
+
+    /// Closes detached pane `id` with all its tabs (its window goes away).
+    fn drop_window(&mut self, id: u32, nav: &mut Nav) {
+        if !self.is_detached(id) {
+            return;
+        }
+        self.swap_focus(nav);
+        self.detached.retain(|d| d.id != id);
+        let dest_slot = self.panes[&self.focus].slot();
+        if let Some(p) = self.panes.remove(&id) {
+            for s in p.tabs {
+                if let Some(mut removed) = self.slots.remove(&s) {
+                    if let Some(surviving) = self.slots.get_mut(&dest_slot) {
+                        surviving.pages.absorb_live_from(&mut removed.pages);
+                    }
+                }
+            }
+        }
+        self.swap_focus(nav);
+    }
+
+    /// Tears tab `slot` of pane `from` out into its own window at screen position `pos`, sized like the pane it left.
+    /// False (nothing moved) for the only tab of the last pane of the main window, or a tab already in a window.
+    pub fn detach(&mut self, from: u32, slot: u32, pos: Pos2, nav: &mut Nav) -> bool {
+        let mut order = Vec::new();
+        self.tree.leaves(&mut order);
+        let Some(at) = order.iter().position(|i| *i == from) else {
+            return false;
+        };
+        let Some(idx) = self.panes[&from].tabs.iter().position(|s| *s == slot) else {
+            return false;
+        };
+        let alone = self.panes[&from].tabs.len() == 1;
+        if alone && order.len() < 2 {
+            return false;
+        }
+        let mut rects = Vec::new();
+        self.tree.rects(self.root, &mut rects);
+        let size = rects
+            .iter()
+            .find(|(i, _)| *i == from)
+            .map(|(_, r)| r.size())
+            .filter(|s| s.x.is_finite() && s.y.is_finite())
+            .unwrap_or(vec2(900.0, 600.0))
+            .max(vec2(MIN_PANE_W, 300.0));
+        self.swap_focus(nav);
+        let id = if alone {
+            self.tree.close(from);
+            if self.focus == from {
+                self.focus = if at > 0 { order[at - 1] } else { order[1] };
+            }
+            from
+        } else {
+            self.take_tab(from, idx);
+            let id = self.next;
+            self.next += 1;
+            self.panes.insert(id, Pane::single(slot));
+            id
+        };
+        self.detached.push(Detached {
+            id,
+            pos: Some(pos),
+            size,
+            title: String::new(),
+            checked: true,
+        });
+        self.maximized = false;
+        self.swap_focus(nav);
+        true
+    }
+
+    /// Puts detached pane `id` back in the main tree beside the focused pane, like `open`, and focuses it.
+    pub fn reattach(&mut self, id: u32, nav: &mut Nav) {
+        if !self.is_detached(id) {
+            return;
+        }
+        let dir = split_dir(Dir::Right, self.focused_width());
+        if !self.tree.split(self.focus, dir, id) {
+            return;
+        }
+        self.detached.retain(|d| d.id != id);
+        self.maximized = false;
+        self.focus(id, nav);
+    }
+
+    /// A tab of a detached window released at screen position `g`: over the main window it docks on the pane there.
+    fn drop_on_main(&mut self, from: u32, slot: u32, g: Pos2, nav: &mut Nav) {
+        if !self.main_inner.contains(g) {
+            return;
+        }
+        let local = g - self.main_inner.min.to_vec2();
+        let mut rects = Vec::new();
+        if self.maximized {
+            rects.push((self.focus, self.root));
+        } else {
+            self.tree.rects(self.root, &mut rects);
+        }
+        if let Some((to, r)) = rects.into_iter().find(|(_, r)| r.contains(local)) {
+            self.move_tab(from, slot, to, zone(r, local), nav);
+        }
     }
 
     /// Moves tab `slot` of pane `from` onto pane `to`: its centre adds it as a tab, an edge splits `to` on that side.
@@ -558,7 +777,11 @@ impl Panes {
         };
         self.maximized = false;
         if self.panes[&from].tabs.is_empty() {
-            self.tree.close(from);
+            if self.is_detached(from) {
+                self.detached.retain(|d| d.id != from);
+            } else {
+                self.tree.close(from);
+            }
             self.panes.remove(&from);
         }
         self.focus = dest;
@@ -592,7 +815,9 @@ impl Panes {
     pub fn open(&mut self, dir: Dir, route: Route, session: Option<SessionRequest>, nav: &mut Nav) {
         if session.is_some() && route == Route::Sessions {
             let shown = self.panes.iter().find_map(|(id, p)| {
-                (*id != self.focus && self.slots[&p.slot()].nav.route == Route::Sessions)
+                (*id != self.focus
+                    && !self.is_detached(*id)
+                    && self.slots[&p.slot()].nav.route == Route::Sessions)
                     .then_some(*id)
             });
             if nav.route == Route::Sessions || shown.is_some() {
@@ -647,17 +872,25 @@ impl Panes {
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let root = ui.available_rect_before_wrap();
         self.root = root;
-        let maximized = self.maximized;
+        self.main_inner = ui
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or(Rect::NOTHING);
+        let (maximized, main_inner) = (self.maximized, self.main_inner);
+        // A drag that started in a detached window is handled by that window.
+        let own_drag = self.drag.is_some_and(|(f, _)| !self.is_detached(f));
         let Panes {
             tree,
             focus,
             panes,
             slots,
             drag,
+            drag_at,
+            detached,
             ..
         } = self;
         let mut v = View {
-            sole: panes.len() == 1,
+            sole: panes.len() - detached.len() == 1,
+            win: false,
             maximized,
             panes,
             slots,
@@ -672,31 +905,190 @@ impl Panes {
             draw(tree, root, ui, cx, &mut v);
         }
         ui.advance_cursor_after_rect(root);
-        if let Some((from, slot)) = *v.drag {
+        if let (true, Some((from, slot))) = (own_drag, *v.drag) {
             let (released, down) = ui.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
+            if let Some(g) = screen_pos(ui.ctx()) {
+                *drag_at = Some(g);
+            }
             if released || !down {
                 *v.drag = None;
                 if let (true, Some((to, z))) = (released, v.hover) {
                     v.acts.push(Act::Move(from, slot, to, z));
+                } else if let (true, Some(g)) = (released, *drag_at) {
+                    // Released outside the main window: the tab becomes a window of its own.
+                    if main_inner.is_finite() && !main_inner.contains(g) {
+                        v.acts.push(Act::Detach(from, slot, g));
+                    }
                 }
             } else {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
         }
         let acts = v.acts;
+        self.apply(acts, cx.nav);
+    }
+
+    fn apply(&mut self, acts: Vec<Act>, nav: &mut Nav) {
         for a in acts {
             match a {
-                Act::Focus(i) => self.focus(i, cx.nav),
-                Act::Activate(p, i) => self.activate(p, i, cx.nav),
-                Act::CloseTab(p, i) => self.close_tab(p, i, cx.nav),
-                Act::NewTab(p) => self.new_tab(p, cx.nav),
-                Act::ClosePane(p) => self.close_pane(p, cx.nav),
+                Act::Focus(i) => self.focus(i, nav),
+                Act::Activate(p, i) => self.activate(p, i, nav),
+                Act::CloseTab(p, i) => self.close_tab(p, i, nav),
+                Act::NewTab(p) => self.new_tab(p, nav),
+                Act::ClosePane(p) => self.close_pane(p, nav),
                 Act::Maximize(p) => {
-                    self.focus(p, cx.nav);
+                    self.focus(p, nav);
                     self.maximized = !self.maximized;
                 }
-                Act::Move(f, s, t, z) => self.move_tab(f, s, t, z, cx.nav),
+                Act::Move(f, s, t, z) => self.move_tab(f, s, t, z, nav),
+                Act::Detach(f, s, g) => {
+                    self.detach(f, s, g, nav);
+                }
             }
+        }
+    }
+
+    /// One OS window (egui viewport) per detached pane, drawn with the same `leaf` as the main tree: the pane's
+    /// `Slot`s (nav + pages) are the very ones of the main window, nothing is rebuilt. Closing a window re-attaches
+    /// the pane; a tab released over the main window docks there. Without multi-viewport egui embeds: re-attach.
+    pub fn show_detached(&mut self, cx: &mut Cx) {
+        if self.detached.is_empty() {
+            return;
+        }
+        let ctx = cx.ctx.clone();
+        let main = self.main_inner;
+        let near_main = main.min.x.is_finite().then(|| main.min + vec2(40.0, 40.0));
+        let (mut acts, mut back, mut drops) = (Vec::new(), Vec::new(), Vec::new());
+        let Panes {
+            focus,
+            panes,
+            slots,
+            drag,
+            drag_at,
+            detached,
+            ..
+        } = self;
+        let panes = &*panes;
+        for d in detached.iter_mut() {
+            let Some(pane) = panes.get(&d.id) else {
+                continue;
+            };
+            let (tab, ntabs) = (pane.active, pane.tabs.len());
+            let title = slots[&pane.slot()].nav.route.title();
+            let retitle = std::mem::replace(&mut d.title, title.clone()) != title;
+            if !d.checked {
+                d.checked = true;
+                if d.pos.is_some_and(|p| !on_screen(p, ctx.pixels_per_point())) {
+                    d.pos = near_main;
+                }
+            }
+            let mut b = egui::ViewportBuilder::default()
+                .with_title(title.clone())
+                .with_inner_size(d.size)
+                .with_min_inner_size([MIN_PANE_W, 200.0]);
+            if let Some(p) = d.pos {
+                b = b.with_position(p);
+            }
+            let vid = egui::ViewportId::from_hash_of(("aidp-pane", d.id));
+            ctx.show_viewport_immediate(vid, b, |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    back.push(d.id);
+                    return;
+                }
+                let info = ctx.input(|i| i.viewport().clone());
+                if info.close_requested() {
+                    back.push(d.id);
+                    return;
+                }
+                if let Some(r) = info.outer_rect {
+                    d.pos = Some(r.min);
+                }
+                if let Some(r) = info.inner_rect {
+                    d.size = r.size();
+                }
+                if retitle {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                }
+                // Tab shortcuts of the window that has the focus act on this pane (the rest stays main-window only).
+                let keys = ctx.input_mut(|i| {
+                    let mut out = Vec::new();
+                    i.events.retain(|e| {
+                        let egui::Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = e
+                        else {
+                            return true;
+                        };
+                        match crate::shell::pane_shortcut(*key, modifiers) {
+                            Some(
+                                c @ (PaneCmd::NewTab
+                                | PaneCmd::Close
+                                | PaneCmd::NextTab
+                                | PaneCmd::PrevTab),
+                            ) if modifiers.command => {
+                                out.push(c);
+                                false
+                            }
+                            _ => true,
+                        }
+                    });
+                    out
+                });
+                for c in keys {
+                    acts.push(match c {
+                        PaneCmd::NewTab => Act::NewTab(d.id),
+                        PaneCmd::Close => Act::CloseTab(d.id, tab),
+                        PaneCmd::NextTab => Act::Activate(d.id, (tab + 1) % ntabs),
+                        _ => Act::Activate(d.id, (tab + ntabs - 1) % ntabs),
+                    });
+                }
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(theme::get().canvas))
+                    .show(ctx, |ui| {
+                        let rect = ui.available_rect_before_wrap();
+                        let mut v = View {
+                            sole: true,
+                            win: true,
+                            maximized: false,
+                            panes,
+                            slots: &mut *slots,
+                            focus: *focus,
+                            drag: &mut *drag,
+                            acts: Vec::new(),
+                            hover: None,
+                        };
+                        leaf(d.id, rect, ui, cx, &mut v);
+                        ui.advance_cursor_after_rect(rect);
+                        if let Some((from, slot)) = *v.drag {
+                            if from == d.id {
+                                let (released, down) =
+                                    ui.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
+                                if let Some(g) = screen_pos(ui.ctx()) {
+                                    *drag_at = Some(g);
+                                }
+                                if released || !down {
+                                    *v.drag = None;
+                                    if let (true, Some(g)) = (released, *drag_at) {
+                                        drops.push((from, slot, g));
+                                    }
+                                } else {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                }
+                            }
+                        }
+                        acts.append(&mut v.acts);
+                    });
+            });
+        }
+        self.apply(acts, cx.nav);
+        for (from, slot, g) in drops {
+            self.drop_on_main(from, slot, g, cx.nav);
+        }
+        for id in back {
+            self.reattach(id, cx.nav);
         }
     }
 }
@@ -710,6 +1102,8 @@ enum Act {
     ClosePane(u32),
     Maximize(u32),
     Move(u32, u32, u32, Zone),
+    /// Pane, slot and screen position of the release.
+    Detach(u32, u32, Pos2),
 }
 
 struct View<'a> {
@@ -717,6 +1111,8 @@ struct View<'a> {
     slots: &'a mut HashMap<u32, Slot>,
     focus: u32,
     sole: bool,
+    /// Drawn in a detached window: no pane close / maximize, no drop targets.
+    win: bool,
     maximized: bool,
     drag: &'a mut Option<(u32, u32)>,
     acts: Vec<Act>,
@@ -766,7 +1162,7 @@ fn header(id: u32, head: Rect, ui: &mut Ui, cx: &Cx, v: &mut View) {
     } else {
         ("\u{25a1}", "Agrandir le volet (Ctrl+Maj+M)")
     };
-    if head_button(&mut btns, icon, tip) {
+    if !v.win && head_button(&mut btns, icon, tip) {
         v.acts.push(Act::Maximize(id));
     }
     if head_button(&mut btns, "+", "Nouvel onglet (Ctrl+Maj+T)") {
@@ -927,6 +1323,9 @@ fn leaf(id: u32, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
         && ptr.is_some_and(|p| rect.contains(p) && ui.clip_rect().contains(p))
     {
         v.acts.push(Act::Focus(id));
+    }
+    if v.win {
+        return;
     }
     if let (Some((from, _)), Some(p)) = (*v.drag, ui.input(|i| i.pointer.latest_pos())) {
         if rect.contains(p) {
@@ -1225,6 +1624,58 @@ mod tests {
         assert_eq!(zone(r, pos2(990.0, 300.0)), Zone::Edge(Side::Right));
         assert_eq!(zone(r, pos2(500.0, 5.0)), Zone::Edge(Side::Up));
         assert_eq!(zone(r, pos2(500.0, 595.0)), Zone::Edge(Side::Down));
+    }
+
+    #[test]
+    fn detach_reattach_and_round_trip() {
+        let (mut p, mut nav) = two();
+        p.new_tab(1, &mut nav);
+        assert!(p.detach(1, 2, pos2(10.0, 20.0), &mut nav));
+        assert_eq!(
+            (p.len(), p.detached.len(), nav.route.clone()),
+            (2, 1, Route::Inbox)
+        );
+        assert_eq!((leaves(&p.tree), tabs(&p, 3)), (vec![0, 1], (vec![2], 0)));
+        assert!(p.slots.contains_key(&2), "slot kept");
+        assert!(
+            p.detach(0, 0, pos2(30.0, 40.0), &mut nav),
+            "pane 0 leaves, tree keeps pane 1"
+        );
+        assert_eq!((leaves(&p.tree), p.focus), (vec![1], 1));
+        assert!(!p.detach(1, 1, pos2(0.0, 0.0), &mut nav), "last pane stays");
+        assert!(
+            !p.detach(3, 2, pos2(0.0, 0.0), &mut nav),
+            "already a window"
+        );
+
+        let s = p.snapshot(&nav);
+        let mut nav2 = Nav::default();
+        let q = Panes::restore(Some(&s), &mut nav2);
+        assert_eq!((q.len(), q.detached.len(), q.next), (1, 2, 4));
+        assert_eq!(q.detached[0].pos, Some(pos2(10.0, 20.0)));
+        assert_eq!(
+            (nav2.route, q.slots[&0].nav.route.clone()),
+            (Route::Inbox, Route::Board)
+        );
+
+        p.reattach(3, &mut nav);
+        assert_eq!(
+            (leaves(&p.tree), p.focus, p.detached.len()),
+            (vec![1, 3], 3, 1)
+        );
+        assert_eq!(nav.route, Nav::default().route);
+        p.close_tab(0, 0, &mut nav);
+        assert_eq!((p.detached.len(), p.slots.contains_key(&0)), (0, false));
+    }
+
+    #[test]
+    fn tab_dragged_back_from_a_window() {
+        let (mut p, mut nav) = two();
+        p.new_tab(1, &mut nav);
+        p.detach(1, 2, pos2(0.0, 0.0), &mut nav);
+        p.move_tab(3, 2, 0, Zone::Center, &mut nav);
+        assert_eq!((p.detached.len(), tabs(&p, 0)), (0, (vec![0, 2], 1)));
+        assert!(!p.panes.contains_key(&3));
     }
 
     #[test]
