@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { closeTerminal, sendTerminalInput, terminalKeys, useTerminalStream, type DaemonTerminal } from '../../api/terminals'
+import { DictationButton } from '../../components/DictationButton'
+import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
@@ -80,6 +82,7 @@ export function TerminalPane({
           value={line}
           onChange={(event) => setLine(event.target.value)}
         />
+        {alive ? <DictationButton onAppend={(t) => setLine((v) => appendText(v, t))} /> : null}
         <button type="submit" className={`${BUTTON_PRIMARY} min-h-10 text-xs`} disabled={!alive || send.isPending}>
           Envoyer
         </button>

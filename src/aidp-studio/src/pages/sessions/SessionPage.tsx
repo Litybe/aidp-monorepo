@@ -78,7 +78,7 @@ function placeholderOf(status: string): string {
   return isFinal(status) ? 'Session terminée' : 'Session en attente'
 }
 
-function Composer({ sessionId, status, busy }: { sessionId: string; status: string; busy: boolean }) {
+function Composer({ sessionId, status, busy, agent }: { sessionId: string; status: string; busy: boolean; agent: string }) {
   const replyable = canReply(status)
   const [text, setText] = useState('')
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
@@ -96,7 +96,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
     >
       <div className="flex flex-wrap items-end gap-2">
         <textarea
-          aria-label="Message à Claude"
+          aria-label={`Message à ${agent}`}
           className={`${INPUT} min-h-11 min-w-0 flex-1`}
           rows={2}
           disabled={!replyable}
@@ -160,6 +160,7 @@ export function SessionConversation({
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
   const lastKind = stream.lines.at(-1)?.kind
+  const agent = session.provider || 'Claude'
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
     <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full max-w-3xl flex-col gap-2'}>
@@ -202,7 +203,7 @@ export function SessionConversation({
         {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
         {busy ? (
           <p className="mt-2 text-xs text-ink-faint" role="status">
-            Claude travaille…
+            {agent} travaille…
           </p>
         ) : null}
       </div>
@@ -226,7 +227,7 @@ export function SessionConversation({
           <FeedbackLine feedback={cancel.feedback} />
         </div>
       ) : null}
-      <Composer sessionId={id} status={session.status} busy={busy} />
+      <Composer sessionId={id} status={session.status} busy={busy} agent={agent} />
     </div>
   )
 }

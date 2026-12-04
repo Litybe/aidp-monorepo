@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
 import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
-import { useDaemonTerminals } from '../../api/terminals'
+import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../../api/terminals'
 import { apiSend } from '../../api/send'
 import type { SessionInfo } from '../../api/types'
 import { BUTTON, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
@@ -95,9 +95,11 @@ function visibleSlice(openIds: string[], activeId: string | null, layout: Sessio
 /** Claude Code Remote Control + multi-pane interactive conversations, synced with AIDP Desk. */
 export default function SessionsPage() {
   const mobile = useIsMobile()
+  const queryClient = useQueryClient()
   const sessions = useRemoteSessions()
   const daemonTerminals = useDaemonTerminals().data ?? []
   const allChats = (useChatSessions().data ?? []).filter((session) => session.origin?.kind === 'studio-chat')
+  const providerSessions = useProviderSessions()
   const [creating, setCreating] = useState(false)
   const [chatting, setChatting] = useState(false)
   const [search, setSearch] = useState('')
@@ -184,6 +186,26 @@ export default function SessionsPage() {
     return [...map.entries()].map(([key, items]) => ({ key, label: key.split(/[\\/]/).filter(Boolean).pop() ?? key, items }))
   }, [filteredChats, groupBy, metas])
 
+  const pastGroups = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const map = new Map<string, ProviderSession[]>()
+    for (const past of providerSessions.data ?? []) {
+      if (q && ![past.firstPrompt, past.provider, past.cwd].some((v) => v.toLowerCase().includes(q))) continue
+      map.set(past.cwd, [...(map.get(past.cwd) ?? []), past])
+    }
+    return [...map.entries()].map(([cwd, items]) => ({ cwd, label: cwd.split(/[\\/]/).filter(Boolean).pop() ?? 'Sans dossier', items }))
+  }, [providerSessions.data, search])
+
+  const resume = useMutation({
+    retry: false,
+    mutationFn: async (past: ProviderSession) =>
+      daemonTerminals.find((t) => t.alive && (t.providerSessionId === past.id || t.claudeSessionId === past.id)) ?? (await resumeProviderSession(past)),
+    onSuccess: (term) => {
+      void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
+      openChat(`term:${term.id}`)
+    },
+  })
+
   const liveChats = useMemo(() => allChats.filter((c) => isLive(c.status)), [allChats])
   const groups = useMemo(() => groupByProject(sessions.data ?? []), [sessions.data])
   const visibleIds = visibleSlice(ws.openIds, ws.activeId, ws.layout, mobile)
@@ -262,6 +284,51 @@ export default function SessionsPage() {
                     )
                   })}
                 </ul>
+              </section>
+            ) : null}
+
+            {pastGroups.length > 0 || providerSessions.isError ? (
+              <section aria-label="Sessions passées" className="space-y-1.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Sessions passées</h2>
+                {allChats.length === 0 ? (
+                  <input
+                    type="search"
+                    aria-label="Rechercher une session passée"
+                    placeholder="Rechercher…"
+                    className={`${INPUT} min-h-10 w-full text-xs`}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                ) : null}
+                {providerSessions.isError ? <p className="text-rose-400">Sessions passées illisibles : {providerSessions.error.message}</p> : null}
+                {resume.isError ? (
+                  <p className="text-rose-400" role="alert">
+                    Reprise impossible : {resume.error.message}
+                  </p>
+                ) : null}
+                {pastGroups.map((grp) => (
+                  <div key={grp.cwd} className="space-y-1">
+                    <h3 className="text-xs font-semibold text-ink-muted">
+                      {grp.label} ({grp.items.length})
+                    </h3>
+                    <ul className="space-y-1.5">
+                      {grp.items.map((past) => (
+                        <li key={`${past.provider}:${past.id}`} className="rounded-card border border-line bg-card px-2.5 py-2">
+                          <div className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{past.firstPrompt || past.id}</span>
+                            <Pill tone="muted">{past.provider}</Pill>
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[0.6875rem] text-ink-faint">
+                            <span>{formatDateTime(past.modified)}</span>
+                            <button type="button" className={`${BUTTON} min-h-10 px-2 py-1 text-xs`} disabled={resume.isPending} onClick={() => resume.mutate(past)}>
+                              Reprendre
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </section>
             ) : null}
 
