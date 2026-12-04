@@ -199,3 +199,23 @@ fn interactive_command_resumes_with_the_conversation_flag() {
         .interactive_command(&interactive(Some("a b;"), true))
         .is_err());
 }
+
+/// Tokens are priced with the entry's `prices`; a model it does not list has no cost at all.
+#[test]
+fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
+    let entry: ProviderEntry =
+        serde_json::from_str(r#"{"prices":{"pro":{"input":1.0,"output":4.0}}}"#).unwrap();
+    let usage = aidp_agents::TokenUsage {
+        input: 1_000_000,
+        output: 500_000,
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("pro"), &usage, None),
+        Some(3.0)
+    );
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("flash"), &usage, None),
+        None
+    );
+}
