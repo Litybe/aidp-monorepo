@@ -123,7 +123,8 @@ impl App {
         if self.shots.is_some() {
             return;
         }
-        let focused = ctx.input(|i| i.focused);
+        // Any Desk window (main or detached pane) having the focus counts.
+        let focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
         let wait_on = self.prefs.parse(PREF_WAIT).unwrap_or(true);
         let done_on = self.prefs.parse(PREF_DONE).unwrap_or(true);
         let now = crate::format::now_ms();
@@ -294,6 +295,7 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::get().canvas))
             .show(ctx, |ui| panes.show(ui, &mut cx));
+        panes.show_detached(&mut cx);
         shell.overlays(ctx, &mut cx);
         if self.shots.is_none() {
             let layout = self.panes.snapshot(&self.nav);

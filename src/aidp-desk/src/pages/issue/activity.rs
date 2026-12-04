@@ -363,6 +363,7 @@ fn session_card(
                     if ui.button("Reprendre en session").clicked() {
                         cx.open_session_beside(crate::nav::SessionRequest::Resume {
                             cwd: cwd.into(),
+                            provider: r.provider.clone().unwrap_or_default(),
                             id: cid.into(),
                             title: s.step.clone(),
                         });

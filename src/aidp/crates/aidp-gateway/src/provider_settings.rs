@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use aidp_agents::config::{CLAUDE_PROVIDER, FAKE_PROVIDER};
 use aidp_agents::models::constants::routing::AUTO_PROVIDER;
-use aidp_agents::{ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
+use aidp_agents::{AgentError, ProviderEntry, ProviderRunner, ProvidersConfig, RouteRequest};
 use serde_json::Value;
 use tiny_http::Method;
 
@@ -14,7 +14,7 @@ use crate::health::{cached_provider_health, invalidate_provider_probe};
 use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
     DEFAULT_PREVIEW_ROLE, MASK, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
-    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, TIERS,
+    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, TIERS,
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
@@ -70,6 +70,7 @@ pub fn handle(
             .and_then(|config| render(app, &config, secrets_writable)),
         (Method::Post, [SEGMENT_ROUTE_PREVIEW]) => preview(app, body),
         (Method::Delete, [id, SEGMENT_COOLDOWN]) => clear_cooldown(app, id, secrets_writable),
+        (Method::Post, [id, SEGMENT_VOICE_SETUP]) => voice_setup(id, secrets_writable),
         _ => return None,
     };
     Some(match outcome {
@@ -166,6 +167,7 @@ fn provider_view(
         env,
         env_from,
         unenforced_rules,
+        prices: _,
     } = entry;
     let probe = health.iter().find(|row| row.id == id);
     let routing = status.iter().find(|row| row.provider == id);
@@ -202,6 +204,8 @@ fn provider_view(
         version: probe.filter(|_| local).and_then(|row| row.version.clone()),
         cooldown_until,
         unavailable_reason: routing.and_then(|row| row.unavailable.clone()),
+        voice: crate::builtin_providers::provider_for(config, id)
+            .and_then(|provider| provider.voice()),
     }
 }
 
@@ -290,6 +294,22 @@ fn clear_cooldown(app: &App, id: &str, secrets_writable: bool) -> Result<Value, 
     }
     app.sessions.clear_cooldown(id);
     render(app, &config, secrets_writable)
+}
+
+/// Runs the voice setup of provider `id`: it writes files under the user home, so a remote peer is refused.
+pub fn voice_setup(id: &str, local: bool) -> Result<Value, Failure> {
+    if !local {
+        return Err(Failure::ExecutionFromRemote(format!(
+            "{SECTION_PROVIDERS}.{id}.{SEGMENT_VOICE_SETUP}"
+        )));
+    }
+    let provider = crate::builtin_providers::provider_for(&stored_config()?, id)
+        .ok_or_else(|| Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`")))?;
+    match provider.setup_voice() {
+        Ok(report) => to_value(&report),
+        Err(AgentError::Config(message)) => Err(Failure::Api(ApiStatus::Conflict, message)),
+        Err(error) => Err(Failure::Api(ApiStatus::BadRequest, error.to_string())),
+    }
 }
 
 #[cfg(test)]
