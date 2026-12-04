@@ -57,7 +57,7 @@ fn summary_of(row: &Row) -> rusqlite::Result<ExternalSessionSummary> {
         git_branch: None,
         first_prompt,
         started: None,
-        modified: text(row, 3)?,
+        modified: rfc3339_utc(&text(row, 3)?),
         entrypoint: ENTRYPOINT.to_string(),
         cost_usd: None,
         model: None,
@@ -74,7 +74,29 @@ fn text(row: &Row, index: usize) -> rusqlite::Result<String> {
     })
 }
 
-/// The first workspace of `uris`: a plain path, a `file://` URI, or a JSON list or lines of them.
+/// `value` as an RFC 3339 UTC instant, as the Claude provider reports `modified`: a datetime text
+/// (UTC when it has no offset) or an epoch in seconds or milliseconds; unparseable text is returned unchanged.
+fn rfc3339_utc(value: &str) -> String {
+    use chrono::{DateTime, NaiveDateTime, Utc};
+    let text = value.trim();
+    let instant = if let Ok(number) = text.parse::<i64>() {
+        if number.abs() >= 100_000_000_000 {
+            DateTime::<Utc>::from_timestamp_millis(number)
+        } else {
+            DateTime::<Utc>::from_timestamp(number, 0)
+        }
+    } else if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
+        Some(parsed.with_timezone(&Utc))
+    } else {
+        ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
+            .iter()
+            .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+            .map(|naive| naive.and_utc())
+    };
+    instant.map_or_else(|| value.to_string(), |instant| instant.to_rfc3339())
+}
+
+/// The first workspace of `uris`: a plain path or a `file://` URI, or the first of a JSON array or of lines.
 fn first_workspace(uris: &str) -> String {
     let trimmed = uris.trim();
     let first = if trimmed.starts_with('[') {
@@ -92,7 +114,7 @@ fn first_workspace(uris: &str) -> String {
             .unwrap_or_default()
     } else {
         trimmed
-            .split(['\n', ','])
+            .lines()
             .map(str::trim)
             .find(|part| !part.is_empty())
             .unwrap_or_default()
