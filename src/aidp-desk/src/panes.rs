@@ -1101,7 +1101,10 @@ mod tests {
         assert!(nav.pending_session.take().is_some());
         p.focus(0, &mut nav);
         p.open(Dir::Right, Route::Sessions, req(), &mut nav);
-        assert_eq!((p.len(), p.focus, nav.route.clone()), (2, 1, Route::Sessions));
+        assert_eq!(
+            (p.len(), p.focus, nav.route.clone()),
+            (2, 1, Route::Sessions)
+        );
         assert!(nav.pending_session.is_some());
     }
 
