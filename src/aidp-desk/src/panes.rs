@@ -303,7 +303,10 @@ fn on_screen(_: Pos2, _: f32) -> bool {
 /// Pointer in screen space (this viewport's inner origin added), so positions compare across windows.
 fn screen_pos(ctx: &egui::Context) -> Option<Pos2> {
     ctx.input(|i| {
-        let o = i.viewport().inner_rect.map_or(Vec2::ZERO, |r| r.min.to_vec2());
+        let o = i
+            .viewport()
+            .inner_rect
+            .map_or(Vec2::ZERO, |r| r.min.to_vec2());
         Some(i.pointer.latest_pos()? + o)
     })
 }
@@ -869,7 +872,9 @@ impl Panes {
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let root = ui.available_rect_before_wrap();
         self.root = root;
-        self.main_inner = ui.input(|i| i.viewport().inner_rect).unwrap_or(Rect::NOTHING);
+        self.main_inner = ui
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or(Rect::NOTHING);
         let (maximized, main_inner) = (self.maximized, self.main_inner);
         // A drag that started in a detached window is handled by that window.
         let own_drag = self.drag.is_some_and(|(f, _)| !self.is_detached(f));
@@ -968,6 +973,7 @@ impl Panes {
             let Some(pane) = panes.get(&d.id) else {
                 continue;
             };
+            let (tab, ntabs) = (pane.active, pane.tabs.len());
             let title = slots[&pane.slot()].nav.route.title();
             let retitle = std::mem::replace(&mut d.title, title.clone()) != title;
             if !d.checked {
@@ -1002,6 +1008,42 @@ impl Panes {
                 }
                 if retitle {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                }
+                // Tab shortcuts of the window that has the focus act on this pane (the rest stays main-window only).
+                let keys = ctx.input_mut(|i| {
+                    let mut out = Vec::new();
+                    i.events.retain(|e| {
+                        let egui::Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = e
+                        else {
+                            return true;
+                        };
+                        match crate::shell::pane_shortcut(*key, modifiers) {
+                            Some(
+                                c @ (PaneCmd::NewTab
+                                | PaneCmd::Close
+                                | PaneCmd::NextTab
+                                | PaneCmd::PrevTab),
+                            ) if modifiers.command => {
+                                out.push(c);
+                                false
+                            }
+                            _ => true,
+                        }
+                    });
+                    out
+                });
+                for c in keys {
+                    acts.push(match c {
+                        PaneCmd::NewTab => Act::NewTab(d.id),
+                        PaneCmd::Close => Act::CloseTab(d.id, tab),
+                        PaneCmd::NextTab => Act::Activate(d.id, (tab + 1) % ntabs),
+                        _ => Act::Activate(d.id, (tab + ntabs - 1) % ntabs),
+                    });
                 }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(theme::get().canvas))
@@ -1589,23 +1631,38 @@ mod tests {
         let (mut p, mut nav) = two();
         p.new_tab(1, &mut nav);
         assert!(p.detach(1, 2, pos2(10.0, 20.0), &mut nav));
-        assert_eq!((p.len(), p.detached.len(), nav.route.clone()), (2, 1, Route::Inbox));
+        assert_eq!(
+            (p.len(), p.detached.len(), nav.route.clone()),
+            (2, 1, Route::Inbox)
+        );
         assert_eq!((leaves(&p.tree), tabs(&p, 3)), (vec![0, 1], (vec![2], 0)));
         assert!(p.slots.contains_key(&2), "slot kept");
-        assert!(p.detach(0, 0, pos2(30.0, 40.0), &mut nav), "pane 0 leaves, tree keeps pane 1");
+        assert!(
+            p.detach(0, 0, pos2(30.0, 40.0), &mut nav),
+            "pane 0 leaves, tree keeps pane 1"
+        );
         assert_eq!((leaves(&p.tree), p.focus), (vec![1], 1));
         assert!(!p.detach(1, 1, pos2(0.0, 0.0), &mut nav), "last pane stays");
-        assert!(!p.detach(3, 2, pos2(0.0, 0.0), &mut nav), "already a window");
+        assert!(
+            !p.detach(3, 2, pos2(0.0, 0.0), &mut nav),
+            "already a window"
+        );
 
         let s = p.snapshot(&nav);
         let mut nav2 = Nav::default();
         let q = Panes::restore(Some(&s), &mut nav2);
         assert_eq!((q.len(), q.detached.len(), q.next), (1, 2, 4));
         assert_eq!(q.detached[0].pos, Some(pos2(10.0, 20.0)));
-        assert_eq!((nav2.route, q.slots[&0].nav.route.clone()), (Route::Inbox, Route::Board));
+        assert_eq!(
+            (nav2.route, q.slots[&0].nav.route.clone()),
+            (Route::Inbox, Route::Board)
+        );
 
         p.reattach(3, &mut nav);
-        assert_eq!((leaves(&p.tree), p.focus, p.detached.len()), (vec![1, 3], 3, 1));
+        assert_eq!(
+            (leaves(&p.tree), p.focus, p.detached.len()),
+            (vec![1, 3], 3, 1)
+        );
         assert_eq!(nav.route, Nav::default().route);
         p.close_tab(0, 0, &mut nav);
         assert_eq!((p.detached.len(), p.slots.contains_key(&0)), (0, false));
