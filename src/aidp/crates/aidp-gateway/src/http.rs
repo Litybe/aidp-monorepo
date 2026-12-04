@@ -213,6 +213,8 @@ pub struct App {
     pub projects: Arc<Projects>,
     /// The remote-control servers this daemon spawned.
     pub remote_sessions: crate::remote_sessions::RemoteSessions,
+    /// Daemon-hosted interactive PTY terminals.
+    pub terminals: crate::terminals::TerminalManager,
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
     pub presets: Arc<Presets>,
@@ -605,6 +607,7 @@ impl ServeHandle {
     pub fn try_stop(&mut self) -> anyhow::Result<()> {
         self.shutdown.set();
         self.app.remote_sessions.stop_all();
+        self.app.terminals.stop_all();
         self.server.unblock();
         if let Some(t) = self.accept_thread.take() {
             let _ = t.join();
@@ -1132,6 +1135,7 @@ fn serve_locked(
     memory.spawn_catch_up(projects.clone());
     let app = Arc::new(App {
         remote_sessions: crate::remote_sessions::RemoteSessions::default(),
+        terminals: crate::terminals::TerminalManager::default(),
         bus,
         projects,
         sessions: sessions.clone(),
@@ -2364,6 +2368,67 @@ fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
             last_write = Instant::now();
             if !forward(frame) {
                 return;
+            }
+        }
+    });
+    ChanReader {
+        rx,
+        buf: Vec::new(),
+        pos: 0,
+    }
+}
+
+/// Replays buffered PTY bytes, then streams live chunks and exit over SSE.
+fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
+    let (tx, rx) = sync_channel::<Vec<u8>>(SSE_CHANNEL_CAPACITY);
+    let app = app.clone();
+    let id = id.to_string();
+    thread::spawn(move || {
+        let forward =
+            |frame: Vec<u8>| forward_frame(&app, &tx, frame, "terminal", Some(id.as_str()));
+        let Some((replay, alive, exit_code, sub_rx)) = app.terminals.subscribe(&id) else {
+            return;
+        };
+        if !forward(b": connected\n\n".to_vec()) {
+            return;
+        }
+        if !replay.is_empty()
+            && !forward(sse(&json!({
+                "type": "data",
+                "b64": crate::terminals::encode_b64(&replay)
+            })))
+        {
+            return;
+        }
+        if !alive {
+            forward(sse(&json!({ "type": "exit", "code": exit_code })));
+            return;
+        }
+        let mut last_write = Instant::now();
+        loop {
+            match sub_rx.recv_timeout(SSE_PING_POLL) {
+                Ok(crate::terminals::TermChunk::Data(bytes)) => {
+                    last_write = Instant::now();
+                    if !forward(sse(&json!({
+                        "type": "data",
+                        "b64": crate::terminals::encode_b64(&bytes)
+                    }))) {
+                        return;
+                    }
+                }
+                Ok(crate::terminals::TermChunk::Exit(code)) => {
+                    forward(sse(&json!({ "type": "exit", "code": code })));
+                    return;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if ping_due(&app, last_write.elapsed()) {
+                        last_write = Instant::now();
+                        if !forward(sse_ping()) {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     });
@@ -3631,6 +3696,49 @@ fn route(
                     HTTP_NOT_FOUND,
                     crate::models::constants::remote_sessions::REMOTE_SESSION_NOT_FOUND,
                 )
+            }
+        }
+        (Method::Get, ["terminals"]) => {
+            Reply::Json(HTTP_OK, json!({ "items": app.terminals.list() }))
+        }
+        (Method::Post, ["terminals"]) => {
+            let req: crate::terminals::StartTerminalRequest = serde_json::from_value(body)?;
+            Reply::Json(HTTP_OK, json!(app.terminals.start(req)?))
+        }
+        (Method::Get, ["terminals", id, "stream"]) => {
+            if app.terminals.get(id).is_none() {
+                err(HTTP_NOT_FOUND, "terminal not found")
+            } else {
+                Reply::Stream(Box::new(terminal_stream(app, id)))
+            }
+        }
+        (Method::Post, ["terminals", id, "input"]) => {
+            let bytes = if let Some(b64) = body["b64"].as_str() {
+                crate::terminals::decode_b64(b64)
+                    .map_err(|_| anyhow!("invalid base64"))?
+            } else if let Some(text) = body["text"].as_str() {
+                text.as_bytes().to_vec()
+            } else {
+                return Err(anyhow!("b64 or text is required").into());
+            };
+            match app.terminals.write_input(id, &bytes) {
+                Ok(()) => ok(),
+                Err(msg) => err(HTTP_NOT_FOUND, msg),
+            }
+        }
+        (Method::Post, ["terminals", id, "resize"]) => {
+            let cols = body["cols"].as_u64().unwrap_or(100) as u16;
+            let rows = body["rows"].as_u64().unwrap_or(30) as u16;
+            match app.terminals.resize(id, cols, rows) {
+                Ok(()) => ok(),
+                Err(msg) => err(HTTP_NOT_FOUND, msg),
+            }
+        }
+        (Method::Delete, ["terminals", id]) => {
+            if app.terminals.close(id) {
+                ok()
+            } else {
+                err(HTTP_NOT_FOUND, "terminal not found")
             }
         }
         (Method::Post, ["projects", "import"]) => {

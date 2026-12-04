@@ -38,6 +38,7 @@ tiny_http = "0.12"
 uuid = { version = "1", features = ["v4"] }
 sha2.workspace = true
 ctrlc.workspace = true
+portable-pty = "0.8"
 aidp-workspace-hack = { version = "0.1", path = "../aidp-workspace-hack" }
 
 [dev-dependencies]

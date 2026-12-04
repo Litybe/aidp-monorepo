@@ -123,14 +123,24 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
 /** How far from the bottom the list still follows new messages. */
 const FOLLOW_SLACK_PX = 80
 
-/** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
-export default function SessionPage() {
-  const { id = '' } = useParams({ strict: false })
+/** A reusable live conversation view (used both on `/sessions/$id` and in the multi-pane `/sessions` workspace). */
+export function SessionConversation({
+  id,
+  compact = false,
+  onClose,
+  onSwitchSession,
+}: {
+  id: string
+  compact?: boolean
+  onClose?: () => void
+  onSwitchSession?: (nextId: string) => void
+}) {
   const navigate = useNavigate()
   const [queued, setQueued] = useState(false)
   const resume = useApiAction(() =>
     apiPost<{ id: string; status: string }>(routes.sessionResume(id), { origin: { kind: 'studio-chat' }, autoClose: false }).then((next) => {
       if (next.status === 'queued') setQueued(true)
+      else if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
   )
@@ -152,14 +162,21 @@ export default function SessionPage() {
   const lastKind = stream.lines.at(-1)?.kind
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2">
+    <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full max-w-3xl flex-col gap-2'}>
       <header className="flex shrink-0 items-center gap-2">
-        <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
-          <Icon name="chevronLeft" size={16} />
-        </Link>
+        {compact ? null : (
+          <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
+            <Icon name="chevronLeft" size={16} />
+          </Link>
+        )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
         {session.provider ? <Pill tone="muted">{session.provider}</Pill> : null}
         <SessionStatusPill status={session.status} />
+        {onClose ? (
+          <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau de session" onClick={onClose}>
+            <Icon name="x" size={14} />
+          </button>
+        ) : null}
       </header>
       {session.workspace?.kind === 'path' ? (
         <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
@@ -212,4 +229,10 @@ export default function SessionPage() {
       <Composer sessionId={id} status={session.status} busy={busy} />
     </div>
   )
+}
+
+/** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
+export default function SessionPage() {
+  const { id = '' } = useParams({ strict: false })
+  return <SessionConversation id={id} />
 }
