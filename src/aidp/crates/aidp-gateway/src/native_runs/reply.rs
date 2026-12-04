@@ -111,7 +111,10 @@ fn recover_outputs_left_at_run_root(
             continue;
         }
         let misplaced = run_root.join(name);
-        if !std::fs::metadata(&misplaced).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        let Ok(meta) = std::fs::metadata(&misplaced) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || !written_during_stage(&meta, stage_dir) {
             continue;
         }
         if std::fs::copy(&misplaced, &target).is_ok() {
@@ -125,6 +128,17 @@ fn recover_outputs_left_at_run_root(
                 .outputs
                 .insert(name.clone(), target.to_string_lossy().into_owned());
         }
+    }
+}
+
+/// True when `meta` was modified after the stage dir was created: a file of the run root older than
+/// the stage (the run's own result.json of an earlier attempt) is never taken for this stage's output.
+/// When either time is unknown the file is accepted, as before this check.
+fn written_during_stage(meta: &std::fs::Metadata, stage_dir: &Path) -> bool {
+    let stage_created = std::fs::metadata(stage_dir).and_then(|m| m.created());
+    match (meta.modified(), stage_created) {
+        (Ok(modified), Ok(created)) => modified >= created,
+        _ => true,
     }
 }
 
