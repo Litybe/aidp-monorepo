@@ -118,6 +118,82 @@ describe('NewSessionDialog', () => {
   })
 })
 
+describe('past provider sessions', () => {
+  const past = [
+    { id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' },
+    { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z' },
+  ]
+  const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
+
+  it('lists them by folder with a provider pill and resumes one through POST /terminals', async () => {
+    const calls = mockApi({
+      'GET /remote-sessions': { body: [] },
+      'GET /external-sessions': { body: past },
+      'GET /terminals': { body: { items: [] } },
+      'POST /terminals': { body: { ...term, id: 't2', providerSessionId: 'g1' } },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByRole('heading', { name: 'Pixelhood (2)' })).toBeInTheDocument()
+    expect(screen.getByText('gemini')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Rechercher une session passée'), { target: { value: 'carte' } })
+    expect(screen.queryByText('Corriger le saut')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reprendre' }))
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/terminals')).toBe(true))
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      cwd: 'C:/p/Pixelhood',
+      title: 'Ajouter une carte',
+      kind: 'claude',
+      provider: 'gemini',
+      providerSessionId: 'g1',
+      resume: true,
+    })
+  })
+
+  it('reuses a live terminal of that session instead of starting another', async () => {
+    const calls = mockApi({
+      'GET /remote-sessions': { body: [] },
+      'GET /external-sessions': { body: past },
+      'GET /terminals': { body: { items: [term] } },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    await screen.findByText('Corriger le saut')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reprendre' })[0] as HTMLElement)
+    expect(await screen.findByLabelText('Commande terminal')).toBeInTheDocument()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('shows only the 100 newest, search still covering all', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      id: `m${i}`,
+      provider: 'claude',
+      cwd: 'C:/p/Pixelhood',
+      firstPrompt: `Tâche ${i}`,
+      modified: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+    }))
+    mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /external-sessions': { body: many }, 'GET /terminals': { body: { items: [] } } })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('100 sessions les plus récentes affichées')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Reprendre' })).toHaveLength(100)
+    expect(screen.queryByText('Tâche 0')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Rechercher une session passée'), { target: { value: 'Tâche 0' } })
+    expect(screen.getByText('Tâche 0')).toBeInTheDocument()
+    expect(screen.queryByText('100 sessions les plus récentes affichées')).toBeNull()
+  })
+
+  it('shows the error when the resume fails', async () => {
+    mockApi({
+      'GET /remote-sessions': { body: [] },
+      'GET /external-sessions': { body: past },
+      'GET /terminals': { body: { items: [] } },
+      'POST /terminals': { status: 500, body: { error: 'no provider' } },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    await screen.findByText('Corriger le saut')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reprendre' })[0] as HTMLElement)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reprise impossible')
+  })
+})
+
 describe('SessionPage', () => {
   let push: (frame: unknown) => void
   let streamHeaders: Headers | null

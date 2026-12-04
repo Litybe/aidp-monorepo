@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
 import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
-import { useDaemonTerminals } from '../../api/terminals'
+import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../../api/terminals'
 import { apiSend } from '../../api/send'
 import type { SessionInfo } from '../../api/types'
 import { BUTTON, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
@@ -27,6 +27,8 @@ import {
   type SessionMeta,
   type WorkspaceState,
 } from './sessionMeta'
+
+const PAST_LIMIT = 100
 
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
@@ -95,9 +97,11 @@ function visibleSlice(openIds: string[], activeId: string | null, layout: Sessio
 /** Claude Code Remote Control + multi-pane interactive conversations, synced with AIDP Desk. */
 export default function SessionsPage() {
   const mobile = useIsMobile()
+  const queryClient = useQueryClient()
   const sessions = useRemoteSessions()
   const daemonTerminals = useDaemonTerminals().data ?? []
   const allChats = (useChatSessions().data ?? []).filter((session) => session.origin?.kind === 'studio-chat')
+  const providerSessions = useProviderSessions()
   const [creating, setCreating] = useState(false)
   const [chatting, setChatting] = useState(false)
   const [search, setSearch] = useState('')
@@ -184,6 +188,27 @@ export default function SessionsPage() {
     return [...map.entries()].map(([key, items]) => ({ key, label: key.split(/[\\/]/).filter(Boolean).pop() ?? key, items }))
   }, [filteredChats, groupBy, metas])
 
+  const past = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const matches = (providerSessions.data ?? [])
+      .filter((p) => !q || [p.firstPrompt, p.provider, p.cwd].some((v) => v.toLowerCase().includes(q)))
+      .sort((x, y) => y.modified.localeCompare(x.modified))
+    const map = new Map<string, ProviderSession[]>()
+    for (const p of matches.slice(0, PAST_LIMIT)) map.set(p.cwd, [...(map.get(p.cwd) ?? []), p])
+    const groups = [...map.entries()].map(([cwd, items]) => ({ cwd, label: cwd.split(/[\\/]/).filter(Boolean).pop() ?? 'Sans dossier', items }))
+    return { groups, cut: matches.length > PAST_LIMIT }
+  }, [providerSessions.data, search])
+
+  const resume = useMutation({
+    retry: false,
+    mutationFn: async (target: ProviderSession) =>
+      daemonTerminals.find((t) => t.alive && (t.providerSessionId === target.id || t.claudeSessionId === target.id)) ?? (await resumeProviderSession(target)),
+    onSuccess: (term) => {
+      void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
+      openChat(`term:${term.id}`)
+    },
+  })
+
   const liveChats = useMemo(() => allChats.filter((c) => isLive(c.status)), [allChats])
   const groups = useMemo(() => groupByProject(sessions.data ?? []), [sessions.data])
   const visibleIds = visibleSlice(ws.openIds, ws.activeId, ws.layout, mobile)
@@ -262,6 +287,52 @@ export default function SessionsPage() {
                     )
                   })}
                 </ul>
+              </section>
+            ) : null}
+
+            {past.groups.length > 0 || providerSessions.isError ? (
+              <section aria-label="Sessions passées" className="space-y-1.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Sessions passées</h2>
+                {allChats.length === 0 ? (
+                  <input
+                    type="search"
+                    aria-label="Rechercher une session passée"
+                    placeholder="Rechercher…"
+                    className={`${INPUT} min-h-10 w-full text-xs`}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                ) : null}
+                {providerSessions.isError ? <p className="text-rose-400">Sessions passées illisibles : {providerSessions.error.message}</p> : null}
+                {resume.isError ? (
+                  <p className="text-rose-400" role="alert">
+                    Reprise impossible : {resume.error.message}
+                  </p>
+                ) : null}
+                {past.cut ? <p className="text-xs text-ink-faint">{PAST_LIMIT} sessions les plus récentes affichées</p> : null}
+                {past.groups.map((grp) => (
+                  <div key={grp.cwd} className="space-y-1">
+                    <h3 className="text-xs font-semibold text-ink-muted">
+                      {grp.label} ({grp.items.length})
+                    </h3>
+                    <ul className="space-y-1.5">
+                      {grp.items.map((item) => (
+                        <li key={`${item.provider}:${item.id}`} className="rounded-card border border-line bg-card px-2.5 py-2">
+                          <div className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{item.firstPrompt || item.id}</span>
+                            <Pill tone="muted">{item.provider}</Pill>
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[0.6875rem] text-ink-faint">
+                            <span>{formatDateTime(item.modified)}</span>
+                            <button type="button" className={`${BUTTON} min-h-10 px-2 py-1 text-xs`} disabled={resume.isPending} onClick={() => resume.mutate(item)}>
+                              Reprendre
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </section>
             ) : null}
 
