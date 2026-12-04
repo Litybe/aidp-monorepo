@@ -2,6 +2,7 @@
 
 pub mod agent_jobs;
 pub mod aidp;
+pub mod automation_command;
 pub mod autonomy;
 pub mod catalog;
 pub mod daemon_lock;

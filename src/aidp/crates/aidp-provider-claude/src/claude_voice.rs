@@ -44,7 +44,10 @@ fn default_keybindings() -> Value {
 }
 
 /// The `bindings` maps of the blocks of `context`.
-fn blocks<'a>(doc: &'a Value, context: &'a str) -> impl Iterator<Item = &'a serde_json::Map<String, Value>> {
+fn blocks<'a>(
+    doc: &'a Value,
+    context: &'a str,
+) -> impl Iterator<Item = &'a serde_json::Map<String, Value>> {
     doc.get("bindings")
         .and_then(Value::as_array)
         .into_iter()
@@ -77,7 +80,12 @@ fn bind(keys: &mut Value) -> Result<(), AgentError> {
     }
     let list = keys
         .as_object_mut()
-        .and_then(|object| object.entry("bindings").or_insert_with(|| json!([])).as_array_mut())
+        .and_then(|object| {
+            object
+                .entry("bindings")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+        })
         .ok_or_else(|| config_error(format!("`bindings` of {KEYBINDINGS_FILE} is not an array")))?;
     let existing = list.iter_mut().find_map(|block| {
         if block.get("context").and_then(Value::as_str) != Some(CONTEXT) {
@@ -103,9 +111,7 @@ fn enable(settings: &mut Value) -> Result<(), AgentError> {
         .ok_or_else(|| config_error(format!("`voice` of {SETTINGS_FILE} is not an object")))?;
     voice.insert("enabled".to_string(), json!(true));
     voice.entry("mode").or_insert_with(|| json!("tap"));
-    object
-        .entry("language")
-        .or_insert_with(|| json!(LANGUAGE));
+    object.entry("language").or_insert_with(|| json!(LANGUAGE));
     Ok(())
 }
 
@@ -118,7 +124,8 @@ fn write(path: &Path, doc: &Value) -> Result<(), AgentError> {
     if path.is_file() && !backup.exists() {
         std::fs::copy(path, &backup).map_err(fail)?;
     }
-    let text = serde_json::to_string_pretty(doc).map_err(|error| config_error(error.to_string()))?;
+    let text =
+        serde_json::to_string_pretty(doc).map_err(|error| config_error(error.to_string()))?;
     std::fs::write(path, format!("{text}\n")).map_err(fail)
 }
 
