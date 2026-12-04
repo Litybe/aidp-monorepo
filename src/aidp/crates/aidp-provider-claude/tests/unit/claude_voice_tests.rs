@@ -52,8 +52,23 @@ fn setup_refuses_to_overwrite_a_binding() {
     let f5 = r#"{"bindings":[{"context":"Chat","bindings":{"f5":"chat:submit"}}]}"#;
     std::fs::write(dir.join("keybindings.json"), f5).unwrap();
     assert!(setup(home.path()).is_err());
-    let other = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+space":"voice:pushToTalk"}}]}"#;
-    std::fs::write(dir.join("keybindings.json"), other).unwrap();
+    let null = r#"{"bindings":[{"context":"Chat","bindings":{"f5":null}}]}"#;
+    std::fs::write(dir.join("keybindings.json"), null).unwrap();
     assert!(setup(home.path()).is_err());
     assert!(!dir.join("settings.json").exists());
+}
+
+#[test]
+fn an_existing_push_to_talk_binding_is_kept_and_f5_is_added() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let keys = r#"{"bindings":[{"context":"Chat","bindings":{"space":null,"ctrl+space":"voice:pushToTalk"}}]}"#;
+    std::fs::write(dir.join("keybindings.json"), keys).unwrap();
+    setup(home.path()).unwrap();
+    let after = json_at(home.path(), KEYBINDINGS_FILE);
+    let map = &after["bindings"][0]["bindings"];
+    assert_eq!(map["ctrl+space"], "voice:pushToTalk");
+    assert_eq!(map["space"], Value::Null);
+    assert_eq!(map["f5"], "voice:pushToTalk");
 }

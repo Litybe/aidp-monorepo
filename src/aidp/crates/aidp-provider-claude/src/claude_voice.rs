@@ -70,18 +70,6 @@ fn bind(keys: &mut Value) -> Result<(), AgentError> {
     if f5_bound(keys) {
         return Ok(());
     }
-    let all = keys.get("bindings").and_then(Value::as_array);
-    for block in all.into_iter().flatten() {
-        let context = block.get("context").and_then(Value::as_str).unwrap_or("");
-        let map = block.get("bindings").and_then(Value::as_object);
-        for (key, action) in map.into_iter().flatten() {
-            if action.as_str() == Some(ACTION) {
-                return Err(config_error(format!(
-                    "{ACTION} is already bound to `{key}` ({context}) in {KEYBINDINGS_FILE}"
-                )));
-            }
-        }
-    }
     if blocks(keys, CONTEXT).any(|map| map.contains_key(BINDING_KEY)) {
         return Err(config_error(format!(
             "`{BINDING_KEY}` is already bound to another action in {KEYBINDINGS_FILE}"
