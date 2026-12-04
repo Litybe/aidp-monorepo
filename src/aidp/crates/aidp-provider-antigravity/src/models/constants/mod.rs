@@ -1,3 +1,4 @@
+pub mod agentic_method;
 pub mod antigravity_launch;
 pub mod antigravity_messages;
 pub mod antigravity_quota;

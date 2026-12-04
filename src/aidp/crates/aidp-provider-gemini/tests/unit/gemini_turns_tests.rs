@@ -14,7 +14,8 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::gemini_provider::GeminiProvider;
-use crate::models::constants::gemini_launch::GEMINI_BIN_ENV;
+use crate::models::constants::agentic_method::AGENTIC_METHOD;
+use crate::models::constants::gemini_launch::{GEMINI_BIN_ENV, PERSONA_SEPARATOR};
 
 const SUCCESS: &str = include_str!("../fixtures/gemini/success.jsonl");
 const SESSION_ID: &str = "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60";
@@ -330,6 +331,32 @@ fn a_follow_up_resumes_the_provider_session() {
         .position(|argument| argument == "--resume")
         .unwrap();
     assert_eq!(args[resume + 1], SESSION_ID);
+    assert_eq!(stdin_of(&session, 1), FOLLOW_UP);
+}
+
+/// The working method is sent with the first turn only.
+#[test]
+fn the_working_method_is_sent_on_the_first_turn_only() {
+    let runner = FakeRunner {
+        turns: Mutex::new(vec![turn(SUCCESS, 0), turn(SUCCESS, 0)].into()),
+        ..FakeRunner::default()
+    };
+    let spec = AgentSpec {
+        work_dir: PathBuf::from("."),
+        permission_mode: PermissionMode::Bypass,
+        persona: Some(PERSONA.to_string()),
+        agentic_method: true,
+        ..AgentSpec::default()
+    };
+    let session = session_with("gemini_turns_method", runner, spec);
+    session.handle.send_prompt(PROMPT).unwrap();
+    until(&session.events, turn_ended);
+    session.handle.send_message(FOLLOW_UP, &[]).unwrap();
+    until(&session.events, turn_ended);
+    assert_eq!(
+        stdin_of(&session, 0),
+        format!("{AGENTIC_METHOD}{PERSONA_SEPARATOR}{PERSONA}{PERSONA_SEPARATOR}{PROMPT}")
+    );
     assert_eq!(stdin_of(&session, 1), FOLLOW_UP);
 }
 
