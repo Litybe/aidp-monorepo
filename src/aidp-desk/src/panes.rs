@@ -588,13 +588,7 @@ impl Panes {
     }
 
     /// New pane after the focused one, showing `route` (queued session request included), and focused.
-    pub fn open(
-        &mut self,
-        dir: Dir,
-        route: Route,
-        session: Option<SessionRequest>,
-        nav: &mut Nav,
-    ) {
+    pub fn open(&mut self, dir: Dir, route: Route, session: Option<SessionRequest>, nav: &mut Nav) {
         let dir = split_dir(dir, self.focused_width());
         let id = self.next;
         self.next += 1;

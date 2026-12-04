@@ -103,10 +103,7 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 if cx.action_button(
                     ui,
                     &term_id,
-                    &format!(
-                        "{} Session Claude",
-                        egui_phosphor::regular::TERMINAL_WINDOW
-                    ),
+                    &format!("{} Session Claude", egui_phosphor::regular::TERMINAL_WINDOW),
                     &format!("/tickets/{}/terminal", super::util::enc(&ticket.key)),
                     Some(serde_json::json!({"open": false})),
                     None,

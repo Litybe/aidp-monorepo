@@ -759,8 +759,14 @@ impl Shell {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         for pm in provider_minis.iter().rev() {
                             gauge::provider_mini(ui, pm);
-                            let sep = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover()).0;
-                            ui.painter().vline(sep.center().x, sep.y_range(), egui::Stroke::new(1.0, t.line));
+                            let sep = ui
+                                .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
+                                .0;
+                            ui.painter().vline(
+                                sep.center().x,
+                                sep.y_range(),
+                                egui::Stroke::new(1.0, t.line),
+                            );
                         }
                         let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
                         if ui.available_width() > 360.0 {

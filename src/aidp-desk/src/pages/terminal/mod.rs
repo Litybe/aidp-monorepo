@@ -9,13 +9,12 @@ use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
-use crate::nav::{Route, SessionRequest};
+use crate::nav::SessionRequest;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{Rect, RichText, Vec2};
 use pty::Pty;
 use serde::{Deserialize, Serialize};
-use sessions::{DSession, Transcript, Worktree};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -162,13 +161,6 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Src {
-    Daemon,
-    Local,
-    Trees,
-}
-
 /// Where a tab waiting for its worktree stands.
 #[derive(Debug, PartialEq)]
 enum Prep {
@@ -208,16 +200,9 @@ pub struct TerminalPage {
     dirty: bool,
     offer: bool,
     inited: bool,
-    side: bool,
-    /// The side panel default (hidden on a narrow pane) is applied once.
-    side_sized: bool,
-    src: Src,
-    q: String,
-    status: String,
     project: Option<String>,
     rename: Option<(u64, String)>,
     confirm_close: Option<u64>,
-    settings: bool,
     /// Hosted by the Sessions page: no side panel, no tab strip, nothing persisted, no pending request taken.
     embedded: bool,
     /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
@@ -244,15 +229,9 @@ impl TerminalPage {
             dirty: false,
             offer: false,
             inited: false,
-            side: true,
-            side_sized: false,
-            src: Src::Daemon,
-            q: String::new(),
-            status: String::new(),
             project: None,
             rename: None,
             confirm_close: None,
-            settings: false,
             embedded: false,
             fresh: Default::default(),
             providers: provider::list(),
@@ -463,7 +442,12 @@ impl TerminalPage {
             } else {
                 Kind::Shell
             };
-            let pty = Pty::attach_remote(cx.ctx, cx.client.clone(), dt.id.clone(), self.cfg.scrollback);
+            let pty = Pty::attach_remote(
+                cx.ctx,
+                cx.client.clone(),
+                dt.id.clone(),
+                self.cfg.scrollback,
+            );
             let id = self.next;
             self.next += 1;
             self.tabs.push(Tab {
@@ -830,8 +814,7 @@ impl TerminalPage {
             SessionRequest::Shell { input } => {
                 let cwd = self.default_cwd(cx);
                 self.open_shell(cx.ctx, &cwd);
-                if let (Some(i), Some(p)) = (input, self.tabs.last().and_then(|t| t.pty.as_ref()))
-                {
+                if let (Some(i), Some(p)) = (input, self.tabs.last().and_then(|t| t.pty.as_ref())) {
                     p.write(i.into_bytes());
                 }
             }
@@ -1220,194 +1203,6 @@ impl TerminalPage {
             self.spawn(cx.ctx, &mut t);
             self.tabs.insert(i, t);
             self.grab = true;
-        }
-    }
-
-    fn panel(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        ui.add_space(4.0);
-        ui::tab_bar(
-            ui,
-            &mut self.src,
-            &[
-                (Src::Daemon, "Daemon"),
-                (Src::Local, "Transcripts"),
-                (Src::Trees, "Worktrees"),
-            ],
-        );
-        let w = ui.available_width();
-        ui::search_field(ui, &mut self.q, "Rechercher…", w);
-        let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
-        let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
-        let pname = |id: &Option<String>| {
-            projects
-                .iter()
-                .find(|p| Some(&p.id) == id.as_ref())
-                .map_or("Tous les projets".to_string(), |p| p.name.clone())
-        };
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("term_proj")
-                .selected_text(pname(&self.project))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.project, None, "Tous les projets");
-                    for p in &projects {
-                        ui.selectable_value(&mut self.project, Some(p.id.clone()), &p.name);
-                    }
-                });
-            if self.src == Src::Daemon {
-                egui::ComboBox::from_id_salt("term_status")
-                    .selected_text(if self.status.is_empty() {
-                        "Statut"
-                    } else {
-                        &self.status
-                    })
-                    .show_ui(ui, |ui| {
-                        for s in ["", "running", "waiting_human", "done", "failed"] {
-                            ui.selectable_value(
-                                &mut self.status,
-                                s.to_string(),
-                                if s.is_empty() { "Tous" } else { s },
-                            );
-                        }
-                    });
-            }
-        });
-        let pid = self.project.clone().or_else(|| cx.project.clone());
-        let ppath = projects
-            .iter()
-            .find(|p| Some(&p.id) == pid.as_ref())
-            .map(|p| p.path.clone());
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.src == Src::Trees {
-                    return self.trees(ui, cx, &projects);
-                }
-                let key = format!("sessions/list/{}", self.project.as_deref().unwrap_or("all"));
-                let mut path = "/sessions?limit=100".to_string();
-                if let Some(p) = &self.project {
-                    path.push_str(&format!("&projectId={p}"));
-                }
-                let d = cx.get::<List<DSession>>(&key, &path);
-                let dl: Vec<DSession> = d.data.as_deref().map(|l| l.0.clone()).unwrap_or_default();
-                let local = self.src == Src::Local;
-                let ll: Vec<Transcript> = match (&pid, local) {
-                    (Some(p), true) => cx
-                        .get::<List<Transcript>>(
-                            &format!("projects/claude/{p}"),
-                            &format!("/projects/{p}/claude-sessions"),
-                        )
-                        .data
-                        .as_deref()
-                        .map(|l| l.0.clone())
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                };
-                if local && pid.is_none() {
-                    ui::muted(ui, "Choisissez un projet.");
-                }
-                let cwd = ppath.as_deref().unwrap_or(".");
-                let status = if local { "" } else { self.status.as_str() };
-                let mut rows = sessions::merge(&dl, &ll, cwd, &self.q, status);
-                // Transcripts tab: only the transcripts (daemon rows live in the other tab).
-                rows.retain(|r| r.status.is_empty() == local);
-                if rows.is_empty() && d.fetching {
-                    ui::muted(ui, "Chargement…");
-                }
-                for (i, r) in rows.iter().enumerate() {
-                    self.row(ui, cx, i, r);
-                }
-            });
-    }
-
-    fn row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, i: usize, r: &sessions::Row) {
-        ui::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&r.title).family(crate::theme::bold_family()));
-                if !r.status.is_empty() {
-                    ui::pill(ui, &r.status, Tone::of_status(&r.status));
-                }
-            });
-            if !r.sub.is_empty() {
-                ui.add(
-                    egui::Label::new(RichText::new(&r.sub).color(crate::theme::get().ink_muted))
-                        .wrap(),
-                );
-            }
-            if let Some(ms) = crate::format::parse_rfc3339(&r.when) {
-                ui::muted(ui, &crate::format::relative(ms, crate::format::now_ms()));
-            }
-            ui.horizontal_wrapped(|ui| {
-                if r.driven {
-                    ui.colored_label(Tone::Warn.color(), "pilotée par le daemon");
-                    if ui.button("Ouvrir le ticket").clicked() {
-                        match &r.ticket {
-                            Some(k) => cx.open_issue(k),
-                            None => cx.go(Route::Board),
-                        }
-                    }
-                } else if let Some(id) = &r.claude_id {
-                    if ui.button("Reprendre").clicked() {
-                        self.open_resume(cx.ctx, &r.cwd, id, &r.title);
-                    }
-                } else {
-                    ui.add_enabled(false, egui::Button::new("Reprendre"))
-                        .on_disabled_hover_text("Pas d'identifiant de session Claude");
-                }
-                if ui.button("Shell").clicked() {
-                    self.open_shell(cx.ctx, &r.cwd);
-                }
-            });
-            let _ = i;
-        });
-    }
-
-    fn trees(&mut self, ui: &mut egui::Ui, cx: &mut Cx, projects: &[Project]) {
-        let w = cx.get::<List<Worktree>>(keys::WORKTREES, "/worktrees").data;
-        let list: Vec<Worktree> = w.as_deref().map(|l| l.0.clone()).unwrap_or_default();
-        let mut targets: Vec<(String, String, String)> = Vec::new(); // title, sub, path
-        let q = self.q.trim().to_lowercase();
-        for p in projects
-            .iter()
-            .filter(|p| self.project.as_ref().is_none_or(|s| *s == p.id))
-        {
-            if q.is_empty()
-                || p.name.to_lowercase().contains(&q)
-                || p.path.to_lowercase().contains(&q)
-            {
-                targets.push((p.name.clone(), p.path.clone(), p.path.clone()));
-            }
-        }
-        for t in sessions::filter_worktrees(&list, self.project.as_deref(), &self.q) {
-            targets.push((
-                t.key.clone(),
-                format!("{} · {}", t.branch, t.path),
-                t.path.clone(),
-            ));
-        }
-        for (title, sub, path) in targets {
-            ui::card(ui, |ui| {
-                ui.label(RichText::new(&title).family(crate::theme::bold_family()));
-                ui.add(
-                    egui::Label::new(RichText::new(&sub).color(crate::theme::get().ink_muted))
-                        .wrap(),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt(("term-provider", &title))
-                        .selected_text(self.provider.clone())
-                        .show_ui(ui, |ui| {
-                            for p in &self.providers {
-                                ui.selectable_value(&mut self.provider, p.id.clone(), &p.id);
-                            }
-                        });
-                    if ui.button("Nouvelle session").clicked() {
-                        self.open_new(cx.ctx, &path, &title);
-                    }
-                    if ui.button("Shell").clicked() {
-                        self.open_shell(cx.ctx, &path);
-                    }
-                });
-            });
         }
     }
 }
