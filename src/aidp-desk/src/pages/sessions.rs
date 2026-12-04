@@ -518,6 +518,7 @@ fn folders(cx: &mut Cx, sessions: &[ClaudeSession]) -> Vec<String> {
 
 pub struct SessionsPage {
     term: TerminalPage,
+    settings: bool,
     running: HashSet<String>,
     prev_running: HashSet<String>,
     daemon_statuses: HashMap<String, Status>,
@@ -539,6 +540,7 @@ impl Default for SessionsPage {
     fn default() -> Self {
         SessionsPage {
             term: TerminalPage::embedded(),
+            settings: false,
             running: HashSet::new(),
             prev_running: HashSet::new(),
             daemon_statuses: HashMap::new(),
@@ -662,10 +664,10 @@ impl SessionsPage {
 
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.term.init(cx);
+        self.term.sync_remote_tabs(cx);
         if let Some(r) = cx.nav.pending_session.take() {
             self.term.open_request(cx, r);
         }
-        self.term.sync_remote_tabs(cx);
         self.ensure_metas();
         self.sync_daemon_statuses(cx);
         let now_running = self.term.running_ids();
@@ -738,6 +740,9 @@ impl SessionsPage {
                             self.term.set_layout(l);
                         }
                     }
+                    if ui.selectable_label(self.settings, "Réglages").clicked() {
+                        self.settings = !self.settings;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if self.term.has_tabs() && ui::ghost_button(ui, "Fermer").clicked() {
                             self.term.close_active();
@@ -756,6 +761,9 @@ impl SessionsPage {
                         self.term.dictate_button(ui);
                     });
                 });
+                if self.settings {
+                    self.term.settings_ui(ui);
+                }
             });
     }
 

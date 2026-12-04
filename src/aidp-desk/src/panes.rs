@@ -588,7 +588,21 @@ impl Panes {
     }
 
     /// New pane after the focused one, showing `route` (queued session request included), and focused.
+    /// A session request goes to the Sessions page already shown in a pane (focused) instead of a new pane.
     pub fn open(&mut self, dir: Dir, route: Route, session: Option<SessionRequest>, nav: &mut Nav) {
+        if session.is_some() && route == Route::Sessions {
+            let shown = self.panes.iter().find_map(|(id, p)| {
+                (*id != self.focus && self.slots[&p.slot()].nav.route == Route::Sessions)
+                    .then_some(*id)
+            });
+            if nav.route == Route::Sessions || shown.is_some() {
+                if let Some(id) = shown.filter(|_| nav.route != Route::Sessions) {
+                    self.focus(id, nav);
+                }
+                nav.pending_session = session;
+                return;
+            }
+        }
         let dir = split_dir(dir, self.focused_width());
         let id = self.next;
         self.next += 1;
@@ -1074,6 +1088,21 @@ mod tests {
         );
         let mut nav4 = Nav::default();
         assert_eq!(Panes::restore(Some("garbage"), &mut nav4).len(), 1);
+    }
+
+    #[test]
+    fn session_request_reuses_the_sessions_pane() {
+        let req = || Some(SessionRequest::Shell { input: None });
+        let mut nav = Nav::default();
+        nav.go(Route::Board);
+        let mut p = Panes::restore(None, &mut nav);
+        p.open(Dir::Right, Route::Sessions, req(), &mut nav);
+        assert_eq!((p.len(), p.focus), (2, 1));
+        assert!(nav.pending_session.take().is_some());
+        p.focus(0, &mut nav);
+        p.open(Dir::Right, Route::Sessions, req(), &mut nav);
+        assert_eq!((p.len(), p.focus, nav.route.clone()), (2, 1, Route::Sessions));
+        assert!(nav.pending_session.is_some());
     }
 
     #[test]

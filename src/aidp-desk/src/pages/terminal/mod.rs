@@ -197,13 +197,11 @@ pub struct TerminalPage {
     /// Frames to wait (focus must land on the terminal first) before sending Win+H; 0 = idle.
     dictate: u8,
     dictate_failed: bool,
-    dirty: bool,
-    offer: bool,
     inited: bool,
     project: Option<String>,
     rename: Option<(u64, String)>,
     confirm_close: Option<u64>,
-    /// Hosted by the Sessions page: no side panel, no tab strip, nothing persisted, no pending request taken.
+    /// Hosted by the Sessions page: the session ids are generated here and daemon terminals are Claude ones.
     embedded: bool,
     /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
     fresh: std::collections::HashSet<String>,
@@ -226,8 +224,6 @@ impl TerminalPage {
             grab: false,
             dictate: 0,
             dictate_failed: false,
-            dirty: false,
-            offer: false,
             inited: false,
             project: None,
             rename: None,
@@ -304,7 +300,6 @@ impl TerminalPage {
 
     pub fn set_layout(&mut self, l: Layout) {
         self.cfg.layout = l;
-        self.dirty = true;
     }
 
     /// Background tick: polls pending worktrees and PTY state even when the tab is hidden.
@@ -328,7 +323,6 @@ impl TerminalPage {
                 t.id = self.next;
                 self.next += 1;
                 self.active = t.id;
-                self.dirty = true;
                 kept.push(t);
             }
         }
@@ -403,7 +397,6 @@ impl TerminalPage {
         }
         self.panes(ui, cx);
         self.confirm(cx);
-        self.dirty = false;
     }
 
     /// Reattaches to live daemon-hosted terminals so closing AIDP Desk never loses running sessions.
@@ -647,7 +640,6 @@ impl TerminalPage {
     fn push_active(&mut self, t: Tab) {
         self.active = t.id;
         self.grab = true;
-        self.dirty = true;
         self.tabs.push(t);
     }
 
@@ -760,7 +752,6 @@ impl TerminalPage {
             self.active = self.tabs.last().map_or(0, |t| t.id);
             self.grab = true;
         }
-        self.dirty = true;
     }
 
     fn layout_key(&self) -> String {
@@ -781,6 +772,9 @@ impl TerminalPage {
         let key = self.layout_key();
         let p = cx.prefs();
         p.set(&key, self.cfg.layout.id());
+        p.set("terminal/scrollback", &now.1.to_string());
+        p.set("terminal/claudeCmd", &now.2);
+        p.set("terminal/claudeArgs", &now.3);
         self.synced = Some(now);
     }
 
@@ -804,11 +798,23 @@ impl TerminalPage {
             if let Some(a) = p.get("terminal/claudeArgs") {
                 self.cfg.claude_args = a.into();
             }
-            self.offer = !self.cfg.open.is_empty();
         }
     }
 
-    /// Opens what another page asked for (see `Nav::open_session`).
+    /// Opens what another page asked for (a `SessionRequest` queued in `Nav::pending_session`).
+    /// Claude command, arguments and scrollback (prefs `terminal/*`, applied to new terminals).
+    pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Commande Claude");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
+            ui.label("Arguments");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
+            ui.label("Historique (lignes)");
+            ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
+        });
+        ui::muted(ui, "L'historique s'applique aux nouveaux terminaux.");
+    }
+
     pub fn open_request(&mut self, cx: &mut Cx, r: SessionRequest) {
         match r {
             SessionRequest::Shell { input } => {
@@ -868,7 +874,6 @@ impl TerminalPage {
                         Prep::Ready(cwd) => {
                             t.saved.cwd = cwd;
                             self.spawn(cx.ctx, &mut t);
-                            self.dirty = true;
                         }
                         Prep::Failed(e) => t.err = Some(e),
                         Prep::Waiting => {}
@@ -1036,7 +1041,6 @@ impl TerminalPage {
                 self.tabs.iter_mut().find(|t| t.id == id),
             ) {
                 t.saved.title = name.trim().into();
-                self.dirty = true;
             }
         }
         if let Some(id) = close {
