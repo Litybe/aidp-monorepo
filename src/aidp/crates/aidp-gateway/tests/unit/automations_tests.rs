@@ -155,6 +155,7 @@ fn launch_action_round_trips_context_from() {
         permission_mode: None,
         model: None,
         effort: None,
+        provider: None,
         max_budget_usd: None,
         max_utilization: None,
         context_from: Some("{{ payload.sessionId }}".to_string()),
@@ -270,7 +271,7 @@ fn launch_due_skips_an_automation_already_in_flight() {
     let (eng, _workspace) = engine("in-flight-skip");
     let a = eng.upsert(noop_automation("t-skip")).unwrap();
     let _running = eng.try_mark_in_flight(&a.id).unwrap();
-    eng.launch_due(a.clone());
+    eng.launch_due(a.clone(), TRIGGER_CRON, json!({}));
     let skipped: Vec<Value> = eng
         .bus
         .recent(1_000, 0)
@@ -464,4 +465,72 @@ fn webhook_scheme_check_accepts_only_http_and_https() {
     assert!(accepts("HTTP://example.com/hook"));
     assert!(!accepts("file:///etc/passwd"));
     assert!(!accepts("ftp://example.com"));
+}
+
+const COMMAND_ACTION_WIRE: &str = r#"{"kind":"command","program":"python","args":["scripts/x.py"],"cwd":"D:/some/dir","timeoutSeconds":600,"env":{"K":"V"}}"#;
+
+/// The command action keeps the documented wire shape.
+#[test]
+fn command_action_round_trips_its_wire_shape() {
+    let wire: Value = serde_json::from_str(COMMAND_ACTION_WIRE).unwrap();
+    let action: Action = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&action).unwrap(), wire);
+}
+
+/// Only the program is required: args default to empty, the rest stays absent.
+#[test]
+fn command_action_defaults_args_and_omits_absent_fields() {
+    let action: Action =
+        serde_json::from_value(json!({ "kind": "command", "program": "aidp" })).unwrap();
+    assert_eq!(
+        serde_json::to_value(&action).unwrap(),
+        json!({ "kind": "command", "program": "aidp", "args": [] })
+    );
+}
+
+/// Launch and prompt actions carry the provider and the prompt its effort.
+#[test]
+fn session_actions_round_trip_provider_and_effort() {
+    let prompt: Action = serde_json::from_value(json!({
+        "kind": "prompt", "projectId": "p1", "prompt": "hi", "provider": "gemini", "effort": "high"
+    }))
+    .unwrap();
+    let back = serde_json::to_value(&prompt).unwrap();
+    assert_eq!(back["provider"], "gemini");
+    assert_eq!(back["effort"], "high");
+    let launch: Action = serde_json::from_value(json!({
+        "kind": "launch", "projectId": "p1", "templateId": "t", "provider": "claude"
+    }))
+    .unwrap();
+    assert_eq!(serde_json::to_value(&launch).unwrap()["provider"], "claude");
+}
+
+/// A command without a program is refused when saved.
+#[test]
+fn upsert_rejects_a_command_with_a_blank_program() {
+    let (eng, _workspace) = engine("command-blank");
+    let error = eng
+        .upsert(json!({
+            "name": "blank",
+            "trigger": { "kind": "webhook" },
+            "action": { "kind": "command", "program": "  " },
+        }))
+        .unwrap_err();
+    assert_eq!(error.to_string(), PROGRAM_REQUIRED);
+}
+
+/// The dry-run trace shows the program and the argument count, never the arguments.
+#[test]
+fn command_trace_logs_the_argument_count_only() {
+    let action = Action::Command {
+        program: "python".to_string(),
+        args: vec!["--token=secret".to_string()],
+        cwd: None,
+        timeout_seconds: None,
+        env: None,
+    };
+    let step = render_action_trace(&action, &json!({}));
+    assert_eq!(step.data["program"], "python");
+    assert_eq!(step.data["argCount"], 1);
+    assert!(!step.data.to_string().contains("secret"));
 }
