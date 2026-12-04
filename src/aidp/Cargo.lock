@@ -221,6 +221,7 @@ dependencies = [
  "aidp-core",
  "aidp-testkit",
  "aidp-workspace-hack",
+ "chrono",
  "rusqlite",
  "serde",
  "serde_json",
