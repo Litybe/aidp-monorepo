@@ -18,6 +18,7 @@ pub mod mcp_server_config;
 pub mod owned_session;
 pub mod probe_command;
 pub mod provider_availability;
+pub mod model_price;
 pub mod provider_entry;
 pub mod provider_layout;
 pub mod provider_quota;
