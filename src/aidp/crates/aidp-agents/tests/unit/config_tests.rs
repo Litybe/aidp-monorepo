@@ -268,3 +268,14 @@ fn the_claude_max_utilization_of_an_earlier_release_is_read_and_never_written() 
     assert_eq!(written["max_utilization"], 0.8);
     assert!(written.get("claude_max_utilization").is_none());
 }
+
+/// `prices` is optional on an entry; when given it maps a model to USD per million tokens.
+#[test]
+fn prices_are_optional_and_parse_per_model() {
+    let config = config_from(ALIAS_FIXTURE);
+    assert!(config.entries[ALIAS_PROVIDER].prices.is_empty());
+    let json = serde_json::json!({ "providers": { "gem": { "runner": "gemini", "prices": { "pro": { "input": 1.0, "output": 4.0, "cache_read": 0.25 } } } } });
+    let priced = ProvidersConfig::from_config_json(&json).unwrap();
+    let price = priced.entries["gem"].prices["pro"];
+    assert_eq!((price.input, price.output, price.cache_read, price.cache_write), (1.0, 4.0, Some(0.25), None));
+}
