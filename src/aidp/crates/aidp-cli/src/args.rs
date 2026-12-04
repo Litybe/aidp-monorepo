@@ -327,6 +327,19 @@ pub enum CostOp {
         #[arg(long)]
         url: Option<String>,
     },
+    /// Recompute the stored cost of every session through the provider that ran it. Prints
+    /// old -> new per provider and changes nothing unless `--apply`. Back up the database first.
+    RecostSessions {
+        /// Write the new costs; without it the command only reports.
+        #[arg(long)]
+        apply: bool,
+        /// State directory of the daemon (default: $AIDP_GATEWAY_DIR or ~/.aidp/gateway).
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        /// Go on when the filesystem cannot lock files, so a running daemon cannot be detected.
+        #[arg(long)]
+        force: bool,
+    },
     /// Flag cost outliers via the Iglewicz-Hoaglin modified z-score (median + MAD).
     /// Exits 6 (negative verdict) if an outlier is found.
     Anomaly {
