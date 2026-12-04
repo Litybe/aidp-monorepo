@@ -5,13 +5,16 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProviderEntry};
+use aidp_agents::{
+    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ExternalSession,
+    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, OwnedSession, ProviderEntry,
+};
 use aidp_core::process_runner::ProcessRunner;
 
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
 use crate::models::constants::antigravity_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+    CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
 };
 use crate::models::constants::antigravity_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
@@ -104,6 +107,48 @@ impl AgentProvider for AntigravityProvider {
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
         antigravity_program(&self.program, self.entry.program.is_some())
+    }
+
+    fn list_external_sessions(
+        &self,
+        project_path: &str,
+        _owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::antigravity_sessions::list(&home, project_path))
+            .unwrap_or_default()
+    }
+
+    fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::antigravity_sessions::list_all(&home))
+            .unwrap_or_default()
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.entry.args.clone();
+        let mut session_id = None;
+        if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
+            self.validate_session_id(id)?;
+            if request.resume {
+                args.extend([CONVERSATION_FLAG.to_string(), id.to_string()]);
+                session_id = Some(id.to_string());
+            }
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
     }
 
     fn quota(&self) -> Option<aidp_agents::QuotaReport> {

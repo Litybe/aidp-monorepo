@@ -103,15 +103,12 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 if cx.action_button(
                     ui,
                     &term_id,
-                    &format!(
-                        "{} Terminal Claude",
-                        egui_phosphor::regular::TERMINAL_WINDOW
-                    ),
+                    &format!("{} Session Claude", egui_phosphor::regular::TERMINAL_WINDOW),
                     &format!("/tickets/{}/terminal", super::util::enc(&ticket.key)),
                     Some(serde_json::json!({"open": false})),
                     None,
                 ) {
-                    cx.open_terminal_beside(crate::nav::TermRequest::ClaudePending {
+                    cx.open_session_beside(crate::nav::SessionRequest::ClaudePending {
                         action: term_id.clone(),
                         title: format!("{} claude", ticket.key),
                     });

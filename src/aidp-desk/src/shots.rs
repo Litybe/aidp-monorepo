@@ -1,7 +1,7 @@
 //! `AIDP_DESK_SHOTS=<dir>`: visits every route, saves a PNG of each once its queries settle, then exits.
 //! Read-only: `api::client::set_read_only` makes the client refuse POST / PUT / PATCH.
 use crate::api::{keys, types::List, types::Ticket};
-use crate::nav::{Nav, Route, TermRequest};
+use crate::nav::{Nav, Route, SessionRequest};
 use crate::panes::{Dir, Panes};
 use crate::store::Store;
 use crate::tickets::{column_of, Column, COLUMNS};
@@ -37,8 +37,7 @@ enum Step {
         tab: usize,
         running: bool,
     },
-    Terminal,
-    /// 2 panes (board | issue) or 3 (issue | terminal over agents).
+    /// 2 panes (board | issue) or 3 (issue | sessions over agents).
     Panes(usize),
 }
 
@@ -55,7 +54,7 @@ pub struct Shots {
     phase: Phase,
     n: usize,
     name: String,
-    /// `AIDP_DESK_SHOTS_ONLY=board,issue`: only these views (`home`, `board`, `issue`, `inbox`, ..., `terminal`).
+    /// `AIDP_DESK_SHOTS_ONLY=board,issue`: only these views (`home`, `board`, `issue`, `inbox`, ..., `panes`).
     only: Option<String>,
 }
 
@@ -83,7 +82,6 @@ impl Shots {
             Step::Route(Route::Memory, "memory"),
             Step::Route(Route::Art, "art"),
             Step::Route(Route::Settings, "settings"),
-            Step::Terminal,
             Step::Panes(2),
             Step::Panes(3),
         ]);
@@ -125,7 +123,7 @@ impl Shots {
             .map(|t| t.key.clone())
     }
 
-    /// `AIDP_DESK_START=board|issue:<key>|terminal` (measurements): the route shown at startup.
+    /// `AIDP_DESK_START=board|issue:<key>` (measurements): the route shown at startup.
     pub fn apply_start(nav: &mut Nav) {
         if let Some(t) = std::env::var("AIDP_DESK_TAB")
             .ok()
@@ -135,7 +133,6 @@ impl Shots {
         }
         match std::env::var("AIDP_DESK_START").as_deref() {
             Ok("board") => nav.go(Route::Board),
-            Ok("terminal") => nav.go(Route::Terminal),
             Ok(s) => {
                 if let Some(k) = s.strip_prefix("issue:") {
                     nav.go(Route::Board);
@@ -144,14 +141,6 @@ impl Shots {
             }
             Err(_) => {}
         }
-    }
-
-    /// `AIDP_DESK_TERMS=<n>` (measurements): shells opened with the Terminal page.
-    pub fn terms() -> usize {
-        std::env::var("AIDP_DESK_TERMS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0)
     }
 
     /// Call at the end of each frame.
@@ -172,7 +161,6 @@ impl Shots {
                 let kind = match step {
                     Step::Route(_, n) => n,
                     Step::Issue { .. } => "issue",
-                    Step::Terminal => "terminal",
                     Step::Panes(_) => "panes",
                 };
                 if self
@@ -219,29 +207,19 @@ impl Shots {
                         } else {
                             nav.go(Route::Board);
                             nav.open_issue(&key);
-                            let sh = TermRequest::Shell {
+                            let sh = SessionRequest::Shell {
                                 input: Some("echo ok\r".into()),
                             };
-                            panes.open(Dir::Right, Route::Terminal, Some(sh), nav);
+                            panes.open(Dir::Right, Route::Sessions, Some(sh), nav);
                             panes.open(Dir::Down, Route::Agents, None, nav);
                         }
                         self.name = format!("panes{n}");
-                    }
-                    Step::Terminal => {
-                        TAB.store(usize::MAX, Ordering::Relaxed);
-                        nav.open_terminal(TermRequest::Shell {
-                            input: Some(
-                                std::env::var("AIDP_DESK_TERM_INPUT")
-                                    .unwrap_or_else(|_| "echo ok\r".into()),
-                            ),
-                        });
-                        self.name = "terminal".into();
                     }
                 }
                 self.phase = Phase::Wait(Instant::now());
             }
             Phase::Wait(t0) => {
-                let min = if matches!(step, Step::Terminal | Step::Panes(_)) {
+                let min = if matches!(step, Step::Panes(_)) {
                     Duration::from_millis(3000)
                 } else {
                     MIN_WAIT

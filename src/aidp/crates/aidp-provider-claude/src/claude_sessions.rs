@@ -414,7 +414,8 @@ fn cache_file() -> Option<PathBuf> {
 }
 
 static SCAN: OnceLock<Mutex<SessionScan>> = OnceLock::new();
-static LAST: Mutex<Option<Vec<ExternalSessionSummary>>> = Mutex::new(None);
+/// The previous listing with the home it scanned: a caller of another home never gets it.
+static LAST: Mutex<Option<(PathBuf, Vec<ExternalSessionSummary>)>> = Mutex::new(None);
 
 /// Every interactive Claude Code session on this machine, through the process-wide cache.
 /// One scan runs at a time; a caller arriving meanwhile gets the previous result at once.
@@ -428,8 +429,8 @@ pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
         Err(std::sync::TryLockError::WouldBlock) => {
             let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match last {
-                Some(last) => return last,
-                None => cell.lock().unwrap_or_else(|e| e.into_inner()),
+                Some((last_home, last)) if last_home == home => return last,
+                _ => cell.lock().unwrap_or_else(|e| e.into_inner()),
             }
         }
     };
@@ -441,7 +442,7 @@ pub fn list_all(home: &Path) -> Vec<ExternalSessionSummary> {
             }
         }
     }
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.clone());
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((home.to_path_buf(), listed.clone()));
     listed
 }
 
