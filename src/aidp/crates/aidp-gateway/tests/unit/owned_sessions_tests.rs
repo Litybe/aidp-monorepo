@@ -67,7 +67,10 @@ fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_a
     resolve_command(&mut request, &[alias]).unwrap();
     let id = request.provider_session_id.clone().expect("an id");
     assert_eq!(request.claude_session_id.as_deref(), Some(id.as_str()));
-    assert!(request.args.windows(2).any(|pair| pair == ["--session-id", id.as_str()]));
+    assert!(request
+        .args
+        .windows(2)
+        .any(|pair| pair == ["--session-id", id.as_str()]));
     let state = aidp_testkit::TempWorkspace::new("owned-alias");
     record(state.path(), "free", &id, "/work", "t").unwrap();
     let rows = rows_of(state.path(), "free");
