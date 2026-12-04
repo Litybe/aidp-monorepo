@@ -3714,8 +3714,7 @@ fn route(
         }
         (Method::Post, ["terminals", id, "input"]) => {
             let bytes = if let Some(b64) = body["b64"].as_str() {
-                crate::terminals::decode_b64(b64)
-                    .map_err(|_| anyhow!("invalid base64"))?
+                crate::terminals::decode_b64(b64).map_err(|_| anyhow!("invalid base64"))?
             } else if let Some(text) = body["text"].as_str() {
                 text.as_bytes().to_vec()
             } else {

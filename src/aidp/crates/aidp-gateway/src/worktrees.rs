@@ -27,9 +27,9 @@ pub const SCRATCH_BRANCH_PREFIX: &str = "scratch/";
 /// Prefix of a scratch worktree's folder and of its WIP ref key.
 pub const SCRATCH_DIR_PREFIX: &str = "scratch-";
 /// Attempts made to delete a worktree before giving up.
-pub const REMOVE_ATTEMPTS: u32 = 3;
+pub const REMOVE_ATTEMPTS: u32 = 5;
 /// Pause between two failed delete attempts.
-pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(2);
+pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(3);
 
 const AIDP_JSON_FILES: &str = ".aidp/*.json";
 const KEY_FIELD: &str = "key";
@@ -1034,7 +1034,7 @@ fn delete_worktree(
     provider_dirs: &[String],
 ) -> Result<(), RemoveError> {
     if !is_worktree_root(runner, path) {
-        return remove_stale(runner, project, path, provider_dirs);
+        return remove_stale(runner, sleeper, project, path, provider_dirs);
     }
     let path_arg = path.to_string_lossy().to_string();
     let mut last_detail = String::new();
@@ -1050,7 +1050,7 @@ fn delete_worktree(
                 break;
             }
             Err(detail) if detail.contains(NOT_A_WORKTREE) => {
-                return remove_stale(runner, project, path, provider_dirs);
+                return remove_stale(runner, sleeper, project, path, provider_dirs);
             }
             Err(detail) => last_detail = detail,
         }
@@ -1076,6 +1076,7 @@ fn delete_worktree(
 /// when it is empty or holds only what the daemon copies in. The branch is kept.
 fn remove_stale(
     runner: &dyn ProcessRunner,
+    sleeper: &dyn Fn(Duration),
     project: &Path,
     path: &Path,
     provider_dirs: &[String],
@@ -1089,10 +1090,31 @@ fn remove_stale(
             path: path.to_path_buf(),
         });
     }
-    std::fs::remove_dir_all(path).map_err(|error| RemoveError::Locked {
+    remove_dir_with_retries(path, sleeper, &|dir| std::fs::remove_dir_all(dir))
+}
+
+/// Deletes `path` through `delete`, retrying a locked directory (Windows `os error 32`, a handle
+/// still open) [`REMOVE_ATTEMPTS`] times with [`REMOVE_RETRY_DELAY`] between attempts.
+fn remove_dir_with_retries(
+    path: &Path,
+    sleeper: &dyn Fn(Duration),
+    delete: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), RemoveError> {
+    let mut detail = String::new();
+    for attempt in 1..=REMOVE_ATTEMPTS {
+        match delete(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => detail = error.to_string(),
+        }
+        if attempt < REMOVE_ATTEMPTS {
+            sleeper(REMOVE_RETRY_DELAY);
+        }
+    }
+    Err(RemoveError::Locked {
         path: path.to_path_buf(),
-        attempts: 1,
-        detail: error.to_string(),
+        attempts: REMOVE_ATTEMPTS,
+        detail,
     })
 }
 
