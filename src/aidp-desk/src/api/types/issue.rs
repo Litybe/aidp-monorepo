@@ -193,6 +193,7 @@ pub struct SessionRec {
     pub model: Option<String>,
     pub template_id: Option<String>,
     pub cwd: Option<String>,
+    pub provider: Option<String>,
     pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
     pub started_at: Option<String>,
