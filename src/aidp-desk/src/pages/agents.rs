@@ -175,6 +175,7 @@ fn resume_button(ui: &mut Ui, cx: &mut Cx, r: &SessionRow, key: Option<&str>) {
         if ui::ghost_button(ui, "Reprendre en session").clicked() {
             cx.open_session_beside(crate::nav::SessionRequest::Resume {
                 cwd: cwd.into(),
+                provider: r.provider.clone().unwrap_or_default(),
                 id: cid.into(),
                 title: key.unwrap_or("session").into(),
             });
