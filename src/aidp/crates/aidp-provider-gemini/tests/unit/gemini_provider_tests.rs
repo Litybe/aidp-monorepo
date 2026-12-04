@@ -167,3 +167,19 @@ fn gemini_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("tool call failed: no such file"));
     assert!(!provider.is_quota_failure("explain the quota system"));
 }
+
+/// A resumed session passes `--resume <id>`; a new one passes nothing of its own.
+#[test]
+fn interactive_command_resumes_with_the_resume_flag() {
+    let request = |resume| aidp_agents::InteractiveRequest {
+        cwd: "/work".to_string(),
+        session_id: Some("abc-1".to_string()),
+        resume,
+        extra_args: vec!["--x".to_string()],
+    };
+    let provider = provider();
+    let resumed = provider.interactive_command(&request(true)).unwrap();
+    assert_eq!(resumed.args, ["--resume", "abc-1", "--x"]);
+    let new = provider.interactive_command(&request(false)).unwrap();
+    assert_eq!(new.args, ["--x"]);
+}

@@ -6,6 +6,7 @@ pub mod import_state;
 pub mod json_column;
 pub mod migrations;
 pub mod models;
+pub mod owned_sessions;
 pub mod paths;
 pub mod plain_migration;
 pub mod plain_path;
