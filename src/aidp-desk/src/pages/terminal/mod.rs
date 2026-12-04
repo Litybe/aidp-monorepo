@@ -56,6 +56,7 @@ pub struct SavedTab {
     pub cwd: String,
     pub kind: Kind,
     pub title: String,
+    /// Id of the provider's own session (any provider; the name predates provider-owned sessions).
     pub claude_session_id: Option<String>,
     /// Provider id (`~/.aidp/config.json`); empty = Claude.
     pub provider: String,
@@ -71,10 +72,7 @@ pub struct Saved {
     /// Lines of scrollback per terminal.
     #[serde(skip)]
     pub scrollback: usize,
-    /// Command of a Claude session (PowerShell syntax; quote a path with spaces).
-    #[serde(skip)]
-    pub claude_cmd: String,
-    /// Extra args appended after the command.
+    /// Extra args of a Claude session, sent to the daemon with the request.
     #[serde(skip)]
     pub claude_args: String,
     pub open: Vec<SavedTab>,
@@ -85,7 +83,6 @@ impl Default for Saved {
         Saved {
             layout: Layout::One,
             scrollback: 5000,
-            claude_cmd: "claude".into(),
             claude_args: String::new(),
             open: Vec::new(),
         }
@@ -123,9 +120,45 @@ pub struct DaemonTerm {
     pub cwd: String,
     pub kind: String,
     pub provider: String,
+    pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
     pub alive: bool,
     pub exit_code: Option<i32>,
+}
+
+impl DaemonTerm {
+    /// The provider session id: the neutral key, else an older daemon's `claudeSessionId`.
+    fn session_id(&self) -> Option<&str> {
+        self.provider_session_id
+            .as_deref()
+            .or(self.claude_session_id.as_deref())
+    }
+}
+
+const NO_DAEMON: &str = "daemon injoignable : une session de fournisseur ne démarre que par le daemon (shell local seulement)";
+
+/// Body of `POST /terminals` for a provider tab: the daemon asks the provider for the command. A known
+/// session id is resumed, none starts a new session. `extra_args` are appended by the daemon to the
+/// provider's command.
+fn session_body(saved: &SavedTab, extra_args: &str) -> serde_json::Value {
+    let provider = if saved.provider.is_empty() {
+        "claude"
+    } else {
+        &saved.provider
+    };
+    let extra: Vec<&str> = extra_args.split_whitespace().collect();
+    serde_json::json!({
+        "cwd": saved.cwd,
+        "title": saved.title,
+        "kind": "claude",
+        "provider": provider,
+        "providerSessionId": saved.claude_session_id,
+        "resume": saved.claude_session_id.is_some(),
+        "args": extra,
+        "env": pty::child_env(Default::default()),
+        "cols": 100,
+        "rows": 30,
+    })
 }
 
 impl Tab {
@@ -188,7 +221,7 @@ fn prep(state: &ActionState, path: Option<&str>) -> Prep {
 pub struct TerminalPage {
     slot: u32,
     /// Settings last written to the prefs (several terminal panes must not overwrite each other every frame).
-    synced: Option<(Layout, usize, String, String)>,
+    synced: Option<(Layout, usize, String)>,
     cfg: Saved,
     tabs: Vec<Tab>,
     next: u64,
@@ -201,10 +234,8 @@ pub struct TerminalPage {
     project: Option<String>,
     rename: Option<(u64, String)>,
     confirm_close: Option<u64>,
-    /// Hosted by the Sessions page: the session ids are generated here and daemon terminals are Claude ones.
+    /// Hosted by the Sessions page: its daemon terminals are provider sessions, the others shells.
     embedded: bool,
-    /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
-    fresh: std::collections::HashSet<String>,
     /// Providers offered by the picker, and the selected id.
     providers: Vec<provider::Provider>,
     provider: String,
@@ -229,7 +260,6 @@ impl TerminalPage {
             rename: None,
             confirm_close: None,
             embedded: false,
-            fresh: Default::default(),
             providers: provider::list(),
             provider: "claude".into(),
             last_client: None,
@@ -315,11 +345,6 @@ impl TerminalPage {
         let mut kept = Vec::with_capacity(other.tabs.len());
         for mut t in other.tabs.drain(..) {
             if t.alive() || t.wait.is_some() {
-                if let Some(id) = &t.saved.claude_session_id {
-                    if other.fresh.remove(id) {
-                        self.fresh.insert(id.clone());
-                    }
-                }
                 t.id = self.next;
                 self.next += 1;
                 self.active = t.id;
@@ -417,11 +442,8 @@ impl TerminalPage {
             if !dt.alive || self.closed_remote.contains(&dt.id) {
                 continue;
             }
-            let belongs = if self.embedded {
-                dt.kind == "claude"
-            } else {
-                dt.kind != "claude"
-            };
+            let session = dt.kind != "shell";
+            let belongs = session == self.embedded;
             if !belongs
                 || self
                     .tabs
@@ -430,11 +452,7 @@ impl TerminalPage {
             {
                 continue;
             }
-            let kind = if dt.kind == "claude" {
-                Kind::Claude
-            } else {
-                Kind::Shell
-            };
+            let kind = if session { Kind::Claude } else { Kind::Shell };
             let pty = Pty::attach_remote(
                 cx.ctx,
                 cx.client.clone(),
@@ -449,7 +467,7 @@ impl TerminalPage {
                     cwd: dt.cwd.clone(),
                     kind,
                     title: dt.title.clone(),
-                    claude_session_id: dt.claude_session_id.clone(),
+                    claude_session_id: dt.session_id().map(Into::into),
                     provider: dt.provider.clone(),
                 },
                 pty: Some(pty),
@@ -471,25 +489,8 @@ impl TerminalPage {
             .map(|t| t.saved.cwd.clone())
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| self.default_cwd(cx));
-        let cmd = active.and_then(|t| match t.saved.kind {
-            Kind::Shell => None,
-            Kind::Claude => {
-                let want = if t.saved.provider.is_empty() {
-                    "claude"
-                } else {
-                    &t.saved.provider
-                };
-                let p = self.providers.iter().find(|p| p.id == want)?;
-                let line = p.line(
-                    &self.cfg.claude_cmd,
-                    &self.cfg.claude_args,
-                    t.saved.claude_session_id.as_deref(),
-                    false,
-                );
-                Some(line)
-            }
-        });
-        if let Err(e) = pty::spawn_external(&cwd, cmd.as_deref()) {
+        // Only the daemon builds a provider command: an external window opens a plain shell in the folder.
+        if let Err(e) = pty::spawn_external(&cwd, None) {
             cx.toasts.err(&format!("Terminal externe impossible : {e}"));
         }
     }
@@ -510,14 +511,11 @@ impl TerminalPage {
             .collect()
     }
 
-    /// Selects the provider of the next new tab; the error says which secret variable is missing.
+    /// Selects the provider of the next new tab.
     pub fn select_provider(&mut self, id: &str) -> Result<(), String> {
-        let p = self
-            .providers
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| format!("fournisseur inconnu : {id}"))?;
-        p.resolved_env()?;
+        if !self.providers.iter().any(|p| p.id == id) {
+            return Err(format!("fournisseur inconnu : {id}"));
+        }
         self.provider = id.into();
         Ok(())
     }
@@ -526,10 +524,6 @@ impl TerminalPage {
     fn new_saved(&mut self, cwd: &str, title: &str) -> SavedTab {
         let p = self.provider.clone();
         let claude = p == "claude";
-        let runner_claude = self
-            .providers
-            .iter()
-            .any(|x| x.id == p && x.runner == provider::Runner::Claude);
         SavedTab {
             cwd: cwd.into(),
             kind: Kind::Claude,
@@ -538,7 +532,7 @@ impl TerminalPage {
             } else {
                 format!("{p} · {title}")
             },
-            claude_session_id: if runner_claude { self.new_id() } else { None },
+            claude_session_id: None,
             provider: if claude { String::new() } else { p },
         }
     }
@@ -548,38 +542,13 @@ impl TerminalPage {
         self.open(ctx, saved);
     }
 
-    /// Embedded host only: a random v4 uuid for `claude --session-id`, so the tab is known before the gateway lists it.
-    fn new_id(&mut self) -> Option<String> {
-        use std::hash::{BuildHasher, Hasher};
-        if !self.embedded {
-            return None;
-        }
-        let mut b = [0u8; 16];
-        for c in b.chunks_mut(8) {
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u128(self.next as u128);
-            c.copy_from_slice(&h.finish().to_le_bytes());
-        }
-        b[6] = b[6] & 0x0f | 0x40;
-        b[8] = b[8] & 0x3f | 0x80;
-        let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-        let id = format!(
-            "{}-{}-{}-{}-{}",
-            &h[..8],
-            &h[8..12],
-            &h[12..16],
-            &h[16..20],
-            &h[20..]
-        );
-        self.fresh.insert(id.clone());
-        Some(id)
-    }
-
+    /// Resumes session `session_id` of `provider` (empty = Claude); the daemon builds the command.
     pub fn open_resume(
         &mut self,
         ctx: &egui::Context,
         cwd: &str,
-        claude_session_id: &str,
+        provider: &str,
+        session_id: &str,
         title: &str,
     ) {
         self.open(
@@ -588,8 +557,8 @@ impl TerminalPage {
                 cwd: cwd.into(),
                 kind: Kind::Claude,
                 title: title.into(),
-                claude_session_id: Some(claude_session_id.into()),
-                provider: String::new(),
+                claude_session_id: Some(session_id.into()),
+                provider: if provider == "claude" { "" } else { provider }.into(),
             },
         );
     }
@@ -648,58 +617,43 @@ impl TerminalPage {
             (t.pty, t.err) = (None, Some("pas de dossier de travail".into()));
             return;
         }
-        let mut env = Default::default();
-        let args = match t.saved.kind {
-            Kind::Shell => vec!["-NoLogo".to_string()],
-            Kind::Claude => {
-                let id = t.saved.claude_session_id.as_deref();
-                let fresh = id.is_some_and(|i| self.fresh.remove(i));
-                let want = if t.saved.provider.is_empty() {
+        let session = t.saved.kind == Kind::Claude;
+        if let Some(client) = self.last_client.as_ref() {
+            let body = if session {
+                // The Claude args setting only fits a claude runner (an alias of it included).
+                let id = if t.saved.provider.is_empty() {
                     "claude"
                 } else {
                     &t.saved.provider
                 };
-                let Some(p) = self.providers.iter().find(|p| p.id == want) else {
-                    (t.pty, t.err) = (None, Some(format!("fournisseur inconnu : {want}")));
-                    return;
-                };
-                match p.resolved_env() {
-                    Ok(e) => env = e,
-                    Err(e) => {
-                        (t.pty, t.err) = (None, Some(e));
-                        return;
-                    }
-                }
-                vec![
-                    "-NoLogo".into(),
-                    "-Command".into(),
-                    p.line(&self.cfg.claude_cmd, &self.cfg.claude_args, id, fresh),
-                ]
-            }
-        };
-        if let Some(client) = self.last_client.as_ref() {
-            let kind = match t.saved.kind {
-                Kind::Claude => "claude",
-                Kind::Shell => "shell",
+                let claude = self
+                    .providers
+                    .iter()
+                    .any(|p| p.id == id && p.runner == provider::Runner::Claude);
+                session_body(&t.saved, if claude { &self.cfg.claude_args } else { "" })
+            } else {
+                serde_json::json!({
+                    "cwd": t.saved.cwd,
+                    "title": t.saved.title,
+                    "kind": "shell",
+                    "provider": "",
+                    "program": "powershell.exe",
+                    "args": ["-NoLogo"],
+                    "env": pty::child_env(Default::default()),
+                    "cols": 100,
+                    "rows": 30,
+                })
             };
-            let body = serde_json::json!({
-                "cwd": t.saved.cwd,
-                "title": t.saved.title,
-                "kind": kind,
-                "provider": t.saved.provider,
-                "claudeSessionId": t.saved.claude_session_id,
-                "program": "powershell.exe",
-                "args": args,
-                "env": pty::child_env(env.clone()),
-                "cols": 100,
-                "rows": 30,
-            });
             match client.send::<DaemonTerm>(
                 crate::api::client::Method::Post,
                 "/terminals",
                 Some(&body),
             ) {
                 Ok(info) => {
+                    // A new session learns its id from the daemon, so a restart of the tab resumes it.
+                    if let Some(sid) = info.session_id() {
+                        t.saved.claude_session_id = Some(sid.into());
+                    }
                     t.remote_id = Some(info.id.clone());
                     t.pty = Some(Pty::attach_remote(
                         ctx,
@@ -718,12 +672,16 @@ impl TerminalPage {
                 Err(_) => {}
             }
         }
+        if session {
+            (t.pty, t.err) = (None, Some(NO_DAEMON.into()));
+            return;
+        }
         match Pty::spawn(
             ctx,
             &t.saved.cwd,
             "powershell.exe".into(),
-            args,
-            env,
+            vec!["-NoLogo".into()],
+            Default::default(),
             self.cfg.scrollback,
         ) {
             Ok(p) => {
@@ -763,7 +721,6 @@ impl TerminalPage {
         let now = (
             self.cfg.layout,
             self.cfg.scrollback,
-            self.cfg.claude_cmd.clone(),
             self.cfg.claude_args.clone(),
         );
         if self.synced.as_ref() == Some(&now) {
@@ -773,8 +730,7 @@ impl TerminalPage {
         let p = cx.prefs();
         p.set(&key, self.cfg.layout.id());
         p.set("terminal/scrollback", &now.1.to_string());
-        p.set("terminal/claudeCmd", &now.2);
-        p.set("terminal/claudeArgs", &now.3);
+        p.set("terminal/claudeArgs", &now.2);
         self.synced = Some(now);
     }
 
@@ -792,9 +748,6 @@ impl TerminalPage {
             if let Some(n) = p.parse::<usize>("terminal/scrollback") {
                 self.cfg.scrollback = n.clamp(100, 100_000);
             }
-            if let Some(c) = p.get("terminal/claudeCmd") {
-                self.cfg.claude_cmd = c.into();
-            }
             if let Some(a) = p.get("terminal/claudeArgs") {
                 self.cfg.claude_args = a.into();
             }
@@ -802,12 +755,10 @@ impl TerminalPage {
     }
 
     /// Opens what another page asked for (a `SessionRequest` queued in `Nav::pending_session`).
-    /// Claude command, arguments and scrollback (prefs `terminal/*`, applied to new terminals).
+    /// Claude arguments and scrollback (prefs `terminal/*`, applied to new terminals).
     pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("Commande Claude");
-            ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
-            ui.label("Arguments");
+            ui.label("Arguments Claude");
             ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
             ui.label("Historique (lignes)");
             ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
@@ -824,9 +775,14 @@ impl TerminalPage {
                     p.write(i.into_bytes());
                 }
             }
-            SessionRequest::Resume { cwd, id, title } => {
+            SessionRequest::Resume {
+                cwd,
+                provider,
+                id,
+                title,
+            } => {
                 if !self.activate_resume(cx.ctx, &id) {
-                    self.open_resume(cx.ctx, &cwd, &id, &title);
+                    self.open_resume(cx.ctx, &cwd, &provider, &id, &title);
                 }
             }
             SessionRequest::ClaudePending { action, title } => self.open_pending(action, &title),
@@ -1240,16 +1196,34 @@ mod tests {
                     provider: String::new(),
                 },
             ],
-            ..Default::default()
         };
         let back: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         // Settings live in `cx.prefs()`; only the open tabs go to the file.
         assert_eq!(back.open, s.open);
         let d: Saved = serde_json::from_str("{}").unwrap();
-        assert_eq!(
-            (d.scrollback, d.claude_cmd.as_str(), d.layout),
-            (5000, "claude", Layout::One)
-        );
+        assert_eq!((d.scrollback, d.layout), (5000, Layout::One));
+    }
+
+    #[test]
+    fn resume_body_asks_the_daemon_for_the_command() {
+        let tab = |provider: &str, id: Option<&str>| SavedTab {
+            cwd: "D:/p".into(),
+            kind: Kind::Claude,
+            title: "t".into(),
+            claude_session_id: id.map(Into::into),
+            provider: provider.into(),
+        };
+        let b = session_body(&tab("antigravity", Some("s-1")), "");
+        assert_eq!(b["provider"], "antigravity");
+        assert_eq!(b["providerSessionId"], "s-1");
+        assert_eq!(b["resume"], true);
+        assert_eq!(b["args"], serde_json::json!([]));
+        assert!(b.get("program").is_none());
+        let n = session_body(&tab("", None), " --x  --y ");
+        assert_eq!(n["provider"], "claude");
+        assert!(n["providerSessionId"].is_null());
+        assert_eq!(n["resume"], false);
+        assert_eq!(n["args"], serde_json::json!(["--x", "--y"]));
     }
 
     #[test]
