@@ -283,7 +283,7 @@ struct Detached {
 
 /// True when `p` (points) is on the desktop (all monitors), so a restored window cannot be stranded off-screen.
 #[cfg(windows)]
-fn on_screen(p: Pos2, ppp: f32) -> bool {
+pub(crate) fn on_screen(p: Pos2, ppp: f32) -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn GetSystemMetrics(index: i32) -> i32;
@@ -296,12 +296,12 @@ fn on_screen(p: Pos2, ppp: f32) -> bool {
     px >= x && py >= y && px <= x + w - 100.0 && py <= y + h - 100.0
 }
 #[cfg(not(windows))]
-fn on_screen(_: Pos2, _: f32) -> bool {
+pub(crate) fn on_screen(_: Pos2, _: f32) -> bool {
     true
 }
 
 /// Pointer in screen space (this viewport's inner origin added), so positions compare across windows.
-fn screen_pos(ctx: &egui::Context) -> Option<Pos2> {
+pub(crate) fn screen_pos(ctx: &egui::Context) -> Option<Pos2> {
     ctx.input(|i| {
         let o = i
             .viewport()

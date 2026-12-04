@@ -750,12 +750,6 @@ impl SessionsPage {
                         if self.term.has_tabs() && ui::ghost_button(ui, "Fermer").clicked() {
                             self.term.close_active();
                         }
-                        if ui::ghost_button(ui, "↗ Terminal externe")
-                            .on_hover_text("Ouvrir dans un terminal Windows indépendant")
-                            .clicked()
-                        {
-                            self.term.open_active_external(cx);
-                        }
                         if !side_open
                             && ui::primary_button(ui, &format!("{PLUS} Nouvelle")).clicked()
                         {
@@ -803,9 +797,6 @@ impl SessionsPage {
                             })
                             .map_or_else(|| ".".into(), |p| p.path.clone());
                         self.term.open_shell(cx.ctx, &cwd);
-                    }
-                    if ui.button("↗ Terminal externe").clicked() {
-                        self.term.open_active_external(cx);
                     }
                 });
             });
