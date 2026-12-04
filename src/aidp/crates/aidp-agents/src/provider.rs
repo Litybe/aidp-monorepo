@@ -15,6 +15,7 @@ use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
+use crate::models::token_usage::TokenUsage;
 use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
@@ -135,6 +136,17 @@ pub trait AgentProvider: Send + Sync {
 
     /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
     fn quota(&self) -> Option<QuotaReport> {
+        None
+    }
+
+    /// The cost in USD of `usage` on `model`, which the provider owns: `reported` is the cost the
+    /// agent itself announced, if any. `None` when the provider cannot tell.
+    fn cost_usd(
+        &self,
+        _model: Option<&str>,
+        _usage: &TokenUsage,
+        _reported: Option<f64>,
+    ) -> Option<f64> {
         None
     }
 

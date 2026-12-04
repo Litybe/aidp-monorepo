@@ -769,6 +769,16 @@ impl AgentProvider for ClaudeCodeProvider {
         QUOTA_MARKERS
     }
 
+    fn cost_usd(
+        &self,
+        model: Option<&str>,
+        usage: &aidp_agents::TokenUsage,
+        reported: Option<f64>,
+    ) -> Option<f64> {
+        let endpoint_entry = self.alias.as_ref().filter(|_| self.own_endpoint());
+        crate::claude_cost::session_cost(endpoint_entry, model, usage, reported)
+    }
+
     fn reserved_env(&self, name: &str) -> bool {
         crate::claude_credentials::is_reserved(name)
     }

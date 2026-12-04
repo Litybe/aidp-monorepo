@@ -228,18 +228,26 @@ impl SessionManager {
                 *lock(&live.provider_error) = is_error.then(|| {
                     format!("{} {result}", subtype.as_deref().unwrap_or_default())
                 });
+                let provider = self.session_provider(id);
                 let (auto_close, relaunched) = self
                     .update(id, |r| {
                         r.turns += 1;
-                        if let Some(c) = cost_usd {
-                            r.cost_usd = Some(r.cost_base_usd.unwrap_or(0.0) + c);
-                        }
                         if let Some(u) = &usage {
                             let acc = r.usage.get_or_insert_with(TokenUsage::default);
                             acc.input += u.input;
                             acc.output += u.output;
                             acc.cache_read += u.cache_read;
                             acc.cache_create += u.cache_creation;
+                        }
+                        let reported = cost_usd.map(|c| r.cost_base_usd.unwrap_or(0.0) + c);
+                        let priced = match (&provider, &r.usage) {
+                            (Some(provider), Some(total)) => {
+                                provider.cost_usd(r.model.as_deref(), &total.to_agent(), reported)
+                            }
+                            _ => reported,
+                        };
+                        if priced.is_some() {
+                            r.cost_usd = priced;
                         }
                         if !result.is_empty() {
                             r.last_text = Some(tail(&result, 400));
@@ -378,6 +386,15 @@ impl SessionManager {
             },
         );
         self.show_hosted_permission(id, live);
+    }
+
+    /// The provider running session `id`; claude for a record that names none.
+    pub(super) fn session_provider(&self, id: &str) -> Option<Arc<dyn AgentProvider>> {
+        let provider_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider)
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string());
+        lock(&self.providers).get(&provider_id).cloned()
     }
 
     /// The name of the provider running session `id`, as its hosted prompts word it.
