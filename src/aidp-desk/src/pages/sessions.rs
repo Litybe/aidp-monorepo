@@ -1,4 +1,4 @@
-//! « Sessions »: past interactive Claude Code sessions (`GET /api/claude-sessions`), grouped by project, with
+//! « Sessions »: past interactive sessions of every provider (`GET /api/external-sessions`), grouped by project, with
 //! local metadata (status, pin, custom title) kept in `aidp-desk-sessions.json` next to the desk config.
 //! Filtering / grouping / sorting are pure functions rebuilt only when an input changes, never per row per frame.
 use super::issue::util::enc;
@@ -31,8 +31,10 @@ const SIZE_BODY: f32 = crate::theme::SIZE_BODY;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct ClaudeSession {
+pub struct ProviderSession {
     pub id: String,
+    /// Id of the provider that stores the session (`claude`, `antigravity`, `gemini`, an alias).
+    pub provider: String,
     pub cwd: String,
     pub git_branch: Option<String>,
     pub first_prompt: String,
@@ -198,7 +200,7 @@ fn map_daemon_status(raw: &str) -> Option<Status> {
 
 /// Sessions per filter chip, in `FILTERS` order.
 pub fn counts(
-    sessions: &[ClaudeSession],
+    sessions: &[ProviderSession],
     metas: &Metas,
     running: &HashSet<String>,
     daemon: &HashMap<String, Status>,
@@ -227,7 +229,7 @@ pub struct Group {
 }
 
 /// Custom title, else the first line of the first prompt.
-pub fn title_of(s: &ClaudeSession, metas: &Metas) -> String {
+pub fn title_of(s: &ProviderSession, metas: &Metas) -> String {
     if let Some(t) = metas.get(&s.id).and_then(|m| m.title.as_deref()) {
         return t.to_string();
     }
@@ -315,7 +317,7 @@ fn clean_cwd(cwd: &str) -> &str {
 /// Filter (search + status), sort (pinned first, then newest) and group. Groups: newest first (project) or
 /// in status order.
 pub fn build(
-    sessions: &[ClaudeSession],
+    sessions: &[ProviderSession],
     metas: &Metas,
     running: &HashSet<String>,
     daemon: &HashMap<String, Status>,
@@ -421,6 +423,7 @@ type MetaEdit = Box<dyn FnOnce(&mut Meta)>;
 enum Act {
     Resume {
         cwd: String,
+        provider: String,
         id: String,
         title: String,
     },
@@ -497,7 +500,7 @@ fn branch_ok(b: &str) -> bool {
 }
 
 /// Distinct known working folders: projects, worktrees, folders of listed sessions.
-fn folders(cx: &mut Cx, sessions: &[ClaudeSession]) -> Vec<String> {
+fn folders(cx: &mut Cx, sessions: &[ProviderSession]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     if let Some(p) = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data {
         v.extend(p.0.iter().map(|p| p.path.clone()));
@@ -676,7 +679,7 @@ impl SessionsPage {
             self.prev_running = now_running;
             self.stale = true;
         }
-        let q = cx.get::<List<ClaudeSession>>(KEY, "/claude-sessions");
+        let q = cx.get::<List<ProviderSession>>(KEY, "/external-sessions");
         let avail = ui.available_width();
         let side_open = self.side_shown(cx);
         let t = crate::theme::get();
@@ -809,7 +812,7 @@ impl SessionsPage {
         });
     }
 
-    fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ClaudeSession>>) {
+    fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ProviderSession>>) {
         let t = crate::theme::get();
         ui.add_space(8.0);
         let tabs = self.term.tab_infos();
@@ -985,7 +988,7 @@ impl SessionsPage {
         }
     }
 
-    fn dialog(&mut self, cx: &mut Cx, sessions: &[ClaudeSession]) {
+    fn dialog(&mut self, cx: &mut Cx, sessions: &[ProviderSession]) {
         let Some(mut d) = self.dlg.take() else { return };
         let known = folders(cx, sessions);
         let br = (!d.fetch_for.is_empty()).then(|| {
@@ -1219,7 +1222,7 @@ impl SessionsPage {
         }
     }
 
-    fn list(&mut self, ui: &mut Ui, sessions: &[ClaudeSession], acts: &mut Vec<Act>) {
+    fn list(&mut self, ui: &mut Ui, sessions: &[ProviderSession], acts: &mut Vec<Act>) {
         let metas = self.metas.take().unwrap_or_default();
         let ptr = sessions.as_ptr() as usize ^ sessions.len();
         if self.stale || self.cache.as_ref().is_none_or(|c| c.ptr != ptr) {
@@ -1378,7 +1381,7 @@ impl SessionsPage {
     fn row(
         &mut self,
         ui: &mut Ui,
-        s: &ClaudeSession,
+        s: &ProviderSession,
         metas: &Metas,
         now: f64,
         acts: &mut Vec<Act>,
@@ -1545,6 +1548,7 @@ impl SessionsPage {
         if resp.clicked() && !dot_resp.clicked() && exists {
             acts.push(Act::Resume {
                 cwd: cwd.clone(),
+                provider: s.provider.clone(),
                 id: s.id.clone(),
                 title: title.clone(),
             });
@@ -1564,6 +1568,7 @@ impl SessionsPage {
                 );
             }
             let mut m = vec![ago_s.clone()];
+            m.extend(Some(s.provider.clone()).filter(|p| !p.is_empty()));
             m.extend(s.model.clone());
             m.extend(s.cost_usd.map(usd));
             ui::muted(ui, &m.join(" · "));
@@ -1576,9 +1581,14 @@ impl SessionsPage {
 
     fn apply(&mut self, cx: &mut Cx, a: Act) {
         let (id, f): (String, MetaEdit) = match a {
-            Act::Resume { cwd, id, title } => {
+            Act::Resume {
+                cwd,
+                provider,
+                id,
+                title,
+            } => {
                 if !self.term.activate_resume(cx.ctx, &id) {
-                    self.term.open_resume(cx.ctx, &cwd, &id, &title);
+                    self.term.open_resume(cx.ctx, &cwd, &provider, &id, &title);
                 }
                 self.mark_status(&id, Some(Status::EnCours));
                 return;
@@ -1644,8 +1654,8 @@ fn chip(ui: &mut Ui, on: bool, label: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn s(id: &str, cwd: &str, prompt: &str, modified: &str) -> ClaudeSession {
-        ClaudeSession {
+    fn s(id: &str, cwd: &str, prompt: &str, modified: &str) -> ProviderSession {
+        ProviderSession {
             id: id.into(),
             cwd: cwd.into(),
             first_prompt: prompt.into(),
@@ -1654,14 +1664,14 @@ mod tests {
             ..Default::default()
         }
     }
-    fn data() -> Vec<ClaudeSession> {
+    fn data() -> Vec<ProviderSession> {
         vec![
             s("a", "D:\\p\\alpha", "fix the bug", "2026-01-03"),
             s("b", "D:\\p\\beta", "add feature\nsecond line", "2026-01-05"),
             s("c", "D:\\p\\alpha", "refactor", "2026-01-04"),
         ]
     }
-    fn ids(g: &Group, d: &[ClaudeSession]) -> Vec<String> {
+    fn ids(g: &Group, d: &[ProviderSession]) -> Vec<String> {
         g.items.iter().map(|&i| d[i].id.clone()).collect()
     }
     fn total(g: &[Group]) -> usize {
@@ -1669,7 +1679,7 @@ mod tests {
     }
 
     fn build_plain(
-        sessions: &[ClaudeSession],
+        sessions: &[ProviderSession],
         metas: &Metas,
         q: &str,
         filter: Filter,
@@ -1922,11 +1932,24 @@ mod tests {
     }
 
     #[test]
+    fn external_sessions_payload_carries_the_provider() {
+        // Bare array, as `GET /external-sessions` answers.
+        let j = r#"[
+          {"id":"g1","cwd":"D:/p","gitBranch":null,"firstPrompt":"hi","started":null,"modified":"2026-01-01T10:00:00Z","entrypoint":"","costUsd":null,"model":null,"provider":"antigravity"},
+          {"id":"c1","cwd":"D:/p","firstPrompt":"yo","modified":"2026-01-02T10:00:00Z","entrypoint":"cli","provider":"claude"}]"#;
+        let l: List<ProviderSession> = serde_json::from_str(j).unwrap();
+        assert_eq!(
+            (l.0[0].provider.as_str(), l.0[1].provider.as_str()),
+            ("antigravity", "claude")
+        );
+    }
+
+    #[test]
     fn gateway_payload_deserialises() {
         let j = r#"{"items":[
           {"id":"1","cwd":"D:/p","gitBranch":null,"firstPrompt":"hi","started":null,"modified":"2026-01-01T10:00:00Z","entrypoint":"cli","costUsd":null,"model":null},
           {"id":"2","cwd":"D:/q","gitBranch":"main","firstPrompt":"yo","started":"2026-01-01T09:00:00Z","modified":"2026-01-02T10:00:00Z","entrypoint":"claude-desktop","costUsd":1.5,"model":"opus"}]}"#;
-        let l: List<ClaudeSession> = serde_json::from_str(j).unwrap();
+        let l: List<ProviderSession> = serde_json::from_str(j).unwrap();
         assert_eq!(l.0.len(), 2);
         assert_eq!(
             (
