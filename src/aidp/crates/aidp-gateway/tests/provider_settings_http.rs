@@ -571,6 +571,31 @@ fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
     assert!(!home.join(AIDP_DIRECTORY).join(CONFIG_FILE).exists());
 }
 
+#[test]
+fn the_view_declares_voice_and_the_setup_route_writes_only_the_temp_home() {
+    let daemon = plain("provider-settings-voice");
+    let (_, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(
+        provider(&view, "claude")["voice"],
+        json!({ "key": "F5", "setupNeeded": true })
+    );
+    let (status, report) = daemon.post(&format!("{PROVIDERS_PATH}/claude/voice-setup"), json!({}));
+    assert_eq!(status, 200);
+    assert_eq!(report["restartRequired"], true);
+    assert!(daemon.home.join(".claude/keybindings.json").is_file());
+    let (_, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(provider(&view, "claude")["voice"]["setupNeeded"], false);
+}
+
+#[test]
+fn a_remote_peer_cannot_run_a_voice_setup() {
+    let (status, reply) = aidp_gateway::provider_settings::voice_setup("claude", false)
+        .unwrap_err()
+        .into_reply();
+    assert_eq!(status, STATUS_FORBIDDEN);
+    assert_eq!(reply["code"], "execution_from_remote");
+}
+
 const FREE_KEY_VARIABLE: &str = "AIDP_TEST_FREE_ROUTER_KEY";
 const FREE_KEY_SECRET: &str = "sk-daemon-env-secret";
 const LEAK_SENTINEL: &str = "sk-leak-sentinel-9f2c";
