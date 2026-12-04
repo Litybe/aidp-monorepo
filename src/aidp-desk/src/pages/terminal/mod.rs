@@ -150,8 +150,6 @@ fn resume(tabs: &[Tab], id: &str) -> Option<Resume> {
     })
 }
 
-static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DaemonTerm {
@@ -297,8 +295,6 @@ pub struct TerminalPage {
     provider: String,
     last_client: Option<crate::api::client::Client>,
     closed_remote: std::collections::HashSet<String>,
-    /// Distinguishes the viewport ids of several terminal hosts.
-    uid: u64,
     /// Strip tab being dragged, and the last pointer position of the drag (screen space).
     drag: Option<u64>,
     drag_at: Option<Pos2>,
@@ -334,7 +330,6 @@ impl TerminalPage {
             provider: "claude".into(),
             last_client: None,
             closed_remote: Default::default(),
-            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             drag: None,
             drag_at: None,
             area: vec2(900.0, 600.0),
@@ -507,7 +502,7 @@ impl TerminalPage {
         }
         self.panes(ui, cx);
         if !self.confirm_detached() {
-            self.confirm(cx);
+            self.confirm(cx.ctx);
         }
     }
 
@@ -1020,8 +1015,10 @@ impl TerminalPage {
                         job.wrap.break_anywhere = true;
                         let tg = ui.fonts(|f| f.layout_job(job));
                         let tw = tg.size().x;
-                        let (rect, r) = ui
-                            .allocate_exact_size(egui::vec2(tw + 56.0, 30.0), egui::Sense::click_and_drag());
+                        let (rect, r) = ui.allocate_exact_size(
+                            egui::vec2(tw + 56.0, 30.0),
+                            egui::Sense::click_and_drag(),
+                        );
                         let fill = if selected {
                             th.canvas
                         } else if r.hovered() {
@@ -1116,24 +1113,17 @@ impl TerminalPage {
         }
     }
 
-    fn confirm(&mut self, cx: &mut Cx) {
+    fn confirm(&mut self, ctx: &egui::Context) {
         let Some(id) = self.confirm_close else { return };
-        let mut answer = None;
-        let esc = ui::modal(cx.ctx, "term_close", "Fermer le terminal ?", |ui| {
-            ui.label("Le processus est encore actif : il sera arrêté.");
-            ui.horizontal(|ui| {
-                if ui.button("Fermer").clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("Annuler").clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
+        self.answer_close(id, ask_close(ctx));
+    }
+
+    /// `Some(true)` closes tab `id`; any answer (Esc included) ends the question.
+    fn answer_close(&mut self, id: u64, answer: Option<bool>) {
         if answer == Some(true) {
             self.close(id);
         }
-        if answer.is_some() || esc {
+        if answer.is_some() {
             self.confirm_close = None;
         }
     }
@@ -1290,6 +1280,8 @@ impl TerminalPage {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.min + vec2(40.0, 40.0));
         let (mut back, mut close, mut redo) = (Vec::new(), Vec::new(), Vec::new());
+        let ask = self.confirm_close;
+        let mut answer = None;
         for i in 0..self.tabs.len() {
             let t = &mut self.tabs[i];
             let Some(mut w) = t.saved.detached else {
@@ -1313,7 +1305,13 @@ impl TerminalPage {
             if let Some(p) = w.pos {
                 b = b.with_position(pos2(p[0], p[1]));
             }
-            let vid = egui::ViewportId::from_hash_of(("aidp-term", self.uid, t.id));
+            // Stable across tab ids (a pane absorbing tabs renumbers them): the daemon terminal, else the session.
+            let key = t
+                .remote_id
+                .clone()
+                .or_else(|| t.saved.claude_session_id.clone())
+                .unwrap_or_else(|| format!("tab{}", t.id));
+            let vid = egui::ViewportId::from_hash_of(("aidp-term", key));
             if focus == Some(t.id) {
                 ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
             }
@@ -1342,11 +1340,14 @@ impl TerminalPage {
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&title).color(theme::get().ink_muted));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui::ghost_button(ui, "Fermer la session").clicked() {
-                                    close.push(t.id);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui::ghost_button(ui, "Fermer la session").clicked() {
+                                        close.push(t.id);
+                                    }
+                                },
+                            );
                         });
                         let rect = ui.available_rect_before_wrap();
                         let (_, relaunch) = tab_body(ui, ctx, t, rect, true, grab);
@@ -1355,6 +1356,10 @@ impl TerminalPage {
                         }
                         ui.advance_cursor_after_rect(rect);
                     });
+                // The question appears in the window that asked it.
+                if ask == Some(t.id) {
+                    answer = Some((t.id, ask_close(ctx)));
+                }
             });
         }
         for id in redo {
@@ -1368,8 +1373,8 @@ impl TerminalPage {
         for id in back {
             self.reattach(id);
         }
-        if self.confirm_detached() {
-            self.confirm(cx);
+        if let Some((id, a)) = answer {
+            self.answer_close(id, a);
         }
         self.persist(cx);
     }
@@ -1389,6 +1394,23 @@ impl TerminalPage {
             self.saved_win = s;
         }
     }
+}
+
+/// The "close the terminal?" modal in `ctx`'s window: `Some(true)` to close, `Some(false)` to keep.
+fn ask_close(ctx: &egui::Context) -> Option<bool> {
+    let mut answer = None;
+    let esc = ui::modal(ctx, "term_close", "Fermer le terminal ?", |ui| {
+        ui.label("Le processus est encore actif : il sera arrêté.");
+        ui.horizontal(|ui| {
+            if ui.button("Fermer").clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Annuler").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    answer.or(esc.then_some(false))
 }
 
 /// Draws tab `t` in `rect`: dead / error bar, worktree wait, terminal. Returns (clicked, relaunch asked).
@@ -1577,7 +1599,6 @@ mod tests {
         assert_eq!(old.detached, None);
         assert_eq!(old.title, "t");
     }
-
 
     #[test]
     fn prep_transitions() {
