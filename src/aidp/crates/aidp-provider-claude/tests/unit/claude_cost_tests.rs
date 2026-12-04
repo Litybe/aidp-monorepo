@@ -58,3 +58,19 @@ fn an_endpoint_alias_prices_tokens_with_its_prices() {
         Some(0.0)
     );
 }
+
+/// A session records its tier: an alias prices it through the model the tier maps to; unpriced is free.
+#[test]
+fn an_endpoint_alias_prices_a_tier_through_its_models() {
+    let priced = alias(&format!(
+        r#"{{{ENDPOINT_ENV},"models":{{"high":"{LOCAL_MODEL}","low":"other"}},"prices":{{"{LOCAL_MODEL}":{{"input":1.0,"output":2.0}}}}}}"#
+    ));
+    assert_eq!(
+        priced.cost_usd(Some("high"), &USAGE, Some(REPORTED)),
+        Some(3.0)
+    );
+    assert_eq!(
+        priced.cost_usd(Some("low"), &USAGE, Some(REPORTED)),
+        Some(0.0)
+    );
+}

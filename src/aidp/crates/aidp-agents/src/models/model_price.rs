@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
+use super::provider_entry::ProviderEntry;
 use super::token_usage::TokenUsage;
+use crate::tier::{canonical_models, canonical_tier};
 
 const TOKENS_PER_UNIT: f64 = 1_000_000.0;
 
@@ -31,13 +31,22 @@ impl ModelPrice {
     }
 }
 
-/// The cost of `usage` on `model` at the configured `prices`; `None` when `model` is not priced there.
+/// The cost of `usage` on `model` at the entry's `prices`; `None` when it is not priced there.
+/// A session records the tier it asked for, so `model` is an exact key of `prices` or a tier of
+/// the entry's `models` (legacy Claude names included) whose mapped model is.
 pub fn priced_by_entry(
-    prices: &BTreeMap<String, ModelPrice>,
+    entry: &ProviderEntry,
     model: Option<&str>,
     usage: &TokenUsage,
 ) -> Option<f64> {
-    prices.get(model?).map(|price| price.cost_of(usage))
+    let model = model?;
+    let tiers = canonical_models(&entry.models);
+    let mapped = tiers.get(&canonical_tier(model)).map(String::as_str);
+    let price = entry
+        .prices
+        .get(model)
+        .or_else(|| entry.prices.get(mapped?));
+    price.map(|price| price.cost_of(usage))
 }
 
 #[cfg(test)]
@@ -51,18 +60,29 @@ mod tests {
         cache_read: 2_000_000,
     };
 
-    fn prices() -> BTreeMap<String, ModelPrice> {
-        serde_json::from_str(r#"{"m":{"input":1.0,"output":2.0,"cache_read":0.5}}"#).unwrap()
+    fn entry() -> ProviderEntry {
+        serde_json::from_str(
+            r#"{"models":{"low":"m","medium":"unpriced"},
+                "prices":{"m":{"input":1.0,"output":2.0,"cache_read":0.5}}}"#,
+        )
+        .unwrap()
     }
 
     #[test]
     fn prices_tokens_per_million_and_skips_a_missing_cache_rate() {
-        assert_eq!(priced_by_entry(&prices(), Some("m"), &USAGE), Some(3.0));
+        assert_eq!(priced_by_entry(&entry(), Some("m"), &USAGE), Some(3.0));
     }
 
     #[test]
-    fn an_unlisted_model_is_not_priced() {
-        assert_eq!(priced_by_entry(&prices(), Some("other"), &USAGE), None);
-        assert_eq!(priced_by_entry(&prices(), None, &USAGE), None);
+    fn a_tier_resolves_through_the_entry_models() {
+        assert_eq!(priced_by_entry(&entry(), Some("low"), &USAGE), Some(3.0));
+        assert_eq!(priced_by_entry(&entry(), Some("haiku"), &USAGE), Some(3.0));
+    }
+
+    #[test]
+    fn an_unlisted_model_or_a_tier_mapped_to_an_unpriced_model_is_not_priced() {
+        assert_eq!(priced_by_entry(&entry(), Some("other"), &USAGE), None);
+        assert_eq!(priced_by_entry(&entry(), Some("medium"), &USAGE), None);
+        assert_eq!(priced_by_entry(&entry(), None, &USAGE), None);
     }
 }
