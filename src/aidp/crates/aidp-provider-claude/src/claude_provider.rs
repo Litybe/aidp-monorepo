@@ -14,7 +14,7 @@ use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
     ExternalSessionSummary, InteractiveCommand, InteractiveRequest, OwnedSession, PermissionMode,
-    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
+    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, VoiceSetupReport, VoiceSupport,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -863,6 +863,28 @@ impl AgentProvider for ClaudeCodeProvider {
             crate::claude_runner::claude_program(&self.program)
         };
         program.map_err(|error| AgentError::Spawn(error.to_string()))
+    }
+
+    /// Claude Code dictation is unavailable on an alias's own endpoint (it needs the login, not `ANTHROPIC_AUTH_TOKEN`).
+    fn voice(&self) -> Option<VoiceSupport> {
+        if self.own_endpoint() {
+            return None;
+        }
+        let ready = aidp_core::vault::home_dir()
+            .is_some_and(|home| crate::claude_voice::is_ready(&home));
+        Some(VoiceSupport {
+            key: crate::claude_voice::VOICE_KEY.to_string(),
+            setup_needed: !ready,
+        })
+    }
+
+    fn setup_voice(&self) -> Result<VoiceSetupReport, AgentError> {
+        if self.own_endpoint() {
+            return Err(AgentError::UnsupportedControl);
+        }
+        let home = aidp_core::vault::home_dir()
+            .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
+        crate::claude_voice::setup(&home)
     }
 
     fn login_probe_command(&self) -> Option<ProbeCommand> {

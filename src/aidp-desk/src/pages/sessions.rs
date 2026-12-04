@@ -755,7 +755,7 @@ impl SessionsPage {
                         {
                             self.open_new_dialog(cx);
                         }
-                        self.term.dictate_button(ui);
+                        self.term.voice_button(ui, cx);
                     });
                 });
                 if self.settings {

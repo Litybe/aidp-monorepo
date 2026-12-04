@@ -53,6 +53,7 @@ pub use models::route_request::RouteRequest;
 pub use models::routing_config::RoutingConfig;
 pub use models::routing_decision::RoutingDecision;
 pub use models::token_usage::TokenUsage;
+pub use models::voice_support::{VoiceSetupReport, VoiceSupport};
 pub use output_text::output_text;
 pub use provider::AgentProvider;
 pub use resolve::{resolve_provider, Resolved};
