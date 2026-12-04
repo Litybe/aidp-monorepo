@@ -32,7 +32,6 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
         Route::Memory => i::DATABASE,
         Route::Art => i::IMAGE,
         Route::Settings => i::SLIDERS_HORIZONTAL,
-        Route::Terminal => i::TERMINAL_WINDOW,
         Route::Issue(_) => "",
     }
 }
@@ -40,7 +39,7 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
 /// Sidebar groups, in order; labels and chords come from `NAV_ITEMS`.
 const NAV_GROUPS: [(&str, &[Route]); 3] = [
     ("Pilotage", &[Route::Home, Route::Board, Route::Inbox]),
-    ("Agents", &[Route::Agents, Route::Sessions, Route::Terminal]),
+    ("Agents", &[Route::Agents, Route::Sessions]),
     (
         "Ressources",
         &[Route::Unity, Route::Budget, Route::Memory, Route::Art],

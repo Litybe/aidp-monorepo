@@ -662,6 +662,9 @@ impl SessionsPage {
 
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.term.init(cx);
+        if let Some(r) = cx.nav.pending_session.take() {
+            self.term.open_request(cx, r);
+        }
         self.term.sync_remote_tabs(cx);
         self.ensure_metas();
         self.sync_daemon_statuses(cx);

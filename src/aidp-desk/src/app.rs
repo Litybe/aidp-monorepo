@@ -195,9 +195,9 @@ impl App {
                     remember,
                 } => self.connect(Some(url), token, remember),
                 Request::Pane(c) => self.panes.run(c, &mut self.nav),
-                Request::Beside { route, term } => {
+                Request::Beside { route, session } => {
                     self.panes
-                        .open(panes::Dir::Right, route, term, &mut self.nav)
+                        .open(panes::Dir::Right, route, session, &mut self.nav)
                 }
                 other => self.shell.open(other),
             }
