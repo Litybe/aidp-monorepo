@@ -14,7 +14,7 @@ pub fn session_cost(
     reported: Option<f64>,
 ) -> Option<f64> {
     match endpoint_entry {
-        Some(entry) => Some(priced_by_entry(&entry.prices, model, usage).unwrap_or(0.0)),
+        Some(entry) => Some(priced_by_entry(entry, model, usage).unwrap_or(0.0)),
         None => reported.or_else(|| grid_cost(model?, usage)),
     }
 }
