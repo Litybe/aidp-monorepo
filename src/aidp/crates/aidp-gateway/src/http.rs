@@ -3768,7 +3768,7 @@ fn route(
             } else if let Some(text) = body["text"].as_str() {
                 text.as_bytes().to_vec()
             } else {
-                return Err(anyhow!("b64 or text is required").into());
+                return Err(anyhow!("b64 or text is required"));
             };
             match app.terminals.write_input(id, &bytes) {
                 Ok(()) => ok(),
