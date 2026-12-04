@@ -94,3 +94,28 @@ fn the_art_templates_are_told_apart() {
     assert!(!is_art_template("unity-implement"));
     assert!(!is_art_template("flow-doctor"));
 }
+
+/// Run 821: an output-contract rejection plus replies that merely mention `unity_lane.py` and
+/// "timeouts" on other lines is not a hung test lane.
+#[test]
+fn an_output_contract_rejection_is_not_a_hung_test_lane() {
+    let text = "report: reply rejected after one repair: output `knowledge-proposals` points to `D:/x/report/knowledge-proposals.json`, which does not exist
+                \"reason\": \"unity_lane.py applique --filter a chaque mode\"
+                \"choice\": \"timeouts mesures depuis waits fixes\"";
+    assert_eq!(classify(text), None);
+    assert_eq!(
+        classify(
+            "stage failed
+unity_lane.py applique --filter
+timeouts mesures"
+        ),
+        None
+    );
+    assert_eq!(
+        classify(
+            "reply rejected after one repair
+unity-lane timed out"
+        ),
+        None
+    );
+}

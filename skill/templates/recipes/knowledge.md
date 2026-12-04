@@ -41,6 +41,9 @@ aussi `knowledge-proposals.json` dans leur dossier de stage, même vide. Les sta
 (`unity-implement`, `art-produce`, `map-produce`, `doc-write`, stage `report`) l'écrivent **seulement
 si le run a établi quelque chose de nouveau** ; sinon `{ "proposals": [] }`.
 
+Écris le fichier avec son **chemin absolu dans ton dossier de stage** (celui donné dans ton prompt, à côté de
+`reply.md`), jamais à la racine du run ni ailleurs, et reporte ce même chemin dans `outputs` de `reply.md`.
+
 ```json
 { "proposals": [
   { "action": "add", "domain": "pixel-animation", "scope": "project",

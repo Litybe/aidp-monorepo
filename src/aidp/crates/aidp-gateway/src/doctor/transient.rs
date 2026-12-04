@@ -62,6 +62,22 @@ const API_OVERLOAD: [&str; 6] = [
     "status 429",
 ];
 
+/// An output-contract rejection of a stage reply: never a hung test, whatever else the run text holds.
+fn contract_rejection(lower: &str) -> bool {
+    lower.contains("reply rejected after one repair") || lower.contains("which does not exist")
+}
+
+/// A line naming the test lane AND a timeout. The text gathers the reason plus every small reply of
+/// the run, so words spread over distinct lines (a `unity_lane.py` mention here, "timeouts" in a
+/// scenario note there) are not evidence of a hung lane.
+fn unity_lane_timed_out(lower: &str) -> bool {
+    lower.lines().any(|line| {
+        (line.contains("timed out") || line.contains("timeout"))
+            && !line.contains(COMPILE_GATE)
+            && UNITY_TEST_LANE.iter().any(|needle| line.contains(needle))
+    })
+}
+
 /// The passing fault `text` describes, if it describes one.
 pub fn classify(text: &str) -> Option<Transient> {
     let lower = text.to_lowercase();
@@ -71,10 +87,7 @@ pub fn classify(text: &str) -> Option<Transient> {
     {
         return Some(Transient::McpConnect);
     }
-    if timed_out
-        && !lower.contains(COMPILE_GATE)
-        && UNITY_TEST_LANE.iter().any(|needle| lower.contains(needle))
-    {
+    if !contract_rejection(&lower) && unity_lane_timed_out(&lower) {
         return Some(Transient::UnityTestLane);
     }
     if lower.contains("compile") && timed_out && (lower.contains("gate") || lower.contains("unity"))

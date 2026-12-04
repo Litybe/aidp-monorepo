@@ -364,7 +364,7 @@ impl Dispatcher {
                     return Ok(finish(SessionOutcome::Failed(reason), usage));
                 }
                 Err(error) => {
-                    let instruction = repair_instruction(&error);
+                    let instruction = repair_instruction(&error, &job.reply_dir);
                     prompt = format!(
                         "{}{REPAIR_HEADING}{instruction}",
                         self.with_resume_note(job)

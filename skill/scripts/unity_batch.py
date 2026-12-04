@@ -13,7 +13,7 @@ Points d'entree du projet PixelHood (Assets/Scripts/Editor/Cli/) :
   Game.Cli.Editor.CliCommands.Reimport     [--arg paths=Assets/A;Assets/B]   (genere aussi les .meta manquants)
 
 Regles :
-- Refuse tout projet sous un dossier vivant (AIDP_UNITY_LIVE, defaut W:/PixelHood;C:/UNITY_PROJECT) : l'editeur ouvert
+- Refuse tout projet sous un dossier vivant (AIDP_UNITY_LIVE, defaut W:/PixelHood) : l'editeur ouvert
   n'est jamais touche.
 - Un seul Unity batch a la fois (verrou W:/aidp-cache/unity-batch.lock, attente bornee), pour la memoire et le CPU.
 - Les paquets integres gitignores (Packages/com.*, ex. Animancer) sont copies depuis AIDP_UNITY_EMBEDDED
@@ -31,7 +31,7 @@ import sys
 import time
 
 DEFAULT_EDITOR = "C:/Unity_Install/6000.6.8f1/Editor/Unity.exe"
-DEFAULT_LIVE = "W:/PixelHood;C:/UNITY_PROJECT"
+DEFAULT_LIVE = "W:/PixelHood"
 DEFAULT_EMBEDDED = "W:/PixelHood/Packages"
 SEED_DIR = "W:/aidp-cache/unity-library-seed"
 LOCK_FILE = "W:/aidp-cache/unity-batch.lock"

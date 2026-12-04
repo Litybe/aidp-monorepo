@@ -148,7 +148,7 @@ stages:
     needs: [rooms]
     scope: { mode: repo_wide }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "Never merge, never mark the PR ready."
       - "Commit only the map files (.ldtk, graph, briefs, rendered PNGs under Docs/MapDesign/renders/) on the working branch; never the base branch."
       - "A FAIL left by the scripts: no PR, status blocked with the list (map-create: never deliver with a FAIL)."

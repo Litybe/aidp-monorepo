@@ -71,11 +71,12 @@ impl TerminalManager {
     /// Lists every known terminal (live and exited), newest first.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let map = lock(&self.entries);
-        let mut out: Vec<TerminalInfo> = map
-            .values()
-            .map(|e| lock(&e.info).clone())
-            .collect();
-        out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+        let mut out: Vec<TerminalInfo> = map.values().map(|e| lock(&e.info).clone()).collect();
+        out.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         out
     }
 
