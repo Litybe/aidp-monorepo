@@ -12,6 +12,7 @@ export interface DaemonTerminal {
   kind: string
   provider: string
   claudeSessionId?: string | null
+  providerSessionId?: string | null
   alive: boolean
   exitCode?: number | null
   cols: number
@@ -37,6 +38,35 @@ export function useDaemonTerminals() {
     },
     refetchInterval: 5000,
     retry: false,
+  })
+}
+
+/** A past CLI session of any provider (`GET /external-sessions`). */
+export interface ProviderSession {
+  id: string
+  provider: string
+  cwd: string
+  firstPrompt: string
+  modified: string
+  gitBranch?: string | null
+}
+
+export function useProviderSessions() {
+  return useQuery({
+    queryKey: ['external-sessions'] as const,
+    queryFn: ({ signal }) => apiGet<ProviderSession[]>('/external-sessions', signal),
+    retry: false,
+  })
+}
+
+export function resumeProviderSession(session: ProviderSession) {
+  return apiSend<DaemonTerminal>('POST', '/terminals', {
+    cwd: session.cwd,
+    title: session.firstPrompt.slice(0, 60) || session.id,
+    kind: 'cli',
+    provider: session.provider,
+    providerSessionId: session.id,
+    resume: true,
   })
 }
 
