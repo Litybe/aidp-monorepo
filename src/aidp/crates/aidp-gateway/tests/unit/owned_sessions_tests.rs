@@ -16,7 +16,10 @@ fn listed(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn kept(listed: Vec<(String, String)>, owners: &HashSet<(String, String)>) -> Vec<(String, String)> {
+fn kept(
+    listed: Vec<(String, String)>,
+    owners: &HashSet<(String, String)>,
+) -> Vec<(String, String)> {
     keep_owners(listed, |id| id.as_str(), owners)
 }
 
