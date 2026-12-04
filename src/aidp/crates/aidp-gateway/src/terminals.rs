@@ -62,6 +62,9 @@ struct TermEntry {
     subs: Mutex<Vec<SyncSender<TermChunk>>>,
 }
 
+/// Scrollback replay, alive flag, exit code and the live chunk receiver of one terminal.
+pub type TerminalSubscription = (Vec<u8>, bool, Option<i32>, Receiver<TermChunk>);
+
 #[derive(Default)]
 pub struct TerminalManager {
     entries: Arc<Mutex<HashMap<String, Arc<TermEntry>>>>,
@@ -71,11 +74,12 @@ impl TerminalManager {
     /// Lists every known terminal (live and exited), newest first.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let map = lock(&self.entries);
-        let mut out: Vec<TerminalInfo> = map
-            .values()
-            .map(|e| lock(&e.info).clone())
-            .collect();
-        out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+        let mut out: Vec<TerminalInfo> = map.values().map(|e| lock(&e.info).clone()).collect();
+        out.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         out
     }
 
@@ -192,7 +196,7 @@ impl TerminalManager {
     }
 
     /// Atomically snapshots the scrollback ring and subscribes to future chunks.
-    pub fn subscribe(&self, id: &str) -> Option<(Vec<u8>, bool, Option<i32>, Receiver<TermChunk>)> {
+    pub fn subscribe(&self, id: &str) -> Option<TerminalSubscription> {
         let e = lock(&self.entries).get(id).cloned()?;
         let replay: Vec<u8> = lock(&e.ring).iter().copied().collect();
         let (alive, exit_code) = {
