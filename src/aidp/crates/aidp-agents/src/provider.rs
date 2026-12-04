@@ -9,6 +9,9 @@ use crate::models::constants::routing::GENERIC_QUOTA_MARKERS;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
+use crate::models::interactive_command::InteractiveCommand;
+use crate::models::interactive_request::InteractiveRequest;
+use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
@@ -68,14 +71,26 @@ pub trait AgentProvider: Send + Sync {
         Err(AgentError::UnsupportedControl)
     }
 
-    /// The sessions this provider stored outside the gateway for `project_path`, newest first.
-    fn list_external_sessions(&self, _project_path: &str) -> Vec<ExternalSession> {
+    /// The sessions this provider stored outside the gateway for `project_path`, newest first; `owned` are the registry rows of this provider only.
+    fn list_external_sessions(
+        &self,
+        _project_path: &str,
+        _owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
         Vec::new()
     }
 
-    /// Every interactive session this provider stored outside the gateway, newest first.
-    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+    /// Every interactive session this provider stored outside the gateway, newest first; `owned` are the registry rows of this provider only.
+    fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
         Vec::new()
+    }
+
+    /// The command that opens an interactive session of this provider, new or resumed.
+    fn interactive_command(
+        &self,
+        _request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
     }
 
     /// The executable a launch of this provider runs, resolved as a launch does.

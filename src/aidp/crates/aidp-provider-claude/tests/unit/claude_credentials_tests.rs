@@ -95,8 +95,8 @@ fn alias_identity_and_own_endpoint_behaviour() {
     let provider = alias(entry);
     assert_eq!(provider.id(), ALIAS_ID);
     assert_eq!(provider.display_name(), ALIAS_ID);
-    assert!(provider.list_all_external_sessions().is_empty());
-    assert!(provider.list_external_sessions(".").is_empty());
+    assert!(provider.list_all_external_sessions(&[]).is_empty());
+    assert!(provider.list_external_sessions(".", &[]).is_empty());
     assert!(provider.login_probe_command().is_none());
     let models_only = alias(ProviderEntry::default());
     assert!(models_only.login_probe_command().is_some());
