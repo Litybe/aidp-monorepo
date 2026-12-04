@@ -138,18 +138,15 @@ impl DaemonTerm {
 const NO_DAEMON: &str = "daemon injoignable : une session de fournisseur ne démarre que par le daemon (shell local seulement)";
 
 /// Body of `POST /terminals` for a provider tab: the daemon asks the provider for the command. A known
-/// session id is resumed, none starts a new session. `claude_args` are the Claude-only extra args.
-fn session_body(saved: &SavedTab, claude_args: &str) -> serde_json::Value {
+/// session id is resumed, none starts a new session. `extra_args` are appended by the daemon to the
+/// provider's command.
+fn session_body(saved: &SavedTab, extra_args: &str) -> serde_json::Value {
     let provider = if saved.provider.is_empty() {
         "claude"
     } else {
         &saved.provider
     };
-    let extra: Vec<&str> = if provider == "claude" {
-        claude_args.split_whitespace().collect()
-    } else {
-        Vec::new()
-    };
+    let extra: Vec<&str> = extra_args.split_whitespace().collect();
     serde_json::json!({
         "cwd": saved.cwd,
         "title": saved.title,
@@ -623,7 +620,17 @@ impl TerminalPage {
         let session = t.saved.kind == Kind::Claude;
         if let Some(client) = self.last_client.as_ref() {
             let body = if session {
-                session_body(&t.saved, &self.cfg.claude_args)
+                // The Claude args setting only fits a claude runner (an alias of it included).
+                let id = if t.saved.provider.is_empty() {
+                    "claude"
+                } else {
+                    &t.saved.provider
+                };
+                let claude = self
+                    .providers
+                    .iter()
+                    .any(|p| p.id == id && p.runner == provider::Runner::Claude);
+                session_body(&t.saved, if claude { &self.cfg.claude_args } else { "" })
             } else {
                 serde_json::json!({
                     "cwd": t.saved.cwd,
@@ -1189,7 +1196,6 @@ mod tests {
                     provider: String::new(),
                 },
             ],
-            ..Default::default()
         };
         let back: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         // Settings live in `cx.prefs()`; only the open tabs go to the file.
@@ -1207,7 +1213,7 @@ mod tests {
             claude_session_id: id.map(Into::into),
             provider: provider.into(),
         };
-        let b = session_body(&tab("antigravity", Some("s-1")), "--x");
+        let b = session_body(&tab("antigravity", Some("s-1")), "");
         assert_eq!(b["provider"], "antigravity");
         assert_eq!(b["providerSessionId"], "s-1");
         assert_eq!(b["resume"], true);
