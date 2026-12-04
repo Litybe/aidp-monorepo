@@ -13,7 +13,9 @@ const QUERY: &str = "SELECT conversation_id, title, preview, last_modified_time,
 
 /// The summaries database under `home`.
 pub fn database_path(home: &Path) -> PathBuf {
-    DATABASE_PARTS.iter().fold(home.to_path_buf(), |p, part| p.join(part))
+    DATABASE_PARTS
+        .iter()
+        .fold(home.to_path_buf(), |p, part| p.join(part))
 }
 
 /// Every conversation, newest first; a missing or unreadable file gives an empty list.
