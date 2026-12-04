@@ -16,6 +16,7 @@ use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
 use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
+use crate::models::token_usage::TokenUsage;
 use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
@@ -147,6 +148,17 @@ pub trait AgentProvider: Send + Sync {
     /// Configures the CLI's voice dictation (writes files under the user home); `AgentError::Config` when it would overwrite a choice of the user.
     fn setup_voice(&self) -> Result<VoiceSetupReport, AgentError> {
         Err(AgentError::UnsupportedControl)
+    }
+
+    /// The cost in USD of `usage` on `model`, which the provider owns: `reported` is the cost the
+    /// agent itself announced, if any. `None` when the provider cannot tell.
+    fn cost_usd(
+        &self,
+        _model: Option<&str>,
+        _usage: &TokenUsage,
+        _reported: Option<f64>,
+    ) -> Option<f64> {
+        None
     }
 
     /// Runs one prompt to completion and returns the reply text.

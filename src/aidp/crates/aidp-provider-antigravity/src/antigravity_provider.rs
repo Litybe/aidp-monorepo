@@ -70,6 +70,16 @@ impl AgentProvider for AntigravityProvider {
         DISPLAY_NAME.to_string()
     }
 
+    /// Tokens at the entry's `prices`; a model the entry does not list is unknown, not free.
+    fn cost_usd(
+        &self,
+        model: Option<&str>,
+        usage: &aidp_agents::TokenUsage,
+        _reported: Option<f64>,
+    ) -> Option<f64> {
+        aidp_agents::priced_by_entry(&self.entry.prices, model, usage)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             native_skills: false,
