@@ -12,7 +12,7 @@ use crate::cx::Cx;
 use crate::nav::SessionRequest;
 use crate::theme;
 use crate::ui::{self, Tone};
-use egui::{Rect, RichText, Vec2};
+use egui::{pos2, vec2, Pos2, Rect, RichText, Vec2};
 use pty::Pty;
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,15 @@ impl Layout {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+/// Window of a detached tab: outer position (points, screen space; `None` lets the OS place it) and inner size.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct TabWin {
+    pub pos: Option<[f32; 2]>,
+    pub size: [f32; 2],
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SavedTab {
     pub cwd: String,
@@ -60,6 +68,8 @@ pub struct SavedTab {
     pub claude_session_id: Option<String>,
     /// Provider id (`~/.aidp/config.json`); empty = Claude.
     pub provider: String,
+    /// Set while the tab lives in its own OS window instead of the strip.
+    pub detached: Option<TabWin>,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -110,6 +120,34 @@ struct Tab {
     wait: Option<(String, std::time::Instant)>,
     /// Spawn time, until the first output is logged.
     spawned: Option<std::time::Instant>,
+    win: WinState,
+}
+
+/// Runtime state of a detached tab's window (not saved).
+#[derive(Default)]
+struct WinState {
+    /// Position already checked against the desktop (restored windows start unchecked).
+    checked: bool,
+    /// Title last sent to the OS window.
+    title: String,
+}
+
+/// What opening session `id` does: show its tab in the strip, or focus its window.
+#[derive(Debug, PartialEq)]
+enum Resume {
+    Show(usize),
+    Focus(usize),
+}
+
+fn resume(tabs: &[Tab], id: &str) -> Option<Resume> {
+    let i = tabs
+        .iter()
+        .position(|t| t.saved.claude_session_id.as_deref() == Some(id))?;
+    Some(if tabs[i].is_detached() {
+        Resume::Focus(i)
+    } else {
+        Resume::Show(i)
+    })
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -172,7 +210,23 @@ impl Tab {
             err: None,
             wait: None,
             spawned: None,
+            win: WinState::default(),
         }
+    }
+    fn is_detached(&self) -> bool {
+        self.saved.detached.is_some()
+    }
+    /// The terminal (`pty`) stays in the tab; only the place it is drawn changes.
+    fn detach(&mut self, w: TabWin) {
+        self.saved.detached = Some(w);
+        self.win = WinState {
+            checked: true,
+            ..Default::default()
+        };
+    }
+    fn attach(&mut self) {
+        self.saved.detached = None;
+        self.win = WinState::default();
     }
     fn alive(&self) -> bool {
         self.pty
@@ -241,7 +295,19 @@ pub struct TerminalPage {
     provider: String,
     last_client: Option<crate::api::client::Client>,
     closed_remote: std::collections::HashSet<String>,
+    /// Strip tab being dragged, and the last pointer position of the drag (screen space).
+    drag: Option<u64>,
+    drag_at: Option<Pos2>,
+    /// Size of the terminal area last drawn: the size of a new detached window.
+    area: Vec2,
+    /// Detached tab whose window must come to the front.
+    focus_win: Option<u64>,
+    /// Detached windows saved by an earlier run, waiting for their daemon terminal (`PREF_DETACHED`).
+    restore: Vec<SavedTab>,
+    saved_win: String,
 }
+
+const PREF_DETACHED: &str = "sessions/detached";
 
 impl TerminalPage {
     pub fn new(slot: u32) -> Self {
@@ -264,6 +330,12 @@ impl TerminalPage {
             provider: "claude".into(),
             last_client: None,
             closed_remote: Default::default(),
+            drag: None,
+            drag_at: None,
+            area: vec2(900.0, 600.0),
+            focus_win: None,
+            restore: Vec::new(),
+            saved_win: String::new(),
         }
     }
 
@@ -337,6 +409,7 @@ impl TerminalPage {
         self.last_client = Some(cx.client.clone());
         if self.inited || !self.tabs.is_empty() {
             self.poll(cx);
+            self.show_detached(cx);
         }
     }
 
@@ -364,9 +437,19 @@ impl TerminalPage {
             self.spawn(ctx, &mut t);
             self.tabs.insert(i, t);
         }
-        self.active = tab_id;
-        self.grab = true;
+        self.show_tab(i);
         true
+    }
+
+    /// Brings tab `i` forward: its window when detached, else the strip.
+    fn show_tab(&mut self, i: usize) {
+        let id = self.tabs[i].id;
+        if self.tabs[i].is_detached() {
+            self.focus_win = Some(id);
+        } else {
+            self.active = id;
+            self.grab = true;
+        }
     }
 
     /// Closes tab `tab_id` (after confirmation when its process is alive).
@@ -378,13 +461,10 @@ impl TerminalPage {
         }
     }
 
-    /// Shows the tab already holding session `id` (restarting it if its process ended); false when none.
+    /// Shows the tab already holding session `id` (restarting it if its process ended), or focuses its window
+    /// when detached; false when none.
     pub fn activate_resume(&mut self, ctx: &egui::Context, id: &str) -> bool {
-        let Some(i) = self
-            .tabs
-            .iter()
-            .position(|t| t.saved.claude_session_id.as_deref() == Some(id))
-        else {
+        let Some(Resume::Show(i) | Resume::Focus(i)) = resume(&self.tabs, id) else {
             return false;
         };
         if self.tabs[i].dead() {
@@ -392,8 +472,7 @@ impl TerminalPage {
             self.spawn(ctx, &mut t);
             self.tabs.insert(i, t);
         }
-        self.active = self.tabs[i].id;
-        self.grab = true;
+        self.show_tab(i);
         true
     }
 
@@ -419,9 +498,12 @@ impl TerminalPage {
         self.sync_prefs(cx);
         if !self.tabs.is_empty() {
             self.tab_strip(ui, cx);
+            self.track_drag(ui.ctx());
         }
         self.panes(ui, cx);
-        self.confirm(cx);
+        if !self.confirm_detached() {
+            self.confirm(cx.ctx);
+        }
     }
 
     /// Reattaches to live daemon-hosted terminals so closing AIDP Desk never loses running sessions.
@@ -461,38 +543,42 @@ impl TerminalPage {
             );
             let id = self.next;
             self.next += 1;
+            let sid: Option<String> = dt.session_id().map(Into::into);
+            let detached = sid
+                .as_ref()
+                .and_then(|s| {
+                    self.restore
+                        .iter()
+                        .position(|r| r.claude_session_id.as_ref() == Some(s))
+                })
+                .and_then(|i| self.restore.remove(i).detached);
             self.tabs.push(Tab {
                 id,
                 saved: SavedTab {
                     cwd: dt.cwd.clone(),
                     kind,
                     title: dt.title.clone(),
-                    claude_session_id: dt.session_id().map(Into::into),
+                    claude_session_id: sid,
                     provider: dt.provider.clone(),
+                    detached,
                 },
                 pty: Some(pty),
                 remote_id: Some(dt.id.clone()),
                 err: None,
                 wait: None,
                 spawned: None,
+                win: WinState::default(),
             });
-            if self.active == 0 {
+            if self.active == 0 && detached.is_none() {
                 self.active = id;
             }
         }
-    }
-
-    /// Launches the active session or shell in an independent OS terminal window (`wt.exe` / PowerShell).
-    pub fn open_active_external(&self, cx: &mut Cx) {
-        let active = self.tabs.iter().find(|t| t.id == self.active);
-        let cwd = active
-            .map(|t| t.saved.cwd.clone())
-            .filter(|c| !c.is_empty())
-            .unwrap_or_else(|| self.default_cwd(cx));
-        // Only the daemon builds a provider command: an external window opens a plain shell in the folder.
-        if let Err(e) = pty::spawn_external(&cwd, None) {
-            cx.toasts.err(&format!("Terminal externe impossible : {e}"));
-        }
+        // Saved windows of sessions that no longer run are forgotten.
+        self.restore.retain(|r| {
+            list.0
+                .iter()
+                .any(|dt| dt.alive && dt.session_id() == r.claude_session_id.as_deref())
+        });
     }
 }
 
@@ -534,6 +620,7 @@ impl TerminalPage {
             },
             claude_session_id: None,
             provider: if claude { String::new() } else { p },
+            detached: None,
         }
     }
 
@@ -559,6 +646,7 @@ impl TerminalPage {
                 title: title.into(),
                 claude_session_id: Some(session_id.into()),
                 provider: if provider == "claude" { "" } else { provider }.into(),
+                detached: None,
             },
         );
     }
@@ -572,6 +660,7 @@ impl TerminalPage {
                 title: "Shell".into(),
                 claude_session_id: None,
                 provider: String::new(),
+                detached: None,
             },
         );
     }
@@ -585,6 +674,7 @@ impl TerminalPage {
             err: None,
             wait: None,
             spawned: None,
+            win: WinState::default(),
         };
         self.next += 1;
         self.spawn(ctx, &mut t);
@@ -601,6 +691,7 @@ impl TerminalPage {
             err: None,
             wait: Some((action, std::time::Instant::now())),
             spawned: None,
+            win: WinState::default(),
         };
         self.next += 1;
         self.push_active(t);
@@ -707,7 +798,12 @@ impl TerminalPage {
             }
         }
         if self.active == id {
-            self.active = self.tabs.last().map_or(0, |t| t.id);
+            self.active = self
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| !t.is_detached())
+                .map_or(0, |t| t.id);
             self.grab = true;
         }
     }
@@ -750,6 +846,10 @@ impl TerminalPage {
             }
             if let Some(a) = p.get("terminal/claudeArgs") {
                 self.cfg.claude_args = a.into();
+            }
+            if let Some(d) = p.get(PREF_DETACHED) {
+                self.restore = serde_json::from_str(d).unwrap_or_default();
+                self.saved_win = d.into();
             }
         }
     }
@@ -883,7 +983,7 @@ impl TerminalPage {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for t in &self.tabs {
+                    for t in self.tabs.iter().filter(|t| !t.is_detached()) {
                         let tone = match (t.alive(), t.exit()) {
                             _ if t.wait.is_some() => Tone::Warn,
                             (true, _) => Tone::Ok,
@@ -915,8 +1015,10 @@ impl TerminalPage {
                         job.wrap.break_anywhere = true;
                         let tg = ui.fonts(|f| f.layout_job(job));
                         let tw = tg.size().x;
-                        let (rect, r) = ui
-                            .allocate_exact_size(egui::vec2(tw + 56.0, 30.0), egui::Sense::click());
+                        let (rect, r) = ui.allocate_exact_size(
+                            egui::vec2(tw + 56.0, 30.0),
+                            egui::Sense::click_and_drag(),
+                        );
                         let fill = if selected {
                             th.canvas
                         } else if r.hovered() {
@@ -971,11 +1073,14 @@ impl TerminalPage {
                             self.active = t.id;
                             self.grab = true;
                         }
+                        if r.drag_started_by(egui::PointerButton::Primary) && !xresp.hovered() {
+                            self.drag = Some(t.id);
+                        }
                         if r.double_clicked() {
                             self.rename = Some((t.id, t.saved.title.clone()));
                         }
                         r.on_hover_text(format!(
-                            "{}\n{}\nDouble-clic : renommer",
+                            "{}\n{}\nDouble-clic : renommer. Glisser hors de la fenêtre : détacher",
                             t.saved.title, t.saved.cwd
                         ));
                     }
@@ -1008,31 +1113,29 @@ impl TerminalPage {
         }
     }
 
-    fn confirm(&mut self, cx: &mut Cx) {
+    fn confirm(&mut self, ctx: &egui::Context) {
         let Some(id) = self.confirm_close else { return };
-        let mut answer = None;
-        let esc = ui::modal(cx.ctx, "term_close", "Fermer le terminal ?", |ui| {
-            ui.label("Le processus est encore actif : il sera arrêté.");
-            ui.horizontal(|ui| {
-                if ui.button("Fermer").clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("Annuler").clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
+        self.answer_close(id, ask_close(ctx));
+    }
+
+    /// `Some(true)` closes tab `id`; any answer (Esc included) ends the question.
+    fn answer_close(&mut self, id: u64, answer: Option<bool>) {
         if answer == Some(true) {
             self.close(id);
         }
-        if answer.is_some() || esc {
+        if answer.is_some() {
             self.confirm_close = None;
         }
     }
 
     fn panes(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let full = ui.available_rect_before_wrap();
-        if self.tabs.is_empty() {
+        self.area = full.size();
+        // Detached tabs are drawn in their own window.
+        let vis: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| !self.tabs[i].is_detached())
+            .collect();
+        if vis.is_empty() {
             ui.allocate_rect(full, egui::Sense::hover());
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
@@ -1042,10 +1145,9 @@ impl TerminalPage {
         }
         ui.allocate_rect(full, egui::Sense::hover());
         let n = self.cfg.layout.n();
-        let idx = self
-            .tabs
+        let idx = vis
             .iter()
-            .position(|t| t.id == self.active)
+            .position(|&i| self.tabs[i].id == self.active)
             .unwrap_or(0);
         let first = idx / n * n;
         let (cols, rows) = match n {
@@ -1060,7 +1162,7 @@ impl TerminalPage {
         );
         let mut act = None;
         let mut restart = None;
-        for k in 0..n.min(self.tabs.len() - first) {
+        for k in 0..n.min(vis.len() - first) {
             let rect = Rect::from_min_size(
                 full.min
                     + Vec2::new(
@@ -1069,73 +1171,15 @@ impl TerminalPage {
                     ),
                 cell,
             );
-            let t = &mut self.tabs[first + k];
+            let at = vis[first + k];
+            let t = &mut self.tabs[at];
             let focused = t.id == self.active;
-            let mut body = rect;
-            if t.dead() {
-                let err_msg = t.err.as_ref().map(|e| format!("Échec du lancement : {e}"));
-                let err_w = (rect.width() - 110.0).max(60.0);
-                let bar_h = err_msg.as_ref().map_or(26.0, |m| {
-                    let g = ui.fonts(|f| {
-                        f.layout(
-                            m.clone(),
-                            egui::TextStyle::Body.resolve(ui.style()),
-                            egui::Color32::WHITE,
-                            err_w,
-                        )
-                    });
-                    (g.size().y + 8.0).max(26.0)
-                });
-                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), bar_h));
-                body.min.y += bar_h;
-                let mut b = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(bar)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                match (&t.err, t.exit()) {
-                    (Some(_), _) => {
-                        let msg = err_msg.as_deref().unwrap_or_default();
-                        b.scope(|b| {
-                            b.set_max_width(err_w);
-                            b.add(
-                                egui::Label::new(RichText::new(msg).color(Tone::Danger.color()))
-                                    .wrap(),
-                            );
-                        });
-                    }
-                    (_, Some(c)) => {
-                        let tone = if c == 0 { Tone::Muted } else { Tone::Danger };
-                        b.label("Terminé, ");
-                        if b.link(RichText::new(format!("code {c}")).color(tone.color()))
-                            .on_hover_text("Copier")
-                            .clicked()
-                        {
-                            cx.ctx.copy_text(format!("code {c}"));
-                        }
-                    }
-                    _ => {
-                        b.label("Terminé");
-                    }
-                }
-                if b.button("Relancer").clicked() {
-                    restart = Some(first + k);
-                }
+            let (clicked, relaunch) = tab_body(ui, cx.ctx, t, rect, focused, focused && self.grab);
+            if clicked {
+                act = Some(t.id);
             }
-            ui.painter().rect_filled(body, 0.0, theme::get().canvas);
-            if t.wait.is_some() {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(body.height() / 3.0);
-                        ui.spinner();
-                        ui.label("Préparation du worktree…");
-                    });
-                });
-            }
-            if let Some(p) = t.pty.as_mut() {
-                if p.show(ui, body.shrink(8.0), focused, focused && self.grab) {
-                    act = Some(t.id);
-                }
+            if relaunch {
+                restart = Some(at);
             }
             if focused && n > 1 {
                 ui.painter().rect_stroke(
@@ -1159,12 +1203,289 @@ impl TerminalPage {
             self.active = id;
         }
         if let Some(i) = restart {
-            let mut t = self.tabs.remove(i);
-            self.spawn(cx.ctx, &mut t);
-            self.tabs.insert(i, t);
+            self.restart(cx.ctx, i);
             self.grab = true;
         }
     }
+
+    fn restart(&mut self, ctx: &egui::Context, i: usize) {
+        let mut t = self.tabs.remove(i);
+        self.spawn(ctx, &mut t);
+        self.tabs.insert(i, t);
+    }
+
+    /// Follows a strip tab drag in screen space; released outside the main window, the tab leaves for its own window.
+    fn track_drag(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.drag else { return };
+        let (released, down) = ctx.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
+        if let Some(g) = crate::panes::screen_pos(ctx) {
+            self.drag_at = Some(g);
+        }
+        if !released && down {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            return;
+        }
+        self.drag = None;
+        let main = ctx.input(|i| i.viewport().inner_rect);
+        if let (true, Some(g), Some(m)) = (released, self.drag_at, main) {
+            if !m.contains(g) {
+                self.detach(id, g);
+            }
+        }
+    }
+
+    /// Moves tab `id` into its own window at screen position `at`; its terminal is not restarted.
+    fn detach(&mut self, id: u64, at: Pos2) {
+        let size = self.area.max(vec2(380.0, 300.0));
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        t.detach(TabWin {
+            pos: Some([at.x, at.y]),
+            size: [size.x, size.y],
+        });
+        if self.active == id {
+            self.active = self
+                .tabs
+                .iter()
+                .find(|t| !t.is_detached())
+                .map_or(0, |t| t.id);
+            self.grab = true;
+        }
+    }
+
+    /// Puts tab `id` back in the strip and shows it.
+    fn reattach(&mut self, id: u64) {
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.attach();
+            self.active = id;
+            self.grab = true;
+        }
+    }
+
+    /// The close confirmation concerns a detached tab: `show_detached` asks it, whatever page is shown.
+    fn confirm_detached(&self) -> bool {
+        self.confirm_close
+            .is_some_and(|id| self.tabs.iter().any(|t| t.id == id && t.is_detached()))
+    }
+
+    /// One OS window (egui viewport) per detached tab. The tab, its terminal included, stays in `self.tabs`: the same
+    /// `Pty` is drawn there instead of in the strip, so nothing restarts and the scrollback is kept. The X of the window
+    /// puts the tab back in the strip; without multi-viewport egui embeds the window, so it goes back at once.
+    /// Runs from the background tick: windows live whether or not the Sessions page is shown.
+    fn show_detached(&mut self, cx: &mut Cx) {
+        let ctx = cx.ctx.clone();
+        let focus = self.focus_win.take();
+        let near = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min + vec2(40.0, 40.0));
+        let (mut back, mut close, mut redo) = (Vec::new(), Vec::new(), Vec::new());
+        let ask = self.confirm_close;
+        let mut answer = None;
+        for i in 0..self.tabs.len() {
+            let t = &mut self.tabs[i];
+            let Some(mut w) = t.saved.detached else {
+                continue;
+            };
+            if !t.win.checked {
+                t.win.checked = true;
+                if w.pos.is_some_and(|p| {
+                    !crate::panes::on_screen(pos2(p[0], p[1]), ctx.pixels_per_point())
+                }) {
+                    w.pos = near.map(|p| [p.x, p.y]);
+                    t.saved.detached = Some(w);
+                }
+            }
+            let title = t.saved.title.clone();
+            let retitle = std::mem::replace(&mut t.win.title, title.clone()) != title;
+            let mut b = egui::ViewportBuilder::default()
+                .with_title(title.clone())
+                .with_inner_size(w.size)
+                .with_min_inner_size([320.0, 200.0]);
+            if let Some(p) = w.pos {
+                b = b.with_position(pos2(p[0], p[1]));
+            }
+            // Stable across tab ids (a pane absorbing tabs renumbers them): the daemon terminal, else the session.
+            let key = t
+                .remote_id
+                .clone()
+                .or_else(|| t.saved.claude_session_id.clone())
+                .unwrap_or_else(|| format!("tab{}", t.id));
+            let vid = egui::ViewportId::from_hash_of(("aidp-term", key));
+            if focus == Some(t.id) {
+                ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+            }
+            let grab = retitle || focus == Some(t.id);
+            ctx.show_viewport_immediate(vid, b, |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    back.push(t.id);
+                    return;
+                }
+                let info = ctx.input(|i| i.viewport().clone());
+                if info.close_requested() {
+                    back.push(t.id);
+                    return;
+                }
+                if let (Some(o), Some(r)) = (info.outer_rect, info.inner_rect) {
+                    t.saved.detached = Some(TabWin {
+                        pos: Some([o.min.x, o.min.y]),
+                        size: [r.width(), r.height()],
+                    });
+                }
+                if retitle {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                }
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(theme::get().canvas))
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&title).color(theme::get().ink_muted));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui::ghost_button(ui, "Fermer la session").clicked() {
+                                        close.push(t.id);
+                                    }
+                                },
+                            );
+                        });
+                        let rect = ui.available_rect_before_wrap();
+                        let (_, relaunch) = tab_body(ui, ctx, t, rect, true, grab);
+                        if relaunch {
+                            redo.push(t.id);
+                        }
+                        ui.advance_cursor_after_rect(rect);
+                    });
+                // The question appears in the window that asked it.
+                if ask == Some(t.id) {
+                    answer = Some((t.id, ask_close(ctx)));
+                }
+            });
+        }
+        for id in redo {
+            if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                self.restart(&ctx, i);
+            }
+        }
+        for id in close {
+            self.request_close_tab(id);
+        }
+        for id in back {
+            self.reattach(id);
+        }
+        if let Some((id, a)) = answer {
+            self.answer_close(id, a);
+        }
+        self.persist(cx);
+    }
+
+    /// Detached windows of sessions, kept in the prefs so the next run puts them back where they were.
+    fn persist(&mut self, cx: &mut Cx) {
+        let list: Vec<&SavedTab> = self
+            .tabs
+            .iter()
+            .map(|t| &t.saved)
+            .filter(|s| s.detached.is_some() && s.claude_session_id.is_some())
+            .chain(self.restore.iter())
+            .collect();
+        let s = serde_json::to_string(&list).unwrap_or_default();
+        if s != self.saved_win {
+            cx.prefs().set(PREF_DETACHED, &s);
+            self.saved_win = s;
+        }
+    }
+}
+
+/// The "close the terminal?" modal in `ctx`'s window: `Some(true)` to close, `Some(false)` to keep.
+fn ask_close(ctx: &egui::Context) -> Option<bool> {
+    let mut answer = None;
+    let esc = ui::modal(ctx, "term_close", "Fermer le terminal ?", |ui| {
+        ui.label("Le processus est encore actif : il sera arrêté.");
+        ui.horizontal(|ui| {
+            if ui.button("Fermer").clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Annuler").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    answer.or(esc.then_some(false))
+}
+
+/// Draws tab `t` in `rect`: dead / error bar, worktree wait, terminal. Returns (clicked, relaunch asked).
+fn tab_body(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    t: &mut Tab,
+    rect: Rect,
+    focused: bool,
+    grab: bool,
+) -> (bool, bool) {
+    let mut body = rect;
+    let mut relaunch = false;
+    if t.dead() {
+        let err_msg = t.err.as_ref().map(|e| format!("Échec du lancement : {e}"));
+        let err_w = (rect.width() - 110.0).max(60.0);
+        let bar_h = err_msg.as_ref().map_or(26.0, |m| {
+            let g = ui.fonts(|f| {
+                f.layout(
+                    m.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    egui::Color32::WHITE,
+                    err_w,
+                )
+            });
+            (g.size().y + 8.0).max(26.0)
+        });
+        let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), bar_h));
+        body.min.y += bar_h;
+        let mut b = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bar)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        match (&t.err, t.exit()) {
+            (Some(_), _) => {
+                let msg = err_msg.as_deref().unwrap_or_default();
+                b.scope(|b| {
+                    b.set_max_width(err_w);
+                    b.add(egui::Label::new(RichText::new(msg).color(Tone::Danger.color())).wrap());
+                });
+            }
+            (_, Some(c)) => {
+                let tone = if c == 0 { Tone::Muted } else { Tone::Danger };
+                b.label("Terminé, ");
+                if b.link(RichText::new(format!("code {c}")).color(tone.color()))
+                    .on_hover_text("Copier")
+                    .clicked()
+                {
+                    ctx.copy_text(format!("code {c}"));
+                }
+            }
+            _ => {
+                b.label("Terminé");
+            }
+        }
+        if b.button("Relancer").clicked() {
+            relaunch = true;
+        }
+    }
+    ui.painter().rect_filled(body, 0.0, theme::get().canvas);
+    if t.wait.is_some() {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(body.height() / 3.0);
+                ui.spinner();
+                ui.label("Préparation du worktree…");
+            });
+        });
+    }
+    let mut clicked = false;
+    if let Some(p) = t.pty.as_mut() {
+        clicked = p.show(ui, body.shrink(8.0), focused, grab);
+    }
+    (clicked, relaunch)
 }
 
 /// Longest tab title before it is elided.
@@ -1187,6 +1508,10 @@ mod tests {
                     title: "A".into(),
                     claude_session_id: Some("abc-1".into()),
                     provider: String::new(),
+                    detached: Some(TabWin {
+                        pos: Some([10.0, 20.0]),
+                        size: [800.0, 500.0],
+                    }),
                 },
                 SavedTab {
                     cwd: "D:/q".into(),
@@ -1194,6 +1519,7 @@ mod tests {
                     title: "Shell".into(),
                     claude_session_id: None,
                     provider: String::new(),
+                    detached: None,
                 },
             ],
         };
@@ -1212,6 +1538,7 @@ mod tests {
             title: "t".into(),
             claude_session_id: id.map(Into::into),
             provider: provider.into(),
+            detached: None,
         };
         let b = session_body(&tab("antigravity", Some("s-1")), "");
         assert_eq!(b["provider"], "antigravity");
@@ -1224,6 +1551,53 @@ mod tests {
         assert!(n["providerSessionId"].is_null());
         assert_eq!(n["resume"], false);
         assert_eq!(n["args"], serde_json::json!(["--x", "--y"]));
+    }
+
+    fn tab(id: u64, session: &str) -> Tab {
+        let mut t = Tab::blank();
+        t.id = id;
+        t.saved.claude_session_id = Some(session.into());
+        t
+    }
+
+    const WIN: TabWin = TabWin {
+        pos: Some([5.0, 6.0]),
+        size: [700.0, 400.0],
+    };
+
+    #[test]
+    fn detach_marks_the_tab_and_attach_restores_it() {
+        let mut t = tab(1, "s");
+        t.saved.title = "A".into();
+        t.detach(WIN);
+        assert!(t.is_detached());
+        assert_eq!(t.saved.detached, Some(WIN));
+        assert_eq!(t.saved.title, "A");
+        t.attach();
+        assert!(!t.is_detached());
+    }
+
+    #[test]
+    fn opening_a_detached_session_focuses_its_window() {
+        let mut tabs = vec![tab(1, "a"), tab(2, "b")];
+        assert_eq!(resume(&tabs, "b"), Some(Resume::Show(1)));
+        tabs[1].detach(WIN);
+        assert_eq!(resume(&tabs, "b"), Some(Resume::Focus(1)));
+        assert_eq!(resume(&tabs, "none"), None);
+        tabs[1].attach();
+        assert_eq!(resume(&tabs, "b"), Some(Resume::Show(1)));
+    }
+
+    #[test]
+    fn saved_tabs_keep_their_window_and_old_files_load() {
+        let mut s = tab(1, "s").saved;
+        s.detached = Some(WIN);
+        let back: SavedTab = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        let old: SavedTab =
+            serde_json::from_str(r#"{"cwd":"D:/p","kind":"shell","title":"t"}"#).unwrap();
+        assert_eq!(old.detached, None);
+        assert_eq!(old.title, "t");
     }
 
     #[test]
