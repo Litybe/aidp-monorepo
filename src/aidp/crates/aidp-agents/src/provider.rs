@@ -9,9 +9,14 @@ use crate::models::constants::routing::GENERIC_QUOTA_MARKERS;
 use crate::models::enums::agent_error::AgentError;
 use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
+use crate::models::interactive_command::InteractiveCommand;
+use crate::models::interactive_request::InteractiveRequest;
+use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
+use crate::models::token_usage::TokenUsage;
+use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
 use crate::routing::has_quota_marker;
 
 /// A backend able to run one agent and stream its events.
@@ -68,14 +73,26 @@ pub trait AgentProvider: Send + Sync {
         Err(AgentError::UnsupportedControl)
     }
 
-    /// The sessions this provider stored outside the gateway for `project_path`, newest first.
-    fn list_external_sessions(&self, _project_path: &str) -> Vec<ExternalSession> {
+    /// The sessions this provider stored outside the gateway for `project_path`, newest first; `owned` are the registry rows of this provider only.
+    fn list_external_sessions(
+        &self,
+        _project_path: &str,
+        _owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
         Vec::new()
     }
 
-    /// Every interactive session this provider stored outside the gateway, newest first.
-    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
+    /// Every interactive session this provider stored outside the gateway, newest first; `owned` are the registry rows of this provider only.
+    fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
         Vec::new()
+    }
+
+    /// The command that opens an interactive session of this provider, new or resumed.
+    fn interactive_command(
+        &self,
+        _request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        Err(AgentError::Unsupported(self.id().to_string()))
     }
 
     /// The executable a launch of this provider runs, resolved as a launch does.
@@ -121,6 +138,28 @@ pub trait AgentProvider: Send + Sync {
     /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
     fn quota(&self) -> Option<QuotaReport> {
         None
+    }
+
+    /// The native voice dictation of this provider's CLI; `None` when it has none.
+    fn voice(&self) -> Option<VoiceSupport> {
+        None
+    }
+
+    /// Configures the CLI's voice dictation (writes files under the user home); `AgentError::Config` when it would overwrite a choice of the user.
+    fn setup_voice(&self) -> Result<VoiceSetupReport, AgentError> {
+        Err(AgentError::UnsupportedControl)
+    }
+
+    /// The cost in USD of `usage` on `model`, which the provider owns: `reported` is the cost the
+    /// agent itself announced, if any. `None` when the provider cannot tell. By default a provider that
+    /// prices nothing itself keeps the cost its agent announced.
+    fn cost_usd(
+        &self,
+        _model: Option<&str>,
+        _usage: &TokenUsage,
+        reported: Option<f64>,
+    ) -> Option<f64> {
+        reported
     }
 
     /// Runs one prompt to completion and returns the reply text.

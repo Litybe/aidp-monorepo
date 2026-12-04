@@ -171,3 +171,51 @@ fn antigravity_quota_failures_are_recognised() {
     assert!(!provider.is_quota_failure("tool call failed: no such file"));
     assert!(!provider.is_quota_failure("explain the quota system"));
 }
+
+fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::InteractiveRequest {
+    aidp_agents::InteractiveRequest {
+        cwd: "/work".to_string(),
+        session_id: session_id.map(str::to_string),
+        resume,
+        extra_args: vec!["--x".to_string()],
+    }
+}
+
+/// A resumed conversation passes `--conversation <id>`; a new one passes nothing of its own.
+#[test]
+fn interactive_command_resumes_with_the_conversation_flag() {
+    let provider = provider();
+    let resumed = provider
+        .interactive_command(&interactive(Some("abc-1"), true))
+        .unwrap();
+    assert_eq!(resumed.args, ["--conversation", "abc-1", "--x"]);
+    let new = provider
+        .interactive_command(&interactive(Some("abc-1"), false))
+        .unwrap();
+    assert_eq!(new.args, ["--x"]);
+    assert_eq!(new.session_id, None);
+    assert_eq!(resumed.session_id.as_deref(), Some("abc-1"));
+    assert!(provider
+        .interactive_command(&interactive(Some("a b;"), true))
+        .is_err());
+}
+
+/// Tokens are priced with the entry's `prices`; a model it does not list has no cost at all.
+#[test]
+fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
+    let entry: ProviderEntry =
+        serde_json::from_str(r#"{"prices":{"pro":{"input":1.0,"output":4.0}}}"#).unwrap();
+    let usage = aidp_agents::TokenUsage {
+        input: 1_000_000,
+        output: 500_000,
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("pro"), &usage, None),
+        Some(3.0)
+    );
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("flash"), &usage, None),
+        None
+    );
+}

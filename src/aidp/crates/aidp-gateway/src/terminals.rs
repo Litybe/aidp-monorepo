@@ -12,6 +12,9 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+/// Scrollback replay, alive flag, exit code and the live chunk receiver of one terminal.
+pub type Subscription = (Vec<u8>, bool, Option<i32>, Receiver<TermChunk>);
+
 const SCROLLBACK_CAP: usize = 256 * 1024;
 const SUB_CAP: usize = 128;
 const READ_BUF: usize = 4096;
@@ -24,6 +27,8 @@ pub struct TerminalInfo {
     pub cwd: String,
     pub kind: String,
     pub provider: String,
+    pub provider_session_id: Option<String>,
+    /// The same id as `provider_session_id`, kept for clients that predate it.
     pub claude_session_id: Option<String>,
     pub alive: bool,
     pub exit_code: Option<i32>,
@@ -39,7 +44,11 @@ pub struct StartTerminalRequest {
     pub title: String,
     pub kind: String,
     pub provider: String,
+    /// The session to open: resumed when `resume`, else the id of the new one.
+    pub provider_session_id: Option<String>,
+    /// Legacy name of `provider_session_id`; still read.
     pub claude_session_id: Option<String>,
+    pub resume: bool,
     pub program: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
@@ -61,9 +70,6 @@ struct TermEntry {
     ring: Mutex<VecDeque<u8>>,
     subs: Mutex<Vec<SyncSender<TermChunk>>>,
 }
-
-/// Scrollback replay, alive flag, exit code and the live chunk receiver of one terminal.
-pub type TerminalSubscription = (Vec<u8>, bool, Option<i32>, Receiver<TermChunk>);
 
 #[derive(Default)]
 pub struct TerminalManager {
@@ -118,6 +124,7 @@ impl TerminalManager {
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
 
+        let session_id = req.provider_session_id.or(req.claude_session_id);
         let id = format!("term-{}", uuid::Uuid::new_v4());
         let info = TerminalInfo {
             id: id.clone(),
@@ -133,7 +140,8 @@ impl TerminalManager {
                 req.kind
             },
             provider: req.provider,
-            claude_session_id: req.claude_session_id,
+            provider_session_id: session_id.clone(),
+            claude_session_id: session_id,
             alive: true,
             exit_code: None,
             cols,
@@ -196,7 +204,7 @@ impl TerminalManager {
     }
 
     /// Atomically snapshots the scrollback ring and subscribes to future chunks.
-    pub fn subscribe(&self, id: &str) -> Option<TerminalSubscription> {
+    pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let e = lock(&self.entries).get(id).cloned()?;
         let replay: Vec<u8> = lock(&e.ring).iter().copied().collect();
         let (alive, exit_code) = {

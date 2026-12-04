@@ -128,6 +128,8 @@ pub enum SessionRequest {
     Shell { input: Option<String> },
     Resume {
         cwd: String,
+        /// Provider that owns the session; empty = Claude.
+        provider: String,
         id: String,
         title: String,
     },

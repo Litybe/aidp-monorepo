@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use aidp_agents::{ProviderRunner, UnenforcedRules};
+use aidp_agents::{ProviderRunner, UnenforcedRules, VoiceSupport};
 use serde::Serialize;
 
 use super::provider_env_from_view::ProviderEnvFromView;
@@ -24,4 +24,6 @@ pub struct ProviderView {
     pub version: Option<String>,
     pub cooldown_until: Option<String>,
     pub unavailable_reason: Option<String>,
+    /// The provider's native voice dictation; absent when it has none.
+    pub voice: Option<VoiceSupport>,
 }
