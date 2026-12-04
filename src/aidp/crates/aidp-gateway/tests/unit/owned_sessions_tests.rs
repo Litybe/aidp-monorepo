@@ -53,6 +53,30 @@ fn a_request_with_its_own_program_is_not_resolved() {
 }
 
 #[test]
+fn a_new_alias_session_gets_its_id_from_the_provider_and_is_recorded_under_the_alias() {
+    use aidp_provider_claude::claude_provider::ClaudeCodeProvider;
+    let alias: Arc<dyn AgentProvider> = Arc::new(
+        ClaudeCodeProvider::new(Arc::new(aidp_core::process_runner::OsProcessRunner))
+            .with_alias("free", &aidp_agents::ProviderEntry::default()),
+    );
+    let mut request = StartTerminalRequest {
+        provider: "free".to_string(),
+        cwd: "/work".to_string(),
+        ..Default::default()
+    };
+    resolve_command(&mut request, &[alias]).unwrap();
+    let id = request.provider_session_id.clone().expect("an id");
+    assert_eq!(request.claude_session_id.as_deref(), Some(id.as_str()));
+    assert!(request.args.windows(2).any(|pair| pair == ["--session-id", id.as_str()]));
+    let state = aidp_testkit::TempWorkspace::new("owned-alias");
+    record(state.path(), "free", &id, "/work", "t").unwrap();
+    let rows = rows_of(state.path(), "free");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session_id, id);
+    assert!(rows_of(state.path(), "claude").is_empty());
+}
+
+#[test]
 fn an_unknown_provider_is_refused() {
     let mut request = StartTerminalRequest {
         provider: "nobody".to_string(),

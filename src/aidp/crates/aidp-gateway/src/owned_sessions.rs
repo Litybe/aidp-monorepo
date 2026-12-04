@@ -112,6 +112,8 @@ pub fn resolve_command(
     })?;
     request.program = command.program;
     request.args = command.args;
+    request.provider_session_id = command.session_id.clone();
+    request.claude_session_id = command.session_id;
     request.env.extend(command.env);
     Ok(())
 }

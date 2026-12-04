@@ -826,14 +826,22 @@ impl AgentProvider for ClaudeCodeProvider {
         request: &InteractiveRequest,
     ) -> Result<InteractiveCommand, AgentError> {
         let mut args = self.args.clone();
-        if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
-            self.validate_session_id(id)?;
+        let given = request.session_id.clone().filter(|id| !id.is_empty());
+        let session_id = match given {
+            Some(id) => {
+                self.validate_session_id(&id)?;
+                Some(id)
+            }
+            None if !request.resume => Some(uuid::Uuid::new_v4().to_string()),
+            None => None,
+        };
+        if let Some(id) = &session_id {
             let flag = if request.resume {
                 RESUME_FLAG
             } else {
                 SESSION_ID_FLAG
             };
-            args.extend([flag.to_string(), id.to_string()]);
+            args.extend([flag.to_string(), id.clone()]);
         }
         args.extend(request.extra_args.iter().cloned());
         let program = self
@@ -844,6 +852,7 @@ impl AgentProvider for ClaudeCodeProvider {
             program,
             args,
             env: self.provider_env()?,
+            session_id,
         })
     }
 

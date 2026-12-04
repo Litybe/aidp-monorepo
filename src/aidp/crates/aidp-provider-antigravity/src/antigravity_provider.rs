@@ -130,10 +130,12 @@ impl AgentProvider for AntigravityProvider {
         request: &InteractiveRequest,
     ) -> Result<InteractiveCommand, AgentError> {
         let mut args = self.entry.args.clone();
+        let mut session_id = None;
         if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
             self.validate_session_id(id)?;
             if request.resume {
                 args.extend([CONVERSATION_FLAG.to_string(), id.to_string()]);
+                session_id = Some(id.to_string());
             }
         }
         args.extend(request.extra_args.iter().cloned());
@@ -145,6 +147,7 @@ impl AgentProvider for AntigravityProvider {
             program,
             args,
             env: self.provider_env()?,
+            session_id,
         })
     }
 

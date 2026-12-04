@@ -182,4 +182,6 @@ fn interactive_command_resumes_with_the_resume_flag() {
     assert_eq!(resumed.args, ["--resume", "abc-1", "--x"]);
     let new = provider.interactive_command(&request(false)).unwrap();
     assert_eq!(new.args, ["--x"]);
+    assert_eq!(new.session_id, None);
+    assert_eq!(resumed.session_id.as_deref(), Some("abc-1"));
 }

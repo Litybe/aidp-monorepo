@@ -60,8 +60,22 @@ fn alias_command_carries_the_entry_environment() {
     };
     let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).with_alias("free", &entry);
     let command = provider.interactive_command(&request(None, false)).unwrap();
-    assert_eq!(command.args, ["--x"]);
+    assert_eq!(command.args.last().map(String::as_str), Some("--x"));
     assert_eq!(command.env["ANTHROPIC_BASE_URL"], "http://x");
+}
+
+#[test]
+fn a_new_session_without_an_id_gets_a_generated_one_it_passes_and_returns() {
+    let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
+    let command = provider.interactive_command(&request(None, false)).unwrap();
+    let id = command.session_id.expect("a generated id");
+    assert_eq!(command.args, ["--session-id", id.as_str(), "--x"]);
+    let given = provider
+        .interactive_command(&request(Some(ID), false))
+        .unwrap();
+    assert_eq!(given.session_id.as_deref(), Some(ID));
+    let resumed = provider.interactive_command(&request(None, true)).unwrap();
+    assert_eq!(resumed.session_id, None);
 }
 
 #[test]
