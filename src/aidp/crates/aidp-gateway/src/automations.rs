@@ -1,9 +1,13 @@
 //! Automations: cron, interval, webhook and event triggers that start sessions.
 //! Guards: 5-hour rate-limit window utilization and anti-loop on own events.
 
+use crate::automation_command::{run_command, CommandExit, CommandInvocation};
 use crate::bus::Bus;
 use crate::ids::new_id;
 use crate::launcher::RunLauncher;
+use crate::models::constants::automation_command::{
+    exit_code_error, timeout_error, DEFAULT_TIMEOUT_SECONDS, PROGRAM_REQUIRED,
+};
 use crate::models::enums::PermissionMode;
 use crate::models::launched_run::LaunchedRun;
 use crate::native_runs::dispatch::autonomous_env;
@@ -76,6 +80,8 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         max_budget_usd: Option<f64>,
         /// Skip launching when the 5h window is at/above this ratio (0-1). Default AIDP_MAX_UTILIZATION or 0.9.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,9 +102,26 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         max_budget_usd: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_utilization: Option<f64>,
+    },
+    /// No shell, no templating (payloads are untrusted): the child gets `AIDP_AUTOMATION_ID`,
+    /// `AIDP_AUTOMATION_RUN_ID` and `AIDP_AUTOMATION_CONTEXT` as environment variables.
+    Command {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_seconds: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<BTreeMap<String, String>>,
     },
     Webhook {
         url: String,
@@ -265,6 +288,14 @@ fn render_action_trace(action: &Action, rctx: &Value) -> TraceStep {
             });
             trace_step(STEP_ACTION, OUTCOME_RENDERED, None, data)
         }
+        Action::Command {
+            program, args, cwd, ..
+        } => trace_step(
+            STEP_ACTION,
+            OUTCOME_RENDERED,
+            None,
+            json!({ "program": program, "cwd": cwd, "argCount": args.len() }),
+        ),
         Action::NoOp => trace_step(STEP_ACTION, OUTCOME_RENDERED, None, Value::Null),
     }
 }
@@ -411,6 +442,8 @@ const OUTCOME_SKIPPED: &str = "skipped";
 const OUTCOME_PENDING: &str = "pending";
 /// Trace outcome: not applicable.
 const OUTCOME_NOT_APPLICABLE: &str = "na";
+/// Trace detail of a guardrail that does not apply to an action starting no session.
+const DETAIL_NO_SESSION: &str = "not applicable: this action starts no session";
 /// Delivery outcome: the session asked a question.
 const OUTCOME_QUESTION: &str = "question";
 /// Run status: done.
@@ -693,7 +726,7 @@ impl AutomationEngine {
                     }
                 }
             }
-            self.launch_due(a);
+            self.launch_due(a, TRIGGER_CRON, json!({}));
         }
     }
 
@@ -737,10 +770,9 @@ impl AutomationEngine {
         self.release_pending(|_, p| p.queue_id.as_deref() == Some(queue_id));
     }
 
-    /// Runs a due automation on its own thread, or emits `automation.skipped`
+    /// Runs an automation on its own thread, or emits `automation.skipped`
     /// when its previous run has not finished yet.
-    fn launch_due(self: &Arc<Self>, a: Automation) {
-        let trigger = TRIGGER_CRON;
+    fn launch_due(self: &Arc<Self>, a: Automation, trigger: &'static str, ctx: Value) {
         let Some(guard) = self.try_mark_in_flight(&a.id) else {
             self.bus.emit(
                 AUTOMATION_SKIPPED_EVENT,
@@ -754,21 +786,19 @@ impl AutomationEngine {
             return;
         };
         let me = self.clone();
-        thread::spawn(
-            move || match me.run_automation(&a.id, TRIGGER_CRON, json!({})) {
-                Ok(run) if run.status == RUN_STATUS_STARTED && me.settles_with_session(&run) => {
-                    guard.keep_until_settled(&run);
-                }
-                Ok(_) => drop(guard),
-                Err(e) => {
-                    drop(guard);
-                    me.bus.emit(
-                        EVENT_AUTOMATION_ERROR,
-                        json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
-                    );
-                }
-            },
-        );
+        thread::spawn(move || match me.run_automation(&a.id, trigger, ctx) {
+            Ok(run) if run.status == RUN_STATUS_STARTED && me.settles_with_session(&run) => {
+                guard.keep_until_settled(&run);
+            }
+            Ok(_) => drop(guard),
+            Err(e) => {
+                drop(guard);
+                me.bus.emit(
+                    EVENT_AUTOMATION_ERROR,
+                    json!({ "automationId": a.id, "name": a.name, "error": e.to_string() }),
+                );
+            }
+        });
     }
 
     fn ensure_writable(&self) -> anyhow::Result<()> {
@@ -851,6 +881,9 @@ impl AutomationEngine {
                 serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid delivery: {e}"))?,
             ),
         };
+        if matches!(&action, Action::Command { program, .. } if program.trim().is_empty()) {
+            bail!(PROGRAM_REQUIRED);
+        }
         if let Trigger::Cron { expr, .. } = &trigger {
             crate::cron::parse(expr).map_err(|e| anyhow!("invalid cron expression: {e}"))?;
         }
@@ -1049,6 +1082,7 @@ impl AutomationEngine {
                         permission_mode,
                         model,
                         effort,
+                        provider,
                         max_budget_usd,
                         context_from,
                         ..
@@ -1070,6 +1104,7 @@ impl AutomationEngine {
                             })),
                             model: model.clone(),
                             effort: effort.clone(),
+                            provider: provider.clone(),
                             max_budget_usd: *max_budget_usd,
                             context_from: context_from
                                 .as_ref()
@@ -1083,6 +1118,8 @@ impl AutomationEngine {
                         prompt,
                         permission_mode,
                         model,
+                        effort,
+                        provider,
                         max_budget_usd,
                         ..
                     } => StartRequest {
@@ -1093,6 +1130,8 @@ impl AutomationEngine {
                             PermissionMode::AcceptEdits.as_wire_str().to_string()
                         })),
                         model: model.clone(),
+                        effort: effort.clone(),
+                        provider: provider.clone(),
                         max_budget_usd: *max_budget_usd,
                         ..Default::default()
                     },
@@ -1124,7 +1163,7 @@ impl AutomationEngine {
                 trace.push(trace_step(
                     STEP_GUARDRAIL,
                     OUTCOME_NOT_APPLICABLE,
-                    Some("not applicable: this action starts no session".to_string()),
+                    Some(DETAIL_NO_SESSION.to_string()),
                     Value::Null,
                 ));
                 trace.push(render_action_trace(&a.action, &rctx));
@@ -1164,11 +1203,58 @@ impl AutomationEngine {
                 run.ended_at = Some(now_iso());
                 Ok(())
             }
+            Action::Command {
+                program,
+                args,
+                cwd,
+                timeout_seconds,
+                env,
+            } => {
+                trace.push(trace_step(
+                    STEP_GUARDRAIL,
+                    OUTCOME_NOT_APPLICABLE,
+                    Some(DETAIL_NO_SESSION.to_string()),
+                    Value::Null,
+                ));
+                trace.push(render_action_trace(&a.action, &rctx));
+                let result = run_command(&CommandInvocation {
+                    program,
+                    args,
+                    cwd: cwd.as_deref(),
+                    env: env.as_ref(),
+                    timeout: StdDuration::from_secs(
+                        timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+                    ),
+                    automation_id: &a.id,
+                    run_id: &run.id,
+                    context: &rctx.to_string(),
+                });
+                match result.exit {
+                    CommandExit::Code(0) => run.status = RUN_STATUS_DONE.to_string(),
+                    CommandExit::Code(code) => {
+                        run.status = RUN_STATUS_FAILED.to_string();
+                        run.error = Some(exit_code_error(code));
+                    }
+                    CommandExit::TimedOut => {
+                        run.status = RUN_STATUS_FAILED.to_string();
+                        run.error = Some(timeout_error(
+                            timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+                        ));
+                    }
+                    CommandExit::Failed(error) => {
+                        run.status = RUN_STATUS_FAILED.to_string();
+                        run.error = Some(error);
+                    }
+                }
+                run.note = Some(result.output_tail).filter(|note| !note.is_empty());
+                run.ended_at = Some(now_iso());
+                Ok(())
+            }
             Action::NoOp => {
                 trace.push(trace_step(
                     STEP_GUARDRAIL,
                     OUTCOME_NOT_APPLICABLE,
-                    Some("not applicable: this action starts no session".to_string()),
+                    Some(DETAIL_NO_SESSION.to_string()),
                     Value::Null,
                 ));
                 trace.push(render_action_trace(&a.action, &rctx));
@@ -1308,7 +1394,7 @@ impl AutomationEngine {
             _ => trace.push(trace_step(
                 STEP_GUARDRAIL,
                 OUTCOME_NOT_APPLICABLE,
-                Some("not applicable: this action starts no session".to_string()),
+                Some(DETAIL_NO_SESSION.to_string()),
                 Value::Null,
             )),
         }
@@ -1413,7 +1499,7 @@ impl AutomationEngine {
         }
     }
 
-    fn on_bus_event(&self, ev: &Value) {
+    fn on_bus_event(self: &Arc<Self>, ev: &Value) {
         let ty = ev["type"].as_str().unwrap_or("");
         let data = &ev["data"];
 
@@ -1478,6 +1564,10 @@ impl AutomationEngine {
                 continue;
             }
             let ctx = json!({ "event": ev, "payload": data });
+            if matches!(a.action, Action::Command { .. }) {
+                self.launch_due(a, REASON_EVENT, ctx);
+                continue;
+            }
             if let Err(e) = self.run_automation(&a.id, REASON_EVENT, ctx) {
                 self.bus.emit(
                     EVENT_AUTOMATION_ERROR,
