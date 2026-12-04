@@ -14,7 +14,8 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::antigravity_provider::AntigravityProvider;
-use crate::models::constants::antigravity_launch::ANTIGRAVITY_BIN_ENV;
+use crate::models::constants::agentic_method::{AGENTIC_METHOD, GEMINI_HOME_ENV};
+use crate::models::constants::antigravity_launch::{ANTIGRAVITY_BIN_ENV, PERSONA_SEPARATOR};
 
 const SUCCESS: &str = include_str!("../fixtures/antigravity/success.jsonl");
 const SESSION_ID: &str = "716833ae-b39c-400d-a19e-0272241e010f";
@@ -339,6 +340,39 @@ fn a_follow_up_resumes_the_provider_session() {
         .position(|argument| argument == "--conversation")
         .unwrap();
     assert_eq!(args[resume + 1], SESSION_ID);
+    assert_eq!(stdin_of(&session, 1), prompt_line(FOLLOW_UP));
+}
+
+/// Without the agy-fast plugin the working method is sent with the first turn only.
+#[test]
+fn the_working_method_is_sent_on_the_first_turn_only() {
+    let runner = FakeRunner {
+        turns: Mutex::new(vec![turn(SUCCESS, 0), turn(SUCCESS, 0)].into()),
+        ..FakeRunner::default()
+    };
+    let empty_home = tempfile::tempdir().unwrap();
+    let mut spec = AgentSpec {
+        work_dir: PathBuf::from("."),
+        permission_mode: PermissionMode::Bypass,
+        persona: Some(PERSONA.to_string()),
+        agentic_method: true,
+        ..AgentSpec::default()
+    };
+    spec.env.insert(
+        GEMINI_HOME_ENV.to_string(),
+        empty_home.path().to_string_lossy().into_owned(),
+    );
+    let session = session_with("antigravity_turns_method", runner, spec);
+    session.handle.send_prompt(PROMPT).unwrap();
+    until(&session.events, turn_ended);
+    session.handle.send_message(FOLLOW_UP, &[]).unwrap();
+    until(&session.events, turn_ended);
+    assert_eq!(
+        stdin_of(&session, 0),
+        prompt_line(&format!(
+            "{AGENTIC_METHOD}{PERSONA_SEPARATOR}{PERSONA}{PERSONA_SEPARATOR}{PROMPT}"
+        ))
+    );
     assert_eq!(stdin_of(&session, 1), prompt_line(FOLLOW_UP));
 }
 

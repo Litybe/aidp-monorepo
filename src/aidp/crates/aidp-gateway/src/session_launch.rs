@@ -287,6 +287,7 @@ impl SessionManager {
             .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
             .map(Arc::new);
         let mut agent_spec = AgentSpec {
+            agentic_method: true,
             mcp_configuration,
             additional_mcp_configuration,
             model: launch_model,

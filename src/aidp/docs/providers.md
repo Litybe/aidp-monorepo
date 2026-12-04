@@ -631,6 +631,28 @@ under its own id. Declare the entry, then select it like any provider:
   A leading byte order mark and non-JSON lines are tolerated (the latter become log lines).
 - Timeouts as Gemini: 180 s of silence at startup, 30 minutes without output during a turn.
 
+## Working method
+
+`AgentSpec.agentic_method` asks a provider to apply its working-method instructions (cheap skills,
+light sub-agents for reading and simple work, the session orchestrates). The gateway sets it on
+every session it starts and holds no text; each provider owns its text and how it injects it.
+
+- Claude: the text goes into `--append-system-prompt`, after the persona and before the headless
+  denial guidance (blank-line separated), on every start and on resume.
+- Gemini: the text is prepended to the persona in the first message of a process, and omitted when
+  the process resumes a provider session (`resume_session_id` set), as the conversation already
+  holds it. The CLI has no flag for one-run system instructions; a rules file is never written.
+- Antigravity: through the agy-fast plugin. When `<GEMINI_HOME or ~/.gemini>/config/plugins/agy-fast`
+  exists, the method is written (atomically, only on change) between `<!-- aidp:agentic-method:start -->`
+  and `<!-- aidp:agentic-method:end -->` in its `rules/AGENTS.local.md`, which holds the
+  `trigger: always_on` frontmatter when aidp creates it; user content outside the markers is kept.
+  The file is global: every Antigravity session on the machine gets the method while the plugin is
+  enabled, not only aidp's. Without the plugin, or when the write fails, the text is prepended to the
+  first message as for Gemini (not on resume). aidp never installs the plugin. Loading of plugin
+  rules by headless `agy -p` runs has not been verified. An existing `AGENTS.local.md` that is not
+  `trigger: always_on` is left untouched and the first-message fallback is used.
+- `aidp agents` delegated tasks do not get it: they are sub-agents, not orchestrating sessions.
+
 ## Shared skills and MCP: ~/.agents
 
 One home read by every provider: skills in `~/.agents/skills/<name>/SKILL.md`, MCP servers in
