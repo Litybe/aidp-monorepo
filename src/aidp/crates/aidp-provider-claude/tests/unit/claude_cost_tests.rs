@@ -37,7 +37,10 @@ fn the_real_endpoint_trusts_the_reported_cost() {
 #[test]
 fn an_endpoint_alias_without_prices_costs_nothing() {
     let free = alias(&format!("{{{ENDPOINT_ENV}}}"));
-    assert_eq!(free.cost_usd(Some(MODEL), &USAGE, Some(REPORTED)), Some(0.0));
+    assert_eq!(
+        free.cost_usd(Some(MODEL), &USAGE, Some(REPORTED)),
+        Some(0.0)
+    );
 }
 
 /// An alias on its own endpoint prices tokens with its entry; a model it does not list is free.
@@ -50,5 +53,8 @@ fn an_endpoint_alias_prices_tokens_with_its_prices() {
         priced.cost_usd(Some(LOCAL_MODEL), &USAGE, Some(REPORTED)),
         Some(3.0)
     );
-    assert_eq!(priced.cost_usd(Some(MODEL), &USAGE, Some(REPORTED)), Some(0.0));
+    assert_eq!(
+        priced.cost_usd(Some(MODEL), &USAGE, Some(REPORTED)),
+        Some(0.0)
+    );
 }

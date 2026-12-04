@@ -196,7 +196,13 @@ fn cost_is_tokens_times_the_entry_prices_and_unknown_without_one() {
         output: 500_000,
         ..Default::default()
     };
-    assert_eq!(provider_of(&entry).cost_usd(Some("pro"), &usage, None), Some(3.0));
-    assert_eq!(provider_of(&entry).cost_usd(Some("flash"), &usage, None), None);
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("pro"), &usage, None),
+        Some(3.0)
+    );
+    assert_eq!(
+        provider_of(&entry).cost_usd(Some("flash"), &usage, None),
+        None
+    );
     assert_eq!(provider().cost_usd(Some("pro"), &usage, Some(9.0)), None);
 }

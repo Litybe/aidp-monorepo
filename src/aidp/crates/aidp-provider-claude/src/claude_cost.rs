@@ -2,8 +2,8 @@
 //! An alias on its own endpoint is not billed by Anthropic: only its entry's `prices` count.
 
 use aidp_agents::{priced_by_entry, ProviderEntry, TokenUsage};
-use aidp_core::models::constants::cost::UNKNOWN_TIER;
 use aidp_core::cost::PriceTable;
+use aidp_core::models::constants::cost::UNKNOWN_TIER;
 
 /// The cost of `usage` on `model` for a session of this provider; `endpoint_entry` is the entry
 /// of an alias that overrides the Anthropic endpoint, `None` for a real Anthropic session.

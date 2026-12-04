@@ -108,7 +108,10 @@ mod tests {
         let providers = builtin_providers(Arc::new(ScriptedProcessRunner::new()), &config);
 
         let dry = recost_sessions(&database, &providers, false).unwrap();
-        assert_eq!((dry.len(), dry[0].id.as_str(), dry[0].new_usd), (1, "alias", 0.0));
+        assert_eq!(
+            (dry.len(), dry[0].id.as_str(), dry[0].new_usd),
+            (1, "alias", 0.0)
+        );
         assert_eq!(cost_of(&database, "alias"), Some(CLI_COST));
 
         recost_sessions(&database, &providers, true).unwrap();
