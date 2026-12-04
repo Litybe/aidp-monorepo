@@ -873,56 +873,6 @@ pub fn key_bytes(key: Key, m: Modifiers, app: bool) -> Option<Vec<u8>> {
     })
 }
 
-/// Launches an independent OS terminal window (`wt.exe` or `powershell.exe`) that outlives AIDP Desk.
-pub fn spawn_external(cwd: &str, command_line: Option<&str>) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        let dir = Path::new(cwd).is_dir().then_some(cwd);
-        let has_wt = std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|d| d.join("wt.exe").is_file())
-        });
-        if has_wt {
-            let mut cmd = std::process::Command::new("wt.exe");
-            if let Some(d) = dir {
-                cmd.args(["-d", d]);
-            }
-            cmd.args(["powershell.exe", "-NoLogo", "-NoExit"]);
-            if let Some(line) = command_line.filter(|l| !l.trim().is_empty()) {
-                cmd.args(["-Command", line]);
-            }
-            cmd.creation_flags(DETACHED_PROCESS);
-            cmd.spawn()?;
-            return Ok(());
-        }
-        let mut cmd = std::process::Command::new("powershell.exe");
-        cmd.args(["-NoLogo", "-NoExit"]);
-        if let Some(line) = command_line.filter(|l| !l.trim().is_empty()) {
-            cmd.args(["-Command", line]);
-        }
-        if let Some(d) = dir {
-            cmd.current_dir(d);
-        }
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-        cmd.spawn()?;
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = std::process::Command::new("sh");
-        if Path::new(cwd).is_dir() {
-            cmd.current_dir(cwd);
-        }
-        if let Some(line) = command_line.filter(|l| !l.trim().is_empty()) {
-            cmd.args(["-c", line]);
-        }
-        cmd.spawn()?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
