@@ -151,6 +151,14 @@ impl AgentProvider for AntigravityProvider {
         })
     }
 
+    /// Dictation is built into the CLI, bound to F5 with no configuration.
+    fn voice(&self) -> Option<aidp_agents::VoiceSupport> {
+        Some(aidp_agents::VoiceSupport {
+            key: "F5".to_string(),
+            setup_needed: false,
+        })
+    }
+
     fn quota(&self) -> Option<aidp_agents::QuotaReport> {
         let read = || -> Result<_, AgentError> {
             let program = self.executable()?;
