@@ -303,9 +303,8 @@ pub fn voice_setup(id: &str, local: bool) -> Result<Value, Failure> {
             "{SECTION_PROVIDERS}.{id}.{SEGMENT_VOICE_SETUP}"
         )));
     }
-    let provider = crate::builtin_providers::provider_for(&stored_config()?, id).ok_or_else(|| {
-        Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`"))
-    })?;
+    let provider = crate::builtin_providers::provider_for(&stored_config()?, id)
+        .ok_or_else(|| Failure::Api(ApiStatus::NotFound, format!("{UNKNOWN_PROVIDER} `{id}`")))?;
     match provider.setup_voice() {
         Ok(report) => to_value(&report),
         Err(AgentError::Config(message)) => Err(Failure::Api(ApiStatus::Conflict, message)),

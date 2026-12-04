@@ -2524,6 +2524,45 @@ start) — the automation stays in flight for the session's whole lifetime, not 
 launched or queued. Manual runs (`POST /api/automations/:id/run`) are not guarded: they can overlap a
 scheduled run or each other.
 
+### Action kinds
+
+`action.kind` is one of `launch`, `prompt`, `webhook`, `command` or `none`. `launch` and `prompt`
+accept an optional `provider` (the agent provider that runs the session, see
+[providers.md](providers.md)) and an optional `effort` (`low | medium | high | xhigh | max`); an
+absent `provider` leaves the choice to the automatic routing.
+
+`command` runs any program or script on the machine of the daemon:
+
+```json
+{"kind":"command","program":"python","args":["scripts/x.py"],"cwd":"D:/some/dir","timeoutSeconds":600,"env":{"K":"V"}}
+```
+
+- `program` is required and non-empty; `args` defaults to `[]`; `cwd` and `env` are optional.
+- No shell is involved: `program` and `args` reach the process as given. To use a shell, name it
+  (`"program": "bash", "args": ["-c", "..."]`).
+- Nothing in the action is template-rendered. Webhook and event payloads are untrusted, so the
+  trigger context reaches the child only as environment variables: `AIDP_AUTOMATION_ID`,
+  `AIDP_AUTOMATION_RUN_ID` and `AIDP_AUTOMATION_CONTEXT` (the context as a JSON string).
+- A context longer than 8,000 characters is not exported: `AIDP_AUTOMATION_CONTEXT` is then unset (the
+  Windows environment limit is 32,767 characters). `AIDP_AUTOMATION_ID` and `AIDP_AUTOMATION_RUN_ID`
+  are always set.
+- `.ps1` and `.cmd` scripts are not directly executable as `program`: name the interpreter, e.g.
+  `"program":"powershell","args":["-NoProfile","-File","scripts/x.ps1"]`.
+- After the command ends, its output is collected for at most 2 seconds: a detached grandchild
+  holding the pipes open cannot stall the run.
+- The child inherits the daemon environment, including `AIDP_UI_TOKEN` when set: intended, so a
+  scheduled `aidp` command can reach the daemon. Do not schedule untrusted programs.
+- Output is capped per stream (the newest bytes are kept). When a detached grandchild keeps a pipe open
+  after the command exits, only the output collected within the 2-second grace period is kept.
+- `timeoutSeconds` defaults to 600. On timeout the process tree is killed and the run is `failed`.
+- Exit code 0 gives a `done` run; any other code gives `failed` with `error: "exit code N"`; a spawn
+  failure gives `failed` with the error. The last 2000 characters of stdout and stderr go in the
+  run `note`.
+- The dry-run and the run trace show `program`, `cwd` and `argCount` only, never arguments or `env`.
+- A manual run (`POST /automations/:id/run`) and an inbound webhook wait for the command to finish. A cron or event trigger runs it on its own thread, and skips the trigger while the previous run is still in flight.
+- An automation that can run a command makes the HTTP API a remote command execution surface:
+  keep the daemon on loopback, or behind a long `AIDP_UI_TOKEN` when it listens elsewhere.
+
 ### `POST /api/automations/:id/run`
 
 Fires an automation for real, right now, outside its own schedule (`http.rs:587-600`). `404`

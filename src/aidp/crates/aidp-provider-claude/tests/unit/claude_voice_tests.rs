@@ -35,11 +35,23 @@ fn setup_keeps_other_keys_backs_up_and_is_idempotent() {
     assert_eq!(settings_after["model"], "opus");
     assert_eq!(settings_after["language"], "en");
     let keys_after = json_at(home.path(), KEYBINDINGS_FILE);
-    assert_eq!(keys_after["bindings"][0]["bindings"]["ctrl+e"], "chat:externalEditor");
-    assert_eq!(keys_after["bindings"][0]["bindings"]["f5"], "voice:pushToTalk");
+    assert_eq!(
+        keys_after["bindings"][0]["bindings"]["ctrl+e"],
+        "chat:externalEditor"
+    );
+    assert_eq!(
+        keys_after["bindings"][0]["bindings"]["f5"],
+        "voice:pushToTalk"
+    );
     assert_eq!(keys_after["bindings"][1]["bindings"]["x"], "y");
-    assert_eq!(std::fs::read_to_string(dir.join("settings.json.bak")).unwrap(), settings);
-    assert_eq!(std::fs::read_to_string(dir.join("keybindings.json.bak")).unwrap(), keys);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("settings.json.bak")).unwrap(),
+        settings
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keybindings.json.bak")).unwrap(),
+        keys
+    );
     let again = setup(home.path()).unwrap();
     assert!(again.changed.is_empty() && !again.restart_required);
 }

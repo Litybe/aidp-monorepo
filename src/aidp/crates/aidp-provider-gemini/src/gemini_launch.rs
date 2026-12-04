@@ -6,6 +6,7 @@ use std::path::Path;
 use aidp_agents::{AgentError, AgentSpec, PermissionMode, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
+use crate::models::constants::agentic_method::AGENTIC_METHOD;
 use crate::models::constants::gemini_launch::{
     APPROVAL_MODE_FLAG, DIRECTORY_SEPARATOR, INCLUDE_DIRECTORIES_FLAG, MODEL_FLAG,
     OUTPUT_FORMAT_FLAG, PERSONA_SEPARATOR, RESUME_FLAG, STREAM_JSON,
@@ -105,6 +106,18 @@ pub fn gemini_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
         ]);
     }
     args
+}
+
+/// The persona of a first turn: the working method unless the process resumes a session, then the persona.
+pub fn gemini_first_persona(spec: &AgentSpec) -> Option<String> {
+    let method =
+        (spec.agentic_method && spec.resume_session_id.is_none()).then_some(AGENTIC_METHOD);
+    let persona = spec
+        .persona
+        .as_deref()
+        .filter(|persona| !persona.trim().is_empty());
+    let parts: Vec<&str> = [method, persona].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(PERSONA_SEPARATOR))
 }
 
 /// The stdin text: the persona, when there is one, then the message.

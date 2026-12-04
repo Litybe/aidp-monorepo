@@ -86,7 +86,10 @@ fn recost_sessions(
     lines.push(if apply {
         format!("applied: {} sessions rewritten", changes.len())
     } else {
-        format!("dry run: {} sessions would change (pass --apply)", changes.len())
+        format!(
+            "dry run: {} sessions would change (pass --apply)",
+            changes.len()
+        )
     });
     Ok(CommandOutput::text(lines.join("\n")))
 }
