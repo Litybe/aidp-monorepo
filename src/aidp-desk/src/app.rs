@@ -287,6 +287,7 @@ impl eframe::App for App {
             prefs_store: prefs,
             requests,
         };
+        panes.tick(&mut cx);
         shell.statusbar(ctx, &mut cx);
         shell.sidebar(ctx, &mut cx);
         shell.topbar(ctx, &mut cx);

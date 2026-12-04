@@ -2,7 +2,10 @@
 //! local metadata (status, pin, custom title) kept in `aidp-desk-sessions.json` next to the desk config.
 //! Filtering / grouping / sorting are pure functions rebuilt only when an input changes, never per row per frame.
 use super::issue::util::enc;
-use super::terminal::{sessions::Worktree, TerminalPage};
+use super::terminal::{
+    sessions::{DSession, Worktree},
+    Layout as TermLayout, TerminalPage,
+};
 use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
@@ -11,14 +14,17 @@ use crate::format::{now_ms, parse_rfc3339, relative, usd};
 use crate::palette::matches;
 use crate::ui::{self, Tone};
 use egui::{Align, Align2, Layout, RichText, Sense, Ui};
-use egui_phosphor::regular::{CARET_DOWN, CARET_RIGHT, FOLDER, GIT_BRANCH, PLUS, PUSH_PIN};
+use egui_phosphor::regular::{
+    ARROWS_CLOCKWISE, CARET_DOWN, CARET_RIGHT, FOLDER, GIT_BRANCH, PLUS, PUSH_PIN, SIDEBAR_SIMPLE,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 const KEY: &str = "claude-sessions";
 const FILE: &str = "aidp-desk-sessions.json";
-const ROW_H: f32 = 30.0;
+const PREF_SIDE: &str = "sessions/side";
+const ROW_H: f32 = 34.0;
 const HEAD_GAP: f32 = 6.0;
 const SIZE_SMALL: f32 = crate::theme::SIZE_SMALL;
 const SIZE_BODY: f32 = crate::theme::SIZE_BODY;
@@ -117,6 +123,9 @@ impl Metas {
     /// Temp file then rename: a crash never leaves a half-written file.
     pub fn save(&self, path: &Path) {
         if let Ok(s) = serde_json::to_string_pretty(self) {
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(dir);
+            }
             let tmp = path.with_extension("json.tmp");
             if std::fs::write(&tmp, s).is_ok() {
                 let _ = std::fs::rename(&tmp, path);
@@ -165,12 +174,39 @@ fn status_of(metas: &Metas, id: &str) -> Option<Status> {
     metas.get(id).and_then(|m| m.status)
 }
 
+/// Effective status: live PTY > manual metadata > daemon session status > none.
+pub fn effective_status(
+    id: &str,
+    metas: &Metas,
+    running: &HashSet<String>,
+    daemon: &HashMap<String, Status>,
+) -> Option<Status> {
+    if running.contains(id) {
+        return Some(Status::EnCours);
+    }
+    status_of(metas, id).or_else(|| daemon.get(id).copied())
+}
+
+fn map_daemon_status(raw: &str) -> Option<Status> {
+    match raw {
+        "starting" | "running" | "waiting_user" | "cancelling" => Some(Status::EnCours),
+        "done" => Some(Status::Termine),
+        "failed" | "cancelled" | "orphaned" => Some(Status::AReprendre),
+        _ => None,
+    }
+}
+
 /// Sessions per filter chip, in `FILTERS` order.
-pub fn counts(sessions: &[ClaudeSession], metas: &Metas) -> [usize; 6] {
+pub fn counts(
+    sessions: &[ClaudeSession],
+    metas: &Metas,
+    running: &HashSet<String>,
+    daemon: &HashMap<String, Status>,
+) -> [usize; 6] {
     FILTERS.map(|(f, _)| {
         sessions
             .iter()
-            .filter(|s| passes(f, status_of(metas, &s.id)))
+            .filter(|s| passes(f, effective_status(&s.id, metas, running, daemon)))
             .count()
     })
 }
@@ -281,6 +317,8 @@ fn clean_cwd(cwd: &str) -> &str {
 pub fn build(
     sessions: &[ClaudeSession],
     metas: &Metas,
+    running: &HashSet<String>,
+    daemon: &HashMap<String, Status>,
     q: &str,
     filter: Filter,
     by: GroupBy,
@@ -288,7 +326,7 @@ pub fn build(
     let mut idx: Vec<usize> = (0..sessions.len())
         .filter(|&i| {
             let s = &sessions[i];
-            passes(filter, status_of(metas, &s.id))
+            passes(filter, effective_status(&s.id, metas, running, daemon))
                 && (q.trim().is_empty()
                     || matches(
                         q,
@@ -318,7 +356,8 @@ pub fn build(
                 (root_key(c), project_name(c), c.to_string())
             }
             GroupBy::Status => {
-                let l = status_of(metas, &s.id).map_or("Sans statut", |st| st.label());
+                let l = effective_status(&s.id, metas, running, daemon)
+                    .map_or("Sans statut", |st| st.label());
                 (l.to_string(), l.to_string(), String::new())
             }
         };
@@ -480,6 +519,9 @@ fn folders(cx: &mut Cx, sessions: &[ClaudeSession]) -> Vec<String> {
 pub struct SessionsPage {
     term: TerminalPage,
     running: HashSet<String>,
+    prev_running: HashSet<String>,
+    daemon_statuses: HashMap<String, Status>,
+    side: Option<bool>,
     dlg: Option<Dlg>,
     wt_seq: u32,
     q: String,
@@ -498,6 +540,9 @@ impl Default for SessionsPage {
         SessionsPage {
             term: TerminalPage::embedded(),
             running: HashSet::new(),
+            prev_running: HashSet::new(),
+            daemon_statuses: HashMap::new(),
+            side: None,
             dlg: None,
             wt_seq: 0,
             q: String::new(),
@@ -514,54 +559,271 @@ impl Default for SessionsPage {
 }
 
 impl SessionsPage {
-    pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
+    fn side_shown(&mut self, cx: &mut Cx) -> bool {
+        *self
+            .side
+            .get_or_insert_with(|| cx.prefs().parse::<bool>(PREF_SIDE).unwrap_or(true))
+    }
+
+    fn set_side(&mut self, cx: &mut Cx, shown: bool) {
+        self.side = Some(shown);
+        cx.prefs().set(PREF_SIDE, &shown.to_string());
+    }
+
+    fn ensure_metas(&mut self) {
         if self.metas.is_none() {
             self.metas = Some(Metas::load(&crate::config::sibling(FILE)));
         }
-        self.running = self.term.running_ids();
+    }
+
+    fn mark_status(&mut self, id: &str, status: Option<Status>) {
+        self.metas = Some(Metas::update(&crate::config::sibling(FILE), id, |m| {
+            m.status = status
+        }));
+        self.stale = true;
+    }
+
+    /// Background tick: keeps embedded terminals/worktrees alive and transitions finished sessions.
+    pub fn tick(&mut self, cx: &mut Cx) {
+        self.term.tick(cx);
+        let now_running = self.term.running_ids();
+        if now_running != self.prev_running {
+            self.ensure_metas();
+            let exits = self.term.tab_exits();
+            let ended: Vec<String> = self
+                .prev_running
+                .difference(&now_running)
+                .cloned()
+                .collect();
+            for id in ended {
+                let cur = self
+                    .metas
+                    .as_ref()
+                    .and_then(|m| m.get(&id))
+                    .and_then(|m| m.status);
+                if matches!(cur, None | Some(Status::EnCours)) {
+                    let next = if exits.get(&id) == Some(&Some(0)) {
+                        Status::Termine
+                    } else {
+                        Status::AReprendre
+                    };
+                    self.mark_status(&id, Some(next));
+                }
+            }
+            self.running = now_running.clone();
+            self.prev_running = now_running;
+            self.stale = true;
+        }
+    }
+
+    /// Transfers live/waiting embedded sessions from a closing pane so they keep running.
+    pub fn absorb_live_from(&mut self, other: &mut SessionsPage) {
+        self.term.absorb_live_from(&mut other.term);
+        self.stale = true;
+    }
+
+    fn sync_daemon_statuses(&mut self, cx: &mut Cx) {
+        let ds = cx.get::<List<DSession>>("sessions/list/all", "/sessions?limit=100");
+        let Some(list) = ds.data.as_deref() else {
+            return;
+        };
+        let mut map = HashMap::new();
+        for s in &list.0 {
+            let Some(st) = map_daemon_status(&s.status) else {
+                continue;
+            };
+            map.insert(s.id.clone(), st);
+            if let Some(rid) = s.resume_id() {
+                map.insert(rid.to_string(), st);
+            }
+        }
+        if map != self.daemon_statuses {
+            self.daemon_statuses = map;
+            self.stale = true;
+        }
+    }
+
+    fn open_new_dialog(&mut self, cx: &mut Cx) {
+        self.dlg = Some(Dlg {
+            folder: String::new(),
+            fetch_for: String::new(),
+            worktree: false,
+            base: String::new(),
+            branch: format!("claude/{:x}", now_ms() as u64 & 0xff_ffff),
+            err: String::new(),
+            provider: initial_provider(
+                cx.prefs().get(PROVIDER_PREF),
+                &self.term.provider_choices(),
+            ),
+            auto: None,
+            pick: None,
+        });
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        self.term.init(cx);
+        self.term.sync_remote_tabs(cx);
+        self.ensure_metas();
+        self.sync_daemon_statuses(cx);
+        let now_running = self.term.running_ids();
+        if now_running != self.running {
+            self.running = now_running.clone();
+            self.prev_running = now_running;
+            self.stale = true;
+        }
         let q = cx.get::<List<ClaudeSession>>(KEY, "/claude-sessions");
         let avail = ui.available_width();
-        egui::SidePanel::left(ui.id().with("sessions_side"))
-            .resizable(true)
-            .default_width((avail * 0.4).clamp(200.0, 460.0))
-            .min_width(180.0_f32.min(avail * 0.5))
-            .max_width(avail * 0.6)
-            .frame(egui::Frame::new())
-            .show_inside(ui, |ui| self.left(ui, cx, &q));
+        let side_open = self.side_shown(cx);
+        let t = crate::theme::get();
+        if side_open {
+            egui::SidePanel::left(ui.id().with("sessions_side"))
+                .resizable(true)
+                .default_width((avail * 0.34).clamp(240.0, 420.0))
+                .min_width(200.0_f32.min(avail * 0.5))
+                .max_width(avail * 0.65)
+                .frame(egui::Frame::new().fill(t.panel))
+                .show_inside(ui, |ui| {
+                    let r = ui.max_rect();
+                    ui.painter().vline(
+                        r.right(),
+                        r.y_range(),
+                        egui::Stroke::new(1.0, t.line),
+                    );
+                    self.left(ui, cx, &q);
+                });
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().fill(t.canvas))
             .show_inside(ui, |ui| {
+                self.workspace_toolbar(ui, cx, side_open);
                 if self.term.has_tabs() {
-                    ui.horizontal(|ui| {
-                        if ui.button("Fermer le terminal").clicked() {
-                            self.term.close_active();
-                        }
-                        self.term.dictate_button(ui);
-                    });
+                    self.term.show_embedded(ui, cx);
+                } else {
+                    self.empty_workspace(ui, cx);
                 }
-                self.term.show_embedded(ui, cx);
             });
         self.dialog(cx, q.data.as_deref().map_or(&[][..], |l| &l.0[..]));
     }
 
-    fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ClaudeSession>>) {
-        ui::page_title(ui, "Sessions");
+    fn workspace_toolbar(&mut self, ui: &mut Ui, cx: &mut Cx, side_open: bool) {
         let t = crate::theme::get();
+        egui::Frame::new()
+            .fill(t.panel)
+            .inner_margin(egui::Margin::symmetric(10, 4))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                ui.painter().hline(
+                    r.x_range().expand(10.0),
+                    r.bottom() + 4.0,
+                    egui::Stroke::new(1.0, t.line),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui::ghost_button(ui, SIDEBAR_SIMPLE)
+                        .on_hover_text(if side_open {
+                            "Masquer le panneau des sessions"
+                        } else {
+                            "Afficher le panneau des sessions"
+                        })
+                        .clicked()
+                    {
+                        self.set_side(cx, !side_open);
+                    }
+                    let cur = self.term.layout();
+                    for (l, label) in [
+                        (TermLayout::One, "1"),
+                        (TermLayout::Two, "2 côte à côte"),
+                        (TermLayout::Grid, "2×2"),
+                    ] {
+                        if ui.selectable_label(cur == l, label).clicked() {
+                            self.term.set_layout(l);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.term.has_tabs() && ui::ghost_button(ui, "Fermer").clicked() {
+                            self.term.close_active();
+                        }
+                        if ui::ghost_button(ui, "↗ Terminal externe")
+                            .on_hover_text("Ouvrir dans un terminal Windows indépendant")
+                            .clicked()
+                        {
+                            self.term.open_active_external(cx);
+                        }
+                        if !side_open
+                            && ui::primary_button(ui, &format!("{PLUS} Nouvelle")).clicked()
+                        {
+                            self.open_new_dialog(cx);
+                        }
+                        self.term.dictate_button(ui);
+                    });
+                });
+            });
+    }
+
+    fn empty_workspace(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        let t = crate::theme::get();
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.28).max(32.0));
+            ui::card(ui, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(
+                    RichText::new("Aucune session ouverte")
+                        .font(crate::theme::bold(15.0))
+                        .color(t.ink),
+                );
+                ui.add_space(4.0);
+                ui::muted(
+                    ui,
+                    "Sélectionnez une session à gauche pour la reprendre, ou démarrez une nouvelle session agent.",
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui::primary_button(ui, &format!("{PLUS} Nouvelle session")).clicked() {
+                        self.open_new_dialog(cx);
+                    }
+                    if ui.button("+ Shell").clicked() {
+                        let cwd = cx
+                            .get::<List<Project>>(keys::PROJECTS, "/projects")
+                            .data
+                            .as_deref()
+                            .and_then(|l| {
+                                l.0.iter()
+                                    .find(|p| Some(&p.id) == cx.project.as_ref())
+                                    .or_else(|| l.0.first())
+                            })
+                            .map_or_else(|| ".".into(), |p| p.path.clone());
+                        self.term.open_shell(cx.ctx, &cwd);
+                    }
+                    if ui.button("↗ Terminal externe").clicked() {
+                        self.term.open_active_external(cx);
+                    }
+                });
+            });
+        });
+    }
+
+    fn left(&mut self, ui: &mut Ui, cx: &mut Cx, q: &crate::store::Query<List<ClaudeSession>>) {
+        let t = crate::theme::get();
+        ui.add_space(8.0);
+        let tabs = self.term.tab_infos();
         let mut new_dlg = false;
+        let mut collapse_clicked = false;
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
+            ui.add_space(12.0);
             ui.label(RichText::new("Sessions").font(crate::theme::bold(15.0)));
+            if !tabs.is_empty() {
+                ui::count_pill(ui, tabs.len());
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(16.0);
+                ui.add_space(10.0);
+                collapse_clicked = ui::ghost_button(ui, SIDEBAR_SIMPLE)
+                    .on_hover_text("Masquer le panneau")
+                    .clicked();
                 new_dlg = ui
                     .add(
                         egui::Button::new(
-                            RichText::new(format!(
-                                "{} Nouvelle session",
-                                egui_phosphor::regular::PLUS
-                            ))
-                            .color(t.on_accent)
-                            .font(crate::theme::bold(13.0)),
+                            RichText::new(format!("{PLUS} Nouvelle"))
+                                .color(t.on_accent)
+                                .font(crate::theme::bold(12.5)),
                         )
                         .fill(t.accent)
                         .stroke(egui::Stroke::NONE),
@@ -569,25 +831,15 @@ impl SessionsPage {
                     .clicked();
             });
         });
+        if collapse_clicked {
+            self.set_side(cx, false);
+        }
         if new_dlg {
-            self.dlg = Some(Dlg {
-                folder: String::new(),
-                fetch_for: String::new(),
-                worktree: false,
-                base: String::new(),
-                branch: format!("claude/{:x}", now_ms() as u64 & 0xff_ffff),
-                err: String::new(),
-                provider: initial_provider(
-                    cx.prefs().get(PROVIDER_PREF),
-                    &self.term.provider_choices(),
-                ),
-                auto: None,
-                pick: None,
-            });
+            self.open_new_dialog(cx);
         }
         ui.add_space(8.0);
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
+            .inner_margin(egui::Margin::symmetric(12, 0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let w = ui.available_width();
@@ -607,7 +859,7 @@ impl SessionsPage {
                         }
                     }
                 });
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     for (label, by) in [
                         ("Par projet", GroupBy::Project),
@@ -618,29 +870,104 @@ impl SessionsPage {
                             self.stale = true;
                         }
                     }
-                    if ui
-                        .add_enabled(!q.fetching, egui::Button::new("Rafraîchir"))
-                        .clicked()
-                    {
-                        cx.invalidate(KEY);
-                        self.exists.clear();
-                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                !q.fetching,
+                                egui::Button::new(RichText::new(ARROWS_CLOCKWISE).font(crate::theme::icon(14.0)))
+                                    .frame(false),
+                            )
+                            .on_hover_text("Rafraîchir")
+                            .clicked()
+                        {
+                            cx.invalidate(KEY);
+                            self.exists.clear();
+                        }
+                    });
                 });
             });
         ui.add_space(4.0);
-        // New tabs the gateway does not list yet.
-        let listed = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
-        for (id, title, alive) in self.term.claude_tabs() {
-            if !listed.iter().any(|s| s.id == id) {
-                let mark = if alive { "\u{25cf}" } else { "\u{25cb}" };
-                if ui
-                    .add(egui::Button::new(format!("{mark} {title} (nouvelle)")).truncate())
-                    .on_hover_text(&title)
-                    .clicked()
-                {
-                    self.term.activate_resume(cx.ctx, &id);
-                }
-            }
+        if !tabs.is_empty() {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(12, 4))
+                .show(ui, |ui| {
+                    ui::section_label(ui, "Actives");
+                    ui.add_space(2.0);
+                    for tab in &tabs {
+                        let dot_c = if tab.waiting {
+                            t.running
+                        } else if tab.alive {
+                            t.success
+                        } else if tab.exit == Some(0) {
+                            t.ink_muted
+                        } else {
+                            t.failure
+                        };
+                        let (row_r, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 28.0),
+                            Sense::click(),
+                        );
+                        if tab.active {
+                            ui.painter().rect_filled(row_r, 6.0, t.selected);
+                            let bar = egui::Rect::from_min_size(
+                                row_r.min + egui::vec2(0.0, 4.0),
+                                egui::vec2(2.5, row_r.height() - 8.0),
+                            );
+                            ui.painter().rect_filled(bar, 1.5, t.accent);
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(row_r, 6.0, crate::theme::HOVER);
+                        }
+                        let cy = row_r.center().y;
+                        ui.painter()
+                            .circle_filled(egui::pos2(row_r.left() + 10.0, cy), 3.5, dot_c);
+                        let xr = egui::Rect::from_center_size(
+                            egui::pos2(row_r.right() - 12.0, cy),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        let xresp = ui.interact(
+                            xr,
+                            ui.id().with(("act_x", tab.tab_id)),
+                            Sense::click(),
+                        );
+                        if tab.active || resp.hovered() || xresp.hovered() {
+                            if xresp.hovered() {
+                                ui.painter().rect_filled(xr, 4.0, t.raised);
+                            }
+                            ui.painter().text(
+                                xr.center(),
+                                Align2::CENTER_CENTER,
+                                "\u{00d7}",
+                                egui::FontId::proportional(13.0),
+                                if xresp.hovered() { t.ink } else { t.ink_muted },
+                            );
+                        }
+                        let label_txt = if tab.provider.is_empty() {
+                            tab.title.clone()
+                        } else {
+                            format!("[{}] {}", tab.provider, tab.title)
+                        };
+                        let avail_w = (xr.left() - (row_r.left() + 20.0) - 4.0).max(12.0);
+                        let tg = galley(
+                            ui,
+                            &label_txt,
+                            SIZE_BODY,
+                            if tab.active { t.ink } else { t.ink_soft },
+                            avail_w,
+                        );
+                        ui.painter().galley(
+                            egui::pos2(row_r.left() + 20.0, cy - tg.size().y / 2.0),
+                            tg,
+                            if tab.active { t.ink } else { t.ink_soft },
+                        );
+                        if xresp.clicked() {
+                            self.term.request_close_tab(tab.tab_id);
+                        } else if resp.clicked() {
+                            self.term.activate_tab(cx.ctx, tab.tab_id);
+                        }
+                        resp.on_hover_text(&label_txt);
+                    }
+                });
+            ui.separator();
         }
         let mut acts = Vec::new();
         if ui::query_ui(ui, q, |ui, list| self.list(ui, &list.0, &mut acts)) {
@@ -868,6 +1195,14 @@ impl SessionsPage {
                     } else {
                         self.term.open_new(cx.ctx, &folder, &project_name(&folder));
                     }
+                    if let Some(sid) = self
+                        .term
+                        .tab_infos()
+                        .last()
+                        .and_then(|t| t.session_id.clone())
+                    {
+                        self.mark_status(&sid, Some(Status::EnCours));
+                    }
                     done = true;
                 }
             }
@@ -881,11 +1216,19 @@ impl SessionsPage {
         let metas = self.metas.take().unwrap_or_default();
         let ptr = sessions.as_ptr() as usize ^ sessions.len();
         if self.stale || self.cache.as_ref().is_none_or(|c| c.ptr != ptr) {
-            let groups = build(sessions, &metas, &self.q, self.filter, self.by);
+            let groups = build(
+                sessions,
+                &metas,
+                &self.running,
+                &self.daemon_statuses,
+                &self.q,
+                self.filter,
+                self.by,
+            );
             self.cache = Some(Cache {
                 ptr,
                 lines: lines(&groups, &self.collapsed),
-                counts: counts(sessions, &metas),
+                counts: counts(sessions, &metas, &self.running, &self.daemon_statuses),
                 groups,
             });
             self.stale = false;
@@ -1034,6 +1377,7 @@ impl SessionsPage {
         acts: &mut Vec<Act>,
     ) {
         let meta = metas.get(&s.id).cloned().unwrap_or_default();
+        let eff_status = effective_status(&s.id, metas, &self.running, &self.daemon_statuses);
         let cwd = clean_cwd(&s.cwd).to_string();
         let title = title_of(s, metas);
         let th = crate::theme::get();
@@ -1062,18 +1406,57 @@ impl SessionsPage {
             .exists
             .entry(cwd.clone())
             .or_insert_with(|| !cwd.is_empty() && Path::new(&cwd).is_dir());
+        let dot_hit = egui::Rect::from_center_size(
+            egui::pos2(fill.left() + 11.0, fill.center().y),
+            egui::vec2(16.0, ROW_H - 4.0),
+        );
+        let dot_resp = ui.interact(dot_hit, ui.id().with(("dot", &s.id)), Sense::click());
         let resp = ui.interact(fill, ui.id().with(("row", &s.id)), Sense::click());
-        let hov = resp.hovered();
+        let hov = resp.hovered() || dot_resp.hovered();
         let p = ui.painter().clone();
         if hov || open {
             p.rect_filled(fill, 7, th.raised);
         }
+        if open {
+            p.rect_filled(
+                egui::Rect::from_min_size(
+                    fill.min + egui::vec2(0.0, 5.0),
+                    egui::vec2(2.5, fill.height() - 10.0),
+                ),
+                1.5,
+                th.accent,
+            );
+        }
         let cy = fill.center().y;
         p.circle_filled(
             egui::pos2(fill.left() + 11.0, cy),
-            3.5,
-            dot_color(meta.status),
+            if dot_resp.hovered() { 4.5 } else { 3.5 },
+            dot_color(eff_status),
         );
+        let dot_pid = ui.make_persistent_id(("dot_menu", &s.id));
+        if dot_resp.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(dot_pid));
+        }
+        egui::popup_below_widget(
+            ui,
+            dot_pid,
+            &dot_resp,
+            egui::PopupCloseBehavior::CloseOnClick,
+            |ui| {
+                for st in STATUSES {
+                    if ui.selectable_label(eff_status == Some(st), st.label()).clicked() {
+                        acts.push(Act::Status(s.id.clone(), Some(st)));
+                    }
+                }
+                if ui.selectable_label(eff_status.is_none(), "sans statut").clicked() {
+                    acts.push(Act::Status(s.id.clone(), None));
+                }
+            },
+        );
+        dot_resp.clone().on_hover_text(format!(
+            "Statut : {} (cliquer pour changer)",
+            eff_status.map_or("sans statut", |st| st.label())
+        ));
         let ago_s = ago(&s.modified, now);
         let time = galley(
             ui,
@@ -1146,7 +1529,7 @@ impl SessionsPage {
                 ui.close_menu();
             }
         });
-        if resp.clicked() && exists {
+        if resp.clicked() && !dot_resp.clicked() && exists {
             acts.push(Act::Resume {
                 cwd: cwd.clone(),
                 id: s.id.clone(),
@@ -1156,7 +1539,7 @@ impl SessionsPage {
         resp.on_hover_ui(|ui| {
             ui.set_max_width(420.0);
             ui.label(&title);
-            ui.label(meta.status.map_or("sans statut", |st| st.label()));
+            ui.label(eff_status.map_or("sans statut", |st| st.label()));
             if let Some(b) = s.git_branch.as_deref().filter(|b| !b.is_empty()) {
                 ui::muted(ui, &format!("branche {b}"));
             }
@@ -1184,10 +1567,19 @@ impl SessionsPage {
                 if !self.term.activate_resume(cx.ctx, &id) {
                     self.term.open_resume(cx.ctx, &cwd, &id, &title);
                 }
+                self.mark_status(&id, Some(Status::EnCours));
                 return;
             }
             Act::New { cwd, title } => {
                 self.term.open_new(cx.ctx, &cwd, &title);
+                if let Some(sid) = self
+                    .term
+                    .tab_infos()
+                    .last()
+                    .and_then(|t| t.session_id.clone())
+                {
+                    self.mark_status(&sid, Some(Status::EnCours));
+                }
                 return;
             }
             Act::Toggle(k) => {
@@ -1263,6 +1655,24 @@ mod tests {
         g.iter().map(|g| g.items.len()).sum()
     }
 
+    fn build_plain(
+        sessions: &[ClaudeSession],
+        metas: &Metas,
+        q: &str,
+        filter: Filter,
+        by: GroupBy,
+    ) -> Vec<Group> {
+        build(
+            sessions,
+            metas,
+            &HashSet::new(),
+            &HashMap::new(),
+            q,
+            filter,
+            by,
+        )
+    }
+
     #[test]
     fn worktree_sessions_group_under_repo_root() {
         let r = project_root;
@@ -1279,7 +1689,7 @@ mod tests {
             s("b", "d:/aidp/.claude/worktrees/w1", "y", "2026-01-02"),
             s("c", "D:\\AIDP\\", "z", "2026-01-03"),
         ];
-        let g = build(&d, &Metas::default(), "", Filter::All, GroupBy::Project);
+        let g = build_plain(&d, &Metas::default(), "", Filter::All, GroupBy::Project);
         assert_eq!(
             (g.len(), g[0].items.len(), g[0].title.as_str()),
             (1, 3, "AIDP")
@@ -1296,7 +1706,7 @@ mod tests {
     fn search_matches_title_prompt_cwd_branch() {
         let d = data();
         let m = Metas::default();
-        let n = |q| total(&build(&d, &m, q, Filter::All, GroupBy::Project));
+        let n = |q| total(&build_plain(&d, &m, q, Filter::All, GroupBy::Project));
         assert_eq!(
             (n("BUG"), n("beta"), n("main"), n("zzz"), n("")),
             (1, 1, 3, 0, 3)
@@ -1304,7 +1714,7 @@ mod tests {
         let mut m2 = Metas::default();
         m2.edit("a", |x| x.title = Some("Zéphyr".into()));
         assert_eq!(
-            build(&d, &m2, "zephyr", Filter::All, GroupBy::Project).len(),
+            build_plain(&d, &m2, "zephyr", Filter::All, GroupBy::Project).len(),
             1
         );
     }
@@ -1315,26 +1725,29 @@ mod tests {
         let mut m = Metas::default();
         m.edit("a", |x| x.status = Some(Status::Archive));
         m.edit("b", |x| x.status = Some(Status::Termine));
-        let n = |f| total(&build(&d, &m, "", f, GroupBy::Project));
+        let n = |f| total(&build_plain(&d, &m, "", f, GroupBy::Project));
         assert_eq!(n(Filter::All), 2);
         assert_eq!(n(Filter::Is(Status::Archive)), 1);
         assert_eq!(n(Filter::Is(Status::Termine)), 1);
         assert_eq!(n(Filter::Unset), 1);
-        assert_eq!(counts(&d, &m), [2, 0, 0, 1, 1, 1]);
+        assert_eq!(
+            counts(&d, &m, &HashSet::new(), &HashMap::new()),
+            [2, 0, 0, 1, 1, 1]
+        );
     }
 
     #[test]
     fn pinned_first_then_newest_and_group_order() {
         let d = data();
         let mut m = Metas::default();
-        let g = build(&d, &m, "", Filter::All, GroupBy::Project);
+        let g = build_plain(&d, &m, "", Filter::All, GroupBy::Project);
         assert_eq!(
             (g[0].title.as_str(), g[1].title.as_str()),
             ("beta", "alpha")
         );
         assert_eq!(ids(&g[1], &d), ["c", "a"]);
         m.edit("a", |x| x.pinned = true);
-        let g = build(&d, &m, "", Filter::All, GroupBy::Project);
+        let g = build_plain(&d, &m, "", Filter::All, GroupBy::Project);
         assert_eq!(ids(&g[1], &d), ["a", "c"]);
         assert_eq!(g[1].sub, "D:\\p\\alpha");
     }
@@ -1345,7 +1758,7 @@ mod tests {
         let mut m = Metas::default();
         m.edit("a", |x| x.status = Some(Status::Termine));
         m.edit("b", |x| x.status = Some(Status::EnCours));
-        let g = build(&d, &m, "", Filter::All, GroupBy::Status);
+        let g = build_plain(&d, &m, "", Filter::All, GroupBy::Status);
         let t: Vec<_> = g.iter().map(|g| g.title.as_str()).collect();
         assert_eq!(t, ["en cours", "terminé", "Sans statut"]);
     }
@@ -1353,7 +1766,7 @@ mod tests {
     #[test]
     fn lines_skip_collapsed_rows() {
         let d = data();
-        let g = build(&d, &Metas::default(), "", Filter::All, GroupBy::Project);
+        let g = build_plain(&d, &Metas::default(), "", Filter::All, GroupBy::Project);
         assert_eq!(lines(&g, &HashSet::new()).len(), 5);
         let c: HashSet<String> = [g[1].key.clone()].into();
         assert_eq!(
@@ -1399,8 +1812,33 @@ mod tests {
         assert_eq!(Metas::load(&p), Metas::default(), "missing file");
         assert!(!p.with_extension("json.bak").exists());
         let d = data();
-        let g = build(&d, &m, "", Filter::All, GroupBy::Project);
+        let g = build_plain(&d, &m, "", Filter::All, GroupBy::Project);
         assert_eq!(total(&g), 3, "unknown id ignored");
+    }
+
+    #[test]
+    fn effective_status_priority() {
+        let mut m = Metas::default();
+        m.edit("a", |x| x.status = Some(Status::Termine));
+        let running: HashSet<String> = ["a".into()].into();
+        let daemon: HashMap<String, Status> =
+            [("a".into(), Status::AReprendre), ("b".into(), Status::AReprendre)].into();
+        assert_eq!(
+            effective_status("a", &m, &running, &daemon),
+            Some(Status::EnCours)
+        );
+        assert_eq!(
+            effective_status("a", &m, &HashSet::new(), &daemon),
+            Some(Status::Termine)
+        );
+        assert_eq!(
+            effective_status("b", &m, &HashSet::new(), &daemon),
+            Some(Status::AReprendre)
+        );
+        assert_eq!(
+            effective_status("c", &m, &HashSet::new(), &daemon),
+            None
+        );
     }
 
     #[test]
