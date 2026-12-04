@@ -1,6 +1,5 @@
 //! Terminal host of the Sessions page: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
-mod dictate;
 mod provider;
 mod pty;
 pub(crate) mod sessions;
@@ -10,6 +9,7 @@ use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
 use crate::nav::SessionRequest;
+use crate::providers::ProvidersView;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{pos2, vec2, Pos2, Rect, RichText, Vec2};
@@ -281,9 +281,8 @@ pub struct TerminalPage {
     next: u64,
     active: u64,
     grab: bool,
-    /// Frames to wait (focus must land on the terminal first) before sending Win+H; 0 = idle.
-    dictate: u8,
-    dictate_failed: bool,
+    /// Last result of a voice setup (text, is an error), shown beside the voice button.
+    voice_note: Option<(String, bool)>,
     inited: bool,
     project: Option<String>,
     rename: Option<(u64, String)>,
@@ -319,8 +318,7 @@ impl TerminalPage {
             next: 1,
             active: 0,
             grab: false,
-            dictate: 0,
-            dictate_failed: false,
+            voice_note: None,
             inited: false,
             project: None,
             rename: None,
@@ -940,20 +938,63 @@ impl TerminalPage {
         }
     }
 
-    /// « Dicter »: focuses the active terminal, then (next frame) presses Win+H.
-    pub fn dictate_button(&mut self, ui: &mut egui::Ui) {
-        if !self.tabs.is_empty()
-            && ui
-                .button("🎤 Dicter")
-                .on_hover_text("Dictée Windows (Win+H)")
-                .clicked()
-        {
-            self.grab = true;
-            self.dictate = 2;
-            self.dictate_failed = false;
+    /// Voice of the active tab's provider: a microphone that sends the CLI's own dictation key to the
+    /// tab's PTY, or « Configurer la voix » while the provider says its one-time setup is missing.
+    /// Nothing is shown for a tab whose provider declares no voice.
+    pub fn voice_button(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == self.active && t.alive()) else {
+            return;
+        };
+        let provider = tab.saved.provider.clone();
+        let setup = format!("voice-setup:{provider}");
+        match cx.action_state(&setup) {
+            ActionState::Done => {
+                let restart = cx
+                    .actions
+                    .take_result(&setup)
+                    .is_some_and(|r| r["restartRequired"] == true);
+                let note = if restart {
+                    "Voix configurée : redémarrez la session pour l'appliquer."
+                } else {
+                    "Voix déjà configurée."
+                };
+                self.voice_note = Some((note.into(), false));
+                cx.invalidate(&keys::settings("providers"));
+            }
+            ActionState::Failed(e) => self.voice_note = Some((e.to_string(), true)),
+            _ => {}
         }
-        if self.dictate_failed {
-            ui.colored_label(ui.visuals().error_fg_color, "Dictée Windows indisponible");
+        let voice = cx
+            .get::<ProvidersView>(&keys::settings("providers"), "/settings/providers")
+            .data
+            .and_then(|v| v.provider(&provider).and_then(|p| p.voice.clone()));
+        if let Some(voice) = voice {
+            if voice.setup_needed {
+                if ui
+                    .button("Configurer la voix")
+                    .on_hover_text("Active la dictée native du CLI (fichiers de configuration du CLI, sauvegardés en .bak)")
+                    .clicked()
+                {
+                    self.voice_note = None;
+                    cx.post(&setup, &format!("/settings/providers/{provider}/voice-setup"), None, None);
+                }
+            } else if ui
+                .button("🎤")
+                .on_hover_text(format!("Dictée du CLI ({})", voice.key))
+                .clicked()
+            {
+                let bytes = egui::Key::from_name(&voice.key)
+                    .and_then(|k| pty::key_bytes(k, egui::Modifiers::NONE, false));
+                let pty = self.tabs.iter().find(|t| t.id == self.active).and_then(|t| t.pty.as_ref());
+                if let (Some(bytes), Some(pty)) = (bytes, pty) {
+                    pty.write(bytes);
+                    self.grab = true;
+                }
+            }
+        }
+        if let Some((text, failed)) = &self.voice_note {
+            let tone = if *failed { Tone::Danger } else { Tone::Ok };
+            ui.label(RichText::new(text).color(tone.color()));
         }
     }
 
@@ -1191,14 +1232,6 @@ impl TerminalPage {
             }
         }
         self.grab = false;
-        if self.dictate > 0 {
-            self.dictate -= 1;
-            if self.dictate == 0 {
-                self.dictate_failed = !dictate::send_win_h();
-            } else {
-                cx.ctx.request_repaint();
-            }
-        }
         if let Some(id) = act {
             self.active = id;
         }

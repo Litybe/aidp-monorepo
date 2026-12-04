@@ -34,3 +34,4 @@ pub mod routing_config;
 pub mod routing_decision;
 pub mod routing_rule;
 pub mod token_usage;
+pub mod voice_support;

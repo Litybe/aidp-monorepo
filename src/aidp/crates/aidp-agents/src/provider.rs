@@ -15,6 +15,7 @@ use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
 use crate::models::provider_quota::QuotaReport;
+use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
 use crate::models::token_usage::TokenUsage;
 use crate::routing::has_quota_marker;
 
@@ -137,6 +138,16 @@ pub trait AgentProvider: Send + Sync {
     /// The quota this provider reports about itself, read now (blocking); `None` when it has no quota source.
     fn quota(&self) -> Option<QuotaReport> {
         None
+    }
+
+    /// The native voice dictation of this provider's CLI; `None` when it has none.
+    fn voice(&self) -> Option<VoiceSupport> {
+        None
+    }
+
+    /// Configures the CLI's voice dictation (writes files under the user home); `AgentError::Config` when it would overwrite a choice of the user.
+    fn setup_voice(&self) -> Result<VoiceSetupReport, AgentError> {
+        Err(AgentError::UnsupportedControl)
     }
 
     /// The cost in USD of `usage` on `model`, which the provider owns: `reported` is the cost the
