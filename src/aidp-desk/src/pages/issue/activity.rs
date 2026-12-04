@@ -360,8 +360,8 @@ fn session_card(
                 if let (false, Some(cid)) = (is_live(&r.status), r.resume_id()) {
                     let cwd = r.cwd.as_deref().unwrap_or("");
                     let cwd = cwd.strip_prefix("\\\\?\\").unwrap_or(cwd);
-                    if ui.button("Reprendre en terminal").clicked() {
-                        cx.open_terminal_beside(crate::nav::TermRequest::Resume {
+                    if ui.button("Reprendre en session").clicked() {
+                        cx.open_session_beside(crate::nav::SessionRequest::Resume {
                             cwd: cwd.into(),
                             id: cid.into(),
                             title: s.step.clone(),

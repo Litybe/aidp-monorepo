@@ -1,4 +1,4 @@
-//! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
+//! Terminal host of the Sessions page: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
 mod dictate;
 mod provider;
@@ -9,7 +9,7 @@ use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
-use crate::nav::{Route, TermRequest};
+use crate::nav::{Route, SessionRequest};
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{Rect, RichText, Vec2};
@@ -89,35 +89,6 @@ impl Default for Saved {
             claude_cmd: "claude".into(),
             claude_args: String::new(),
             open: Vec::new(),
-        }
-    }
-}
-
-/// Open terminals of pane `slot` (the first pane keeps the historical file name).
-fn file(slot: u32) -> String {
-    match slot {
-        0 => "aidp-desk-terminal.json".into(),
-        n => format!("aidp-desk-terminal-{n}.json"),
-    }
-}
-
-/// A closed pane forgets its saved terminals.
-pub fn forget_slot(slot: u32) {
-    if slot != 0 {
-        let _ = std::fs::remove_file(crate::config::sibling(&file(slot)));
-    }
-}
-
-impl Saved {
-    fn load(slot: u32) -> Self {
-        std::fs::read_to_string(crate::config::sibling(&file(slot)))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-    fn save(&self, slot: u32) {
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(crate::config::sibling(&file(slot)), s);
         }
     }
 }
@@ -809,13 +780,7 @@ impl TerminalPage {
     }
 
     fn layout_key(&self) -> String {
-        if self.embedded {
-            return "sessions/layout".into();
-        }
-        match self.slot {
-            0 => "terminal/layout".into(),
-            n => format!("terminal/layout.{n}"),
-        }
+        "sessions/layout".into()
     }
 
     /// Settings live in `cx.prefs()`, written once per change.
@@ -832,22 +797,13 @@ impl TerminalPage {
         let key = self.layout_key();
         let p = cx.prefs();
         p.set(&key, self.cfg.layout.id());
-        if !self.embedded {
-            p.set("terminal/scrollback", &now.1.to_string());
-            p.set("terminal/claudeCmd", &now.2);
-            p.set("terminal/claudeArgs", &now.3);
-        }
         self.synced = Some(now);
     }
 
     pub fn init(&mut self, cx: &mut Cx) {
         if !self.inited {
             self.inited = true;
-            self.cfg = if self.embedded {
-                Saved::default()
-            } else {
-                Saved::load(self.slot)
-            };
+            self.cfg = Saved::default();
             let layout_key = self.layout_key();
             let p = cx.prefs();
             self.cfg.layout = match p.get(&layout_key) {
@@ -865,32 +821,26 @@ impl TerminalPage {
                 self.cfg.claude_args = a.into();
             }
             self.offer = !self.cfg.open.is_empty();
-            let cwd = self.default_cwd(cx);
-            for _ in 0..crate::shots::Shots::terms() {
-                if !self.embedded {
-                    self.open_shell(cx.ctx, &cwd);
+        }
+    }
+
+    /// Opens what another page asked for (see `Nav::open_session`).
+    pub fn open_request(&mut self, cx: &mut Cx, r: SessionRequest) {
+        match r {
+            SessionRequest::Shell { input } => {
+                let cwd = self.default_cwd(cx);
+                self.open_shell(cx.ctx, &cwd);
+                if let (Some(i), Some(p)) = (input, self.tabs.last().and_then(|t| t.pty.as_ref()))
+                {
+                    p.write(i.into_bytes());
                 }
             }
-        }
-        if self.embedded {
-            return;
-        }
-        if let Some(r) = cx.nav.pending_terminal.take() {
-            match r {
-                TermRequest::Shell { input } => {
-                    let cwd = self.default_cwd(cx);
-                    self.open_shell(cx.ctx, &cwd);
-                    if let (Some(i), Some(p)) =
-                        (input, self.tabs.last().and_then(|t| t.pty.as_ref()))
-                    {
-                        p.write(i.into_bytes());
-                    }
+            SessionRequest::Resume { cwd, id, title } => {
+                if !self.activate_resume(cx.ctx, &id) {
+                    self.open_resume(cx.ctx, &cwd, &id, &title);
                 }
-                TermRequest::Resume { cwd, id, title } => {
-                    self.open_resume(cx.ctx, &cwd, &id, &title)
-                }
-                TermRequest::ClaudePending { action, title } => self.open_pending(action, &title),
             }
+            SessionRequest::ClaudePending { action, title } => self.open_pending(action, &title),
         }
     }
 
@@ -946,61 +896,6 @@ impl TerminalPage {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        self.init(cx);
-        self.sync_remote_tabs(cx);
-        self.poll(cx);
-        self.sync_prefs(cx);
-        self.toolbar(ui, cx);
-        if self.offer {
-            ui::card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!(
-                        "{} terminal(aux) de la dernière session.",
-                        self.cfg.open.len()
-                    ));
-                    if ui.button("Rouvrir").clicked() {
-                        for s in std::mem::take(&mut self.cfg.open) {
-                            self.open(cx.ctx, s);
-                        }
-                        self.offer = false;
-                    }
-                    if ui.button("Ignorer").clicked() {
-                        self.cfg.open.clear();
-                        self.offer = false;
-                        self.dirty = true;
-                    }
-                });
-            });
-        }
-        if !self.side_sized {
-            self.side_sized = true;
-            // Sous BP_NARROW le panneau des sessions démarre masqué (le bouton de la barre l'ouvre).
-            self.side = ui.available_width() >= theme::BP_NARROW;
-        }
-        if self.side {
-            egui::SidePanel::left(ui.id().with("term_side"))
-                .resizable(true)
-                .default_width(300.0)
-                .frame(egui::Frame::new())
-                .show_inside(ui, |ui| self.panel(ui, cx));
-        }
-        self.tab_strip(ui, cx);
-        self.panes(ui, cx);
-        self.confirm(cx);
-        if self.dirty {
-            // A tab still waiting for (or failed on) its worktree has no folder to reopen.
-            self.cfg.open = self
-                .tabs
-                .iter()
-                .filter(|t| !t.saved.cwd.is_empty())
-                .map(|t| t.saved.clone())
-                .collect();
-            self.cfg.save(self.slot);
-            self.dirty = false;
-        }
-    }
-
     /// « Dicter »: focuses the active terminal, then (next frame) presses Win+H.
     pub fn dictate_button(&mut self, ui: &mut egui::Ui) {
         if !self.tabs.is_empty()
@@ -1015,42 +910,6 @@ impl TerminalPage {
         }
         if self.dictate_failed {
             ui.colored_label(ui.visuals().error_fg_color, "Dictée Windows indisponible");
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        ui.horizontal_wrapped(|ui| {
-            ui.toggle_value(&mut self.side, "Sessions");
-            for (l, label) in [
-                (Layout::One, "1"),
-                (Layout::Two, "2 côte à côte"),
-                (Layout::Grid, "2×2"),
-            ] {
-                if ui.selectable_label(self.cfg.layout == l, label).clicked() {
-                    self.cfg.layout = l;
-                    self.dirty = true;
-                }
-            }
-            ui.toggle_value(&mut self.settings, "Réglages");
-            self.dictate_button(ui);
-            if ui
-                .button("↗ Externe")
-                .on_hover_text("Ouvrir dans un terminal Windows indépendant (survit à la fermeture d'AIDP Desk)")
-                .clicked()
-            {
-                self.open_active_external(cx);
-            }
-        });
-        if self.settings {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Commande Claude");
-                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
-                ui.label("Arguments");
-                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
-                ui.label("Historique (lignes)");
-                ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
-            });
-            ui::muted(ui, "L'historique s'applique aux nouveaux terminaux.");
         }
     }
 
