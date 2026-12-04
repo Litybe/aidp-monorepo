@@ -151,14 +151,15 @@ pub trait AgentProvider: Send + Sync {
     }
 
     /// The cost in USD of `usage` on `model`, which the provider owns: `reported` is the cost the
-    /// agent itself announced, if any. `None` when the provider cannot tell.
+    /// agent itself announced, if any. `None` when the provider cannot tell. By default a provider that
+    /// prices nothing itself keeps the cost its agent announced.
     fn cost_usd(
         &self,
         _model: Option<&str>,
         _usage: &TokenUsage,
-        _reported: Option<f64>,
+        reported: Option<f64>,
     ) -> Option<f64> {
-        None
+        reported
     }
 
     /// Runs one prompt to completion and returns the reply text.

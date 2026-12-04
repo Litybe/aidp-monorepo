@@ -12,6 +12,9 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+/// Scrollback replay, alive flag, exit code and the live chunk receiver of one terminal.
+pub type Subscription = (Vec<u8>, bool, Option<i32>, Receiver<TermChunk>);
+
 const SCROLLBACK_CAP: usize = 256 * 1024;
 const SUB_CAP: usize = 128;
 const READ_BUF: usize = 4096;
@@ -200,7 +203,7 @@ impl TerminalManager {
     }
 
     /// Atomically snapshots the scrollback ring and subscribes to future chunks.
-    pub fn subscribe(&self, id: &str) -> Option<(Vec<u8>, bool, Option<i32>, Receiver<TermChunk>)> {
+    pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let e = lock(&self.entries).get(id).cloned()?;
         let replay: Vec<u8> = lock(&e.ring).iter().copied().collect();
         let (alive, exit_code) = {
