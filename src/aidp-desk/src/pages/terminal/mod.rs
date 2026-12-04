@@ -1,4 +1,4 @@
-//! Page « Terminal »: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
+//! Terminal host of the Sessions page: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
 mod dictate;
 mod provider;
@@ -9,13 +9,12 @@ use crate::actions::ActionState;
 use crate::api::keys;
 use crate::api::types::{List, Project};
 use crate::cx::Cx;
-use crate::nav::{Route, TermRequest};
+use crate::nav::SessionRequest;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{Rect, RichText, Vec2};
 use pty::Pty;
 use serde::{Deserialize, Serialize};
-use sessions::{DSession, Transcript, Worktree};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -93,35 +92,6 @@ impl Default for Saved {
     }
 }
 
-/// Open terminals of pane `slot` (the first pane keeps the historical file name).
-fn file(slot: u32) -> String {
-    match slot {
-        0 => "aidp-desk-terminal.json".into(),
-        n => format!("aidp-desk-terminal-{n}.json"),
-    }
-}
-
-/// A closed pane forgets its saved terminals.
-pub fn forget_slot(slot: u32) {
-    if slot != 0 {
-        let _ = std::fs::remove_file(crate::config::sibling(&file(slot)));
-    }
-}
-
-impl Saved {
-    fn load(slot: u32) -> Self {
-        std::fs::read_to_string(crate::config::sibling(&file(slot)))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-    fn save(&self, slot: u32) {
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(crate::config::sibling(&file(slot)), s);
-        }
-    }
-}
-
 pub struct TabInfo {
     pub tab_id: u64,
     pub session_id: Option<String>,
@@ -191,13 +161,6 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Src {
-    Daemon,
-    Local,
-    Trees,
-}
-
 /// Where a tab waiting for its worktree stands.
 #[derive(Debug, PartialEq)]
 enum Prep {
@@ -234,20 +197,11 @@ pub struct TerminalPage {
     /// Frames to wait (focus must land on the terminal first) before sending Win+H; 0 = idle.
     dictate: u8,
     dictate_failed: bool,
-    dirty: bool,
-    offer: bool,
     inited: bool,
-    side: bool,
-    /// The side panel default (hidden on a narrow pane) is applied once.
-    side_sized: bool,
-    src: Src,
-    q: String,
-    status: String,
     project: Option<String>,
     rename: Option<(u64, String)>,
     confirm_close: Option<u64>,
-    settings: bool,
-    /// Hosted by the Sessions page: no side panel, no tab strip, nothing persisted, no pending request taken.
+    /// Hosted by the Sessions page: the session ids are generated here and daemon terminals are Claude ones.
     embedded: bool,
     /// Ids handed to `claude --session-id` that never ran yet (the next spawn creates them, later ones resume).
     fresh: std::collections::HashSet<String>,
@@ -270,18 +224,10 @@ impl TerminalPage {
             grab: false,
             dictate: 0,
             dictate_failed: false,
-            dirty: false,
-            offer: false,
             inited: false,
-            side: true,
-            side_sized: false,
-            src: Src::Daemon,
-            q: String::new(),
-            status: String::new(),
             project: None,
             rename: None,
             confirm_close: None,
-            settings: false,
             embedded: false,
             fresh: Default::default(),
             providers: provider::list(),
@@ -354,7 +300,6 @@ impl TerminalPage {
 
     pub fn set_layout(&mut self, l: Layout) {
         self.cfg.layout = l;
-        self.dirty = true;
     }
 
     /// Background tick: polls pending worktrees and PTY state even when the tab is hidden.
@@ -378,7 +323,6 @@ impl TerminalPage {
                 t.id = self.next;
                 self.next += 1;
                 self.active = t.id;
-                self.dirty = true;
                 kept.push(t);
             }
         }
@@ -453,7 +397,6 @@ impl TerminalPage {
         }
         self.panes(ui, cx);
         self.confirm(cx);
-        self.dirty = false;
     }
 
     /// Reattaches to live daemon-hosted terminals so closing AIDP Desk never loses running sessions.
@@ -492,7 +435,12 @@ impl TerminalPage {
             } else {
                 Kind::Shell
             };
-            let pty = Pty::attach_remote(cx.ctx, cx.client.clone(), dt.id.clone(), self.cfg.scrollback);
+            let pty = Pty::attach_remote(
+                cx.ctx,
+                cx.client.clone(),
+                dt.id.clone(),
+                self.cfg.scrollback,
+            );
             let id = self.next;
             self.next += 1;
             self.tabs.push(Tab {
@@ -692,7 +640,6 @@ impl TerminalPage {
     fn push_active(&mut self, t: Tab) {
         self.active = t.id;
         self.grab = true;
-        self.dirty = true;
         self.tabs.push(t);
     }
 
@@ -805,17 +752,10 @@ impl TerminalPage {
             self.active = self.tabs.last().map_or(0, |t| t.id);
             self.grab = true;
         }
-        self.dirty = true;
     }
 
     fn layout_key(&self) -> String {
-        if self.embedded {
-            return "sessions/layout".into();
-        }
-        match self.slot {
-            0 => "terminal/layout".into(),
-            n => format!("terminal/layout.{n}"),
-        }
+        "sessions/layout".into()
     }
 
     /// Settings live in `cx.prefs()`, written once per change.
@@ -832,22 +772,16 @@ impl TerminalPage {
         let key = self.layout_key();
         let p = cx.prefs();
         p.set(&key, self.cfg.layout.id());
-        if !self.embedded {
-            p.set("terminal/scrollback", &now.1.to_string());
-            p.set("terminal/claudeCmd", &now.2);
-            p.set("terminal/claudeArgs", &now.3);
-        }
+        p.set("terminal/scrollback", &now.1.to_string());
+        p.set("terminal/claudeCmd", &now.2);
+        p.set("terminal/claudeArgs", &now.3);
         self.synced = Some(now);
     }
 
     pub fn init(&mut self, cx: &mut Cx) {
         if !self.inited {
             self.inited = true;
-            self.cfg = if self.embedded {
-                Saved::default()
-            } else {
-                Saved::load(self.slot)
-            };
+            self.cfg = Saved::default();
             let layout_key = self.layout_key();
             let p = cx.prefs();
             self.cfg.layout = match p.get(&layout_key) {
@@ -864,33 +798,38 @@ impl TerminalPage {
             if let Some(a) = p.get("terminal/claudeArgs") {
                 self.cfg.claude_args = a.into();
             }
-            self.offer = !self.cfg.open.is_empty();
-            let cwd = self.default_cwd(cx);
-            for _ in 0..crate::shots::Shots::terms() {
-                if !self.embedded {
-                    self.open_shell(cx.ctx, &cwd);
+        }
+    }
+
+    /// Opens what another page asked for (a `SessionRequest` queued in `Nav::pending_session`).
+    /// Claude command, arguments and scrollback (prefs `terminal/*`, applied to new terminals).
+    pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Commande Claude");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
+            ui.label("Arguments");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
+            ui.label("Historique (lignes)");
+            ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
+        });
+        ui::muted(ui, "L'historique s'applique aux nouveaux terminaux.");
+    }
+
+    pub fn open_request(&mut self, cx: &mut Cx, r: SessionRequest) {
+        match r {
+            SessionRequest::Shell { input } => {
+                let cwd = self.default_cwd(cx);
+                self.open_shell(cx.ctx, &cwd);
+                if let (Some(i), Some(p)) = (input, self.tabs.last().and_then(|t| t.pty.as_ref())) {
+                    p.write(i.into_bytes());
                 }
             }
-        }
-        if self.embedded {
-            return;
-        }
-        if let Some(r) = cx.nav.pending_terminal.take() {
-            match r {
-                TermRequest::Shell { input } => {
-                    let cwd = self.default_cwd(cx);
-                    self.open_shell(cx.ctx, &cwd);
-                    if let (Some(i), Some(p)) =
-                        (input, self.tabs.last().and_then(|t| t.pty.as_ref()))
-                    {
-                        p.write(i.into_bytes());
-                    }
+            SessionRequest::Resume { cwd, id, title } => {
+                if !self.activate_resume(cx.ctx, &id) {
+                    self.open_resume(cx.ctx, &cwd, &id, &title);
                 }
-                TermRequest::Resume { cwd, id, title } => {
-                    self.open_resume(cx.ctx, &cwd, &id, &title)
-                }
-                TermRequest::ClaudePending { action, title } => self.open_pending(action, &title),
             }
+            SessionRequest::ClaudePending { action, title } => self.open_pending(action, &title),
         }
     }
 
@@ -935,7 +874,6 @@ impl TerminalPage {
                         Prep::Ready(cwd) => {
                             t.saved.cwd = cwd;
                             self.spawn(cx.ctx, &mut t);
-                            self.dirty = true;
                         }
                         Prep::Failed(e) => t.err = Some(e),
                         Prep::Waiting => {}
@@ -943,61 +881,6 @@ impl TerminalPage {
                     self.tabs[i] = t;
                 }
             }
-        }
-    }
-
-    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        self.init(cx);
-        self.sync_remote_tabs(cx);
-        self.poll(cx);
-        self.sync_prefs(cx);
-        self.toolbar(ui, cx);
-        if self.offer {
-            ui::card(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!(
-                        "{} terminal(aux) de la dernière session.",
-                        self.cfg.open.len()
-                    ));
-                    if ui.button("Rouvrir").clicked() {
-                        for s in std::mem::take(&mut self.cfg.open) {
-                            self.open(cx.ctx, s);
-                        }
-                        self.offer = false;
-                    }
-                    if ui.button("Ignorer").clicked() {
-                        self.cfg.open.clear();
-                        self.offer = false;
-                        self.dirty = true;
-                    }
-                });
-            });
-        }
-        if !self.side_sized {
-            self.side_sized = true;
-            // Sous BP_NARROW le panneau des sessions démarre masqué (le bouton de la barre l'ouvre).
-            self.side = ui.available_width() >= theme::BP_NARROW;
-        }
-        if self.side {
-            egui::SidePanel::left(ui.id().with("term_side"))
-                .resizable(true)
-                .default_width(300.0)
-                .frame(egui::Frame::new())
-                .show_inside(ui, |ui| self.panel(ui, cx));
-        }
-        self.tab_strip(ui, cx);
-        self.panes(ui, cx);
-        self.confirm(cx);
-        if self.dirty {
-            // A tab still waiting for (or failed on) its worktree has no folder to reopen.
-            self.cfg.open = self
-                .tabs
-                .iter()
-                .filter(|t| !t.saved.cwd.is_empty())
-                .map(|t| t.saved.clone())
-                .collect();
-            self.cfg.save(self.slot);
-            self.dirty = false;
         }
     }
 
@@ -1015,42 +898,6 @@ impl TerminalPage {
         }
         if self.dictate_failed {
             ui.colored_label(ui.visuals().error_fg_color, "Dictée Windows indisponible");
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        ui.horizontal_wrapped(|ui| {
-            ui.toggle_value(&mut self.side, "Sessions");
-            for (l, label) in [
-                (Layout::One, "1"),
-                (Layout::Two, "2 côte à côte"),
-                (Layout::Grid, "2×2"),
-            ] {
-                if ui.selectable_label(self.cfg.layout == l, label).clicked() {
-                    self.cfg.layout = l;
-                    self.dirty = true;
-                }
-            }
-            ui.toggle_value(&mut self.settings, "Réglages");
-            self.dictate_button(ui);
-            if ui
-                .button("↗ Externe")
-                .on_hover_text("Ouvrir dans un terminal Windows indépendant (survit à la fermeture d'AIDP Desk)")
-                .clicked()
-            {
-                self.open_active_external(cx);
-            }
-        });
-        if self.settings {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Commande Claude");
-                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_cmd).desired_width(160.0));
-                ui.label("Arguments");
-                ui.add(egui::TextEdit::singleline(&mut self.cfg.claude_args).desired_width(200.0));
-                ui.label("Historique (lignes)");
-                ui.add(egui::DragValue::new(&mut self.cfg.scrollback).range(100..=100_000));
-            });
-            ui::muted(ui, "L'historique s'applique aux nouveaux terminaux.");
         }
     }
 
@@ -1194,7 +1041,6 @@ impl TerminalPage {
                 self.tabs.iter_mut().find(|t| t.id == id),
             ) {
                 t.saved.title = name.trim().into();
-                self.dirty = true;
             }
         }
         if let Some(id) = close {
@@ -1361,194 +1207,6 @@ impl TerminalPage {
             self.spawn(cx.ctx, &mut t);
             self.tabs.insert(i, t);
             self.grab = true;
-        }
-    }
-
-    fn panel(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        ui.add_space(4.0);
-        ui::tab_bar(
-            ui,
-            &mut self.src,
-            &[
-                (Src::Daemon, "Daemon"),
-                (Src::Local, "Transcripts"),
-                (Src::Trees, "Worktrees"),
-            ],
-        );
-        let w = ui.available_width();
-        ui::search_field(ui, &mut self.q, "Rechercher…", w);
-        let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
-        let projects: Vec<Project> = projects.map(|p| p.0.clone()).unwrap_or_default();
-        let pname = |id: &Option<String>| {
-            projects
-                .iter()
-                .find(|p| Some(&p.id) == id.as_ref())
-                .map_or("Tous les projets".to_string(), |p| p.name.clone())
-        };
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("term_proj")
-                .selected_text(pname(&self.project))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.project, None, "Tous les projets");
-                    for p in &projects {
-                        ui.selectable_value(&mut self.project, Some(p.id.clone()), &p.name);
-                    }
-                });
-            if self.src == Src::Daemon {
-                egui::ComboBox::from_id_salt("term_status")
-                    .selected_text(if self.status.is_empty() {
-                        "Statut"
-                    } else {
-                        &self.status
-                    })
-                    .show_ui(ui, |ui| {
-                        for s in ["", "running", "waiting_human", "done", "failed"] {
-                            ui.selectable_value(
-                                &mut self.status,
-                                s.to_string(),
-                                if s.is_empty() { "Tous" } else { s },
-                            );
-                        }
-                    });
-            }
-        });
-        let pid = self.project.clone().or_else(|| cx.project.clone());
-        let ppath = projects
-            .iter()
-            .find(|p| Some(&p.id) == pid.as_ref())
-            .map(|p| p.path.clone());
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.src == Src::Trees {
-                    return self.trees(ui, cx, &projects);
-                }
-                let key = format!("sessions/list/{}", self.project.as_deref().unwrap_or("all"));
-                let mut path = "/sessions?limit=100".to_string();
-                if let Some(p) = &self.project {
-                    path.push_str(&format!("&projectId={p}"));
-                }
-                let d = cx.get::<List<DSession>>(&key, &path);
-                let dl: Vec<DSession> = d.data.as_deref().map(|l| l.0.clone()).unwrap_or_default();
-                let local = self.src == Src::Local;
-                let ll: Vec<Transcript> = match (&pid, local) {
-                    (Some(p), true) => cx
-                        .get::<List<Transcript>>(
-                            &format!("projects/claude/{p}"),
-                            &format!("/projects/{p}/claude-sessions"),
-                        )
-                        .data
-                        .as_deref()
-                        .map(|l| l.0.clone())
-                        .unwrap_or_default(),
-                    _ => Vec::new(),
-                };
-                if local && pid.is_none() {
-                    ui::muted(ui, "Choisissez un projet.");
-                }
-                let cwd = ppath.as_deref().unwrap_or(".");
-                let status = if local { "" } else { self.status.as_str() };
-                let mut rows = sessions::merge(&dl, &ll, cwd, &self.q, status);
-                // Transcripts tab: only the transcripts (daemon rows live in the other tab).
-                rows.retain(|r| r.status.is_empty() == local);
-                if rows.is_empty() && d.fetching {
-                    ui::muted(ui, "Chargement…");
-                }
-                for (i, r) in rows.iter().enumerate() {
-                    self.row(ui, cx, i, r);
-                }
-            });
-    }
-
-    fn row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, i: usize, r: &sessions::Row) {
-        ui::card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&r.title).family(crate::theme::bold_family()));
-                if !r.status.is_empty() {
-                    ui::pill(ui, &r.status, Tone::of_status(&r.status));
-                }
-            });
-            if !r.sub.is_empty() {
-                ui.add(
-                    egui::Label::new(RichText::new(&r.sub).color(crate::theme::get().ink_muted))
-                        .wrap(),
-                );
-            }
-            if let Some(ms) = crate::format::parse_rfc3339(&r.when) {
-                ui::muted(ui, &crate::format::relative(ms, crate::format::now_ms()));
-            }
-            ui.horizontal_wrapped(|ui| {
-                if r.driven {
-                    ui.colored_label(Tone::Warn.color(), "pilotée par le daemon");
-                    if ui.button("Ouvrir le ticket").clicked() {
-                        match &r.ticket {
-                            Some(k) => cx.open_issue(k),
-                            None => cx.go(Route::Board),
-                        }
-                    }
-                } else if let Some(id) = &r.claude_id {
-                    if ui.button("Reprendre").clicked() {
-                        self.open_resume(cx.ctx, &r.cwd, id, &r.title);
-                    }
-                } else {
-                    ui.add_enabled(false, egui::Button::new("Reprendre"))
-                        .on_disabled_hover_text("Pas d'identifiant de session Claude");
-                }
-                if ui.button("Shell").clicked() {
-                    self.open_shell(cx.ctx, &r.cwd);
-                }
-            });
-            let _ = i;
-        });
-    }
-
-    fn trees(&mut self, ui: &mut egui::Ui, cx: &mut Cx, projects: &[Project]) {
-        let w = cx.get::<List<Worktree>>(keys::WORKTREES, "/worktrees").data;
-        let list: Vec<Worktree> = w.as_deref().map(|l| l.0.clone()).unwrap_or_default();
-        let mut targets: Vec<(String, String, String)> = Vec::new(); // title, sub, path
-        let q = self.q.trim().to_lowercase();
-        for p in projects
-            .iter()
-            .filter(|p| self.project.as_ref().is_none_or(|s| *s == p.id))
-        {
-            if q.is_empty()
-                || p.name.to_lowercase().contains(&q)
-                || p.path.to_lowercase().contains(&q)
-            {
-                targets.push((p.name.clone(), p.path.clone(), p.path.clone()));
-            }
-        }
-        for t in sessions::filter_worktrees(&list, self.project.as_deref(), &self.q) {
-            targets.push((
-                t.key.clone(),
-                format!("{} · {}", t.branch, t.path),
-                t.path.clone(),
-            ));
-        }
-        for (title, sub, path) in targets {
-            ui::card(ui, |ui| {
-                ui.label(RichText::new(&title).family(crate::theme::bold_family()));
-                ui.add(
-                    egui::Label::new(RichText::new(&sub).color(crate::theme::get().ink_muted))
-                        .wrap(),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt(("term-provider", &title))
-                        .selected_text(self.provider.clone())
-                        .show_ui(ui, |ui| {
-                            for p in &self.providers {
-                                ui.selectable_value(&mut self.provider, p.id.clone(), &p.id);
-                            }
-                        });
-                    if ui.button("Nouvelle session").clicked() {
-                        self.open_new(cx.ctx, &path, &title);
-                    }
-                    if ui.button("Shell").clicked() {
-                        self.open_shell(cx.ctx, &path);
-                    }
-                });
-            });
         }
     }
 }

@@ -32,12 +32,10 @@ pub struct Pages {
     memory: memory::MemoryPage,
     art: art::ArtPage,
     settings: settings::SettingsPage,
-    terminal: terminal::TerminalPage,
 }
 
 impl Pages {
-    /// `slot`: the pane owning these pages (terminal files are per slot).
-    pub fn new(slot: u32) -> Self {
+    pub fn new() -> Self {
         Pages {
             home: Default::default(),
             board: Default::default(),
@@ -50,18 +48,15 @@ impl Pages {
             memory: Default::default(),
             art: Default::default(),
             settings: Default::default(),
-            terminal: terminal::TerminalPage::new(slot),
         }
     }
 
     pub fn tick(&mut self, cx: &mut Cx) {
         self.sessions.tick(cx);
-        self.terminal.tick(cx);
     }
 
     pub fn absorb_live_from(&mut self, other: &mut Pages) {
         self.sessions.absorb_live_from(&mut other.sessions);
-        self.terminal.absorb_live_from(&mut other.terminal);
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -89,7 +84,6 @@ impl Pages {
             Route::Settings => crate::ui::centered(ui, crate::theme::COLUMN_MAX_W, |ui| {
                 self.settings.ui(ui, cx)
             }),
-            Route::Terminal => self.terminal.ui(ui, cx),
         }
     }
 }

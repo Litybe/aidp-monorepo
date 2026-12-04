@@ -2,7 +2,7 @@
 //! Invariant: the focused leaf's `Nav` lives in `App::nav` (shell, palette, shortcuts, breadcrumb keep working
 //! unchanged); every other leaf keeps its own in its slot. Focus changes swap them.
 use crate::cx::Cx;
-use crate::nav::{Nav, Route, TermRequest};
+use crate::nav::{Nav, Route, SessionRequest};
 use crate::pages::Pages;
 use crate::theme;
 use egui::{pos2, vec2, Rect, Sense, Ui, UiBuilder};
@@ -280,10 +280,10 @@ pub struct Panes {
     drag: Option<(u32, u32)>,
 }
 
-fn slot(id: u32) -> Slot {
+fn slot() -> Slot {
     Slot {
         nav: Nav::default(),
-        pages: Pages::new(id),
+        pages: Pages::new(),
     }
 }
 
@@ -296,7 +296,7 @@ impl Panes {
             focus: 0,
             next: 1,
             panes: HashMap::from([(0, Pane::single(0))]),
-            slots: HashMap::from([(0, slot(0))]),
+            slots: HashMap::from([(0, slot())]),
             root: Rect::NOTHING,
             maximized: false,
             drag: None,
@@ -349,7 +349,7 @@ impl Panes {
             .copied()
             .max(all.last().copied())
             .map_or(0, |m| m.saturating_add(1));
-        p.slots = all.iter().map(|i| (*i, slot(*i))).collect();
+        p.slots = all.iter().map(|i| (*i, slot())).collect();
         p.panes = panes;
         p.tree = s.tree;
         let fs = p.panes[&p.focus].slot();
@@ -441,7 +441,7 @@ impl Panes {
         let s = self.next;
         self.next += 1;
         self.swap_focus(nav);
-        self.slots.insert(s, slot(s));
+        self.slots.insert(s, slot());
         let p = self.panes.get_mut(&id).unwrap();
         p.tabs.push(s);
         p.active = p.tabs.len() - 1;
@@ -485,7 +485,6 @@ impl Panes {
                 surviving.pages.absorb_live_from(&mut removed.pages);
             }
         }
-        crate::pages::terminal::forget_slot(gone);
         self.swap_focus(nav);
     }
 
@@ -512,7 +511,6 @@ impl Panes {
                         surviving.pages.absorb_live_from(&mut removed.pages);
                     }
                 }
-                crate::pages::terminal::forget_slot(s);
             }
         }
         self.swap_focus(nav);
@@ -589,17 +587,31 @@ impl Panes {
             .filter(|w| w.is_finite())
     }
 
-    /// New pane after the focused one, showing `route` (queued terminal request included), and focused.
-    pub fn open(&mut self, dir: Dir, route: Route, term: Option<TermRequest>, nav: &mut Nav) {
+    /// New pane after the focused one, showing `route` (queued session request included), and focused.
+    /// A session request goes to the Sessions page already shown in a pane (focused) instead of a new pane.
+    pub fn open(&mut self, dir: Dir, route: Route, session: Option<SessionRequest>, nav: &mut Nav) {
+        if session.is_some() && route == Route::Sessions {
+            let shown = self.panes.iter().find_map(|(id, p)| {
+                (*id != self.focus && self.slots[&p.slot()].nav.route == Route::Sessions)
+                    .then_some(*id)
+            });
+            if nav.route == Route::Sessions || shown.is_some() {
+                if let Some(id) = shown.filter(|_| nav.route != Route::Sessions) {
+                    self.focus(id, nav);
+                }
+                nav.pending_session = session;
+                return;
+            }
+        }
         let dir = split_dir(dir, self.focused_width());
         let id = self.next;
         self.next += 1;
         if !self.tree.split(self.focus, dir, id) {
             return;
         }
-        let mut sl = slot(id);
+        let mut sl = slot();
         sl.nav.go(route);
-        sl.nav.pending_terminal = term;
+        sl.nav.pending_session = session;
         self.slots.insert(id, sl);
         self.panes.insert(id, Pane::single(id));
         self.maximized = false;
@@ -1049,19 +1061,24 @@ mod tests {
         nav.go(Route::Board);
         let mut p = Panes::restore(None, &mut nav);
         p.open(Dir::Right, Route::Issue("GH-1".into()), None, &mut nav);
-        p.open(Dir::Down, Route::Terminal, None, &mut nav);
+        p.open(Dir::Down, Route::Sessions, None, &mut nav);
         assert_eq!(
             (p.len(), p.focus, nav.route.clone()),
-            (3, 2, Route::Terminal)
+            (3, 2, Route::Sessions)
         );
         let s = p.snapshot(&nav);
         let mut nav2 = Nav::default();
         let q = Panes::restore(Some(&s), &mut nav2);
-        assert_eq!((q.len(), q.focus, nav2.route), (3, 2, Route::Terminal));
+        assert_eq!((q.len(), q.focus, nav2.route), (3, 2, Route::Sessions));
+        // A layout saved while the Terminal page existed opens Sessions.
+        let old = s.replace("\"Sessions\"", "\"Terminal\"");
+        let mut nav5 = Nav::default();
+        assert_eq!(Panes::restore(Some(&old), &mut nav5).len(), 3);
+        assert_eq!(nav5.route, Route::Sessions);
         assert_eq!(q.slots[&1].nav.route, Route::Issue("GH-1".into()));
         assert_eq!(q.slots[&0].nav.route, Route::Board);
         let bad = s
-            .replace("\"Terminal\"", "\"Nope\"")
+            .replace("\"Sessions\"", "\"Nope\"")
             .replace("issue:GH-1", "zzz");
         let mut nav3 = Nav::default();
         let r = Panes::restore(Some(&bad), &mut nav3);
@@ -1071,6 +1088,24 @@ mod tests {
         );
         let mut nav4 = Nav::default();
         assert_eq!(Panes::restore(Some("garbage"), &mut nav4).len(), 1);
+    }
+
+    #[test]
+    fn session_request_reuses_the_sessions_pane() {
+        let req = || Some(SessionRequest::Shell { input: None });
+        let mut nav = Nav::default();
+        nav.go(Route::Board);
+        let mut p = Panes::restore(None, &mut nav);
+        p.open(Dir::Right, Route::Sessions, req(), &mut nav);
+        assert_eq!((p.len(), p.focus), (2, 1));
+        assert!(nav.pending_session.take().is_some());
+        p.focus(0, &mut nav);
+        p.open(Dir::Right, Route::Sessions, req(), &mut nav);
+        assert_eq!(
+            (p.len(), p.focus, nav.route.clone()),
+            (2, 1, Route::Sessions)
+        );
+        assert!(nav.pending_session.is_some());
     }
 
     #[test]
