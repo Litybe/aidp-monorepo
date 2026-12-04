@@ -348,7 +348,7 @@ impl Panes {
             .last()
             .copied()
             .max(all.last().copied())
-            .map_or(0, |m| m + 1);
+            .map_or(0, |m| m.saturating_add(1));
         p.slots = all.iter().map(|i| (*i, slot(*i))).collect();
         p.panes = panes;
         p.tree = s.tree;
@@ -457,6 +457,13 @@ impl Panes {
         self.activate(self.focus, idx, nav);
     }
 
+    /// Polls all slots' background tasks (running terminals, pending worktrees) even when hidden.
+    pub fn tick(&mut self, cx: &mut Cx) {
+        for sl in self.slots.values_mut() {
+            sl.pages.tick(cx);
+        }
+    }
+
     /// Closes tab `idx` of pane `id`; the last tab closes the pane (never the last pane).
     pub fn close_tab(&mut self, id: u32, idx: usize, nav: &mut Nav) {
         let Some(p) = self.panes.get(&id) else {
@@ -472,7 +479,12 @@ impl Panes {
         let p = self.panes.get_mut(&id).unwrap();
         let gone = p.tabs.remove(idx);
         p.fix_active(idx);
-        self.slots.remove(&gone);
+        let dest = p.slot();
+        if let Some(mut removed) = self.slots.remove(&gone) {
+            if let Some(surviving) = self.slots.get_mut(&dest) {
+                surviving.pages.absorb_live_from(&mut removed.pages);
+            }
+        }
         crate::pages::terminal::forget_slot(gone);
         self.swap_focus(nav);
     }
@@ -489,14 +501,19 @@ impl Panes {
         }
         self.swap_focus(nav);
         self.tree.close(id);
-        if let Some(p) = self.panes.remove(&id) {
-            for s in p.tabs {
-                self.slots.remove(&s);
-                crate::pages::terminal::forget_slot(s);
-            }
-        }
         if self.focus == id {
             self.focus = if at > 0 { order[at - 1] } else { order[1] };
+        }
+        let dest_slot = self.panes[&self.focus].slot();
+        if let Some(p) = self.panes.remove(&id) {
+            for s in p.tabs {
+                if let Some(mut removed) = self.slots.remove(&s) {
+                    if let Some(surviving) = self.slots.get_mut(&dest_slot) {
+                        surviving.pages.absorb_live_from(&mut removed.pages);
+                    }
+                }
+                crate::pages::terminal::forget_slot(s);
+            }
         }
         self.swap_focus(nav);
     }
@@ -939,8 +956,10 @@ fn draw(node: &mut Node, rect: Rect, ui: &mut Ui, cx: &mut Cx, v: &mut View) {
                         Dir::Right => (p.x, rect.left(), rect.width()),
                         Dir::Down => (p.y, rect.top(), rect.height()),
                     };
-                    let min = (MIN_PANE_PX / len).clamp(MIN_RATIO, 0.5);
-                    *ratio = ((pos - lo) / len).clamp(min, 1.0 - min);
+                    if len > 0.0 {
+                        let min = (MIN_PANE_PX / len).clamp(MIN_RATIO, 0.5);
+                        *ratio = ((pos - lo) / len).clamp(min, 1.0 - min);
+                    }
                 }
             }
             if r.hovered() || r.dragged() {

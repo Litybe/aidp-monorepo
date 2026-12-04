@@ -122,15 +122,40 @@ impl Saved {
     }
 }
 
+pub struct TabInfo {
+    pub tab_id: u64,
+    pub session_id: Option<String>,
+    pub title: String,
+    pub provider: String,
+    pub alive: bool,
+    pub waiting: bool,
+    pub exit: Option<i32>,
+    pub active: bool,
+}
+
 struct Tab {
     id: u64,
     saved: SavedTab,
     pty: Option<Pty>,
+    remote_id: Option<String>,
     err: Option<String>,
     /// Waiting for the gateway to prepare the worktree: (daemon action id, click time).
     wait: Option<(String, std::time::Instant)>,
     /// Spawn time, until the first output is logged.
     spawned: Option<std::time::Instant>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DaemonTerm {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub kind: String,
+    pub provider: String,
+    pub claude_session_id: Option<String>,
+    pub alive: bool,
+    pub exit_code: Option<i32>,
 }
 
 impl Tab {
@@ -140,6 +165,7 @@ impl Tab {
             id: 0,
             saved: SavedTab::default(),
             pty: None,
+            remote_id: None,
             err: None,
             wait: None,
             spawned: None,
@@ -228,6 +254,8 @@ pub struct TerminalPage {
     /// Providers offered by the picker, and the selected id.
     providers: Vec<provider::Provider>,
     provider: String,
+    last_client: Option<crate::api::client::Client>,
+    closed_remote: std::collections::HashSet<String>,
 }
 
 impl TerminalPage {
@@ -258,6 +286,8 @@ impl TerminalPage {
             fresh: Default::default(),
             providers: provider::list(),
             provider: "claude".into(),
+            last_client: None,
+            closed_remote: Default::default(),
         }
     }
 
@@ -278,6 +308,7 @@ impl TerminalPage {
     }
 
     /// Claude tabs as (session id, title, process alive).
+    #[allow(dead_code)]
     pub fn claude_tabs(&self) -> Vec<(String, String, bool)> {
         self.tabs
             .iter()
@@ -289,6 +320,93 @@ impl TerminalPage {
                 ))
             })
             .collect()
+    }
+
+    /// All open tabs (Claude, Gemini, Free LLM, Shell, pending worktree).
+    pub fn tab_infos(&self) -> Vec<TabInfo> {
+        self.tabs
+            .iter()
+            .map(|t| TabInfo {
+                tab_id: t.id,
+                session_id: t.saved.claude_session_id.clone(),
+                title: t.saved.title.clone(),
+                provider: t.saved.provider.clone(),
+                alive: t.alive(),
+                waiting: t.wait.is_some(),
+                exit: t.exit(),
+                active: t.id == self.active,
+            })
+            .collect()
+    }
+
+    /// Exit codes of dead Claude tabs, keyed by `claude_session_id`.
+    pub fn tab_exits(&self) -> std::collections::HashMap<String, Option<i32>> {
+        self.tabs
+            .iter()
+            .filter(|t| t.dead())
+            .filter_map(|t| Some((t.saved.claude_session_id.clone()?, t.exit())))
+            .collect()
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.cfg.layout
+    }
+
+    pub fn set_layout(&mut self, l: Layout) {
+        self.cfg.layout = l;
+        self.dirty = true;
+    }
+
+    /// Background tick: polls pending worktrees and PTY state even when the tab is hidden.
+    pub fn tick(&mut self, cx: &mut Cx) {
+        self.last_client = Some(cx.client.clone());
+        if self.inited || !self.tabs.is_empty() {
+            self.poll(cx);
+        }
+    }
+
+    /// Moves all live or waiting tabs from `other` into `self` so closing a pane never kills a running session.
+    pub fn absorb_live_from(&mut self, other: &mut TerminalPage) {
+        let mut kept = Vec::with_capacity(other.tabs.len());
+        for mut t in other.tabs.drain(..) {
+            if t.alive() || t.wait.is_some() {
+                if let Some(id) = &t.saved.claude_session_id {
+                    if other.fresh.remove(id) {
+                        self.fresh.insert(id.clone());
+                    }
+                }
+                t.id = self.next;
+                self.next += 1;
+                self.active = t.id;
+                self.dirty = true;
+                kept.push(t);
+            }
+        }
+        self.tabs.extend(kept);
+    }
+
+    /// Focuses tab `tab_id` (restarting it if its process ended).
+    pub fn activate_tab(&mut self, ctx: &egui::Context, tab_id: u64) -> bool {
+        let Some(i) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return false;
+        };
+        if self.tabs[i].dead() {
+            let mut t = self.tabs.remove(i);
+            self.spawn(ctx, &mut t);
+            self.tabs.insert(i, t);
+        }
+        self.active = tab_id;
+        self.grab = true;
+        true
+    }
+
+    /// Closes tab `tab_id` (after confirmation when its process is alive).
+    pub fn request_close_tab(&mut self, tab_id: u64) {
+        if self.tabs.iter().any(|t| t.id == tab_id && t.alive()) {
+            self.confirm_close = Some(tab_id);
+        } else {
+            self.close(tab_id);
+        }
     }
 
     /// Shows the tab already holding session `id` (restarting it if its process ended); false when none.
@@ -324,12 +442,108 @@ impl TerminalPage {
         }
     }
 
-    /// What the embedded host draws: the shown terminal only.
+    /// What the embedded host draws: tab strip (when tabs exist) + split/single panes + close confirm.
     pub fn show_embedded(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
+        self.sync_remote_tabs(cx);
         self.poll(cx);
+        self.sync_prefs(cx);
+        if !self.tabs.is_empty() {
+            self.tab_strip(ui, cx);
+        }
         self.panes(ui, cx);
         self.confirm(cx);
+        self.dirty = false;
+    }
+
+    /// Reattaches to live daemon-hosted terminals so closing AIDP Desk never loses running sessions.
+    pub fn sync_remote_tabs(&mut self, cx: &mut Cx) {
+        self.last_client = Some(cx.client.clone());
+        let q = cx
+            .store
+            .get_with::<List<DaemonTerm>>("terminals/list", |c| {
+                match c.get::<List<DaemonTerm>>("/terminals") {
+                    Err(e) if e.is_not_found() => Ok(List::default()),
+                    r => r,
+                }
+            });
+        let Some(list) = q.data.as_deref() else {
+            return;
+        };
+        for dt in &list.0 {
+            if !dt.alive || self.closed_remote.contains(&dt.id) {
+                continue;
+            }
+            let belongs = if self.embedded {
+                dt.kind == "claude"
+            } else {
+                dt.kind != "claude"
+            };
+            if !belongs
+                || self
+                    .tabs
+                    .iter()
+                    .any(|t| t.remote_id.as_deref() == Some(&dt.id))
+            {
+                continue;
+            }
+            let kind = if dt.kind == "claude" {
+                Kind::Claude
+            } else {
+                Kind::Shell
+            };
+            let pty = Pty::attach_remote(cx.ctx, cx.client.clone(), dt.id.clone(), self.cfg.scrollback);
+            let id = self.next;
+            self.next += 1;
+            self.tabs.push(Tab {
+                id,
+                saved: SavedTab {
+                    cwd: dt.cwd.clone(),
+                    kind,
+                    title: dt.title.clone(),
+                    claude_session_id: dt.claude_session_id.clone(),
+                    provider: dt.provider.clone(),
+                },
+                pty: Some(pty),
+                remote_id: Some(dt.id.clone()),
+                err: None,
+                wait: None,
+                spawned: None,
+            });
+            if self.active == 0 {
+                self.active = id;
+            }
+        }
+    }
+
+    /// Launches the active session or shell in an independent OS terminal window (`wt.exe` / PowerShell).
+    pub fn open_active_external(&self, cx: &mut Cx) {
+        let active = self.tabs.iter().find(|t| t.id == self.active);
+        let cwd = active
+            .map(|t| t.saved.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| self.default_cwd(cx));
+        let cmd = active.and_then(|t| match t.saved.kind {
+            Kind::Shell => None,
+            Kind::Claude => {
+                let want = if t.saved.provider.is_empty() {
+                    "claude"
+                } else {
+                    &t.saved.provider
+                };
+                let p = self.providers.iter().find(|p| p.id == want)?;
+                let line = p.line(
+                    &self.cfg.claude_cmd,
+                    &self.cfg.claude_args,
+                    t.saved.claude_session_id.as_deref(),
+                    false,
+                );
+                Some(line)
+            }
+        });
+        if let Err(e) = pty::spawn_external(&cwd, cmd.as_deref()) {
+            cx.toasts.err(&format!("Terminal externe impossible : {e}"));
+        }
     }
 }
 
@@ -450,6 +664,7 @@ impl TerminalPage {
             id: self.next,
             saved,
             pty: None,
+            remote_id: None,
             err: None,
             wait: None,
             spawned: None,
@@ -465,6 +680,7 @@ impl TerminalPage {
             id: self.next,
             saved: self.new_saved("", title),
             pty: None,
+            remote_id: None,
             err: None,
             wait: Some((action, std::time::Instant::now())),
             spawned: None,
@@ -514,6 +730,47 @@ impl TerminalPage {
                 ]
             }
         };
+        if let Some(client) = self.last_client.as_ref() {
+            let kind = match t.saved.kind {
+                Kind::Claude => "claude",
+                Kind::Shell => "shell",
+            };
+            let body = serde_json::json!({
+                "cwd": t.saved.cwd,
+                "title": t.saved.title,
+                "kind": kind,
+                "provider": t.saved.provider,
+                "claudeSessionId": t.saved.claude_session_id,
+                "program": "powershell.exe",
+                "args": args,
+                "env": pty::child_env(env.clone()),
+                "cols": 100,
+                "rows": 30,
+            });
+            match client.send::<DaemonTerm>(
+                crate::api::client::Method::Post,
+                "/terminals",
+                Some(&body),
+            ) {
+                Ok(info) => {
+                    t.remote_id = Some(info.id.clone());
+                    t.pty = Some(Pty::attach_remote(
+                        ctx,
+                        client.clone(),
+                        info.id,
+                        self.cfg.scrollback,
+                    ));
+                    t.err = None;
+                    t.spawned = Some(std::time::Instant::now());
+                    return;
+                }
+                Err(e) if !e.is_not_found() && !e.is_unreachable() => {
+                    (t.pty, t.err) = (None, Some(e.to_string()));
+                    return;
+                }
+                Err(_) => {}
+            }
+        }
         match Pty::spawn(
             ctx,
             &t.saved.cwd,
@@ -531,7 +788,19 @@ impl TerminalPage {
     }
 
     fn close(&mut self, id: u64) {
-        self.tabs.retain(|t| t.id != id);
+        if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            let gone = self.tabs.remove(pos);
+            if let (Some(rid), Some(client)) = (gone.remote_id, self.last_client.clone()) {
+                self.closed_remote.insert(rid.clone());
+                std::thread::spawn(move || {
+                    let _ = client.send::<serde_json::Value>(
+                        crate::api::client::Method::Delete,
+                        &format!("/terminals/{rid}"),
+                        None,
+                    );
+                });
+            }
+        }
         if self.active == id {
             self.active = self.tabs.last().map_or(0, |t| t.id);
             self.grab = true;
@@ -540,6 +809,9 @@ impl TerminalPage {
     }
 
     fn layout_key(&self) -> String {
+        if self.embedded {
+            return "sessions/layout".into();
+        }
         match self.slot {
             0 => "terminal/layout".into(),
             n => format!("terminal/layout.{n}"),
@@ -557,18 +829,25 @@ impl TerminalPage {
         if self.synced.as_ref() == Some(&now) {
             return;
         }
+        let key = self.layout_key();
         let p = cx.prefs();
-        p.set(&self.layout_key(), self.cfg.layout.id());
-        p.set("terminal/scrollback", &now.1.to_string());
-        p.set("terminal/claudeCmd", &now.2);
-        p.set("terminal/claudeArgs", &now.3);
+        p.set(&key, self.cfg.layout.id());
+        if !self.embedded {
+            p.set("terminal/scrollback", &now.1.to_string());
+            p.set("terminal/claudeCmd", &now.2);
+            p.set("terminal/claudeArgs", &now.3);
+        }
         self.synced = Some(now);
     }
 
-    fn init(&mut self, cx: &mut Cx) {
+    pub fn init(&mut self, cx: &mut Cx) {
         if !self.inited {
             self.inited = true;
-            self.cfg = Saved::load(self.slot);
+            self.cfg = if self.embedded {
+                Saved::default()
+            } else {
+                Saved::load(self.slot)
+            };
             let layout_key = self.layout_key();
             let p = cx.prefs();
             self.cfg.layout = match p.get(&layout_key) {
@@ -669,9 +948,10 @@ impl TerminalPage {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
+        self.sync_remote_tabs(cx);
         self.poll(cx);
         self.sync_prefs(cx);
-        self.toolbar(ui);
+        self.toolbar(ui, cx);
         if self.offer {
             ui::card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -738,7 +1018,7 @@ impl TerminalPage {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
+    fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut self.side, "Sessions");
             for (l, label) in [
@@ -753,6 +1033,13 @@ impl TerminalPage {
             }
             ui.toggle_value(&mut self.settings, "Réglages");
             self.dictate_button(ui);
+            if ui
+                .button("↗ Externe")
+                .on_hover_text("Ouvrir dans un terminal Windows indépendant (survit à la fermeture d'AIDP Desk)")
+                .clicked()
+            {
+                self.open_active_external(cx);
+            }
         });
         if self.settings {
             ui.horizontal_wrapped(|ui| {
@@ -779,12 +1066,17 @@ impl TerminalPage {
 
     fn tab_strip(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let th = theme::get();
-        let cwd = self.default_cwd(cx);
+        let cwd = self
+            .tabs
+            .iter()
+            .find(|t| t.id == self.active && !t.saved.cwd.is_empty())
+            .map(|t| t.saved.cwd.clone())
+            .unwrap_or_else(|| self.default_cwd(cx));
         let mut close = None;
         let mut rename_done = None;
         let mut open = false;
         egui::ScrollArea::horizontal()
-            .id_salt("term_tabs")
+            .id_salt(("term_tabs", self.slot))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;

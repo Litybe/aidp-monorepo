@@ -14,6 +14,7 @@ import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { useGeneral } from '../settings/queries'
 import { capabilitiesOf, MODE_LABELS, PERMISSION_MODE_LIST, type PermissionMode } from './chatCapabilities'
+import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
 interface Launched {
@@ -111,7 +112,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
       if (launched.status === 'queued') setQueued(true)
-      else void navigate({ to: '/sessions/$id', params: { id: launched.id } })
+      else {
+        openSessionInWorkspace(launched.id)
+        void navigate({ to: '/sessions/$id', params: { id: launched.id } })
+      }
     },
   })
 

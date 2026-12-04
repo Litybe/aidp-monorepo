@@ -54,6 +54,16 @@ impl Pages {
         }
     }
 
+    pub fn tick(&mut self, cx: &mut Cx) {
+        self.sessions.tick(cx);
+        self.terminal.tick(cx);
+    }
+
+    pub fn absorb_live_from(&mut self, other: &mut Pages) {
+        self.sessions.absorb_live_from(&mut other.sessions);
+        self.terminal.absorb_live_from(&mut other.terminal);
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         match cx.nav.route {
             Route::Home => crate::ui::centered(ui, 1120.0, |ui| self.home.ui(ui, cx)),

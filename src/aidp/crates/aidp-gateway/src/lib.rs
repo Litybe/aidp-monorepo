@@ -100,6 +100,7 @@ pub mod store;
 pub mod swr_cache;
 pub mod sync;
 pub mod template;
+pub mod terminals;
 pub mod threads;
 pub mod ticket_ceiling;
 pub mod ticket_cost;
