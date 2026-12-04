@@ -13,8 +13,8 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry,
-    ProviderLayout,
+    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, OwnedSession, PermissionMode,
+    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -59,6 +59,64 @@ const MODEL_FLAG: &str = "--model";
 const EFFORT_FLAG: &str = "--effort";
 const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
 const RESUME_FLAG: &str = "--resume";
+const SESSION_ID_FLAG: &str = "--session-id";
+
+/// When an owned session started, as an RFC 3339 instant.
+fn started_iso(row: &OwnedSession) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(row.started_at_ms)
+        .unwrap_or_default()
+        .to_rfc3339()
+}
+
+/// The sessions of an alias in `project_path`: its registry rows, each enriched by the transcript scan when one has the id.
+fn alias_sessions(
+    owned: &[OwnedSession],
+    project_path: &str,
+    scanned: &[ExternalSession],
+) -> Vec<ExternalSession> {
+    owned
+        .iter()
+        .filter(|row| aidp_agents::path_key::same_path(&row.cwd, project_path))
+        .map(|row| {
+            scanned
+                .iter()
+                .find(|found| found.id == row.session_id)
+                .cloned()
+                .unwrap_or_else(|| ExternalSession {
+                    id: row.session_id.clone(),
+                    first_prompt: row.title.clone(),
+                    modified: started_iso(row),
+                })
+        })
+        .collect()
+}
+
+/// Every session of an alias: its registry rows, each enriched by the transcript scan when one has the id.
+fn alias_summaries(
+    owned: &[OwnedSession],
+    scanned: &[ExternalSessionSummary],
+) -> Vec<ExternalSessionSummary> {
+    owned
+        .iter()
+        .map(|row| {
+            scanned
+                .iter()
+                .find(|found| found.id == row.session_id)
+                .cloned()
+                .unwrap_or_else(|| ExternalSessionSummary {
+                    id: row.session_id.clone(),
+                    cwd: row.cwd.clone(),
+                    git_branch: None,
+                    first_prompt: row.title.clone(),
+                    started: Some(started_iso(row)),
+                    modified: started_iso(row),
+                    entrypoint: String::new(),
+                    cost_usd: None,
+                    model: None,
+                })
+        })
+        .collect()
+}
 const PERSONA_FLAG: &str = "--append-system-prompt";
 const NO_STDOUT_MESSAGE: &str = "no stdout";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
@@ -733,22 +791,69 @@ impl AgentProvider for ClaudeCodeProvider {
         crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
     }
 
-    fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession> {
-        if self.alias.is_some() {
+    fn list_external_sessions(
+        &self,
+        project_path: &str,
+        owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
+        if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        aidp_core::vault::home_dir()
+        let scanned = aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list(&home, project_path))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self.alias.is_none() {
+            return scanned;
+        }
+        alias_sessions(owned, project_path, &scanned)
     }
 
-    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
-        if self.alias.is_some() {
+    fn list_all_external_sessions(&self, owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
+        if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        aidp_core::vault::home_dir()
+        let scanned = aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list_all(&home))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self.alias.is_none() {
+            return scanned;
+        }
+        alias_summaries(owned, &scanned)
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.args.clone();
+        let given = request.session_id.clone().filter(|id| !id.is_empty());
+        let session_id = match given {
+            Some(id) => {
+                self.validate_session_id(&id)?;
+                Some(id)
+            }
+            None if !request.resume => Some(uuid::Uuid::new_v4().to_string()),
+            None => None,
+        };
+        if let Some(id) = &session_id {
+            let flag = if request.resume {
+                RESUME_FLAG
+            } else {
+                SESSION_ID_FLAG
+            };
+            args.extend([flag.to_string(), id.clone()]);
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
@@ -884,3 +989,7 @@ mod claude_layout_tests;
 #[cfg(test)]
 #[path = "../tests/unit/claude_quota_tests.rs"]
 mod claude_quota_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_interactive_tests.rs"]
+mod claude_interactive_tests;
