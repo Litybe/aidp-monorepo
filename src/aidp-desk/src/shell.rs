@@ -32,7 +32,6 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
         Route::Memory => i::DATABASE,
         Route::Art => i::IMAGE,
         Route::Settings => i::SLIDERS_HORIZONTAL,
-        Route::Terminal => i::TERMINAL_WINDOW,
         Route::Issue(_) => "",
     }
 }
@@ -40,7 +39,7 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
 /// Sidebar groups, in order; labels and chords come from `NAV_ITEMS`.
 const NAV_GROUPS: [(&str, &[Route]); 3] = [
     ("Pilotage", &[Route::Home, Route::Board, Route::Inbox]),
-    ("Agents", &[Route::Agents, Route::Sessions, Route::Terminal]),
+    ("Agents", &[Route::Agents, Route::Sessions]),
     (
         "Ressources",
         &[Route::Unity, Route::Budget, Route::Memory, Route::Art],
@@ -760,8 +759,14 @@ impl Shell {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         for pm in provider_minis.iter().rev() {
                             gauge::provider_mini(ui, pm);
-                            let sep = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover()).0;
-                            ui.painter().vline(sep.center().x, sep.y_range(), egui::Stroke::new(1.0, t.line));
+                            let sep = ui
+                                .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
+                                .0;
+                            ui.painter().vline(
+                                sep.center().x,
+                                sep.y_range(),
+                                egui::Stroke::new(1.0, t.line),
+                            );
                         }
                         let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
                         if ui.available_width() > 360.0 {

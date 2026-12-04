@@ -12,7 +12,6 @@ pub enum Route {
     Memory,
     Art,
     Settings,
-    Terminal,
 }
 
 pub struct NavItem {
@@ -23,7 +22,7 @@ pub struct NavItem {
 }
 
 /// The sidebar, in order; the chord table is read from the same list.
-pub const NAV_ITEMS: [NavItem; 11] = [
+pub const NAV_ITEMS: [NavItem; 10] = [
     NavItem {
         route: Route::Home,
         label: "Accueil",
@@ -74,11 +73,6 @@ pub const NAV_ITEMS: [NavItem; 11] = [
         label: "Réglages",
         key: Some('s'),
     },
-    NavItem {
-        route: Route::Terminal,
-        label: "Terminal",
-        key: None,
-    },
 ];
 
 impl Route {
@@ -96,10 +90,11 @@ impl Route {
             r => r.title(),
         }
     }
-    /// Inverse of `to_pref`; anything unknown is the board.
+    /// Inverse of `to_pref`; anything unknown is the board (`Terminal`, a removed page, is Sessions).
     pub fn from_pref(s: &str) -> Route {
         match s.strip_prefix("issue:") {
             Some(k) if !k.is_empty() => Route::Issue(k.to_string()),
+            _ if s == "Terminal" => Route::Sessions,
             _ => NAV_ITEMS
                 .iter()
                 .find(|i| i.label == s)
@@ -126,9 +121,9 @@ pub fn split_pr(k: &str) -> (&str, bool) {
     k.strip_suffix("#pr").map_or((k, false), |b| (b, true))
 }
 
-/// A terminal to open, left by another page for the Terminal page to pick up.
+/// A session to open, left by another page for the Sessions page to pick up.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TermRequest {
+pub enum SessionRequest {
     /// A PowerShell tab; `input` is typed into it once open.
     Shell { input: Option<String> },
     Resume {
@@ -143,7 +138,7 @@ pub enum TermRequest {
 pub struct Nav {
     pub route: Route,
     back: Vec<Route>,
-    pub pending_terminal: Option<TermRequest>,
+    pub pending_session: Option<SessionRequest>,
 }
 
 const MAX_BACK: usize = 32;
@@ -153,7 +148,7 @@ impl Default for Nav {
         Nav {
             route: Route::Home,
             back: Vec::new(),
-            pending_terminal: None,
+            pending_session: None,
         }
     }
 }
@@ -176,11 +171,6 @@ impl Nav {
     }
     pub fn open_issue(&mut self, key: &str) {
         self.push(Route::Issue(key.to_string()));
-    }
-    /// Opens the Terminal page and queues `req` for it.
-    pub fn open_terminal(&mut self, req: TermRequest) {
-        self.pending_terminal = Some(req);
-        self.go(Route::Terminal);
     }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()

@@ -518,6 +518,7 @@ fn folders(cx: &mut Cx, sessions: &[ClaudeSession]) -> Vec<String> {
 
 pub struct SessionsPage {
     term: TerminalPage,
+    settings: bool,
     running: HashSet<String>,
     prev_running: HashSet<String>,
     daemon_statuses: HashMap<String, Status>,
@@ -539,6 +540,7 @@ impl Default for SessionsPage {
     fn default() -> Self {
         SessionsPage {
             term: TerminalPage::embedded(),
+            settings: false,
             running: HashSet::new(),
             prev_running: HashSet::new(),
             daemon_statuses: HashMap::new(),
@@ -663,6 +665,9 @@ impl SessionsPage {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.term.init(cx);
         self.term.sync_remote_tabs(cx);
+        if let Some(r) = cx.nav.pending_session.take() {
+            self.term.open_request(cx, r);
+        }
         self.ensure_metas();
         self.sync_daemon_statuses(cx);
         let now_running = self.term.running_ids();
@@ -684,11 +689,8 @@ impl SessionsPage {
                 .frame(egui::Frame::new().fill(t.panel))
                 .show_inside(ui, |ui| {
                     let r = ui.max_rect();
-                    ui.painter().vline(
-                        r.right(),
-                        r.y_range(),
-                        egui::Stroke::new(1.0, t.line),
-                    );
+                    ui.painter()
+                        .vline(r.right(), r.y_range(), egui::Stroke::new(1.0, t.line));
                     self.left(ui, cx, &q);
                 });
         }
@@ -738,6 +740,9 @@ impl SessionsPage {
                             self.term.set_layout(l);
                         }
                     }
+                    if ui.selectable_label(self.settings, "Réglages").clicked() {
+                        self.settings = !self.settings;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if self.term.has_tabs() && ui::ghost_button(ui, "Fermer").clicked() {
                             self.term.close_active();
@@ -756,6 +761,9 @@ impl SessionsPage {
                         self.term.dictate_button(ui);
                     });
                 });
+                if self.settings {
+                    self.term.settings_ui(ui);
+                }
             });
     }
 
@@ -874,8 +882,10 @@ impl SessionsPage {
                         if ui
                             .add_enabled(
                                 !q.fetching,
-                                egui::Button::new(RichText::new(ARROWS_CLOCKWISE).font(crate::theme::icon(14.0)))
-                                    .frame(false),
+                                egui::Button::new(
+                                    RichText::new(ARROWS_CLOCKWISE).font(crate::theme::icon(14.0)),
+                                )
+                                .frame(false),
                             )
                             .on_hover_text("Rafraîchir")
                             .clicked()
@@ -924,11 +934,8 @@ impl SessionsPage {
                             egui::pos2(row_r.right() - 12.0, cy),
                             egui::vec2(18.0, 18.0),
                         );
-                        let xresp = ui.interact(
-                            xr,
-                            ui.id().with(("act_x", tab.tab_id)),
-                            Sense::click(),
-                        );
+                        let xresp =
+                            ui.interact(xr, ui.id().with(("act_x", tab.tab_id)), Sense::click());
                         if tab.active || resp.hovered() || xresp.hovered() {
                             if xresp.hovered() {
                                 ui.painter().rect_filled(xr, 4.0, t.raised);
@@ -1444,11 +1451,17 @@ impl SessionsPage {
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 for st in STATUSES {
-                    if ui.selectable_label(eff_status == Some(st), st.label()).clicked() {
+                    if ui
+                        .selectable_label(eff_status == Some(st), st.label())
+                        .clicked()
+                    {
                         acts.push(Act::Status(s.id.clone(), Some(st)));
                     }
                 }
-                if ui.selectable_label(eff_status.is_none(), "sans statut").clicked() {
+                if ui
+                    .selectable_label(eff_status.is_none(), "sans statut")
+                    .clicked()
+                {
                     acts.push(Act::Status(s.id.clone(), None));
                 }
             },
@@ -1821,8 +1834,11 @@ mod tests {
         let mut m = Metas::default();
         m.edit("a", |x| x.status = Some(Status::Termine));
         let running: HashSet<String> = ["a".into()].into();
-        let daemon: HashMap<String, Status> =
-            [("a".into(), Status::AReprendre), ("b".into(), Status::AReprendre)].into();
+        let daemon: HashMap<String, Status> = [
+            ("a".into(), Status::AReprendre),
+            ("b".into(), Status::AReprendre),
+        ]
+        .into();
         assert_eq!(
             effective_status("a", &m, &running, &daemon),
             Some(Status::EnCours)
@@ -1835,10 +1851,7 @@ mod tests {
             effective_status("b", &m, &HashSet::new(), &daemon),
             Some(Status::AReprendre)
         );
-        assert_eq!(
-            effective_status("c", &m, &HashSet::new(), &daemon),
-            None
-        );
+        assert_eq!(effective_status("c", &m, &HashSet::new(), &daemon), None);
     }
 
     #[test]
