@@ -277,5 +277,13 @@ fn prices_are_optional_and_parse_per_model() {
     let json = serde_json::json!({ "providers": { "gem": { "runner": "gemini", "prices": { "pro": { "input": 1.0, "output": 4.0, "cache_read": 0.25 } } } } });
     let priced = ProvidersConfig::from_config_json(&json).unwrap();
     let price = priced.entries["gem"].prices["pro"];
-    assert_eq!((price.input, price.output, price.cache_read, price.cache_write), (1.0, 4.0, Some(0.25), None));
+    assert_eq!(
+        (
+            price.input,
+            price.output,
+            price.cache_read,
+            price.cache_write
+        ),
+        (1.0, 4.0, Some(0.25), None)
+    );
 }
