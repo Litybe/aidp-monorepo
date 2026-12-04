@@ -12,7 +12,11 @@ use crate::terminals::StartTerminalRequest;
 
 /// The registry rows of `provider`; empty when the state database cannot be read.
 pub fn rows_of(state_dir: &Path, provider: &str) -> Vec<OwnedSession> {
-    let listed = aidp_state::StateDb::shared(&aidp_state::db_path(state_dir))
+    let file = aidp_state::db_path(state_dir);
+    if !file.is_file() {
+        return Vec::new();
+    }
+    let listed = aidp_state::StateDb::shared(&file)
         .and_then(|database| aidp_state::owned_sessions::list(&database, provider));
     match listed {
         Ok(rows) => rows
