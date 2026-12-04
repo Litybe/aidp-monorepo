@@ -28,6 +28,8 @@ import {
   type WorkspaceState,
 } from './sessionMeta'
 
+const PAST_LIMIT = 100
+
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
@@ -186,20 +188,21 @@ export default function SessionsPage() {
     return [...map.entries()].map(([key, items]) => ({ key, label: key.split(/[\\/]/).filter(Boolean).pop() ?? key, items }))
   }, [filteredChats, groupBy, metas])
 
-  const pastGroups = useMemo(() => {
+  const past = useMemo(() => {
     const q = search.trim().toLowerCase()
+    const matches = (providerSessions.data ?? [])
+      .filter((p) => !q || [p.firstPrompt, p.provider, p.cwd].some((v) => v.toLowerCase().includes(q)))
+      .sort((x, y) => y.modified.localeCompare(x.modified))
     const map = new Map<string, ProviderSession[]>()
-    for (const past of providerSessions.data ?? []) {
-      if (q && ![past.firstPrompt, past.provider, past.cwd].some((v) => v.toLowerCase().includes(q))) continue
-      map.set(past.cwd, [...(map.get(past.cwd) ?? []), past])
-    }
-    return [...map.entries()].map(([cwd, items]) => ({ cwd, label: cwd.split(/[\\/]/).filter(Boolean).pop() ?? 'Sans dossier', items }))
+    for (const p of matches.slice(0, PAST_LIMIT)) map.set(p.cwd, [...(map.get(p.cwd) ?? []), p])
+    const groups = [...map.entries()].map(([cwd, items]) => ({ cwd, label: cwd.split(/[\\/]/).filter(Boolean).pop() ?? 'Sans dossier', items }))
+    return { groups, cut: matches.length > PAST_LIMIT }
   }, [providerSessions.data, search])
 
   const resume = useMutation({
     retry: false,
-    mutationFn: async (past: ProviderSession) =>
-      daemonTerminals.find((t) => t.alive && (t.providerSessionId === past.id || t.claudeSessionId === past.id)) ?? (await resumeProviderSession(past)),
+    mutationFn: async (target: ProviderSession) =>
+      daemonTerminals.find((t) => t.alive && (t.providerSessionId === target.id || t.claudeSessionId === target.id)) ?? (await resumeProviderSession(target)),
     onSuccess: (term) => {
       void queryClient.invalidateQueries({ queryKey: terminalKeys.all })
       openChat(`term:${term.id}`)
@@ -287,7 +290,7 @@ export default function SessionsPage() {
               </section>
             ) : null}
 
-            {pastGroups.length > 0 || providerSessions.isError ? (
+            {past.groups.length > 0 || providerSessions.isError ? (
               <section aria-label="Sessions passées" className="space-y-1.5">
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Sessions passées</h2>
                 {allChats.length === 0 ? (
@@ -306,21 +309,22 @@ export default function SessionsPage() {
                     Reprise impossible : {resume.error.message}
                   </p>
                 ) : null}
-                {pastGroups.map((grp) => (
+                {past.cut ? <p className="text-xs text-ink-faint">{PAST_LIMIT} sessions les plus récentes affichées</p> : null}
+                {past.groups.map((grp) => (
                   <div key={grp.cwd} className="space-y-1">
                     <h3 className="text-xs font-semibold text-ink-muted">
                       {grp.label} ({grp.items.length})
                     </h3>
                     <ul className="space-y-1.5">
-                      {grp.items.map((past) => (
-                        <li key={`${past.provider}:${past.id}`} className="rounded-card border border-line bg-card px-2.5 py-2">
+                      {grp.items.map((item) => (
+                        <li key={`${item.provider}:${item.id}`} className="rounded-card border border-line bg-card px-2.5 py-2">
                           <div className="flex items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{past.firstPrompt || past.id}</span>
-                            <Pill tone="muted">{past.provider}</Pill>
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{item.firstPrompt || item.id}</span>
+                            <Pill tone="muted">{item.provider}</Pill>
                           </div>
                           <div className="mt-1.5 flex items-center justify-between gap-2 text-[0.6875rem] text-ink-faint">
-                            <span>{formatDateTime(past.modified)}</span>
-                            <button type="button" className={`${BUTTON} min-h-10 px-2 py-1 text-xs`} disabled={resume.isPending} onClick={() => resume.mutate(past)}>
+                            <span>{formatDateTime(item.modified)}</span>
+                            <button type="button" className={`${BUTTON} min-h-10 px-2 py-1 text-xs`} disabled={resume.isPending} onClick={() => resume.mutate(item)}>
                               Reprendre
                             </button>
                           </div>

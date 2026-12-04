@@ -123,7 +123,7 @@ describe('past provider sessions', () => {
     { id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' },
     { id: 'g1', provider: 'gemini', cwd: 'C:/p/Pixelhood', firstPrompt: 'Ajouter une carte', modified: '2026-11-05T10:00:00Z' },
   ]
-  const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'cli', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
+  const term = { id: 't9', title: 'x', cwd: 'C:/p/Pixelhood', kind: 'claude', provider: 'claude', providerSessionId: 'c1', alive: true, cols: 80, rows: 24, startedAt: '' }
 
   it('lists them by folder with a provider pill and resumes one through POST /terminals', async () => {
     const calls = mockApi({
@@ -142,7 +142,7 @@ describe('past provider sessions', () => {
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
       cwd: 'C:/p/Pixelhood',
       title: 'Ajouter une carte',
-      kind: 'cli',
+      kind: 'claude',
       provider: 'gemini',
       providerSessionId: 'g1',
       resume: true,
@@ -160,6 +160,24 @@ describe('past provider sessions', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Reprendre' })[0] as HTMLElement)
     expect(await screen.findByLabelText('Commande terminal')).toBeInTheDocument()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('shows only the 100 newest, search still covering all', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      id: `m${i}`,
+      provider: 'claude',
+      cwd: 'C:/p/Pixelhood',
+      firstPrompt: `Tâche ${i}`,
+      modified: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+    }))
+    mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /external-sessions': { body: many }, 'GET /terminals': { body: { items: [] } } })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('100 sessions les plus récentes affichées')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Reprendre' })).toHaveLength(100)
+    expect(screen.queryByText('Tâche 0')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Rechercher une session passée'), { target: { value: 'Tâche 0' } })
+    expect(screen.getByText('Tâche 0')).toBeInTheDocument()
+    expect(screen.queryByText('100 sessions les plus récentes affichées')).toBeNull()
   })
 
   it('shows the error when the resume fails', async () => {

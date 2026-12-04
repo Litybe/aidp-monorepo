@@ -63,7 +63,7 @@ export function resumeProviderSession(session: ProviderSession) {
   return apiSend<DaemonTerminal>('POST', '/terminals', {
     cwd: session.cwd,
     title: session.firstPrompt.slice(0, 60) || session.id,
-    kind: 'cli',
+    kind: 'claude',
     provider: session.provider,
     providerSessionId: session.id,
     resume: true,
