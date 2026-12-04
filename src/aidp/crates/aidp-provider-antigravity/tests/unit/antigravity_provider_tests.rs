@@ -193,6 +193,8 @@ fn interactive_command_resumes_with_the_conversation_flag() {
         .interactive_command(&interactive(Some("abc-1"), false))
         .unwrap();
     assert_eq!(new.args, ["--x"]);
+    assert_eq!(new.session_id, None);
+    assert_eq!(resumed.session_id.as_deref(), Some("abc-1"));
     assert!(provider
         .interactive_command(&interactive(Some("a b;"), true))
         .is_err());

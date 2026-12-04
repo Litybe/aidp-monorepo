@@ -6,4 +6,6 @@ pub struct InteractiveCommand {
     pub program: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The id the session will have, when the provider knows it before it runs.
+    pub session_id: Option<String>,
 }
