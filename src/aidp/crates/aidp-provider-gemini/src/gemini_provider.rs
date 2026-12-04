@@ -77,7 +77,7 @@ impl AgentProvider for GeminiProvider {
         usage: &aidp_agents::TokenUsage,
         _reported: Option<f64>,
     ) -> Option<f64> {
-        aidp_agents::priced_by_entry(&self.entry.prices, model, usage)
+        aidp_agents::priced_by_entry(&self.entry, model, usage)
     }
 
     fn capabilities(&self) -> Capabilities {
