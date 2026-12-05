@@ -12,6 +12,7 @@ use aidp_provider_claude::claude_provider::{ClaudeCodeProvider, CLAUDE_PROVIDER_
 use aidp_provider_claude::claude_runner::ClaudeProcessRunner;
 use aidp_provider_claude::models::ClaudeUsageReader;
 use aidp_provider_gemini::gemini_provider::GeminiProvider;
+use aidp_provider_hermes::hermes_provider::HermesProvider;
 
 /// One provider per runnable id: `claude`, then every config entry declaring a runner. An alias
 /// reports its own id and launches with its entry's program, args and environment.
@@ -40,6 +41,12 @@ pub fn builtin_providers(
                     &entry,
                 )),
                 ProviderRunner::Antigravity => Arc::new(AntigravityProvider::new(
+                    runner.clone(),
+                    id,
+                    &config.program_for(id)?,
+                    &entry,
+                )),
+                ProviderRunner::Hermes => Arc::new(HermesProvider::new(
                     runner.clone(),
                     id,
                     &config.program_for(id)?,

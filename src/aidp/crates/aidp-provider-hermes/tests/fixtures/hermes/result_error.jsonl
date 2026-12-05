@@ -1,0 +1,4 @@
+{"timestamp":1796416400000,"type":"system","subtype":"init","model":"nous-hermes-4","session_id":"20261204_203015_a1b2c3"}
+{"timestamp":1796416401000,"type":"tool_use","name":"terminal","input":{"command":"false"}}
+{"timestamp":1796416402000,"type":"tool_result","name":"terminal","output":"exit 1","duration_ms":10,"is_error":true}
+{"timestamp":1796416403000,"type":"result","session_id":"20261204_203015_a1b2c3","exit_code":1,"text":"","tokens":{"input":5,"output":1,"total":6,"cache_read":0,"cache_write":0},"duration_ms":3000,"error":"iteration budget exhausted"}

@@ -1,5 +1,5 @@
 //! LLM providers the new-session picker offers: built-in Claude plus the `providers` of `~/.aidp/config.json`
-//! (runner `claude`, `gemini` or `antigravity`). Picker list and CLI presence only: the daemon asks each
+//! (runner `claude`, `gemini`, `antigravity` or `hermes`). Picker list and CLI presence only: the daemon asks each
 //! provider for the command that starts or resumes its sessions.
 use serde_json::Value;
 
@@ -8,6 +8,7 @@ pub enum Runner {
     Claude,
     Gemini,
     Antigravity,
+    Hermes,
 }
 
 impl Runner {
@@ -16,6 +17,7 @@ impl Runner {
             "claude" => Some(Self::Claude),
             "gemini" => Some(Self::Gemini),
             "antigravity" => Some(Self::Antigravity),
+            "hermes" => Some(Self::Hermes),
             _ => None,
         }
     }
@@ -25,6 +27,7 @@ impl Runner {
             Self::Claude => "claude",
             Self::Gemini => "gemini.cmd",
             Self::Antigravity => "agy",
+            Self::Hermes => "hermes",
         }
     }
 }
@@ -67,7 +70,7 @@ impl Provider {
     }
 }
 
-/// Picker list: built-in Claude, then the config entries with a known runner (all three runners when no config).
+/// Picker list: built-in Claude, then the config entries with a known runner (all four runners when no config).
 pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
     let Some(map) = cfg
         .and_then(|c| c.get("providers"))
@@ -77,6 +80,7 @@ pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
         for (id, r) in [
             ("gemini", Runner::Gemini),
             ("antigravity", Runner::Antigravity),
+            ("hermes", Runner::Hermes),
         ] {
             if on_path(r.program()) {
                 v.push(Provider::builtin(id, r));
