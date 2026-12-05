@@ -188,7 +188,10 @@ fn get_on_an_empty_home_lists_claude_and_the_default_matrix() {
     assert_eq!(status, STATUS_OK);
     assert_eq!(view["default"], Value::Null);
     assert_eq!(view["tiers"], json!(["fable", "opus", "sonnet", "haiku"]));
-    assert_eq!(view["runners"], json!(["claude", "gemini", "antigravity"]));
+    assert_eq!(
+        view["runners"],
+        json!(["claude", "gemini", "antigravity", "hermes"])
+    );
     assert_eq!(view["secretsWritable"], true);
     assert_eq!(view["providers"].as_array().unwrap().len(), 1);
     let claude = provider(&view, "claude");

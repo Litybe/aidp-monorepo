@@ -1,0 +1,54 @@
+[
+  {
+    "args": [
+      "chat",
+      "--oneshot",
+      "--query-file",
+      "-",
+      "--format",
+      "stream-json",
+      "--yolo",
+      "--source",
+      "tool"
+    ],
+    "case": "minimal",
+    "cwd": "/work/project",
+    "envs": {},
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/hermes/bin/hermes"
+  },
+  {
+    "args": [
+      "chat",
+      "--oneshot",
+      "--query-file",
+      "-",
+      "--format",
+      "stream-json",
+      "--yolo",
+      "--source",
+      "tool",
+      "-m",
+      "pro",
+      "--resume",
+      "6f1d1b52-0f34-4c63-9a57-1d2a3c4b5e60",
+      "--debug"
+    ],
+    "case": "model_resume_dirs_env_fixed_args",
+    "cwd": "/work/project",
+    "envs": {
+      "AIDP_RUN": "run-1",
+      "HERMES_HOME": "true"
+    },
+    "exact_program": true,
+    "owned_process_group": true,
+    "piped_stderr": true,
+    "piped_stdin": true,
+    "piped_stdout": true,
+    "program": "/opt/hermes/bin/hermes"
+  }
+]
