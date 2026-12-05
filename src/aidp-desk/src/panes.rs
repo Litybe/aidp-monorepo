@@ -279,6 +279,9 @@ struct Detached {
     title: String,
     /// Position already checked against the desktop (restored windows start unchecked).
     checked: bool,
+    /// Position and size the window opened with. The builder keeps them: a builder that follows the live size makes
+    /// egui send it back to the OS each frame, which fights a resize or a move by hand.
+    opened: Option<(Option<Pos2>, Vec2)>,
 }
 
 /// True when `p` (points) is on the desktop (all monitors), so a restored window cannot be stranded off-screen.
@@ -401,6 +404,7 @@ impl Panes {
                     size: vec2(w.size[0], w.size[1]).max(vec2(MIN_PANE_W, 200.0)),
                     title: String::new(),
                     checked: false,
+                    opened: None,
                 };
                 (pane, win)
             })
@@ -698,6 +702,7 @@ impl Panes {
             size,
             title: String::new(),
             checked: true,
+            opened: None,
         });
         self.maximized = false;
         self.swap_focus(nav);
@@ -982,11 +987,12 @@ impl Panes {
                     d.pos = near_main;
                 }
             }
+            let (pos, size) = *d.opened.get_or_insert((d.pos, d.size));
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
-                .with_inner_size(d.size)
+                .with_inner_size(size)
                 .with_min_inner_size([MIN_PANE_W, 200.0]);
-            if let Some(p) = d.pos {
+            if let Some(p) = pos {
                 b = b.with_position(p);
             }
             let vid = egui::ViewportId::from_hash_of(("aidp-pane", d.id));

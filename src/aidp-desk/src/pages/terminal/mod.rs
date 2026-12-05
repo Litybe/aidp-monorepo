@@ -135,6 +135,9 @@ struct WinState {
     checked: bool,
     /// Title last sent to the OS window.
     title: String,
+    /// Position and size the window opened with. The builder keeps them: a builder that follows the live size makes
+    /// egui send it back to the OS each frame, which fights a resize or a move by hand.
+    opened: Option<TabWin>,
 }
 
 /// What opening session `id` does: show its tab in the strip, or focus its window.
@@ -1357,6 +1360,7 @@ impl TerminalPage {
                     t.saved.detached = Some(w);
                 }
             }
+            let w = *t.win.opened.get_or_insert(w);
             let title = t.saved.title.clone();
             let retitle = std::mem::replace(&mut t.win.title, title.clone()) != title;
             let mut b = egui::ViewportBuilder::default()
