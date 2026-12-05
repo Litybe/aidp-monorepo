@@ -185,6 +185,7 @@ fn env_from_resolves_and_names_a_missing_source() {
 
 const GEMINI_FIXTURE: &str = include_str!("../fixtures/providers_config_gemini.json");
 const ANTIGRAVITY_FIXTURE: &str = include_str!("../fixtures/providers_config_antigravity.json");
+const HERMES_FIXTURE: &str = include_str!("../fixtures/providers_config_hermes.json");
 const GEMINI_PROVIDER: &str = "gemini";
 const GEMINI_CUSTOM_PROVIDER: &str = "pro-router";
 const GEMINI_CUSTOM_PROGRAM: &str = "gemini-nightly";
@@ -235,6 +236,18 @@ fn antigravity_entries_run_the_agy_program() {
     assert_eq!(
         config.program_for("pinned").as_deref(),
         Some("/opt/agy/agy")
+    );
+}
+
+/// New: a `hermes` entry runs the `hermes` program unless it names its own.
+#[test]
+fn hermes_entries_run_the_hermes_program() {
+    let config = config_from(HERMES_FIXTURE);
+    assert_eq!(config.runner_of("hermes"), Some(ProviderRunner::Hermes));
+    assert_eq!(config.program_for("hermes").as_deref(), Some("hermes"));
+    assert_eq!(
+        config.program_for("pinned").as_deref(),
+        Some("/opt/hermes/bin/hermes")
     );
 }
 

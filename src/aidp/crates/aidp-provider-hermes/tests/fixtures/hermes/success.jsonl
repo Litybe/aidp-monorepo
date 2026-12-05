@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "init", "model": "auto", "session_id": "", "timestamp": 1796457730141}
+{"type": "tool_use", "name": "read_file", "tool_call_id": "call_17958858662277601971", "input": {"path": "note.txt"}, "timestamp": 1796457777145}
+{"type": "tool_result", "name": "read_file", "tool_call_id": "call_17958858662277601971", "output": "{\"content\": \"1|pong\", \"total_lines\": 1, \"file_size\": 6, \"truncated\": false, \"is_binary\": false, \"is_image\": false, \"not_found\": false}", "duration_ms": 61402, "is_error": false, "timestamp": 1796457838548}
+{"type": "text", "text": "\n\nContenu ", "timestamp": 1796457909091}
+{"type": "text", "text": "de note.txt :\n\n", "timestamp": 1796457909122}
+{"type": "text", "text": "pong", "timestamp": 1796457909156}
+{"type": "result", "session_id": "local-d4d6055510dd62e1e36a28c61e33df679dca0b96ac4486de8b5f12a6b3b0de69", "exit_code": 0, "text": "Contenu de note.txt :\n\npong", "tokens": {"input": 21609, "output": 99, "total": 21708, "cache_read": 6912, "cache_write": 0}, "duration_ms": 189107, "timestamp": 1796457919249}
