@@ -3733,6 +3733,23 @@ fn route(
                 )
             }
         }
+        (Method::Get, [providers, id, models])
+            if *providers == crate::models::constants::provider_models::SEGMENT_PROVIDERS
+                && *models == crate::models::constants::provider_models::SEGMENT_MODELS =>
+        {
+            match app
+                .sessions
+                .providers()
+                .iter()
+                .find(|provider| provider.id() == *id)
+            {
+                Some(provider) => Reply::Json(HTTP_OK, json!({ "models": provider.models() })),
+                None => err(
+                    HTTP_NOT_FOUND,
+                    crate::models::constants::provider_models::PROVIDER_NOT_FOUND,
+                ),
+            }
+        }
         (Method::Get, ["terminals"]) => {
             Reply::Json(HTTP_OK, json!({ "items": app.terminals.list() }))
         }

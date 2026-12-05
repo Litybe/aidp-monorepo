@@ -76,7 +76,6 @@ enum DoctorCheckName {
     KnowledgeBaseSize,
     KnowledgeHygiene,
     ExternalBinaries,
-    EffortEmission,
     AgentToolsets,
     GitLongpaths,
     Providers,
@@ -127,7 +126,6 @@ pub fn run(ctx: &Ctx, args: DoctorArgs) -> anyhow::Result<CommandOutput> {
     }
     checks.extend(vault_checks(&workspace));
     checks.push(external_binaries_check());
-    checks.push(effort_emission_check(ctx, &workspace));
     checks.push(check_agent_toolsets(ctx, &workspace));
     checks.push(providers_check(ctx));
     checks.extend(git_longpaths_check(ctx));
@@ -568,25 +566,6 @@ fn providers_check(ctx: &Ctx) -> DoctorCheck {
     providers_check_from(config, &|id, program| {
         probe_provider_version(ctx, &probed, id, program)
     })
-}
-
-/// `settings.emit_effort` per discovered pipeline; non-blocking, `false` is the stable default.
-fn effort_emission_check(ctx: &Ctx, workspace: &Path) -> DoctorCheck {
-    let roots = ctx.pipeline_roots(workspace);
-    let refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-    let detail = match aidp_core::pipeline::discover(&refs) {
-        Ok(found) if !found.is_empty() => found
-            .iter()
-            .map(|(id, path)| match aidp_core::pipeline::load(path) {
-                Ok(pipe) => format!("{id}: emit_effort={}", pipe.settings.emit_effort),
-                Err(e) => format!("{id}: could not load ({e})"),
-            })
-            .collect::<Vec<_>>()
-            .join("; "),
-        Ok(_) => "no pipelines discovered".into(),
-        Err(e) => format!("discovery failed: {e}"),
-    };
-    DoctorCheck::new(DoctorCheckName::EffortEmission, true, detail, None)
 }
 
 /// Reads the global `core.longpaths` value through the process port; `None` when unset or unreadable.

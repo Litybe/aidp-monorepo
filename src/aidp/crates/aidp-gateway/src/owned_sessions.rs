@@ -109,6 +109,8 @@ pub fn resolve_command(
             .or_else(|| request.claude_session_id.clone()),
         resume: request.resume,
         extra_args: std::mem::take(&mut request.args),
+        model: request.model.clone().filter(|model| !model.is_empty()),
+        effort: request.effort.clone().filter(|effort| !effort.is_empty()),
     })?;
     request.program = command.program;
     request.args = command.args;

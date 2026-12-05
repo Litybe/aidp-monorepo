@@ -296,6 +296,31 @@ export function useProviders() {
   })
 }
 
+/** A model a provider offers for a new session, with the efforts it takes (empty: none). */
+export interface ModelChoice {
+  id: string
+  label: string
+  efforts: string[]
+  defaultEffort?: string
+}
+
+/** The effort picked first for `choice`: its default when it takes it, else its first, else none. */
+export function firstEffort(choice: ModelChoice | undefined): string {
+  if (!choice) return ''
+  if (choice.defaultEffort && choice.efforts.includes(choice.defaultEffort)) return choice.defaultEffort
+  return choice.efforts[0] ?? ''
+}
+
+/** The catalog of one provider (`GET /providers/:id/models`); off until a provider is named. */
+export function useProviderModels(providerId: string | undefined) {
+  return useQuery({
+    queryKey: ['providers', providerId ?? '', 'models'] as const,
+    queryFn: ({ signal }) => apiGet<{ models: ModelChoice[] }>(`/providers/${encodeURIComponent(providerId ?? '')}/models`, signal),
+    enabled: Boolean(providerId),
+    ...NO_RETRY,
+  })
+}
+
 /** Newest daemon sessions (all origins); the page keeps the `studio-chat` ones. */
 export function useChatSessions() {
   return useQuery({

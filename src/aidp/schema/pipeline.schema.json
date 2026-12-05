@@ -28,7 +28,6 @@
       "type": "object",
       "properties": {
         "max_correction_iterations": { "type": "integer", "minimum": 0 },
-        "emit_effort": { "type": "boolean", "description": "When true, stages without an explicit `effort:` emit a per-role default effort in the dispatched agent() call. Defaults to false." },
         "max_total_stages": { "type": "integer", "minimum": 1, "description": "Ceiling on total flattened stages (top-level + loop bodies) after composition expansion. Defaults to 256 when unset." },
         "max_stages_per_pass": { "type": "integer", "minimum": 1, "description": "LOC-48: ceiling on how many stages one Workflow pass may accumulate before workflow_emit is forced to stop at a not-yet-crossed composite (`type: pipeline`) entry. A small composite that would still fit under the budget is merged into the surrounding pass instead of forcing its own `awaiting_composite` boundary. Defaults to 10 when unset." },
         "knowledge_graph": {

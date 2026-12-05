@@ -11,6 +11,7 @@ use crate::models::constants::refs::{
 };
 use crate::models::constants::review::AXIS_INPUT;
 use crate::models::constants::scope::MODE_STAGE_DIR_ONLY;
+use crate::models::constants::stage_defaults::{DEFAULT_STAGE_EFFORT, DEFAULT_STAGE_MODEL};
 use crate::models::enums::contract_flag::ContractFlag;
 use crate::models::enums::fanout_items::FanoutItems;
 use crate::models::enums::flow::Flow;
@@ -472,13 +473,8 @@ fn stage_spec(ctx: &BuildCtx, st: &Stage, gated: bool) -> StageSpec {
         .get(&st.name)
         .copied()
         .or(st.model)
-        .unwrap_or_else(|| agent.default_model());
-    let effort = st.effort.or_else(|| {
-        ctx.pipe
-            .settings
-            .emit_effort
-            .then(|| agent.default_effort())
-    });
+        .unwrap_or(DEFAULT_STAGE_MODEL);
+    let effort = Some(st.effort.unwrap_or(DEFAULT_STAGE_EFFORT));
     let reply_schema = match (agent == AgentRole::Reviewer, st.skills.is_empty()) {
         (true, true) => ReplySchemaKind::Reviewer,
         (true, false) => ReplySchemaKind::ReviewerWithSkills,

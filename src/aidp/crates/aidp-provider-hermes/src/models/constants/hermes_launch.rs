@@ -1,5 +1,4 @@
 //! Program, flags, environment, exit codes and timeouts of a `hermes` launch.
-//! Doc-derived, not yet verified against a real install.
 
 use std::time::Duration;
 
@@ -17,6 +16,11 @@ pub const YOLO_FLAG: &str = "--yolo";
 pub const SOURCE_FLAG: &str = "--source";
 pub const SOURCE_TOOL: &str = "tool";
 pub const MODEL_FLAG: &str = "-m";
+/// Reasoning effort of one run; hermes chat --help lists its levels.
+pub const REASONING_FLAG: &str = "--reasoning";
+pub const HERMES_EFFORTS: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 pub const RESUME_FLAG: &str = "--resume";
 pub const PERSONA_SEPARATOR: &str = "\n\n";
 pub const DISPLAY_NAME: &str = "Hermes Agent";

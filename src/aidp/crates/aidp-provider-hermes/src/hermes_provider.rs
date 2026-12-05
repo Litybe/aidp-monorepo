@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use aidp_agents::{
     AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, InteractiveCommand,
-    InteractiveRequest, ProviderEntry,
+    InteractiveRequest, ModelChoice, ProviderEntry,
 };
 use aidp_core::process_runner::ProcessRunner;
 
 use crate::hermes_launch::{unenforced_restrictions, validate_launch};
 use crate::hermes_program::hermes_program;
 use crate::models::constants::hermes_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
+    DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG, REASONING_FLAG,
+    RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
@@ -115,6 +116,13 @@ impl AgentProvider for HermesProvider {
         Err(AgentError::Config(INVALID_SESSION_ID.to_string()))
     }
 
+    /// The models the entry maps, each with every reasoning level: Hermes reads its endpoint from its own config.
+    fn models(&self) -> Vec<ModelChoice> {
+        aidp_agents::entry_catalog(&self.entry, Vec::new(), |model| {
+            ModelChoice::new(model, &HERMES_EFFORTS)
+        })
+    }
+
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
         hermes_program(&self.program, self.entry.program.is_some())
     }
@@ -132,6 +140,15 @@ impl AgentProvider for HermesProvider {
                 session_id = Some(id.to_string());
             }
         }
+        let model = request.model.as_deref().filter(|model| !model.is_empty());
+        if let Some(model) = model {
+            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        }
+        if let Some(effort) =
+            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
+        {
+            args.extend([REASONING_FLAG.to_string(), effort.to_string()]);
+        }
         args.extend(request.extra_args.iter().cloned());
         let program = self
             .executable()
@@ -146,7 +163,13 @@ impl AgentProvider for HermesProvider {
     }
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
-    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+    fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+        spec.effort = aidp_agents::accepted_effort(
+            &self.models(),
+            spec.model.as_deref(),
+            spec.effort.as_deref(),
+        )
+        .map(str::to_string);
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = hermes_program(&self.program, self.entry.program.is_some())?;
         let mut env = spec.env.clone();

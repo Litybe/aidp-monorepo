@@ -7,6 +7,7 @@ id: t
 stages:
   - name: plan
     agent: planner
+    model: opus
   - name: implement
   - name: review
     model: sonnet
@@ -101,12 +102,12 @@ fn malformed_cli_override_is_refused() {
 }
 
 #[test]
-fn effective_tiers_follow_override_then_template_then_role() {
+fn effective_tiers_follow_override_then_template_then_the_lowest() {
     let overrides = BTreeMap::from([("report".to_string(), ModelTier::Low)]);
     let tiers: BTreeMap<String, ModelTier> =
         effective_tiers(&pipe(), &overrides).into_iter().collect();
     assert_eq!(tiers["plan"], ModelTier::High);
-    assert_eq!(tiers["implement"], ModelTier::Medium);
+    assert_eq!(tiers["implement"], ModelTier::Low);
     assert_eq!(tiers["review"], ModelTier::Medium);
     assert_eq!(tiers["report"], ModelTier::Low);
 }

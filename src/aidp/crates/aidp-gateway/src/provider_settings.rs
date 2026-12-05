@@ -168,6 +168,7 @@ fn provider_view(
         env_from,
         unenforced_rules,
         prices: _,
+        catalog: _,
     } = entry;
     let probe = health.iter().find(|row| row.id == id);
     let routing = status.iter().find(|row| row.provider == id);

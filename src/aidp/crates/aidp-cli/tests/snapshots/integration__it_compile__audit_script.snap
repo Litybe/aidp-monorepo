@@ -1,5 +1,6 @@
 ---
 source: crates/aidp-cli/tests/it_compile.rs
+assertion_line: 714
 expression: "prompt_examples::externalize_prompts(&redacted, \"audit\")"
 ---
 export const meta = {
@@ -250,7 +251,7 @@ function pool(n, floor) {
 
   phase("explore");
   const __b_explore = spent();
-  results["explore"] = await safeAgent("{{example:audit/explore.txt}}" + up([]), { label: "explore", phase: "explore", schema: REPLY, agentType: "analyzer", model: "sonnet" });
+  results["explore"] = await safeAgent("{{example:audit/explore.txt}}" + up([]), { label: "explore", phase: "explore", schema: REPLY, agentType: "analyzer", model: "haiku", effort: "low" });
   withTokens(results["explore"], spent() - __b_explore);
   if (isPause(results["explore"], false)) return pauseInfo("explore", results["explore"]);
   log("parallel: dim_correctness, dim_security, dim_perf, dim_maintainability");
@@ -258,10 +259,10 @@ function pool(n, floor) {
     const __pb = spent();
     const __pl = pool(4, 50000);
     const __pg = await parallel([
-      () => __pl.run(() => safeAgent("{{example:audit/dim_correctness.txt}}" + up(["explore"]), { label: "dim_correctness", phase: "dim_correctness", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "sonnet", skills: ["code-review-aidp", "code-audit-rubric"] })),
-      () => __pl.run(() => safeAgent("{{example:audit/dim_security.txt}}" + up(["explore"]), { label: "dim_security", phase: "dim_security", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "sonnet", skills: ["code-review-aidp", "code-audit-rubric"] })),
-      () => __pl.run(() => safeAgent("{{example:audit/dim_perf.txt}}" + up(["explore"]), { label: "dim_perf", phase: "dim_perf", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "sonnet", skills: ["code-review-aidp", "code-audit-rubric"] })),
-      () => __pl.run(() => safeAgent("{{example:audit/dim_maintainability.txt}}" + up(["explore"]), { label: "dim_maintainability", phase: "dim_maintainability", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "sonnet", skills: ["code-review-aidp", "code-audit-rubric"] })),
+      () => __pl.run(() => safeAgent("{{example:audit/dim_correctness.txt}}" + up(["explore"]), { label: "dim_correctness", phase: "dim_correctness", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "haiku", effort: "low", skills: ["code-review-aidp", "code-audit-rubric"] })),
+      () => __pl.run(() => safeAgent("{{example:audit/dim_security.txt}}" + up(["explore"]), { label: "dim_security", phase: "dim_security", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "haiku", effort: "low", skills: ["code-review-aidp", "code-audit-rubric"] })),
+      () => __pl.run(() => safeAgent("{{example:audit/dim_perf.txt}}" + up(["explore"]), { label: "dim_perf", phase: "dim_perf", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "haiku", effort: "low", skills: ["code-review-aidp", "code-audit-rubric"] })),
+      () => __pl.run(() => safeAgent("{{example:audit/dim_maintainability.txt}}" + up(["explore"]), { label: "dim_maintainability", phase: "dim_maintainability", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "haiku", effort: "low", skills: ["code-review-aidp", "code-audit-rubric"] })),
     ]);
     const __pt = Math.max(0, spent() - __pb);
     const __pn = 4 || 1;
@@ -280,13 +281,13 @@ function pool(n, floor) {
   }
   phase("verify");
   const __b_verify = spent();
-  results["verify"] = await safeAgent("{{example:audit/verify.txt}}" + up(["dim_correctness", "dim_security", "dim_perf", "dim_maintainability"]), { label: "verify", phase: "verify", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "opus", skills: ["code-audit-rubric"] });
+  results["verify"] = await safeAgent("{{example:audit/verify.txt}}" + up(["dim_correctness", "dim_security", "dim_perf", "dim_maintainability"]), { label: "verify", phase: "verify", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "opus", effort: "low", skills: ["code-audit-rubric"] });
   withTokens(results["verify"], spent() - __b_verify);
   if (isPause(results["verify"], true)) return pauseInfo("verify", results["verify"]);
   if (!__approved.includes("report")) return { status: "awaiting_gate", gate: "report", completed: Object.keys(results), results: results, guard_findings: __guardFindings };
   phase("report");
   const __b_report = spent();
-  results["report"] = await safeAgent("{{example:audit/report.txt}}" + up(["verify"]), { label: "report", phase: "report", schema: REPLY_SKILLS, agentType: "executor", model: "sonnet", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
+  results["report"] = await safeAgent("{{example:audit/report.txt}}" + up(["verify"]), { label: "report", phase: "report", schema: REPLY_SKILLS, agentType: "executor", model: "haiku", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
   withTokens(results["report"], spent() - __b_report);
   if (isPause(results["report"], false)) return pauseInfo("report", results["report"]);
 

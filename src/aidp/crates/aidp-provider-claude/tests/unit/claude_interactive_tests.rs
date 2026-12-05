@@ -11,6 +11,10 @@ use super::{alias_sessions, alias_summaries};
 use crate::claude_provider::ClaudeCodeProvider;
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
+const OPUS: &str = "opus";
+const HAIKU: &str = "haiku";
+const HIGH: &str = "high";
+const UNKNOWN_EFFORT: &str = "turbo";
 
 fn request(session_id: Option<&str>, resume: bool) -> InteractiveRequest {
     InteractiveRequest {
@@ -18,6 +22,7 @@ fn request(session_id: Option<&str>, resume: bool) -> InteractiveRequest {
         session_id: session_id.map(str::to_string),
         resume,
         extra_args: vec!["--x".to_string()],
+        ..InteractiveRequest::default()
     }
 }
 
@@ -99,4 +104,48 @@ fn an_alias_lists_the_sessions_it_owns_enriched_by_the_scan() {
     let here = alias_sessions(&rows, "/work/", &[]);
     assert_eq!(here.len(), 1);
     assert_eq!(here[0].id, ID);
+}
+
+#[test]
+fn a_chosen_model_and_effort_reach_the_command() {
+    let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
+    let mut chosen = request(Some(ID), false);
+    chosen.model = Some(OPUS.to_string());
+    chosen.effort = Some(HIGH.to_string());
+    let command = provider.interactive_command(&chosen).unwrap();
+    assert_eq!(
+        command.args,
+        ["--session-id", ID, "--model", OPUS, "--effort", HIGH, "--x"]
+    );
+}
+
+#[test]
+fn an_effort_the_model_does_not_take_is_dropped() {
+    let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
+    for (model, effort) in [(HAIKU, HIGH), (OPUS, UNKNOWN_EFFORT)] {
+        let mut chosen = request(Some(ID), false);
+        chosen.model = Some(model.to_string());
+        chosen.effort = Some(effort.to_string());
+        let command = provider.interactive_command(&chosen).unwrap();
+        assert_eq!(command.args, ["--session-id", ID, "--model", model, "--x"]);
+    }
+}
+
+#[test]
+fn the_login_offers_the_built_in_models_and_an_own_endpoint_only_its_entry() {
+    let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
+    let ids: Vec<String> = provider
+        .models()
+        .into_iter()
+        .map(|choice| choice.id)
+        .collect();
+    assert_eq!(ids, ["sonnet", "opus", "fable", HAIKU]);
+    let entry = ProviderEntry {
+        env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),
+        models: [("medium".to_string(), "auto:smart".to_string())].into(),
+        ..ProviderEntry::default()
+    };
+    let alias = ClaudeCodeProvider::new(Arc::new(OsProcessRunner)).with_alias("free", &entry);
+    let ids: Vec<String> = alias.models().into_iter().map(|choice| choice.id).collect();
+    assert_eq!(ids, ["auto:smart"]);
 }

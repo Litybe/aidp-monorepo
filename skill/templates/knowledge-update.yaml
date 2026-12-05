@@ -32,6 +32,7 @@ stages:
   # each: a single stage told to do both reliably dumped everything into
   # `domain.md`, which is the rot this split exists to prevent.
   - name: knowledge_update
+    effort: medium
     agent: executor
     model: low
     knowledge: service
@@ -64,6 +65,7 @@ stages:
   # notes are close. `needs` the transverse stage so the feature note can link to
   # notes that are already corrected.
   - name: knowledge_feature_update
+    effort: medium
     agent: executor
     model: low
     skills: [graphify]

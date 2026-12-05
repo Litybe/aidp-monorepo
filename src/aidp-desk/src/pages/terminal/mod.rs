@@ -70,6 +70,11 @@ pub struct SavedTab {
     pub provider: String,
     /// Set while the tab lives in its own OS window instead of the strip.
     pub detached: Option<TabWin>,
+    /// Model and effort of a new session, from the provider's catalog; a resumed one keeps its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -185,6 +190,7 @@ fn session_body(saved: &SavedTab, extra_args: &str) -> serde_json::Value {
         &saved.provider
     };
     let extra: Vec<&str> = extra_args.split_whitespace().collect();
+    let new_session = saved.claude_session_id.is_none();
     serde_json::json!({
         "cwd": saved.cwd,
         "title": saved.title,
@@ -193,6 +199,8 @@ fn session_body(saved: &SavedTab, extra_args: &str) -> serde_json::Value {
         "providerSessionId": saved.claude_session_id,
         "resume": saved.claude_session_id.is_some(),
         "args": extra,
+        "model": saved.model.as_ref().filter(|_| new_session),
+        "effort": saved.effort.as_ref().filter(|_| new_session),
         "env": pty::child_env(Default::default()),
         "cols": 100,
         "rows": 30,
@@ -292,6 +300,9 @@ pub struct TerminalPage {
     /// Providers offered by the picker, and the selected id.
     providers: Vec<provider::Provider>,
     provider: String,
+    /// Model and effort of the next new provider tab only (none: the CLI's default).
+    model: Option<String>,
+    effort: Option<String>,
     last_client: Option<crate::api::client::Client>,
     closed_remote: std::collections::HashSet<String>,
     /// Strip tab being dragged, and the last pointer position of the drag (screen space).
@@ -326,6 +337,8 @@ impl TerminalPage {
             embedded: false,
             providers: provider::list(),
             provider: "claude".into(),
+            model: None,
+            effort: None,
             last_client: None,
             closed_remote: Default::default(),
             drag: None,
@@ -559,6 +572,7 @@ impl TerminalPage {
                     claude_session_id: sid,
                     provider: dt.provider.clone(),
                     detached,
+                    ..SavedTab::default()
                 },
                 pty: Some(pty),
                 remote_id: Some(dt.id.clone()),
@@ -604,6 +618,12 @@ impl TerminalPage {
         Ok(())
     }
 
+    /// Sets the model and effort of the next new provider tab; the tab after it starts from the default again.
+    pub fn select_model(&mut self, model: Option<String>, effort: Option<String>) {
+        self.model = model;
+        self.effort = effort;
+    }
+
     /// Tab of a new session for the selected provider (`claude` keeps the plain title).
     fn new_saved(&mut self, cwd: &str, title: &str) -> SavedTab {
         let p = self.provider.clone();
@@ -619,6 +639,8 @@ impl TerminalPage {
             claude_session_id: None,
             provider: if claude { String::new() } else { p },
             detached: None,
+            model: self.model.take(),
+            effort: self.effort.take(),
         }
     }
 
@@ -645,6 +667,7 @@ impl TerminalPage {
                 claude_session_id: Some(session_id.into()),
                 provider: if provider == "claude" { "" } else { provider }.into(),
                 detached: None,
+                ..SavedTab::default()
             },
         );
     }
@@ -659,6 +682,7 @@ impl TerminalPage {
                 claude_session_id: None,
                 provider: String::new(),
                 detached: None,
+                ..SavedTab::default()
             },
         );
     }
@@ -985,7 +1009,11 @@ impl TerminalPage {
             {
                 let bytes = egui::Key::from_name(&voice.key)
                     .and_then(|k| pty::key_bytes(k, egui::Modifiers::NONE, false));
-                let pty = self.tabs.iter().find(|t| t.id == self.active).and_then(|t| t.pty.as_ref());
+                let pty = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == self.active)
+                    .and_then(|t| t.pty.as_ref());
                 if let (Some(bytes), Some(pty)) = (bytes, pty) {
                     pty.write(bytes);
                     self.grab = true;
@@ -1545,6 +1573,7 @@ mod tests {
                         pos: Some([10.0, 20.0]),
                         size: [800.0, 500.0],
                     }),
+                    ..SavedTab::default()
                 },
                 SavedTab {
                     cwd: "D:/q".into(),
@@ -1553,6 +1582,7 @@ mod tests {
                     claude_session_id: None,
                     provider: String::new(),
                     detached: None,
+                    ..SavedTab::default()
                 },
             ],
         };
@@ -1572,6 +1602,7 @@ mod tests {
             claude_session_id: id.map(Into::into),
             provider: provider.into(),
             detached: None,
+            ..SavedTab::default()
         };
         let b = session_body(&tab("antigravity", Some("s-1")), "");
         assert_eq!(b["provider"], "antigravity");
@@ -1584,6 +1615,15 @@ mod tests {
         assert!(n["providerSessionId"].is_null());
         assert_eq!(n["resume"], false);
         assert_eq!(n["args"], serde_json::json!(["--x", "--y"]));
+        let mut picked = tab("antigravity", None);
+        picked.model = Some("gemini-4-neon".into());
+        picked.effort = Some("low".into());
+        let m = session_body(&picked, "");
+        assert_eq!(m["model"], "gemini-4-neon");
+        assert_eq!(m["effort"], "low");
+        picked.claude_session_id = Some("s-2".into());
+        let r = session_body(&picked, "");
+        assert!(r["model"].is_null() && r["effort"].is_null());
     }
 
     fn tab(id: u64, session: &str) -> Tab {
