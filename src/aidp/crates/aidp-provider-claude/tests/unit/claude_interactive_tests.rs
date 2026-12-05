@@ -134,7 +134,11 @@ fn an_effort_the_model_does_not_take_is_dropped() {
 #[test]
 fn the_login_offers_the_built_in_models_and_an_own_endpoint_only_its_entry() {
     let provider = ClaudeCodeProvider::new(Arc::new(OsProcessRunner));
-    let ids: Vec<String> = provider.models().into_iter().map(|choice| choice.id).collect();
+    let ids: Vec<String> = provider
+        .models()
+        .into_iter()
+        .map(|choice| choice.id)
+        .collect();
     assert_eq!(ids, ["sonnet", "opus", "fable", HAIKU]);
     let entry = ProviderEntry {
         env: [("ANTHROPIC_BASE_URL".to_string(), "http://x".to_string())].into(),

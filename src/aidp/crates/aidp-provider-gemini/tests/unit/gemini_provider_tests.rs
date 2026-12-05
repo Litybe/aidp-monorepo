@@ -181,7 +181,10 @@ fn interactive_command_resumes_with_the_resume_flag() {
     };
     let provider = provider();
     let resumed = provider.interactive_command(&request(true)).unwrap();
-    assert_eq!(resumed.args, ["--resume", "abc-1", "--model", "gemini-3.5-flash", "--x"]);
+    assert_eq!(
+        resumed.args,
+        ["--resume", "abc-1", "--model", "gemini-3.5-flash", "--x"]
+    );
     let new = provider.interactive_command(&request(false)).unwrap();
     assert_eq!(new.args, ["--model", "gemini-3.5-flash", "--x"]);
     assert_eq!(new.session_id, None);

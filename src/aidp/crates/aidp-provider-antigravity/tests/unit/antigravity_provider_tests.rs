@@ -182,6 +182,23 @@ fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::Interacti
     }
 }
 
+/// The slug a launch really runs is reported only when the provider joined it, so a session is priced by it.
+#[test]
+fn the_launched_model_is_the_joined_slug_only_when_it_was_joined() {
+    let provider = provider();
+    assert_eq!(
+        provider
+            .launched_model(Some("gemini-4-neon"), Some("high"))
+            .as_deref(),
+        Some("gemini-4-neon-high")
+    );
+    assert_eq!(
+        provider.launched_model(Some("gemini-4-neon-high"), Some("low")),
+        None
+    );
+    assert_eq!(provider.launched_model(Some("gemini-4-neon"), None), None);
+}
+
 /// A chosen model and effort open the session on their joined slug.
 #[test]
 fn interactive_command_opens_on_the_chosen_model_and_effort() {

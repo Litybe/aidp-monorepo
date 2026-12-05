@@ -164,8 +164,12 @@ impl AgentProvider for HermesProvider {
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
     fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
-        spec.effort = aidp_agents::accepted_effort(&self.models(), spec.model.as_deref(), spec.effort.as_deref())
-            .map(str::to_string);
+        spec.effort = aidp_agents::accepted_effort(
+            &self.models(),
+            spec.model.as_deref(),
+            spec.effort.as_deref(),
+        )
+        .map(str::to_string);
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = hermes_program(&self.program, self.entry.program.is_some())?;
         let mut env = spec.env.clone();

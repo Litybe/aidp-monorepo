@@ -38,6 +38,12 @@ pub trait AgentProvider: Send + Sync {
         Vec::new()
     }
 
+    /// The model id a launch of `model` with `effort` really runs, when the provider rewrites it (a slug
+    /// that fuses both); none when it runs `model` as given. The session records it so its cost is priced.
+    fn launched_model(&self, _model: Option<&str>, _effort: Option<&str>) -> Option<String> {
+        None
+    }
+
     /// True when this provider's launches draw on a subscription whose rate-limit windows it reports.
     fn on_subscription(&self) -> bool {
         false

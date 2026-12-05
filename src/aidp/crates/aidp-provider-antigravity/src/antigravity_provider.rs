@@ -16,7 +16,8 @@ use crate::antigravity_catalog::{antigravity_catalog, launch_slug};
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
 use crate::models::constants::antigravity_launch::{
-    CONVERSATION_FLAG, DISPLAY_NAME, MODEL_FLAG, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+    CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES,
+    STARTUP_TIMEOUT,
 };
 use crate::models::constants::antigravity_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
@@ -103,6 +104,10 @@ impl AgentProvider for AntigravityProvider {
 
     fn models(&self) -> Vec<ModelChoice> {
         antigravity_catalog(&self.entry)
+    }
+
+    fn launched_model(&self, model: Option<&str>, effort: Option<&str>) -> Option<String> {
+        launch_slug(&self.models(), model, effort).filter(|slug| Some(slug.as_str()) != model)
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
@@ -193,7 +198,11 @@ impl AgentProvider for AntigravityProvider {
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
     fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
-        spec.model = launch_slug(&self.models(), spec.model.as_deref(), spec.effort.as_deref());
+        spec.model = launch_slug(
+            &self.models(),
+            spec.model.as_deref(),
+            spec.effort.as_deref(),
+        );
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = antigravity_program(&self.program, self.entry.program.is_some())?;
         let mut env = spec.env.clone();

@@ -14,8 +14,8 @@ use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
     ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
-    PermissionMode,
-    PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, VoiceSetupReport, VoiceSupport,
+    PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
+    VoiceSetupReport, VoiceSupport,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -768,7 +768,11 @@ impl AgentProvider for ClaudeCodeProvider {
             EFFORT_MODELS
                 .iter()
                 .map(|model| ModelChoice::new(model, &CLAUDE_EFFORTS))
-                .chain(PLAIN_MODELS.iter().map(|model| ModelChoice::new(model, &[])))
+                .chain(
+                    PLAIN_MODELS
+                        .iter()
+                        .map(|model| ModelChoice::new(model, &[])),
+                )
                 .collect()
         };
         let entry = self.alias.clone().unwrap_or_default();

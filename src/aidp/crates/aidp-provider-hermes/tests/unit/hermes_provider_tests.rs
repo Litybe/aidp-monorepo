@@ -197,7 +197,10 @@ fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
     request.model = Some("auto".to_string());
     request.effort = Some("minimal".to_string());
     let command = provider.interactive_command(&request).unwrap();
-    assert_eq!(command.args, ["-m", "auto", "--reasoning", "minimal", "--x"]);
+    assert_eq!(
+        command.args,
+        ["-m", "auto", "--reasoning", "minimal", "--x"]
+    );
 }
 
 /// A resumed session passes `--resume <id>`; a new one passes nothing of its own.

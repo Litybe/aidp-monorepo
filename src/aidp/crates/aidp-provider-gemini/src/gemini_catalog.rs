@@ -29,9 +29,11 @@ pub fn gemini_catalog(entry: &ProviderEntry, listed: &[String]) -> Vec<ModelChoi
         .chain(listed.iter().cloned())
         .map(|model| ModelChoice::new(&model, &[]))
         .collect();
-    aidp_agents::entry_catalog(entry, aidp_agents::merge_choices(Vec::new(), built_in), |model| {
-        ModelChoice::new(model, &[])
-    })
+    aidp_agents::entry_catalog(
+        entry,
+        aidp_agents::merge_choices(Vec::new(), built_in),
+        |model| ModelChoice::new(model, &[]),
+    )
 }
 
 /// Runs `program --list-models` with `env`; none when it fails or outlasts its timeout (it is then killed).
