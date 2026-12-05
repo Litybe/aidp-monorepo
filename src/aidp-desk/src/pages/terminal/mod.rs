@@ -300,7 +300,7 @@ pub struct TerminalPage {
     /// Providers offered by the picker, and the selected id.
     providers: Vec<provider::Provider>,
     provider: String,
-    /// Model and effort of the next new provider tab (none: the CLI's default).
+    /// Model and effort of the next new provider tab only (none: the CLI's default).
     model: Option<String>,
     effort: Option<String>,
     last_client: Option<crate::api::client::Client>,
@@ -618,7 +618,7 @@ impl TerminalPage {
         Ok(())
     }
 
-    /// Sets the model and effort of the next new provider tab.
+    /// Sets the model and effort of the next new provider tab; the tab after it starts from the default again.
     pub fn select_model(&mut self, model: Option<String>, effort: Option<String>) {
         self.model = model;
         self.effort = effort;
@@ -639,8 +639,8 @@ impl TerminalPage {
             claude_session_id: None,
             provider: if claude { String::new() } else { p },
             detached: None,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
+            model: self.model.take(),
+            effort: self.effort.take(),
         }
     }
 
