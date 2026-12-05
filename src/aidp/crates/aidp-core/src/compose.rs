@@ -1515,36 +1515,6 @@ stages:
         }
     }
 
-    // 2) R-MOD-1: a `model:` pin that exactly repeats the emitter's own
-    // per-role default (`AgentRole::default_model`) is prose masquerading
-    // as configuration — `agent_opts` omits `model:` entirely when the field
-    // is absent, at which point the harness applies that SAME default anyway,
-    // so the pin changes nothing today. Left in place, a real future change
-    // to `default_model()` would silently stop reaching every stage that
-    // still carries one of these stale pins, while looking deliberately
-    // configured. Measured 2026-09-11: 0 redundant pins remain across the
-    // park after the Lot T mechanical migration (72 + 77 + 63 removed).
-    #[test]
-    fn it_no_template_pins_its_default_model() {
-        let tpl = templates_dir();
-        let roots = [tpl.as_path()];
-        for (id, path) in pipeline::discover(&roots).expect("discover templates/") {
-            let pipe = pipeline::load(&path).unwrap_or_else(|e| panic!("load {id}: {e}"));
-            for st in pipeline::flat_stages(&pipe) {
-                if st.is_composite() {
-                    continue;
-                }
-                let agent = st.agent_role();
-                assert!(
-                    st.model != Some(agent.default_model()),
-                    "template {id}, stage {}: model: {:?} exactly repeats the default model of {agent} - drop the redundant pin",
-                    st.name,
-                    st.model
-                );
-            }
-        }
-    }
-
     // 3) R-KIND-1: a template marked `kind: fragment` is a composition brick,
     // never meant to run standalone, so if nothing in the park actually
     // `uses:` it, it is a dead file nobody discovers by browsing

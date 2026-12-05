@@ -80,6 +80,7 @@ stages:
   # Bug track only: the failing test comes before any plan or fix. A skipped
   # stage leaves `repro` empty for the plan and the implementer.
   - name: repro
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [prepare]
@@ -131,6 +132,7 @@ stages:
   # the implementation plan the implementer follows, plus the scenario table unity-test turns into
   # PlaytestDriver scenarios later.
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [unity-csharp-dev]
@@ -209,6 +211,7 @@ stages:
     outputs: [plan.md]
 
   - name: implement
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [plan]

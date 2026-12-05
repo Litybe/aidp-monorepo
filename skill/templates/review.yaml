@@ -30,6 +30,8 @@ stages:
   # (e.g. [code, tests]) cascades onto all four at composition time, and
   # adjacency still lets the v7 engine group them into one parallel() block.
   - name: review_correctness
+    model: medium
+    effort: medium
     agent: reviewer
     skills: [graphify]
     inputs:
@@ -61,6 +63,8 @@ stages:
     outputs: [findings.json]
 
   - name: review_security
+    model: medium
+    effort: medium
     agent: reviewer
     skills: [graphify]
     inputs:
@@ -70,6 +74,8 @@ stages:
     outputs: [findings.json]
 
   - name: review_perf
+    model: medium
+    effort: medium
     agent: reviewer
     skills: [graphify]
     inputs:
@@ -79,6 +85,8 @@ stages:
     outputs: [findings.json]
 
   - name: review_maintainability
+    model: medium
+    effort: medium
     agent: reviewer
     skills: [graphify]
     inputs:
@@ -96,6 +104,8 @@ stages:
   # hand-synthesizes severity_counts/has_blocking_findings from them.
   # `on_harness_gap: pause` is set ONLY here, the run's one synthesis point.
   - name: review
+    model: medium
+    effort: medium
     agent: reviewer
     skills: [graphify]
     needs: [review_correctness, review_security, review_perf, review_maintainability]

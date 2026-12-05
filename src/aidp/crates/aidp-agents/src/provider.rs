@@ -11,6 +11,7 @@ use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::interactive_command::InteractiveCommand;
 use crate::models::interactive_request::InteractiveRequest;
+use crate::models::model_choice::ModelChoice;
 use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
@@ -31,6 +32,17 @@ pub trait AgentProvider: Send + Sync {
 
     /// Features this provider supports.
     fn capabilities(&self) -> Capabilities;
+
+    /// The models a new session of this provider may pick, each with the efforts it accepts.
+    fn models(&self) -> Vec<ModelChoice> {
+        Vec::new()
+    }
+
+    /// The model id a launch of `model` with `effort` really runs, when the provider rewrites it (a slug
+    /// that fuses both); none when it runs `model` as given. The session records it so its cost is priced.
+    fn launched_model(&self, _model: Option<&str>, _effort: Option<&str>) -> Option<String> {
+        None
+    }
 
     /// True when this provider's launches draw on a subscription whose rate-limit windows it reports.
     fn on_subscription(&self) -> bool {

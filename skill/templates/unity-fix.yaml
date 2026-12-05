@@ -85,6 +85,7 @@ stages:
     outputs: [context.json]
 
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [unity-csharp-dev]
@@ -116,6 +117,7 @@ stages:
     outputs: [plan.md, fix-plan.json]
 
   - name: fix
+    effort: medium
     agent: unity-review-fixer
     model: medium
     skills: [unity-csharp-dev]

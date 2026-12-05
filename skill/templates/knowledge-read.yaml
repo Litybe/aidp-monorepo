@@ -27,6 +27,7 @@ stages:
   # matching this run when there is one; this stage turns that into the run's
   # working context.
   - name: knowledge_read
+    effort: medium
     agent: analyzer
     skills: [graphify]
     model: low

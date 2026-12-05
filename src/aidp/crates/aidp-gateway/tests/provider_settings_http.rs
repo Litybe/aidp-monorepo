@@ -31,6 +31,10 @@ const PREVIEW_PATH: &str = "/api/settings/providers/route-preview";
 const FREE_COOLDOWN_PATH: &str = "/api/settings/providers/free/cooldown";
 const GHOST_COOLDOWN_PATH: &str = "/api/settings/providers/ghost/cooldown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
+const CLAUDE_MODELS_PATH: &str = "/api/providers/claude/models";
+const GHOST_MODELS_PATH: &str = "/api/providers/ghost/models";
+const OPUS: &str = "opus";
+const HIGH_EFFORT: &str = "high";
 const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 const AIDP_DIRECTORY: &str = ".aidp";
 const CONFIG_FILE: &str = "config.json";
@@ -1004,4 +1008,24 @@ fn set_at(body: &mut Value, pointer: &str, value: Value) {
         }
         _ => panic!("bad pointer"),
     }
+}
+
+/// A provider's catalog lists its models with the efforts each takes; an unknown provider is not found.
+#[test]
+fn a_provider_lists_its_models_and_their_efforts() {
+    let daemon = plain("provider-models");
+    let (status, body) = daemon.get(CLAUDE_MODELS_PATH);
+    assert_eq!(status, STATUS_OK);
+    let opus = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == OPUS)
+        .expect("opus is listed");
+    assert!(opus["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|effort| effort == HIGH_EFFORT));
+    assert_eq!(daemon.get(GHOST_MODELS_PATH).0, STATUS_NOT_FOUND);
 }

@@ -6,6 +6,7 @@ use super::constants::provider_config::MISSING_ENV_SOURCE;
 use super::enums::agent_error::AgentError;
 use super::enums::provider_runner::ProviderRunner;
 use super::enums::unenforced_rules::UnenforcedRules;
+use super::model_choice::ModelChoice;
 use super::model_price::ModelPrice;
 
 /// Per-provider settings: executable, fixed args, tier-to-model mapping and, for an alias of a
@@ -32,6 +33,9 @@ pub struct ProviderEntry {
     /// Model id to USD per million tokens; a model absent here is not priced by this entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prices: BTreeMap<String, ModelPrice>,
+    /// The models a new session may pick, with their efforts; replaces the runner's built-in list when set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog: Vec<ModelChoice>,
 }
 
 impl ProviderEntry {

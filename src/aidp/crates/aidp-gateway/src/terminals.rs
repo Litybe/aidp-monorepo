@@ -49,6 +49,10 @@ pub struct StartTerminalRequest {
     /// Legacy name of `provider_session_id`; still read.
     pub claude_session_id: Option<String>,
     pub resume: bool,
+    /// The model a provider session opens on, from that provider's catalog.
+    pub model: Option<String>,
+    /// The effort for that model, from the same catalog.
+    pub effort: Option<String>,
     pub program: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,

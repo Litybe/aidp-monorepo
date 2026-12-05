@@ -73,6 +73,7 @@ stages:
     outputs: [context.json]
 
   - name: review
+    effort: medium
     agent: pixel-reviewer
     model: medium
     provider: auto

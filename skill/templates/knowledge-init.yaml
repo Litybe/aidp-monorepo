@@ -44,6 +44,8 @@ stages:
   # redoing it. Each writes ONE file and stays in its lane: overlapping scans
   # produce overlapping notes, which is what makes a knowledge base rot.
   - name: scan_structure
+    model: medium
+    effort: medium
     agent: analyzer
     skills: [graphify]
     needs: [knowledge]
@@ -63,6 +65,8 @@ stages:
     outputs: [structure.md]
 
   - name: scan_events
+    model: medium
+    effort: medium
     agent: analyzer
     skills: [graphify]
     needs: [knowledge]
@@ -81,6 +85,8 @@ stages:
     outputs: [events.md, events.json]
 
   - name: scan_data
+    model: medium
+    effort: medium
     agent: analyzer
     skills: [graphify]
     needs: [knowledge]
@@ -96,6 +102,8 @@ stages:
     outputs: [data.md]
 
   - name: scan_domain
+    model: medium
+    effort: medium
     agent: analyzer
     skills: [graphify]
     needs: [knowledge]
@@ -114,6 +122,8 @@ stages:
     outputs: [domain.md]
 
   - name: scan_ops
+    model: medium
+    effort: medium
     agent: analyzer
     skills: [graphify]
     needs: [knowledge]
@@ -133,6 +143,7 @@ stages:
   # inventories them — `write_features` writes one note each, fanned out on the
   # `signals.features` array this stage emits.
   - name: scan_features
+    effort: medium
     agent: analyzer
     model: medium   # delibere : opus reserve au planning et a la creation graphique
     skills: [graphify]
@@ -169,6 +180,7 @@ stages:
   # cannot write into Features/ either. Gated: the first write of a base that
   # every later run and every AI agent will trust is worth one human look.
   - name: write_knowledge
+    effort: medium
     agent: executor
     model: medium   # delibere : opus reserve au planning et a la creation graphique
     knowledge: service
@@ -203,6 +215,7 @@ stages:
   # extra features into the last shard rather than spawning an agent per slug.
   # aidp injects the note contract (frontmatter, sections) into every shard.
   - name: write_features
+    effort: medium
     agent: executor
     model: medium   # delibere : opus reserve au planning et a la creation graphique
     skills: [graphify]
@@ -238,6 +251,7 @@ stages:
   # --- Step 4: a doc base agents trust must be checked against reality. This
   # verifies CLAIMS against the code, not prose quality.
   - name: verify
+    effort: medium
     agent: reviewer
     model: medium   # delibere : opus reserve au planning et a la creation graphique
     skills: [graphify]
@@ -261,6 +275,8 @@ stages:
   # --- Step 5: apply the audit. `knowledge: true` (= both layers), because a
   # finding can land on either one and this stage edits the notes in place.
   - name: correct
+    model: medium
+    effort: medium
     agent: executor
     knowledge: true
     scope: { mode: stage_dir_only }

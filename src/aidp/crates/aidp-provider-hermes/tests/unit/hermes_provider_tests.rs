@@ -178,7 +178,29 @@ fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::Interacti
         session_id: session_id.map(str::to_string),
         resume,
         extra_args: vec!["--x".to_string()],
+        ..aidp_agents::InteractiveRequest::default()
     }
+}
+
+/// Each mapped model takes every reasoning level; a chosen pair reaches `-m` and `--reasoning`.
+#[test]
+fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
+    let entry = ProviderEntry {
+        models: BTreeMap::from([("medium".to_string(), "auto".to_string())]),
+        ..ProviderEntry::default()
+    };
+    let provider = provider_of(&entry);
+    let catalog = provider.models();
+    assert_eq!(catalog.len(), 1);
+    assert!(catalog[0].accepts("ultra"));
+    let mut request = interactive(None, false);
+    request.model = Some("auto".to_string());
+    request.effort = Some("minimal".to_string());
+    let command = provider.interactive_command(&request).unwrap();
+    assert_eq!(
+        command.args,
+        ["-m", "auto", "--reasoning", "minimal", "--x"]
+    );
 }
 
 /// A resumed session passes `--resume <id>`; a new one passes nothing of its own.

@@ -178,7 +178,35 @@ fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::Interacti
         session_id: session_id.map(str::to_string),
         resume,
         extra_args: vec!["--x".to_string()],
+        ..aidp_agents::InteractiveRequest::default()
     }
+}
+
+/// The slug a launch really runs is reported only when the provider joined it, so a session is priced by it.
+#[test]
+fn the_launched_model_is_the_joined_slug_only_when_it_was_joined() {
+    let provider = provider();
+    assert_eq!(
+        provider
+            .launched_model(Some("gemini-4-neon"), Some("high"))
+            .as_deref(),
+        Some("gemini-4-neon-high")
+    );
+    assert_eq!(
+        provider.launched_model(Some("gemini-4-neon-high"), Some("low")),
+        None
+    );
+    assert_eq!(provider.launched_model(Some("gemini-4-neon"), None), None);
+}
+
+/// A chosen model and effort open the session on their joined slug.
+#[test]
+fn interactive_command_opens_on_the_chosen_model_and_effort() {
+    let mut request = interactive(None, false);
+    request.model = Some("gemini-4-neon".to_string());
+    request.effort = Some("low".to_string());
+    let command = provider().interactive_command(&request).unwrap();
+    assert_eq!(command.args, ["--model", "gemini-4-neon-low", "--x"]);
 }
 
 /// A resumed conversation passes `--conversation <id>`; a new one passes nothing of its own.

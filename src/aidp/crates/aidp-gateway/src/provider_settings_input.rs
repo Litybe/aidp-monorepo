@@ -245,6 +245,7 @@ fn build_entry(
         env_from: build_env_from(id, input, current, &prefix, issues),
         unenforced_rules: build_unenforced_rules(id, input, current, &prefix, issues),
         prices: stored_field(current, id, "prices"),
+        catalog: stored_field(current, id, "catalog"),
     };
     refusal.is_none().then(|| (id.to_string(), entry))
 }

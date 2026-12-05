@@ -58,6 +58,7 @@ stages:
     outputs: [context.json]
 
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [map-world-design, map-room-design, ldtk]
@@ -86,6 +87,7 @@ stages:
     outputs: [plan.md, fix-plan.json]
 
   - name: fix
+    effort: medium
     agent: executor
     model: medium
     skills: [map-create, map-world-design, map-room-design, ldtk, ldtk-delete]

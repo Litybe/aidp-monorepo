@@ -1,4 +1,3 @@
-use super::effort_level::EffortLevel;
 use super::model_tier::ModelTier;
 use serde::{Deserialize, Serialize};
 
@@ -42,19 +41,11 @@ impl AgentRole {
         }
     }
 
-    /// Model a stage runs on when it pins none: planners get the strongest one.
+    /// Model of the role's Claude Code agent file: planners get the strongest one.
     pub const fn default_model(&self) -> ModelTier {
         match self {
             Self::Planner => ModelTier::High,
             _ => ModelTier::Medium,
-        }
-    }
-
-    /// Effort a stage runs with when it pins none and per-role efforts are emitted.
-    pub const fn default_effort(&self) -> EffortLevel {
-        match self {
-            Self::Planner => EffortLevel::High,
-            _ => EffortLevel::Medium,
         }
     }
 }

@@ -238,6 +238,30 @@ aidp agents run --provider free --agent executor --prompt-file task.md
 - The task does not go through the daemon: no session record, no queue, no cost line. The `env_from`
   variables are read from the environment of the `aidp` process.
 
+## Model catalog
+
+`AgentProvider::models` lists the models a new session may pick, each with the efforts it takes; Desk
+(« Nouvelle session ») and Studio (« Nouvelle conversation ») show it through
+`GET /api/providers/:id/models` and send the pair back as `model` and `effort`. Every entry builds it
+the same way: its `catalog` when set, else the runner's built-in list, then the models its tiers map.
+
+```json
+{ "providers": { "hermes": { "runner": "hermes", "catalog": [
+  { "id": "auto", "efforts": ["low", "high"], "defaultEffort": "low" } ] } } }
+```
+
+| Runner | Built-in list | Efforts and how they reach the CLI |
+|---|---|---|
+| claude | `sonnet`, `opus`, `fable` (and `haiku`, no effort); none on an alias with its own endpoint | `low medium high xhigh max`, `--effort` |
+| gemini | the models of `gemini --list-models` (built-in copy, refreshed by one background run of the command per daemon) | none |
+| antigravity | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`; a mapped slug is split (`claude-sonnet-5-5-medium` gives `claude-sonnet-5-5` with `medium`) | `low medium high`, joined back into the slug (`gemini-4-neon-low`) |
+| hermes | none: its endpoint is in its own `config.yaml`, so only the entry's models | `none minimal low medium high xhigh max ultra`, `--reasoning` |
+
+An effort the launched model does not list is dropped, never refused, so a pipeline stage that asks for
+`xhigh` still runs on a provider without it. On antigravity a slug that already carries an effort (a tier
+mapping such as `gemini-4-hydrogen-high`) is launched as it is. `agy models` is not run: it does not
+answer without a terminal.
+
 ## Resolution
 
 The provider for a stage is the first of:

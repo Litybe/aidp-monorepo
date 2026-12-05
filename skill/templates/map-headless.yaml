@@ -62,6 +62,7 @@ stages:
     outputs: [context.json]
 
   - name: test
+    effort: medium
     agent: executor
     model: medium
     needs: [prepare]
