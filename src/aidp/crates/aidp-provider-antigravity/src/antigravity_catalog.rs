@@ -40,15 +40,21 @@ pub fn antigravity_catalog(entry: &ProviderEntry) -> Vec<ModelChoice> {
 
 /// The slug a launch passes: a slug that already carries an effort as it is, else the model joined
 /// with `effort` when the catalog lists that pair, else the model alone.
-pub fn launch_slug(catalog: &[ModelChoice], model: Option<&str>, effort: Option<&str>) -> Option<String> {
+pub fn launch_slug(
+    catalog: &[ModelChoice],
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Option<String> {
     let model = model.filter(|model| !model.is_empty())?;
     if split_slug(model).1.is_some() {
         return Some(model.to_string());
     }
-    Some(match aidp_agents::accepted_effort(catalog, Some(model), effort) {
-        Some(effort) => format!("{model}{EFFORT_SEPARATOR}{effort}"),
-        None => model.to_string(),
-    })
+    Some(
+        match aidp_agents::accepted_effort(catalog, Some(model), effort) {
+            Some(effort) => format!("{model}{EFFORT_SEPARATOR}{effort}"),
+            None => model.to_string(),
+        },
+    )
 }
 
 #[cfg(test)]

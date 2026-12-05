@@ -1573,6 +1573,7 @@ mod tests {
                         pos: Some([10.0, 20.0]),
                         size: [800.0, 500.0],
                     }),
+                    ..SavedTab::default()
                 },
                 SavedTab {
                     cwd: "D:/q".into(),
@@ -1581,6 +1582,7 @@ mod tests {
                     claude_session_id: None,
                     provider: String::new(),
                     detached: None,
+                    ..SavedTab::default()
                 },
             ],
         };
@@ -1600,6 +1602,7 @@ mod tests {
             claude_session_id: id.map(Into::into),
             provider: provider.into(),
             detached: None,
+            ..SavedTab::default()
         };
         let b = session_body(&tab("antigravity", Some("s-1")), "");
         assert_eq!(b["provider"], "antigravity");
@@ -1612,6 +1615,15 @@ mod tests {
         assert!(n["providerSessionId"].is_null());
         assert_eq!(n["resume"], false);
         assert_eq!(n["args"], serde_json::json!(["--x", "--y"]));
+        let mut picked = tab("antigravity", None);
+        picked.model = Some("gemini-4-neon".into());
+        picked.effort = Some("low".into());
+        let m = session_body(&picked, "");
+        assert_eq!(m["model"], "gemini-4-neon");
+        assert_eq!(m["effort"], "low");
+        picked.claude_session_id = Some("s-2".into());
+        let r = session_body(&picked, "");
+        assert!(r["model"].is_null() && r["effort"].is_null());
     }
 
     fn tab(id: u64, session: &str) -> Tab {

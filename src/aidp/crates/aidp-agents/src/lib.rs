@@ -15,6 +15,7 @@ pub mod tier;
 
 pub use config::{ProvidersConfig, PROVIDERS_KEY, PROVIDER_VERSION_ARG};
 pub use handle::{AgentControl, AgentHandle};
+pub use model_catalog::{accepted_effort, entry_catalog, merge_choices};
 pub use models::agent_answer::AgentAnswer;
 pub use models::agent_image::AgentImage;
 pub use models::agent_spec::AgentSpec;
@@ -38,7 +39,6 @@ pub use models::interactive_command::InteractiveCommand;
 pub use models::interactive_request::InteractiveRequest;
 pub use models::mcp_configuration::McpConfiguration;
 pub use models::mcp_server_config::McpServerConfig;
-pub use model_catalog::{accepted_effort, entry_catalog, merge_choices};
 pub use models::model_choice::ModelChoice;
 pub use models::model_price::{priced_by_entry, ModelPrice};
 pub use models::owned_session::OwnedSession;

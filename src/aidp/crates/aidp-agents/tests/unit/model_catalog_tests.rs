@@ -60,7 +60,10 @@ fn only_an_effort_the_model_lists_is_passed() {
         accepted_effort(&catalog, Some(BUILT_IN_MODEL), Some(HIGH)),
         None
     );
-    assert_eq!(accepted_effort(&catalog, Some(MAPPED_MODEL), Some(LOW)), None);
+    assert_eq!(
+        accepted_effort(&catalog, Some(MAPPED_MODEL), Some(LOW)),
+        None
+    );
     assert_eq!(accepted_effort(&catalog, None, Some(LOW)), None);
     assert_eq!(accepted_effort(&catalog, Some(BUILT_IN_MODEL), None), None);
 }

@@ -3737,7 +3737,12 @@ fn route(
             if *providers == crate::models::constants::provider_models::SEGMENT_PROVIDERS
                 && *models == crate::models::constants::provider_models::SEGMENT_MODELS =>
         {
-            match app.sessions.providers().iter().find(|provider| provider.id() == *id) {
+            match app
+                .sessions
+                .providers()
+                .iter()
+                .find(|provider| provider.id() == *id)
+            {
                 Some(provider) => Reply::Json(HTTP_OK, json!({ "models": provider.models() })),
                 None => err(
                     HTTP_NOT_FOUND,
