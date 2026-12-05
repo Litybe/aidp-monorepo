@@ -92,6 +92,7 @@ stages:
     outputs: [context.json, pr-status.json]
 
   - name: review
+    effort: medium
     agent: merge-reviewer
     model: medium
     provider: auto

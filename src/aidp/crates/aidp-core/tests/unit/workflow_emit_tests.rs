@@ -1,6 +1,6 @@
 use super::contracts::validate_tool_enforcement_against;
 use super::*;
-use crate::models::enums::{AgentRole, ToolEnforcement};
+use crate::models::enums::ToolEnforcement;
 use crate::run;
 use aidp_testkit::TempWorkspace;
 
@@ -695,52 +695,31 @@ fn correction_loop_becomes_while_on_signal() {
     assert!(js.contains("results[\"refix\"] = await safeAgent("));
 }
 
-// WI-P2-2: an unpinned stage emits a deterministic per-role default model;
-// a pinned stage keeps its model.
+/// An unpinned stage runs on the lowest tier and low effort, whatever its role; a pin wins.
 #[test]
-fn default_model_per_role() {
+fn an_unpinned_stage_runs_on_the_lowest_model_and_low_effort() {
     let (_ws, st) =
         init_run_in_workspace("models", DEVISH, serde_json::json!({"track": "standard"}));
     let js = emit(&st).unwrap();
-    // study has no model pin and is an analyzer → sonnet default.
     assert!(
-        js.contains("agentType: \"analyzer\", model: \"sonnet\""),
-        "unpinned analyzer → sonnet"
+        js.contains("agentType: \"analyzer\", model: \"haiku\", effort: \"low\""),
+        "unpinned analyzer:\n{js}"
     );
-    // code is an executor with no pin → sonnet default.
     assert!(
-        js.contains("agentType: \"executor\", model: \"sonnet\""),
-        "unpinned executor → sonnet"
+        js.contains("agentType: \"planner\", model: \"opus\", effort: \"low\""),
+        "a pinned model is kept:\n{js}"
     );
-    // plan pins opus explicitly → preserved.
-    assert!(
-        js.contains("agentType: \"planner\", model: \"opus\""),
-        "planner keeps its pin"
-    );
-    assert_eq!(AgentRole::Planner.default_model().claude_alias(), "opus");
-    assert_eq!(AgentRole::Reviewer.default_model().claude_alias(), "sonnet");
-
-    // The `plan` stage above pins `model: opus` explicitly, so it alone
-    // cannot prove the *default* for an unpinned planner is opus too (a
-    // hardcoded "opus" with no default_model call would pass it just the
-    // same). Assert the unpinned-planner and no-agent-at-all defaults
-    // against a separate fixture where neither stage pins a model.
     const UNPINNED: &str =
         include_str!("../fixtures/workflow_emit/default_model_per_role_unpinned.yaml");
     let (_ws, st2) = init_run_in_workspace("models-unpinned", UNPINNED, serde_json::json!({}));
     let js2 = emit(&st2).unwrap();
-    // NOTE for future field additions to `agent_opts_with_label`: these
-    // assertions match a CONTIGUOUS substring (`agentType: "x", model:
-    // "y"`, no field ever inserted between `agentType` and `model`).
-    // `reviewer_stage_requires_signals_schema` relies on the same
-    // contiguity — always emit new opts fields after `model`.
     assert!(
-        js2.contains("agentType: \"planner\", model: \"opus\""),
-        "unpinned planner defaults to opus:\n{js2}"
+        js2.contains("agentType: \"planner\", model: \"haiku\", effort: \"low\""),
+        "unpinned planner:\n{js2}"
     );
     assert!(
-        js2.contains("agentType: \"executor\", model: \"sonnet\""),
-        "a stage with no `agent:` at all defaults to executor/sonnet:\n{js2}"
+        js2.contains("agentType: \"executor\", model: \"haiku\", effort: \"low\""),
+        "a stage with no `agent:`:\n{js2}"
     );
 }
 
@@ -926,77 +905,28 @@ fn bare_test_stage(name: &str) -> Stage {
     }
 }
 
-// C5: `opts.effort`, per-role default gated behind `settings.emit_effort`
-// (false by default so pre-existing benchmarks keep their emitted
-// semantics). An explicit stage-level `effort:` always wins, in either
-// configuration.
+/// An explicit stage-level `effort:` wins over the low default.
 #[test]
-fn default_effort_per_role() {
-    // emit_effort: false (default) — no `effort:` anywhere in the script.
-    let (_ws, st) = init_run_in_workspace(
-        "effort-off",
-        DEVISH,
-        serde_json::json!({"track": "standard"}),
-    );
-    let js = emit(&st).unwrap();
-    assert!(
-        !js.contains("effort: \""),
-        "emit_effort defaults to false: no `effort:` must be emitted:\n{js}"
-    );
-
-    // emit_effort: true — planner gets `high`, everyone else `medium`.
-    let on_yaml = DEVISH.replacen(
-        "settings: { max_correction_iterations: 2 }",
-        "settings: { max_correction_iterations: 2, emit_effort: true }",
-        1,
-    );
-    let (_ws, st_on) = init_run_in_workspace(
-        "effort-on",
-        &on_yaml,
-        serde_json::json!({"track": "standard"}),
-    );
-    let js_on = emit(&st_on).unwrap();
-    assert!(
-        js_on.contains("agentType: \"planner\", model: \"opus\", effort: \"high\""),
-        "planner defaults to high effort when emit_effort is true:\n{js_on}"
-    );
-    assert!(
-        js_on.contains("agentType: \"executor\", model: \"sonnet\", effort: \"medium\""),
-        "executor defaults to medium effort when emit_effort is true:\n{js_on}"
-    );
-
-    // An explicit stage-level `effort:` always wins, in both configurations.
-    let pinned_yaml_base = DEVISH.replacen(
+fn an_explicit_effort_wins() {
+    let pinned_yaml = DEVISH.replacen(
             "  - name: code\n    agent: executor\n    needs: [plan]\n    scope: { mode: production }\n    outputs: [changed-files.json]\n",
             "  - name: code\n    agent: executor\n    effort: max\n    needs: [plan]\n    scope: { mode: production }\n    outputs: [changed-files.json]\n",
             1,
         );
     assert_ne!(
-        pinned_yaml_base, DEVISH,
+        pinned_yaml, DEVISH,
         "sanity: the `code` stage block must match DEVISH verbatim for the replace to apply"
     );
-    for (tag, yaml) in [
-        ("effort-off", pinned_yaml_base.clone()),
-        (
-            "effort-on",
-            pinned_yaml_base.replacen(
-                "settings: { max_correction_iterations: 2 }",
-                "settings: { max_correction_iterations: 2, emit_effort: true }",
-                1,
-            ),
-        ),
-    ] {
-        let (_ws, st) = init_run_in_workspace(
-            &format!("effort-pin-{tag}"),
-            &yaml,
-            serde_json::json!({"track": "standard"}),
-        );
-        let js = emit(&st).unwrap();
-        assert!(
-            js.contains("agentType: \"executor\", model: \"sonnet\", effort: \"max\""),
-            "explicit stage effort must win regardless of emit_effort ({tag}):\n{js}"
-        );
-    }
+    let (_ws, st) = init_run_in_workspace(
+        "effort-pin",
+        &pinned_yaml,
+        serde_json::json!({"track": "standard"}),
+    );
+    let js = emit(&st).unwrap();
+    assert!(
+        js.contains("agentType: \"executor\", model: \"haiku\", effort: \"max\""),
+        "explicit stage effort must win:\n{js}"
+    );
 }
 
 // run-state token fix: each sequential stage snapshots budget.spent() around
@@ -1980,8 +1910,7 @@ fn awaiting_plan_carries_results() {
         js.lines()
             .any(|line| line.contains("status: \"awaiting_plan\"")
                 && line.contains("results: results")),
-        "awaiting_plan literal must carry results: results on the same line:
-{js}"
+        "awaiting_plan literal must carry results: results on the same line:\n{js}"
     );
 }
 

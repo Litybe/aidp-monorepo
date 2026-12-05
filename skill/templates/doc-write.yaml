@@ -63,6 +63,7 @@ stages:
     outputs: [context.json]
 
   - name: write
+    effort: medium
     agent: executor
     model: medium
     provider: auto

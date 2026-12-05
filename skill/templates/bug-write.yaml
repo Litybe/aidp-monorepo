@@ -73,6 +73,7 @@ stages:
     outputs: [context.json, parent.json, pr.json, test-report.md]
 
   - name: write
+    effort: medium
     agent: executor
     model: medium
     provider: auto

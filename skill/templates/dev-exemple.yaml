@@ -9,6 +9,8 @@ inputs:
   feature: { required: true, kind: string, description: "Feature name: names the branch and the vault folder." }
 stages:
   - name: collect
+    model: medium
+    effort: medium
     description: Read the repository and write a short context note for the request.
     agent: analyzer
     inputs:
@@ -17,6 +19,8 @@ stages:
     outputs: [context.md]
 
   - name: plan
+    model: high
+    effort: high
     description: Turn the context into an executable task plan.
     agent: planner
     needs: [collect]
@@ -26,6 +30,8 @@ stages:
     outputs: [plan.json, plan.md]
 
   - name: implementation
+    model: medium
+    effort: medium
     description: Apply the plan's tasks to the working tree.
     agent: executor
     needs: [plan]

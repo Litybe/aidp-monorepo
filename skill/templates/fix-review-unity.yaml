@@ -62,6 +62,7 @@ stages:
     outputs: [context.json]
 
   - name: fix
+    effort: medium
     agent: unity-review-fixer
     model: medium
     needs: [prepare]
@@ -84,6 +85,7 @@ stages:
     outputs: [fix.json]
 
   - name: playtest
+    effort: medium
     agent: unity-playtester
     model: medium
     needs: [fix]
