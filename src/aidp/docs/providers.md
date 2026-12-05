@@ -718,6 +718,35 @@ headless, under its own id.
 - Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
   with a tool call, then a resumed turn.
 
+### One Hermes entry per vendor
+
+Hermes can hold several inference providers at once (FreeLLMAPI, Anthropic through the Claude
+subscription, Antigravity through the `antigravity-subscription-directsdk` plugin). Declare one aidp
+entry per vendor and pin the vendor with `args`, so each entry keeps its own tier map and the routing
+rules keep choosing a vendor per stage:
+
+```json
+{
+  "providers": {
+    "default": "hermes-claude",
+    "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"],
+      "models": { "low": "claude-haiku-4-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
+    "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
+      "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-high", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
+    "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],
+      "models": { "low": "auto:fast", "medium": "auto:smart", "high": "auto:smart", "fabulous": "auto:smart" } }
+  },
+  "routing": { "default": ["hermes-agy", "hermes-free", "hermes-claude", "gemini", "free", "claude"] }
+}
+```
+
+- The `--provider` value is a Hermes provider name or alias (`hermes status` lists them); model ids
+  are the ones that provider accepts. `-m provider:model` does not select a provider.
+- A direct entry left after the Hermes ones in a chain is a fallback: it is used only while the
+  Hermes entries before it are unavailable (cooldown or utilization at the maximum).
+- Skills and MCP servers come from Hermes's own `config.yaml` (`skills.external_dirs`,
+  `mcp_servers`), not from aidp.
+
 ## Shared skills and MCP: ~/.agents
 
 One home read by every provider: skills in `~/.agents/skills/<name>/SKILL.md`, MCP servers in
