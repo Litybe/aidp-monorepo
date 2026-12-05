@@ -78,6 +78,7 @@ stages:
     outputs: [context.json]
 
   - name: test
+    effort: medium
     agent: unity-playtester
     model: medium
     needs: [prepare]

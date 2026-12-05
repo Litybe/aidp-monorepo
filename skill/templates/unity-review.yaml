@@ -76,6 +76,7 @@ stages:
     outputs: [context.json]
 
   - name: review
+    effort: medium
     agent: unity-pr-reviewer
     model: medium
     provider: auto

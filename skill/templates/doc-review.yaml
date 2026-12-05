@@ -58,6 +58,7 @@ stages:
     outputs: [context.json]
 
   - name: review
+    effort: medium
     agent: executor
     model: medium
     provider: auto

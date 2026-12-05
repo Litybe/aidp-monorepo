@@ -74,6 +74,7 @@ stages:
     outputs: [context.json]
 
   - name: brief
+    effort: medium
     description: Audio direction - kind, file name and path, composition or synthesis plan, acceptance criteria.
     agent: audio-director
     model: medium
@@ -118,6 +119,7 @@ stages:
     outputs: [brief.json, audio-brief.md, pixellab-usage.json]
 
   - name: generate
+    effort: medium
     description: Compose or synthesize the audio by code, render it into the project and measure it.
     agent: audio-producer
     model: medium

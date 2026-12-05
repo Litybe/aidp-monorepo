@@ -105,7 +105,6 @@ fn removed_rolling_context_window_lands_in_extra_not_a_typed_field() {
     assert!(settings.max_total_stages.is_none());
     assert!(settings.max_stages_per_pass.is_none());
     assert!(settings.knowledge_graph.is_none());
-    assert!(!settings.emit_effort);
 }
 
 /// C5: `effort:` must validate against the enum; an out-of-enum value is
