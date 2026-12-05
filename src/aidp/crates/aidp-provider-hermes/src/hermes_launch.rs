@@ -9,7 +9,7 @@ use aidp_core::process_runner::ProcessSpec;
 use crate::models::constants::agentic_method::AGENTIC_METHOD;
 use crate::models::constants::hermes_launch::{
     CHAT_COMMAND, FORMAT_FLAG, MODEL_FLAG, ONESHOT_FLAG, PERSONA_SEPARATOR, QUERY_FILE_FLAG,
-    RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE, STREAM_JSON,
+    REASONING_FLAG, RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE, STREAM_JSON,
     YOLO_FLAG,
 };
 use crate::models::constants::hermes_messages::{
@@ -140,6 +140,9 @@ pub fn hermes_args(spec: &AgentSpec, fixed_args: &[String], resume: Option<&str>
     .to_vec();
     if let Some(model) = spec.model.as_deref().filter(|model| !model.is_empty()) {
         args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+    }
+    if let Some(effort) = spec.effort.as_deref().filter(|effort| !effort.is_empty()) {
+        args.extend([REASONING_FLAG.to_string(), effort.to_string()]);
     }
     if let Some(resume) = resume.filter(|id| !id.is_empty()) {
         args.extend([RESUME_FLAG.to_string(), resume.to_string()]);

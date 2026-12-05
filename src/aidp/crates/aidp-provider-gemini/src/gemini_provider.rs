@@ -1,20 +1,23 @@
 //! Gemini CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use aidp_agents::{
     AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, InteractiveCommand,
-    InteractiveRequest, ProviderEntry,
+    InteractiveRequest, ModelChoice, ProviderEntry,
 };
 use aidp_core::process_runner::ProcessRunner;
 
+use crate::gemini_catalog::{gemini_catalog, list_models};
 use crate::gemini_launch::{unenforced_restrictions, validate_launch};
 use crate::gemini_program::gemini_program;
 use crate::models::constants::gemini_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
+    DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG,
+    STARTUP_TIMEOUT,
 };
 use crate::models::constants::gemini_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::gemini_quota::QUOTA_MARKERS;
@@ -37,6 +40,8 @@ impl GeminiProvider {
             entry: entry.clone(),
             startup_timeout: STARTUP_TIMEOUT,
             inactivity_timeout: INACTIVITY_TIMEOUT,
+            listed_models: Arc::default(),
+            listing_started: Arc::default(),
         }
     }
 
@@ -119,6 +124,23 @@ impl AgentProvider for GeminiProvider {
         gemini_program(&self.program, self.entry.program.is_some())
     }
 
+    /// The catalog with what `gemini --list-models` printed; the first call starts that run in the background.
+    fn models(&self) -> Vec<ModelChoice> {
+        if !self.listing_started.swap(true, Ordering::SeqCst) {
+            if let (Ok(program), Ok(env)) = (self.executable(), self.provider_env()) {
+                let listed = Arc::clone(&self.listed_models);
+                let env: Vec<(String, String)> = env.into_iter().collect();
+                std::thread::spawn(move || {
+                    if let Some(models) = list_models(&program, &env) {
+                        *aidp_core::sync::lock(&listed) = models;
+                    }
+                });
+            }
+        }
+        let listed = aidp_core::sync::lock(&self.listed_models).clone();
+        gemini_catalog(&self.entry, &listed)
+    }
+
     fn interactive_command(
         &self,
         request: &InteractiveRequest,
@@ -131,6 +153,9 @@ impl AgentProvider for GeminiProvider {
                 args.extend([RESUME_FLAG.to_string(), id.to_string()]);
                 session_id = Some(id.to_string());
             }
+        }
+        if let Some(model) = request.model.as_deref().filter(|model| !model.is_empty()) {
+            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
         }
         args.extend(request.extra_args.iter().cloned());
         let program = self

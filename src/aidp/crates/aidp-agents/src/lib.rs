@@ -3,6 +3,7 @@
 pub mod config;
 pub mod handle;
 pub mod identifier;
+pub mod model_catalog;
 pub mod models;
 pub mod output_text;
 pub mod path_key;
@@ -37,6 +38,8 @@ pub use models::interactive_command::InteractiveCommand;
 pub use models::interactive_request::InteractiveRequest;
 pub use models::mcp_configuration::McpConfiguration;
 pub use models::mcp_server_config::McpServerConfig;
+pub use model_catalog::{accepted_effort, entry_catalog, merge_choices};
+pub use models::model_choice::ModelChoice;
 pub use models::model_price::{priced_by_entry, ModelPrice};
 pub use models::owned_session::OwnedSession;
 pub use models::probe_command::ProbeCommand;
