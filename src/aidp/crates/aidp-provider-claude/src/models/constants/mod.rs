@@ -1,4 +1,5 @@
 pub mod agentic_method;
+pub mod claude_catalog;
 pub mod claude_credentials;
 pub mod claude_oneshot;
 pub mod claude_permissions;

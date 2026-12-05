@@ -176,12 +176,14 @@ fn interactive_command_resumes_with_the_resume_flag() {
         session_id: Some("abc-1".to_string()),
         resume,
         extra_args: vec!["--x".to_string()],
+        model: Some("gemini-3.5-flash".to_string()),
+        effort: Some("high".to_string()),
     };
     let provider = provider();
     let resumed = provider.interactive_command(&request(true)).unwrap();
-    assert_eq!(resumed.args, ["--resume", "abc-1", "--x"]);
+    assert_eq!(resumed.args, ["--resume", "abc-1", "--model", "gemini-3.5-flash", "--x"]);
     let new = provider.interactive_command(&request(false)).unwrap();
-    assert_eq!(new.args, ["--x"]);
+    assert_eq!(new.args, ["--model", "gemini-3.5-flash", "--x"]);
     assert_eq!(new.session_id, None);
     assert_eq!(resumed.session_id.as_deref(), Some("abc-1"));
 }

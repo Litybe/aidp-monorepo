@@ -178,7 +178,18 @@ fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::Interacti
         session_id: session_id.map(str::to_string),
         resume,
         extra_args: vec!["--x".to_string()],
+        ..aidp_agents::InteractiveRequest::default()
     }
+}
+
+/// A chosen model and effort open the session on their joined slug.
+#[test]
+fn interactive_command_opens_on_the_chosen_model_and_effort() {
+    let mut request = interactive(None, false);
+    request.model = Some("gemini-4-neon".to_string());
+    request.effort = Some("low".to_string());
+    let command = provider().interactive_command(&request).unwrap();
+    assert_eq!(command.args, ["--model", "gemini-4-neon-low", "--x"]);
 }
 
 /// A resumed conversation passes `--conversation <id>`; a new one passes nothing of its own.

@@ -13,7 +13,8 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, OwnedSession, PermissionMode,
+    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
+    PermissionMode,
     PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout, VoiceSetupReport, VoiceSupport,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
@@ -25,6 +26,7 @@ use crate::models::claude_control::ClaudeControl;
 use crate::models::constants::agentic_method::{
     AGENTIC_METHOD, METHOD_SEPARATOR, PERSONA_SEPARATOR,
 };
+use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
@@ -758,6 +760,21 @@ impl AgentProvider for ClaudeCodeProvider {
         }
     }
 
+    /// The built-in models on the login, none on an alias's own endpoint, then the entry's models.
+    fn models(&self) -> Vec<ModelChoice> {
+        let built_in = if self.own_endpoint() {
+            Vec::new()
+        } else {
+            EFFORT_MODELS
+                .iter()
+                .map(|model| ModelChoice::new(model, &CLAUDE_EFFORTS))
+                .chain(PLAIN_MODELS.iter().map(|model| ModelChoice::new(model, &[])))
+                .collect()
+        };
+        let entry = self.alias.clone().unwrap_or_default();
+        aidp_agents::entry_catalog(&entry, built_in, |model| ModelChoice::new(model, &[]))
+    }
+
     fn on_subscription(&self) -> bool {
         !self.own_endpoint()
     }
@@ -858,6 +875,15 @@ impl AgentProvider for ClaudeCodeProvider {
                 SESSION_ID_FLAG
             };
             args.extend([flag.to_string(), id.clone()]);
+        }
+        let model = request.model.as_deref().filter(|model| !model.is_empty());
+        if let Some(model) = model {
+            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        }
+        if let Some(effort) =
+            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
+        {
+            args.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
         }
         args.extend(request.extra_args.iter().cloned());
         let program = self
