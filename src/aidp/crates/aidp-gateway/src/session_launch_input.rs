@@ -126,7 +126,7 @@ pub const PERMISSION_MODES: &[&str] = &[
     PermissionMode::DontAsk.as_wire_str(),
 ];
 
-/// Effort levels a launch may request.
+/// The usual effort levels; a provider may offer others (its catalog lists them).
 pub const EFFORTS: &[&str] = &[
     EFFORT_LOW,
     EFFORT_MEDIUM,
@@ -151,21 +151,18 @@ pub(super) fn invalid_permission_mode(v: &str) -> anyhow::Error {
     )
 }
 
-/// Reject an `effort` outside [`EFFORTS`].
+/// A character allow-list: which levels a model takes is its provider's to say.
 pub fn validate_effort(v: &str) -> anyhow::Result<()> {
-    if EFFORTS.contains(&v) {
+    if is_safe_identifier(v) {
         return Ok(());
     }
-    bail!(
-        "effort must be one of: {} (got {:?})",
-        EFFORTS.join(", "),
-        v
-    )
+    bail!("effort may only contain letters, digits, '.', '_' and '-' (max 64 chars); got {v:?}")
 }
 
 /// A character allow-list rather than an enum, so new model ids keep working.
+/// A `:` may join two such parts, as in an OpenAI-compatible router's `auto:smart`.
 pub fn validate_model(v: &str) -> anyhow::Result<()> {
-    if is_safe_identifier(v) {
+    if v.split(MODEL_PART_SEPARATOR).all(is_safe_identifier) {
         return Ok(());
     }
     bail!("model may only contain letters, digits, '.', '_' and '-' (max 64 chars); got {v:?}")
