@@ -631,12 +631,15 @@ registered project, `400` for any other validation failure (e.g. missing `templa
 **Engine and response shape.** `engine` is `native` (default for a `templateId` launch), `workflow` (legacy alias `v7`, the Claude session drives `workflow.js`) or `prompt`. With a template and the native engine, the daemon creates a native run and the response carries `mode: "native"` and `runId` beside the session fields; `autonomous` is an optional boolean (default false for viewer launches). With `engine: "workflow"` the response is the started `SessionRecord` as before. Presets and automations accept the same `engine` and `autonomous` fields. See [native-execution.md](native-execution.md).
 
 **Input validation — LOC-24.** `SessionManager::start` checks these fields before queueing and
-before any spawn; an invalid value returns `400 {"error": "..."}`, and for the two enums the error
+before any spawn; an invalid value returns `400 {"error": "..."}`; for `permissionMode` the error
 names the allowed values:
 
 - `permissionMode` — one of `ask | accept_edits | plan | auto | bypass | deny_unlisted`; the legacy spellings are accepted ([Permission modes](#permission-modes)).
-- `effort` — one of `low | medium | high | xhigh | max`.
-- `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+- `effort` — a character allow-list like `model`: which levels a model takes is its provider's to say
+  (the [model catalog](#get-apiprovidersidmodels)). A provider passes a level its catalog lists for the
+  launched model and ignores any other, so a routed launch is never refused for its effort.
+- `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, or two such
+  parts joined by `:` (an OpenAI-compatible router's `auto:smart`).
   `claude-sonnet-5` and `claude-opus-4-1` pass; `&`, `|`, `^`, `<`, `>`, `"`, `%`, spaces and
   newlines are rejected.
 - `provider` — optional agent provider id overriding the config default for this launch; an id
@@ -3239,6 +3242,20 @@ Every field is optional: `role` defaults to `executor`, `kind` (`stage`, `sessio
                     { "provider": "free", "available": true } ],
   "chosen": "free", "noneAvailable": false }
 ```
+
+### `GET /api/providers/:id/models`
+
+The models a new session of provider `id` may pick, each with the efforts it accepts (empty: the model
+takes none) and the one a picker selects first. `404 {"error": "provider not found"}` for an unknown id.
+
+```json
+{ "models": [ { "id": "gemini-4-hydrogen", "label": "gemini-4-hydrogen", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
+```
+
+The provider builds the list (see [providers.md](providers.md#model-catalog)); Desk and Studio send the
+picked `model` and `effort` back unchanged, in `POST /api/sessions` and `POST /api/terminals`.
+`POST /api/terminals` takes both for a provider tab and hands them to the provider's interactive command
+of a new session.
 
 ### `DELETE /api/settings/providers/:id/cooldown`
 

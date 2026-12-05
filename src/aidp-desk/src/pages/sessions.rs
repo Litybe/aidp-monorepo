@@ -448,10 +448,42 @@ struct Dlg {
     err: String,
     /// `auto` (the daemon's routing decides) or a provider id.
     provider: String,
+    /// Model of the new session (empty: the CLI's default) and its effort (empty: none).
+    model: String,
+    effort: String,
+    /// Provider the model was picked for: another provider starts from its default again.
+    model_of: String,
     /// Id of the route-preview action an « Auto » launch waits for.
     auto: Option<String>,
     /// Native folder picker running on its own thread.
     pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
+}
+
+/// One model of `GET /api/providers/:id/models`: the efforts it takes, the one picked first.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ModelChoice {
+    id: String,
+    label: String,
+    efforts: Vec<String>,
+    default_effort: Option<String>,
+}
+
+impl ModelChoice {
+    fn first_effort(&self) -> String {
+        self.default_effort
+            .clone()
+            .filter(|effort| self.efforts.contains(effort))
+            .or_else(|| self.efforts.first().cloned())
+            .unwrap_or_default()
+    }
+}
+
+/// `GET /api/providers/:id/models`: what a new session of that provider may run on.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+struct ModelList {
+    models: Vec<ModelChoice>,
 }
 
 /// `GET /api/git/branches?path=`.
@@ -660,6 +692,9 @@ impl SessionsPage {
                 cx.prefs().get(PROVIDER_PREF),
                 &self.term.provider_choices(),
             ),
+            model: String::new(),
+            effort: String::new(),
+            model_of: String::new(),
             auto: None,
             pick: None,
         });
@@ -1013,6 +1048,31 @@ impl SessionsPage {
             }
         }
         let choices = self.term.provider_choices();
+        if d.model_of != d.provider {
+            d.model_of = d.provider.clone();
+            d.model.clear();
+            d.effort.clear();
+        }
+        let catalog: Vec<ModelChoice> = if d.provider == AUTO {
+            Vec::new()
+        } else {
+            cx.get::<ModelList>(
+                &format!("providers/{}/models", d.provider),
+                &format!("/providers/{}/models", enc(&d.provider)),
+            )
+            .data
+            .map(|list| list.models.clone())
+            .unwrap_or_default()
+        };
+        let picked = catalog.iter().find(|choice| choice.id == d.model).cloned();
+        match &picked {
+            Some(choice) if !choice.efforts.contains(&d.effort) => d.effort = choice.first_effort(),
+            None if !d.model.is_empty() && !catalog.is_empty() => {
+                d.model.clear();
+                d.effort.clear();
+            }
+            _ => {}
+        }
         let mut browse = false;
         let (mut go, mut cancel) = (false, false);
         let esc = ui::modal(cx.ctx, "sessions_new", "Nouvelle session", |ui| {
@@ -1066,6 +1126,46 @@ impl SessionsPage {
                         });
                     }
                 });
+            if !catalog.is_empty() {
+                ui.add_space(4.0);
+                ui.label("Modèle");
+                egui::ComboBox::from_id_salt("sess_model")
+                    .selected_text(if d.model.is_empty() {
+                        "Par défaut"
+                    } else {
+                        &d.model
+                    })
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(d.model.is_empty(), "Par défaut")
+                            .clicked()
+                        {
+                            d.model.clear();
+                            d.effort.clear();
+                        }
+                        for choice in &catalog {
+                            let label = if choice.label.is_empty() {
+                                &choice.id
+                            } else {
+                                &choice.label
+                            };
+                            if ui.selectable_label(d.model == choice.id, label).clicked() {
+                                d.model = choice.id.clone();
+                                d.effort = choice.first_effort();
+                            }
+                        }
+                    });
+                if let Some(choice) = picked.as_ref().filter(|choice| !choice.efforts.is_empty()) {
+                    ui.label("Effort");
+                    egui::ComboBox::from_id_salt("sess_effort")
+                        .selected_text(&d.effort)
+                        .show_ui(ui, |ui| {
+                            for effort in &choice.efforts {
+                                ui.selectable_value(&mut d.effort, effort.clone(), effort);
+                            }
+                        });
+                }
+            }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_enabled(
@@ -1184,6 +1284,13 @@ impl SessionsPage {
             match self.term.select_provider(&p) {
                 Err(e) => d.err = e,
                 Ok(()) => {
+                    let chosen =
+                        (d.provider != AUTO && !d.model.is_empty()).then(|| d.model.clone());
+                    let effort = chosen
+                        .as_ref()
+                        .and(Some(d.effort.clone()))
+                        .filter(|effort| !effort.is_empty());
+                    self.term.select_model(chosen, effort);
                     cx.prefs().set(PROVIDER_PREF, &d.provider);
                     if d.worktree && is_repo {
                         self.wt_seq += 1;
