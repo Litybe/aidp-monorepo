@@ -651,7 +651,48 @@ every session it starts and holds no text; each provider owns its text and how i
   first message as for Gemini (not on resume). aidp never installs the plugin. Loading of plugin
   rules by headless `agy -p` runs has not been verified. An existing `AGENTS.local.md` that is not
   `trigger: always_on` is left untouched and the first-message fallback is used.
+- Hermes: as Gemini, prepended to the persona in the first message of a process, omitted on resume.
 - `aidp agents` delegated tasks do not get it: they are sub-agents, not orchestrating sessions.
+
+## Hermes runner
+
+An entry with `runner: "hermes"` launches sessions on Nous Research's Hermes Agent CLI (`hermes`),
+headless, under its own id.
+
+```json
+{
+  "providers": {
+    "hermes": {
+      "runner": "hermes",
+      "models": { "low": "auto", "medium": "auto", "high": "auto", "fabulous": "auto" }
+    }
+  }
+}
+```
+
+- The program is `hermes` (found on `PATH`, `AIDP_HERMES_BIN` overrides it) unless the entry names
+  one. Hermes keeps its config, keys and sessions in `HERMES_HOME`, by default
+  `%LOCALAPPDATA%\hermes` on Windows; an entry may set another one in `env`. The entry's `args` go
+  after the provider's own flags (`chat` must come first).
+- `models` uses the tier keys `low`, `medium`, `high` and `fabulous`. Every tier is `auto` here: the
+  endpoint (the FreeLLMAPI router at `http://127.0.0.1:31415/v1`, key read from `FREE_LLM_KEY` by
+  `key_env`) is configured in Hermes's own `config.yaml`, not in aidp. A tier with no mapping is
+  passed unchanged.
+- argv: `hermes chat --oneshot --query-file - --format stream-json --yolo --source tool [-m model]
+  [--resume id]`, the prompt on stdin. Each message runs the CLI once.
+- Stream: the `init` event carries an empty `session_id`; the session id (`local-` and 64 hex
+  digits) arrives with the terminal `result` event, which aidp reports as a second session start.
+  `tool_use` and `tool_result` carry a `tool_call_id` that pairs them. `result.exit_code` equals the
+  process exit code: 0 done, 1 failed, 130 interrupted, 3 resume refused after a crashed turn (the
+  message names `hermes sessions discard <id> --yes`).
+- Always autonomous: `--yolo` means no approval prompt, whatever the permission mode (same disclosure
+  as `--dangerously-skip-permissions` on Antigravity). The autonomous deny list and the other
+  restrictions are not enforced and are refused or recorded as a session warning like on Gemini
+  (see [Launches the CLI cannot honour](#what-it-cannot-enforce)).
+- Resume: yes, with `--resume <session id>`. Cost: none reported, tokens only; priced from the
+  entry's `prices` when set. Session listing and quota: not read.
+- Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
+  with a tool call, then a resumed turn.
 
 ## Shared skills and MCP: ~/.agents
 

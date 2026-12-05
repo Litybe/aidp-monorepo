@@ -171,7 +171,7 @@ fn a_refused_body_names_every_field_at_fault() {
     );
     assert_eq!(
         issues[1].message,
-        "unknown runner, use claude or gemini or antigravity"
+        "unknown runner, use claude or gemini or antigravity or hermes"
     );
 }
 

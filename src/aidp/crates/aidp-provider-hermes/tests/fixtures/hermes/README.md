@@ -1,0 +1,1 @@
+`success.jsonl` and `resume.jsonl` are real captures of Hermes Agent 0.23.5 (`hermes chat --oneshot --query-file - --format stream-json --yolo --source tool -m auto`, then `--resume`), through the FreeLLMAPI router. `result_error.jsonl` and `resume_refused.jsonl` are still built from the documentation.
