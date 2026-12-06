@@ -376,10 +376,7 @@ pub fn summarize_provider_quotas(quotas: &ProviderQuotas, now_ms: f64) -> Vec<Pr
             tip_lines.push(format!("{} : {pct}% utilisé", p.provider));
             for w in windows {
                 let w_used = ((1.0 - w.remaining_fraction).clamp(0.0, 1.0) * 100.0).round() as u32;
-                let reset = reset_label(
-                    w.reset_at.as_deref().and_then(reset_from_str),
-                    now_ms,
-                );
+                let reset = reset_label(w.reset_at.as_deref().and_then(reset_from_str), now_ms);
                 tip_lines.push(format!("{} ({}) : {w_used}% · {reset}", w.label, w.window));
             }
             out.push(ProviderMini {
@@ -654,8 +651,17 @@ mod tests {
         };
         let s = summarize_provider_quotas(&q, NOW);
         assert_eq!(s.len(), 3);
-        assert_eq!((s[0].label.as_str(), s[0].percent, s[0].level), ("Gemini", Some(75), Level::Warn));
-        assert_eq!((s[1].label.as_str(), s[1].percent, s[1].text.as_str()), ("Free LLM", None, "42 req · 1,5 k tok"));
-        assert_eq!((s[2].label.as_str(), s[2].percent, s[2].level), ("broken", None, Level::Unknown));
+        assert_eq!(
+            (s[0].label.as_str(), s[0].percent, s[0].level),
+            ("Gemini", Some(75), Level::Warn)
+        );
+        assert_eq!(
+            (s[1].label.as_str(), s[1].percent, s[1].text.as_str()),
+            ("Free LLM", None, "42 req · 1,5 k tok")
+        );
+        assert_eq!(
+            (s[2].label.as_str(), s[2].percent, s[2].level),
+            ("broken", None, Level::Unknown)
+        );
     }
 }

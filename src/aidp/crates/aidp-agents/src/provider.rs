@@ -99,6 +99,15 @@ pub trait AgentProvider: Send + Sync {
         Vec::new()
     }
 
+    /// The past conversation of session `session_id` that ran in `cwd` outside the gateway, as neutral session-event JSON, oldest first.
+    fn session_history(
+        &self,
+        _cwd: &str,
+        _session_id: &str,
+    ) -> Result<Vec<serde_json::Value>, AgentError> {
+        Ok(Vec::new())
+    }
+
     /// The command that opens an interactive session of this provider, new or resumed.
     fn interactive_command(
         &self,

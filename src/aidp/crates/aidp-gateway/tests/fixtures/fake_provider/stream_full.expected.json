@@ -512,6 +512,7 @@
     },
     {
       "kind": "text",
+      "parentToolUseId": "toolu_sub",
       "text": "Sub agent talking."
     },
     {

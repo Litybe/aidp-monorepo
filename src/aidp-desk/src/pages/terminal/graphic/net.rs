@@ -1,0 +1,375 @@
+//! Daemon I/O of a graphical session: every call runs on its own thread and answers through the inbox.
+use super::model::{self, StartArgs};
+use super::GraphicStart;
+use crate::api::client::{Client, Method};
+use crate::api::types::{List, Project};
+use crate::realtime::SseParser;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+use std::sync::{Arc, Mutex};
+
+/// What to redo when the user presses "Réessayer".
+#[derive(Clone, Debug)]
+pub enum Retry {
+    History,
+    Send(String),
+    Body(Value),
+}
+
+pub enum Msg {
+    History(Vec<Value>),
+    Event(Value),
+    Started(String),
+    Done(String),
+    Failed(String, Retry),
+}
+
+#[derive(Clone)]
+pub struct Net {
+    client: Client,
+    ctx: egui::Context,
+    inbox: Arc<Mutex<Vec<Msg>>>,
+    stream_stop: Arc<Mutex<Arc<AtomicBool>>>,
+    /// Set by `stop`: a start still in flight cancels the session it just created.
+    closed: Arc<AtomicBool>,
+    /// Daemon session this view owns (set before `Msg::Started`, kept across stream drops).
+    live: Arc<Mutex<Option<String>>>,
+    /// Start threads still before the end of their `POST /sessions`.
+    starting: Arc<AtomicUsize>,
+    /// Teardown of another process of the same provider session: nothing starts or ends before it is done.
+    gate: Option<Arc<AtomicBool>>,
+}
+
+/// Waits (bounded) for a flag another thread raises.
+fn wait_flag(f: &AtomicBool) {
+    for _ in 0..200 {
+        if f.load(Ordering::Acquire) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// True for the events of a replayed stream not delivered yet: the daemon replays the whole log on each connect.
+fn is_fresh(delivered: &mut usize, index: usize) -> bool {
+    if index < *delivered {
+        return false;
+    }
+    *delivered = index + 1;
+    true
+}
+
+impl Net {
+    pub fn new(client: Client, ctx: egui::Context, gate: Option<Arc<AtomicBool>>) -> Self {
+        Self {
+            client,
+            ctx,
+            inbox: Arc::default(),
+            stream_stop: Arc::new(Mutex::new(Arc::new(AtomicBool::new(false)))),
+            closed: Arc::default(),
+            live: Arc::default(),
+            starting: Arc::default(),
+            gate,
+        }
+    }
+
+    pub fn drain(&self) -> Vec<Msg> {
+        std::mem::take(&mut *self.inbox.lock().unwrap())
+    }
+
+    fn post(&self, m: Msg) {
+        self.inbox.lock().unwrap().push(m);
+        self.ctx.request_repaint();
+    }
+
+    fn spawn(&self, f: impl FnOnce(Net) + Send + 'static) {
+        let me = self.clone();
+        std::thread::spawn(move || f(me));
+    }
+
+    /// `GET /provider-sessions/{provider}/{id}/history?cwd=`; a 404 is an empty history.
+    pub fn load_history(&self, provider: &str, id: &str, cwd: &str) {
+        let provider = if provider.is_empty() {
+            "claude"
+        } else {
+            provider
+        };
+        let path = format!(
+            "/provider-sessions/{provider}/{id}/history?cwd={}",
+            model::url_encode(cwd)
+        );
+        self.spawn(move |n| match n.client.get::<Value>(&path) {
+            Ok(v) => {
+                let evs = v
+                    .get("events")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                n.post(Msg::History(evs));
+            }
+            Err(e) if e.is_not_found() => n.post(Msg::History(vec![])),
+            Err(e) => n.post(Msg::Failed(
+                format!("Historique indisponible : {e}"),
+                Retry::History,
+            )),
+        });
+    }
+
+    /// Starts a daemon session with `text` as prompt (resuming the provider session when known), then follows it.
+    pub fn start(
+        &self,
+        st: &GraphicStart,
+        resume: Option<String>,
+        model: Option<String>,
+        text: String,
+    ) {
+        let (cwd, provider, effort, title) = (
+            st.cwd.clone(),
+            st.provider.clone(),
+            st.effort.clone(),
+            st.title.clone(),
+        );
+        self.starting.fetch_add(1, Ordering::AcqRel);
+        self.spawn(move |n| {
+            let id = n.create(&cwd, &provider, &effort, &title, resume, model, &text);
+            n.starting.fetch_sub(1, Ordering::AcqRel);
+            if let Some(id) = id {
+                n.follow(&id);
+            }
+        });
+    }
+
+    /// `POST /sessions`; `Some(id)` once this view owns the new daemon session.
+    #[allow(clippy::too_many_arguments)]
+    fn create(
+        &self,
+        cwd: &str,
+        provider: &str,
+        effort: &Option<String>,
+        title: &str,
+        resume: Option<String>,
+        model: Option<String>,
+        text: &str,
+    ) -> Option<String> {
+        let fail = |e: String| {
+            self.post(Msg::Failed(e, Retry::Send(text.to_string())));
+            None
+        };
+        if let Some(g) = &self.gate {
+            wait_flag(g);
+        }
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        // Never two processes on one session: the previous daemon session of this view ends first.
+        let old = self.live.lock().unwrap().take();
+        if let Some(old) = old {
+            self.cancel_now(&old);
+        }
+        let projects = match self.client.get::<List<Project>>("/projects") {
+            Ok(p) => p.0.into_iter().map(|p| (p.id, p.path)).collect::<Vec<_>>(),
+            Err(e) => return fail(format!("Démarrage impossible : {e}")),
+        };
+        let Some(pid) = model::project_for(&projects, cwd) else {
+            return fail(format!("Aucun projet AIDP ne contient {cwd}"));
+        };
+        let body = model::start_body(&StartArgs {
+            project_id: pid,
+            prompt: text,
+            cwd,
+            provider,
+            model: model.as_deref(),
+            effort: effort.as_deref(),
+            resume: resume.as_deref(),
+            title,
+        });
+        let id = match self
+            .client
+            .send::<Value>(Method::Post, "/sessions", Some(&body))
+        {
+            Ok(v) => match v.get("id").and_then(Value::as_str) {
+                Some(id) => id.to_string(),
+                None => return fail("Démarrage impossible : réponse sans id".into()),
+            },
+            Err(e) => return fail(format!("Démarrage impossible : {e}")),
+        };
+        // `stop` sets `closed` before reading `live`: one of the two sides cancels this session.
+        let mut live = self.live.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            drop(live);
+            self.cancel_now(&id);
+            return None;
+        }
+        *live = Some(id.clone());
+        drop(live);
+        self.post(Msg::Started(id.clone()));
+        Some(id)
+    }
+
+    /// `POST /sessions/:id/reply`; a gone session ends the local one so the retry starts a fresh one.
+    pub fn reply(&self, id: &str, body: Value, retry: Retry) {
+        let path = format!("/sessions/{id}/reply");
+        self.spawn(move |n| {
+            if let Err(e) = n.client.send::<Value>(Method::Post, &path, Some(&body)) {
+                if e.is_not_found() || e.status() == Some(409) {
+                    n.post(Msg::Done("gone".into()));
+                }
+                n.post(Msg::Failed(format!("Envoi impossible : {e}"), retry));
+            }
+        });
+    }
+
+    pub fn interrupt(&self, id: &str) {
+        self.fire(format!("/sessions/{id}/interrupt"));
+    }
+
+    fn cancel_now(&self, id: &str) {
+        let _ = self.client.send::<Value>(
+            Method::Post,
+            &format!("/sessions/{id}/cancel"),
+            None,
+        );
+    }
+
+    /// Ends this view: cancels the daemon session (also one still being created) and stops the stream.
+    /// The flag rises once no process of this view is left, so the caller can resume the session elsewhere.
+    pub fn stop(&self) -> Arc<AtomicBool> {
+        self.closed.store(true, Ordering::Release);
+        self.stop_stream();
+        let done = Arc::new(AtomicBool::new(false));
+        let d = done.clone();
+        self.spawn(move |n| {
+            if let Some(g) = &n.gate {
+                wait_flag(g);
+            }
+            let id = n.live.lock().unwrap().take();
+            if let Some(id) = id {
+                n.cancel_now(&id);
+            }
+            while n.starting.load(Ordering::Acquire) > 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            d.store(true, Ordering::Release);
+            n.ctx.request_repaint();
+        });
+        done
+    }
+
+    fn fire(&self, path: String) {
+        self.spawn(move |n| {
+            let _ = n.client.send::<Value>(Method::Post, &path, None);
+        });
+    }
+
+    pub fn stop_stream(&self) {
+        self.stream_stop
+            .lock()
+            .unwrap()
+            .store(true, Ordering::Relaxed);
+    }
+
+    /// Follows `GET /sessions/:id/stream` until `done`, the session is gone or `stop_stream`. A transport error
+    /// reconnects with a backoff (the session may still run); only `done` or a 404 ends it.
+    fn follow(&self, id: &str) {
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut g = self.stream_stop.lock().unwrap();
+            g.store(true, Ordering::Relaxed);
+            *g = stop.clone();
+        }
+        let (mut delivered, mut attempts) = (0usize, 0u32);
+        while !stop.load(Ordering::Relaxed) {
+            let end = match self.client.open_stream(&format!("/sessions/{id}/stream")) {
+                Ok(r) => self.read_stream(r, &stop, &mut delivered),
+                Err(e) if e.is_not_found() => Some("closed".to_string()),
+                Err(_) => None,
+            };
+            let gone = || {
+                let r = self.client.get::<Value>(&format!("/sessions/{id}"));
+                r.is_err_and(|e| e.is_not_found())
+            };
+            if let Some(st) = end.or_else(|| gone().then(|| "closed".to_string())) {
+                if !stop.load(Ordering::Relaxed) {
+                    let mut live = self.live.lock().unwrap();
+                    if live.as_deref() == Some(id) {
+                        *live = None;
+                    }
+                    drop(live);
+                    self.post(Msg::Done(st));
+                }
+                return;
+            }
+            attempts += 1;
+            let until = std::time::Instant::now() + crate::realtime::backoff_delay(attempts);
+            while std::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    /// Reads one connection: `Some(status)` on `done`, `None` when it dropped (or `stop` was raised).
+    fn read_stream(
+        &self,
+        reader: Box<dyn std::io::Read + Send>,
+        stop: &AtomicBool,
+        delivered: &mut usize,
+    ) -> Option<String> {
+        let mut reader = BufReader::new(reader);
+        let (mut parser, mut buf, mut index) = (SseParser::default(), Vec::new(), 0usize);
+        while !stop.load(Ordering::Relaxed) {
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => return None,
+                Ok(_) if buf.ends_with(b"\n") => {
+                    let line = String::from_utf8_lossy(&buf).into_owned();
+                    buf.clear();
+                    let Some(v) = parser
+                        .push_line(&line)
+                        .and_then(|d| serde_json::from_str::<Value>(&d).ok())
+                    else {
+                        continue;
+                    };
+                    match v.get("type").and_then(Value::as_str) {
+                        Some("event") => {
+                            index += 1;
+                            if let Some(e) = v.get("event") {
+                                if is_fresh(delivered, index - 1) {
+                                    self.post(Msg::Event(e.clone()));
+                                }
+                            }
+                        }
+                        Some("done") => {
+                            let st = v.get("status").and_then(Value::as_str).unwrap_or("done");
+                            return Some(st.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_fresh;
+
+    #[test]
+    fn replay_skips_delivered_events() {
+        let mut d = 0;
+        assert!(is_fresh(&mut d, 0) && is_fresh(&mut d, 1));
+        // Reconnect: the log replays from the start.
+        assert!(!is_fresh(&mut d, 0) && !is_fresh(&mut d, 1));
+        assert!(is_fresh(&mut d, 2));
+        assert_eq!(d, 3);
+    }
+}
