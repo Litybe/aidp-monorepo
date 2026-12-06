@@ -4,6 +4,9 @@ const RUN_ID: &str = "20261005-095643-b224";
 const STAGE_NAME: &str = "fix";
 const RUN_DIR: &str = "run-dir";
 const VAULT_ROOT: &str = "vault";
+const STRAY_FILE: &str = "test.txt";
+const SCOPE_FAILURE_PREFIX: &str = "wrote outside its scope (restored): ";
+const READ_ONLY_WARNING_PREFIX: &str = "read-only stage wrote outside its scope";
 
 /// A non-autonomous session carries the run id, the stage name and the advisor switch-off.
 #[test]
@@ -216,4 +219,52 @@ fn an_unknown_tier_without_reported_cost_has_no_cost() {
     let usage = priced_usage(&counted_tokens(), Some(UNKNOWN_MODEL), None);
     assert_eq!(usage.cost_usd, None);
     assert_eq!(usage.pricing_version, None);
+}
+
+fn stray_verdict(restored: bool) -> ScopeVerdict {
+    ScopeVerdict {
+        violations: vec![STRAY_FILE.to_string()],
+        restored: if restored {
+            vec![STRAY_FILE.to_string()]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// A completed read-only stage whose stray file was restored keeps its outcome with a warning.
+#[test]
+fn a_restored_stray_write_of_a_completed_read_only_stage_only_warns() {
+    let consequence = scope_consequence(&stray_verdict(true), true, false);
+    let ScopeConsequence::Warned(note) = consequence else {
+        panic!("expected a warning, got {consequence:?}");
+    };
+    assert!(note.starts_with(READ_ONLY_WARNING_PREFIX), "{note}");
+    assert!(note.ends_with(STRAY_FILE), "{note}");
+}
+
+/// A writer stage, a failed session or an unrestored path still fails the stage.
+#[test]
+fn writer_stages_failed_sessions_and_unrestored_paths_still_fail() {
+    let failure = ScopeConsequence::Failed(format!("{SCOPE_FAILURE_PREFIX}{STRAY_FILE}"));
+    assert_eq!(scope_consequence(&stray_verdict(true), true, true), failure);
+    assert_eq!(
+        scope_consequence(&stray_verdict(true), false, false),
+        failure
+    );
+    assert_eq!(
+        scope_consequence(&stray_verdict(false), true, false),
+        failure
+    );
+}
+
+/// A clean verdict leaves every stage alone.
+#[test]
+fn a_clean_verdict_has_no_consequence() {
+    for (completed, writer) in [(true, true), (true, false), (false, false)] {
+        assert_eq!(
+            scope_consequence(&ScopeVerdict::default(), completed, writer),
+            ScopeConsequence::Clean
+        );
+    }
 }

@@ -14,10 +14,12 @@ use crate::models::constants::agent_jobs::{
 use crate::models::constants::native_permissions::REFUSED_OVERRIDE;
 use crate::models::constants::session_profile::{AUTONOMOUS_ENABLED, AUTONOMOUS_ENV};
 use crate::models::enums::agent_executor::AgentExecutor;
+use crate::models::enums::scope_consequence::ScopeConsequence;
 use crate::models::enums::session_outcome::SessionOutcome;
 use crate::models::enums::WorkspaceKind;
 use crate::models::enums::{Engine, OriginKind, PermissionMode, SessionStatus};
 use crate::models::native_run_view::NativeRunView;
+use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::session_job::SessionJob;
 use crate::models::session_run::SessionRun;
 use crate::models::WorkspaceRequest;
@@ -55,6 +57,29 @@ pub struct Dispatcher {
     store: Arc<RunStore>,
     pipe: Arc<Pipeline>,
     control: Arc<RunControl>,
+}
+
+/// What a scope verdict does to a stage: a read-only stage that completed and whose stray writes
+/// were all restored only warns; any other violation fails the stage.
+pub fn scope_consequence(
+    verdict: &ScopeVerdict,
+    completed: bool,
+    repo_writes_allowed: bool,
+) -> ScopeConsequence {
+    if verdict.is_clean() {
+        return ScopeConsequence::Clean;
+    }
+    let paths = verdict.violations.join(", ");
+    let all_restored = verdict
+        .violations
+        .iter()
+        .all(|path| verdict.restored.contains(path));
+    if completed && all_restored && !repo_writes_allowed {
+        return ScopeConsequence::Warned(format!(
+            "read-only stage wrote outside its scope (restored, outcome kept): {paths}"
+        ));
+    }
+    ScopeConsequence::Failed(format!("wrote outside its scope (restored): {paths}"))
 }
 
 /// True when claude reported another permission mode than the preferred one that was asked.
@@ -255,7 +280,11 @@ impl Dispatcher {
         let view = self.store.view();
         let external = view.request.agent_executor == AgentExecutor::External;
         let workspace = view.workspace;
-        let exempt = scope_guard::run_dir_exemption(&workspace, &view.run_dir);
+        let exempt = scope_guard::write_exemption(
+            &workspace,
+            &view.run_dir,
+            self.store.state().vault_root.as_deref(),
+        );
         let baseline = job
             .guard_scope
             .then(|| scope_guard::snapshot(&workspace, self.deps.git.as_ref(), exempt.as_deref()));
@@ -269,8 +298,12 @@ impl Dispatcher {
         if let Some(baseline) =
             baseline.filter(|_| !matches!(run.outcome, SessionOutcome::Cancelled))
         {
-            if let Some(reason) = self.scope_failure(job, &baseline, &workspace)? {
-                run.outcome = SessionOutcome::Failed(reason);
+            match self.scope_check(job, &baseline, &workspace, &run.outcome)? {
+                ScopeConsequence::Clean => {}
+                ScopeConsequence::Warned(note) => {
+                    warn!(run = %view.run_id, stage = %job.label, "{note}");
+                }
+                ScopeConsequence::Failed(reason) => run.outcome = SessionOutcome::Failed(reason),
             }
         }
         run.duration_ms = started.elapsed().as_millis() as u64;
@@ -458,12 +491,13 @@ impl Dispatcher {
         }
     }
 
-    fn scope_failure(
+    fn scope_check(
         &self,
         job: &SessionJob,
         baseline: &crate::models::scope_baseline::ScopeBaseline,
         workspace: &Path,
-    ) -> anyhow::Result<Option<String>> {
+        outcome: &SessionOutcome,
+    ) -> anyhow::Result<ScopeConsequence> {
         let rules = scope::rules_for(&self.store.state(), &job.stage.name)?;
         let verdict = scope_guard::verify(
             baseline,
@@ -472,13 +506,11 @@ impl Dispatcher {
             self.deps.git.as_ref(),
             self.deps.runner.as_ref(),
         )?;
-        if verdict.is_clean() {
-            return Ok(None);
-        }
-        Ok(Some(format!(
-            "wrote outside its scope (restored): {}",
-            verdict.violations.join(", ")
-        )))
+        Ok(scope_consequence(
+            &verdict,
+            matches!(outcome, SessionOutcome::Completed(_)),
+            scope_guard::allows_repo_writes(&rules),
+        ))
     }
 
     /// Starts the session, waiting for the budget and for a free workspace. `None` when cancelled.

@@ -1362,7 +1362,11 @@ impl RunExec {
         let alone = schedule.tasks.len() == 1;
         let view = self.store.view();
         let workspace = view.workspace;
-        let exempt = scope_guard::run_dir_exemption(&workspace, &view.run_dir);
+        let exempt = scope_guard::write_exemption(
+            &workspace,
+            &view.run_dir,
+            self.store.state().vault_root.as_deref(),
+        );
         let stage_baseline = scope_guard::capture_task_baseline(
             &workspace,
             self.deps.runner.as_ref(),
@@ -1529,7 +1533,11 @@ impl RunExec {
             .mark_task(&spec.name, id, TaskStatus::Pending, None)?;
         let view = self.store.view();
         let workspace = view.workspace;
-        let exempt = scope_guard::run_dir_exemption(&workspace, &view.run_dir);
+        let exempt = scope_guard::write_exemption(
+            &workspace,
+            &view.run_dir,
+            self.store.state().vault_root.as_deref(),
+        );
         let mut isolated = None;
         if let Some(setup) = isolation {
             let prepared = {

@@ -134,11 +134,11 @@ project checkout.
 
 The run directory is created in the vault the daemon resolves (`AIDP_VAULT`, then `~/.aidp/config.json`). `aidp run exec --vault <path>` picks another vault for that run; `--no-vault` keeps the run directory in the workspace, under `.aidp/pipelines/`, as `aidp run init --no-vault` does. Both work with `--foreground` and through the daemon (`vault` and `noVault` of `POST /api/runs`).
 
-A run directory inside the workspace is invisible to the write-scope guards: its state files are not changes of the stage, and git collapsing an untracked `.aidp/` into one entry does not make that entry a violation.
+A run directory inside the workspace is invisible to the write-scope guards: its state files are not changes of the stage, and git collapsing an untracked `.aidp/` into one entry does not make that entry a violation. When the whole vault lives inside the workspace (a doctor investigation of the harness repository), the guards leave the whole vault alone: the notes `aidp` writes there during the stage are not the stage's.
 
 ### Write scope
 
-After each writing stage the executor checks the changed files against the stage `scope`. Out-of-scope files are restored and the stage fails. The changed files come from the diff against the stage's starting commit plus `git status --untracked-files=all`, so a folder that was wholly untracked before a stage that commits it is not mistaken for new writes.
+After each writing stage the executor checks the changed files against the stage `scope`. Out-of-scope files are restored and the stage fails, except for a read-only stage (`stage_dir_only`, or `custom` without an allowed pattern) that completed and whose stray files were all restored: it keeps its outcome and the daemon logs a warning. A git restore that meets a held `index.lock` is retried; a lock older than 10 minutes is reported as stale, never deleted. The changed files come from the diff against the stage's starting commit plus `git status --untracked-files=all`, so a folder that was wholly untracked before a stage that commits it is not mistaken for new writes.
 
 In a Unity project (the workspace contains `ProjectSettings/ProjectVersion.txt`) the guards also ignore the files the editor rewrites by itself, the constant `UNITY_EDITOR_OWNED` in `models/constants/task_scope.rs`: `Packages/packages-lock.json`, `ProjectSettings/**`, `UserSettings/**`, `Library/**`, `Temp/**`, `Logs/**`, `obj/**`, `*.csproj`, `*.sln`. They are neither reported nor restored, since an open editor would rewrite them at once. Other out-of-scope files are refused and restored as before; non-Unity projects are unchanged.
 

@@ -8,6 +8,8 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::safe_name;
 use aidp_core::vault::worktrees_root;
 
+pub use crate::models::constants::git_lock::{LOCK_ATTEMPTS, LOCK_RETRY_DELAY};
+use crate::models::constants::git_lock::{LOCK_FILE_MARKER, LOCK_HELD_MARKERS};
 use crate::models::constants::pr_fix::{PR_WORKTREE_DIR, PR_WORKTREE_DIR_PREFIX};
 pub use crate::models::enums::WorkspaceKind;
 use crate::models::git_branches_response::GitBranchesResponse;
@@ -355,12 +357,6 @@ fn git_in_worktree(
     git_checked(runner, path, args)
 }
 
-/// Attempts made on a git command that meets a lock held by another git process.
-pub const LOCK_ATTEMPTS: u32 = 6;
-/// Pause before the first retry on a held lock; it grows with each attempt.
-pub const LOCK_RETRY_DELAY: Duration = Duration::from_millis(500);
-const LOCK_FILE_MARKER: &str = ".lock";
-const LOCK_HELD_MARKERS: [&str; 3] = ["File exists", "Unable to create", "another git process"];
 const GIT_ERROR_MAX_CHARS: usize = 2000;
 
 /// True when git's error says a `*.lock` file is held by another git process.
