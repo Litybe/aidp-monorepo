@@ -39,6 +39,7 @@ function Layout() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const [palette, setPalette] = useState(false)
   const [runDialog, setRunDialog] = useState(false)
+  const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
   useEffect(prefetchMainPagesWhenIdle, [])
   useGlobalShortcuts({ openPalette: () => setPalette(true), go: (to) => void navigate({ to }) })
   useEffect(() => {
@@ -49,14 +50,14 @@ function Layout() {
     <div className="flex h-dvh flex-col bg-canvas pt-[env(safe-area-inset-top)] text-sm text-ink md:flex-row">
       {mobile ? null : <Sidebar onSearch={() => setPalette(true)} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar onSearch={() => setPalette(true)} />
-        <main className="min-h-0 min-w-0 flex-1 overflow-auto p-3 [overflow-wrap:anywhere] md:p-6">
+        {fullScreen ? null : <TopBar onSearch={() => setPalette(true)} />}
+        <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
         <ProviderUsageBar />
       </div>
       <Toaster />
-      {mobile ? <TabBar /> : null}
+      {mobile && !fullScreen ? <TabBar /> : null}
       {palette ? (
         <Suspense fallback={null}>
           <CommandPalette onClose={() => setPalette(false)} onNewRun={() => setRunDialog(true)} />

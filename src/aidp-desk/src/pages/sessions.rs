@@ -8,7 +8,7 @@ use super::terminal::{
 };
 use crate::actions::ActionState;
 use crate::api::keys;
-use crate::api::types::{List, Project};
+use crate::api::types::{List, Project, SessionRow};
 use crate::cx::Cx;
 use crate::format::{now_ms, parse_rfc3339, relative, usd};
 use crate::palette::matches;
@@ -20,8 +20,11 @@ use egui_phosphor::regular::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 const KEY: &str = "claude-sessions";
+const STUDIO_CHAT: &str = "studio-chat";
+const CLAUDE_PROVIDER: &str = "claude";
 const FILE: &str = "aidp-desk-sessions.json";
 const PREF_SIDE: &str = "sessions/side";
 const ROW_H: f32 = 34.0;
@@ -567,6 +570,7 @@ pub struct SessionsPage {
     metas: Option<Metas>,
     cache: Option<Cache>,
     stale: bool,
+    merged: Option<Merged>,
     rename: Option<(String, String)>,
     exists: HashMap<String, bool>,
 }
@@ -589,13 +593,84 @@ impl Default for SessionsPage {
             metas: None,
             cache: None,
             stale: true,
+            merged: None,
             rename: None,
             exists: HashMap::new(),
         }
     }
 }
 
+/// Transcripts on disk plus the chats started from Studio or the phone, rebuilt only when one input changes.
+struct Merged {
+    key: (usize, usize),
+    list: Arc<List<ProviderSession>>,
+}
+
+/// Studio and phone conversations run headless, so their transcripts are not on the interactive list: they join it here.
+fn with_studio_chats(files: &[ProviderSession], rows: &[SessionRow]) -> Vec<ProviderSession> {
+    let known: HashSet<&str> = files.iter().map(|s| s.id.as_str()).collect();
+    let chats = rows.iter().filter_map(|row| {
+        let id = row.resume_id()?;
+        let cwd = row.cwd.as_deref().filter(|c| !c.is_empty())?;
+        let from_chat = row.origin.as_ref().is_some_and(|o| o.kind == STUDIO_CHAT);
+        if !from_chat || known.contains(id) {
+            return None;
+        }
+        let first_prompt = row
+            .title
+            .clone()
+            .or_else(|| row.last_text.clone())
+            .unwrap_or_default();
+        Some(ProviderSession {
+            id: id.to_string(),
+            provider: row
+                .provider
+                .clone()
+                .unwrap_or_else(|| CLAUDE_PROVIDER.to_string()),
+            cwd: cwd.strip_prefix("\\\\?\\").unwrap_or(cwd).to_string(),
+            first_prompt,
+            modified: row
+                .ended_at
+                .clone()
+                .or_else(|| row.started_at.clone())
+                .unwrap_or_default(),
+            entrypoint: STUDIO_CHAT.to_string(),
+            model: row.model.clone(),
+            ..ProviderSession::default()
+        })
+    });
+    let mut all: Vec<ProviderSession> = files.iter().cloned().chain(chats).collect();
+    all.sort_by(|a, b| b.modified.cmp(&a.modified));
+    all
+}
+
 impl SessionsPage {
+    fn with_chats(
+        &mut self,
+        files: crate::store::Query<List<ProviderSession>>,
+        chats: &crate::store::Query<List<SessionRow>>,
+    ) -> crate::store::Query<List<ProviderSession>> {
+        let Some(file_list) = files.data.clone() else {
+            return files;
+        };
+        let rows = chats.data.clone();
+        let key = (
+            Arc::as_ptr(&file_list) as usize,
+            rows.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize),
+        );
+        if self.merged.as_ref().is_none_or(|m| m.key != key) {
+            let rows = rows.as_deref().map_or(&[][..], |l| &l.0[..]);
+            self.merged = Some(Merged {
+                key,
+                list: Arc::new(List(with_studio_chats(&file_list.0, rows))),
+            });
+        }
+        crate::store::Query {
+            data: self.merged.as_ref().map(|m| m.list.clone()),
+            ..files
+        }
+    }
+
     fn side_shown(&mut self, cx: &mut Cx) -> bool {
         *self
             .side
@@ -714,7 +789,9 @@ impl SessionsPage {
             self.prev_running = now_running;
             self.stale = true;
         }
-        let q = cx.get::<List<ProviderSession>>(KEY, "/external-sessions");
+        let files = cx.get::<List<ProviderSession>>(KEY, "/external-sessions");
+        let chats = cx.get::<List<SessionRow>>(keys::SESSIONS_LIST, "/sessions?limit=200");
+        let q = self.with_chats(files, &chats);
         let avail = ui.available_width();
         let side_open = self.side_shown(cx);
         let t = crate::theme::get();
@@ -1751,6 +1828,39 @@ fn chip(ui: &mut Ui, on: bool, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chat(id: &str, kind: &str, provider: Option<&str>) -> SessionRow {
+        SessionRow {
+            provider_session_id: Some(id.into()),
+            cwd: Some("D:/game".into()),
+            title: Some("hello".into()),
+            ended_at: Some("2026-12-06T10:00:00Z".into()),
+            provider: provider.map(Into::into),
+            origin: Some(crate::api::types::SessionOrigin {
+                kind: kind.into(),
+                label: None,
+            }),
+            ..SessionRow::default()
+        }
+    }
+
+    #[test]
+    fn studio_chats_join_the_transcripts_without_duplicates() {
+        let files = vec![s("on-disk", "D:/game", "a", "2026-12-01T00:00:00Z")];
+        let rows = vec![
+            chat("phone", STUDIO_CHAT, None),
+            chat("on-disk", STUDIO_CHAT, None),
+            chat("pipeline", "stage", None),
+            chat("gemini", STUDIO_CHAT, Some("gemini")),
+        ];
+        let merged = with_studio_chats(&files, &rows);
+        let ids: Vec<&str> = merged.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["phone", "gemini", "on-disk"]);
+        assert_eq!(merged[0].first_prompt, "hello");
+        assert_eq!(merged[0].entrypoint, STUDIO_CHAT);
+        assert_eq!(merged[0].provider, CLAUDE_PROVIDER);
+        assert_eq!(merged[1].provider, "gemini");
+    }
 
     fn s(id: &str, cwd: &str, prompt: &str, modified: &str) -> ProviderSession {
         ProviderSession {

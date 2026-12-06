@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
 import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../../api/terminals'
@@ -98,6 +99,7 @@ function visibleSlice(openIds: string[], activeId: string | null, layout: Sessio
 export default function SessionsPage() {
   const mobile = useIsMobile()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const sessions = useRemoteSessions()
   const daemonTerminals = useDaemonTerminals().data ?? []
   const allChats = (useChatSessions().data ?? []).filter((session) => session.origin?.kind === 'studio-chat')
@@ -123,6 +125,11 @@ export default function SessionsPage() {
   }
 
   const openChat = (id: string) => {
+    // On a phone a conversation takes the whole screen: its own page, without the top and tab bars.
+    if (mobile && !id.startsWith('term:')) {
+      void navigate({ to: '/sessions/$id', params: { id } })
+      return
+    }
     setWs((prev) => ({
       ...prev,
       openIds: prev.openIds.includes(id) ? prev.openIds : [...prev.openIds, id],
