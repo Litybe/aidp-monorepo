@@ -296,6 +296,26 @@ export function useProviders() {
   })
 }
 
+/** An interactive provider session stored on the PC (`GET /external-sessions`). */
+export interface ExternalSession {
+  id: string
+  provider?: string
+  cwd: string
+  gitBranch?: string | null
+  firstPrompt?: string
+  modified: string
+  model?: string | null
+}
+
+/** Sessions started on the PC (Desk terminals, Claude Code), newest first; shared with the phone through the daemon. */
+export function useExternalSessions() {
+  return useQuery({
+    queryKey: [...queryKeys.sessions, 'external'] as const,
+    queryFn: ({ signal }) => apiGet<ExternalSession[]>('/external-sessions', signal),
+    ...NO_RETRY,
+  })
+}
+
 /** Newest daemon sessions (all origins); the page keeps the `studio-chat` ones. */
 export function useChatSessions() {
   return useQuery({

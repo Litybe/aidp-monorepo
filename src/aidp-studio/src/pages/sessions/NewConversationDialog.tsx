@@ -205,7 +205,16 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Premier message</span>
           <span className="flex flex-wrap items-start gap-2">
-            <textarea className={`${INPUT} min-w-0 flex-1`} rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+            <textarea
+              className={`${INPUT} min-h-32 min-w-0 flex-1`}
+              rows={6}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onFocus={(event) => {
+                const field = event.currentTarget
+                window.setTimeout(() => field.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300)
+              }}
+            />
             <DictationButton onAppend={(t) => setPrompt((v) => appendText(v, t))} />
           </span>
         </label>
@@ -224,7 +233,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             {start.error.message}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2">
+        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex justify-end gap-2 rounded-b-card border-t border-line bg-card p-3">
           <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
             Annuler
           </button>
