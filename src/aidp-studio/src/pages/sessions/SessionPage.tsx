@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
@@ -80,14 +80,21 @@ function placeholderOf(status: string): string {
   return isFinal(status) ? 'Session terminée' : 'Session en attente'
 }
 
-function Composer({ sessionId, status, busy, agent }: { sessionId: string; status: string; busy: boolean; agent: string }) {
+/** The message bar: one row, a textarea growing up to about five lines, dictation and send as icons beside it. Enter adds a line, the button sends. */
+function Composer({ sessionId, status, agent }: { sessionId: string; status: string; agent: string }) {
   const replyable = canReply(status)
   const [text, setText] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
-  const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(sessionId)))
+  useLayoutEffect(() => {
+    const element = box.current
+    if (!element) return
+    element.style.height = 'auto'
+    if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
+  }, [text])
   return (
     <form
-      className="shrink-0 space-y-1"
+      className="shrink-0 space-y-1 pb-[env(safe-area-inset-bottom)]"
       onSubmit={(event) => {
         event.preventDefault()
         if (replyable && text.trim() !== '') {
@@ -98,26 +105,27 @@ function Composer({ sessionId, status, busy, agent }: { sessionId: string; statu
     >
       <div className="flex flex-wrap items-end gap-2">
         <textarea
+          ref={box}
           aria-label={`Message à ${agent}`}
-          className={`${INPUT} min-h-11 min-w-0 flex-1`}
-          rows={2}
+          className={`${INPUT} max-h-[8.5rem] min-h-11 min-w-0 flex-1 basis-0 resize-none text-base!`}
+          rows={1}
           disabled={!replyable}
           placeholder={replyable ? 'Votre message…' : placeholderOf(status)}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
         {replyable ? <DictationButton onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
-        {busy ? (
-          <button type="button" className={`${BUTTON} min-h-11`} disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
-            Interrompre
-          </button>
-        ) : null}
-        <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={!replyable || text.trim() === '' || reply.feedback.pending}>
-          Envoyer
+        <button
+          type="submit"
+          aria-label="Envoyer"
+          title="Envoyer"
+          className={`${BUTTON_PRIMARY} size-11 shrink-0 px-0`}
+          disabled={!replyable || text.trim() === '' || reply.feedback.pending}
+        >
+          <Icon name="arrowUp" size={20} />
         </button>
       </div>
       <FeedbackLine feedback={reply.feedback} />
-      <FeedbackLine feedback={interrupt.feedback} />
     </form>
   )
 }
@@ -148,6 +156,7 @@ export function SessionConversation({
   )
   const queryClient = useQueryClient()
   const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
+  const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const info = useSession(id)
   const session = info.data
   const stream = useSessionStream(id, session !== undefined)
@@ -165,17 +174,43 @@ export function SessionConversation({
   const lastKind = stream.lines.at(-1)?.kind
   const agent = session.provider || 'Claude'
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
+  const iconButton = `${BUTTON} shrink-0 px-0 ${compact ? 'size-9' : 'size-11'}`
   return (
     <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2'}>
-      <header className="flex shrink-0 items-center gap-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-2">
         {compact ? null : (
           <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
-        {session.provider ? <Pill tone="muted">{session.provider}</Pill> : null}
+        {session.provider ? (
+          <span className="max-sm:hidden">
+            <Pill tone="muted">{session.provider}</Pill>
+          </span>
+        ) : null}
         <SessionStatusPill status={session.status} />
+        {busy ? (
+          <button type="button" className={iconButton} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
+            <Icon name="pause" size={compact ? 16 : 20} />
+          </button>
+        ) : null}
+        {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
+          <button type="button" className={iconButton} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
+            <Icon name="play" size={compact ? 16 : 20} />
+          </button>
+        ) : null}
+        {isCancellable(session.status) ? (
+          <ActionButton
+            iconOnly
+            icon="power"
+            label="Terminer"
+            tone="danger"
+            confirm="Terminer cette session ?"
+            disabled={cancel.feedback.pending || session.status === 'cancelling'}
+            onRun={() => cancel.run()}
+          />
+        ) : null}
         {onClose ? (
           <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau de session" onClick={onClose}>
             <Icon name="x" size={14} />
@@ -229,22 +264,11 @@ export function SessionConversation({
       ) : questions ? (
         <QuestionForm sessionId={id} questions={questions} />
       ) : null}
-      {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
-        <div className="shrink-0">
-          <button type="button" className={`${BUTTON} min-h-11 w-full`} disabled={resume.feedback.pending} onClick={() => resume.run()}>
-            Reprendre
-          </button>
-          {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
-          <FeedbackLine feedback={resume.feedback} />
-        </div>
-      ) : null}
-      {isCancellable(session.status) ? (
-        <div className="shrink-0 space-y-1">
-          <ActionButton label="Terminer" tone="danger" confirm="Terminer cette session ?" disabled={cancel.feedback.pending || session.status === 'cancelling'} onRun={() => cancel.run()} />
-          <FeedbackLine feedback={cancel.feedback} />
-        </div>
-      ) : null}
-      <Composer sessionId={id} status={session.status} busy={busy} agent={agent} />
+      {queued ? <p className="shrink-0 text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+      <FeedbackLine feedback={resume.feedback} />
+      <FeedbackLine feedback={cancel.feedback} />
+      <FeedbackLine feedback={interrupt.feedback} />
+      <Composer sessionId={id} status={session.status} agent={agent} />
     </div>
   )
 }

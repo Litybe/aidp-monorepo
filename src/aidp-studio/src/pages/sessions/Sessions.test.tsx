@@ -46,7 +46,18 @@ const project = { id: 'p1', name: 'Pixelhood', path: 'C:/p', runsCount: 0 }
 const session = (over: Partial<SessionInfo>): SessionInfo => ({ id: 's1', status: 'running', title: 'Première', startedAt: '2026-11-06T10:00:00Z', ...over })
 const remote = (over: Partial<RemoteSession>): RemoteSession => ({ id: 'r1', projectId: 'p1', projectName: 'Pixelhood', cwd: 'C:/p', name: 'Alpha', status: 'running', url: 'https://claude.ai/code/x', ...over })
 
-describe('SessionsPage', () => {
+/** A phone-width viewport: the page renders the plain list. */
+function simulatePhone() {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} })),
+  )
+}
+
+describe('SessionsPage on a phone', () => {
+  beforeEach(simulatePhone)
+  afterEach(() => vi.unstubAllGlobals())
+
   it('lists active sessions first, filters by status and project, links only those with a url, with no stop button', async () => {
     mockApi({
       'GET /remote-sessions': {
@@ -95,6 +106,19 @@ describe('SessionsPage', () => {
     expect(await screen.findByText('Aucune session en cours.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'À répondre (0)' }))
     expect(screen.getByText('Rien à répondre.')).toBeInTheDocument()
+  })
+
+  it('keeps the desktop workspace, the 100-list and the terminals out of the phone list', async () => {
+    mockApi({
+      'GET /remote-sessions': { body: [] },
+      'GET /external-sessions': { body: [{ id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' }] },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByText('Aucune session en cours.')).toBeInTheDocument()
+    expect(screen.queryByText('Corriger le saut')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reprendre' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toHaveAttribute('title', 'Nouvelle conversation')
+    expect(screen.getByRole('button', { name: 'Nouvelle session' })).toBeInTheDocument()
   })
 })
 
@@ -279,6 +303,7 @@ describe('SessionPage', () => {
     await waitFor(() => expect(streamHeaders).not.toBeNull())
     emit(recorded({ kind: 'text', text: 'Bonjour !' }))
     expect(await screen.findByText('Bonjour !')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveAttribute('title', 'Envoyer')
     fireEvent.click(screen.getByRole('button', { name: 'Interrompre' }))
     fireEvent.change(screen.getByLabelText('Message à Claude'), { target: { value: ' Et ensuite ? ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
