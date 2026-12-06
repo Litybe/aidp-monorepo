@@ -112,7 +112,7 @@ stages:
       - "Reply status completed with passed as the test stage found it: a failed test is a result, never needs_review."
       - "Memory proposals: write memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, non-obvious reusable lessons only. Rules: templates/recipes/memory.md §3."
       - "Each proposal has only these fields: kind (decision|convention|lesson|gotcha|preference|fact), title (120 chars max), text (600 chars max), scope {route, paths, tags}, refs, confidence (0 to 1). Never type, name, description, body or lesson."
-      - "Knowledge proposals: write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, next to memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, durable non-obvious notes only. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals: write knowledge-proposals.json in your stage directory (absolute path in your prompt, never the run root), next to memory-proposals.json (`{\"proposals\": []}` if nothing qualifies), 5 max, durable non-obvious notes only. Fields: templates/recipes/knowledge.md."
       - "No GitHub write, no commit, no push."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"

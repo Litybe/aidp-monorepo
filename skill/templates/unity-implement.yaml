@@ -290,7 +290,7 @@ stages:
     needs: [implement]
     scope: { mode: stage_dir_only }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory (absolute path in your prompt, never the run root) only if this run established something new and durable (rule, pattern, decision, gotcha); else `{\"proposals\": []}`. Fields: templates/recipes/knowledge.md."
       - "No GitHub write, no commit, no push. Never merge, never mark the PR ready."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
