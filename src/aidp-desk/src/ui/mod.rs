@@ -40,18 +40,6 @@ impl Tone {
         let c = self.color();
         Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 36)
     }
-    /// Tone of a ticket / flow / run / session status string.
-    pub fn of_status(status: &str) -> Tone {
-        match status {
-            "done" | "success" | "merged" | "allow" | "normal" => Tone::Ok,
-            "running" | "in-progress" | "in-review" | "queued" | "waiting_external" | "pausing"
-            | "conservative" | "waiting" | "waiting_gate" => Tone::Warn,
-            "waiting_human" => Tone::Human,
-            "failed" | "escalated" | "aborted" | "paused" | "blocked" | "cancelled" => Tone::Danger,
-            s if s.starts_with("blocked") => Tone::Danger,
-            _ => Tone::Muted,
-        }
-    }
 }
 
 /// The page title lives in the top bar: only the breathing space stays.
@@ -298,22 +286,6 @@ pub fn action_button(
         actions.send(id, method, path, body, ok_msg);
     }
     clicked
-}
-
-/// Underline tab bar over `(value, label)` pairs; true when the selection changed.
-pub fn tab_bar<T: PartialEq + Clone>(ui: &mut Ui, current: &mut T, tabs: &[(T, &str)]) -> bool {
-    let mut changed = false;
-    let row = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 18.0;
-        for (value, label) in tabs {
-            if tab_item(ui, current == value, label, false).clicked() && current != value {
-                *current = value.clone();
-                changed = true;
-            }
-        }
-    });
-    tab_rule(ui, row.response.rect.bottom());
-    changed
 }
 
 /// Content column of at most `max_w`, centred in the available width.

@@ -1,6 +1,6 @@
 use super::*;
 use aidp_core::models::enums::agent_role::AgentRole;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const OUTPUT_REPORT: &str = "report";
 
@@ -160,8 +160,56 @@ fn absent_file_without_key_is_rejected() {
 
 #[test]
 fn repair_instruction_names_the_error() {
-    let text = repair_instruction(&NativeReplyError::MissingOutput("plan".into()));
+    let dir = tempfile::tempdir().unwrap();
+    let text = repair_instruction(&NativeReplyError::MissingOutput("plan".into()), dir.path());
     assert!(text.contains("plan") && text.contains(REPLY_FILE));
+    assert!(text.contains(&dir.path().display().to_string()));
+}
+
+fn nested_stage_dir() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let stage = root.path().join("report");
+    std::fs::create_dir_all(&stage).unwrap();
+    (root, stage)
+}
+
+fn write_reply(stage: &Path, path_value: &str) {
+    let body = format!(
+        r#"{{"status":"completed","summary":"s","outputs":{{"knowledge-proposals.json":{}}},"signals":{{}}}}"#,
+        serde_json::Value::String(path_value.to_string())
+    );
+    std::fs::write(stage.join(REPLY_FILE), body).unwrap();
+}
+
+/// The run-821 failure: the agent wrote the output at the run root and the envelope pointed to the
+/// stage dir.
+#[test]
+fn output_left_at_run_root_is_copied_into_the_stage_dir() {
+    let (root, stage) = nested_stage_dir();
+    std::fs::write(
+        root.path().join("knowledge-proposals.json"),
+        r#"{"proposals":[]}"#,
+    )
+    .unwrap();
+    let wanted = stage.join("knowledge-proposals.json");
+    write_reply(&stage, &wanted.to_string_lossy());
+    let declared = vec!["knowledge-proposals.json".to_string()];
+    let envelope = read_reply(&stage, AgentRole::Executor, &declared).unwrap();
+    assert!(wanted.is_file());
+    assert_eq!(
+        envelope.outputs["knowledge-proposals.json"],
+        wanted.to_string_lossy()
+    );
+}
+
+#[test]
+fn output_missing_everywhere_is_still_rejected() {
+    let (_root, stage) = nested_stage_dir();
+    let wanted = stage.join("knowledge-proposals.json");
+    write_reply(&stage, &wanted.to_string_lossy());
+    let declared = vec!["knowledge-proposals.json".to_string()];
+    let err = read_reply(&stage, AgentRole::Executor, &declared).unwrap_err();
+    assert!(matches!(err, NativeReplyError::OutputNotOnDisk { .. }));
 }
 
 const WINDOWS_PATH_REPLY: &str =

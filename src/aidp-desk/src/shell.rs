@@ -2,7 +2,8 @@
 use crate::api::{
     keys,
     types::{
-        DispatcherBudget, DispatcherState, InboxEntry, List, Project, RateLimitSnapshot, Ticket,
+        DispatcherBudget, DispatcherState, InboxEntry, List, Project, ProviderQuotas,
+        RateLimitSnapshot, Ticket,
     },
 };
 use crate::cx::{Cx, Request};
@@ -31,7 +32,6 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
         Route::Memory => i::DATABASE,
         Route::Art => i::IMAGE,
         Route::Settings => i::SLIDERS_HORIZONTAL,
-        Route::Terminal => i::TERMINAL_WINDOW,
         Route::Issue(_) => "",
     }
 }
@@ -39,7 +39,7 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
 /// Sidebar groups, in order; labels and chords come from `NAV_ITEMS`.
 const NAV_GROUPS: [(&str, &[Route]); 3] = [
     ("Pilotage", &[Route::Home, Route::Board, Route::Inbox]),
-    ("Agents", &[Route::Agents, Route::Sessions, Route::Terminal]),
+    ("Agents", &[Route::Agents, Route::Sessions]),
     (
         "Ressources",
         &[Route::Unity, Route::Budget, Route::Memory, Route::Art],
@@ -200,7 +200,7 @@ fn palette_field(ui: &mut Ui) -> Response {
 
 /// Ctrl+\ split right, Ctrl+Shift+\ split down, Ctrl+Shift+W close, Ctrl+Shift+M maximize/restore, Ctrl+Shift+T new tab,
 /// Ctrl+PageDown / Ctrl+PageUp next / previous tab, Ctrl+Alt+arrows move the focus.
-fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
+pub fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
     use crate::panes::{Dir, PaneCmd, Side};
     use egui::Key;
     Some(match key {
@@ -682,6 +682,14 @@ impl Shell {
         let history = needs_history.then(|| {
             cx.get::<List<RateLimitSnapshot>>("usage/rate-limit-last", "/usage/rate-limit?limit=1")
         });
+        let quotas = cx
+            .store
+            .get_with::<ProviderQuotas>("usage/provider-quotas", |c| {
+                match c.get::<ProviderQuotas>("/usage/provider-quotas") {
+                    Err(e) if e.is_not_found() => Ok(ProviderQuotas::default()),
+                    r => r,
+                }
+            });
         let inputs = gauge::gauge_inputs(
             budget.data.as_deref(),
             history
@@ -690,6 +698,11 @@ impl Shell {
                 .and_then(|l| l.0.first()),
         );
         let now = crate::format::now_ms();
+        let provider_minis = quotas
+            .data
+            .as_deref()
+            .map(|q| gauge::summarize_provider_quotas(q, now))
+            .unwrap_or_default();
         let (text, tone, why) = match cx.phase() {
             Phase::Open => ("Daemon connecté", Tone::Ok, "Flux d'événements ouvert."),
             Phase::Connecting => ("Connexion…", Tone::Muted, "Ouverture du flux d'événements."),
@@ -742,11 +755,26 @@ impl Shell {
                         ui.label(RichText::new(text).small().color(t.ink_muted))
                             .on_hover_text(tip);
                     }
-                    ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
-                    let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
-                    gauge::gauge_mini(ui, first, &a, inputs.source, now);
-                    ui.add_space(8.0);
-                    gauge::gauge_mini(ui, second, &b, inputs.source, now);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for pm in provider_minis.iter().rev() {
+                            gauge::provider_mini(ui, pm);
+                            let sep = ui
+                                .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
+                                .0;
+                            ui.painter().vline(
+                                sep.center().x,
+                                sep.y_range(),
+                                egui::Stroke::new(1.0, t.line),
+                            );
+                        }
+                        let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
+                        if ui.available_width() > 360.0 {
+                            gauge::gauge_mini(ui, second, &b, inputs.source, now);
+                        }
+                        gauge::gauge_mini(ui, first, &a, inputs.source, now);
+                        ui.label(RichText::new("Claude").small().color(t.ink_muted));
+                    });
                 });
             });
     }

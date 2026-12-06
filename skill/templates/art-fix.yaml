@@ -59,6 +59,7 @@ stages:
     outputs: [context.json]
 
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [pixel-review, pixel-art, pixel-palette]
@@ -88,6 +89,7 @@ stages:
     outputs: [plan.md, fix-plan.json]
 
   - name: fix
+    effort: medium
     agent: pixel-fixer
     model: medium
     provider: auto

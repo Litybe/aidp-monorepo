@@ -88,7 +88,7 @@ pub fn effective_tier(stage: &Stage, overrides: &BTreeMap<String, ModelTier>) ->
         .get(&stage.name)
         .copied()
         .or(stage.model)
-        .unwrap_or_else(|| stage.agent_role().default_model())
+        .unwrap_or(crate::models::constants::stage_defaults::DEFAULT_STAGE_MODEL)
 }
 
 /// The tier each top-level stage of `pipe` runs on once `overrides` are applied.

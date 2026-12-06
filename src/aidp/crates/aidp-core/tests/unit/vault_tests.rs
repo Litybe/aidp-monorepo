@@ -449,3 +449,42 @@ fn ensure_repo_ignores_vault_paths_preserves_existing_content() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// `AIDP_WORKTREE_ROOT`, then `worktree_root` of the config, else `<vault>/Pipelines`; blanks fall through.
+#[test]
+fn worktrees_root_prefers_env_then_config_then_the_vault() {
+    let scratch = tmp("worktrees-root");
+    let vault = scratch.child("vault");
+    let from_env = scratch.child("env-root");
+    let from_config = scratch.child("config-root");
+    let config = scratch.child(CONFIG_FILE_NAME);
+    let body = serde_json::json!({ CONFIG_WORKTREE_ROOT_KEY: from_config.to_string_lossy() });
+    std::fs::write(&config, body.to_string()).unwrap();
+    let env_value = from_env.to_string_lossy();
+    let missing = scratch.child("missing.json");
+
+    assert_eq!(
+        worktrees_root_from(None, None, &vault),
+        vault.join(PIPELINES_DIR)
+    );
+    assert_eq!(
+        worktrees_root_from(None, Some(&missing), &vault),
+        vault.join(PIPELINES_DIR)
+    );
+    assert_eq!(
+        worktrees_root_from(None, Some(&config), &vault),
+        from_config
+    );
+    assert_eq!(
+        worktrees_root_from(Some("  "), Some(&config), &vault),
+        from_config
+    );
+    assert_eq!(
+        worktrees_root_from(Some(&env_value), Some(&config), &vault),
+        from_env
+    );
+    assert_eq!(
+        worktrees_root_from(Some(WORKTREE_ROOT_VAULT_VALUE), Some(&config), &vault),
+        vault.join(PIPELINES_DIR)
+    );
+}

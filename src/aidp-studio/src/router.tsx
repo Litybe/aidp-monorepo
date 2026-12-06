@@ -13,6 +13,7 @@ import { useLoginRequired } from './api/auth'
 import { LoginPage } from './components/LoginPage'
 import { pageTitle } from './components/nav'
 import { Sidebar } from './components/Sidebar'
+import { ProviderUsageBar } from './components/ProviderUsageBar'
 import { TabBar } from './components/TabBar'
 import { Toaster } from './components/Toaster'
 import { TopBar } from './components/TopBar'
@@ -53,6 +54,7 @@ function Layout() {
         <main className={`min-h-0 min-w-0 flex-1 [overflow-wrap:anywhere] ${fullScreen ? 'flex flex-col overflow-hidden p-2' : 'overflow-auto p-3 md:p-6'}`}>
           {unreachable ? <UnreachablePage /> : <Outlet />}
         </main>
+        <ProviderUsageBar />
       </div>
       <Toaster />
       {mobile && !fullScreen ? <TabBar /> : null}

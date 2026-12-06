@@ -63,11 +63,24 @@ fn validate_model_rejects_shell_metacharacters() {
     assert!(validate_model(&"a".repeat(64)).is_ok());
 }
 
+/// Any provider's level passes (its catalog decides), a shell metacharacter never does.
 #[test]
-fn validate_effort_error_names_all_values() {
-    let e = validate_effort("ultra").unwrap_err().to_string();
-    for v in EFFORTS {
-        assert!(e.contains(v), "{e}");
+fn validate_effort_takes_provider_levels_and_refuses_metacharacters() {
+    for level in ["ultra", "minimal", "none"] {
+        assert!(validate_effort(level).is_ok(), "{level}");
+    }
+    for bad in ["a b", "a|b", "-x", ""] {
+        let e = validate_effort(bad).expect_err(bad).to_string();
+        assert!(e.contains("effort"), "{e}");
+    }
+}
+
+/// An OpenAI-compatible router's `auto:smart` is a model; an empty part is not.
+#[test]
+fn validate_model_takes_a_router_id_with_a_colon() {
+    assert!(validate_model("auto:smart").is_ok());
+    for bad in ["auto:", ":smart", "a::b"] {
+        assert!(validate_model(bad).is_err(), "{bad}");
     }
 }
 

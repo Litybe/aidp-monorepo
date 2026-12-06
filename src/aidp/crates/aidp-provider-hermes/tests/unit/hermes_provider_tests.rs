@@ -1,0 +1,223 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use aidp_agents::{
+    AgentError, AgentProvider, AgentSpec, PermissionMode, ProviderEntry, UnenforcedRules,
+};
+use aidp_core::process_runner::ScriptedProcessRunner;
+use aidp_testkit::{EnvGuard, TempWorkspace};
+
+use super::HermesProvider;
+use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
+
+const PROVIDER_ID: &str = "hermes";
+const SOURCE_KEY: &str = "HERMES_TEST_SOURCE";
+const SOURCE_VALUE: &str = "from-the-daemon";
+
+fn provider_of(entry: &ProviderEntry) -> HermesProvider {
+    HermesProvider::new(
+        Arc::new(ScriptedProcessRunner::new()),
+        PROVIDER_ID,
+        PROVIDER_ID,
+        entry,
+    )
+}
+
+fn provider() -> HermesProvider {
+    provider_of(&ProviderEntry::default())
+}
+
+fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
+    let workspace = TempWorkspace::new(tag);
+    let binary = workspace.child("hermes-stub");
+    std::fs::write(&binary, "").unwrap();
+    let guard = EnvGuard::set(HERMES_BIN_ENV, binary.to_str().unwrap());
+    (workspace, guard)
+}
+
+/// Port of THEIRS `capabilities_are_honest`: resume and structured output, nothing else.
+#[test]
+fn capabilities_are_honest() {
+    let provider = provider();
+    let capabilities = provider.capabilities();
+    assert_eq!(provider.id(), PROVIDER_ID);
+    assert!(capabilities.resume);
+    assert!(
+        !capabilities.structured_output
+            && !capabilities.native_skills
+            && !capabilities.hooks
+            && !capabilities.permission_host
+            && !capabilities.cost_reporting
+    );
+}
+
+/// New: a session id that could pass as a flag is refused before it reaches `--resume`.
+#[test]
+fn an_unsafe_session_id_is_refused() {
+    let provider = provider();
+    assert!(provider.validate_session_id(SOURCE_VALUE).is_ok());
+    for unsafe_id in ["--yolo", "", "a b", "../x"] {
+        assert!(matches!(
+            provider.validate_session_id(unsafe_id),
+            Err(AgentError::Config(_))
+        ));
+    }
+}
+
+/// New: the doctor probes the resolved executable.
+#[test]
+fn the_executable_is_the_resolved_program() {
+    let (workspace, _guard) = with_binary("hermes_provider_executable");
+    assert_eq!(
+        provider().executable().unwrap(),
+        workspace.child("hermes-stub")
+    );
+}
+
+/// Port of THEIRS `mcp_definitions_and_deny_rules_are_refused` at the provider boundary: `start`
+/// and `validate_spec` both refuse, and a refused launch spawns nothing.
+#[test]
+fn start_and_validate_spec_refuse_what_the_cli_cannot_honour() {
+    let (_workspace, _guard) = with_binary("hermes_provider_refuse");
+    let provider = provider();
+    let launch = AgentSpec {
+        denied_shell_commands: vec!["rm".to_string()],
+        ..AgentSpec::default()
+    };
+    assert!(matches!(
+        provider.validate_spec(&launch),
+        Err(AgentError::Config(_))
+    ));
+    assert!(matches!(
+        provider.start(launch).err().expect("refused"),
+        AgentError::Config(_)
+    ));
+}
+
+/// A budget cap is refused by default and runs on the opt-in; an autonomous launch always runs
+/// and the provider reports the deny list it skips.
+#[test]
+fn the_opt_in_lets_an_unenforceable_restriction_through() {
+    let (_workspace, _guard) = with_binary("hermes_provider_opt_in");
+    let capped = AgentSpec {
+        max_budget_usd: Some(1.0),
+        ..AgentSpec::default()
+    };
+    assert!(matches!(
+        provider().start(capped.clone()).err().expect("refused"),
+        AgentError::Config(_)
+    ));
+    let allowing = provider_of(&ProviderEntry {
+        unenforced_rules: UnenforcedRules::Allow,
+        ..ProviderEntry::default()
+    });
+    assert!(allowing.start(capped).is_ok());
+    let autonomous = AgentSpec {
+        autonomous: true,
+        permission_mode: PermissionMode::Bypass,
+        ..AgentSpec::default()
+    };
+    assert!(provider().start(autonomous.clone()).is_ok());
+    assert_eq!(provider().unenforced_restrictions(&autonomous).len(), 1);
+    assert!(provider()
+        .unenforced_restrictions(&AgentSpec::default())
+        .is_empty());
+}
+
+/// New: a missing `env_from` source refuses validation, naming the variable.
+#[test]
+fn a_missing_env_source_refuses_the_launch() {
+    let (_workspace, _guard) = with_binary("hermes_provider_env_from");
+    let _source = EnvGuard::unset(SOURCE_KEY);
+    let provider = provider_of(&ProviderEntry {
+        env_from: BTreeMap::from([("HERMES_API_TOKEN".to_string(), SOURCE_KEY.to_string())]),
+        ..ProviderEntry::default()
+    });
+    let error = provider
+        .validate_spec(&AgentSpec::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(SOURCE_KEY), "{error}");
+}
+
+/// New: with no CLI to run, `start` fails there and then, not at the first prompt.
+#[test]
+fn a_missing_cli_fails_at_start() {
+    let workspace = TempWorkspace::new("hermes_provider_missing");
+    let empty = workspace.child("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let _guard = EnvGuard::with(&[
+        (HERMES_BIN_ENV, None),
+        ("PATH", Some(empty.to_str().unwrap())),
+    ]);
+    let error = provider()
+        .start(AgentSpec::default())
+        .err()
+        .expect("no cli");
+    assert!(error.to_string().contains(HERMES_BIN_ENV), "{error}");
+}
+
+/// A quota error is recognised by the generic markers (hermes has its own markers); an ordinary failure is not.
+#[test]
+fn hermes_quota_failures_are_recognised() {
+    let provider = provider();
+    assert!(!provider.on_subscription());
+    for text in [
+        "[API Error: 429 RESOURCE_EXHAUSTED]",
+        "You exceeded your current quota",
+        "Provider rate limit hit",
+    ] {
+        assert!(provider.is_quota_failure(text), "{text}");
+    }
+    assert!(!provider.is_quota_failure("tool call failed: no such file"));
+}
+
+fn interactive(session_id: Option<&str>, resume: bool) -> aidp_agents::InteractiveRequest {
+    aidp_agents::InteractiveRequest {
+        cwd: "/work".to_string(),
+        session_id: session_id.map(str::to_string),
+        resume,
+        extra_args: vec!["--x".to_string()],
+        ..aidp_agents::InteractiveRequest::default()
+    }
+}
+
+/// Each mapped model takes every reasoning level; a chosen pair reaches `-m` and `--reasoning`.
+#[test]
+fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
+    let entry = ProviderEntry {
+        models: BTreeMap::from([("medium".to_string(), "auto".to_string())]),
+        ..ProviderEntry::default()
+    };
+    let provider = provider_of(&entry);
+    let catalog = provider.models();
+    assert_eq!(catalog.len(), 1);
+    assert!(catalog[0].accepts("ultra"));
+    let mut request = interactive(None, false);
+    request.model = Some("auto".to_string());
+    request.effort = Some("minimal".to_string());
+    let command = provider.interactive_command(&request).unwrap();
+    assert_eq!(
+        command.args,
+        ["-m", "auto", "--reasoning", "minimal", "--x"]
+    );
+}
+
+/// A resumed session passes `--resume <id>`; a new one passes nothing of its own.
+#[test]
+fn interactive_command_resumes_with_the_conversation_flag() {
+    let provider = provider();
+    let resumed = provider
+        .interactive_command(&interactive(Some("abc-1"), true))
+        .unwrap();
+    assert_eq!(resumed.args, ["--resume", "abc-1", "--x"]);
+    let new = provider
+        .interactive_command(&interactive(Some("abc-1"), false))
+        .unwrap();
+    assert_eq!(new.args, ["--x"]);
+    assert_eq!(new.session_id, None);
+    assert_eq!(resumed.session_id.as_deref(), Some("abc-1"));
+    assert!(provider
+        .interactive_command(&interactive(Some("a b;"), true))
+        .is_err());
+}

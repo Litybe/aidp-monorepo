@@ -6,6 +6,7 @@ describe('capabilitiesOf', () => {
     expect(capabilitiesOf('gemini').note).toMatch(/manuelle/)
     expect(capabilitiesOf('antigravity').modes).toEqual(['bypass'])
     expect(capabilitiesOf('antigravity').note).toMatch(/manuelle/)
+    expect(capabilitiesOf('hermes').modes).toEqual(['bypass'])
     expect(capabilitiesOf('claude').modes).toContain('auto')
     expect(capabilitiesOf('whatever').modes).toContain('auto')
     expect(capabilitiesOf(null).modes).toHaveLength(6)

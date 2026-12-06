@@ -15,6 +15,8 @@ use std::path::Path;
 const GIT_STATUS: &str = "status";
 const GIT_PORCELAIN: &str = "--porcelain";
 const GIT_NUL_SEPARATED: &str = "-z";
+/// Porcelain code of a tracked file modified in the work tree and not staged.
+const WORKTREE_MODIFIED_CODE: &str = " M";
 const GIT_UNTRACKED_ALL: &str = "-uall";
 const STATUS_CODE_LEN: usize = 2;
 const UNTRACKED_CODE: &str = "??";
@@ -90,8 +92,21 @@ fn dirty_files(ctx: &Ctx, workspace: &Path) -> anyhow::Result<Vec<String>> {
     Ok(parse_status(&raw)
         .into_iter()
         .filter(|(code, path)| !(unity && is_editor_noise(code, path)))
+        .filter(|(code, path)| !is_line_ending_only(ctx, workspace, code, path))
         .map(|(code, path)| format!("{code} {path}"))
         .collect())
+}
+
+/// True for a tracked file modified in the work tree only, whose diff vanishes once a carriage
+/// return at end of line is ignored: Unity writes LF where `core.autocrlf` expects CRLF.
+fn is_line_ending_only(ctx: &Ctx, workspace: &Path, code: &str, path: &str) -> bool {
+    code == WORKTREE_MODIFIED_CODE
+        && git_succeeds(
+            ctx,
+            workspace,
+            &["diff", "--ignore-cr-at-eol", "--quiet", "--", path],
+        )
+        .unwrap_or(false)
 }
 
 /// The `(XY, path)` entries of `git status --porcelain -z`. A rename or copy entry is followed by

@@ -9,11 +9,12 @@ pub enum ProviderRunner {
     Claude,
     Gemini,
     Antigravity,
+    Hermes,
 }
 
 impl ProviderRunner {
     /// Every runner, in display order.
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Gemini, Self::Antigravity];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Gemini, Self::Antigravity, Self::Hermes];
 
     /// The word the config file uses.
     pub const fn as_str(self) -> &'static str {
@@ -21,6 +22,7 @@ impl ProviderRunner {
             Self::Claude => CLAUDE_PROVIDER,
             Self::Gemini => "gemini",
             Self::Antigravity => "antigravity",
+            Self::Hermes => "hermes",
         }
     }
 }

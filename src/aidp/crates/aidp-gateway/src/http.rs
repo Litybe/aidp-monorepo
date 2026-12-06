@@ -213,6 +213,8 @@ pub struct App {
     pub projects: Arc<Projects>,
     /// The remote-control servers this daemon spawned.
     pub remote_sessions: crate::remote_sessions::RemoteSessions,
+    /// Daemon-hosted interactive PTY terminals.
+    pub terminals: crate::terminals::TerminalManager,
     pub sessions: Arc<SessionManager>,
     pub automations: Arc<AutomationEngine>,
     pub presets: Arc<Presets>,
@@ -605,6 +607,7 @@ impl ServeHandle {
     pub fn try_stop(&mut self) -> anyhow::Result<()> {
         self.shutdown.set();
         self.app.remote_sessions.stop_all();
+        self.app.terminals.stop_all();
         self.server.unblock();
         if let Some(t) = self.accept_thread.take() {
             let _ = t.join();
@@ -762,23 +765,30 @@ fn pr_action<R: serde::de::DeserializeOwned>(
 }
 
 /// Every interactive session the registered providers stored on this machine, per provider newest first.
-fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path) -> Reply {
+fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: &Path) -> Reply {
     if aidp_core::vault::home_dir().is_none() {
         return api_err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
         });
     }
-    let mut listed: Vec<_> = sessions
-        .providers()
+    let providers = sessions.providers();
+    let rows = provider_rows(&providers, state_dir);
+    let mut listed: Vec<_> = providers
         .iter()
-        .flat_map(|provider| {
+        .zip(&rows)
+        .flat_map(|(provider, (_, owned))| {
             provider
-                .list_all_external_sessions()
+                .list_all_external_sessions(owned)
                 .into_iter()
                 .map(|session| (provider.id().to_string(), session))
         })
         .collect();
+    listed = crate::owned_sessions::keep_owners(
+        listed,
+        |session| session.id.as_str(),
+        &crate::owned_sessions::owner_pairs(&rows),
+    );
     listed.retain(|(_, session)| {
         session.cwd.is_empty()
             || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
@@ -787,7 +797,12 @@ fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path) -> Reply {
 }
 
 /// The transcripts the registered providers recorded for a project path, per provider newest first.
-fn list_claude_sessions(sessions: &SessionManager, project_path: &str, vault: &Path) -> Reply {
+fn list_claude_sessions(
+    sessions: &SessionManager,
+    project_path: &str,
+    vault: &Path,
+    state_dir: &Path,
+) -> Reply {
     if crate::session_visibility::hidden_session_cwd(project_path, vault) {
         return Reply::Json(HTTP_OK, json!([]));
     }
@@ -797,17 +812,40 @@ fn list_claude_sessions(sessions: &SessionManager, project_path: &str, vault: &P
             message: HOME_NOT_FOUND.to_string(),
         });
     }
-    let listed: Vec<_> = sessions
-        .providers()
+    let providers = sessions.providers();
+    let rows = provider_rows(&providers, state_dir);
+    let listed: Vec<_> = providers
         .iter()
-        .flat_map(|provider| {
+        .zip(&rows)
+        .flat_map(|(provider, (_, owned))| {
             provider
-                .list_external_sessions(project_path)
+                .list_external_sessions(project_path, owned)
                 .into_iter()
                 .map(|session| (provider.id().to_string(), session))
         })
         .collect();
+    let listed = crate::owned_sessions::keep_owners(
+        listed,
+        |session| session.id.as_str(),
+        &crate::owned_sessions::owner_pairs(&rows),
+    );
     Reply::Json(HTTP_OK, tag_provider(listed))
+}
+
+/// Each provider's own registry rows, in the order of `providers`.
+fn provider_rows(
+    providers: &[Arc<dyn aidp_agents::AgentProvider>],
+    state_dir: &Path,
+) -> Vec<(String, Vec<aidp_agents::OwnedSession>)> {
+    providers
+        .iter()
+        .map(|provider| {
+            (
+                provider.id().to_string(),
+                crate::owned_sessions::rows_of(state_dir, provider.id()),
+            )
+        })
+        .collect()
 }
 
 /// Serializes each listed session with the id of the provider that stored it.
@@ -1070,7 +1108,7 @@ fn serve_locked(
     let warm_sessions = sessions.clone();
     std::thread::spawn(move || {
         for provider in warm_sessions.providers() {
-            provider.list_all_external_sessions();
+            provider.list_all_external_sessions(&[]);
         }
     });
     let presets = Arc::new(Presets::load(&config.state_dir, bus.clone()));
@@ -1132,6 +1170,7 @@ fn serve_locked(
     memory.spawn_catch_up(projects.clone());
     let app = Arc::new(App {
         remote_sessions: crate::remote_sessions::RemoteSessions::default(),
+        terminals: crate::terminals::TerminalManager::default(),
         bus,
         projects,
         sessions: sessions.clone(),
@@ -2364,6 +2403,67 @@ fn event_stream(app: &Arc<App>, since: u64) -> ChanReader {
             last_write = Instant::now();
             if !forward(frame) {
                 return;
+            }
+        }
+    });
+    ChanReader {
+        rx,
+        buf: Vec::new(),
+        pos: 0,
+    }
+}
+
+/// Replays buffered PTY bytes, then streams live chunks and exit over SSE.
+fn terminal_stream(app: &Arc<App>, id: &str) -> ChanReader {
+    let (tx, rx) = sync_channel::<Vec<u8>>(SSE_CHANNEL_CAPACITY);
+    let app = app.clone();
+    let id = id.to_string();
+    thread::spawn(move || {
+        let forward =
+            |frame: Vec<u8>| forward_frame(&app, &tx, frame, "terminal", Some(id.as_str()));
+        let Some((replay, alive, exit_code, sub_rx)) = app.terminals.subscribe(&id) else {
+            return;
+        };
+        if !forward(b": connected\n\n".to_vec()) {
+            return;
+        }
+        if !replay.is_empty()
+            && !forward(sse(&json!({
+                "type": "data",
+                "b64": crate::terminals::encode_b64(&replay)
+            })))
+        {
+            return;
+        }
+        if !alive {
+            forward(sse(&json!({ "type": "exit", "code": exit_code })));
+            return;
+        }
+        let mut last_write = Instant::now();
+        loop {
+            match sub_rx.recv_timeout(SSE_PING_POLL) {
+                Ok(crate::terminals::TermChunk::Data(bytes)) => {
+                    last_write = Instant::now();
+                    if !forward(sse(&json!({
+                        "type": "data",
+                        "b64": crate::terminals::encode_b64(&bytes)
+                    }))) {
+                        return;
+                    }
+                }
+                Ok(crate::terminals::TermChunk::Exit(code)) => {
+                    forward(sse(&json!({ "type": "exit", "code": code })));
+                    return;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if ping_due(&app, last_write.elapsed()) {
+                        last_write = Instant::now();
+                        if !forward(sse_ping()) {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
             }
         }
     });
@@ -3633,6 +3733,79 @@ fn route(
                 )
             }
         }
+        (Method::Get, [providers, id, models])
+            if *providers == crate::models::constants::provider_models::SEGMENT_PROVIDERS
+                && *models == crate::models::constants::provider_models::SEGMENT_MODELS =>
+        {
+            match app
+                .sessions
+                .providers()
+                .iter()
+                .find(|provider| provider.id() == *id)
+            {
+                Some(provider) => Reply::Json(HTTP_OK, json!({ "models": provider.models() })),
+                None => err(
+                    HTTP_NOT_FOUND,
+                    crate::models::constants::provider_models::PROVIDER_NOT_FOUND,
+                ),
+            }
+        }
+        (Method::Get, ["terminals"]) => {
+            Reply::Json(HTTP_OK, json!({ "items": app.terminals.list() }))
+        }
+        (Method::Post, ["terminals"]) => {
+            let mut req: crate::terminals::StartTerminalRequest = serde_json::from_value(body)?;
+            crate::owned_sessions::resolve_command(&mut req, &app.sessions.providers())?;
+            let info = app.terminals.start(req)?;
+            if let (false, Some(session_id)) = (info.provider.is_empty(), &info.provider_session_id)
+            {
+                if let Err(error) = crate::owned_sessions::record(
+                    &app.state_dir,
+                    &info.provider,
+                    session_id,
+                    &info.cwd,
+                    &info.title,
+                ) {
+                    tracing::warn!(%error, "terminal session ownership not recorded");
+                }
+            }
+            Reply::Json(HTTP_OK, json!(info))
+        }
+        (Method::Get, ["terminals", id, "stream"]) => {
+            if app.terminals.get(id).is_none() {
+                err(HTTP_NOT_FOUND, "terminal not found")
+            } else {
+                Reply::Stream(Box::new(terminal_stream(app, id)))
+            }
+        }
+        (Method::Post, ["terminals", id, "input"]) => {
+            let bytes = if let Some(b64) = body["b64"].as_str() {
+                crate::terminals::decode_b64(b64).map_err(|_| anyhow!("invalid base64"))?
+            } else if let Some(text) = body["text"].as_str() {
+                text.as_bytes().to_vec()
+            } else {
+                return Err(anyhow!("b64 or text is required"));
+            };
+            match app.terminals.write_input(id, &bytes) {
+                Ok(()) => ok(),
+                Err(msg) => err(HTTP_NOT_FOUND, msg),
+            }
+        }
+        (Method::Post, ["terminals", id, "resize"]) => {
+            let cols = body["cols"].as_u64().unwrap_or(100) as u16;
+            let rows = body["rows"].as_u64().unwrap_or(30) as u16;
+            match app.terminals.resize(id, cols, rows) {
+                Ok(()) => ok(),
+                Err(msg) => err(HTTP_NOT_FOUND, msg),
+            }
+        }
+        (Method::Delete, ["terminals", id]) => {
+            if app.terminals.close(id) {
+                ok()
+            } else {
+                err(HTTP_NOT_FOUND, "terminal not found")
+            }
+        }
         (Method::Post, ["projects", "import"]) => {
             let list: Vec<Project> =
                 serde_json::from_value(body["projects"].clone()).unwrap_or_default();
@@ -3641,7 +3814,7 @@ fn route(
         (
             Method::Get,
             [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
-        ) => list_all_claude_sessions(&app.sessions, &app.vault_root),
+        ) => list_all_claude_sessions(&app.sessions, &app.vault_root, &app.state_dir),
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
@@ -3651,7 +3824,12 @@ fn route(
             ["projects", id, crate::routes::EXTERNAL_SESSIONS_SEGMENT]
             | ["projects", id, crate::routes::CLAUDE_SESSIONS_SEGMENT],
         ) => match app.projects.get(id) {
-            Some(project) => list_claude_sessions(&app.sessions, &project.path, &app.vault_root),
+            Some(project) => list_claude_sessions(
+                &app.sessions,
+                &project.path,
+                &app.vault_root,
+                &app.state_dir,
+            ),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),
         },
         (Method::Put | Method::Patch, ["projects", id]) => {

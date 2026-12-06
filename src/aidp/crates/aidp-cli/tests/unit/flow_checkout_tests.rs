@@ -98,6 +98,37 @@ fn other_untracked_and_modified_tracked_files_stay_dirty() {
 }
 
 #[test]
+fn a_line_ending_only_change_is_not_dirty_but_a_content_change_is() {
+    let repo = repo(true);
+    write(
+        &repo.dir,
+        "Assets/crlf.txt",
+        "one
+two
+",
+    );
+    git(&repo.dir, &["config", "core.autocrlf", "false"]);
+    git(&repo.dir, &["add", "."]);
+    git(&repo.dir, &["commit", "-m", "crlf"]);
+    write(
+        &repo.dir,
+        "Assets/crlf.txt",
+        "one
+two
+",
+    );
+    assert!(dirty_files(&repo.ctx, &repo.dir).unwrap().is_empty());
+    write(
+        &repo.dir,
+        "Assets/crlf.txt",
+        "one
+three
+",
+    );
+    assert_eq!(dirty_files(&repo.ctx, &repo.dir).unwrap().len(), 1);
+}
+
+#[test]
 fn a_modified_tracked_meta_is_dirty() {
     let repo = repo(true);
     write(&repo.dir, "Assets/b.png.meta", "one");

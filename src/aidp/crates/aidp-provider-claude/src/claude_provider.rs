@@ -13,8 +13,9 @@ use std::time::Duration;
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentProvider,
     AgentSpec, Capabilities, CompletionRequest, ExitReason, ExternalSession,
-    ExternalSessionSummary, PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry,
-    ProviderLayout,
+    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
+    PermissionMode, PermissionPolicy, ProbeCommand, ProviderEntry, ProviderLayout,
+    VoiceSetupReport, VoiceSupport,
 };
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_core::sync::lock;
@@ -22,6 +23,10 @@ use serde_json::Value;
 
 use crate::claude_stream::ClaudeStreamNormalizer;
 use crate::models::claude_control::ClaudeControl;
+use crate::models::constants::agentic_method::{
+    AGENTIC_METHOD, METHOD_SEPARATOR, PERSONA_SEPARATOR,
+};
+use crate::models::constants::claude_catalog::{CLAUDE_EFFORTS, EFFORT_MODELS, PLAIN_MODELS};
 use crate::models::constants::claude_credentials::CLAUDE_CONFIG_DIR_ENV;
 use crate::models::constants::claude_quota::QUOTA_MARKERS;
 use crate::models::constants::claude_workspace::{
@@ -59,6 +64,64 @@ const MODEL_FLAG: &str = "--model";
 const EFFORT_FLAG: &str = "--effort";
 const MAX_BUDGET_FLAG: &str = "--max-budget-usd";
 const RESUME_FLAG: &str = "--resume";
+const SESSION_ID_FLAG: &str = "--session-id";
+
+/// When an owned session started, as an RFC 3339 instant.
+fn started_iso(row: &OwnedSession) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(row.started_at_ms)
+        .unwrap_or_default()
+        .to_rfc3339()
+}
+
+/// The sessions of an alias in `project_path`: its registry rows, each enriched by the transcript scan when one has the id.
+fn alias_sessions(
+    owned: &[OwnedSession],
+    project_path: &str,
+    scanned: &[ExternalSession],
+) -> Vec<ExternalSession> {
+    owned
+        .iter()
+        .filter(|row| aidp_agents::path_key::same_path(&row.cwd, project_path))
+        .map(|row| {
+            scanned
+                .iter()
+                .find(|found| found.id == row.session_id)
+                .cloned()
+                .unwrap_or_else(|| ExternalSession {
+                    id: row.session_id.clone(),
+                    first_prompt: row.title.clone(),
+                    modified: started_iso(row),
+                })
+        })
+        .collect()
+}
+
+/// Every session of an alias: its registry rows, each enriched by the transcript scan when one has the id.
+fn alias_summaries(
+    owned: &[OwnedSession],
+    scanned: &[ExternalSessionSummary],
+) -> Vec<ExternalSessionSummary> {
+    owned
+        .iter()
+        .map(|row| {
+            scanned
+                .iter()
+                .find(|found| found.id == row.session_id)
+                .cloned()
+                .unwrap_or_else(|| ExternalSessionSummary {
+                    id: row.session_id.clone(),
+                    cwd: row.cwd.clone(),
+                    git_branch: None,
+                    first_prompt: row.title.clone(),
+                    started: Some(started_iso(row)),
+                    modified: started_iso(row),
+                    entrypoint: String::new(),
+                    cost_usd: None,
+                    model: None,
+                })
+        })
+        .collect()
+}
 const PERSONA_FLAG: &str = "--append-system-prompt";
 const NO_STDOUT_MESSAGE: &str = "no stdout";
 const INPUT_CLOSED_MESSAGE: &str = "session input closed";
@@ -95,20 +158,23 @@ pub(crate) fn validate_policy_spec(spec: &AgentSpec) -> Result<(), AgentError> {
     spec.validate_policy()
 }
 
-/// The persona of a session, followed by the denial guidance when the session is headless.
-fn headless_persona(persona: Option<&str>, headless: bool) -> Option<String> {
-    if !headless {
-        return persona.map(str::to_string);
-    }
+/// The persona, then the working method when the spec asks for it, then the denial guidance when headless.
+fn headless_persona(persona: Option<&str>, agentic_method: bool, headless: bool) -> Option<String> {
     let guidance = aidp_agents::models::constants::launch_policy::HEADLESS_DENIAL_GUIDANCE;
-    Some(match persona {
-        Some(persona) => format!(
-            "{persona}
-
-{guidance}"
-        ),
-        None => guidance.to_string(),
-    })
+    let persona = persona.filter(|persona| !persona.trim().is_empty());
+    let appended = [
+        agentic_method.then_some(AGENTIC_METHOD),
+        headless.then_some(guidance),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<&str>>()
+    .join(METHOD_SEPARATOR);
+    let parts: Vec<&str> = [persona, (!appended.is_empty()).then_some(appended.as_str())]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(PERSONA_SEPARATOR))
 }
 
 fn spec_policy(spec: &AgentSpec) -> PermissionPolicy {
@@ -118,7 +184,7 @@ fn spec_policy(spec: &AgentSpec) -> PermissionPolicy {
 fn restricted_claude_args(spec: &AgentSpec) -> Result<Vec<String>, AgentError> {
     validate_policy_spec(spec)?;
     let headless = spec_policy(spec) == PermissionPolicy::Headless;
-    let persona = headless_persona(spec.persona.as_deref(), headless);
+    let persona = headless_persona(spec.persona.as_deref(), spec.agentic_method, headless);
     let mut args = claude_args(&claude_tail(spec)?, persona.as_deref());
     if spec.strict_mcp_config == Some(true)
         || spec.mcp_servers.is_some()
@@ -694,6 +760,25 @@ impl AgentProvider for ClaudeCodeProvider {
         }
     }
 
+    /// The built-in models on the login, none on an alias's own endpoint, then the entry's models.
+    fn models(&self) -> Vec<ModelChoice> {
+        let built_in = if self.own_endpoint() {
+            Vec::new()
+        } else {
+            EFFORT_MODELS
+                .iter()
+                .map(|model| ModelChoice::new(model, &CLAUDE_EFFORTS))
+                .chain(
+                    PLAIN_MODELS
+                        .iter()
+                        .map(|model| ModelChoice::new(model, &[])),
+                )
+                .collect()
+        };
+        let entry = self.alias.clone().unwrap_or_default();
+        aidp_agents::entry_catalog(&entry, built_in, |model| ModelChoice::new(model, &[]))
+    }
+
     fn on_subscription(&self) -> bool {
         !self.own_endpoint()
     }
@@ -709,6 +794,16 @@ impl AgentProvider for ClaudeCodeProvider {
 
     fn quota_markers(&self) -> &'static [&'static str] {
         QUOTA_MARKERS
+    }
+
+    fn cost_usd(
+        &self,
+        model: Option<&str>,
+        usage: &aidp_agents::TokenUsage,
+        reported: Option<f64>,
+    ) -> Option<f64> {
+        let endpoint_entry = self.alias.as_ref().filter(|_| self.own_endpoint());
+        crate::claude_cost::session_cost(endpoint_entry, model, usage, reported)
     }
 
     fn reserved_env(&self, name: &str) -> bool {
@@ -733,22 +828,78 @@ impl AgentProvider for ClaudeCodeProvider {
         crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
     }
 
-    fn list_external_sessions(&self, project_path: &str) -> Vec<ExternalSession> {
-        if self.alias.is_some() {
+    fn list_external_sessions(
+        &self,
+        project_path: &str,
+        owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
+        if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        aidp_core::vault::home_dir()
+        let scanned = aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list(&home, project_path))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self.alias.is_none() {
+            return scanned;
+        }
+        alias_sessions(owned, project_path, &scanned)
     }
 
-    fn list_all_external_sessions(&self) -> Vec<ExternalSessionSummary> {
-        if self.alias.is_some() {
+    fn list_all_external_sessions(&self, owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
+        if self.alias.is_some() && owned.is_empty() {
             return Vec::new();
         }
-        aidp_core::vault::home_dir()
+        let scanned = aidp_core::vault::home_dir()
             .map(|home| crate::claude_sessions::list_all(&home))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self.alias.is_none() {
+            return scanned;
+        }
+        alias_summaries(owned, &scanned)
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.args.clone();
+        let given = request.session_id.clone().filter(|id| !id.is_empty());
+        let session_id = match given {
+            Some(id) => {
+                self.validate_session_id(&id)?;
+                Some(id)
+            }
+            None if !request.resume => Some(uuid::Uuid::new_v4().to_string()),
+            None => None,
+        };
+        if let Some(id) = &session_id {
+            let flag = if request.resume {
+                RESUME_FLAG
+            } else {
+                SESSION_ID_FLAG
+            };
+            args.extend([flag.to_string(), id.clone()]);
+        }
+        let model = request.model.as_deref().filter(|model| !model.is_empty());
+        if let Some(model) = model {
+            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        }
+        if let Some(effort) =
+            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
+        {
+            args.extend([EFFORT_FLAG.to_string(), effort.to_string()]);
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
     }
 
     fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
@@ -758,6 +909,28 @@ impl AgentProvider for ClaudeCodeProvider {
             crate::claude_runner::claude_program(&self.program)
         };
         program.map_err(|error| AgentError::Spawn(error.to_string()))
+    }
+
+    /// Claude Code dictation is unavailable on an alias's own endpoint (it needs the login, not `ANTHROPIC_AUTH_TOKEN`).
+    fn voice(&self) -> Option<VoiceSupport> {
+        if self.own_endpoint() {
+            return None;
+        }
+        let ready =
+            aidp_core::vault::home_dir().is_some_and(|home| crate::claude_voice::is_ready(&home));
+        Some(VoiceSupport {
+            key: crate::claude_voice::VOICE_KEY.to_string(),
+            setup_needed: !ready,
+        })
+    }
+
+    fn setup_voice(&self) -> Result<VoiceSetupReport, AgentError> {
+        if self.own_endpoint() {
+            return Err(AgentError::UnsupportedControl);
+        }
+        let home = aidp_core::vault::home_dir()
+            .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
+        crate::claude_voice::setup(&home)
     }
 
     fn login_probe_command(&self) -> Option<ProbeCommand> {
@@ -884,3 +1057,7 @@ mod claude_layout_tests;
 #[cfg(test)]
 #[path = "../tests/unit/claude_quota_tests.rs"]
 mod claude_quota_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/claude_interactive_tests.rs"]
+mod claude_interactive_tests;

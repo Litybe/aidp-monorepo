@@ -49,7 +49,7 @@ pub fn is_valid_scratch_name(name: &str) -> bool {
 }
 
 /// Roots from the raw env value plus every registered project path, else every project path
-/// plus the vault root.
+/// plus the vault root and the worktrees root.
 pub fn allowed_roots(
     env_value: Option<OsString>,
     project_paths: &[PathBuf],
@@ -63,6 +63,7 @@ pub fn allowed_roots(
             .iter()
             .cloned()
             .chain(vault.map(Path::to_path_buf))
+            .chain(vault.map(aidp_core::vault::worktrees_root))
             .collect(),
     }
 }

@@ -11,12 +11,14 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{self, viewport_to_point, TermMode};
 use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use alacritty_terminal::vte::ansi::{self, Color, NamedColor};
 use alacritty_terminal::Term;
+use base64::Engine as _;
 use egui::{Color32, FontId, Key, Modifiers, Pos2, Rect, Sense, Vec2};
 use std::borrow::Cow;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -28,17 +30,37 @@ pub struct Meta {
     pub first_out: Option<std::time::Instant>,
 }
 
+enum RemoteCmd {
+    Input(Vec<u8>),
+    Resize(u16, u16),
+}
+
+enum WriteSink {
+    Local(EventLoopSender),
+    Remote(std::sync::mpsc::Sender<RemoteCmd>),
+}
+
+enum Backend {
+    Local(EventLoopSender),
+    Remote {
+        tx: std::sync::mpsc::Sender<RemoteCmd>,
+        stop: Arc<AtomicBool>,
+    },
+}
+
 struct Proxy {
     meta: Arc<Mutex<Meta>>,
     ctx: egui::Context,
     /// Frame number of the last `draw`: output of a hidden terminal must not repaint forever.
     seen: Arc<AtomicU64>,
-    tx: Arc<OnceLock<EventLoopSender>>,
+    tx: Arc<OnceLock<WriteSink>>,
 }
 
 impl EventListener for Proxy {
     fn send_event(&self, e: Event) {
-        let mut meta = self.meta.lock().unwrap();
+        let Ok(mut meta) = self.meta.lock() else {
+            return;
+        };
         match e {
             Event::Wakeup => {
                 meta.first_out.get_or_insert_with(std::time::Instant::now);
@@ -52,8 +74,15 @@ impl EventListener for Proxy {
             Event::Exit => meta.dead = true,
             // Replies to terminal queries (cursor position...) go back to the child.
             Event::PtyWrite(s) => {
-                if let Some(tx) = self.tx.get() {
-                    let _ = tx.send(Msg::Input(Cow::Owned(s.into_bytes())));
+                if let Some(sink) = self.tx.get() {
+                    match sink {
+                        WriteSink::Local(tx) => {
+                            let _ = tx.send(Msg::Input(Cow::Owned(s.into_bytes())));
+                        }
+                        WriteSink::Remote(tx) => {
+                            let _ = tx.send(RemoteCmd::Input(s.into_bytes()));
+                        }
+                    }
                 }
                 return;
             }
@@ -65,7 +94,7 @@ impl EventListener for Proxy {
 
 pub struct Pty {
     term: Arc<FairMutex<Term<Proxy>>>,
-    tx: EventLoopSender,
+    backend: Backend,
     pub meta: Arc<Mutex<Meta>>,
     seen: Arc<AtomicU64>,
     size: (u16, u16, u16, u16), // cols, lines, cell w, cell h
@@ -75,7 +104,15 @@ pub struct Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Shutdown);
+        match &self.backend {
+            Backend::Local(tx) => {
+                let _ = tx.send(Msg::Shutdown);
+            }
+            Backend::Remote { stop, .. } => {
+                // Only detach the SSE reader: the daemon keeps the PTY alive.
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -153,11 +190,11 @@ impl Pty {
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy())));
         let el = EventLoop::new(term.clone(), proxy(), pty, false, false)?;
         let tx = el.channel();
-        let _ = tx_cell.set(tx.clone());
+        let _ = tx_cell.set(WriteSink::Local(tx.clone()));
         el.spawn();
         Ok(Pty {
             term,
-            tx,
+            backend: Backend::Local(tx),
             meta,
             seen,
             size: (100, 30, 8, 16),
@@ -166,8 +203,163 @@ impl Pty {
         })
     }
 
+    /// Attaches to an existing daemon-hosted PTY via SSE + HTTP input/resize.
+    pub fn attach_remote(
+        ctx: &egui::Context,
+        client: crate::api::client::Client,
+        remote_id: String,
+        scrollback: usize,
+    ) -> Self {
+        let size = TermSize::new(100, 30);
+        let meta = Arc::new(Mutex::new(Meta::default()));
+        let seen = Arc::new(AtomicU64::new(0));
+        let tx_cell = Arc::new(OnceLock::new());
+        let proxy = Proxy {
+            meta: meta.clone(),
+            ctx: ctx.clone(),
+            seen: seen.clone(),
+            tx: tx_cell.clone(),
+        };
+        let config = term::Config {
+            scrolling_history: scrollback,
+            ..Default::default()
+        };
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy)));
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<RemoteCmd>();
+        let _ = tx_cell.set(WriteSink::Remote(cmd_tx.clone()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        // Writer thread: coalesces consecutive keystrokes into a single POST.
+        {
+            let client = client.clone();
+            let id = remote_id.clone();
+            std::thread::spawn(move || {
+                while let Ok(first) = cmd_rx.recv() {
+                    let mut buf = Vec::new();
+                    let mut last_resize = None;
+                    match first {
+                        RemoteCmd::Input(b) => buf.extend_from_slice(&b),
+                        RemoteCmd::Resize(c, r) => last_resize = Some((c, r)),
+                    }
+                    while let Ok(next) = cmd_rx.try_recv() {
+                        match next {
+                            RemoteCmd::Input(b) => buf.extend_from_slice(&b),
+                            RemoteCmd::Resize(c, r) => last_resize = Some((c, r)),
+                        }
+                    }
+                    if !buf.is_empty() {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                        let _ = client.send::<serde_json::Value>(
+                            crate::api::client::Method::Post,
+                            &format!("/terminals/{id}/input"),
+                            Some(&serde_json::json!({ "b64": b64 })),
+                        );
+                    }
+                    if let Some((cols, rows)) = last_resize {
+                        let _ = client.send::<serde_json::Value>(
+                            crate::api::client::Method::Post,
+                            &format!("/terminals/{id}/resize"),
+                            Some(&serde_json::json!({ "cols": cols, "rows": rows })),
+                        );
+                    }
+                }
+            });
+        }
+
+        // Reader thread: decodes SSE chunks into alacritty's ANSI processor.
+        {
+            let term = Arc::clone(&term);
+            let meta = Arc::clone(&meta);
+            let seen = Arc::clone(&seen);
+            let stop = Arc::clone(&stop);
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let mut parser = crate::realtime::SseParser::default();
+                let mut proc: ansi::Processor = ansi::Processor::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let Ok(stream) = client.open_stream(&format!("/terminals/{remote_id}/stream"))
+                    else {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        continue;
+                    };
+                    let mut reader = BufReader::new(stream);
+                    let mut line = String::new();
+                    loop {
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        line.clear();
+                        match reader.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if let Some(payload) = parser.push_line(&line) {
+                                    if let Ok(v) =
+                                        serde_json::from_str::<serde_json::Value>(&payload)
+                                    {
+                                        match v["type"].as_str() {
+                                            Some("data") => {
+                                                if let Some(b64) = v["b64"].as_str() {
+                                                    if let Ok(bytes) =
+                                                        base64::engine::general_purpose::STANDARD
+                                                            .decode(b64)
+                                                    {
+                                                        {
+                                                            let mut t = term.lock();
+                                                            proc.advance(&mut *t, &bytes);
+                                                        }
+                                                        if let Ok(mut m) = meta.lock() {
+                                                            m.first_out.get_or_insert_with(
+                                                                std::time::Instant::now,
+                                                            );
+                                                        }
+                                                        if ctx.cumulative_pass_nr()
+                                                            <= seen.load(Ordering::Relaxed) + 1
+                                                        {
+                                                            ctx.request_repaint();
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Some("exit") => {
+                                                if let Ok(mut m) = meta.lock() {
+                                                    m.exit = v["code"].as_i64().map(|c| c as i32);
+                                                    m.dead = true;
+                                                }
+                                                ctx.request_repaint();
+                                                return;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            });
+        }
+
+        Pty {
+            term,
+            backend: Backend::Remote { tx: cmd_tx, stop },
+            meta,
+            seen,
+            size: (100, 30, 8, 16),
+            scroll_px: 0.0,
+            was_focused: false,
+        }
+    }
+
     pub fn write(&self, bytes: Vec<u8>) {
-        let _ = self.tx.send(Msg::Input(Cow::Owned(bytes)));
+        match &self.backend {
+            Backend::Local(tx) => {
+                let _ = tx.send(Msg::Input(Cow::Owned(bytes)));
+            }
+            Backend::Remote { tx, .. } => {
+                let _ = tx.send(RemoteCmd::Input(bytes));
+            }
+        }
     }
 
     fn resize(&mut self, cols: u16, lines: u16, cw: u16, ch: u16) {
@@ -175,12 +367,19 @@ impl Pty {
             return;
         }
         self.size = (cols, lines, cw, ch);
-        Notifier(self.tx.clone()).on_resize(WindowSize {
-            num_lines: lines,
-            num_cols: cols,
-            cell_width: cw,
-            cell_height: ch,
-        });
+        match &self.backend {
+            Backend::Local(tx) => {
+                Notifier(tx.clone()).on_resize(WindowSize {
+                    num_lines: lines,
+                    num_cols: cols,
+                    cell_width: cw,
+                    cell_height: ch,
+                });
+            }
+            Backend::Remote { tx, .. } => {
+                let _ = tx.send(RemoteCmd::Resize(cols, lines));
+            }
+        }
         self.term
             .lock()
             .resize(TermSize::new(cols as usize, lines as usize));
@@ -595,8 +794,8 @@ fn color(c: Color, fg: bool) -> Color32 {
                 let i = n as usize;
                 if i < 16 {
                     hex(ANSI[i])
-                } else if i >= 259 {
-                    hex(ANSI[i - 259]).linear_multiply(0.7)
+                } else if let Some(&c) = i.checked_sub(259).and_then(|k| ANSI.get(k)) {
+                    hex(c).linear_multiply(0.7)
                 } else if fg {
                     FG
                 } else {

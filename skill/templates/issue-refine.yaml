@@ -50,6 +50,7 @@ stages:
     outputs: [context.json]
 
   - name: refine
+    effort: medium
     agent: executor
     model: medium
     needs: [prepare]
@@ -78,6 +79,7 @@ stages:
     outputs: [new-body.md, refine.json]
 
   - name: publish
+    effort: medium
     agent: executor
     model: low
     needs: [refine]

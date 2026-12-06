@@ -74,6 +74,7 @@ stages:
     outputs: [context.json]
 
   - name: brief
+    effort: medium
     description: Audio direction - kind, file name and path, composition or synthesis plan, acceptance criteria.
     agent: audio-director
     model: medium
@@ -118,6 +119,7 @@ stages:
     outputs: [brief.json, audio-brief.md, pixellab-usage.json]
 
   - name: generate
+    effort: medium
     description: Compose or synthesize the audio by code, render it into the project and measure it.
     agent: audio-producer
     model: medium
@@ -155,7 +157,7 @@ stages:
     needs: [generate]
     scope: { mode: repo_wide }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "No Pixellab call. Never merge, never mark the PR ready."
       - "Reply status completed as soon as the PR exists: the Unity checks still to do go in the PR body, they are never a reason for needs_review or blocked."
       - "Commit only the audio files (.mp3 / .wav, and the .loop.json sidecar of a loop) on the working branch; never the base branch. No .meta (the Unity Editor makes them at the test step)."

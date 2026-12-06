@@ -287,6 +287,7 @@ impl SessionManager {
             .and_then(|project| crate::rag_mcp::configuration(&extra_env, project))
             .map(Arc::new);
         let mut agent_spec = AgentSpec {
+            agentic_method: true,
             mcp_configuration,
             additional_mcp_configuration,
             model: launch_model,
@@ -350,7 +351,9 @@ impl SessionManager {
             prompt: prompt.clone(),
             permission_mode: mode.clone(),
             effective_permission_mode: None,
-            model: req.model.clone(),
+            model: provider
+                .launched_model(agent_spec.model.as_deref(), req.effort.as_deref())
+                .or_else(|| req.model.clone()),
             effort: req.effort.clone(),
             max_budget_usd: resolved_max_budget_usd,
             status: SessionStatus::Queued,

@@ -1,5 +1,6 @@
 ---
 source: crates/aidp-cli/tests/it_compile.rs
+assertion_line: 476
 expression: "prompt_examples::externalize_prompts(&redacted, \"minimal\")"
 ---
 export const meta = {
@@ -224,7 +225,7 @@ function __guard(txt, src){
 
   phase("only");
   const __b_only = spent();
-  results["only"] = await safeAgent("{{example:minimal/only.txt}}" + up([]), { label: "only", phase: "only", schema: REPLY, agentType: "executor", model: "sonnet" });
+  results["only"] = await safeAgent("{{example:minimal/only.txt}}" + up([]), { label: "only", phase: "only", schema: REPLY, agentType: "executor", model: "haiku", effort: "low" });
   withTokens(results["only"], spent() - __b_only);
   if (isPause(results["only"], false)) return pauseInfo("only", results["only"]);
 

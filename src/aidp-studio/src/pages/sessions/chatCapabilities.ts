@@ -7,6 +7,7 @@ export const PERMISSION_MODE_LIST = ALL
 const BY_RUNNER: Record<string, { modes: readonly PermissionMode[]; note?: string }> = {
   claude: { modes: ALL },
   antigravity: { modes: ['bypass'], note: 'toujours autonome : validation manuelle non supportée' },
+  hermes: { modes: ['bypass'], note: 'toujours autonome (--yolo) : validation manuelle non supportée' },
   gemini: { modes: ['acceptEdits', 'bypass', 'plan'], note: 'validation manuelle non supportée' },
 }
 
