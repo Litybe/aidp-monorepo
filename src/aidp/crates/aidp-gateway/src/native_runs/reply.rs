@@ -153,6 +153,11 @@ pub fn repair_instruction(err: &NativeReplyError) -> String {
     )
 }
 
+/// True when `text` holds a JSON envelope (whole text or fenced block): the agent's own reply.
+pub fn holds_envelope(text: &str) -> bool {
+    extract_json(text).is_ok()
+}
+
 /// Parses the whole text as JSON, else the first fenced json block.
 /// A text only rejected for its Windows paths is read again with those backslashes escaped.
 fn extract_json(text: &str) -> Result<Value, NativeReplyError> {
