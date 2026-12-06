@@ -38,7 +38,7 @@ pub fn judge(
             }
             Err(error) => AgentVerdict::Repair {
                 error: error.to_string(),
-                instruction: repair_instruction(&error),
+                instruction: repair_instruction(&error, reply_dir),
             },
         },
     }

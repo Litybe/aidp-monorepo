@@ -49,6 +49,7 @@ pub fn read_reply(
     let mut envelope: NativeReplyEnvelope = serde_json::from_value(value)
         .map_err(|e| NativeReplyError::SchemaViolation(e.to_string()))?;
     name_outputs_as_declared(&mut envelope, declared_outputs);
+    recover_outputs_left_at_run_root(&mut envelope, declared_outputs, stage_dir);
     adopt_outputs_found_on_disk(&mut envelope, declared_outputs, stage_dir);
     restore_escaped_backslashes(&mut envelope);
     validate_outputs(&envelope, declared_outputs)?;
@@ -84,6 +85,60 @@ fn name_outputs_as_declared(envelope: &mut NativeReplyEnvelope, declared_outputs
         if let Some(value) = file_key.and_then(|key| envelope.outputs.remove(&key)) {
             envelope.outputs.insert(name.clone(), value);
         }
+    }
+}
+
+/// A low-tier agent sometimes writes a declared output at the run root (the stage dir's parent)
+/// instead of the stage dir. When the file is missing from the stage dir but sits non-empty at the
+/// run root, it is copied into the stage dir and the envelope points to the copy.
+fn recover_outputs_left_at_run_root(
+    envelope: &mut NativeReplyEnvelope,
+    declared_outputs: &[String],
+    stage_dir: &Path,
+) {
+    let Some(run_root) = stage_dir.parent() else {
+        return;
+    };
+    for name in declared_outputs {
+        let target = stage_dir.join(name);
+        let in_place = |path: &Path| std::fs::metadata(path).is_ok_and(|m| m.is_file());
+        let declared_path = envelope
+            .outputs
+            .get(name)
+            .filter(|value| looks_like_path(value))
+            .map(|value| Path::new(value.as_str()).to_path_buf());
+        if in_place(&target) || declared_path.as_deref().is_some_and(in_place) {
+            continue;
+        }
+        let misplaced = run_root.join(name);
+        let Ok(meta) = std::fs::metadata(&misplaced) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || !written_during_stage(&meta, stage_dir) {
+            continue;
+        }
+        if std::fs::copy(&misplaced, &target).is_ok() {
+            tracing::warn!(
+                output = %name,
+                from = %misplaced.display(),
+                to = %target.display(),
+                "declared output written at the run root; copied into the stage directory"
+            );
+            envelope
+                .outputs
+                .insert(name.clone(), target.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// True when `meta` was modified after the stage dir was created: a file of the run root older than
+/// the stage (the run's own result.json of an earlier attempt) is never taken for this stage's output.
+/// When either time is unknown the file is accepted, as before this check.
+fn written_during_stage(meta: &std::fs::Metadata, stage_dir: &Path) -> bool {
+    let stage_created = std::fs::metadata(stage_dir).and_then(|m| m.created());
+    match (meta.modified(), stage_created) {
+        (Ok(modified), Ok(created)) => modified >= created,
+        _ => true,
     }
 }
 
@@ -146,10 +201,13 @@ fn restore_escaped_backslashes(envelope: &mut NativeReplyEnvelope) {
 }
 
 /// Builds the relaunch text that tells the agent what to fix in `reply.md`.
-pub fn repair_instruction(err: &NativeReplyError) -> String {
+pub fn repair_instruction(err: &NativeReplyError, stage_dir: &Path) -> String {
     format!(
         "Your previous reply was rejected: {err}.\nRewrite {REPLY_FILE} in your stage directory as a single JSON envelope \
-         (status, summary, outputs, signals) that fixes this. Do not redo the stage work."
+         (status, summary, outputs, signals) that fixes this. Do not redo the stage work.\n\
+         Your stage directory is `{}`. Every declared output file lives there, next to {REPLY_FILE}, never in its \
+         parent (the run root); create or move any missing output there and give its absolute path in `outputs`.",
+        stage_dir.display()
     )
 }
 
