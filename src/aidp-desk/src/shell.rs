@@ -8,7 +8,7 @@ use crate::api::{
 };
 use crate::cx::{Cx, Request};
 use crate::nav::{Nav, Route, SessionRequest, NAV_ITEMS};
-use crate::pages::sessions::{SideGroup, SideRow};
+use crate::pages::sessions::{MetaAct, SideGroup, SideRow, STATUSES};
 use crate::palette::Palette;
 use crate::realtime::Phase;
 use crate::run_dialog::RunDialog;
@@ -39,10 +39,12 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
 const MENU: [Route; 4] = [Route::Home, Route::Board, Route::Inbox, Route::Settings];
 
 /// Session list groups: label, and whether the group starts open.
-const SESSION_GROUPS: [(SideGroup, &str, bool); 3] = [
-    (SideGroup::Reply, "À répondre", true),
-    (SideGroup::Running, "En cours", true),
-    (SideGroup::Done, "Terminées", false),
+/// `None` = the pinned sessions, whatever their status.
+const SESSION_GROUPS: [(Option<SideGroup>, &str, bool); 4] = [
+    (None, "Épinglées", true),
+    (Some(SideGroup::Reply), "À répondre", true),
+    (Some(SideGroup::Running), "En cours", true),
+    (Some(SideGroup::Done), "Terminées", false),
 ];
 
 fn row_frame(ui: &mut Ui, h: f32, selected: bool) -> (egui::Rect, Response) {
@@ -247,7 +249,9 @@ pub struct Shell {
     /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
     sidebar: Option<bool>,
     /// Session groups toggled from their default (open, open, closed).
-    flipped: [bool; 3],
+    flipped: [bool; 4],
+    /// Inline rename in the session list: (session id, text).
+    rename: Option<(String, String)>,
 }
 
 const PREF_SIDEBAR: &str = "shell/sidebar";
@@ -547,8 +551,13 @@ impl Shell {
                         for (i, (group, label, open_by_default)) in
                             SESSION_GROUPS.into_iter().enumerate()
                         {
-                            let items: Vec<&SideRow> =
-                                rows.iter().filter(|r| r.group == group).collect();
+                            let items: Vec<&SideRow> = rows
+                                .iter()
+                                .filter(|r| {
+                                    r.pinned == group.is_none()
+                                        && group.is_none_or(|g| r.group == g)
+                                })
+                                .collect();
                             if items.is_empty() {
                                 continue;
                             }
@@ -581,10 +590,77 @@ impl Shell {
                                 continue;
                             }
                             for row in items {
-                                if session_row(ui, row, here && row.active).clicked() {
+                                if self
+                                    .rename
+                                    .as_ref()
+                                    .is_some_and(|(r, _)| Some(r) == row.id.as_ref())
+                                {
+                                    let mut done = None;
+                                    if let Some((rid, buf)) = self.rename.as_mut() {
+                                        let (rect, _) = row_frame(ui, 28.0, false);
+                                        let te = ui.put(
+                                            rect.shrink2(egui::vec2(4.0, 2.0)),
+                                            egui::TextEdit::singleline(buf),
+                                        );
+                                        te.request_focus();
+                                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                            done = Some(None);
+                                        } else if te.lost_focus() {
+                                            done = Some(Some((rid.clone(), buf.clone())));
+                                        }
+                                    }
+                                    if let Some(d) = done {
+                                        cx.nav.pending_meta =
+                                            d.map(|(id, t)| (id, MetaAct::Rename(t)));
+                                        self.rename = None;
+                                    }
+                                    continue;
+                                }
+                                let r = session_row(ui, row, here && row.active);
+                                if r.clicked() {
                                     cx.go(Route::Sessions);
                                     cx.nav.pending_session = Some(row.open.clone());
                                 }
+                                let Some(id) = &row.id else { continue };
+                                r.context_menu(|ui| {
+                                    for st in STATUSES {
+                                        if ui
+                                            .selectable_label(row.status == Some(st), st.label())
+                                            .clicked()
+                                        {
+                                            cx.nav.pending_meta =
+                                                Some((id.clone(), MetaAct::Status(Some(st))));
+                                            ui.close_menu();
+                                        }
+                                    }
+                                    if ui
+                                        .selectable_label(row.status.is_none(), "sans statut")
+                                        .clicked()
+                                    {
+                                        cx.nav.pending_meta =
+                                            Some((id.clone(), MetaAct::Status(None)));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Renommer").clicked() {
+                                        self.rename = Some((id.clone(), row.title.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if row.titled && ui.button("Titre d'origine").clicked() {
+                                        cx.nav.pending_meta =
+                                            Some((id.clone(), MetaAct::Rename(String::new())));
+                                        ui.close_menu();
+                                    }
+                                    let pin = if row.pinned {
+                                        "Désépingler"
+                                    } else {
+                                        "Épingler"
+                                    };
+                                    if ui.button(pin).clicked() {
+                                        cx.nav.pending_meta = Some((id.clone(), MetaAct::Pin));
+                                        ui.close_menu();
+                                    }
+                                });
                             }
                             ui.add_space(6.0);
                         }

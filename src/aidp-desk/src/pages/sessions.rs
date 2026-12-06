@@ -49,6 +49,33 @@ pub enum Status {
     Archive,
 }
 
+pub const STATUSES: [Status; 4] = [
+    Status::EnCours,
+    Status::AReprendre,
+    Status::Termine,
+    Status::Archive,
+];
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::EnCours => "en cours",
+            Status::AReprendre => "à reprendre",
+            Status::Termine => "terminé",
+            Status::Archive => "archivé",
+        }
+    }
+}
+
+/// A local metadata edit asked by the sidebar, applied by `side_rows`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaAct {
+    Status(Option<Status>),
+    Pin,
+    /// Empty = back to the original title.
+    Rename(String),
+}
+
 /// An unknown `status` value (newer/older desk) reads as none instead of failing the whole file.
 fn lenient_status<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Status>, D::Error> {
     let v = Option::<serde_json::Value>::deserialize(d)?;
@@ -196,6 +223,12 @@ pub struct SideRow {
     pub active: bool,
     /// What a click asks the Sessions page to do.
     pub open: SessionRequest,
+    /// Session id the local metadata hangs on (none for a PC terminal).
+    pub id: Option<String>,
+    pub pinned: bool,
+    pub status: Option<Status>,
+    /// A custom title is set.
+    pub titled: bool,
 }
 
 /// Closed sessions kept in the sidebar list (newest first).
@@ -232,6 +265,12 @@ fn side_rows_of(
                 meta: meta.to_string(),
                 active: t.active,
                 open: SessionRequest::Tab(t.tab_id),
+                id: sid.map(str::to_string),
+                pinned: sid.and_then(|s| metas.get(s)).is_some_and(|m| m.pinned),
+                status: sid.and_then(|s| effective_status(s, metas, running, daemon)),
+                titled: sid
+                    .and_then(|s| metas.get(s))
+                    .is_some_and(|m| m.title.is_some()),
             }
         })
         .collect();
@@ -269,10 +308,16 @@ fn side_rows_of(
                 id: s.id.clone(),
                 title: title_of(s, metas),
             },
+            id: Some(s.id.clone()),
+            pinned: metas.get(&s.id).is_some_and(|m| m.pinned),
+            status: st,
+            titled: metas.get(&s.id).is_some_and(|m| m.title.is_some()),
         });
     }
     rows
 }
+
+type MetaEdit = Box<dyn FnOnce(&mut Meta)>;
 
 /// « Nouvelle session » dialog state.
 struct Dlg {
@@ -607,6 +652,16 @@ impl SessionsPage {
         self.term.init(cx);
         self.term.sync_remote_tabs(cx);
         let q = self.sync(cx);
+        if let Some((id, act)) = cx.nav.pending_meta.take() {
+            let f: MetaEdit = match act {
+                MetaAct::Status(st) => Box::new(move |m| m.status = st),
+                MetaAct::Pin => Box::new(|m| m.pinned = !m.pinned),
+                MetaAct::Rename(t) => Box::new(move |m| {
+                    m.title = Some(t.trim().to_string()).filter(|t| !t.is_empty())
+                }),
+            };
+            self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, f));
+        }
         let sessions = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
         let metas = self.metas.take().unwrap_or_default();
         self.side = side_rows_of(
