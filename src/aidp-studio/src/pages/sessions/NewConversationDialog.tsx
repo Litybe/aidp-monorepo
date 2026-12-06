@@ -10,6 +10,7 @@ import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
 import { minRemaining, percentLabel } from '../../lib/quotas'
+import { useGeneral } from '../settings/queries'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
@@ -62,12 +63,14 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const projects = useProjects()
   const providers = useProviders()
   const repos = useGithubRepos()
+  const general = useGeneral()
   const [projectId, setProjectId] = useState(last.projectId ?? '')
-  const [providerId, setProviderId] = useState(last.providerId ?? '')
+  // undefined until the user (or a remembered launch) picks: then hermes, when configured, is the start.
+  const [providerId, setProviderId] = useState<string | undefined>(last.providerId)
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
   const [tier, setTier] = useState(last.tier ?? '')
-  const [mode, setMode] = useState<PermissionMode>(last.mode ?? 'auto')
+  const [mode, setMode] = useState<PermissionMode | undefined>(last.mode)
   const [prompt, setPrompt] = useState('')
   const [queued, setQueued] = useState(false)
   const [worktree, setWorktree] = useState(last.worktree ?? true)
@@ -80,14 +83,24 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
   const hermes = usable.find((candidate) => candidate.id === 'hermes')
-  const provider = usable.find((candidate) => candidate.id === (providerId || hermes?.id || providers.data?.default))
+  const wantedProvider = providerId ?? hermes?.id ?? ''
+  // Only an explicit, usable choice pins the launch; "Par défaut" leaves the routing to the daemon.
+  const pickedProvider = usable.some((candidate) => candidate.id === wantedProvider) ? wantedProvider : ''
+  const provider = usable.find((candidate) => candidate.id === (pickedProvider || providers.data?.default))
+  // A remembered project that no longer exists is dropped.
+  const knownProjects = [...(projects.data ?? []).map((project) => project.id), ...(repos.data ?? []).filter((repo) => !repo.projectId).map((repo) => `g:${repo.nameWithOwner}`)]
+  const projectValue = knownProjects.includes(projectId) ? projectId : ''
   const caps = capabilitiesOf(provider?.runner)
   // Bypass is never offered unless the runner has nothing else (hermes is always autonomous).
   const modes = caps.modes.filter((value) => value !== 'bypass')
   const offered = modes.length > 0 ? modes : caps.modes
-  const effectiveMode = offered.includes(mode) ? mode : (offered[0] ?? 'default')
-  const tiers = providers.data?.tiers ?? Object.keys(provider?.models ?? {})
-  const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (provider?.id ?? providerId))
+  const configuredMode = general.data?.effective.sessions?.default_permission_mode
+  const wantedMode = mode ?? (configuredMode === 'bypassPermissions' ? 'bypass' : (configuredMode as PermissionMode | undefined)) ?? 'auto'
+  const effectiveMode = offered.includes(wantedMode) ? wantedMode : (offered[0] ?? 'default')
+  const modelTiers = Object.keys(provider?.models ?? {})
+  const globalTiers = providers.data?.tiers ?? modelTiers
+  const tiers = modelTiers.length > 0 ? globalTiers.filter((value) => modelTiers.includes(value)) : globalTiers
+  const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === provider?.id)
   const lowest = minRemaining(quota)
   const catalog = useProviderModels(provider?.id).data?.models ?? []
   const chosen = catalog.find((choice) => choice.id === model)
@@ -97,10 +110,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
     retry: false,
     mutationFn: async () => {
       let created: { path: string; branch: string } | null = null
-      let id = projectId
-      let projectPath = (projects.data ?? []).find((project) => project.id === projectId)?.path
-      if (projectId.startsWith('g:')) {
-        const repo = projectId.slice(2)
+      let id = projectValue
+      let projectPath = (projects.data ?? []).find((project) => project.id === projectValue)?.path
+      if (projectValue.startsWith('g:')) {
+        const repo = projectValue.slice(2)
         if (clonedRepo.current?.repo !== repo) {
           setCloning(true)
           try {
@@ -129,14 +142,14 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         origin: { kind: 'studio-chat' },
         autoClose: false,
         permissionMode: effectiveMode,
-        ...(provider ? { provider: provider.id } : {}),
+        ...(pickedProvider ? { provider: pickedProvider } : {}),
         ...(tier && tiers.includes(tier) ? { model: tier } : chosen ? { model: chosen.id } : {}),
         ...(!tier && chosen && chosenEffort ? { effort: chosenEffort } : {}),
         ...(created ? { workspace: { kind: 'path', path: created.path } } : {}),
       })
     },
     onSuccess: (launched) => {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ projectId, providerId: provider?.id, tier, mode: effectiveMode, worktree }))
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ projectId: projectValue, providerId: pickedProvider, tier, mode: effectiveMode, worktree }))
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
@@ -168,7 +181,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       >
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Projet</span>
-          <select className={`${SELECT} min-h-11 w-full`} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+          <select className={`${SELECT} min-h-11 w-full`} value={projectValue} onChange={(event) => setProjectId(event.target.value)}>
             <option value="">—</option>
             <optgroup label="Projets">
               {(projects.data ?? []).map((project) => (
@@ -197,7 +210,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </span>
           <select
             className={`${SELECT} min-h-11 w-full`}
-            value={providerId}
+            value={pickedProvider}
             onChange={(event) => {
               setProviderId(event.target.value)
               setModel('')
@@ -205,7 +218,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               setEffort('')
             }}
           >
-            <option value="">Par défaut{hermes ? ' (hermes)' : providers.data?.default ? ` (${providers.data.default})` : ''}</option>
+            <option value="">Par défaut{providers.data?.default ? ` (${providers.data.default})` : ''}</option>
             {usable.map((candidate) => {
               const reason = candidate.unavailableReason ?? (candidate.cooldownUntil ? `pause jusqu'à ${candidate.cooldownUntil}` : null)
               return (
@@ -315,7 +328,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
             Annuler
           </button>
-          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim() || (worktree && !branch.trim())}>
+          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectValue || !prompt.trim() || (worktree && !branch.trim())}>
             {cloning ? 'Clonage…' : start.isPending ? 'Démarrage…' : 'Démarrer'}
           </button>
         </div>
