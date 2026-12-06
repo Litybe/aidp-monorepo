@@ -13,13 +13,44 @@ const fill = async () => {
   const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
   await screen.findByRole('option', { name: 'Pixelhood' })
   fireEvent.change(select, { target: { value: 'p1' } })
-  fireEvent.change(screen.getByLabelText('Premier message'), { target: { value: 'Salut' } })
-  fireEvent.click(screen.getByLabelText('Nouveau worktree'))
+  fireEvent.change(screen.getByLabelText('Tâche'), { target: { value: 'Salut' } })
   fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
   fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
 }
 
+beforeEach(() => window.localStorage.clear())
+
 describe('NewConversationDialog worktree', () => {
+  it('launches on hermes with the chosen tier, auto mode and a worktree, and remembers the choice', async () => {
+    const calls = mockApi({
+      ...base,
+      'GET /settings/providers': {
+        body: {
+          default: 'claude',
+          tiers: ['low', 'medium', 'high', 'fabulous'],
+          providers: [
+            { id: 'claude', runner: 'claude', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+            { id: 'hermes', runner: 'hermes', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+          ],
+        },
+      },
+      'GET /providers/hermes/models': { body: { models: [] } },
+      'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
+      'POST /sessions': { body: { id: 's9', status: 'running' } },
+    })
+    renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
+    await screen.findByRole('option', { name: 'Pixelhood' })
+    fireEvent.change(select, { target: { value: 'p1' } })
+    fireEvent.change(await screen.findByLabelText('Niveau'), { target: { value: 'high' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review PR' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
+    const body = calls.find((call) => call.path === '/sessions')?.body
+    expect(body).toMatchObject({ projectId: 'p1', provider: 'hermes', model: 'high', permissionMode: 'bypass', prompt: 'Fais la review de la PR #', workspace: { kind: 'path', path: 'C:/p/wt' } })
+    expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p1', providerId: 'hermes', tier: 'high', worktree: true })
+  })
+
   it('creates the worktree, then starts the session in its path', async () => {
     const calls = mockApi({
       ...base,
@@ -52,9 +83,8 @@ describe('NewConversationDialog worktree', () => {
     const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
     await screen.findByRole('option', { name: 'acme/web' })
     fireEvent.change(select, { target: { value: 'g:acme/web' } })
-    fireEvent.change(screen.getByLabelText('Premier message'), { target: { value: 'Salut' } })
-    fireEvent.click(screen.getByLabelText('Nouveau worktree'))
-    fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
+    fireEvent.change(screen.getByLabelText('Tâche'), { target: { value: 'Salut' } })
+      fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     const posts = calls.filter((call) => call.method === 'POST')
