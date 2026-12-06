@@ -83,6 +83,14 @@ struct Harness {
 }
 
 fn harness(name: &str, build: impl FnOnce(Arc<SessionManager>) -> Arc<SessionManager>) -> Harness {
+    harness_with(name, STREAM, build)
+}
+
+fn harness_with(
+    name: &str,
+    stream: &str,
+    build: impl FnOnce(Arc<SessionManager>) -> Arc<SessionManager>,
+) -> Harness {
     let ws = TempWorkspace::new(name);
     let state_dir = ws.child("state");
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -92,7 +100,7 @@ fn harness(name: &str, build: impl FnOnce(Arc<SessionManager>) -> Arc<SessionMan
     let projects = Arc::new(Projects::load(&state_dir));
     let project = projects.add(project_dir.to_str().unwrap());
     let runner: Arc<dyn ProcessRunner> =
-        Arc::new(ScriptedProcessRunner::new().with_spawn_stdout(STREAM.as_bytes().to_vec()));
+        Arc::new(ScriptedProcessRunner::new().with_spawn_stdout(stream.as_bytes().to_vec()));
     let manager = build(SessionManager::load_with_runner(
         &state_dir,
         bus.clone(),
@@ -584,4 +592,31 @@ fn a_queued_auto_launch_is_routed_when_it_starts() {
         .map(|line| line["chosen"].as_str().unwrap())
         .collect();
     assert_eq!(chosen, [ALPHA_PROVIDER_ID, BETA_PROVIDER_ID]);
+}
+
+const SUB_AGENT_STREAM: &str = include_str!("../fixtures/fake_provider/stream_sub_agent.jsonl");
+
+/// The init event carries the capabilities; a sub-agent's events name their parent tool use, the main agent's do not.
+#[test]
+fn session_events_expose_capabilities_and_sub_agent_parents() {
+    let nested = harness_with("session_sub_agent", SUB_AGENT_STREAM, |manager| manager);
+    let (session_id, _) = run_session(&nested);
+    let events = nested.manager.events(&session_id);
+    let init = events
+        .iter()
+        .find(|event| event["subtype"] == "init")
+        .unwrap();
+    assert_eq!(init["slashCommands"], serde_json::json!(["compact"]));
+    assert_eq!(init["skills"], serde_json::json!(["pdf"]));
+    assert_eq!(init["agents"], serde_json::json!(["Explore"]));
+    assert_eq!(init["mcpServers"][0]["status"], "connected");
+    let text = |wanted: &str| {
+        events
+            .iter()
+            .find(|event| event["text"] == wanted)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(text("from the sub-agent")["parentToolUseId"], "toolu_task");
+    assert!(text("from the main agent").get("parentToolUseId").is_none());
 }

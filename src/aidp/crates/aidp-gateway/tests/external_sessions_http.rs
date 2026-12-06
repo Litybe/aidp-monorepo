@@ -144,3 +144,61 @@ fn claude_sessions_json_is_pinned_for_a_fixture_home() {
     }
     handle.stop();
 }
+
+#[test]
+fn provider_session_history_serves_neutral_events() {
+    let home = TempWorkspace::new("hist-home");
+    let state = TempWorkspace::new("hist-state");
+    let project = state.path().join("repo").to_string_lossy().to_string();
+    let body = "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"yo\"}]}}\n";
+    write_transcript(home.path(), &project, "abc", body, OLD_SECONDS);
+    let home_path = home.path().to_string_lossy().to_string();
+    let env = HOME_ENVS.map(|name| (name, Some(home_path.as_str())));
+    let _env = EnvGuard::with(&env);
+    fs::write(state.path().join(".defaults-seeded"), "").unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = serve_on(
+        listener,
+        HttpConfig {
+            state_dir: state.path().to_path_buf(),
+            vault_root: Default::default(),
+            hook_token: "hook-secret".to_string(),
+            ui_token: "ui-secret".to_string(),
+            read_only: false,
+            allowed_origins: vec![],
+        },
+    )
+    .unwrap();
+    ureq::post(&format!("http://127.0.0.1:{port}/api/projects"))
+        .send_json(json!({ "path": project }))
+        .unwrap();
+    let elsewhere = state
+        .path()
+        .join("elsewhere")
+        .to_string_lossy()
+        .replace(char::from(92), "%5C")
+        .replace(':', "%3A")
+        .replace('/', "%2F");
+    let outside = ureq::get(&format!(
+        "http://127.0.0.1:{port}/api/provider-sessions/claude/abc/history?cwd={elsewhere}"
+    ))
+    .call();
+    assert!(matches!(outside, Err(ureq::Error::Status(404, _))));
+    let cwd = project
+        .replace(char::from(92), "%5C")
+        .replace(':', "%3A")
+        .replace('/', "%2F");
+    let reply = get(
+        port,
+        &format!("/api/provider-sessions/claude/abc/history?cwd={cwd}"),
+    );
+    let kinds: Vec<&str> = reply["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["user_message", "text", "turn_end"]);
+    handle.stop();
+}
