@@ -16,6 +16,8 @@ pub const YOLO_FLAG: &str = "--yolo";
 pub const SOURCE_FLAG: &str = "--source";
 pub const SOURCE_TOOL: &str = "tool";
 pub const MODEL_FLAG: &str = "-m";
+/// Tier whose model a launch with no model falls back to when the entry has no catalog.
+pub const DEFAULT_MODEL_TIER: &str = "medium";
 /// Reasoning effort of one run; hermes chat --help lists its levels.
 pub const REASONING_FLAG: &str = "--reasoning";
 pub const HERMES_EFFORTS: [&str; 8] = [
