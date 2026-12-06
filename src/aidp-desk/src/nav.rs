@@ -155,6 +155,8 @@ pub struct Nav {
     pub route: Route,
     back: Vec<Route>,
     pub pending_session: Option<SessionRequest>,
+    /// A pin / rename / manual status edit from the sidebar, for the Sessions page to apply.
+    pub pending_meta: Option<(String, crate::pages::sessions::MetaAct)>,
 }
 
 const MAX_BACK: usize = 32;
@@ -165,6 +167,7 @@ impl Default for Nav {
             route: Route::Home,
             back: Vec::new(),
             pending_session: None,
+            pending_meta: None,
         }
     }
 }
