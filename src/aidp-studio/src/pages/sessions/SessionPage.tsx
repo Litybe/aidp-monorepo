@@ -152,7 +152,7 @@ export default function SessionPage() {
   const lastKind = stream.lines.at(-1)?.kind
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2">
       <header className="flex shrink-0 items-center gap-2">
         <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
           <Icon name="chevronLeft" size={16} />

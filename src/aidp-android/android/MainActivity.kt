@@ -23,9 +23,18 @@ import androidx.core.view.WindowInsetsCompat
 // Android draws the app under the system bars; the webview does not report them as CSS safe areas,
 // so the content view is padded here: status bar, navigation bar, display cutout and keyboard.
 class MainActivity : TauriActivity() {
+  private companion object {
+    const val MAX_SILENT_RESTARTS = 4
+    const val RESTART_DELAY_MS = 150L
+    const val PAUSE_MS = 5000L
+  }
+
   private val main = Handler(Looper.getMainLooper())
   private var recognizer: SpeechRecognizer? = null
   private var web: WebView? = null
+  private var wanted = false
+  private var silentRestarts = 0
+  private var lang = "fr-FR"
 
   // Native dictation for the studio front: window.AidpSpeech.start(lang) / stop(), events back through
   // window.__aidpSpeech({type: partial|final|error|end, ...}). The webview has no Web Speech API.
@@ -33,11 +42,11 @@ class MainActivity : TauriActivity() {
     web = webView
     webView.addJavascriptInterface(object {
       @JavascriptInterface
-      fun start(lang: String) { main.post { startListening(lang) } }
+      fun start(lang: String) { main.post { wanted = true; silentRestarts = 0; startListening(lang) } }
 
-      // Ends the utterance: the recognizer still delivers the final result, then onResults releases it.
+      // Ends the dictation: the recognizer still delivers the final result, then onResults releases it.
       @JavascriptInterface
-      fun stop() { main.post { recognizer?.stopListening() } }
+      fun stop() { main.post { wanted = false; recognizer?.stopListening() ?: emit("type" to "end") } }
     }, "AidpSpeech")
   }
 
@@ -52,15 +61,30 @@ class MainActivity : TauriActivity() {
     recognizer = null
   }
 
+  // The platform recognizer ends on the first pause; dictation continues until the user stops it, so a
+  // finished utterance restarts it. After a few silent rounds in a row it gives up (nobody is talking).
+  private fun resumeOrEnd(heard: Boolean) {
+    stopListening()
+    silentRestarts = if (heard) 0 else silentRestarts + 1
+    if (wanted && silentRestarts < MAX_SILENT_RESTARTS) {
+      main.postDelayed({ if (wanted) startListening(lang) }, RESTART_DELAY_MS)
+    } else {
+      wanted = false
+      emit("type" to "end")
+    }
+  }
+
   private fun startListening(lang: String) {
+    this.lang = lang
     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { granted ->
         if (granted == true) startListening(lang)
-        else { emit("type" to "error", "code" to "not-allowed", "message" to "permission"); emit("type" to "end") }
+        else { wanted = false; emit("type" to "error", "code" to "not-allowed", "message" to "permission"); emit("type" to "end") }
       }
       return
     }
     if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+      wanted = false
       emit("type" to "error", "code" to "unavailable", "message" to "no recognition service")
       emit("type" to "end")
       return
@@ -74,11 +98,14 @@ class MainActivity : TauriActivity() {
 
       override fun onPartialResults(partialResults: Bundle?) { emit("type" to "partial", "text" to text(partialResults)) }
       override fun onResults(results: Bundle?) {
-        emit("type" to "final", "text" to text(results))
-        emit("type" to "end")
-        stopListening()
+        val spoken = text(results)
+        emit("type" to "final", "text" to spoken)
+        resumeOrEnd(spoken.isNotBlank())
       }
       override fun onError(error: Int) {
+        val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+        if (silence) { resumeOrEnd(false); return }
+        wanted = false
         emit("type" to "error", "code" to error, "message" to "speech error $error")
         emit("type" to "end")
         stopListening()
@@ -95,11 +122,15 @@ class MainActivity : TauriActivity() {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, PAUSE_MS)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, PAUSE_MS)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, PAUSE_MS)
       }
     )
   }
 
   override fun onDestroy() {
+    wanted = false
     stopListening()
     super.onDestroy()
   }

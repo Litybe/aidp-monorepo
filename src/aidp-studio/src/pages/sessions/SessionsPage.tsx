@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { lazy, memo, Suspense, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
+import { type ExternalSession, f1Keys, type RemoteSession, useChatSessions, useExternalSessions, useRemoteSessions } from '../../api/f1queries'
+import { useProjects } from '../../api/queries'
 import { apiSend } from '../../api/send'
 import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -10,9 +11,16 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { formatDateTime } from '../../lib/format'
 import { Pill } from '../../components/ui/Pill'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
+import { isLive } from './sessionState'
 
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
 const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
+const ResumeExternalDialog = lazy(() => import('./ResumeExternalDialog'))
+
+/** Most recent PC sessions shown on the phone. */
+const EXTERNAL_LIMIT = 15
+
+const samePath = (left: string, right: string) => left.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === right.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 
 const Row = memo(function Row({ session }: { session: RemoteSession }) {
   const queryClient = useQueryClient()
@@ -64,7 +72,11 @@ export default function SessionsPage() {
   const sessions = useRemoteSessions()
   const [creating, setCreating] = useState(false)
   const [chatting, setChatting] = useState(false)
-  const chats = (useChatSessions().data ?? []).filter((session) => session.origin?.kind === 'studio-chat')
+  const [resuming, setResuming] = useState<{ session: ExternalSession; projectId: string } | null>(null)
+  const projects = useProjects().data ?? []
+  const external = (useExternalSessions().data ?? []).slice(0, EXTERNAL_LIMIT)
+  const daemonSessions = useChatSessions().data
+  const chats = useMemo(() => [...(daemonSessions ?? [])].sort((a, b) => Number(isLive(b.status)) - Number(isLive(a.status))), [daemonSessions])
   const groups = useMemo(() => groupByProject(sessions.data ?? []), [sessions.data])
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -80,7 +92,7 @@ export default function SessionsPage() {
       </PageHeader>
       {chats.length > 0 ? (
         <section aria-label="Conversations" className="space-y-2">
-          <h2 className="text-sm font-semibold text-ink">Conversations</h2>
+          <h2 className="text-sm font-semibold text-ink">Sessions du daemon</h2>
           <ul className="space-y-2">
             {chats.map((chat) => (
               <li key={chat.id}>
@@ -91,6 +103,32 @@ export default function SessionsPage() {
                 </Link>
               </li>
             ))}
+          </ul>
+        </section>
+      ) : null}
+      {external.length > 0 ? (
+        <section aria-label="Sessions du PC" className="space-y-2">
+          <h2 className="text-sm font-semibold text-ink">Sessions du PC</h2>
+          <ul className="space-y-2">
+            {external.map((entry) => {
+              const project = projects.find((candidate) => samePath(candidate.path, entry.cwd))
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    disabled={!project}
+                    title={project ? undefined : 'Dossier hors des projets enregistrés'}
+                    className="flex min-h-11 w-full flex-col items-start gap-0.5 rounded-card border border-line bg-card px-3 py-2 text-left disabled:opacity-50"
+                    onClick={() => project && setResuming({ session: entry, projectId: project.id })}
+                  >
+                    <span className="w-full truncate font-medium text-ink">{entry.firstPrompt || entry.id}</span>
+                    <span className="text-xs text-ink-faint">
+                      {project?.name ?? entry.cwd} · {formatDateTime(entry.modified)}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </section>
       ) : null}
@@ -107,6 +145,11 @@ export default function SessionsPage() {
           </ul>
         </section>
       ))}
+      {resuming ? (
+        <Suspense fallback={null}>
+          <ResumeExternalDialog session={resuming.session} projectId={resuming.projectId} onClose={() => setResuming(null)} />
+        </Suspense>
+      ) : null}
       {chatting ? (
         <Suspense fallback={null}>
           <NewConversationDialog onClose={() => setChatting(false)} />

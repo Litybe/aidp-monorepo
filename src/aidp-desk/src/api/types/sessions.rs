@@ -37,6 +37,7 @@ pub struct SessionRow {
     pub target: Option<String>,
     pub template_id: Option<String>,
     pub model: Option<String>,
+    pub provider: Option<String>,
     pub cwd: Option<String>,
     pub provider_session_id: Option<String>,
     pub claude_session_id: Option<String>,
