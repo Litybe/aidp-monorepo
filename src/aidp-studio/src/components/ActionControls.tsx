@@ -22,14 +22,16 @@ interface ActionButtonProps {
   disabled?: boolean
   tone?: Tone
   icon?: IconName
+  /** A square icon button (label as its accessible name); the confirmation wraps to its own row. */
+  iconOnly?: boolean
 }
 
 /** A daemon action button; with `confirm`, the click first shows the question inline. */
-export const ActionButton = memo(function ActionButton({ label, onRun, confirm, disabled = false, tone = 'neutral', icon }: ActionButtonProps) {
+export const ActionButton = memo(function ActionButton({ label, onRun, confirm, disabled = false, tone = 'neutral', icon, iconOnly = false }: ActionButtonProps) {
   const [asking, setAsking] = useState(false)
   if (asking && confirm) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-amber-900/60 bg-amber-950/30 px-2 py-1 text-xs text-amber-200" role="alert">
+      <span className={`${iconOnly ? 'order-last basis-full ' : ''}inline-flex flex-wrap items-center gap-1.5 rounded-md border border-amber-900/60 bg-amber-950/30 px-2 py-1 text-xs text-amber-200`} role="alert">
         {confirm}
         <button
           type="button"
@@ -48,9 +50,16 @@ export const ActionButton = memo(function ActionButton({ label, onRun, confirm, 
     )
   }
   return (
-    <button type="button" className={TONES[tone]} disabled={disabled} onClick={() => (confirm ? setAsking(true) : onRun())}>
-      {icon ? <Icon name={icon} size={12} /> : null}
-      {label}
+    <button
+      type="button"
+      className={iconOnly ? `${TONES[tone]} size-11 shrink-0 px-0` : TONES[tone]}
+      disabled={disabled}
+      aria-label={iconOnly ? label : undefined}
+      title={iconOnly ? label : undefined}
+      onClick={() => (confirm ? setAsking(true) : onRun())}
+    >
+      {icon ? <Icon name={icon} size={iconOnly ? 20 : 12} /> : null}
+      {iconOnly ? null : label}
     </button>
   )
 })

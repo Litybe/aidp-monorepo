@@ -1,0 +1,141 @@
+import { Link } from '@tanstack/react-router'
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { useChatSessions, useRemoteSessions } from '../../api/f1queries'
+import { useProjects } from '../../api/queries'
+import { BUTTON, BUTTON_PRIMARY, SELECT } from '../../components/ui/classes'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Icon } from '../../components/ui/Icon'
+import { Pill } from '../../components/ui/Pill'
+import { formatDateTime } from '../../lib/format'
+import { buildSessionList, type Bucket, type SessionItem } from './sessionList'
+import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
+
+const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
+const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
+
+type Filter = 'active' | 'input' | 'done'
+const FILTERS: { key: Filter; label: string; buckets: Bucket[]; empty: string }[] = [
+  { key: 'active', label: 'Actives', buckets: ['input', 'active'], empty: 'Aucune session en cours.' },
+  { key: 'input', label: 'À répondre', buckets: ['input'], empty: 'Rien à répondre.' },
+  { key: 'done', label: 'Terminées', buckets: ['done'], empty: 'Aucune session terminée.' },
+]
+const DONE_CAP = 30
+const ROW = 'flex flex-col gap-1 rounded-card border border-line bg-card px-3 py-2.5'
+
+function Row({ item }: { item: SessionItem }) {
+  if (item.kind === 'remote') {
+    const { remote } = item
+    return (
+      <li className={ROW}>
+        <span className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 truncate font-medium text-ink">{remote.name}</span>
+          <RemoteStatusPill status={remote.status} />
+        </span>
+        <span className="text-xs text-ink-faint">{[item.projectName, remote.startedAt ? formatDateTime(remote.startedAt) : ''].filter(Boolean).join(' · ')}</span>
+        {remote.status === 'failed' && remote.error ? <span className="text-xs text-rose-400">{remote.error}</span> : null}
+        {remote.url && /^https?:\/\//i.test(remote.url) ? (
+          <span className="flex justify-end">
+            <a href={remote.url} target="_blank" rel="noreferrer" className={`${BUTTON_PRIMARY} min-h-11 px-4 text-sm`}>
+              Ouvrir
+            </a>
+          </span>
+        ) : null}
+      </li>
+    )
+  }
+  const { chat } = item
+  return (
+    <li>
+      <Link to="/sessions/$id" params={{ id: item.id }} className={`${ROW} min-h-14 justify-center`}>
+        <span className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 truncate font-medium text-ink">{chat.title || chat.prompt || item.id}</span>
+          {chat.provider ? <Pill tone="muted">{chat.provider}</Pill> : null}
+          <SessionStatusPill status={chat.status} />
+        </span>
+        {item.projectName ? <span className="text-xs text-ink-faint">{item.projectName}</span> : null}
+      </Link>
+    </li>
+  )
+}
+
+/** Phone Sessions home: studio conversations and Remote Control sessions in one flat list (Actives, À répondre, Terminées), nothing else. */
+export function MobileSessionList() {
+  const sessions = useRemoteSessions()
+  const projects = useProjects().data
+  const chatList = useChatSessions().data
+  const [creating, setCreating] = useState(false)
+  const [chatting, setChatting] = useState(false)
+  const [filter, setFilter] = useState<Filter>('active')
+  const [project, setProject] = useState('')
+  const items = useMemo(() => {
+    const names = new Map((projects ?? []).map((p) => [p.id, p.name]))
+    const chats = (chatList ?? []).filter((session) => session.origin?.kind === 'studio-chat')
+    return buildSessionList(chats, sessions.data ?? [], names)
+  }, [chatList, sessions.data, projects])
+  const projectOptions = useMemo(() => [...new Map(items.filter((item) => item.projectId).map((item) => [item.projectId, item.projectName])).entries()], [items])
+  const inProject = items.filter((item) => !project || item.projectId === project)
+  const current = FILTERS.find((f) => f.key === filter) ?? FILTERS[0]!
+  const count = (buckets: Bucket[]) => inProject.filter((item) => buckets.includes(item.bucket)).length
+  const shown = inProject.filter((item) => current.buckets.includes(item.bucket)).slice(0, filter === 'done' ? DONE_CAP : undefined)
+  return (
+    <div className="space-y-3">
+      <header className="flex items-center gap-2">
+        <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight text-ink">Sessions</h1>
+        <button type="button" className={`${BUTTON} size-11 px-0`} aria-label="Nouvelle conversation" title="Nouvelle conversation" onClick={() => setChatting(true)}>
+          <Icon name="chat" size={20} />
+        </button>
+        <button type="button" className={`${BUTTON_PRIMARY} size-11 px-0`} aria-label="Nouvelle session" title="Nouvelle session" onClick={() => setCreating(true)}>
+          <Icon name="plus" size={20} />
+        </button>
+      </header>
+      <div className="flex flex-wrap items-center gap-2">
+        {FILTERS.map((f) => {
+          const n = count(f.buckets)
+          const on = f.key === filter
+          const warn = f.key === 'input' && n > 0 && !on
+          return (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={on}
+              className={`${on ? BUTTON_PRIMARY : BUTTON} min-h-11 flex-1 px-3 text-sm ${warn ? 'border-amber-900 bg-amber-950/50 text-amber-300' : ''}`}
+              onClick={() => setFilter(f.key)}
+            >
+              {f.label} ({n})
+            </button>
+          )
+        })}
+        {projectOptions.length > 1 ? (
+          <select aria-label="Projet" className={`${SELECT} min-h-11 w-full text-base`} value={project} onChange={(event) => setProject(event.target.value)}>
+            <option value="">Tous les projets</option>
+            {projectOptions.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </div>
+      {sessions.isError ? <p className="text-rose-400">Sessions illisibles : {sessions.error.message}</p> : null}
+      {sessions.isPending ? <p className="text-ink-faint">Chargement…</p> : null}
+      {!sessions.isPending && shown.length === 0 ? <EmptyState icon="sparkles" title={current.empty} hint={filter === 'active' ? 'Démarrez-en une avec le bouton +.' : undefined} /> : null}
+      {shown.length > 0 ? (
+        <ul className="space-y-2">
+          {shown.map((item) => (
+            <Row key={item.id} item={item} />
+          ))}
+        </ul>
+      ) : null}
+      {chatting ? (
+        <Suspense fallback={null}>
+          <NewConversationDialog onClose={() => setChatting(false)} />
+        </Suspense>
+      ) : null}
+      {creating ? (
+        <Suspense fallback={null}>
+          <NewSessionDialog onClose={() => setCreating(false)} />
+        </Suspense>
+      ) : null}
+    </div>
+  )
+}

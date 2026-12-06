@@ -38,6 +38,9 @@ pub struct ProviderSession {
     pub entrypoint: String,
     pub cost_usd: Option<f64>,
     pub model: Option<String>,
+    /// Daemon session of a Studio/phone chat (headless: no interactive transcript to resume).
+    #[serde(skip)]
+    pub daemon_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,12 +305,7 @@ fn side_rows_of(
                 s.provider.clone()
             },
             active: false,
-            open: SessionRequest::Resume {
-                cwd: clean_cwd(&s.cwd).to_string(),
-                provider: s.provider.clone(),
-                id: s.id.clone(),
-                title: title_of(s, metas),
-            },
+            open: resume_request(s, title_of(s, metas)),
             id: Some(s.id.clone()),
             pinned: metas.get(&s.id).is_some_and(|m| m.pinned),
             status: st,
@@ -315,6 +313,30 @@ fn side_rows_of(
         });
     }
     rows
+}
+
+/// A click on a closed session: a Studio/phone chat is replayed from the daemon, any other is resumed in a PTY.
+fn resume_request(s: &ProviderSession, title: String) -> SessionRequest {
+    let (cwd, provider, id) = (
+        clean_cwd(&s.cwd).to_string(),
+        s.provider.clone(),
+        s.id.clone(),
+    );
+    match &s.daemon_id {
+        Some(daemon) => SessionRequest::Follow {
+            cwd,
+            provider,
+            id,
+            daemon: daemon.clone(),
+            title,
+        },
+        None => SessionRequest::Resume {
+            cwd,
+            provider,
+            id,
+            title,
+        },
+    }
 }
 
 type MetaEdit = Box<dyn FnOnce(&mut Meta)>;
@@ -503,6 +525,7 @@ fn with_studio_chats(files: &[ProviderSession], rows: &[SessionRow]) -> Vec<Prov
                 .unwrap_or_default(),
             entrypoint: STUDIO_CHAT.to_string(),
             model: row.model.clone(),
+            daemon_id: Some(row.id.clone()),
             ..ProviderSession::default()
         })
     });
@@ -1120,6 +1143,26 @@ mod tests {
         assert_eq!(merged[0].entrypoint, STUDIO_CHAT);
         assert_eq!(merged[0].provider, CLAUDE_PROVIDER);
         assert_eq!(merged[1].provider, "gemini");
+    }
+
+    #[test]
+    fn a_studio_chat_opens_as_a_daemon_replay_not_a_pty_resume() {
+        let mut row = chat("phone", STUDIO_CHAT, Some("hermes-claude"));
+        row.id = "daemon-1".into();
+        let merged = with_studio_chats(&[], &[row]);
+        let chat_req = resume_request(&merged[0], "t".into());
+        assert_eq!(
+            chat_req,
+            SessionRequest::Follow {
+                cwd: "D:/game".into(),
+                provider: "hermes-claude".into(),
+                id: "phone".into(),
+                daemon: "daemon-1".into(),
+                title: "t".into(),
+            }
+        );
+        let on_disk = resume_request(&s("a", "D:/p", "x", "2026"), "t".into());
+        assert!(matches!(on_disk, SessionRequest::Resume { .. }));
     }
 
     fn s(id: &str, cwd: &str, prompt: &str, modified: &str) -> ProviderSession {

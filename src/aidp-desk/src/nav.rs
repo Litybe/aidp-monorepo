@@ -143,6 +143,16 @@ pub enum SessionRequest {
         id: String,
         title: String,
     },
+    /// A headless Studio/phone chat: its graphic view replays and follows daemon session `daemon` (a PTY resume of a
+    /// headless session may be refused by the CLI, and the session may still be running).
+    Follow {
+        cwd: String,
+        /// Provider that owns the session; empty = Claude.
+        provider: String,
+        id: String,
+        daemon: String,
+        title: String,
+    },
     /// A Claude tab opened at once, started when daemon action `action` answers with the worktree `path`.
     ClaudePending { action: String, title: String },
     /// An open tab to bring forward.

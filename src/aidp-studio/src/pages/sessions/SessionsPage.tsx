@@ -12,6 +12,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { Pill } from '../../components/ui/Pill'
 import { formatDateTime } from '../../lib/format'
 import { useIsMobile } from '../../lib/media'
+import { MobileSessionList } from './MobileSessionList'
 import { SessionConversation } from './SessionPage'
 import { TerminalPane } from './TerminalPane'
 import { RemoteStatusPill, SessionStatusPill } from './SessionStatus'
@@ -95,8 +96,13 @@ function visibleSlice(openIds: string[], activeId: string | null, layout: Sessio
   return openIds.slice(start, start + count)
 }
 
-/** Claude Code Remote Control + multi-pane interactive conversations, synced with AIDP Desk. */
+/** A phone gets a plain list; the multi-pane workspace is for larger screens. */
 export default function SessionsPage() {
+  return useIsMobile() ? <MobileSessionList /> : <SessionsWorkspace />
+}
+
+/** Claude Code Remote Control + multi-pane interactive conversations, synced with AIDP Desk. */
+function SessionsWorkspace() {
   const mobile = useIsMobile()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
