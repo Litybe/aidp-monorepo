@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
 import { linesOfEvent } from '../issue/stream'
 import SessionPage, { permissionOf } from './SessionPage'
+import { buildSessionList } from './sessionList'
 import SessionsPage from './SessionsPage'
 import { SessionStatusPill } from './SessionStatus'
 import { isFinal, isLive } from './sessionState'
@@ -46,32 +47,73 @@ const session = (over: Partial<SessionInfo>): SessionInfo => ({ id: 's1', status
 const remote = (over: Partial<RemoteSession>): RemoteSession => ({ id: 'r1', projectId: 'p1', projectName: 'Pixelhood', cwd: 'C:/p', name: 'Alpha', status: 'running', url: 'https://claude.ai/code/x', ...over })
 
 describe('SessionsPage', () => {
-  it('groups remote sessions by project, links only those with a url, and stops one', async () => {
-    const calls = mockApi({
+  it('lists active sessions first, filters by status and project, links only those with a url, with no stop button', async () => {
+    mockApi({
       'GET /remote-sessions': {
         body: [
-          remote({ id: 'r1', name: 'Alpha' }),
+          remote({ id: 'r1', name: 'Alpha', startedAt: '2026-11-06T10:00:00Z' }),
           { ...remote({ id: 'r2', name: 'Beta', projectId: 'p2', projectName: 'Autre', status: 'failed', error: 'boom' }), url: undefined },
-          remote({ id: 'r3', name: 'Gamma' }),
+          remote({ id: 'r3', name: 'Gamma', startedAt: '2026-11-06T11:00:00Z' }),
         ],
       },
-      'DELETE /remote-sessions/r1': { body: {} },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    const first = await screen.findByRole('region', { name: 'Pixelhood' })
-    expect(within(first).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringContaining('Alpha'), expect.stringContaining('Gamma')])
-    expect(within(first).getAllByRole('link', { name: 'Ouvrir' })[0]).toHaveAttribute('href', 'https://claude.ai/code/x')
-    const other = screen.getByRole('region', { name: 'Autre' })
-    expect(within(other).queryByRole('link', { name: 'Ouvrir' })).toBeNull()
-    expect(within(other).getByText('boom')).toBeInTheDocument()
-    fireEvent.click(within(first).getAllByRole('button', { name: 'Arrêter' })[0] as HTMLElement)
-    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE' && call.path === '/remote-sessions/r1')).toBe(true))
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringContaining('Gamma'), expect.stringContaining('Alpha')])
+    expect(screen.getAllByRole('link', { name: 'Ouvrir' })[0]).toHaveAttribute('href', 'https://claude.ai/code/x')
+    expect(screen.getByRole('button', { name: 'Actives (2)' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Arrêter' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Terminées (1)' }))
+    expect(screen.getByText('boom')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Ouvrir' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Projet'), { target: { value: 'p1' } })
+    expect(screen.getByText('Aucune session terminée.')).toBeInTheDocument()
+  })
+
+  it('shows studio conversations by status (30 newest plus running and waiting ones, deduplicated), project named from the projects list', async () => {
+    const question = session({ id: 'c2', title: 'Question', status: 'running', projectId: 'p1', origin: { kind: 'studio-chat' }, pendingQuestion: { toolUseId: 't', questions: [] } })
+    mockApi({
+      'GET /remote-sessions': { body: [] },
+      'GET /projects': { body: [project] },
+      'GET /sessions?limit=30': { body: [session({ id: 'c1', title: 'Finie', status: 'done', projectId: 'p1', origin: { kind: 'studio-chat' } }), question] },
+      'GET /sessions?status=running': { body: [question] },
+      'GET /sessions?status=waiting_user': { body: [session({ id: 'c3', title: 'Ancienne', status: 'waiting_user', projectId: 'p1', origin: { kind: 'studio-chat' } })] },
+    })
+    renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
+    expect(await screen.findByRole('link', { name: /Question/ })).toHaveTextContent('Pixelhood')
+    expect(screen.queryByText('Finie')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'À répondre (2)' }))
+    expect(screen.getByText('Question')).toBeInTheDocument()
+    expect(screen.getByText('Ancienne')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Terminées (1)' }))
+    expect(screen.getByText('Finie')).toBeInTheDocument()
   })
 
   it('shows the empty state', async () => {
     mockApi({ 'GET /remote-sessions': { body: [] } })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
-    expect(await screen.findByText('Aucune session Remote Control.')).toBeInTheDocument()
+    expect(await screen.findByText('Aucune session en cours.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'À répondre (0)' }))
+    expect(screen.getByText('Rien à répondre.')).toBeInTheDocument()
+  })
+})
+
+describe('buildSessionList', () => {
+  it('buckets by status and orders input, active, done, newest first', () => {
+    const names = new Map([['p1', 'Pixelhood']])
+    const items = buildSessionList(
+      [
+        session({ id: 'old', status: 'running', startedAt: '2026-11-06T09:00:00Z', projectId: 'p1' }),
+        session({ id: 'new', status: 'queued', startedAt: '2026-11-06T12:00:00Z' }),
+        session({ id: 'ask', status: 'waiting_user', startedAt: '2026-11-06T08:00:00Z' }),
+        session({ id: 'pend', status: 'running', startedAt: '2026-11-06T07:00:00Z', pendingQuestion: { toolUseId: 't', questions: [] } }),
+        session({ id: 'end', status: 'orphaned', startedAt: '2026-11-06T13:00:00Z' }),
+      ],
+      [remote({ id: 'rx', status: 'exited', startedAt: '2026-11-06T14:00:00Z' }), remote({ id: 'rs', status: 'starting', startedAt: '2026-11-06T11:00:00Z' })],
+      names,
+    )
+    expect(items.map((item) => `${item.id}:${item.bucket}`)).toEqual(['ask:input', 'pend:input', 'new:active', 'rs:active', 'old:active', 'rx:done', 'end:done'])
+    expect(items.find((item) => item.id === 'old')?.projectName).toBe('Pixelhood')
   })
 })
 
