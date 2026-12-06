@@ -10,7 +10,6 @@ import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { Pill } from '../../components/ui/Pill'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
@@ -18,6 +17,7 @@ import { useDaemonTerminals } from '../../api/terminals'
 import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
+import { AgentInfo, ToolLine } from './SessionDetails'
 import { SessionStatusPill } from './SessionStatus'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -65,7 +65,7 @@ const Message = memo(function Message({ line }: { line: StreamLine }) {
         </li>
       )
     case 'tool':
-      return <li className="truncate font-mono text-xs text-accent">{`› ${line.text}`}</li>
+      return line.tool ? <ToolLine line={line} tool={line.tool} /> : <li className="truncate font-mono text-xs text-accent">{`› ${line.text}`}</li>
     case 'question':
       return <li className="text-xs text-amber-300">{`? ${line.text}`}</li>
     default:
@@ -184,11 +184,6 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
-        {session.provider ? (
-          <span className="max-sm:hidden">
-            <Pill tone="muted">{session.provider}</Pill>
-          </span>
-        ) : null}
         <SessionStatusPill status={session.status} />
         {busy ? (
           <button type="button" className={iconButton} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
@@ -217,6 +212,7 @@ export function SessionConversation({
           </button>
         ) : null}
       </header>
+      <AgentInfo session={session} stream={stream} />
       {session.workspace?.kind === 'path' ? (
         <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
           Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}

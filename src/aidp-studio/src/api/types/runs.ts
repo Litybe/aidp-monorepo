@@ -78,6 +78,10 @@ export interface SessionInfo {
   target?: string
   lastText?: string
   provider?: string | null
+  /** Reasoning effort asked at launch (rarely set). */
+  effort?: string | null
+  /** Context fill of the main agent's latest message; the daemon only fills it for Claude-stream providers (claude, free). */
+  context?: { tokens: number; window: number; percent: number; compactions?: number } | null
   origin?: { kind: string } | null
   workspace?: { kind: string; path: string; branch?: string | null } | null
   pendingQuestion?: { toolUseId: string; questions: AskQuestion[] } | null
@@ -85,10 +89,30 @@ export interface SessionInfo {
 
 export type StreamLineKind = 'user' | 'text' | 'tool' | 'question' | 'result' | 'done'
 
+/** `skill`: a skill loaded (`Skill`, `skill_view`, or a read of `skills/<name>/SKILL.md`); `agent`: a sub-agent started (`Task`, `Agent`, `delegate_task`). */
+export type ToolRole = 'tool' | 'skill' | 'agent'
+
+/** One tool call and, once the daemon has relayed it, its result. */
+export interface ToolCall {
+  /** `toolUseId`, to pair the result. */
+  id?: string | undefined
+  name: string
+  role: ToolRole
+  /** Skill name, or sub-agent type / model / description; empty for a plain tool. */
+  label: string
+  /** The input as readable JSON, cut. */
+  inputText: string
+  result?: { text: string; isError: boolean } | undefined
+}
+
 export interface StreamLine {
   id: number
   kind: StreamLineKind
   text: string
+  /** The call behind a `tool` line. */
+  tool?: ToolCall | undefined
+  /** Tool use that started the sub-agent this line comes from. */
+  parent?: string | undefined
   /** Epoch ms of the event (daemon `ts`, else the time the browser received it). */
   at?: number
   /** The checklist of a `TodoWrite` call. */

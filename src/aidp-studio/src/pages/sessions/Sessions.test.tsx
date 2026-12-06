@@ -3,9 +3,10 @@ import type { RemoteSession } from '../../api/f1queries'
 import { clearToken, setToken } from '../../api/auth'
 import type { AskQuestion, SessionInfo } from '../../api/types'
 import { mockApi, renderPage } from '../../test/harness'
-import { linesOfEvent } from '../issue/stream'
+import { describeTool, linesOfEvent, modelOfEvent, resultOfEvent, StreamBuffer } from '../issue/stream'
 import SessionPage, { permissionOf } from './SessionPage'
 import { buildSessionList } from './sessionList'
+import { contextLabel, formatTokens } from './SessionDetails'
 import SessionsPage from './SessionsPage'
 import { SessionStatusPill } from './SessionStatus'
 import { isFinal, isLive } from './sessionState'
@@ -30,6 +31,49 @@ describe('daemon session events', () => {
   it('keeps a long answer whole where a feed line is cut', () => {
     const text = 'a'.repeat(3000)
     expect(linesOfEvent(recorded({ kind: 'text', text }))[0]?.text).toHaveLength(3000)
+  })
+})
+
+describe('tool calls, skills, sub-agents, model and context', () => {
+  it('tells skills and sub-agents from plain tools, whichever provider names them', () => {
+    expect(describeTool('Skill', { skill: 'unity-csharp-dev' })).toEqual({ role: 'skill', label: 'unity-csharp-dev' })
+    expect(describeTool('skill_view', { name: 'merge-review' })).toEqual({ role: 'skill', label: 'merge-review' })
+    expect(describeTool('read_file', { Path: 'C:\\Users\\x\\.claude\\skills\\unity-csharp-dev\\SKILL.md' })).toEqual({ role: 'skill', label: 'unity-csharp-dev' })
+    expect(describeTool('Write', { file_path: 'a/skills/x/SKILL.md' }).role).toBe('tool')
+    expect(describeTool('Read', { file_path: 'src/a.ts' }).role).toBe('tool')
+    expect(describeTool('Task', { subagent_type: 'Explore', model: 'haiku', description: 'Find the page', prompt: 'long' })).toEqual({ role: 'agent', label: 'Explore · haiku · Find the page' })
+    expect(describeTool('delegate_task', { tasks: [{ goal: 'Diagnose the lock', context: 'x' }, { goal: 'b' }] })).toEqual({ role: 'agent', label: 'Diagnose the lock · (+1)' })
+  })
+
+  it('builds a collapsed line with the call, then pairs the result by tool use id', () => {
+    const [line] = linesOfEvent(recorded({ kind: 'tool_use', toolUseId: 't1', name: 'Bash', input: { command: 'ls' }, parentToolUseId: 'p1' }))
+    expect(line).toMatchObject({ kind: 'tool', text: 'Bash · ls', parent: 'p1', tool: { id: 't1', name: 'Bash', role: 'tool' } })
+    expect(line?.tool?.inputText).toContain('"command": "ls"')
+    const skill = linesOfEvent(recorded({ kind: 'tool_use', toolUseId: 't2', name: 'Skill', input: { skill: 'x' } }))[0]
+    expect(skill?.text).toBe('Skill · x')
+    const buffer = new StreamBuffer()
+    buffer.push([line as NonNullable<typeof line>, skill as NonNullable<typeof skill>])
+    const done = resultOfEvent(recorded({ kind: 'tool_result', toolUseId: 't1', content: 'file.txt', isError: false }))
+    expect(done).toEqual({ id: 't1', result: { text: 'file.txt', isError: false } })
+    expect(buffer.attach('t1', done?.result as NonNullable<typeof done>['result'])).toBe(true)
+    expect(buffer.attach('gone', { text: '', isError: false })).toBe(false)
+    expect(buffer.snapshot().map((l) => l.tool?.result?.text)).toEqual(['file.txt', undefined])
+    expect(resultOfEvent(recorded({ kind: 'tool_result', toolUseId: 't', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }], isError: true }))?.result).toEqual({ text: 'a\nb', isError: true })
+    expect(resultOfEvent(recorded({ kind: 'text', text: 'x' }))).toBeNull()
+  })
+
+  it('reads the model from the init event only', () => {
+    expect(modelOfEvent(recorded({ kind: 'system', subtype: 'init', model: 'claude-sonnet-5-5' }))).toBe('claude-sonnet-5-5')
+    expect(modelOfEvent(recorded({ kind: 'system', subtype: 'init', model: null }))).toBeNull()
+    expect(modelOfEvent(recorded({ kind: 'system', subtype: 'hook_started', model: 'x' }))).toBeNull()
+  })
+
+  it('formats the context fill, and shows the tokens alone without a window', () => {
+    expect(formatTokens(950)).toBe('950')
+    expect(formatTokens(62842)).toBe('62,8 k')
+    expect(formatTokens(200000)).toBe('200 k')
+    expect(contextLabel({ tokens: 62842, window: 200000, percent: 31.4 })).toEqual({ text: '62,8 k / 200 k (31 %)', percent: 31 })
+    expect(contextLabel({ tokens: 62842, window: 0, percent: 0 })).toEqual({ text: '62,8 k tokens', percent: null })
   })
 })
 
@@ -312,6 +356,22 @@ describe('SessionPage', () => {
     expect(calls.some((call) => call.path === '/sessions/s1/interrupt')).toBe(true)
     emit(recorded({ kind: 'turn_end', result: 'Bonjour !', isError: false }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Interrompre' })).toBeNull())
+  })
+
+  it('shows the main agent line and expands a tool call to its input and result', async () => {
+    open(session({ provider: 'claude', effort: 'high', context: { tokens: 62842, window: 200000, percent: 31.4 } }))
+    await waitFor(() => expect(streamHeaders).not.toBeNull())
+    emit(recorded({ kind: 'system', subtype: 'init', model: 'claude-sonnet-5-5' }))
+    emit(recorded({ kind: 'tool_use', toolUseId: 't1', name: 'Bash', input: { command: 'ls -la' } }))
+    emit(recorded({ kind: 'tool_use', toolUseId: 't2', name: 'Skill', input: { skill: 'unity-csharp-dev' } }))
+    emit(recorded({ kind: 'tool_result', toolUseId: 't1', content: 'total 0', isError: false }))
+    expect(await screen.findByText('claude · claude-sonnet-5-5 · high')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Contexte utilisé' })).toHaveAttribute('aria-valuenow', '31')
+    expect(screen.getByText('Skill')).toBeInTheDocument()
+    expect(screen.queryByText('total 0')).toBeNull()
+    const summary = (await screen.findByText('Bash · ls -la')).closest('summary') as HTMLElement
+    fireEvent.click(summary)
+    expect(await screen.findByText('total 0')).toBeInTheDocument()
   })
 
   it('ends a live session after a confirmation, and offers nothing once it is over', async () => {
