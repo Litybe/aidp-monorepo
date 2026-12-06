@@ -14,8 +14,8 @@ use aidp_core::process_runner::ProcessRunner;
 use crate::hermes_launch::{unenforced_restrictions, validate_launch};
 use crate::hermes_program::hermes_program;
 use crate::models::constants::hermes_launch::{
-    DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG, REASONING_FLAG,
-    RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
+    DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
+    REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
@@ -52,6 +52,21 @@ impl HermesProvider {
     fn provider_env(&self) -> Result<BTreeMap<String, String>, AgentError> {
         self.entry
             .resolved_env(&self.id, |name| std::env::var(name).ok())
+    }
+
+    /// `requested` when set, else the first catalog model, else the `medium` tier model of the entry.
+    fn model_or_default(&self, requested: Option<&str>) -> Option<String> {
+        requested
+            .filter(|model| !model.is_empty())
+            .or_else(|| self.entry.catalog.first().map(|choice| choice.id.as_str()))
+            .or_else(|| {
+                self.entry
+                    .models
+                    .get(DEFAULT_MODEL_TIER)
+                    .map(String::as_str)
+                    .filter(|model| !model.trim().is_empty())
+            })
+            .map(str::to_string)
     }
 }
 
@@ -140,13 +155,15 @@ impl AgentProvider for HermesProvider {
                 session_id = Some(id.to_string());
             }
         }
-        let model = request.model.as_deref().filter(|model| !model.is_empty());
-        if let Some(model) = model {
-            args.extend([MODEL_FLAG.to_string(), model.to_string()]);
+        let model = self.model_or_default(request.model.as_deref());
+        if let Some(model) = &model {
+            args.extend([MODEL_FLAG.to_string(), model.clone()]);
         }
-        if let Some(effort) =
-            aidp_agents::accepted_effort(&self.models(), model, request.effort.as_deref())
-        {
+        if let Some(effort) = aidp_agents::accepted_effort(
+            &self.models(),
+            model.as_deref(),
+            request.effort.as_deref(),
+        ) {
             args.extend([REASONING_FLAG.to_string(), effort.to_string()]);
         }
         args.extend(request.extra_args.iter().cloned());
@@ -164,6 +181,7 @@ impl AgentProvider for HermesProvider {
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
     fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+        spec.model = self.model_or_default(spec.model.as_deref());
         spec.effort = aidp_agents::accepted_effort(
             &self.models(),
             spec.model.as_deref(),
