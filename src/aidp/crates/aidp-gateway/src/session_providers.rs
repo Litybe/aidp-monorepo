@@ -172,7 +172,18 @@ impl SessionManager {
         lock(&self.rate_limit).clone()
     }
 
-    pub(super) fn on_rate_limit(&self, next: RateLimitInfo) {
+    /// Stores `next`, keeping the current window a window-less `next` does not carry until it resets.
+    pub fn on_rate_limit(&self, mut next: RateLimitInfo) {
+        if let Some(current) = lock(&self.rate_limit).as_ref() {
+            let now_secs = next.observed_at / 1000;
+            let keep = |window: &mut Option<RateLimitWindow>, old: &Option<RateLimitWindow>| {
+                if window.is_none() {
+                    *window = old.clone().filter(|old| old.resets_at > now_secs);
+                }
+            };
+            keep(&mut next.five_hour, &current.five_hour);
+            keep(&mut next.seven_day, &current.seven_day);
+        }
         let changed = {
             let cur = lock(&self.rate_limit);
             match cur.as_ref() {

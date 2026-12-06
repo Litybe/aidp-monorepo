@@ -50,6 +50,7 @@ pub use models::provider_quota::{
     parse_reset_time, ProviderQuota, QuotaGroup, QuotaReport, QuotaUsage, QuotaWindow,
 };
 pub use models::provider_signals::ProviderSignals;
+pub use models::quota_subscription::QuotaSubscription;
 pub use models::rate_limit_window::RateLimitWindow;
 pub use models::rate_window_signal::RateWindowSignal;
 pub use models::resolve_request::ResolveRequest;

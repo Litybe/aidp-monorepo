@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::quota_subscription::QuotaSubscription;
+
 /// One quota window of a provider, e.g. its five-hour limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +39,9 @@ pub struct QuotaReport {
     pub groups: Vec<QuotaGroup>,
     pub usage: Option<QuotaUsage>,
     pub error: Option<String>,
+    /// The Claude subscription windows when the provider reads them; the gateway feeds its rate-limit snapshot from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<QuotaSubscription>,
 }
 
 impl QuotaReport {
