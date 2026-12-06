@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { authFetch } from '../../api/auth'
 import { apiBase } from '../../api/base'
-import type { StreamLine, StreamLineKind } from '../../api/types'
+import type { StreamLine, StreamLineKind, ToolCall, ToolRole } from '../../api/types'
 import { Ring } from '../../lib/ring'
 import { documentVisibility } from '../../lib/visibility'
 
@@ -20,7 +20,15 @@ interface Block {
   text?: string
   name?: string
   input?: unknown
+  id?: string
 }
+
+/** A tool input or result kept for the expanded view is cut here. */
+export const TOOL_DETAIL_CHARS = 4000
+/** Tools that start a sub-agent: Claude `Task` / `Agent`, Hermes `delegate_task`. */
+const AGENT_TOOLS = new Set(['Task', 'Agent', 'delegate_task'])
+const READ_TOOLS = new Set(['Read', 'read_file'])
+const SKILL_FILE = /[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i
 
 /** Longest tool summary shown on one feed line. */
 export const TOOL_SUMMARY_CHARS = 100
@@ -33,6 +41,51 @@ export function summariseTool(name: string, input: unknown): string {
   if (!key) return name
   const value = String(args[key]).replace(/\s+/g, ' ').trim()
   return `${name} · ${value.length > TOOL_SUMMARY_CHARS ? `${value.slice(0, TOOL_SUMMARY_CHARS)}…` : value}`
+}
+
+/** Skill and sub-agent labels: Claude `Skill {skill}`, Hermes `skill_view {name}`, a read of `skills/<name>/SKILL.md` (agy, hermes-free); `Task {subagent_type, model, description}`, `delegate_task {tasks: [{goal}]}`. */
+export function describeTool(name: string, input: unknown): { role: ToolRole; label: string } {
+  const args = asRecord(input) ?? {}
+  const word = (key: string) => stringOf(args[key]).replace(/\s+/g, ' ').trim()
+  if (name === 'Skill' || name === 'skill_view') {
+    const skill = word('skill') || word('name')
+    if (skill) return { role: 'skill', label: skill }
+  }
+  const skillFile = READ_TOOLS.has(name) ? SKILL_FILE.exec(word('file_path') || word('path') || word('Path'))?.[1] : undefined
+  if (skillFile) return { role: 'skill', label: skillFile }
+  if (AGENT_TOOLS.has(name)) {
+    const tasks = Array.isArray(args['tasks']) ? args['tasks'] : []
+    const goal = asRecord(tasks[0])?.['goal']
+    const parts = [word('subagent_type'), word('model'), word('description') || word('goal') || stringOf(goal).replace(/\s+/g, ' ').trim()]
+    if (tasks.length > 1) parts.push(`(+${tasks.length - 1})`)
+    return { role: 'agent', label: clip(parts.filter(Boolean).join(' · '), TOOL_SUMMARY_CHARS) }
+  }
+  return { role: 'tool', label: '' }
+}
+
+/** A `tool` line: the one-line summary and what the expanded view shows. */
+export function toolLine(name: string, input: unknown, id?: string, parent?: string): Omit<StreamLine, 'id'> {
+  const { role, label } = describeTool(name, input)
+  const text = role === 'tool' ? summariseTool(name, input) : `${name} · ${label}`
+  const json = JSON.stringify(input ?? null, null, 2) ?? ''
+  const tool: ToolCall = { id, name, role, label, inputText: clip(json, TOOL_DETAIL_CHARS) }
+  return { kind: 'tool', text, tool, todos: todosOf(name, input), parent }
+}
+
+/** `{id, result}` of a recorded `tool_result` frame (`content` is text or a list of `{text}` blocks); null for any other frame. */
+export function resultOfEvent(data: unknown): { id: string; result: NonNullable<ToolCall['result']> } | null {
+  const event = asRecord(asRecord(data)?.['event'])
+  const id = stringOf(event?.['toolUseId'])
+  if (event?.['kind'] !== 'tool_result' || !id) return null
+  const content = event['content']
+  const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((block) => stringOf(asRecord(block)?.['text'])).join('\n') : (JSON.stringify(content ?? '') ?? '')
+  return { id, result: { text: clip(text, TOOL_DETAIL_CHARS), isError: event['isError'] === true } }
+}
+
+/** Model id of a recorded `system` `init` frame (what the agent really runs, e.g. `claude-sonnet-5-5`), else null. */
+export function modelOfEvent(data: unknown): string | null {
+  const event = asRecord(asRecord(data)?.['event'])
+  return event?.['kind'] === 'system' && event['subtype'] === 'init' ? stringOf(event['model']) || null : null
 }
 
 /** The checklist of a `TodoWrite` input; undefined for any other tool. */
@@ -59,13 +112,14 @@ const stringOf = (value: unknown): string => (typeof value === 'string' ? value 
 /** One event the daemon recorded (`GET /api/sessions/:id/stream` frame `{type: "event", event}`, `kind` is snake_case). */
 function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>[] {
   const text = stringOf(event['text'])
+  const parent = stringOf(event['parentToolUseId']) || undefined
   switch (event['kind']) {
     case 'text':
       return text ? [{ kind: 'text', text: clip(text, MESSAGE_MAX_CHARS) }] : []
     case 'user_message':
       return text ? [{ kind: 'user', text: clip(text, MESSAGE_MAX_CHARS) }] : []
     case 'tool_use':
-      return [{ kind: 'tool', text: summariseTool(stringOf(event['name']) || 'outil', event['input']), todos: todosOf(stringOf(event['name']), event['input']) }]
+      return [toolLine(stringOf(event['name']) || 'outil', event['input'], stringOf(event['toolUseId']) || undefined, parent)]
     case 'question': {
       const questions = event['questions']
       const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
@@ -102,7 +156,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
       if (raw.type === 'text' && raw.text) out.push({ kind: 'text', text: clip(raw.text) })
       else if (raw.type === 'tool_use') {
         const kind: StreamLineKind = raw.name === 'AskUserQuestion' ? 'question' : 'tool'
-        out.push({ kind, text: kind === 'tool' ? summariseTool(raw.name ?? 'outil', raw.input) : (raw.name ?? 'outil'), todos: todosOf(raw.name ?? '', raw.input) })
+        out.push(kind === 'tool' ? toolLine(raw.name ?? 'outil', raw.input, raw.id) : { kind, text: raw.name ?? 'outil' })
       }
     }
     return out
@@ -120,6 +174,13 @@ export class StreamBuffer {
       this.ring.push({ ...line, id: this.nextId })
       this.nextId += 1
     }
+  }
+  /** Pairs a tool result with its call (new line object, so memoised rows redraw); false when the call already left the ring. */
+  attach(id: string, result: NonNullable<ToolCall['result']>): boolean {
+    return this.ring.replaceLast(
+      (line) => line.tool?.id === id,
+      (line) => ({ ...line, tool: { ...(line.tool as ToolCall), result } }),
+    )
   }
   snapshot(): StreamLine[] {
     return this.ring.toArray()
@@ -158,6 +219,11 @@ export interface StreamState {
   lastEventAt: number | null
   /** Kind of the last event (null when it shows no line, e.g. a tool result): `question` means the agent waits for an answer. */
   lastKind: StreamLineKind | null
+  /** Model the main agent runs, from the last `init` event (null before it, or when the provider sends none). */
+  model: string | null
+  /** Distinct skills loaded and sub-agents started since the stream opened (the line ring only keeps the last ones). */
+  skills: string[]
+  agents: number
   status: 'idle' | 'open' | 'ended' | 'unavailable'
 }
 
@@ -169,7 +235,7 @@ const FLUSH_MS = 300
  * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
-  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, status: 'idle' })
+  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, model: null, skills: [], agents: 0, status: 'idle' })
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
@@ -179,10 +245,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     let buffer = new StreamBuffer()
     let lastEventAt: number | null = null
     let lastKind: StreamLineKind | null = null
+    let model: string | null = null
+    let skills = new Set<string>()
+    let agents = 0
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, status })
+      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, model, skills: [...skills], agents, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
@@ -198,6 +267,13 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
         lastEventAt = lastEventAt === null ? at : Math.max(lastEventAt, at)
         const lines = linesOfEvent(data).map((line) => ({ ...line, at }))
         buffer.push(lines)
+        const outcome = resultOfEvent(data)
+        if (outcome) buffer.attach(outcome.id, outcome.result)
+        model = modelOfEvent(data) ?? model
+        for (const line of lines) {
+          if (line.tool?.role === 'skill') skills.add(line.tool.label)
+          else if (line.tool?.role === 'agent') agents += 1
+        }
         lastKind = lines.at(-1)?.kind ?? null
         if (lines.some((line) => line.kind === 'done')) {
           status = 'ended'
@@ -239,6 +315,9 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       buffer = new StreamBuffer()
       lastEventAt = null
       lastKind = null
+      model = null
+      skills = new Set()
+      agents = 0
       status = 'open'
       controller = new AbortController()
       void read(controller)

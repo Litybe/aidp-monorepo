@@ -40,6 +40,8 @@ pub struct GraphicStart {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub title: String,
+    /// Daemon session replayed and followed instead of the provider transcript (a headless Studio/phone chat).
+    pub follow: Option<String>,
     /// Raised when the process that held the provider session is gone; the first start waits for it.
     pub gate: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -67,8 +69,10 @@ pub struct GraphicSession {
 impl GraphicSession {
     pub fn new(client: Client, ctx: egui::Context, start: GraphicStart) -> Self {
         let net = Net::new(client, ctx, start.gate.clone());
-        if let Some(id) = &start.provider_session_id {
-            net.load_history(&start.provider, id, &start.cwd);
+        match (&start.follow, &start.provider_session_id) {
+            (Some(daemon), _) => net.watch(daemon),
+            (None, Some(id)) => net.load_history(&start.provider, id, &start.cwd),
+            _ => {}
         }
         let feed = Feed {
             provider_session_id: start.provider_session_id.clone(),

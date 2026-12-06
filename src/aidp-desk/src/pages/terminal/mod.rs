@@ -124,6 +124,9 @@ pub struct SavedTab {
     pub effort: Option<String>,
     /// Terminal or graphic view of a session tab.
     pub view: View,
+    /// Daemon session the graphic view replays (a headless Studio/phone chat); never saved.
+    #[serde(skip)]
+    pub follow: Option<String>,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -638,6 +641,7 @@ impl TerminalPage {
                 }
                 View::Terminal => {
                     t.saved.view = View::Terminal;
+                    t.saved.follow = None;
                     if let Some(mut g) = t.graphic.take() {
                         if let Some(id) = g.provider_session_id() {
                             t.saved.claude_session_id = Some(id);
@@ -693,6 +697,7 @@ impl TerminalPage {
                 model: t.saved.model.clone(),
                 effort: t.saved.effort.clone(),
                 title: t.saved.title.clone(),
+                follow: t.saved.follow.clone(),
                 gate,
             },
         ));
@@ -848,6 +853,7 @@ impl TerminalPage {
             model: self.model.take(),
             effort: self.effort.take(),
             view: self.default_view,
+            follow: None,
         }
     }
 
@@ -875,6 +881,31 @@ impl TerminalPage {
                 provider: if provider == "claude" { "" } else { provider }.into(),
                 detached: None,
                 view: self.default_view,
+                ..SavedTab::default()
+            },
+        );
+    }
+
+    /// Opens the graphic view of a headless chat: it replays daemon session `daemon`.
+    pub fn open_follow(
+        &mut self,
+        ctx: &egui::Context,
+        cwd: &str,
+        provider: &str,
+        session_id: &str,
+        daemon: &str,
+        title: &str,
+    ) {
+        self.open(
+            ctx,
+            SavedTab {
+                cwd: cwd.into(),
+                kind: Kind::Claude,
+                title: title.into(),
+                claude_session_id: Some(session_id.into()),
+                provider: if provider == "claude" { "" } else { provider }.into(),
+                view: View::Graphic,
+                follow: Some(daemon.into()),
                 ..SavedTab::default()
             },
         );
@@ -1121,6 +1152,17 @@ impl TerminalPage {
             } => {
                 if !self.activate_resume(cx.ctx, &id) {
                     self.open_resume(cx.ctx, &cwd, &provider, &id, &title);
+                }
+            }
+            SessionRequest::Follow {
+                cwd,
+                provider,
+                id,
+                daemon,
+                title,
+            } => {
+                if !self.activate_resume(cx.ctx, &id) {
+                    self.open_follow(cx.ctx, &cwd, &provider, &id, &daemon, &title);
                 }
             }
             SessionRequest::ClaudePending { action, title } => self.open_pending(action, &title),
