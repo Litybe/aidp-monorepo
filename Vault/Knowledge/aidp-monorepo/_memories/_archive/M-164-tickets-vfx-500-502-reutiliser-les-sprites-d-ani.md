@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T16:29:38Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Tickets VFX (500-502) : réutiliser les sprites d'animation existants

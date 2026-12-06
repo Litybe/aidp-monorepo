@@ -2,11 +2,13 @@
 use crate::api::{
     keys,
     types::{
-        DispatcherBudget, DispatcherState, InboxEntry, List, Project, RateLimitSnapshot, Ticket,
+        DispatcherBudget, DispatcherState, InboxEntry, List, Project, ProviderQuotas,
+        RateLimitSnapshot,
     },
 };
 use crate::cx::{Cx, Request};
-use crate::nav::{Nav, Route, NAV_ITEMS};
+use crate::nav::{Nav, Route, SessionRequest, NAV_ITEMS};
+use crate::pages::sessions::{MetaAct, SideGroup, SideRow, STATUSES};
 use crate::palette::Palette;
 use crate::realtime::Phase;
 use crate::run_dialog::RunDialog;
@@ -14,8 +16,6 @@ use crate::shortcuts::{Chord, Shortcut};
 use crate::theme::{self, SIDEBAR_W};
 use crate::ui::{self, gauge, Tone};
 use egui::{Context, Response, RichText, Ui};
-
-const RUNNING_SHOWN: usize = 6;
 
 fn icon_of(r: &crate::nav::Route) -> &'static str {
     use crate::nav::Route;
@@ -31,19 +31,20 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
         Route::Memory => i::DATABASE,
         Route::Art => i::IMAGE,
         Route::Settings => i::SLIDERS_HORIZONTAL,
-        Route::Terminal => i::TERMINAL_WINDOW,
         Route::Issue(_) => "",
     }
 }
 
-/// Sidebar groups, in order; labels and chords come from `NAV_ITEMS`.
-const NAV_GROUPS: [(&str, &[Route]); 3] = [
-    ("Pilotage", &[Route::Home, Route::Board, Route::Inbox]),
-    ("Agents", &[Route::Agents, Route::Sessions, Route::Terminal]),
-    (
-        "Ressources",
-        &[Route::Unity, Route::Budget, Route::Memory, Route::Art],
-    ),
+/// Short sidebar menu, in order; labels and chords come from `NAV_ITEMS`. The other pages sit under « Configuration ».
+const MENU: [Route; 4] = [Route::Home, Route::Board, Route::Inbox, Route::Settings];
+
+/// Session list groups: label, and whether the group starts open.
+/// `None` = the pinned sessions, whatever their status.
+const SESSION_GROUPS: [(Option<SideGroup>, &str, bool); 4] = [
+    (None, "Épinglées", true),
+    (Some(SideGroup::Reply), "À répondre", true),
+    (Some(SideGroup::Running), "En cours", true),
+    (Some(SideGroup::Done), "Terminées", false),
 ];
 
 fn row_frame(ui: &mut Ui, h: f32, selected: bool) -> (egui::Rect, Response) {
@@ -103,34 +104,44 @@ fn nav_row(
     r
 }
 
-fn run_row(ui: &mut Ui, key: &str, summary: &str) -> Response {
+/// One session of the list: status dot, title, provider (or `shell`) on the right.
+fn session_row(ui: &mut Ui, row: &SideRow, selected: bool) -> Response {
     let t = theme::get();
-    let (rect, r) = row_frame(ui, 28.0, false);
+    let (rect, r) = row_frame(ui, 28.0, selected);
     let p = ui.painter();
     let cy = rect.center().y;
-    p.circle_filled(egui::pos2(rect.left() + 14.0, cy), 3.5, t.running);
-    let font = egui::FontId::proportional(12.5);
-    let kg = p.layout_no_wrap(
-        key.to_string(),
-        egui::FontId::monospace(theme::SIZE_SMALL),
+    let dot = match row.group {
+        SideGroup::Reply => t.accent,
+        SideGroup::Running => t.running,
+        SideGroup::Done => t.ink_faint,
+    };
+    p.circle_filled(egui::pos2(rect.left() + 16.0, cy), 3.5, dot);
+    let meta = p.layout_no_wrap(
+        row.meta.clone(),
+        egui::FontId::proportional(theme::SIZE_SMALL),
         t.ink_muted,
     );
-    let kw = kg.size().x;
+    let mw = meta.size().x;
     p.galley(
-        egui::pos2(rect.left() + 26.0, cy - kg.size().y / 2.0),
-        kg,
+        egui::pos2(rect.right() - 10.0 - mw, cy - meta.size().y / 2.0),
+        meta,
         t.ink_muted,
     );
-    let room = (rect.width() - 26.0 - kw - 14.0).max(0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(summary.to_string(), font, t.ink_soft);
+    let color = if selected { t.ink } else { t.ink_soft };
+    let room = (rect.width() - 28.0 - mw - 20.0).max(0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        row.title.clone(),
+        egui::FontId::proportional(theme::SIZE_BODY),
+        color,
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    let sg = p.layout_job(job);
+    let g = p.layout_job(job);
     p.galley(
-        egui::pos2(rect.left() + 26.0 + kw + 6.0, cy - sg.size().y / 2.0),
-        sg,
-        t.ink_soft,
+        egui::pos2(rect.left() + 28.0, cy - g.size().y / 2.0),
+        g,
+        color,
     );
-    r.on_hover_text(format!("{key} {summary}"))
+    r.on_hover_text(&row.title)
 }
 
 fn logout_row(ui: &mut Ui) -> bool {
@@ -200,7 +211,7 @@ fn palette_field(ui: &mut Ui) -> Response {
 
 /// Ctrl+\ split right, Ctrl+Shift+\ split down, Ctrl+Shift+W close, Ctrl+Shift+M maximize/restore, Ctrl+Shift+T new tab,
 /// Ctrl+PageDown / Ctrl+PageUp next / previous tab, Ctrl+Alt+arrows move the focus.
-fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
+pub fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes::PaneCmd> {
     use crate::panes::{Dir, PaneCmd, Side};
     use egui::Key;
     Some(match key {
@@ -237,6 +248,10 @@ pub struct Shell {
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
     /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
     sidebar: Option<bool>,
+    /// Session groups toggled from their default (open, open, closed).
+    flipped: [bool; 4],
+    /// Inline rename in the session list: (session id, text).
+    rename: Option<(String, String)>,
 }
 
 const PREF_SIDEBAR: &str = "shell/sidebar";
@@ -326,7 +341,7 @@ impl Shell {
         }
     }
 
-    pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
+    pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx, rows: &[SideRow]) {
         if !self.sidebar_shown(cx) {
             return;
         }
@@ -337,22 +352,6 @@ impl Shell {
             .map_or(0, |l| {
                 l.0.iter().filter(|e| e.kind != "runningSession").count()
             });
-        let running: Vec<(String, String)> = cx
-            .get::<List<Ticket>>(keys::TICKET_LIST, "/tickets")
-            .data
-            .map(|l| {
-                l.0.iter()
-                    .filter(|t| {
-                        t.flow_summary
-                            .as_ref()
-                            .is_some_and(|f| f.status == "running")
-                            || t.status == "in-progress"
-                    })
-                    .take(RUNNING_SHOWN)
-                    .map(|t| (t.key.clone(), t.summary.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         egui::SidePanel::left("sidebar")
             .exact_width(SIDEBAR_W)
@@ -504,72 +503,166 @@ impl Shell {
                             egui::Stroke::new(1.0, t.line),
                         );
                         ui.add_space(8.0);
-                        if let Some(item) = NAV_ITEMS.iter().find(|i| i.route == Route::Settings) {
-                            let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
-                            if nav_row(
-                                ui,
-                                icon_of(&item.route),
-                                item.label,
-                                section == item.route,
-                                None,
-                            )
-                            .on_hover_text(hint)
-                            .clicked()
-                            {
-                                cx.go(item.route.clone());
-                            }
-                        }
                         if logout_row(ui) {
                             cx.logout();
                         }
                     });
+                ui.add_space(12.0);
+                if palette_field(ui).clicked() {
+                    self.palette.reset();
+                    self.palette_open = true;
+                    self.run = None;
+                }
+                ui.add_space(8.0);
+                if nav_row(
+                    ui,
+                    egui_phosphor::regular::PLUS,
+                    "Nouvelle session",
+                    false,
+                    None,
+                )
+                .on_hover_text("Nouvelle session agent")
+                .clicked()
+                {
+                    cx.go(Route::Sessions);
+                    cx.nav.pending_session = Some(SessionRequest::New);
+                }
+                for route in MENU {
+                    let Some(item) = NAV_ITEMS.iter().find(|i| i.route == route) else {
+                        continue;
+                    };
+                    let badge = (route == Route::Inbox && inbox > 0).then(|| inbox.to_string());
+                    let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
+                    if nav_row(ui, icon_of(&route), item.label, section == route, badge)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        cx.go(route);
+                    }
+                }
+                ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_space(12.0);
-                        if palette_field(ui).clicked() {
-                            self.palette.reset();
-                            self.palette_open = true;
-                            self.run = None;
+                        if rows.is_empty() {
+                            ui::muted(ui, "Aucune session.");
                         }
-                        ui.add_space(8.0);
-                        for (label, routes) in NAV_GROUPS {
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                ui::section_label(ui, label);
-                            });
-                            ui.add_space(2.0);
-                            for item in NAV_ITEMS.iter().filter(|i| routes.contains(&i.route)) {
-                                let badge = (item.route == Route::Inbox && inbox > 0)
-                                    .then(|| inbox.to_string());
-                                let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
-                                if nav_row(
-                                    ui,
-                                    icon_of(&item.route),
-                                    item.label,
-                                    section == item.route,
-                                    badge,
-                                )
-                                .on_hover_text(hint)
-                                .clicked()
+                        let here = cx.nav.route == Route::Sessions;
+                        for (i, (group, label, open_by_default)) in
+                            SESSION_GROUPS.into_iter().enumerate()
+                        {
+                            let items: Vec<&SideRow> = rows
+                                .iter()
+                                .filter(|r| {
+                                    r.pinned == group.is_none()
+                                        && group.is_none_or(|g| r.group == g)
+                                })
+                                .collect();
+                            if items.is_empty() {
+                                continue;
+                            }
+                            let open = open_by_default ^ self.flipped[i];
+                            let (rect, hr) = row_frame(ui, 24.0, false);
+                            let p = ui.painter();
+                            let cy = rect.center().y;
+                            p.text(
+                                egui::pos2(rect.left() + 12.0, cy),
+                                egui::Align2::CENTER_CENTER,
+                                if open {
+                                    egui_phosphor::regular::CARET_DOWN
+                                } else {
+                                    egui_phosphor::regular::CARET_RIGHT
+                                },
+                                theme::icon(11.0),
+                                t.ink_muted,
+                            );
+                            p.text(
+                                egui::pos2(rect.left() + 24.0, cy),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{label} · {}", items.len()),
+                                theme::medium(theme::SIZE_SMALL),
+                                t.ink_muted,
+                            );
+                            if hr.clicked() {
+                                self.flipped[i] = !self.flipped[i];
+                            }
+                            if !open {
+                                continue;
+                            }
+                            for row in items {
+                                if self
+                                    .rename
+                                    .as_ref()
+                                    .is_some_and(|(r, _)| Some(r) == row.id.as_ref())
                                 {
-                                    cx.go(item.route.clone());
+                                    let mut done = None;
+                                    if let Some((rid, buf)) = self.rename.as_mut() {
+                                        let (rect, _) = row_frame(ui, 28.0, false);
+                                        let te = ui.put(
+                                            rect.shrink2(egui::vec2(4.0, 2.0)),
+                                            egui::TextEdit::singleline(buf),
+                                        );
+                                        te.request_focus();
+                                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                            done = Some(None);
+                                        } else if te.lost_focus() {
+                                            done = Some(Some((rid.clone(), buf.clone())));
+                                        }
+                                    }
+                                    if let Some(d) = done {
+                                        cx.nav.pending_meta =
+                                            d.map(|(id, t)| (id, MetaAct::Rename(t)));
+                                        self.rename = None;
+                                    }
+                                    continue;
                                 }
-                            }
-                        }
-                        if !running.is_empty() {
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                ui::section_label(ui, "En cours");
-                            });
-                            ui.add_space(2.0);
-                            for (key, summary) in &running {
-                                if run_row(ui, key, summary).clicked() {
-                                    cx.open_issue(key);
+                                let r = session_row(ui, row, here && row.active);
+                                if r.clicked() {
+                                    cx.go(Route::Sessions);
+                                    cx.nav.pending_session = Some(row.open.clone());
                                 }
+                                let Some(id) = &row.id else { continue };
+                                r.context_menu(|ui| {
+                                    for st in STATUSES {
+                                        if ui
+                                            .selectable_label(row.status == Some(st), st.label())
+                                            .clicked()
+                                        {
+                                            cx.nav.pending_meta =
+                                                Some((id.clone(), MetaAct::Status(Some(st))));
+                                            ui.close_menu();
+                                        }
+                                    }
+                                    if ui
+                                        .selectable_label(row.status.is_none(), "sans statut")
+                                        .clicked()
+                                    {
+                                        cx.nav.pending_meta =
+                                            Some((id.clone(), MetaAct::Status(None)));
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Renommer").clicked() {
+                                        self.rename = Some((id.clone(), row.title.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if row.titled && ui.button("Titre d'origine").clicked() {
+                                        cx.nav.pending_meta =
+                                            Some((id.clone(), MetaAct::Rename(String::new())));
+                                        ui.close_menu();
+                                    }
+                                    let pin = if row.pinned {
+                                        "Désépingler"
+                                    } else {
+                                        "Épingler"
+                                    };
+                                    if ui.button(pin).clicked() {
+                                        cx.nav.pending_meta = Some((id.clone(), MetaAct::Pin));
+                                        ui.close_menu();
+                                    }
+                                });
                             }
+                            ui.add_space(6.0);
                         }
                     });
             });
@@ -682,6 +775,14 @@ impl Shell {
         let history = needs_history.then(|| {
             cx.get::<List<RateLimitSnapshot>>("usage/rate-limit-last", "/usage/rate-limit?limit=1")
         });
+        let quotas = cx
+            .store
+            .get_with::<ProviderQuotas>("usage/provider-quotas", |c| {
+                match c.get::<ProviderQuotas>("/usage/provider-quotas") {
+                    Err(e) if e.is_not_found() => Ok(ProviderQuotas::default()),
+                    r => r,
+                }
+            });
         let inputs = gauge::gauge_inputs(
             budget.data.as_deref(),
             history
@@ -690,6 +791,11 @@ impl Shell {
                 .and_then(|l| l.0.first()),
         );
         let now = crate::format::now_ms();
+        let provider_minis = quotas
+            .data
+            .as_deref()
+            .map(|q| gauge::summarize_provider_quotas(q, now))
+            .unwrap_or_default();
         let (text, tone, why) = match cx.phase() {
             Phase::Open => ("Daemon connecté", Tone::Ok, "Flux d'événements ouvert."),
             Phase::Connecting => ("Connexion…", Tone::Muted, "Ouverture du flux d'événements."),
@@ -742,11 +848,26 @@ impl Shell {
                         ui.label(RichText::new(text).small().color(t.ink_muted))
                             .on_hover_text(tip);
                     }
-                    ui.add_space((ui.available_width() - 2.0 * gauge::MINI_W - 24.0).max(8.0));
-                    let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
-                    gauge::gauge_mini(ui, first, &a, inputs.source, now);
-                    ui.add_space(8.0);
-                    gauge::gauge_mini(ui, second, &b, inputs.source, now);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for pm in provider_minis.iter().rev() {
+                            gauge::provider_mini(ui, pm);
+                            let sep = ui
+                                .allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover())
+                                .0;
+                            ui.painter().vline(
+                                sep.center().x,
+                                sep.y_range(),
+                                egui::Stroke::new(1.0, t.line),
+                            );
+                        }
+                        let [(first, a), (second, b)] = gauge::tightest_first(&inputs);
+                        if ui.available_width() > 360.0 {
+                            gauge::gauge_mini(ui, second, &b, inputs.source, now);
+                        }
+                        gauge::gauge_mini(ui, first, &a, inputs.source, now);
+                        ui.label(RichText::new("Claude").small().color(t.ink_muted));
+                    });
                 });
             });
     }

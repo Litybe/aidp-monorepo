@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-18T19:58:26Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # VFX 500-502 : vfx_workbench sur le sprite d'animation de base

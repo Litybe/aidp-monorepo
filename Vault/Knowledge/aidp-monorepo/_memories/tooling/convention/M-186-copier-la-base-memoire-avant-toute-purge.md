@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-20T09:03:35Z
-updated: 2026-11-20T09:03:35Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Copier la base mémoire avant toute purge

@@ -23,6 +23,18 @@ pub enum AgentEvent {
         permission_mode: Option<String>,
         tools: serde_json::Value,
     },
+    /// The skills, slash commands, MCP servers and sub-agents the provider offers, sent before `SessionStarted`; each is a JSON array passed through as given.
+    Capabilities {
+        slash_commands: serde_json::Value,
+        skills: serde_json::Value,
+        mcp_servers: serde_json::Value,
+        agents: serde_json::Value,
+    },
+    /// An event raised by a sub-agent: `event` nested under the tool use `parent_tool_use_id` that launched it.
+    Nested {
+        parent_tool_use_id: String,
+        event: Box<AgentEvent>,
+    },
     Text {
         text: String,
     },

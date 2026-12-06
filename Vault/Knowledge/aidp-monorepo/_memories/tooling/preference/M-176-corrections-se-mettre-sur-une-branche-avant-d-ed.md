@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T19:16:45Z
-updated: 2026-11-19T19:16:45Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Corrections : se mettre sur une branche avant d'éditer

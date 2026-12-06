@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-18T18:30:07Z
-updated: 2026-11-19T17:21:47Z
+updated: 2026-12-06T18:10:46Z
 ---
 
 # Pixellab : créer le personnage en v3 à partir de la ref, caméra SideScroller

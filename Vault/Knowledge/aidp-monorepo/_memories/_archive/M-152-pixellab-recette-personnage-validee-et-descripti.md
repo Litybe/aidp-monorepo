@@ -11,7 +11,7 @@ confidence: 0.95
 evidence: 1
 supersedes: M-147
 created: 2026-11-18T19:48:29Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Pixellab : recette personnage validée et description d'animation cinématique

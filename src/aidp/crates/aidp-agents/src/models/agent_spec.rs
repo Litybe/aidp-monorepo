@@ -42,6 +42,8 @@ pub struct AgentSpec {
     pub ask_questions: bool,
     /// The provider applies its own deny rules for an unattended session.
     pub autonomous: bool,
+    /// The session follows the provider's working-method instructions; the provider owns the text and its injection.
+    pub agentic_method: bool,
     /// The one branch an autonomous agent may push.
     pub allowed_push_branch: Option<String>,
 }

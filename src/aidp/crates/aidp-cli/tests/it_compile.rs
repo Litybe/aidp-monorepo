@@ -611,10 +611,6 @@ fn expand_dev_composed_reinjects_every_default_setting() {
         "expanded should have max_stage_retries: 0"
     );
     assert_eq!(
-        expanded["settings"]["emit_effort"], false,
-        "expanded should have emit_effort: false"
-    );
-    assert_eq!(
         expanded["settings"]["verify_scope"], true,
         "expanded should have verify_scope: true"
     );

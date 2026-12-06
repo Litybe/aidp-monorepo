@@ -41,6 +41,7 @@ settings:
     enabled: false
 stages:
   - name: brief
+    effort: medium
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
     model: high
@@ -72,6 +73,7 @@ stages:
     outputs: [brief.json, art-brief.md]
 
   - name: generate
+    effort: medium
     description: Generate the base asset with the best Pixellab tool, lock it on the palette and import it into Aseprite.
     agent: pixel-artist
     model: high
@@ -103,6 +105,7 @@ stages:
     outputs: [generation.json]
 
   - name: animate
+    effort: medium
     description: Animate the asset per the brief (Pixellab + Aseprite timing); pass-through for a static asset.
     agent: pixel-animator
     model: high
@@ -128,6 +131,7 @@ stages:
     outputs: [asset.json]
 
   - name: verify
+    effort: medium
     description: Scored studio-level review of the asset against the brief and the pro standards.
     agent: pixel-reviewer
     model: medium
@@ -159,6 +163,7 @@ stages:
     max_iterations: 2
     body:
       - name: fix
+        effort: medium
         agent: pixel-fixer
         model: high
         skills: [pixel-review, pixel-art, pixel-palette, pixel-animation, pixel-character, pixel-tileset]
@@ -179,6 +184,7 @@ stages:
             save the corrected frames back to Pixellab, and write fix.json.
         outputs: [fix.json]
       - name: recheck
+        effort: medium
         agent: pixel-reviewer
         model: medium
         needs: [fix]

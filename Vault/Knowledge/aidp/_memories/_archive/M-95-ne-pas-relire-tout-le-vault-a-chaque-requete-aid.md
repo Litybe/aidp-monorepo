@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-15T19:02:54Z
-updated: 2026-11-19T17:21:47Z
+updated: 2026-12-06T18:10:46Z
 ---
 
 # Ne pas relire tout le vault à chaque requête AIDP

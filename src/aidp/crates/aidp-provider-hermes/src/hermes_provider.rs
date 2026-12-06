@@ -1,0 +1,240 @@
+//! Hermes CLI provider: command-line construction and stream-json events over a [`ProcessRunner`].
+
+use std::collections::BTreeMap;
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use aidp_agents::{
+    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, InteractiveCommand,
+    InteractiveRequest, ModelChoice, ProviderEntry,
+};
+use aidp_core::process_runner::ProcessRunner;
+
+use crate::hermes_launch::{unenforced_restrictions, validate_launch};
+use crate::hermes_program::hermes_program;
+use crate::models::constants::hermes_launch::{
+    DEFAULT_MODEL_TIER, DISPLAY_NAME, HERMES_EFFORTS, INACTIVITY_TIMEOUT, MODEL_FLAG,
+    REASONING_FLAG, RESERVED_ENV_PREFIXES, RESUME_FLAG, STARTUP_TIMEOUT,
+};
+use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
+use crate::models::constants::hermes_quota::QUOTA_MARKERS;
+use crate::models::exit_signal::ExitSignal;
+pub use crate::models::HermesProvider;
+use crate::models::{HermesControl, HermesSession};
+
+impl HermesProvider {
+    /// A provider of the configured `id` running `program` with the entry's arguments, environment and rules.
+    pub fn new(
+        runner: Arc<dyn ProcessRunner>,
+        id: &str,
+        program: &str,
+        entry: &ProviderEntry,
+    ) -> Self {
+        Self {
+            runner,
+            id: id.to_string(),
+            program: program.to_string(),
+            entry: entry.clone(),
+            startup_timeout: STARTUP_TIMEOUT,
+            inactivity_timeout: INACTIVITY_TIMEOUT,
+        }
+    }
+
+    /// The same provider with its own startup and inactivity timeouts.
+    pub fn with_timeouts(mut self, startup: Duration, inactivity: Duration) -> Self {
+        self.startup_timeout = startup;
+        self.inactivity_timeout = inactivity;
+        self
+    }
+
+    /// The environment of the entry for this launch: `env` plus the `env_from` variables read now.
+    fn provider_env(&self) -> Result<BTreeMap<String, String>, AgentError> {
+        self.entry
+            .resolved_env(&self.id, |name| std::env::var(name).ok())
+    }
+
+    /// `requested` when set, else the first catalog model, else the `medium` tier model of the entry.
+    fn model_or_default(&self, requested: Option<&str>) -> Option<String> {
+        requested
+            .filter(|model| !model.is_empty())
+            .or_else(|| self.entry.catalog.first().map(|choice| choice.id.as_str()))
+            .or_else(|| {
+                self.entry
+                    .models
+                    .get(DEFAULT_MODEL_TIER)
+                    .map(String::as_str)
+                    .filter(|model| !model.trim().is_empty())
+            })
+            .map(str::to_string)
+    }
+}
+
+fn is_reserved_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    RESERVED_ENV_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+impl AgentProvider for HermesProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn display_name(&self) -> String {
+        DISPLAY_NAME.to_string()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            native_skills: false,
+            hooks: false,
+            permission_host: false,
+            structured_output: false,
+            resume: true,
+            cost_reporting: false,
+        }
+    }
+
+    /// The cost the agent announced, else priced from the entry's `prices`; `None` when unpriced.
+    fn cost_usd(
+        &self,
+        model: Option<&str>,
+        usage: &aidp_agents::TokenUsage,
+        reported: Option<f64>,
+    ) -> Option<f64> {
+        reported.or_else(|| aidp_agents::priced_by_entry(&self.entry, model, usage))
+    }
+
+    fn quota_markers(&self) -> &'static [&'static str] {
+        QUOTA_MARKERS
+    }
+
+    fn reserved_env(&self, name: &str) -> bool {
+        is_reserved_env(name)
+    }
+
+    fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
+        self.provider_env()?;
+        validate_launch(spec, self.entry.unenforced_rules)
+    }
+
+    fn unenforced_restrictions(&self, spec: &AgentSpec) -> Vec<String> {
+        unenforced_restrictions(spec)
+    }
+
+    fn validate_session_id(&self, session_id: &str) -> Result<(), AgentError> {
+        if crate::hermes_launch::is_hermes_session_id(session_id) {
+            return Ok(());
+        }
+        Err(AgentError::Config(INVALID_SESSION_ID.to_string()))
+    }
+
+    /// The models the entry maps, each with every reasoning level: Hermes reads its endpoint from its own config.
+    fn models(&self) -> Vec<ModelChoice> {
+        aidp_agents::entry_catalog(&self.entry, Vec::new(), |model| {
+            ModelChoice::new(model, &HERMES_EFFORTS)
+        })
+    }
+
+    fn executable(&self) -> Result<std::path::PathBuf, AgentError> {
+        hermes_program(&self.program, self.entry.program.is_some())
+    }
+
+    fn quota(&self) -> Option<aidp_agents::QuotaReport> {
+        let program = match self.executable() {
+            Ok(program) => program,
+            Err(error) => return Some(aidp_agents::QuotaReport::failed(error.to_string())),
+        };
+        let env: Vec<_> = match self.provider_env() {
+            Ok(env) => env.into_iter().collect(),
+            Err(error) => return Some(aidp_agents::QuotaReport::failed(error.to_string())),
+        };
+        let provider = crate::hermes_usage::provider_flag(&self.entry.args);
+        crate::hermes_usage::read_usage(&program, provider, &env)
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.entry.args.clone();
+        let mut session_id = None;
+        if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
+            self.validate_session_id(id)?;
+            if request.resume {
+                args.extend([RESUME_FLAG.to_string(), id.to_string()]);
+                session_id = Some(id.to_string());
+            }
+        }
+        let model = self.model_or_default(request.model.as_deref());
+        if let Some(model) = &model {
+            args.extend([MODEL_FLAG.to_string(), model.clone()]);
+        }
+        if let Some(effort) = aidp_agents::accepted_effort(
+            &self.models(),
+            model.as_deref(),
+            request.effort.as_deref(),
+        ) {
+            args.extend([REASONING_FLAG.to_string(), effort.to_string()]);
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
+    }
+
+    /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
+    fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+        spec.model = self.model_or_default(spec.model.as_deref());
+        spec.effort = aidp_agents::accepted_effort(
+            &self.models(),
+            spec.model.as_deref(),
+            spec.effort.as_deref(),
+        )
+        .map(str::to_string);
+        validate_launch(&spec, self.entry.unenforced_rules)?;
+        let program = hermes_program(&self.program, self.entry.program.is_some())?;
+        let mut env = spec.env.clone();
+        env.retain(|name, _| !is_reserved_env(name));
+        let provider_env = self.provider_env()?;
+        let secrets = aidp_agents::redact::secret_values(&provider_env);
+        env.extend(provider_env);
+        let unenforced = unenforced_restrictions(&spec);
+        if !unenforced.is_empty() {
+            tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");
+        }
+        let (events, receiver) = mpsc::channel();
+        let session = Arc::new(HermesSession {
+            runner: self.runner.clone(),
+            program,
+            fixed_args: self.entry.args.clone(),
+            spec,
+            env,
+            events,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            child: Mutex::new(None),
+            exit: ExitSignal::default(),
+            secrets,
+            startup_timeout: self.startup_timeout,
+            inactivity_timeout: self.inactivity_timeout,
+        });
+        Ok(AgentHandle::new(
+            receiver,
+            Box::new(HermesControl { session }),
+        ))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/hermes_provider_tests.rs"]
+mod tests;

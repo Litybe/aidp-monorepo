@@ -52,6 +52,7 @@ pub mod routing_event;
 pub mod run_machine_effect;
 pub mod run_machine_event;
 pub mod run_machine_reject;
+pub mod scope_consequence;
 pub mod session_effect;
 pub mod session_event;
 pub mod session_event_kind;

@@ -1,0 +1,6 @@
+{
+  "providers": {
+    "hermes": { "runner": "hermes" },
+    "pinned": { "runner": "hermes", "program": "/opt/hermes/bin/hermes" }
+  }
+}

@@ -32,4 +32,5 @@ pub mod skill_compat;
 pub mod skill_rules;
 pub mod skills;
 pub mod stack;
+pub mod stage_defaults;
 pub mod workflow_result;

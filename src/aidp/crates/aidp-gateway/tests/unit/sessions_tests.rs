@@ -63,11 +63,24 @@ fn validate_model_rejects_shell_metacharacters() {
     assert!(validate_model(&"a".repeat(64)).is_ok());
 }
 
+/// Any provider's level passes (its catalog decides), a shell metacharacter never does.
 #[test]
-fn validate_effort_error_names_all_values() {
-    let e = validate_effort("ultra").unwrap_err().to_string();
-    for v in EFFORTS {
-        assert!(e.contains(v), "{e}");
+fn validate_effort_takes_provider_levels_and_refuses_metacharacters() {
+    for level in ["ultra", "minimal", "none"] {
+        assert!(validate_effort(level).is_ok(), "{level}");
+    }
+    for bad in ["a b", "a|b", "-x", ""] {
+        let e = validate_effort(bad).expect_err(bad).to_string();
+        assert!(e.contains("effort"), "{e}");
+    }
+}
+
+/// An OpenAI-compatible router's `auto:smart` is a model; an empty part is not.
+#[test]
+fn validate_model_takes_a_router_id_with_a_colon() {
+    assert!(validate_model("auto:smart").is_ok());
+    for bad in ["auto:", ":smart", "a::b"] {
+        assert!(validate_model(bad).is_err(), "{bad}");
     }
 }
 
@@ -2677,4 +2690,32 @@ fn controlling_a_session_that_is_not_running_is_a_conflict() {
             "{error:#}"
         );
     }
+}
+
+fn window_info(five_hour: Option<f64>, seven_day: Option<f64>, resets_at: i64) -> RateLimitInfo {
+    let window = |utilization| RateLimitWindow {
+        utilization,
+        resets_at,
+    };
+    RateLimitInfo {
+        status: "allowed".to_string(),
+        is_using_overage: false,
+        five_hour: five_hour.map(window),
+        seven_day: seven_day.map(window),
+        observed_at: 1_000_000,
+    }
+}
+
+#[test]
+fn a_rate_limit_without_a_window_keeps_the_current_one_until_it_resets() {
+    let (_workspace, manager, _project_id, _runner) = held_manager("gateway-rate-limit-merge");
+    manager.on_rate_limit(window_info(Some(0.5), Some(0.2), 4_000));
+    manager.on_rate_limit(window_info(Some(0.6), None, 4_000));
+    let kept = manager.rate_limit().expect("snapshot");
+    assert_eq!(kept.five_hour.expect("five hour").utilization, 0.6);
+    assert_eq!(kept.seven_day.expect("seven day").utilization, 0.2);
+    let mut after_reset = window_info(Some(0.1), None, 4_000);
+    after_reset.observed_at = 5_000_000;
+    manager.on_rate_limit(after_reset);
+    assert!(manager.rate_limit().expect("snapshot").seven_day.is_none());
 }

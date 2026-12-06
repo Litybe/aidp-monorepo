@@ -185,6 +185,7 @@ fn env_from_resolves_and_names_a_missing_source() {
 
 const GEMINI_FIXTURE: &str = include_str!("../fixtures/providers_config_gemini.json");
 const ANTIGRAVITY_FIXTURE: &str = include_str!("../fixtures/providers_config_antigravity.json");
+const HERMES_FIXTURE: &str = include_str!("../fixtures/providers_config_hermes.json");
 const GEMINI_PROVIDER: &str = "gemini";
 const GEMINI_CUSTOM_PROVIDER: &str = "pro-router";
 const GEMINI_CUSTOM_PROGRAM: &str = "gemini-nightly";
@@ -238,6 +239,18 @@ fn antigravity_entries_run_the_agy_program() {
     );
 }
 
+/// New: a `hermes` entry runs the `hermes` program unless it names its own.
+#[test]
+fn hermes_entries_run_the_hermes_program() {
+    let config = config_from(HERMES_FIXTURE);
+    assert_eq!(config.runner_of("hermes"), Some(ProviderRunner::Hermes));
+    assert_eq!(config.program_for("hermes").as_deref(), Some("hermes"));
+    assert_eq!(
+        config.program_for("pinned").as_deref(),
+        Some("/opt/hermes/bin/hermes")
+    );
+}
+
 /// New: `unenforced_rules` refuses by default, `allow` is read, and the default is not written back.
 #[test]
 fn unenforced_rules_default_to_refuse_and_round_trip() {
@@ -267,4 +280,23 @@ fn the_claude_max_utilization_of_an_earlier_release_is_read_and_never_written() 
     let written = serde_json::to_value(&config.routing).unwrap();
     assert_eq!(written["max_utilization"], 0.8);
     assert!(written.get("claude_max_utilization").is_none());
+}
+
+/// `prices` is optional on an entry; when given it maps a model to USD per million tokens.
+#[test]
+fn prices_are_optional_and_parse_per_model() {
+    let config = config_from(ALIAS_FIXTURE);
+    assert!(config.entries[ALIAS_PROVIDER].prices.is_empty());
+    let json = serde_json::json!({ "providers": { "gem": { "runner": "gemini", "prices": { "pro": { "input": 1.0, "output": 4.0, "cache_read": 0.25 } } } } });
+    let priced = ProvidersConfig::from_config_json(&json).unwrap();
+    let price = priced.entries["gem"].prices["pro"];
+    assert_eq!(
+        (
+            price.input,
+            price.output,
+            price.cache_read,
+            price.cache_write
+        ),
+        (1.0, 4.0, Some(0.25), None)
+    );
 }

@@ -17,7 +17,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T15:20:25Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Tests Unity lancés par script, résultats renvoyés à l'agent

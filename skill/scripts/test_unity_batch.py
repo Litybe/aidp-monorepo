@@ -21,10 +21,10 @@ class IsLive(unittest.TestCase):
             self.assertFalse(ub.is_live("W:/PixelHood-test-uwt"))
             self.assertFalse(ub.is_live("W:/wt/PixelHood/lane-dev"))
 
-    def test_default_guards_w_and_old_c(self):
+    def test_default_guards_only_the_live_checkout(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertTrue(ub.is_live("W:/PixelHood"))
-            self.assertTrue(ub.is_live("C:/UNITY_PROJECT/PixelHood_lane_dev"))
+            self.assertFalse(ub.is_live("W:/wt/PixelHood/lane-dev"))
 
 
 class SeedLibrary(unittest.TestCase):

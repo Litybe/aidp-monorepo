@@ -12,11 +12,19 @@ impl SessionManager {
     ) -> (Option<i32>, bool) {
         let mut summary_stale = false;
         let mut after_result = false;
+        let mut capabilities: Option<Value> = None;
         loop {
             if lock(&live.handle).is_none() {
                 return (None, false);
             }
             let received = events.recv_timeout(AGENT_EVENT_WAIT_TIMEOUT);
+            let (parent, received) = match received {
+                Ok(AgentEvent::Nested {
+                    parent_tool_use_id,
+                    event,
+                }) => (Some(parent_tool_use_id), Ok(*event)),
+                other => (None, other),
+            };
             let renames_task =
                 after_result && matches!(received, Ok(AgentEvent::TasksChanged { .. }));
             after_result = matches!(received, Ok(AgentEvent::ToolResult { .. }));
@@ -47,8 +55,24 @@ impl SessionManager {
                     id: request_id,
                     questions,
                 }) => self.queue_question_request(id, live, request_id, questions),
+                Ok(AgentEvent::Capabilities {
+                    slash_commands,
+                    skills,
+                    mcp_servers,
+                    agents,
+                }) => {
+                    capabilities = Some(json!({
+                        "slashCommands": slash_commands,
+                        "skills": skills,
+                        "mcpServers": mcp_servers,
+                        "agents": agents,
+                    }));
+                }
                 Ok(event) => {
-                    summary_stale |= self.apply_agent_event(id, live, event);
+                    let started = matches!(event, AgentEvent::SessionStarted { .. });
+                    let extra = if started { capabilities.take() } else { None };
+                    summary_stale |=
+                        self.apply_agent_event(id, live, event, parent.as_deref(), extra);
                     if summary_stale && renames_task {
                         summary_stale = false;
                         self.emit_updated(id);
@@ -63,13 +87,22 @@ impl SessionManager {
         }
     }
 
-    /// Applies one event; true when the session summary changed and its update is still to be emitted.
+    /// Applies one event, nested under tool use `parent` when a sub-agent's, `extra` capabilities merged into a start.
+    /// True when the session summary changed and its update is still to be emitted.
     pub(super) fn apply_agent_event(
         self: &Arc<Self>,
         id: &str,
         live: &Arc<Live>,
         event: AgentEvent,
+        parent: Option<&str>,
+        extra: Option<Value>,
     ) -> bool {
+        let nest = |mut event: Value| {
+            if let Some(parent) = parent {
+                event["parentToolUseId"] = json!(parent);
+            }
+            event
+        };
         match event {
             AgentEvent::SessionStarted {
                 provider_session_id,
@@ -87,13 +120,16 @@ impl SessionManager {
                         }
                     });
                 }
-                let event = Self::system_event(
+                let mut event = Self::system_event(
                     INIT_SUBTYPE,
                     provider_session_id,
                     model,
                     tools,
                     permission_mode,
                 );
+                if let (Some(Value::Object(extra)), Value::Object(map)) = (extra, &mut event) {
+                    map.extend(extra);
+                }
                 self.push_event(id, live, event);
             }
             AgentEvent::Notice {
@@ -135,13 +171,19 @@ impl SessionManager {
                     return false;
                 }
                 let t400 = tail(&text, 400);
-                if let Some(r) = lock(&self.index).get_mut(id) {
-                    r.last_text = Some(t400);
+                if parent.is_none() {
+                    if let Some(r) = lock(&self.index).get_mut(id) {
+                        r.last_text = Some(t400);
+                    }
                 }
-                self.push_event(id, live, json!({ "kind": SessionEventKind::Text, "text": text }));
+                self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
             }
             AgentEvent::Thinking { text } => {
-                self.push_event(id, live, json!({ "kind": SessionEventKind::Thinking, "text": text }));
+                self.push_event(
+                    id,
+                    live,
+                    nest(json!({ "kind": SessionEventKind::Thinking, "text": text })),
+                );
             }
             AgentEvent::ToolUse {
                 id: tool_id,
@@ -150,7 +192,7 @@ impl SessionManager {
             } => self.push_event(
                 id,
                 live,
-                json!({ "kind": SessionEventKind::ToolUse, "toolUseId": tool_id, "name": name, "input": input }),
+                nest(json!({ "kind": SessionEventKind::ToolUse, "toolUseId": tool_id, "name": name, "input": input })),
             ),
             AgentEvent::Question {
                 id: tool_id,
@@ -171,7 +213,7 @@ impl SessionManager {
                 self.push_event(
                     id,
                     live,
-                    json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions }),
+                    nest(json!({ "kind": SessionEventKind::Question, "toolUseId": tool_id, "questions": questions })),
                 );
                 if let Some(rec) = self.snapshot(id) {
                     let qs: Vec<Value> = questions
@@ -192,12 +234,12 @@ impl SessionManager {
                 self.push_event(
                     id,
                     live,
-                    json!({
+                    nest(json!({
                         "kind": SessionEventKind::ToolResult,
                         "toolUseId": tool_use_id,
                         "content": content,
                         "isError": is_error,
-                    }),
+                    })),
                 );
                 if let Some(run_id) = crate::workflow_progress::parse_run_start_run_id(&content) {
                     self.capture_run_id(id, run_id);
@@ -228,18 +270,26 @@ impl SessionManager {
                 *lock(&live.provider_error) = is_error.then(|| {
                     format!("{} {result}", subtype.as_deref().unwrap_or_default())
                 });
+                let provider = self.session_provider(id);
                 let (auto_close, relaunched) = self
                     .update(id, |r| {
                         r.turns += 1;
-                        if let Some(c) = cost_usd {
-                            r.cost_usd = Some(r.cost_base_usd.unwrap_or(0.0) + c);
-                        }
                         if let Some(u) = &usage {
                             let acc = r.usage.get_or_insert_with(TokenUsage::default);
                             acc.input += u.input;
                             acc.output += u.output;
                             acc.cache_read += u.cache_read;
                             acc.cache_create += u.cache_creation;
+                        }
+                        let reported = cost_usd.map(|c| r.cost_base_usd.unwrap_or(0.0) + c);
+                        let priced = match (&provider, &r.usage) {
+                            (Some(provider), Some(total)) => {
+                                provider.cost_usd(r.model.as_deref(), &total.to_agent(), reported)
+                            }
+                            _ => reported,
+                        };
+                        if priced.is_some() {
+                            r.cost_usd = priced;
                         }
                         if !result.is_empty() {
                             r.last_text = Some(tail(&result, 400));
@@ -315,6 +365,8 @@ impl SessionManager {
                 self.push_event(id, live, json!({ "kind": SessionEventKind::Raw, "raw": raw }))
             }
             AgentEvent::PermissionRequest { .. }
+            | AgentEvent::Capabilities { .. }
+            | AgentEvent::Nested { .. }
             | AgentEvent::QuestionRequest { .. }
             | AgentEvent::Exited { .. } => {}
         }
@@ -378,6 +430,15 @@ impl SessionManager {
             },
         );
         self.show_hosted_permission(id, live);
+    }
+
+    /// The provider running session `id`; claude for a record that names none.
+    pub(super) fn session_provider(&self, id: &str) -> Option<Arc<dyn AgentProvider>> {
+        let provider_id = self
+            .snapshot(id)
+            .and_then(|record| record.provider)
+            .unwrap_or_else(|| LEGACY_PROVIDER.to_string());
+        lock(&self.providers).get(&provider_id).cloned()
     }
 
     /// The name of the provider running session `id`, as its hosted prompts word it.

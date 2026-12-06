@@ -50,6 +50,7 @@ name = "aidp-desk"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "base64",
  "eframe",
  "egui",
  "egui-phosphor",
@@ -61,7 +62,6 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
- "windows-sys 0.61.2",
  "winresource",
 ]
 

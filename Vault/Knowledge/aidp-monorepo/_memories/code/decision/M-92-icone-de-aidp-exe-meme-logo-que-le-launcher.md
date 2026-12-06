@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-15T16:11:43Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Icône de aidp.exe = même logo que le launcher

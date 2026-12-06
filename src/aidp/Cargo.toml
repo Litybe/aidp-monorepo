@@ -11,6 +11,7 @@ members = [
   "crates/aidp-agents",
   "crates/aidp-provider-claude",
   "crates/aidp-provider-antigravity",
+  "crates/aidp-provider-hermes",
   "crates/aidp-provider-gemini",
   "crates/aidp-memory",
   "crates/aidp-state",

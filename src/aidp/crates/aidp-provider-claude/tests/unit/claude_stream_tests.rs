@@ -206,3 +206,37 @@ fn the_end_of_a_turn_drops_the_unanswered_questions() {
     normalizer.events_for_line(&json!({"type": "result", "result": ""}).to_string());
     assert!(question_states(&questions).is_empty());
 }
+
+#[test]
+fn init_exposes_capabilities_before_the_start() {
+    let init = json!({"type": "system", "subtype": "init", "session_id": "s", "slash_commands": ["compact"], "skills": ["pdf"], "mcp_servers": [{"name": "m", "status": "connected"}], "agents": ["Explore"]});
+    let produced = events(&[init]);
+    assert_eq!(
+        produced[0],
+        AgentEvent::Capabilities {
+            slash_commands: json!(["compact"]),
+            skills: json!(["pdf"]),
+            mcp_servers: json!([{"name": "m", "status": "connected"}]),
+            agents: json!(["Explore"]),
+        }
+    );
+    assert!(matches!(produced[1], AgentEvent::SessionStarted { .. }));
+}
+
+#[test]
+fn sub_agent_messages_nest_under_their_parent_tool_use() {
+    let sub = json!({"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"content": [
+        {"type": "text", "text": "x"},
+        {"type": "tool_use", "id": "t2", "name": "Read", "input": {}}]}});
+    let result = json!({"type": "user", "parent_tool_use_id": "toolu_1", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t2", "content": "ok"}]}});
+    let main = json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "y"}]}});
+    let produced = events(&[sub, result, main]);
+    assert_eq!(produced.len(), 4);
+    for event in &produced[..3] {
+        assert!(
+            matches!(event, AgentEvent::Nested { parent_tool_use_id, .. } if parent_tool_use_id == "toolu_1")
+        );
+    }
+    assert!(matches!(&produced[3], AgentEvent::Text { text } if text == "y"));
+}

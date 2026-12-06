@@ -79,6 +79,8 @@ pub const ALLOWED_PUSH_BRANCH_ENV: &str = "AIDP_ALLOWED_PUSH_BRANCH";
 pub const WARNING_WORKTREE_NO_VAULT: &str = "worktree-unavailable: no vault";
 const FIELD_PERMISSION_MODE: &str = "permissionMode";
 const EFFORT_LOW: &str = "low";
+/// Joins the parts of a model id such as `auto:smart`.
+const MODEL_PART_SEPARATOR: char = ':';
 const EFFORT_MEDIUM: &str = "medium";
 const EFFORT_HIGH: &str = "high";
 const EFFORT_XHIGH: &str = "xhigh";

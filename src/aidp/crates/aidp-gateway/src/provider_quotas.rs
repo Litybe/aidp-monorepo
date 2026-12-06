@@ -1,5 +1,5 @@
 //! `GET /api/usage/provider-quotas`: the quota of every provider with a source, cached 60 s.
-//! Read only: nothing here feeds the Claude rate-limit snapshot the dispatcher routes on.
+//! A report that carries a subscription snapshot feeds the rate-limit snapshot the dispatcher routes on.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,7 @@ const KEY_ENVS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
 const USAGE_PATH: &str = "/v1/usage";
 const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
+const SUBSCRIPTION_STATUS: &str = "allowed";
 const ERROR_NO_KEY: &str = "no API key resolved for the gateway";
 const ERROR_PANICKED: &str = "quota read panicked";
 const ERROR_REFUSED: &str = "usage refused: the gateway needs its unified API key";
@@ -58,6 +59,23 @@ pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
                 Err(_) => Some(failed_quota(config, id, ERROR_PANICKED)),
             })
             .collect()
+    })
+}
+
+/// The rate-limit snapshot of the first report that carries a subscription, observed at `observed_at` ms.
+pub fn subscription_snapshot(
+    quotas: &[ProviderQuota],
+    observed_at: i64,
+) -> Option<crate::sessions::RateLimitInfo> {
+    let subscription = quotas
+        .iter()
+        .find_map(|quota| quota.report.subscription.clone())?;
+    Some(crate::sessions::RateLimitInfo {
+        status: SUBSCRIPTION_STATUS.to_string(),
+        is_using_overage: false,
+        five_hour: subscription.five_hour,
+        seven_day: subscription.seven_day,
+        observed_at,
     })
 }
 

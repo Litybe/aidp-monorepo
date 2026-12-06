@@ -12,7 +12,6 @@ pub enum Route {
     Memory,
     Art,
     Settings,
-    Terminal,
 }
 
 pub struct NavItem {
@@ -22,8 +21,8 @@ pub struct NavItem {
     pub key: Option<char>,
 }
 
-/// The sidebar, in order; the chord table is read from the same list.
-pub const NAV_ITEMS: [NavItem; 11] = [
+/// Every page, in order; the chord table and the palette are read from the same list. The sidebar shows only some.
+pub const NAV_ITEMS: [NavItem; 10] = [
     NavItem {
         route: Route::Home,
         label: "Accueil",
@@ -46,7 +45,7 @@ pub const NAV_ITEMS: [NavItem; 11] = [
     },
     NavItem {
         route: Route::Inbox,
-        label: "Inbox",
+        label: "À toi",
         key: Some('i'),
     },
     NavItem {
@@ -71,13 +70,8 @@ pub const NAV_ITEMS: [NavItem; 11] = [
     },
     NavItem {
         route: Route::Settings,
-        label: "Réglages",
+        label: "Configuration",
         key: Some('s'),
-    },
-    NavItem {
-        route: Route::Terminal,
-        label: "Terminal",
-        key: None,
     },
 ];
 
@@ -86,8 +80,16 @@ impl Route {
     pub fn section(&self) -> Route {
         match self {
             Route::Issue(_) => Route::Board,
+            r if r.in_config() => Route::Settings,
             r => r.clone(),
         }
+    }
+    /// Pages reached from the « Configuration » tabs rather than from the sidebar.
+    pub fn in_config(&self) -> bool {
+        matches!(
+            self,
+            Route::Agents | Route::Unity | Route::Budget | Route::Memory | Route::Art
+        )
     }
     /// Persisted form: the label (`Board`), or `issue:<key>`.
     pub fn to_pref(&self) -> String {
@@ -96,10 +98,13 @@ impl Route {
             r => r.title(),
         }
     }
-    /// Inverse of `to_pref`; anything unknown is the board.
+    /// Inverse of `to_pref`; anything unknown is the board (`Terminal`, a removed page, is Sessions).
     pub fn from_pref(s: &str) -> Route {
         match s.strip_prefix("issue:") {
             Some(k) if !k.is_empty() => Route::Issue(k.to_string()),
+            _ if s == "Terminal" => Route::Sessions,
+            _ if s == "Inbox" => Route::Inbox,
+            _ if s == "Réglages" => Route::Settings,
             _ => NAV_ITEMS
                 .iter()
                 .find(|i| i.label == s)
@@ -126,24 +131,32 @@ pub fn split_pr(k: &str) -> (&str, bool) {
     k.strip_suffix("#pr").map_or((k, false), |b| (b, true))
 }
 
-/// A terminal to open, left by another page for the Terminal page to pick up.
+/// A session to open, left by another page for the Sessions page to pick up.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TermRequest {
+pub enum SessionRequest {
     /// A PowerShell tab; `input` is typed into it once open.
     Shell { input: Option<String> },
     Resume {
         cwd: String,
+        /// Provider that owns the session; empty = Claude.
+        provider: String,
         id: String,
         title: String,
     },
     /// A Claude tab opened at once, started when daemon action `action` answers with the worktree `path`.
     ClaudePending { action: String, title: String },
+    /// An open tab to bring forward.
+    Tab(u64),
+    /// The « Nouvelle session » dialog.
+    New,
 }
 
 pub struct Nav {
     pub route: Route,
     back: Vec<Route>,
-    pub pending_terminal: Option<TermRequest>,
+    pub pending_session: Option<SessionRequest>,
+    /// A pin / rename / manual status edit from the sidebar, for the Sessions page to apply.
+    pub pending_meta: Option<(String, crate::pages::sessions::MetaAct)>,
 }
 
 const MAX_BACK: usize = 32;
@@ -153,7 +166,8 @@ impl Default for Nav {
         Nav {
             route: Route::Home,
             back: Vec::new(),
-            pending_terminal: None,
+            pending_session: None,
+            pending_meta: None,
         }
     }
 }
@@ -176,11 +190,6 @@ impl Nav {
     }
     pub fn open_issue(&mut self, key: &str) {
         self.push(Route::Issue(key.to_string()));
-    }
-    /// Opens the Terminal page and queues `req` for it.
-    pub fn open_terminal(&mut self, req: TermRequest) {
-        self.pending_terminal = Some(req);
-        self.go(Route::Terminal);
     }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()

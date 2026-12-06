@@ -14,6 +14,8 @@ import { Pill } from '../../components/ui/Pill'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
+import { useDaemonTerminals } from '../../api/terminals'
+import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
@@ -33,7 +35,7 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }
 
-function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
+export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
     <section className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3" aria-label="Demande d'autorisation">
@@ -78,7 +80,7 @@ function placeholderOf(status: string): string {
   return isFinal(status) ? 'Session terminée' : 'Session en attente'
 }
 
-function Composer({ sessionId, status, busy }: { sessionId: string; status: string; busy: boolean }) {
+function Composer({ sessionId, status, busy, agent }: { sessionId: string; status: string; busy: boolean; agent: string }) {
   const replyable = canReply(status)
   const [text, setText] = useState('')
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
@@ -96,7 +98,7 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
     >
       <div className="flex flex-wrap items-end gap-2">
         <textarea
-          aria-label="Message à Claude"
+          aria-label={`Message à ${agent}`}
           className={`${INPUT} min-h-11 min-w-0 flex-1`}
           rows={2}
           disabled={!replyable}
@@ -123,14 +125,24 @@ function Composer({ sessionId, status, busy }: { sessionId: string; status: stri
 /** How far from the bottom the list still follows new messages. */
 const FOLLOW_SLACK_PX = 80
 
-/** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
-export default function SessionPage() {
-  const { id = '' } = useParams({ strict: false })
+/** A reusable live conversation view (used both on `/sessions/$id` and in the multi-pane `/sessions` workspace). */
+export function SessionConversation({
+  id,
+  compact = false,
+  onClose,
+  onSwitchSession,
+}: {
+  id: string
+  compact?: boolean
+  onClose?: () => void
+  onSwitchSession?: (nextId: string) => void
+}) {
   const navigate = useNavigate()
   const [queued, setQueued] = useState(false)
   const resume = useApiAction(() =>
     apiPost<{ id: string; status: string }>(routes.sessionResume(id), { origin: { kind: 'studio-chat' }, autoClose: false }).then((next) => {
       if (next.status === 'queued') setQueued(true)
+      else if (onSwitchSession) onSwitchSession(next.id)
       else return navigate({ to: '/sessions/$id', params: { id: next.id } })
     }),
   )
@@ -149,22 +161,45 @@ export default function SessionPage() {
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
+  const plan = stream.lines.findLast((line) => line.todos)?.todos
   const lastKind = stream.lines.at(-1)?.kind
+  const agent = session.provider || 'Claude'
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2">
+    <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2'}>
       <header className="flex shrink-0 items-center gap-2">
-        <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
-          <Icon name="chevronLeft" size={16} />
-        </Link>
+        {compact ? null : (
+          <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
+            <Icon name="chevronLeft" size={16} />
+          </Link>
+        )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
         {session.provider ? <Pill tone="muted">{session.provider}</Pill> : null}
         <SessionStatusPill status={session.status} />
+        {onClose ? (
+          <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau de session" onClick={onClose}>
+            <Icon name="x" size={14} />
+          </button>
+        ) : null}
       </header>
       {session.workspace?.kind === 'path' ? (
         <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
           Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}
         </p>
+      ) : null}
+      {plan ? (
+        <details open className="shrink-0 rounded-card border border-line bg-card px-3 py-2" aria-label="Plan">
+          <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
+            Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
+          </summary>
+          <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">
+            {plan.map((todo, index) => (
+              <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
+                {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       <div
         ref={list}
@@ -185,7 +220,7 @@ export default function SessionPage() {
         {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
         {busy ? (
           <p className="mt-2 text-xs text-ink-faint" role="status">
-            Claude travaille…
+            {agent} travaille…
           </p>
         ) : null}
       </div>
@@ -209,7 +244,36 @@ export default function SessionPage() {
           <FeedbackLine feedback={cancel.feedback} />
         </div>
       ) : null}
-      <Composer sessionId={id} status={session.status} busy={busy} />
+      <Composer sessionId={id} status={session.status} busy={busy} agent={agent} />
     </div>
   )
+}
+
+/** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
+export default function SessionPage() {
+  const { id = '' } = useParams({ strict: false })
+  if (id.startsWith(TERMINAL_PREFIX)) return <TerminalPage id={id.slice(TERMINAL_PREFIX.length)} />
+  return <SessionConversation id={id} />
+}
+
+/** Workspace ids of daemon terminals (sessions started from the PC) carry this prefix. */
+const TERMINAL_PREFIX = 'term:'
+
+/** A daemon terminal on its own page: the phone opens a PC session full screen, like a conversation. */
+function TerminalPage({ id }: { id: string }) {
+  const navigate = useNavigate()
+  const terminals = useDaemonTerminals()
+  const terminal = terminals.data?.find((t) => t.id === id)
+  if (!terminal) {
+    if (terminals.isPending) return <p className="text-ink-faint">Chargement…</p>
+    return (
+      <div className="space-y-3">
+        <EmptyState icon="sparkles" title="Terminal introuvable ou arrêté." hint={terminals.isError ? terminals.error.message : id} />
+        <Link to="/sessions" className={`${BUTTON} min-h-11 w-full`}>
+          Retour aux sessions
+        </Link>
+      </div>
+    )
+  }
+  return <TerminalPane terminal={terminal} onClose={() => void navigate({ to: '/sessions' })} />
 }

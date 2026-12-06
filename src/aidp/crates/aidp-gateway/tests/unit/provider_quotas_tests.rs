@@ -36,3 +36,31 @@ fn free_usage_sums_caps_when_every_key_has_one() {
 fn body_without_month_is_not_usage() {
     assert_eq!(map_free_usage(&json!({"error": "not found"})), None);
 }
+
+#[test]
+fn a_report_with_a_subscription_becomes_a_rate_limit_snapshot() {
+    let window = aidp_agents::RateLimitWindow {
+        utilization: 0.66,
+        resets_at: 10,
+    };
+    let quota = |subscription| aidp_agents::ProviderQuota {
+        provider: "p".to_string(),
+        runner: "hermes".to_string(),
+        report: aidp_agents::QuotaReport {
+            subscription,
+            ..Default::default()
+        },
+        fetched_at: String::new(),
+    };
+    let quotas = [
+        quota(None),
+        quota(Some(aidp_agents::QuotaSubscription {
+            five_hour: Some(window.clone()),
+            seven_day: None,
+        })),
+    ];
+    let info = super::subscription_snapshot(&quotas, 7).expect("snapshot");
+    assert_eq!(info.five_hour, Some(window));
+    assert_eq!(info.observed_at, 7);
+    assert!(super::subscription_snapshot(&quotas[..1], 7).is_none());
+}

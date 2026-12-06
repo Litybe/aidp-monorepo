@@ -82,6 +82,17 @@ Remplace le Gemini CLI quand "Login with Google" est refuse en phase 4. Jamais s
 Attendu : des lignes JSON, premiere = `init`, derniere = `result` avec `"status":"SUCCESS"`. Un `result` de statut `ERROR` porte le message (modele inconnu, connexion absente) ; code 2 = erreur d'arguments.
 6. A dire honnetement : aidp lance toujours `agy` avec `--dangerously-skip-permissions` (autonome, aucune permission demandee), et la FAQ de Google dirait que l'enrober avec `agy -p` n'est pas supporte sur les comptes grand public. Entree de config : `providers.antigravity` avec `runner: "antigravity"`, `program: "D:\\DevTools\\agy\\agy.exe"` et `models` exemple : haiku -> `gemini-4-hydrogen-low`, sonnet -> `gemini-4-carbon-medium`, opus et fable -> `gemini-4-neon-high` (a adapter a la sortie de `agy models`) (syntaxe exacte dans `providers.md`, section Antigravity runner). Verification : `aidp agents run --provider antigravity --prompt "bonjour"`.
 
+## Phase 4 ter - Hermes Agent (`hermes`)
+
+Agent de Nous Research, pilote par aidp via sa CLI. Verifie avec Hermes Agent 0.23.5.
+
+1. Installer : version Microsoft Store (`hermes` est alors sur le `PATH`, `HERMES_HOME` par defaut `%LOCALAPPDATA%\hermes`), ou script officiel `install.ps1 -NonInteractive -HermesHome <dossier> -InstallDir <dossier>\hermes-agent` (annoncer la source et obtenir l'accord de l'utilisateur avant de le telecharger ; avec le script, definir aussi la variable utilisateur `HERMES_HOME`).
+2. Controle : `hermes --version`.
+3. Dans `<HERMES_HOME>\config.yaml`, section `model` : `provider: custom`, `base_url: http://127.0.0.1:31415/v1` (FreeLLMAPI), `default: auto`, `key_env: FREE_LLM_KEY` (le NOM de la variable, jamais la cle), `context_length: 104857` (Hermes refuse moins de 64 000). Fusionner avec le fichier existant, copie de sauvegarde avant.
+4. Controle : `hermes -z "bonjour"` doit repondre (code 0).
+5. Entree de config aidp : `providers.hermes` avec `runner: "hermes"` et `models` low/medium/high/fabulous -> `auto` (syntaxe dans `providers.md`, section Hermes runner). Verification : `aidp agents run --provider hermes --prompt "bonjour"`.
+6. A dire honnetement : aidp lance toujours `hermes` avec `--yolo` (autonome, aucune validation) ; un tour avec outil peut prendre plusieurs minutes via les modeles gratuits.
+
 ## Phase 5 - Config aidp
 
 Fichier : `~/.aidp/config.json` (`C:\Users\<user>\.aidp\config.json`), peut deja contenir d'autres cles (ex. `vault`) : FUSIONNER, jamais ecraser. Entrees (syntaxe exacte dans `providers.md`, sections Claude aliases, Gemini runner, Automatic routing) :

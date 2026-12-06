@@ -50,3 +50,7 @@ pub const TOOL_TASK_UPDATE: &str = "TaskUpdate";
 pub const TOOL_TODO_WRITE: &str = "TodoWrite";
 pub const STATUS_DELETED: &str = "deleted";
 pub const TASK_ID_MARKER: char = '#';
+pub const FIELD_SLASH_COMMANDS: &str = "slash_commands";
+pub const FIELD_SKILLS: &str = "skills";
+pub const FIELD_MCP_SERVERS: &str = "mcp_servers";
+pub const FIELD_AGENTS: &str = "agents";

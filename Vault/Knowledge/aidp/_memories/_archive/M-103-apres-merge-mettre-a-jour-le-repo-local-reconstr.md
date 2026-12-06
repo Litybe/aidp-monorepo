@@ -12,7 +12,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T11:41:59Z
-updated: 2026-11-19T17:21:47Z
+updated: 2026-12-06T18:10:46Z
 ---
 
 # Après merge : mettre à jour le repo local, reconstruire aidp et placer le .exe dans /bin
