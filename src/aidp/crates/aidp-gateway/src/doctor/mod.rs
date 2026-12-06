@@ -99,6 +99,8 @@ pub struct Doctor {
     recent_final: Mutex<BTreeMap<String, NativeRunView>>,
     /// The text of [`Doctor::run_text`] by run id, with the row revision it was read at.
     run_texts: run_text_cache::RunTextCache,
+    /// The failure text of [`transient::failure_text`] by run id, cached like `run_texts`.
+    failure_texts: run_text_cache::RunTextCache,
 }
 
 impl Doctor {
@@ -111,6 +113,7 @@ impl Doctor {
             seen: Mutex::new(BTreeMap::new()),
             recent_final: Mutex::new(BTreeMap::new()),
             run_texts: run_text_cache::RunTextCache::default(),
+            failure_texts: run_text_cache::RunTextCache::default(),
         })
     }
 
@@ -336,13 +339,7 @@ impl Doctor {
     }
 
     fn read_run_text(&self, view: &NativeRunView) -> String {
-        let mut text = view.reason.clone().unwrap_or_default();
-        for row in &view.stages {
-            if let Some(reason) = &row.reason {
-                text.push('\n');
-                text.push_str(reason);
-            }
-        }
+        let mut text = transient::failure_reasons(view);
         if let Ok(stages) = std::fs::read_dir(&view.run_dir) {
             for stage in stages
                 .flatten()
@@ -369,19 +366,28 @@ impl Doctor {
         text
     }
 
-    /// The passing fault behind an incident, if one is.
+    /// The passing fault behind an incident, read from its failure reasons only.
     fn transient_of(&self, incident: &DoctorIncident) -> Option<transient::Transient> {
-        let mut text = incident.candidate.detail.clone();
-        if let Some(view) = incident
+        let view = incident
             .candidate
             .run_id
             .as_deref()
-            .and_then(|id| self.deps.runs.get(id))
-        {
+            .and_then(|id| self.deps.runs.get(id));
+        let mut text = incident.candidate.detail.clone();
+        if let Some(view) = view {
             text.push('\n');
-            text.push_str(&self.run_text(&view));
+            text.push_str(&self.failure_text(&view));
         }
         transient::classify(&text)
+    }
+
+    /// [`transient::failure_text`] of a run, read once per change of the run.
+    fn failure_text(&self, view: &NativeRunView) -> String {
+        let read = || transient::failure_text(view, REPLY_MAX_BYTES);
+        match self.deps.runs.revision(&view.run_id) {
+            Some(revision) => self.failure_texts.get_or_read(&view.run_id, revision, read),
+            None => read(),
+        }
     }
 
     /// True while the step of the incident is neither done nor skipped: the retry has not succeeded.
