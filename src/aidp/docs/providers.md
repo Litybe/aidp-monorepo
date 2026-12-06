@@ -702,6 +702,8 @@ headless, under its own id.
   endpoint (the FreeLLMAPI router at `http://127.0.0.1:31415/v1`, key read from `FREE_LLM_KEY` by
   `key_env`) is configured in Hermes's own `config.yaml`, not in aidp. A tier with no mapping is
   passed unchanged.
+- A launch with no model uses the first `catalog` model, else the `medium` tier model, so a
+  vendor-pinned entry never falls to Hermes's own default; with neither, no `-m` is passed.
 - argv: `hermes chat --oneshot --query-file - --format stream-json --yolo --source tool [-m model]
   [--resume id]`, the prompt on stdin. Each message runs the CLI once.
 - Stream: the `init` event carries an empty `session_id`; the session id (`local-` and 64 hex
@@ -730,7 +732,7 @@ rules keep choosing a vendor per stage:
   "providers": {
     "default": "hermes-claude",
     "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"],
-      "models": { "low": "claude-haiku-4-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
+      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
     "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
       "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-high", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
     "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],

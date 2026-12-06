@@ -203,6 +203,36 @@ fn interactive_command_opens_on_the_chosen_model_and_reasoning() {
     );
 }
 
+fn default_model_args(entry: &ProviderEntry, model: Option<&str>) -> Vec<String> {
+    let mut request = interactive(None, false);
+    request.model = model.map(str::to_string);
+    provider_of(entry)
+        .interactive_command(&request)
+        .unwrap()
+        .args
+}
+
+/// No model: the first catalog model, else the medium tier model, else no `-m`; an explicit model wins.
+#[test]
+fn a_launch_with_no_model_uses_the_entry_default() {
+    let mapped = ProviderEntry {
+        models: BTreeMap::from([("medium".to_string(), "mid".to_string())]),
+        ..ProviderEntry::default()
+    };
+    assert_eq!(default_model_args(&mapped, None), ["-m", "mid", "--x"]);
+    assert_eq!(default_model_args(&mapped, Some("")), ["-m", "mid", "--x"]);
+    assert_eq!(
+        default_model_args(&mapped, Some("own")),
+        ["-m", "own", "--x"]
+    );
+    let cataloged = ProviderEntry {
+        catalog: vec![aidp_agents::ModelChoice::new("first", &["low"])],
+        ..mapped
+    };
+    assert_eq!(default_model_args(&cataloged, None), ["-m", "first", "--x"]);
+    assert_eq!(default_model_args(&ProviderEntry::default(), None), ["--x"]);
+}
+
 /// A resumed session passes `--resume <id>`; a new one passes nothing of its own.
 #[test]
 fn interactive_command_resumes_with_the_conversation_flag() {
