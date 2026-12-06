@@ -20,6 +20,16 @@ pub mod unity;
 use crate::cx::Cx;
 use crate::nav::Route;
 
+/// « Configuration »: the settings, then the pages that left the sidebar.
+const CONFIG_TABS: [(Route, &str); 6] = [
+    (Route::Settings, "Réglages"),
+    (Route::Agents, "Agents"),
+    (Route::Unity, "Unity"),
+    (Route::Art, "Art"),
+    (Route::Budget, "Budget"),
+    (Route::Memory, "Mémoire"),
+];
+
 pub struct Pages {
     home: home::HomePage,
     board: board::BoardPage,
@@ -59,7 +69,28 @@ impl Pages {
         self.sessions.absorb_live_from(&mut other.sessions);
     }
 
+    /// Sidebar rows of the session list (Sessions page of this pane).
+    pub fn side_rows(&mut self, cx: &mut Cx) -> &[sessions::SideRow] {
+        self.sessions.side_rows(cx)
+    }
+
+    /// Tabs shared by the pages that live under « Configuration ».
+    fn config_tabs(ui: &mut egui::Ui, cx: &mut Cx) {
+        ui.horizontal_wrapped(|ui| {
+            for (route, label) in CONFIG_TABS {
+                if ui.selectable_label(cx.nav.route == route, label).clicked() {
+                    cx.go(route);
+                }
+            }
+        });
+        ui.add_space(crate::theme::GAP);
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        if cx.nav.route.section() == Route::Settings {
+            ui.add_space(crate::theme::GAP);
+            Self::config_tabs(ui, cx);
+        }
         match cx.nav.route {
             Route::Home => crate::ui::centered(ui, 1120.0, |ui| self.home.ui(ui, cx)),
             Route::Board => self.board.ui(ui, cx),

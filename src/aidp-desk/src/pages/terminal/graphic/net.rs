@@ -7,8 +7,8 @@ use crate::realtime::SseParser;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// What to redo when the user presses "Réessayer".
 #[derive(Clone, Debug)]
@@ -226,11 +226,9 @@ impl Net {
     }
 
     fn cancel_now(&self, id: &str) {
-        let _ = self.client.send::<Value>(
-            Method::Post,
-            &format!("/sessions/{id}/cancel"),
-            None,
-        );
+        let _ = self
+            .client
+            .send::<Value>(Method::Post, &format!("/sessions/{id}/cancel"), None);
     }
 
     /// Ends this view: cancels the daemon session (also one still being created) and stops the stream.

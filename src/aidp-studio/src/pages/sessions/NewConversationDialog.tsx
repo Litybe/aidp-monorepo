@@ -10,10 +10,10 @@ import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
 import { minRemaining, percentLabel } from '../../lib/quotas'
+import { useGeneral } from '../settings/queries'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
-import { useGeneral } from '../settings/queries'
-import { capabilitiesOf, MODE_LABELS, PERMISSION_MODE_LIST, type PermissionMode } from './chatCapabilities'
+import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
 import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
@@ -22,11 +22,31 @@ interface Launched {
   status: string
 }
 
-/** The daemon stores `bypassPermissions` where the chat says `bypass`; anything unknown is the usual default. */
-function storedMode(stored: string | null | undefined): PermissionMode {
-  const mode = stored === 'bypassPermissions' ? 'bypass' : stored
-  return PERMISSION_MODE_LIST.find((known) => known === mode) ?? 'default'
+const STORAGE_KEY = 'aidp.quickLaunch'
+
+/** What the last launch chose, so the next one starts there. */
+interface Remembered {
+  projectId?: string
+  providerId?: string
+  tier?: string
+  mode?: PermissionMode
+  worktree?: boolean
 }
+
+function recall(): Remembered {
+  try {
+    return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}') as Remembered
+  } catch {
+    return {}
+  }
+}
+
+/** Quick starts: they fill the task, the user completes it. */
+const QUICK_TASKS = [
+  { label: 'Issue', text: "Implémente l'issue #" },
+  { label: 'Fix CI PR', text: 'Corrige la CI de la PR #' },
+  { label: 'Review PR', text: 'Fais la review de la PR #' },
+]
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -37,21 +57,23 @@ export function defaultBranch(now = new Date()): string {
 
 /** « Nouvelle conversation »: any LLM provider, a first message, then the chat page. */
 export default function NewConversationDialog({ onClose }: { onClose: () => void }) {
+  const [last] = useState(recall)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const projects = useProjects()
   const providers = useProviders()
   const repos = useGithubRepos()
-  const [projectId, setProjectId] = useState('')
-  const [providerId, setProviderId] = useState('')
+  const general = useGeneral()
+  const [projectId, setProjectId] = useState(last.projectId ?? '')
+  // undefined until the user (or a remembered launch) picks: then hermes, when configured, is the start.
+  const [providerId, setProviderId] = useState<string | undefined>(last.providerId)
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
-  const general = useGeneral()
-  const [picked, setMode] = useState<PermissionMode | null>(null)
-  const mode = picked ?? storedMode(general.data?.effective.sessions?.default_permission_mode)
+  const [tier, setTier] = useState(last.tier ?? '')
+  const [mode, setMode] = useState<PermissionMode | undefined>(last.mode)
   const [prompt, setPrompt] = useState('')
   const [queued, setQueued] = useState(false)
-  const [worktree, setWorktree] = useState(false)
+  const [worktree, setWorktree] = useState(last.worktree ?? true)
   const [branch, setBranch] = useState(defaultBranch)
   const [cloning, setCloning] = useState(false)
   // A worktree already created by a failed launch is reused on retry (the branch exists by then).
@@ -60,10 +82,25 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const clonedRepo = useRef<{ repo: string; project: Project } | null>(null)
 
   const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
-  const provider = usable.find((candidate) => candidate.id === (providerId || providers.data?.default))
+  const hermes = usable.find((candidate) => candidate.id === 'hermes')
+  const wantedProvider = providerId ?? hermes?.id ?? ''
+  // Only an explicit, usable choice pins the launch; "Par défaut" leaves the routing to the daemon.
+  const pickedProvider = usable.some((candidate) => candidate.id === wantedProvider) ? wantedProvider : ''
+  const provider = usable.find((candidate) => candidate.id === (pickedProvider || providers.data?.default))
+  // A remembered project that no longer exists is dropped.
+  const knownProjects = [...(projects.data ?? []).map((project) => project.id), ...(repos.data ?? []).filter((repo) => !repo.projectId).map((repo) => `g:${repo.nameWithOwner}`)]
+  const projectValue = knownProjects.includes(projectId) ? projectId : ''
   const caps = capabilitiesOf(provider?.runner)
-  const effectiveMode = caps.modes.includes(mode) ? mode : (caps.modes[0] ?? 'default')
-  const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (provider?.id ?? providerId))
+  // Bypass is never offered unless the runner has nothing else (hermes is always autonomous).
+  const modes = caps.modes.filter((value) => value !== 'bypass')
+  const offered = modes.length > 0 ? modes : caps.modes
+  const configuredMode = general.data?.effective.sessions?.default_permission_mode
+  const wantedMode = mode ?? (configuredMode === 'bypassPermissions' ? 'bypass' : (configuredMode as PermissionMode | undefined)) ?? 'auto'
+  const effectiveMode = offered.includes(wantedMode) ? wantedMode : (offered[0] ?? 'default')
+  const modelTiers = Object.keys(provider?.models ?? {})
+  const globalTiers = providers.data?.tiers ?? modelTiers
+  const tiers = modelTiers.length > 0 ? globalTiers.filter((value) => modelTiers.includes(value)) : globalTiers
+  const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === provider?.id)
   const lowest = minRemaining(quota)
   const catalog = useProviderModels(provider?.id).data?.models ?? []
   const chosen = catalog.find((choice) => choice.id === model)
@@ -73,10 +110,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
     retry: false,
     mutationFn: async () => {
       let created: { path: string; branch: string } | null = null
-      let id = projectId
-      let projectPath = (projects.data ?? []).find((project) => project.id === projectId)?.path
-      if (projectId.startsWith('g:')) {
-        const repo = projectId.slice(2)
+      let id = projectValue
+      let projectPath = (projects.data ?? []).find((project) => project.id === projectValue)?.path
+      if (projectValue.startsWith('g:')) {
+        const repo = projectValue.slice(2)
         if (clonedRepo.current?.repo !== repo) {
           setCloning(true)
           try {
@@ -105,13 +142,14 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         origin: { kind: 'studio-chat' },
         autoClose: false,
         permissionMode: effectiveMode,
-        ...(providerId ? { provider: providerId } : {}),
-        ...(chosen ? { model: chosen.id } : {}),
-        ...(chosen && chosenEffort ? { effort: chosenEffort } : {}),
+        ...(pickedProvider ? { provider: pickedProvider } : {}),
+        ...(tier && tiers.includes(tier) ? { model: tier } : chosen ? { model: chosen.id } : {}),
+        ...(!tier && chosen && chosenEffort ? { effort: chosenEffort } : {}),
         ...(created ? { workspace: { kind: 'path', path: created.path } } : {}),
       })
     },
     onSuccess: (launched) => {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ projectId: projectValue, providerId: pickedProvider, tier, mode: effectiveMode, worktree }))
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
@@ -125,7 +163,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
 
   if (queued)
     return (
-      <Modal title="Nouvelle conversation" onClose={onClose}>
+      <Modal title="Nouvelle session" onClose={onClose}>
         <p className="text-sm text-ink">Projet occupé : la conversation est en file d'attente.</p>
         <button type="button" className={`${BUTTON} mt-3 min-h-11`} onClick={onClose}>
           Fermer
@@ -133,7 +171,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       </Modal>
     )
   return (
-    <Modal title="Nouvelle conversation" onClose={onClose}>
+    <Modal title="Nouvelle session" onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(event) => {
@@ -143,7 +181,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       >
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Projet</span>
-          <select className={`${SELECT} min-h-11 w-full`} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+          <select className={`${SELECT} min-h-11 w-full`} value={projectValue} onChange={(event) => setProjectId(event.target.value)}>
             <option value="">—</option>
             <optgroup label="Projets">
               {(projects.data ?? []).map((project) => (
@@ -172,10 +210,11 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           </span>
           <select
             className={`${SELECT} min-h-11 w-full`}
-            value={providerId}
+            value={pickedProvider}
             onChange={(event) => {
               setProviderId(event.target.value)
               setModel('')
+              setTier('')
               setEffort('')
             }}
           >
@@ -191,7 +230,20 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             })}
           </select>
         </label>
-        {catalog.length > 0 ? (
+        {tiers.length > 0 ? (
+          <label className="block space-y-1 text-xs text-ink-muted">
+            <span>Niveau</span>
+            <select className={`${SELECT} min-h-11 w-full`} value={tier} onChange={(event) => setTier(event.target.value)}>
+              <option value="">Par défaut</option>
+              {tiers.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {catalog.length > 0 && !tier ? (
           <label className="block space-y-1 text-xs text-ink-muted">
             <span>Modèle</span>
             <select
@@ -211,7 +263,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             </select>
           </label>
         ) : null}
-        {chosen && chosen.efforts.length > 0 ? (
+        {!tier && chosen && chosen.efforts.length > 0 ? (
           <label className="block space-y-1 text-xs text-ink-muted">
             <span>Effort</span>
             <select className={`${SELECT} min-h-11 w-full`} value={chosenEffort} onChange={(event) => setEffort(event.target.value)}>
@@ -226,7 +278,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Permissions</span>
           <select className={`${SELECT} min-h-11 w-full`} value={effectiveMode} onChange={(event) => setMode(event.target.value as PermissionMode)}>
-            {caps.modes.map((value) => (
+            {offered.map((value) => (
               <option key={value} value={value}>
                 {MODE_LABELS[value]}
               </option>
@@ -235,7 +287,14 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           {caps.note ? <span className="text-amber-300">Note : {caps.note}.</span> : null}
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
-          <span>Premier message</span>
+          <span>Tâche</span>
+          <span className="flex flex-wrap gap-2">
+            {QUICK_TASKS.map((task) => (
+              <button key={task.label} type="button" className={`${BUTTON} min-h-11`} onClick={() => setPrompt(task.text)}>
+                {task.label}
+              </button>
+            ))}
+          </span>
           <span className="flex flex-wrap items-start gap-2">
             <textarea
               className={`${INPUT} min-h-32 min-w-0 flex-1`}
@@ -269,7 +328,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
           <button type="button" className={`${BUTTON} min-h-11`} onClick={onClose}>
             Annuler
           </button>
-          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectId || !prompt.trim() || (worktree && !branch.trim())}>
+          <button type="submit" className={`${BUTTON_PRIMARY} min-h-11`} disabled={start.isPending || !projectValue || !prompt.trim() || (worktree && !branch.trim())}>
             {cloning ? 'Clonage…' : start.isPending ? 'Démarrage…' : 'Démarrer'}
           </button>
         </div>
