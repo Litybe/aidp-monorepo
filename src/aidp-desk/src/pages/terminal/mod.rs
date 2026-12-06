@@ -1,5 +1,6 @@
 //! Terminal host of the Sessions page: Claude Code sessions in embedded PTYs (tabs, 1 / 2 / 2x2 split), sessions panel on the left.
 //! Terminals stay alive across page switches; only the visible ones are drawn.
+pub mod graphic;
 mod provider;
 mod pty;
 pub(crate) mod sessions;
@@ -13,6 +14,7 @@ use crate::providers::ProvidersView;
 use crate::theme;
 use crate::ui::{self, Tone};
 use egui::{pos2, vec2, Pos2, Rect, RichText, Vec2};
+use graphic::{GraphicSession, GraphicStart, Readability};
 use pty::Pty;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,51 @@ pub enum Kind {
     #[default]
     Claude,
     Shell,
+}
+
+/// How a session tab is shown: the CLI's own terminal, or the structured chat view.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    Terminal,
+    Graphic,
+}
+
+impl View {
+    /// Pref value (`session_view`): anything but `graphic` is the terminal.
+    pub fn from_pref(v: Option<&str>) -> View {
+        if v == Some("graphic") {
+            View::Graphic
+        } else {
+            View::Terminal
+        }
+    }
+    pub fn pref(self) -> &'static str {
+        match self {
+            View::Terminal => "terminal",
+            View::Graphic => "graphic",
+        }
+    }
+}
+
+pub const PREF_VIEW: &str = "session_view";
+pub const PREF_FONT: &str = "graphic_font_size";
+pub const PREF_SPACING: &str = "graphic_line_spacing";
+pub const PREF_SOFT: &str = "graphic_soft_theme";
+
+/// Readability of the graphic view, from the prefs (bounded).
+pub fn readability(p: &crate::config::Prefs) -> Readability {
+    let d = Readability::default();
+    Readability {
+        font_size: p
+            .parse::<f32>(PREF_FONT)
+            .map_or(d.font_size, |v| v.clamp(12.0, 28.0)),
+        line_spacing: p
+            .parse::<f32>(PREF_SPACING)
+            .map_or(d.line_spacing, |v| v.clamp(1.0, 2.2)),
+        soft_theme: p.parse::<bool>(PREF_SOFT).unwrap_or(d.soft_theme),
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -75,6 +122,8 @@ pub struct SavedTab {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Terminal or graphic view of a session tab.
+    pub view: View,
 }
 
 /// Terminal settings (kept in `cx.prefs()`, keys `terminal/*`) + open terminals (`aidp-desk-terminal.json`
@@ -126,6 +175,14 @@ struct Tab {
     /// Spawn time, until the first output is logged.
     spawned: Option<std::time::Instant>,
     win: WinState,
+    /// Structured view of the session; while set there is no PTY and no daemon terminal.
+    graphic: Option<GraphicSession>,
+    /// View switch asked in `tab_body`, applied by `apply_toggles`.
+    toggle: Option<View>,
+    /// Waiting for the answer of « close the terminal, resume in graphic view ».
+    ask_switch: bool,
+    /// Graphic to terminal: raised once the daemon session is cancelled; the PTY resumes the id only then.
+    closing: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Runtime state of a detached tab's window (not saved).
@@ -222,6 +279,10 @@ impl Tab {
             wait: None,
             spawned: None,
             win: WinState::default(),
+            graphic: None,
+            toggle: None,
+            ask_switch: false,
+            closing: None,
         }
     }
     fn is_detached(&self) -> bool {
@@ -240,9 +301,17 @@ impl Tab {
         self.win = WinState::default();
     }
     fn alive(&self) -> bool {
-        self.pty
+        self.graphic.is_some()
+            || self
+                .pty
+                .as_ref()
+                .is_some_and(|p| p.meta.lock().is_ok_and(|m| m.exit.is_none() && !m.dead))
+    }
+    /// Closing needs a confirmation: a live process, or a graphic agent mid-turn.
+    fn needs_confirm(&self) -> bool {
+        self.graphic
             .as_ref()
-            .is_some_and(|p| p.meta.lock().is_ok_and(|m| m.exit.is_none() && !m.dead))
+            .map_or_else(|| self.alive(), GraphicSession::is_busy)
     }
     fn exit(&self) -> Option<i32> {
         self.pty
@@ -251,6 +320,8 @@ impl Tab {
     }
     fn dead(&self) -> bool {
         self.wait.is_none()
+            && self.closing.is_none()
+            && self.graphic.is_none()
             && (self.pty.is_none()
                 || self
                     .pty
@@ -318,6 +389,8 @@ pub struct TerminalPage {
     /// Detached windows saved by an earlier run, waiting for their daemon terminal (`PREF_DETACHED`).
     restore: Vec<SavedTab>,
     saved_win: String,
+    /// View of new tabs, read from the prefs each frame.
+    default_view: View,
 }
 
 const PREF_DETACHED: &str = "sessions/detached";
@@ -350,6 +423,7 @@ impl TerminalPage {
             focus_win: None,
             restore: Vec::new(),
             saved_win: String::new(),
+            default_view: View::Terminal,
         }
     }
 
@@ -421,6 +495,7 @@ impl TerminalPage {
     /// Background tick: polls pending worktrees and PTY state even when the tab is hidden.
     pub fn tick(&mut self, cx: &mut Cx) {
         self.last_client = Some(cx.client.clone());
+        self.refresh_prefs(cx);
         if self.inited || !self.tabs.is_empty() {
             self.poll(cx);
             self.show_detached(cx);
@@ -468,7 +543,11 @@ impl TerminalPage {
 
     /// Closes tab `tab_id` (after confirmation when its process is alive).
     pub fn request_close_tab(&mut self, tab_id: u64) {
-        if self.tabs.iter().any(|t| t.id == tab_id && t.alive()) {
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.id == tab_id && t.needs_confirm())
+        {
             self.confirm_close = Some(tab_id);
         } else {
             self.close(tab_id);
@@ -497,7 +576,7 @@ impl TerminalPage {
     /// Closes the shown tab (after a confirmation when its process is alive).
     pub fn close_active(&mut self) {
         let id = self.active;
-        if self.tabs.iter().any(|t| t.id == id && t.alive()) {
+        if self.tabs.iter().any(|t| t.id == id && t.needs_confirm()) {
             self.confirm_close = Some(id);
         } else {
             self.close(id);
@@ -507,6 +586,7 @@ impl TerminalPage {
     /// What the embedded host draws: tab strip (when tabs exist) + split/single panes + close confirm.
     pub fn show_embedded(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.init(cx);
+        self.refresh_prefs(cx);
         self.sync_remote_tabs(cx);
         self.poll(cx);
         self.sync_prefs(cx);
@@ -518,6 +598,107 @@ impl TerminalPage {
         if !self.confirm_detached() {
             self.confirm(cx.ctx);
         }
+        self.apply_toggles(cx.ctx);
+    }
+
+    fn refresh_prefs(&mut self, cx: &mut Cx) {
+        let p = cx.prefs();
+        self.default_view = View::from_pref(p.get(PREF_VIEW));
+    }
+
+    /// Applies the view switches asked in `tab_body`. Terminal to graphic kills the daemon terminal (same
+    /// call as closing the tab) before the structured session resumes the id: never two processes on one session.
+    /// Graphic to terminal hands the session id back and resumes the PTY.
+    fn apply_toggles(&mut self, ctx: &egui::Context) {
+        for i in 0..self.tabs.len() {
+            if let Some(f) = self.tabs[i].closing.clone() {
+                if !f.load(std::sync::atomic::Ordering::Acquire) {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    continue;
+                }
+                let mut t = std::mem::replace(&mut self.tabs[i], Tab::blank());
+                t.closing = None;
+                self.spawn(ctx, &mut t);
+                self.tabs[i] = t;
+                continue;
+            }
+            let Some(v) = self.tabs[i].toggle.take() else {
+                continue;
+            };
+            let mut t = std::mem::replace(&mut self.tabs[i], Tab::blank());
+            match v {
+                View::Graphic => {
+                    // A terminal we cannot delete must stay: never two processes on one session.
+                    if t.pty.is_some() && (t.remote_id.is_none() || self.last_client.is_none()) {
+                        t.err = Some(NO_DAEMON.into());
+                    } else {
+                        let gate = t.remote_id.take().map(|rid| self.kill_remote(rid));
+                        (t.pty, t.spawned) = (None, None);
+                        t.saved.view = View::Graphic;
+                        self.start_graphic(ctx, &mut t, gate);
+                    }
+                }
+                View::Terminal => {
+                    t.saved.view = View::Terminal;
+                    if let Some(mut g) = t.graphic.take() {
+                        if let Some(id) = g.provider_session_id() {
+                            t.saved.claude_session_id = Some(id);
+                        }
+                        t.closing = Some(g.stop());
+                    } else {
+                        self.spawn(ctx, &mut t);
+                    }
+                }
+            }
+            self.tabs[i] = t;
+        }
+    }
+
+    /// Deletes the daemon terminal `rid` and keeps it from being re-attached. The flag rises once the DELETE
+    /// is answered (at once without a daemon).
+    fn kill_remote(&mut self, rid: String) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let Some(client) = self.last_client.clone() else {
+            done.store(true, std::sync::atomic::Ordering::Release);
+            return done;
+        };
+        self.closed_remote.insert(rid.clone());
+        let d = done.clone();
+        std::thread::spawn(move || {
+            let _ = client.send::<serde_json::Value>(
+                crate::api::client::Method::Delete,
+                &format!("/terminals/{rid}"),
+                None,
+            );
+            d.store(true, std::sync::atomic::Ordering::Release);
+        });
+        done
+    }
+
+    fn start_graphic(
+        &self,
+        ctx: &egui::Context,
+        t: &mut Tab,
+        gate: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        let Some(client) = self.last_client.clone() else {
+            t.err = Some(NO_DAEMON.into());
+            return;
+        };
+        t.graphic = Some(GraphicSession::new(
+            client,
+            ctx.clone(),
+            GraphicStart {
+                cwd: t.saved.cwd.clone(),
+                provider: t.saved.provider.clone(),
+                provider_session_id: t.saved.claude_session_id.clone(),
+                model: t.saved.model.clone(),
+                effort: t.saved.effort.clone(),
+                title: t.saved.title.clone(),
+                gate,
+            },
+        ));
+        t.err = None;
     }
 
     /// Reattaches to live daemon-hosted terminals so closing AIDP Desk never loses running sessions.
@@ -583,9 +764,33 @@ impl TerminalPage {
                 wait: None,
                 spawned: None,
                 win: WinState::default(),
+                graphic: None,
+                toggle: None,
+                ask_switch: false,
+                closing: None,
             });
             if self.active == 0 && detached.is_none() {
                 self.active = id;
+            }
+        }
+        // Graphic tabs have no daemon terminal: put them back from the saved list.
+        if self.embedded {
+            let (graphic, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.restore)
+                .into_iter()
+                .partition(|r| r.view == View::Graphic);
+            self.restore = rest;
+            for saved in graphic {
+                let mut t = Tab {
+                    id: self.next,
+                    saved,
+                    ..Tab::blank()
+                };
+                self.next += 1;
+                self.spawn(cx.ctx, &mut t);
+                if self.active == 0 && !t.is_detached() {
+                    self.active = t.id;
+                }
+                self.tabs.push(t);
             }
         }
         // Saved windows of sessions that no longer run are forgotten.
@@ -644,6 +849,7 @@ impl TerminalPage {
             detached: None,
             model: self.model.take(),
             effort: self.effort.take(),
+            view: self.default_view,
         }
     }
 
@@ -670,6 +876,7 @@ impl TerminalPage {
                 claude_session_id: Some(session_id.into()),
                 provider: if provider == "claude" { "" } else { provider }.into(),
                 detached: None,
+                view: self.default_view,
                 ..SavedTab::default()
             },
         );
@@ -700,6 +907,10 @@ impl TerminalPage {
             wait: None,
             spawned: None,
             win: WinState::default(),
+            graphic: None,
+            toggle: None,
+            ask_switch: false,
+            closing: None,
         };
         self.next += 1;
         self.spawn(ctx, &mut t);
@@ -717,6 +928,10 @@ impl TerminalPage {
             wait: Some((action, std::time::Instant::now())),
             spawned: None,
             win: WinState::default(),
+            graphic: None,
+            toggle: None,
+            ask_switch: false,
+            closing: None,
         };
         self.next += 1;
         self.push_active(t);
@@ -734,6 +949,10 @@ impl TerminalPage {
             return;
         }
         let session = t.saved.kind == Kind::Claude;
+        if session && t.saved.view == View::Graphic {
+            self.start_graphic(ctx, t, None);
+            return;
+        }
         if let Some(client) = self.last_client.as_ref() {
             let body = if session {
                 // The Claude args setting only fits a claude runner (an alias of it included).
@@ -810,16 +1029,12 @@ impl TerminalPage {
 
     fn close(&mut self, id: u64) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
-            let gone = self.tabs.remove(pos);
-            if let (Some(rid), Some(client)) = (gone.remote_id, self.last_client.clone()) {
-                self.closed_remote.insert(rid.clone());
-                std::thread::spawn(move || {
-                    let _ = client.send::<serde_json::Value>(
-                        crate::api::client::Method::Delete,
-                        &format!("/terminals/{rid}"),
-                        None,
-                    );
-                });
+            let mut gone = self.tabs.remove(pos);
+            if let Some(mut g) = gone.graphic.take() {
+                g.stop();
+            }
+            if let Some(rid) = gone.remote_id {
+                self.kill_remote(rid);
             }
         }
         if self.active == id {
@@ -969,7 +1184,11 @@ impl TerminalPage {
     /// tab's PTY, or « Configurer la voix » while the provider says its one-time setup is missing.
     /// Nothing is shown for a tab whose provider declares no voice.
     pub fn voice_button(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == self.active && t.alive()) else {
+        let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == self.active && t.pty.is_some() && t.alive())
+        else {
             return;
         };
         let provider = tab.saved.provider.clone();
@@ -1177,7 +1396,7 @@ impl TerminalPage {
             }
         }
         if let Some(id) = close {
-            if self.tabs.iter().any(|t| t.id == id && t.alive()) {
+            if self.tabs.iter().any(|t| t.id == id && t.needs_confirm()) {
                 self.confirm_close = Some(id);
             } else {
                 self.close(id);
@@ -1232,6 +1451,7 @@ impl TerminalPage {
             (full.width() - gap * (cols - 1) as f32) / cols as f32,
             (full.height() - gap * (rows - 1) as f32) / rows as f32,
         );
+        let rd = readability(cx.prefs());
         let mut act = None;
         let mut restart = None;
         for k in 0..n.min(vis.len() - first) {
@@ -1246,7 +1466,8 @@ impl TerminalPage {
             let at = vis[first + k];
             let t = &mut self.tabs[at];
             let focused = t.id == self.active;
-            let (clicked, relaunch) = tab_body(ui, cx.ctx, t, rect, focused, focused && self.grab);
+            let (clicked, relaunch) =
+                tab_body(ui, cx.ctx, t, rect, focused, focused && self.grab, &rd);
             if clicked {
                 act = Some(t.id);
             }
@@ -1345,6 +1566,7 @@ impl TerminalPage {
             .map(|r| r.min + vec2(40.0, 40.0));
         let (mut back, mut close, mut redo) = (Vec::new(), Vec::new(), Vec::new());
         let ask = self.confirm_close;
+        let rd = readability(cx.prefs());
         let mut answer = None;
         for i in 0..self.tabs.len() {
             let t = &mut self.tabs[i];
@@ -1415,7 +1637,7 @@ impl TerminalPage {
                             );
                         });
                         let rect = ui.available_rect_before_wrap();
-                        let (_, relaunch) = tab_body(ui, ctx, t, rect, true, grab);
+                        let (_, relaunch) = tab_body(ui, ctx, t, rect, true, grab, &rd);
                         if relaunch {
                             redo.push(t.id);
                         }
@@ -1441,16 +1663,25 @@ impl TerminalPage {
         if let Some((id, a)) = answer {
             self.answer_close(id, a);
         }
+        self.apply_toggles(&ctx);
         self.persist(cx);
     }
 
     /// Detached windows of sessions, kept in the prefs so the next run puts them back where they were.
     fn persist(&mut self, cx: &mut Cx) {
+        // `claude --resume` can fork a new id: keep the latest one of each graphic session.
+        for t in &mut self.tabs {
+            if let Some(id) = t.graphic.as_ref().and_then(GraphicSession::provider_session_id) {
+                t.saved.claude_session_id = Some(id);
+            }
+        }
         let list: Vec<&SavedTab> = self
             .tabs
             .iter()
             .map(|t| &t.saved)
-            .filter(|s| s.detached.is_some() && s.claude_session_id.is_some())
+            .filter(|s| {
+                (s.detached.is_some() && s.claude_session_id.is_some()) || s.view == View::Graphic
+            })
             .chain(self.restore.iter())
             .collect();
         let s = serde_json::to_string(&list).unwrap_or_default();
@@ -1486,7 +1717,21 @@ fn tab_body(
     rect: Rect,
     focused: bool,
     grab: bool,
+    rd: &Readability,
 ) -> (bool, bool) {
+    let mut rect = rect;
+    if t.saved.kind == Kind::Claude && t.wait.is_none() && (t.graphic.is_some() || !t.dead()) {
+        let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), VIEW_BAR));
+        rect.min.y += VIEW_BAR;
+        view_bar(ui, bar, t);
+    }
+    if t.ask_switch {
+        match ask_switch(ctx) {
+            Some(true) => (t.ask_switch, t.toggle) = (false, Some(View::Graphic)),
+            Some(false) => t.ask_switch = false,
+            None => {}
+        }
+    }
     let mut body = rect;
     let mut relaunch = false;
     if t.dead() {
@@ -1537,6 +1782,15 @@ fn tab_body(
         }
     }
     ui.painter().rect_filled(body, 0.0, theme::get().canvas);
+    if t.closing.is_some() {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(body.height() / 3.0);
+                ui.spinner();
+                ui.label("Fermeture…");
+            });
+        });
+    }
     if t.wait.is_some() {
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ui.vertical_centered(|ui| {
@@ -1547,10 +1801,65 @@ fn tab_body(
         });
     }
     let mut clicked = false;
+    if let Some(g) = t.graphic.as_mut() {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(8.0)), |ui| {
+            g.ui(ui, rd)
+        });
+    }
     if let Some(p) = t.pty.as_mut() {
         clicked = p.show(ui, body.shrink(8.0), focused, grab);
     }
     (clicked, relaunch)
+}
+
+/// Height of the Terminal / Graphique switch row above a session.
+const VIEW_BAR: f32 = 28.0;
+
+/// The switch row: shows the view a click leads to. Graphic to terminal waits for the end of the agent's turn.
+fn view_bar(ui: &mut egui::Ui, bar: Rect, t: &mut Tab) {
+    let mut b = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let graphic = t.graphic.is_some();
+    let busy = t.graphic.as_ref().is_some_and(GraphicSession::is_busy);
+    let label = if graphic {
+        format!("{} Terminal", egui_phosphor::regular::TERMINAL_WINDOW)
+    } else {
+        format!("{} Graphique", egui_phosphor::regular::CHAT_CIRCLE_TEXT)
+    };
+    // Not while the previous process is still being closed, nor with a terminal the daemon cannot delete.
+    let idle = t.closing.is_none() && !(t.pty.is_some() && t.remote_id.is_none());
+    let r = b
+        .add_enabled(!busy && idle, egui::Button::new(label))
+        .on_disabled_hover_text("Attends la fin du tour de l'agent");
+    if r.clicked() {
+        if graphic {
+            t.toggle = Some(View::Terminal);
+        } else if t.alive() {
+            t.ask_switch = true;
+        } else {
+            t.toggle = Some(View::Graphic);
+        }
+    }
+}
+
+/// « Close the terminal, resume in graphic view? »: `Some(true)` to go on, `Some(false)` to keep the terminal.
+fn ask_switch(ctx: &egui::Context) -> Option<bool> {
+    let mut answer = None;
+    let esc = ui::modal(ctx, "term_switch", "Passer en vue graphique ?", |ui| {
+        ui.label("Le terminal sera fermé puis la session reprise en vue graphique.");
+        ui.horizontal(|ui| {
+            if ui.button("Continuer").clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Annuler").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    answer.or(esc.then_some(false))
 }
 
 /// Longest tab title before it is elided.
@@ -1559,6 +1868,38 @@ const TAB_TITLE_MAX: f32 = 180.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_saved_tab_is_terminal() {
+        let t: SavedTab = serde_json::from_str(r#"{"cwd":"D:/p","title":"t"}"#).unwrap();
+        assert_eq!(t.view, View::Terminal);
+        let g: SavedTab = serde_json::from_str(r#"{"view":"graphic"}"#).unwrap();
+        assert_eq!(g.view, View::Graphic);
+    }
+
+    #[test]
+    fn view_pref_parsing() {
+        assert_eq!(View::from_pref(Some("graphic")), View::Graphic);
+        assert_eq!(View::from_pref(Some("terminal")), View::Terminal);
+        assert_eq!(View::from_pref(Some("junk")), View::Terminal);
+        assert_eq!(View::from_pref(None), View::Terminal);
+        assert_eq!(View::from_pref(Some(View::Graphic.pref())), View::Graphic);
+    }
+
+    #[test]
+    fn readability_prefs_are_bounded() {
+        let mut p = crate::config::Prefs::new(Default::default());
+        let d = Readability::default();
+        assert_eq!(readability(&p).font_size, d.font_size);
+        p.set(PREF_FONT, "99");
+        p.set(PREF_SPACING, "0.1");
+        p.set(PREF_SOFT, "false");
+        let r = readability(&p);
+        assert_eq!(
+            (r.font_size, r.line_spacing, r.soft_theme),
+            (28.0, 1.0, false)
+        );
+    }
 
     #[test]
     fn layout_round_trip() {

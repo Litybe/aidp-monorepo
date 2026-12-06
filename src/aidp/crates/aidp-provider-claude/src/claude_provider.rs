@@ -828,6 +828,16 @@ impl AgentProvider for ClaudeCodeProvider {
         crate::claude_sessions::find(&home, project_path, session_id).map(|found| found.id)
     }
 
+    fn session_history(
+        &self,
+        cwd: &str,
+        session_id: &str,
+    ) -> Result<Vec<serde_json::Value>, AgentError> {
+        let home = aidp_core::vault::home_dir()
+            .ok_or_else(|| AgentError::Config(NO_HOME_MESSAGE.to_string()))?;
+        crate::claude_history::history(&home, cwd, session_id)
+    }
+
     fn list_external_sessions(
         &self,
         project_path: &str,
