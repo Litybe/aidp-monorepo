@@ -270,6 +270,7 @@ dependencies = [
  "aidp-core",
  "aidp-testkit",
  "aidp-workspace-hack",
+ "chrono",
  "serde",
  "serde_json",
  "tempfile",
