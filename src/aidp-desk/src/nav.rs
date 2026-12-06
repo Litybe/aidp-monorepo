@@ -21,7 +21,7 @@ pub struct NavItem {
     pub key: Option<char>,
 }
 
-/// The sidebar, in order; the chord table is read from the same list.
+/// Every page, in order; the chord table and the palette are read from the same list. The sidebar shows only some.
 pub const NAV_ITEMS: [NavItem; 10] = [
     NavItem {
         route: Route::Home,
@@ -45,7 +45,7 @@ pub const NAV_ITEMS: [NavItem; 10] = [
     },
     NavItem {
         route: Route::Inbox,
-        label: "Inbox",
+        label: "À toi",
         key: Some('i'),
     },
     NavItem {
@@ -70,7 +70,7 @@ pub const NAV_ITEMS: [NavItem; 10] = [
     },
     NavItem {
         route: Route::Settings,
-        label: "Réglages",
+        label: "Configuration",
         key: Some('s'),
     },
 ];
@@ -80,8 +80,16 @@ impl Route {
     pub fn section(&self) -> Route {
         match self {
             Route::Issue(_) => Route::Board,
+            r if r.in_config() => Route::Settings,
             r => r.clone(),
         }
+    }
+    /// Pages reached from the « Configuration » tabs rather than from the sidebar.
+    pub fn in_config(&self) -> bool {
+        matches!(
+            self,
+            Route::Agents | Route::Unity | Route::Budget | Route::Memory | Route::Art
+        )
     }
     /// Persisted form: the label (`Board`), or `issue:<key>`.
     pub fn to_pref(&self) -> String {
@@ -95,6 +103,8 @@ impl Route {
         match s.strip_prefix("issue:") {
             Some(k) if !k.is_empty() => Route::Issue(k.to_string()),
             _ if s == "Terminal" => Route::Sessions,
+            _ if s == "Inbox" => Route::Inbox,
+            _ if s == "Réglages" => Route::Settings,
             _ => NAV_ITEMS
                 .iter()
                 .find(|i| i.label == s)
@@ -135,6 +145,10 @@ pub enum SessionRequest {
     },
     /// A Claude tab opened at once, started when daemon action `action` answers with the worktree `path`.
     ClaudePending { action: String, title: String },
+    /// An open tab to bring forward.
+    Tab(u64),
+    /// The « Nouvelle session » dialog.
+    New,
 }
 
 pub struct Nav {

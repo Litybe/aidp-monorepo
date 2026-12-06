@@ -290,7 +290,8 @@ impl eframe::App for App {
         };
         panes.tick(&mut cx);
         shell.statusbar(ctx, &mut cx);
-        shell.sidebar(ctx, &mut cx);
+        let rows = panes.side_rows(&mut cx);
+        shell.sidebar(ctx, &mut cx, rows);
         shell.topbar(ctx, &mut cx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::get().canvas))

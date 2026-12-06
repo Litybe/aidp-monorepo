@@ -3,11 +3,12 @@ use crate::api::{
     keys,
     types::{
         DispatcherBudget, DispatcherState, InboxEntry, List, Project, ProviderQuotas,
-        RateLimitSnapshot, Ticket,
+        RateLimitSnapshot,
     },
 };
 use crate::cx::{Cx, Request};
-use crate::nav::{Nav, Route, NAV_ITEMS};
+use crate::nav::{Nav, Route, SessionRequest, NAV_ITEMS};
+use crate::pages::sessions::{SideGroup, SideRow};
 use crate::palette::Palette;
 use crate::realtime::Phase;
 use crate::run_dialog::RunDialog;
@@ -15,8 +16,6 @@ use crate::shortcuts::{Chord, Shortcut};
 use crate::theme::{self, SIDEBAR_W};
 use crate::ui::{self, gauge, Tone};
 use egui::{Context, Response, RichText, Ui};
-
-const RUNNING_SHOWN: usize = 6;
 
 fn icon_of(r: &crate::nav::Route) -> &'static str {
     use crate::nav::Route;
@@ -36,14 +35,14 @@ fn icon_of(r: &crate::nav::Route) -> &'static str {
     }
 }
 
-/// Sidebar groups, in order; labels and chords come from `NAV_ITEMS`.
-const NAV_GROUPS: [(&str, &[Route]); 3] = [
-    ("Pilotage", &[Route::Home, Route::Board, Route::Inbox]),
-    ("Agents", &[Route::Agents, Route::Sessions]),
-    (
-        "Ressources",
-        &[Route::Unity, Route::Budget, Route::Memory, Route::Art],
-    ),
+/// Short sidebar menu, in order; labels and chords come from `NAV_ITEMS`. The other pages sit under « Configuration ».
+const MENU: [Route; 4] = [Route::Home, Route::Board, Route::Inbox, Route::Settings];
+
+/// Session list groups: label, and whether the group starts open.
+const SESSION_GROUPS: [(SideGroup, &str, bool); 3] = [
+    (SideGroup::Reply, "À répondre", true),
+    (SideGroup::Running, "En cours", true),
+    (SideGroup::Done, "Terminées", false),
 ];
 
 fn row_frame(ui: &mut Ui, h: f32, selected: bool) -> (egui::Rect, Response) {
@@ -103,34 +102,44 @@ fn nav_row(
     r
 }
 
-fn run_row(ui: &mut Ui, key: &str, summary: &str) -> Response {
+/// One session of the list: status dot, title, provider (or `shell`) on the right.
+fn session_row(ui: &mut Ui, row: &SideRow, selected: bool) -> Response {
     let t = theme::get();
-    let (rect, r) = row_frame(ui, 28.0, false);
+    let (rect, r) = row_frame(ui, 28.0, selected);
     let p = ui.painter();
     let cy = rect.center().y;
-    p.circle_filled(egui::pos2(rect.left() + 14.0, cy), 3.5, t.running);
-    let font = egui::FontId::proportional(12.5);
-    let kg = p.layout_no_wrap(
-        key.to_string(),
-        egui::FontId::monospace(theme::SIZE_SMALL),
+    let dot = match row.group {
+        SideGroup::Reply => t.accent,
+        SideGroup::Running => t.running,
+        SideGroup::Done => t.ink_faint,
+    };
+    p.circle_filled(egui::pos2(rect.left() + 16.0, cy), 3.5, dot);
+    let meta = p.layout_no_wrap(
+        row.meta.clone(),
+        egui::FontId::proportional(theme::SIZE_SMALL),
         t.ink_muted,
     );
-    let kw = kg.size().x;
+    let mw = meta.size().x;
     p.galley(
-        egui::pos2(rect.left() + 26.0, cy - kg.size().y / 2.0),
-        kg,
+        egui::pos2(rect.right() - 10.0 - mw, cy - meta.size().y / 2.0),
+        meta,
         t.ink_muted,
     );
-    let room = (rect.width() - 26.0 - kw - 14.0).max(0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(summary.to_string(), font, t.ink_soft);
+    let color = if selected { t.ink } else { t.ink_soft };
+    let room = (rect.width() - 28.0 - mw - 20.0).max(0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        row.title.clone(),
+        egui::FontId::proportional(theme::SIZE_BODY),
+        color,
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    let sg = p.layout_job(job);
+    let g = p.layout_job(job);
     p.galley(
-        egui::pos2(rect.left() + 26.0 + kw + 6.0, cy - sg.size().y / 2.0),
-        sg,
-        t.ink_soft,
+        egui::pos2(rect.left() + 28.0, cy - g.size().y / 2.0),
+        g,
+        color,
     );
-    r.on_hover_text(format!("{key} {summary}"))
+    r.on_hover_text(&row.title)
 }
 
 fn logout_row(ui: &mut Ui) -> bool {
@@ -237,6 +246,8 @@ pub struct Shell {
     pub pane_cmds: Vec<crate::panes::PaneCmd>,
     /// Sidebar visibility (user toggle, persisted in `cx.prefs()`); `None` = not read yet.
     sidebar: Option<bool>,
+    /// Session groups toggled from their default (open, open, closed).
+    flipped: [bool; 3],
 }
 
 const PREF_SIDEBAR: &str = "shell/sidebar";
@@ -326,7 +337,7 @@ impl Shell {
         }
     }
 
-    pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx) {
+    pub fn sidebar(&mut self, ctx: &Context, cx: &mut Cx, rows: &[SideRow]) {
         if !self.sidebar_shown(cx) {
             return;
         }
@@ -337,22 +348,6 @@ impl Shell {
             .map_or(0, |l| {
                 l.0.iter().filter(|e| e.kind != "runningSession").count()
             });
-        let running: Vec<(String, String)> = cx
-            .get::<List<Ticket>>(keys::TICKET_LIST, "/tickets")
-            .data
-            .map(|l| {
-                l.0.iter()
-                    .filter(|t| {
-                        t.flow_summary
-                            .as_ref()
-                            .is_some_and(|f| f.status == "running")
-                            || t.status == "in-progress"
-                    })
-                    .take(RUNNING_SHOWN)
-                    .map(|t| (t.key.clone(), t.summary.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
         let projects = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data;
         egui::SidePanel::left("sidebar")
             .exact_width(SIDEBAR_W)
@@ -504,72 +499,94 @@ impl Shell {
                             egui::Stroke::new(1.0, t.line),
                         );
                         ui.add_space(8.0);
-                        if let Some(item) = NAV_ITEMS.iter().find(|i| i.route == Route::Settings) {
-                            let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
-                            if nav_row(
-                                ui,
-                                icon_of(&item.route),
-                                item.label,
-                                section == item.route,
-                                None,
-                            )
-                            .on_hover_text(hint)
-                            .clicked()
-                            {
-                                cx.go(item.route.clone());
-                            }
-                        }
                         if logout_row(ui) {
                             cx.logout();
                         }
                     });
+                ui.add_space(12.0);
+                if palette_field(ui).clicked() {
+                    self.palette.reset();
+                    self.palette_open = true;
+                    self.run = None;
+                }
+                ui.add_space(8.0);
+                if nav_row(
+                    ui,
+                    egui_phosphor::regular::PLUS,
+                    "Nouvelle session",
+                    false,
+                    None,
+                )
+                .on_hover_text("Nouvelle session agent")
+                .clicked()
+                {
+                    cx.go(Route::Sessions);
+                    cx.nav.pending_session = Some(SessionRequest::New);
+                }
+                for route in MENU {
+                    let Some(item) = NAV_ITEMS.iter().find(|i| i.route == route) else {
+                        continue;
+                    };
+                    let badge = (route == Route::Inbox && inbox > 0).then(|| inbox.to_string());
+                    let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
+                    if nav_row(ui, icon_of(&route), item.label, section == route, badge)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        cx.go(route);
+                    }
+                }
+                ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_space(12.0);
-                        if palette_field(ui).clicked() {
-                            self.palette.reset();
-                            self.palette_open = true;
-                            self.run = None;
+                        if rows.is_empty() {
+                            ui::muted(ui, "Aucune session.");
                         }
-                        ui.add_space(8.0);
-                        for (label, routes) in NAV_GROUPS {
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                ui::section_label(ui, label);
-                            });
-                            ui.add_space(2.0);
-                            for item in NAV_ITEMS.iter().filter(|i| routes.contains(&i.route)) {
-                                let badge = (item.route == Route::Inbox && inbox > 0)
-                                    .then(|| inbox.to_string());
-                                let hint = item.key.map_or(String::new(), |k| format!("g {k}"));
-                                if nav_row(
-                                    ui,
-                                    icon_of(&item.route),
-                                    item.label,
-                                    section == item.route,
-                                    badge,
-                                )
-                                .on_hover_text(hint)
-                                .clicked()
-                                {
-                                    cx.go(item.route.clone());
+                        let here = cx.nav.route == Route::Sessions;
+                        for (i, (group, label, open_by_default)) in
+                            SESSION_GROUPS.into_iter().enumerate()
+                        {
+                            let items: Vec<&SideRow> =
+                                rows.iter().filter(|r| r.group == group).collect();
+                            if items.is_empty() {
+                                continue;
+                            }
+                            let open = open_by_default ^ self.flipped[i];
+                            let (rect, hr) = row_frame(ui, 24.0, false);
+                            let p = ui.painter();
+                            let cy = rect.center().y;
+                            p.text(
+                                egui::pos2(rect.left() + 12.0, cy),
+                                egui::Align2::CENTER_CENTER,
+                                if open {
+                                    egui_phosphor::regular::CARET_DOWN
+                                } else {
+                                    egui_phosphor::regular::CARET_RIGHT
+                                },
+                                theme::icon(11.0),
+                                t.ink_muted,
+                            );
+                            p.text(
+                                egui::pos2(rect.left() + 24.0, cy),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{label} · {}", items.len()),
+                                theme::medium(theme::SIZE_SMALL),
+                                t.ink_muted,
+                            );
+                            if hr.clicked() {
+                                self.flipped[i] = !self.flipped[i];
+                            }
+                            if !open {
+                                continue;
+                            }
+                            for row in items {
+                                if session_row(ui, row, here && row.active).clicked() {
+                                    cx.go(Route::Sessions);
+                                    cx.nav.pending_session = Some(row.open.clone());
                                 }
                             }
-                        }
-                        if !running.is_empty() {
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                ui::section_label(ui, "En cours");
-                            });
-                            ui.add_space(2.0);
-                            for (key, summary) in &running {
-                                if run_row(ui, key, summary).clicked() {
-                                    cx.open_issue(key);
-                                }
-                            }
+                            ui.add_space(6.0);
                         }
                     });
             });

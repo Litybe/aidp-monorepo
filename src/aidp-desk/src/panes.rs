@@ -586,6 +586,15 @@ impl Panes {
         }
     }
 
+    /// Sidebar rows of the focused pane's active tab.
+    pub fn side_rows(&mut self, cx: &mut Cx) -> &[crate::pages::sessions::SideRow] {
+        let slot = self.panes.get(&self.focus).map(Pane::slot);
+        match slot.and_then(|s| self.slots.get_mut(&s)) {
+            Some(sl) => sl.pages.side_rows(cx),
+            None => &[],
+        }
+    }
+
     /// Closes tab `idx` of pane `id`; the last tab closes the pane (never the last pane).
     pub fn close_tab(&mut self, id: u32, idx: usize, nav: &mut Nav) {
         let Some(p) = self.panes.get(&id) else {
