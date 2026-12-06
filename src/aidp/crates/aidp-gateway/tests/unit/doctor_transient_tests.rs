@@ -1,4 +1,82 @@
 use super::*;
+use crate::models::enums::native_run_status::NativeRunStatus;
+use crate::models::native_run_start::StartNativeRun;
+use crate::models::native_stage_view::NativeStageView;
+use aidp_testkit::TempWorkspace;
+use std::path::Path;
+
+const REPLY_MAX_BYTES: u64 = 64 * 1024;
+const REPORT: &str = "report";
+const REPLY_REJECTED: &str =
+    "reply rejected after one repair: output `report` points to `report.md`, which does not exist";
+const REPORT_REPLY: &str = "{\"status\": \"done\", \"summary\": \"timeouts mesurés depuis waits fixes\\nunity_lane.py applique --filter\", \"outputs\": {}, \"signals\": {}}";
+const PROSE_REPLY: &str = "Les timeouts mesurés depuis waits fixes.\n\n```json\n{\"status\": \"done\", \"summary\": \"unity_lane.py applique --filter\", \"outputs\": {}, \"signals\": {}}\n```\n";
+const LANE_TIMEOUT_REASON: &str =
+    "blocked: unity-lane — PlayMode complet et lots filtrés en timeout Unity (exit 2); compile OK";
+const MCP_TIMEOUT_REPLY: &str = "MCP server unity-mcp: connection timed out (CONNECT_TIMEOUT)";
+
+fn paused_run(run_dir: &Path, reason: &str) -> NativeRunView {
+    let mut stage = NativeStageView::pending(REPORT);
+    stage.reason = Some(reason.to_string());
+    NativeRunView {
+        run_id: REPORT.to_string(),
+        template_id: REPORT.to_string(),
+        status: NativeRunStatus::Paused,
+        reason: Some(reason.to_string()),
+        workspace: run_dir.to_path_buf(),
+        run_dir: run_dir.to_path_buf(),
+        request: StartNativeRun::default(),
+        pending_gate: None,
+        started_at: String::new(),
+        ended_at: None,
+        plan: Vec::new(),
+        stages: vec![stage],
+        autonomous: true,
+        assumptions: Vec::new(),
+        escalations: Vec::new(),
+        detail_purged: false,
+    }
+}
+
+fn run_with_reply(workspace: &TempWorkspace, reason: &str, reply: &str) -> NativeRunView {
+    let run_dir = workspace.child("run");
+    std::fs::create_dir_all(run_dir.join(REPORT)).unwrap();
+    std::fs::write(run_dir.join(REPORT).join(REPLY_FILE), reply).unwrap();
+    paused_run(&run_dir, reason)
+}
+
+#[test]
+fn the_prose_of_a_reply_envelope_is_never_a_unity_lane_timeout() {
+    for reply in [REPORT_REPLY, PROSE_REPLY] {
+        let workspace = TempWorkspace::new("transient-prose");
+        let view = run_with_reply(&workspace, REPLY_REJECTED, reply);
+        assert_eq!(
+            classify_failure(REPLY_REJECTED, Some(&view), REPLY_MAX_BYTES),
+            None,
+            "{reply}"
+        );
+    }
+}
+
+#[test]
+fn a_unity_lane_timeout_reason_is_still_recognised() {
+    let workspace = TempWorkspace::new("transient-lane");
+    let view = run_with_reply(&workspace, LANE_TIMEOUT_REASON, REPORT_REPLY);
+    assert_eq!(
+        classify_failure(LANE_TIMEOUT_REASON, Some(&view), REPLY_MAX_BYTES),
+        Some(Transient::UnityTestLane)
+    );
+}
+
+#[test]
+fn a_provider_error_written_in_place_of_a_reply_is_still_recognised() {
+    let workspace = TempWorkspace::new("transient-raw");
+    let view = run_with_reply(&workspace, REPLY_REJECTED, MCP_TIMEOUT_REPLY);
+    assert_eq!(
+        classify_failure(REPLY_REJECTED, Some(&view), REPLY_MAX_BYTES),
+        Some(Transient::McpConnect)
+    );
+}
 
 #[test]
 fn an_mcp_connect_timeout_is_recognised() {

@@ -1,7 +1,9 @@
 //! Deterministic recognition of passing faults: the doctor repairs them without a model.
-//! Pure text matching on the pause reason of a run and on the reply of its stage.
+//! Text matching on the failure reasons of a run, never on the prose of an accepted-format reply.
 
 use crate::models::enums::DoctorCategory;
+use crate::models::native_run_view::NativeRunView;
+use crate::native_runs::reply::{holds_envelope, REPLY_FILE};
 
 /// A passing fault the doctor resumes without investigating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,54 @@ pub fn classify(text: &str) -> Option<Transient> {
         return Some(Transient::ApiOverload);
     }
     None
+}
+
+/// The pause reason and the stage reasons of `view`.
+pub fn failure_reasons(view: &NativeRunView) -> String {
+    let mut text = view.reason.clone().unwrap_or_default();
+    for reason in view.stages.iter().filter_map(|row| row.reason.as_deref()) {
+        text.push('\n');
+        text.push_str(reason);
+    }
+    text
+}
+
+/// [`failure_reasons`] plus each stage `reply.md` of at most `max_bytes` that holds no JSON
+/// envelope: a provider error written in place of a reply, never the agent's own prose.
+pub fn failure_text(view: &NativeRunView, max_bytes: u64) -> String {
+    let mut text = failure_reasons(view);
+    let stages = std::fs::read_dir(&view.run_dir)
+        .into_iter()
+        .flatten()
+        .flatten();
+    for reply in stages.map(|entry| entry.path().join(REPLY_FILE)) {
+        let small =
+            std::fs::metadata(&reply).is_ok_and(|meta| meta.is_file() && meta.len() <= max_bytes);
+        if !small {
+            continue;
+        }
+        if let Ok(body) = aidp_core::text::read_text_lenient(&reply) {
+            if !holds_envelope(&body) {
+                text.push('\n');
+                text.push_str(&body);
+            }
+        }
+    }
+    text
+}
+
+/// The passing fault behind an incident of detail `detail` on run `view`.
+pub fn classify_failure(
+    detail: &str,
+    view: Option<&NativeRunView>,
+    max_bytes: u64,
+) -> Option<Transient> {
+    let mut text = detail.to_string();
+    if let Some(view) = view {
+        text.push('\n');
+        text.push_str(&failure_text(view, max_bytes));
+    }
+    classify(&text)
 }
 
 /// True when a run of template `template` is the art pipeline's.
