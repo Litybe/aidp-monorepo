@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-16T16:14:11Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Tests Unity : batchmode par défaut, PlayMode seulement si nécessaire

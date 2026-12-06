@@ -8,7 +8,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T22:21:16Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-04T17:33:15Z
 ---
 
 # Ongoing adaptation of the aidp harness to personal Unity game dev (plan, repos on D:, decisions taken)

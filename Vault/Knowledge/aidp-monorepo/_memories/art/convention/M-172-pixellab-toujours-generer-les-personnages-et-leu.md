@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T18:21:40Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Pixellab : toujours générer les personnages et leurs animations en mode V3

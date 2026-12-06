@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T16:42:13Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Régénérer les goldens quand une section de sortie est ajoutée
