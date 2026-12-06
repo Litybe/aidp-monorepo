@@ -163,7 +163,7 @@ export function SessionConversation({
   const agent = session.provider || 'Claude'
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
   return (
-    <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full max-w-3xl flex-col gap-2'}>
+    <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2'}>
       <header className="flex shrink-0 items-center gap-2">
         {compact ? null : (
           <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
