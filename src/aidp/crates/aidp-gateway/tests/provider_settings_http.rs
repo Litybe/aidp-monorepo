@@ -31,6 +31,10 @@ const PREVIEW_PATH: &str = "/api/settings/providers/route-preview";
 const FREE_COOLDOWN_PATH: &str = "/api/settings/providers/free/cooldown";
 const GHOST_COOLDOWN_PATH: &str = "/api/settings/providers/ghost/cooldown";
 const EVENTS_PATH: &str = "/api/events/recent?limit=500";
+const CLAUDE_MODELS_PATH: &str = "/api/providers/claude/models";
+const GHOST_MODELS_PATH: &str = "/api/providers/ghost/models";
+const OPUS: &str = "opus";
+const HIGH_EFFORT: &str = "high";
 const EVENT_SETTINGS_CHANGED: &str = "settings.changed";
 const AIDP_DIRECTORY: &str = ".aidp";
 const CONFIG_FILE: &str = "config.json";
@@ -188,7 +192,10 @@ fn get_on_an_empty_home_lists_claude_and_the_default_matrix() {
     assert_eq!(status, STATUS_OK);
     assert_eq!(view["default"], Value::Null);
     assert_eq!(view["tiers"], json!(["fable", "opus", "sonnet", "haiku"]));
-    assert_eq!(view["runners"], json!(["claude", "gemini", "antigravity"]));
+    assert_eq!(
+        view["runners"],
+        json!(["claude", "gemini", "antigravity", "hermes"])
+    );
     assert_eq!(view["secretsWritable"], true);
     assert_eq!(view["providers"].as_array().unwrap().len(), 1);
     let claude = provider(&view, "claude");
@@ -569,6 +576,31 @@ fn a_secret_value_from_a_remote_peer_is_refused_and_nothing_is_written() {
     assert_eq!(reply["code"], "secret_from_remote");
     assert!(!reply.to_string().contains(SECRET));
     assert!(!home.join(AIDP_DIRECTORY).join(CONFIG_FILE).exists());
+}
+
+#[test]
+fn the_view_declares_voice_and_the_setup_route_writes_only_the_temp_home() {
+    let daemon = plain("provider-settings-voice");
+    let (_, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(
+        provider(&view, "claude")["voice"],
+        json!({ "key": "F5", "setupNeeded": true })
+    );
+    let (status, report) = daemon.post(&format!("{PROVIDERS_PATH}/claude/voice-setup"), json!({}));
+    assert_eq!(status, 200);
+    assert_eq!(report["restartRequired"], true);
+    assert!(daemon.home.join(".claude/keybindings.json").is_file());
+    let (_, view) = daemon.get(PROVIDERS_PATH);
+    assert_eq!(provider(&view, "claude")["voice"]["setupNeeded"], false);
+}
+
+#[test]
+fn a_remote_peer_cannot_run_a_voice_setup() {
+    let (status, reply) = aidp_gateway::provider_settings::voice_setup("claude", false)
+        .unwrap_err()
+        .into_reply();
+    assert_eq!(status, STATUS_FORBIDDEN);
+    assert_eq!(reply["code"], "execution_from_remote");
 }
 
 const FREE_KEY_VARIABLE: &str = "AIDP_TEST_FREE_ROUTER_KEY";
@@ -976,4 +1008,24 @@ fn set_at(body: &mut Value, pointer: &str, value: Value) {
         }
         _ => panic!("bad pointer"),
     }
+}
+
+/// A provider's catalog lists its models with the efforts each takes; an unknown provider is not found.
+#[test]
+fn a_provider_lists_its_models_and_their_efforts() {
+    let daemon = plain("provider-models");
+    let (status, body) = daemon.get(CLAUDE_MODELS_PATH);
+    assert_eq!(status, STATUS_OK);
+    let opus = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == OPUS)
+        .expect("opus is listed");
+    assert!(opus["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|effort| effort == HIGH_EFFORT));
+    assert_eq!(daemon.get(GHOST_MODELS_PATH).0, STATUS_NOT_FOUND);
 }

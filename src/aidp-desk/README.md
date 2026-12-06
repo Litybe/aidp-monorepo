@@ -47,7 +47,7 @@ cargo run -- --url http://127.0.0.1:3001 [--token T]     # config: $AIDP_DESK_DI
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo build --release                                       # opt-level s, fat LTO, strip
 ```
-Keep `CARGO_TARGET_DIR` on D:. Terminal page: add `egui_term = "0.1"` (needs egui ^0.31, already pinned).
+Keep `CARGO_TARGET_DIR` on D:. Sessions page (embedded terminal): add `egui_term = "0.1"` (needs egui ^0.31, already pinned).
 
 ## Self-check
 `AIDP_DESK_DIR=<scratch> AIDP_DESK_SHOTS=<dir> cargo run --release -- --url http://127.0.0.1:3001` visits every page at 1400x900,

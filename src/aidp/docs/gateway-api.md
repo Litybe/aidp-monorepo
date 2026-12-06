@@ -631,12 +631,15 @@ registered project, `400` for any other validation failure (e.g. missing `templa
 **Engine and response shape.** `engine` is `native` (default for a `templateId` launch), `workflow` (legacy alias `v7`, the Claude session drives `workflow.js`) or `prompt`. With a template and the native engine, the daemon creates a native run and the response carries `mode: "native"` and `runId` beside the session fields; `autonomous` is an optional boolean (default false for viewer launches). With `engine: "workflow"` the response is the started `SessionRecord` as before. Presets and automations accept the same `engine` and `autonomous` fields. See [native-execution.md](native-execution.md).
 
 **Input validation — LOC-24.** `SessionManager::start` checks these fields before queueing and
-before any spawn; an invalid value returns `400 {"error": "..."}`, and for the two enums the error
+before any spawn; an invalid value returns `400 {"error": "..."}`; for `permissionMode` the error
 names the allowed values:
 
 - `permissionMode` — one of `ask | accept_edits | plan | auto | bypass | deny_unlisted`; the legacy spellings are accepted ([Permission modes](#permission-modes)).
-- `effort` — one of `low | medium | high | xhigh | max`.
-- `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+- `effort` — a character allow-list like `model`: which levels a model takes is its provider's to say
+  (the [model catalog](#get-apiprovidersidmodels)). A provider passes a level its catalog lists for the
+  launched model and ignores any other, so a routed launch is never refused for its effort.
+- `model` — a character allow-list, not an enum: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, or two such
+  parts joined by `:` (an OpenAI-compatible router's `auto:smart`).
   `claude-sonnet-5` and `claude-opus-4-1` pass; `&`, `|`, `^`, `<`, `>`, `"`, `%`, spaces and
   newlines are rejected.
 - `provider` — optional agent provider id overriding the config default for this launch; an id
@@ -706,7 +709,9 @@ branch checked out elsewhere; `503` when ticket or scratch is requested with no 
 
 **`AIDP_ALLOWED_ROOTS`.** Roots a `path` workspace may live under, separated like `PATH` (`;` on
 Windows, `:` elsewhere). When unset or empty, the roots are every registered project path plus the
-vault root. It is read from the daemon's environment on each resolution.
+vault root and the worktrees root. It is read from the daemon's environment on each resolution.
+
+**`AIDP_WORKTREE_ROOT`.** Folder of the ticket, PR and scratch worktrees (`<root>/<repo>/<KEY>/.worktree`), else the `worktree_root` key of `~/.aidp/config.json`, else `<vault>/Pipelines`; run artefacts stay in the vault.
 
 **Scratch lifecycle.** A scratch worktree is reused by name. Archiving a scratch session releases it:
 unsaved work is saved under `refs/aidp-wip/scratch-<name>-<sha12>`, then the worktree is removed.
@@ -748,7 +753,7 @@ The general keys of `~/.aidp/config.json`, written with the same whole-file writ
   "vault": "D:/AIDP/Vault",              // AIDP_VAULT overrides; restart
   "clone_root": "D:/CLAUDE_UNITY",       // no env; read per clone request
   "daemon": {
-    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault
+    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault + worktrees root
     "allowed_origins": ["http://tauri.localhost"], // AIDP_ALLOWED_ORIGINS (',' list); restart
     "max_chain_depth": 3,                        // AIDP_MAX_CHAIN_DEPTH, 1..=10
     "automation_max_utilization": 0.9            // AIDP_MAX_UTILIZATION, 0.1..=1.0
@@ -2522,6 +2527,45 @@ start) — the automation stays in flight for the session's whole lifetime, not 
 launched or queued. Manual runs (`POST /api/automations/:id/run`) are not guarded: they can overlap a
 scheduled run or each other.
 
+### Action kinds
+
+`action.kind` is one of `launch`, `prompt`, `webhook`, `command` or `none`. `launch` and `prompt`
+accept an optional `provider` (the agent provider that runs the session, see
+[providers.md](providers.md)) and an optional `effort` (`low | medium | high | xhigh | max`); an
+absent `provider` leaves the choice to the automatic routing.
+
+`command` runs any program or script on the machine of the daemon:
+
+```json
+{"kind":"command","program":"python","args":["scripts/x.py"],"cwd":"D:/some/dir","timeoutSeconds":600,"env":{"K":"V"}}
+```
+
+- `program` is required and non-empty; `args` defaults to `[]`; `cwd` and `env` are optional.
+- No shell is involved: `program` and `args` reach the process as given. To use a shell, name it
+  (`"program": "bash", "args": ["-c", "..."]`).
+- Nothing in the action is template-rendered. Webhook and event payloads are untrusted, so the
+  trigger context reaches the child only as environment variables: `AIDP_AUTOMATION_ID`,
+  `AIDP_AUTOMATION_RUN_ID` and `AIDP_AUTOMATION_CONTEXT` (the context as a JSON string).
+- A context longer than 8,000 characters is not exported: `AIDP_AUTOMATION_CONTEXT` is then unset (the
+  Windows environment limit is 32,767 characters). `AIDP_AUTOMATION_ID` and `AIDP_AUTOMATION_RUN_ID`
+  are always set.
+- `.ps1` and `.cmd` scripts are not directly executable as `program`: name the interpreter, e.g.
+  `"program":"powershell","args":["-NoProfile","-File","scripts/x.ps1"]`.
+- After the command ends, its output is collected for at most 2 seconds: a detached grandchild
+  holding the pipes open cannot stall the run.
+- The child inherits the daemon environment, including `AIDP_UI_TOKEN` when set: intended, so a
+  scheduled `aidp` command can reach the daemon. Do not schedule untrusted programs.
+- Output is capped per stream (the newest bytes are kept). When a detached grandchild keeps a pipe open
+  after the command exits, only the output collected within the 2-second grace period is kept.
+- `timeoutSeconds` defaults to 600. On timeout the process tree is killed and the run is `failed`.
+- Exit code 0 gives a `done` run; any other code gives `failed` with `error: "exit code N"`; a spawn
+  failure gives `failed` with the error. The last 2000 characters of stdout and stderr go in the
+  run `note`.
+- The dry-run and the run trace show `program`, `cwd` and `argCount` only, never arguments or `env`.
+- A manual run (`POST /automations/:id/run`) and an inbound webhook wait for the command to finish. A cron or event trigger runs it on its own thread, and skips the trigger while the previous run is still in flight.
+- An automation that can run a command makes the HTTP API a remote command execution surface:
+  keep the daemon on loopback, or behind a long `AIDP_UI_TOKEN` when it listens elsewhere.
+
 ### `POST /api/automations/:id/run`
 
 Fires an automation for real, right now, outside its own schedule (`http.rs:587-600`). `404`
@@ -2910,7 +2954,7 @@ Both routes work on one registered project: `?project=<id or name>` (or `"projec
     "holder": { "flowKey": "GH-214", "ticketKey": "GH-214", "stepId": "implement", "since": "2026-11-06T16:00:00.000Z" },
     "waiting": ["GH-215"]
   },
-  "lastCompile": { "id": "...", "ok": true, "errors": [], "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.7f1", "finishedAt": "..." },
+  "lastCompile": { "id": "...", "ok": true, "errors": [], "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.8f1", "finishedAt": "..." },
   "lastPlaytest": { "id": "issue-214-ca2", "passed": true, "finishedAt": "..." }
 }
 ```
@@ -3119,7 +3163,7 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
 {
   "default": "claude",
   "tiers": ["fable", "opus", "sonnet", "haiku"],
-  "runners": ["claude", "gemini", "antigravity"],
+  "runners": ["claude", "gemini", "antigravity", "hermes"],
   "providers": [
     { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
       "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
@@ -3170,7 +3214,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 ```
 
 - An env item is `{ "name", "value" }` to set a value, or `{ "name", "keep": true }` to keep the stored value of that provider's variable; a variable not listed is removed. A `keep` with nothing stored is refused. `envFrom` and `unenforcedRules` (`refuse` or `allow`) are optional: a body that leaves one out keeps the stored value.
-- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude`, `gemini` or `antigravity`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
+- The `claude` entry may be sent (its `models`, `args`, `program`; the last two from the daemon PC only) or left out; an empty one is not written. Any other entry needs a `runner` (`claude`, `gemini`, `antigravity` or `hermes`). A blank id, a duplicate id, `fake` and `default` are refused at their path.
 - The rest is validated by the loader the daemon itself uses, once: the reserved id `auto`, a built-in id declared with a `runner`, `env` or `envFrom`, the same variable in `env` and `envFrom`, an empty variable name, an unknown `default`, a chain that is empty, names an unknown provider or contains `auto`, a `maxUtilization` outside `(0, 1]`. Such a refusal carries the loader's message under the path `""`, except the routing ones, which carry the field: `routing.maxUtilization`, `routing.default` or `routing.rules.<index>.use`. A `default` that names a provider the body removes is refused this way.
 - The file is written atomically (temporary file and rename, `~/.aidp/` created when missing, permissions kept); the previous file is kept as `config.json.bak` (overwritten by each write). An unchanged document is not rewritten.
 - On success the running daemon uses the new config at once, with no restart: new launches, queued launches (resolved when they start), the routing matrix, the route preview and the provider probe of `GET /api/diagnostics` all see it. A session already running keeps the provider, the credentials and the process it started with. A queued launch whose provider was removed fails when it starts. A provider the body removes loses its cooldown and rate-limit snapshot; a session of a removed provider is not resumed after a restart. The answer is `200` with the body of `GET`, and the SSE event `settings.changed` with `{ "section": "providers" }` is published when the file changed. A hand edit of the file is read at the next restart or the next `PUT`.
@@ -3178,7 +3222,7 @@ Replaces the `providers` and `routing` keys as a whole; every other key of `conf
 
 ```json
 { "error": "invalid provider settings", "code": "invalid_settings",
-  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini or antigravity" },
+  "errors": [ { "path": "providers.free.runner", "message": "unknown runner, use claude or gemini or antigravity or hermes" },
               { "path": "routing.rules.0.when.colour", "message": "unknown or malformed condition: ..." } ] }
 ```
 
@@ -3198,6 +3242,20 @@ Every field is optional: `role` defaults to `executor`, `kind` (`stage`, `sessio
                     { "provider": "free", "available": true } ],
   "chosen": "free", "noneAvailable": false }
 ```
+
+### `GET /api/providers/:id/models`
+
+The models a new session of provider `id` may pick, each with the efforts it accepts (empty: the model
+takes none) and the one a picker selects first. `404 {"error": "provider not found"}` for an unknown id.
+
+```json
+{ "models": [ { "id": "gemini-4-hydrogen", "label": "gemini-4-hydrogen", "efforts": ["low", "medium", "high"], "defaultEffort": "medium" } ] }
+```
+
+The provider builds the list (see [providers.md](providers.md#model-catalog)); Desk and Studio send the
+picked `model` and `effort` back unchanged, in `POST /api/sessions` and `POST /api/terminals`.
+`POST /api/terminals` takes both for a provider tab and hands them to the provider's interactive command
+of a new session.
 
 ### `DELETE /api/settings/providers/:id/cooldown`
 

@@ -80,6 +80,7 @@ stages:
   # Plan before code: the planner reads the issue, the contextDocs and the code it touches and writes
   # the implementation plan the implementer follows, plus the playtest scenarios the playtester plays.
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [unity-csharp-dev]
@@ -123,6 +124,7 @@ stages:
     outputs: [plan.md]
 
   - name: implement
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [plan]
@@ -141,6 +143,7 @@ stages:
     outputs: [pr.json, implementation.json]
 
   - name: playtest
+    effort: medium
     agent: unity-playtester
     model: medium
     needs: [implement]
@@ -169,6 +172,7 @@ stages:
     max_iterations: "{{ settings.max_playtest_fix_rounds }}"
     body:
       - name: fix_playtest
+        effort: medium
         agent: unity-issue-implementer
         model: medium
         scope: { mode: repo_wide }
@@ -190,6 +194,7 @@ stages:
             aidp » says.
         outputs: [implementation.json, pr.json]
       - name: retest
+        effort: medium
         agent: unity-playtester
         model: medium
         needs: [fix_playtest]

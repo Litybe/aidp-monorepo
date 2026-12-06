@@ -80,6 +80,7 @@ stages:
   # Bug track only: the failing test comes before any plan or fix. A skipped
   # stage leaves `repro` empty for the plan and the implementer.
   - name: repro
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [prepare]
@@ -119,7 +120,7 @@ stages:
         repro.json and the reason in signals.blocked_reason. Red: keep the
         test and its .meta committed locally. Exit 2 twice: « blocked:
         unity-lane ». A failing name listed in
-        D:/AIDP/cache/unity-baseline/PixelHood/latest.json (`failing` or
+        W:/aidp-cache/unity-baseline/PixelHood/latest.json (`failing` or
         `flaky`) pre-exists on main, it is not the repro. Write repro.json: {"test":
         "<fully qualified name or scenario id>", "file": "<path>", "kind":
         "editmode|scenario", "red": true, "failure": "<the failing assertion
@@ -131,6 +132,7 @@ stages:
   # the implementation plan the implementer follows, plus the scenario table unity-test turns into
   # PlaytestDriver scenarios later.
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [unity-csharp-dev]
@@ -209,6 +211,7 @@ stages:
     outputs: [plan.md]
 
   - name: implement
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [plan]
@@ -256,7 +259,7 @@ stages:
         is not finished while compile or a test of your own change is red.
         Exit 2 twice: reply blocked, « blocked: unity-lane », never
         « deferred ». A failure whose full name is in
-        D:/AIDP/cache/unity-baseline/PixelHood/latest.json (`failing` or
+        W:/aidp-cache/unity-baseline/PixelHood/latest.json (`failing` or
         `flaky`) pre-exists on main: report it, do not fix it, it does not
         block. A prefab, scene or .meta change goes through unity_batch.py
         on the worktree, then the same verify. The PR is
@@ -287,7 +290,7 @@ stages:
     needs: [implement]
     scope: { mode: stage_dir_only }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "No GitHub write, no commit, no push. Never merge, never mark the PR ready."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"

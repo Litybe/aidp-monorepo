@@ -18,7 +18,7 @@ au dossier de stage. `.aidp/` est ignoré par git : ne le commite jamais.
 
 ## Lane dev / bug : vérification batch
 
-Les lanes dev et bug ont chacune un projet Unity permanent (`C:/UNITY_PROJECT/PixelHood_lane_dev`, `..._lane_bug`),
+Les lanes dev et bug ont chacune un projet Unity permanent (worktrees uwt `W:/wt/PixelHood/lane-dev`, `.../lane-bug`, Dev Drive),
 utilisé en batchmode, sans éditeur ouvert. `implement`, `repro` et `fix` en mode revue vérifient donc **avant tout
 push**, plus jamais en mode différé :
 
@@ -32,7 +32,7 @@ python D:/AIDP/skill/scripts/unity_lane.py baseline --lane dev [--ref origin/mai
 `{ok, lane, project, ref, sha, compile:{ok, errors:[{file,line,message}]}, tests:{EditMode:{total, passed, failed,
 skipped, failures:[{name,message,stack}]}}, seconds, log}`. Code 0 ok, 1 compilation ou test KO, 2 infrastructure
 (verrou, Unity ou projet absent) : le 2 n'est pas un échec du code, rapporte-le tel quel. Corrige jusqu'à `ok: true`.
-`baseline` (lance par l'orchestrateur) écrit `D:/AIDP/cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
+`baseline` (lance par l'orchestrateur) écrit `W:/aidp-cache/unity-baseline/PixelHood/latest.json` : `failing` (rouges
 deux fois sur main) et `flaky`. `verify` marque ces échecs `known_on_base: true`, les exclut de `ok` et du code de sortie, et donne `new_failed` par mode : seuls les nouveaux échecs sont à corriger.
 
 Le pont de l'éditeur ouvert (sections suivantes) ne sert plus qu'à la lane test.
@@ -107,7 +107,7 @@ Une compilation = une requête identifiée par un `requestId` unique
 3. Lis-le :
    ```json
    { "id": "...", "ok": true, "errors": [ { "file": "Assets/...cs", "line": 12, "column": 5, "message": "CS0103: ..." } ],
-     "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.7f1", "finishedAt": "..." }
+     "warnings": 3, "durationMs": 8400, "unityVersion": "6000.6.8f1", "finishedAt": "..." }
    ```
    - `ok: true` : compile gate vert. Les warnings des fichiers que tu as touchés se corrigent aussi.
    - `ok: false` : corrige chaque erreur (`file:line`) et relance une **nouvelle** requête. Au plus
@@ -140,6 +140,7 @@ Après un compile gate vert seulement.
   Pas de fichier au délai : `blocked: unity-editor`.
 - `total: 0` avec `"note": "no-tests"` (aucune assembly de tests du mode) : `tests: none` (pas un échec, mais dis-le).
 - Un test qui échoue est un échec du stage, sauf pour le stage `repro` où le rouge est attendu.
+- Pipeline `unity-test`, avec une PR : lance d'abord `<skill_root>/scripts/gha_unity_results.py --repo <owner/name> --pr <n> --out <stage dir>` (attend le check GHA `Tests Unity`, lit l'artefact `unity-tests`). Code 0 : `unity-tests.json` (même forme, plus `source: "gha"` et `run_url`) remplace le compile gate et les suites locales (la CI compile), et le rapport et le commentaire de PR disent « suites issues de GitHub Actions » avec `run_url`. Code 3 (pas de check, délai, artefact absent, `infra_error`) : repli local, ce qui suit.
 - Pipeline `unity-test` : les suites ne se lancent pas à la main, `<skill_root>/scripts/unity_tests.py` les lance (C8, requête avec `"filter": [noms complets]` pour un rejeu seul), rejoue chaque test en échec seul deux fois et écrit `unity-tests.json` : `ko` (échoue aux deux rejeux) est seul à trier ; `flaky`, `order_dependent` (échoue dans la suite seulement) et `unverified` (rejeu sans test trouvé) sont des `minor`. Un scénario en échec est rejoué une fois seul. Il passe au second run = `flaky`, un avertissement listé dans le rapport, jamais un échec (pas de bug créé). Il échoue encore = échec, gradé `major` ou `minor` : seul un `major` met `passed` à false et donc crée un bug ; un `minor` est listé dans le rapport sans bug.
 - Un nouveau fichier sous `Assets/` a besoin de son `.meta` : l'éditeur ouvert l'a créé, `rtk git status`
   doit le montrer, commite-le avec le fichier. Ne commite jamais `Library/`, `Temp/`, `Logs/`,

@@ -95,6 +95,7 @@ stages:
     outputs: [context.json]
 
   - name: brief
+    effort: medium
     description: Art direction - production brief, palette ramps, animation plan, priced Pixellab plan, acceptance criteria.
     agent: pixel-art-director
     model: medium
@@ -166,6 +167,7 @@ stages:
     outputs: [brief.json, art-brief.md, pixellab-usage.json]
 
   - name: generate_pixellab
+    effort: medium
     description: Generate the base asset with Pixellab from the issue's reference, lock it on the palette and import it into Aseprite.
     agent: pixel-artist
     model: medium
@@ -206,6 +208,7 @@ stages:
     outputs: [generation.json, pixellab.png, pixellab-usage.json]
 
   - name: animate
+    effort: medium
     description: Animate the asset per the brief (Pixellab + Aseprite timing); pass-through for a static asset.
     agent: pixel-animator
     model: high
@@ -245,7 +248,7 @@ stages:
     needs: [animate]
     scope: { mode: repo_wide }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory, the absolute path given in your prompt and never the run root, only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
       - "No Pixellab call. Never merge, never mark the PR ready."
       - "Reply status completed as soon as the PR exists: the Unity checks still to do go in the PR body, they are never a reason for needs_review or blocked."
       - "Commit only the asset files (.aseprite, exported sheet / PNG / JSON, previews) on the working branch; never the base branch. No .meta (the Unity Editor makes them at the test step)."

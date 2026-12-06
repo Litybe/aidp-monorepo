@@ -296,22 +296,27 @@ export function useProviders() {
   })
 }
 
-/** An interactive provider session stored on the PC (`GET /external-sessions`). */
-export interface ExternalSession {
+/** A model a provider offers for a new session, with the efforts it takes (empty: none). */
+export interface ModelChoice {
   id: string
-  provider?: string
-  cwd: string
-  gitBranch?: string | null
-  firstPrompt?: string
-  modified: string
-  model?: string | null
+  label: string
+  efforts: string[]
+  defaultEffort?: string
 }
 
-/** Sessions started on the PC (Desk terminals, Claude Code), newest first; shared with the phone through the daemon. */
-export function useExternalSessions() {
+/** The effort picked first for `choice`: its default when it takes it, else its first, else none. */
+export function firstEffort(choice: ModelChoice | undefined): string {
+  if (!choice) return ''
+  if (choice.defaultEffort && choice.efforts.includes(choice.defaultEffort)) return choice.defaultEffort
+  return choice.efforts[0] ?? ''
+}
+
+/** The catalog of one provider (`GET /providers/:id/models`); off until a provider is named. */
+export function useProviderModels(providerId: string | undefined) {
   return useQuery({
-    queryKey: [...queryKeys.sessions, 'external'] as const,
-    queryFn: ({ signal }) => apiGet<ExternalSession[]>('/external-sessions', signal),
+    queryKey: ['providers', providerId ?? '', 'models'] as const,
+    queryFn: ({ signal }) => apiGet<{ models: ModelChoice[] }>(`/providers/${encodeURIComponent(providerId ?? '')}/models`, signal),
+    enabled: Boolean(providerId),
     ...NO_RETRY,
   })
 }

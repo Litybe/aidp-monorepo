@@ -123,7 +123,8 @@ impl App {
         if self.shots.is_some() {
             return;
         }
-        let focused = ctx.input(|i| i.focused);
+        // Any Desk window (main or detached pane) having the focus counts.
+        let focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
         let wait_on = self.prefs.parse(PREF_WAIT).unwrap_or(true);
         let done_on = self.prefs.parse(PREF_DONE).unwrap_or(true);
         let now = crate::format::now_ms();
@@ -195,9 +196,9 @@ impl App {
                     remember,
                 } => self.connect(Some(url), token, remember),
                 Request::Pane(c) => self.panes.run(c, &mut self.nav),
-                Request::Beside { route, term } => {
+                Request::Beside { route, session } => {
                     self.panes
-                        .open(panes::Dir::Right, route, term, &mut self.nav)
+                        .open(panes::Dir::Right, route, session, &mut self.nav)
                 }
                 other => self.shell.open(other),
             }
@@ -287,12 +288,14 @@ impl eframe::App for App {
             prefs_store: prefs,
             requests,
         };
+        panes.tick(&mut cx);
         shell.statusbar(ctx, &mut cx);
         shell.sidebar(ctx, &mut cx);
         shell.topbar(ctx, &mut cx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::get().canvas))
             .show(ctx, |ui| panes.show(ui, &mut cx));
+        panes.show_detached(&mut cx);
         shell.overlays(ctx, &mut cx);
         if self.shots.is_none() {
             let layout = self.panes.snapshot(&self.nav);

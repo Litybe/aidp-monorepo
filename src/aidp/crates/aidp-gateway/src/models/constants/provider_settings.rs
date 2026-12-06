@@ -6,6 +6,8 @@ pub const SEGMENT_PROVIDERS: &str = "providers";
 pub const SEGMENT_ROUTE_PREVIEW: &str = "route-preview";
 /// Last segment of the cooldown route.
 pub const SEGMENT_COOLDOWN: &str = "cooldown";
+/// Last segment of the voice setup route.
+pub const SEGMENT_VOICE_SETUP: &str = "voice-setup";
 /// Value of the `section` field of the `settings.changed` event.
 pub const SECTION_PROVIDERS: &str = "providers";
 /// Model tiers a provider can map, in display order.

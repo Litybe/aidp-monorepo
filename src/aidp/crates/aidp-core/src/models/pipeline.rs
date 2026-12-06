@@ -52,10 +52,6 @@ pub struct Settings {
     /// 0 (default) emits the single `agent()` call.
     #[serde(default)]
     pub max_stage_retries: u32,
-    /// When `true`, stages without `effort:` emit a per-role default effort.
-    /// Defaults to `false`.
-    #[serde(default)]
-    pub emit_effort: bool,
     /// Optional workspace knowledge-graph (Graphify) config.
     /// When `enabled: true`, `run::init` builds it once (see `crate::kg`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,7 +96,6 @@ impl Default for Settings {
             max_total_stages: None,
             max_stages_per_pass: None,
             max_stage_retries: 0,
-            emit_effort: false,
             knowledge_graph: None,
             verify_scope: default_verify_scope(),
             budget_floor_tokens: default_budget_floor_tokens(),

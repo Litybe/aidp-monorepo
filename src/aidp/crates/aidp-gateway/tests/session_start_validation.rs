@@ -138,17 +138,19 @@ fn post_sessions_rejects_model_with_cmd_metacharacters() {
 }
 
 #[test]
-fn post_sessions_rejects_unknown_effort() {
+/// Which levels a model takes is its provider's to say: the route refuses only a value unsafe on argv.
+fn post_sessions_rejects_an_unsafe_effort() {
     let (state_dir, handle, port) = boot_server();
     let (id, _) = register_project(&state_dir, port);
 
     let error = start_rejected(
         port,
-        json!({ "projectId": id, "engine": "prompt", "prompt": "x", "effort": "ultra" }),
+        json!({ "projectId": id, "engine": "prompt", "prompt": "x", "effort": "high & calc" }),
     );
-    for v in ["low", "medium", "high", "xhigh", "max"] {
-        assert!(error.contains(v), "error must list {v}: {error}");
-    }
+    assert!(
+        error.contains("effort"),
+        "error must name the field: {error}"
+    );
     assert_no_sessions(port, &id);
 
     handle.stop();

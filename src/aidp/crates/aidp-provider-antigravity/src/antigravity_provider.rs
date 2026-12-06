@@ -5,13 +5,19 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use aidp_agents::{AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ProviderEntry};
+use aidp_agents::{
+    AgentError, AgentHandle, AgentProvider, AgentSpec, Capabilities, ExternalSession,
+    ExternalSessionSummary, InteractiveCommand, InteractiveRequest, ModelChoice, OwnedSession,
+    ProviderEntry,
+};
 use aidp_core::process_runner::ProcessRunner;
 
+use crate::antigravity_catalog::{antigravity_catalog, launch_slug};
 use crate::antigravity_launch::{unenforced_restrictions, validate_launch};
 use crate::antigravity_program::antigravity_program;
 use crate::models::constants::antigravity_launch::{
-    DISPLAY_NAME, INACTIVITY_TIMEOUT, RESERVED_ENV_PREFIXES, STARTUP_TIMEOUT,
+    CONVERSATION_FLAG, DISPLAY_NAME, INACTIVITY_TIMEOUT, MODEL_FLAG, RESERVED_ENV_PREFIXES,
+    STARTUP_TIMEOUT,
 };
 use crate::models::constants::antigravity_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::antigravity_quota::QUOTA_MARKERS;
@@ -67,6 +73,16 @@ impl AgentProvider for AntigravityProvider {
         DISPLAY_NAME.to_string()
     }
 
+    /// Tokens at the entry's `prices`; a model the entry does not list is unknown, not free.
+    fn cost_usd(
+        &self,
+        model: Option<&str>,
+        usage: &aidp_agents::TokenUsage,
+        _reported: Option<f64>,
+    ) -> Option<f64> {
+        aidp_agents::priced_by_entry(&self.entry, model, usage)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             native_skills: false,
@@ -84,6 +100,14 @@ impl AgentProvider for AntigravityProvider {
 
     fn reserved_env(&self, name: &str) -> bool {
         is_reserved_env(name)
+    }
+
+    fn models(&self) -> Vec<ModelChoice> {
+        antigravity_catalog(&self.entry)
+    }
+
+    fn launched_model(&self, model: Option<&str>, effort: Option<&str>) -> Option<String> {
+        launch_slug(&self.models(), model, effort).filter(|slug| Some(slug.as_str()) != model)
     }
 
     fn validate_spec(&self, spec: &AgentSpec) -> Result<(), AgentError> {
@@ -106,6 +130,63 @@ impl AgentProvider for AntigravityProvider {
         antigravity_program(&self.program, self.entry.program.is_some())
     }
 
+    fn list_external_sessions(
+        &self,
+        project_path: &str,
+        _owned: &[OwnedSession],
+    ) -> Vec<ExternalSession> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::antigravity_sessions::list(&home, project_path))
+            .unwrap_or_default()
+    }
+
+    fn list_all_external_sessions(&self, _owned: &[OwnedSession]) -> Vec<ExternalSessionSummary> {
+        aidp_core::vault::home_dir()
+            .map(|home| crate::antigravity_sessions::list_all(&home))
+            .unwrap_or_default()
+    }
+
+    fn interactive_command(
+        &self,
+        request: &InteractiveRequest,
+    ) -> Result<InteractiveCommand, AgentError> {
+        let mut args = self.entry.args.clone();
+        let mut session_id = None;
+        if let Some(id) = request.session_id.as_deref().filter(|id| !id.is_empty()) {
+            self.validate_session_id(id)?;
+            if request.resume {
+                args.extend([CONVERSATION_FLAG.to_string(), id.to_string()]);
+                session_id = Some(id.to_string());
+            }
+        }
+        if let Some(slug) = launch_slug(
+            &self.models(),
+            request.model.as_deref(),
+            request.effort.as_deref(),
+        ) {
+            args.extend([MODEL_FLAG.to_string(), slug]);
+        }
+        args.extend(request.extra_args.iter().cloned());
+        let program = self
+            .executable()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.program.clone());
+        Ok(InteractiveCommand {
+            program,
+            args,
+            env: self.provider_env()?,
+            session_id,
+        })
+    }
+
+    /// Dictation is built into the CLI, bound to F5 with no configuration.
+    fn voice(&self) -> Option<aidp_agents::VoiceSupport> {
+        Some(aidp_agents::VoiceSupport {
+            key: "F5".to_string(),
+            setup_needed: false,
+        })
+    }
+
     fn quota(&self) -> Option<aidp_agents::QuotaReport> {
         let read = || -> Result<_, AgentError> {
             let program = self.executable()?;
@@ -116,7 +197,12 @@ impl AgentProvider for AntigravityProvider {
     }
 
     /// Starts a session with no process: each message, the first through `send_prompt`, runs the CLI once.
-    fn start(&self, spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+    fn start(&self, mut spec: AgentSpec) -> Result<AgentHandle, AgentError> {
+        spec.model = launch_slug(
+            &self.models(),
+            spec.model.as_deref(),
+            spec.effort.as_deref(),
+        );
         validate_launch(&spec, self.entry.unenforced_rules)?;
         let program = antigravity_program(&self.program, self.entry.program.is_some())?;
         let mut env = spec.env.clone();

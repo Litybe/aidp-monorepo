@@ -15,6 +15,7 @@ use crate::antigravity_events::tail_chars;
 use crate::antigravity_launch::{
     antigravity_args, antigravity_process_spec, antigravity_prompt, with_denied_mcp_note,
 };
+use crate::antigravity_method::antigravity_first_persona;
 use crate::models::constants::antigravity_launch::{
     EXIT_GRACE, PUMP_POLL, STDERR_READ_BYTES, STDERR_TAIL_CHARS,
 };
@@ -149,7 +150,7 @@ impl AntigravitySession {
         let (resume, persona) = if first {
             (
                 self.spec.resume_session_id.clone(),
-                self.spec.persona.as_deref(),
+                antigravity_first_persona(&self.spec),
             )
         } else {
             let id = state
@@ -185,7 +186,10 @@ impl AntigravitySession {
         let session = self.clone();
         thread::spawn(move || pump(&session, stdout, stderr));
         if let Some(mut stdin) = stdin {
-            let prompt = antigravity_prompt(persona, &with_denied_mcp_note(&self.spec, message));
+            let prompt = antigravity_prompt(
+                persona.as_deref(),
+                &with_denied_mcp_note(&self.spec, message),
+            );
             thread::spawn(move || {
                 let written = stdin
                     .write_all(prompt.as_bytes())

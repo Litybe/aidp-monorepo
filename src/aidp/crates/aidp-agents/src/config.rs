@@ -12,6 +12,7 @@ pub const CLAUDE_PROVIDER: &str = "claude";
 pub const CLAUDE_PROGRAM: &str = "claude";
 pub const GEMINI_PROGRAM: &str = "gemini";
 pub const ANTIGRAVITY_PROGRAM: &str = "agy";
+pub const HERMES_PROGRAM: &str = "hermes";
 /// The provider of records that name none: they predate multiple providers.
 pub const LEGACY_PROVIDER: &str = CLAUDE_PROVIDER;
 pub const FAKE_PROVIDER: &str = "fake";
@@ -191,6 +192,7 @@ impl ProvidersConfig {
             Some(ProviderRunner::Claude) => CLAUDE_PROGRAM.to_string(),
             Some(ProviderRunner::Gemini) => GEMINI_PROGRAM.to_string(),
             Some(ProviderRunner::Antigravity) => ANTIGRAVITY_PROGRAM.to_string(),
+            Some(ProviderRunner::Hermes) => HERMES_PROGRAM.to_string(),
             None => id.to_string(),
         }))
     }

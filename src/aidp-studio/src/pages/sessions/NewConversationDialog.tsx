@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { routes } from '../../api/actions'
-import { f1Keys, useGithubRepos, useProviders } from '../../api/f1queries'
+import { f1Keys, firstEffort, useGithubRepos, useProviderModels, useProviders } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
@@ -14,6 +14,7 @@ import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
 import { useGeneral } from '../settings/queries'
 import { capabilitiesOf, MODE_LABELS, PERMISSION_MODE_LIST, type PermissionMode } from './chatCapabilities'
+import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
 interface Launched {
@@ -44,6 +45,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const [projectId, setProjectId] = useState('')
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
+  const [effort, setEffort] = useState('')
   const general = useGeneral()
   const [picked, setMode] = useState<PermissionMode | null>(null)
   const mode = picked ?? storedMode(general.data?.effective.sessions?.default_permission_mode)
@@ -63,7 +65,9 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const effectiveMode = caps.modes.includes(mode) ? mode : (caps.modes[0] ?? 'default')
   const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === (provider?.id ?? providerId))
   const lowest = minRemaining(quota)
-  const models = Object.keys(provider?.models ?? {})
+  const catalog = useProviderModels(provider?.id).data?.models ?? []
+  const chosen = catalog.find((choice) => choice.id === model)
+  const chosenEffort = chosen?.efforts.includes(effort) ? effort : firstEffort(chosen)
 
   const start = useMutation({
     retry: false,
@@ -102,7 +106,8 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
         autoClose: false,
         permissionMode: effectiveMode,
         ...(providerId ? { provider: providerId } : {}),
-        ...(model.trim() ? { model: model.trim() } : {}),
+        ...(chosen ? { model: chosen.id } : {}),
+        ...(chosen && chosenEffort ? { effort: chosenEffort } : {}),
         ...(created ? { workspace: { kind: 'path', path: created.path } } : {}),
       })
     },
@@ -111,7 +116,10 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects })
       void queryClient.invalidateQueries({ queryKey: f1Keys.githubRepos })
       if (launched.status === 'queued') setQueued(true)
-      else void navigate({ to: '/sessions/$id', params: { id: launched.id } })
+      else {
+        openSessionInWorkspace(launched.id)
+        void navigate({ to: '/sessions/$id', params: { id: launched.id } })
+      }
     },
   })
 
@@ -168,6 +176,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             onChange={(event) => {
               setProviderId(event.target.value)
               setModel('')
+              setEffort('')
             }}
           >
             <option value="">Par défaut{providers.data?.default ? ` (${providers.data.default})` : ''}</option>
@@ -182,15 +191,38 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
             })}
           </select>
         </label>
-        <label className="block space-y-1 text-xs text-ink-muted">
-          <span>Modèle (facultatif)</span>
-          <input className={`${INPUT} min-h-11 w-full`} list="conversation-models" value={model} onChange={(event) => setModel(event.target.value)} />
-          <datalist id="conversation-models">
-            {models.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        </label>
+        {catalog.length > 0 ? (
+          <label className="block space-y-1 text-xs text-ink-muted">
+            <span>Modèle</span>
+            <select
+              className={`${SELECT} min-h-11 w-full`}
+              value={chosen?.id ?? ''}
+              onChange={(event) => {
+                setModel(event.target.value)
+                setEffort(firstEffort(catalog.find((choice) => choice.id === event.target.value)))
+              }}
+            >
+              <option value="">Par défaut</option>
+              {catalog.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.label || choice.id}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {chosen && chosen.efforts.length > 0 ? (
+          <label className="block space-y-1 text-xs text-ink-muted">
+            <span>Effort</span>
+            <select className={`${SELECT} min-h-11 w-full`} value={chosenEffort} onChange={(event) => setEffort(event.target.value)}>
+              {chosen.efforts.map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Permissions</span>
           <select className={`${SELECT} min-h-11 w-full`} value={effectiveMode} onChange={(event) => setMode(event.target.value as PermissionMode)}>
