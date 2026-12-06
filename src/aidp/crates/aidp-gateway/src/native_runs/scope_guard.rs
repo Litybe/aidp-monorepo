@@ -1,6 +1,10 @@
 //! Post-stage write-scope guard: finds files a stage changed outside its scope and restores them.
 
 use crate::models::constants::agent_jobs::HOST_SESSION_DIR;
+use crate::models::constants::git_lock::{
+    ABSOLUTE_GIT_DIR_FLAG, INDEX_LOCK_FILE, LOCK_ATTEMPTS, LOCK_FILE_MARKER, LOCK_PATH_QUOTE,
+    LOCK_RETRY_DELAY, SECONDS_PER_MINUTE, STALE_LOCK_AGE,
+};
 use crate::models::constants::task_scope::{
     COPY_MARKER, HEAD_REF, NUL_SEPARATED_FLAG, NUL_SEPARATOR, PORCELAIN_FLAG, RENAME_MARKER,
     REV_PARSE_ARG, STATUS_ARG, STATUS_CODE_WIDTH, STATUS_PREFIX_WIDTH, UNITY_EDITOR_OWNED,
@@ -10,13 +14,16 @@ use crate::models::scope_baseline::ScopeBaseline;
 use crate::models::scope_verdict::ScopeVerdict;
 use crate::models::task_scope_verdict::TaskScopeVerdict;
 use crate::models::task_write_baseline::TaskWriteBaseline;
+use crate::worktrees::is_lock_contention;
 use aidp_core::git::Git;
+use aidp_core::models::constants::scope::{MODE_CUSTOM, MODE_STAGE_DIR_ONLY};
 use aidp_core::plan::normalize_plan_path;
 use aidp_core::process_runner::{ProcessRunner, ProcessSpec};
 use aidp_core::scope::{classify, ScopeRules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const GIT_PROGRAM: &str = "git";
 const CAT_FILE_ARG: &str = "cat-file";
@@ -32,14 +39,34 @@ const REVISION_PATH_SEPARATOR: char = ':';
 const GIT_PATH_SEPARATOR: char = '/';
 const WINDOWS_PATH_SEPARATOR: char = '\\';
 
-/// The run directory as git prints it, when it lives inside the workspace (no vault).
-/// A guard leaves it alone: the run writes its own state there.
-pub fn run_dir_exemption(workspace: &Path, run_dir: &Path) -> Option<String> {
-    let relative = run_dir.strip_prefix(workspace).ok()?;
+/// The folder a guard leaves alone, as git prints it: the vault root when it lives inside the
+/// workspace (aidp writes its notes there meanwhile), else the run directory when it does.
+pub fn write_exemption(
+    workspace: &Path,
+    run_dir: &Path,
+    vault_root: Option<&Path>,
+) -> Option<String> {
+    vault_root
+        .and_then(|vault| relative_git_path(workspace, vault))
+        .or_else(|| relative_git_path(workspace, run_dir))
+}
+
+fn relative_git_path(workspace: &Path, inner: &Path) -> Option<String> {
+    let relative = inner.strip_prefix(workspace).ok()?;
     let text = relative
         .to_string_lossy()
         .replace(WINDOWS_PATH_SEPARATOR, &GIT_PATH_SEPARATOR.to_string());
     (!text.is_empty()).then_some(text)
+}
+
+/// True when `rules` let a stage write repository files: `stage_dir_only` and an empty `custom`
+/// allow-list do not. An unknown mode counts as a writer.
+pub fn allows_repo_writes(rules: &ScopeRules) -> bool {
+    match rules.mode.as_str() {
+        MODE_STAGE_DIR_ONLY => false,
+        MODE_CUSTOM => !rules.allowed.is_empty(),
+        _ => true,
+    }
 }
 
 /// True for the host session folder and for the exempt folder, anything under them, and a folder
@@ -115,7 +142,13 @@ pub fn verify(
     let rules = [(String::new(), stage_rules.clone())];
     let mut verdict = ScopeVerdict::default();
     for violation in classify(&touched, &rules) {
-        restore_file(workspace, head, &violation.path, runner)?;
+        restore_file(
+            workspace,
+            head,
+            &violation.path,
+            runner,
+            &std::thread::sleep,
+        )?;
         verdict.restored.push(violation.path.clone());
         verdict.violations.push(violation.path);
     }
@@ -200,7 +233,7 @@ pub fn restore_task_violations(
         if let Some(content) = baseline.contents.get(path) {
             restore_content(worktree, path, content.as_deref())?;
         } else if let Some(head) = baseline.head.as_deref() {
-            restore_file(worktree, head, path, runner)?;
+            restore_file(worktree, head, path, runner, &std::thread::sleep)?;
         }
     }
     Ok(())
@@ -298,10 +331,11 @@ fn restore_file(
     head: &str,
     path: &str,
     runner: &dyn ProcessRunner,
+    sleeper: &dyn Fn(Duration),
 ) -> anyhow::Result<()> {
     if existed_at(workspace, head, path, runner)? {
         let checkout = git_spec(workspace).args([CHECKOUT_ARG, head, PATH_SEPARATOR_ARG, path]);
-        return run_checked(runner, &checkout);
+        return run_checked(runner, sleeper, &checkout);
     }
     let unindex = git_spec(workspace).args([
         REMOVE_ARG,
@@ -312,7 +346,7 @@ fn restore_file(
         PATH_SEPARATOR_ARG,
         path,
     ]);
-    run_checked(runner, &unindex)?;
+    run_checked(runner, sleeper, &unindex)?;
     match std::fs::remove_file(workspace.join(path)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
@@ -335,16 +369,85 @@ fn git_spec(workspace: &Path) -> ProcessSpec {
     ProcessSpec::new(GIT_PROGRAM).cwd(workspace)
 }
 
-fn run_checked(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> anyhow::Result<()> {
-    let output = runner.output(spec)?;
-    if output.status.success() {
-        return Ok(());
+/// Runs `spec`, retried a bounded number of times while git reports a held lock.
+/// A lock still held afterwards and older than `STALE_LOCK_AGE` is named; it is never deleted.
+fn run_checked(
+    runner: &dyn ProcessRunner,
+    sleeper: &dyn Fn(Duration),
+    spec: &ProcessSpec,
+) -> anyhow::Result<()> {
+    let mut attempt = 1;
+    loop {
+        let output = runner.output(spec)?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let contended = is_lock_contention(&stderr);
+        if contended && attempt < LOCK_ATTEMPTS {
+            sleeper(LOCK_RETRY_DELAY * attempt);
+            attempt += 1;
+            continue;
+        }
+        if let Some((lock, age)) = contended
+            .then(|| stale_lock(runner, spec, &stderr))
+            .flatten()
+        {
+            let name = lock
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| INDEX_LOCK_FILE.to_string());
+            anyhow::bail!("stale {name} since {}: {}", format_age(age), lock.display());
+        }
+        anyhow::bail!("{} {} failed: {stderr}", spec.program, spec.args.join(" "));
     }
-    anyhow::bail!(
-        "{} {} failed: {}",
-        spec.program,
-        spec.args.join(" "),
-        String::from_utf8_lossy(&output.stderr).trim()
+}
+
+/// The lock git complained about, with its age, when it is older than `STALE_LOCK_AGE`.
+fn stale_lock(
+    runner: &dyn ProcessRunner,
+    spec: &ProcessSpec,
+    stderr: &str,
+) -> Option<(PathBuf, Duration)> {
+    let named = locked_path(stderr).map(|lock| match &spec.cwd {
+        Some(cwd) if lock.is_relative() => cwd.join(lock),
+        _ => lock,
+    });
+    let lock = named.or_else(|| index_lock_path(runner, spec))?;
+    let age = std::fs::metadata(&lock)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
+    (age >= STALE_LOCK_AGE).then_some((lock, age))
+}
+
+/// The lock file named in git's error (`Unable to create '<path>': File exists`).
+fn locked_path(stderr: &str) -> Option<PathBuf> {
+    stderr
+        .split(LOCK_PATH_QUOTE)
+        .find(|part| part.ends_with(LOCK_FILE_MARKER))
+        .map(PathBuf::from)
+}
+
+/// `<git-dir>/index.lock` of the repository `spec` runs in.
+fn index_lock_path(runner: &dyn ProcessRunner, spec: &ProcessSpec) -> Option<PathBuf> {
+    let cwd = spec.cwd.as_deref()?;
+    let output = runner
+        .output(&git_spec(cwd).args([REV_PARSE_ARG, ABSOLUTE_GIT_DIR_FLAG]))
+        .ok()?;
+    let git_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !git_dir.is_empty())
+        .then(|| PathBuf::from(git_dir).join(INDEX_LOCK_FILE))
+}
+
+fn format_age(age: Duration) -> String {
+    let seconds = age.as_secs();
+    format!(
+        "{}m{:02}s",
+        seconds / SECONDS_PER_MINUTE,
+        seconds % SECONDS_PER_MINUTE
     )
 }
 
