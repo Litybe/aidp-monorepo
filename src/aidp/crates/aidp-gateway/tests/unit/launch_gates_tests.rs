@@ -5,7 +5,7 @@ use aidp_tickets::config::{BudgetConfig, DispatcherConfig, NightConfig, Pixellab
 use serde_json::json;
 
 const HEAVY_TEMPLATE: &str =
-    "version: 5\nid: heavy\nstages:\n  - name: plan\n    agent: planner\n  - name: report\n";
+    "version: 5\nid: heavy\nstages:\n  - name: plan\n    agent: planner\n    model: high\n  - name: report\n";
 const LIGHT_TEMPLATE: &str = "version: 5\nid: light\nstages:\n  - name: implement\n";
 const NOON: u32 = 12 * 60;
 const MIDNIGHT: u32 = 0;

@@ -407,7 +407,10 @@ fn the_repair_prompt_is_the_initial_prompt_then_the_heading_and_the_instruction(
     let missing = NativeReplyError::Missing(dir.path().join(REPLY_FILE));
     assert_eq!(
         repair.job.prompt.text,
-        format!("{PROMPT}{REPAIR_HEADING}{}", repair_instruction(&missing))
+        format!(
+            "{PROMPT}{REPAIR_HEADING}{}",
+            repair_instruction(&missing, dir.path())
+        )
     );
     assert_eq!(
         repair.job.prompt.sha256,

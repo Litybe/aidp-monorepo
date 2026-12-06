@@ -11,16 +11,17 @@ use crate::claude_provider::QuestionCell;
 pub use crate::models::claude_stream_normalizer::ClaudeStreamNormalizer;
 use crate::models::constants::claude_profile::ASK_USER_QUESTION_TOOL;
 use crate::models::constants::claude_stream::{
-    DEFAULT_NOTICE_SUBTYPE, FIELD_CONTENT, FIELD_DURATION_MS, FIELD_ID, FIELD_INPUT,
-    FIELD_IS_ERROR, FIELD_IS_USING_OVERAGE, FIELD_MESSAGE, FIELD_MODEL, FIELD_NAME,
-    FIELD_PARENT_TOOL_USE_ID, FIELD_PERMISSION_MODE, FIELD_QUESTIONS, FIELD_RATE_LIMIT_INFO,
-    FIELD_REQUEST, FIELD_REQUEST_ID, FIELD_RESETS_AT, FIELD_RESULT, FIELD_SESSION_ID, FIELD_STATUS,
-    FIELD_SUBJECT, FIELD_SUBTYPE, FIELD_TASK_ID, FIELD_TEXT, FIELD_THINKING, FIELD_TODOS,
-    FIELD_TOOLS, FIELD_TOOL_NAME, FIELD_TOOL_USE_ID, FIELD_TOTAL_COST_USD, FIELD_TYPE,
-    FIELD_UNIFIED_WINDOWS, FIELD_USAGE, FIELD_UTILIZATION, FIVE_HOUR_WINDOW, INIT_SUBTYPE,
-    MAX_AGENT_TASKS, SEVEN_DAY_WINDOW, STATUS_DELETED, SUBTYPE_COMPACT_BOUNDARY, TASK_ID_MARKER,
-    TOOL_TASK_CREATE, TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS,
-    USAGE_CACHE_CREATION, USAGE_CACHE_READ, USAGE_INPUT, USAGE_OUTPUT, WORKFLOW_TOOL,
+    DEFAULT_NOTICE_SUBTYPE, FIELD_AGENTS, FIELD_CONTENT, FIELD_DURATION_MS, FIELD_ID, FIELD_INPUT,
+    FIELD_IS_ERROR, FIELD_IS_USING_OVERAGE, FIELD_MCP_SERVERS, FIELD_MESSAGE, FIELD_MODEL,
+    FIELD_NAME, FIELD_PARENT_TOOL_USE_ID, FIELD_PERMISSION_MODE, FIELD_QUESTIONS,
+    FIELD_RATE_LIMIT_INFO, FIELD_REQUEST, FIELD_REQUEST_ID, FIELD_RESETS_AT, FIELD_RESULT,
+    FIELD_SESSION_ID, FIELD_SKILLS, FIELD_SLASH_COMMANDS, FIELD_STATUS, FIELD_SUBJECT,
+    FIELD_SUBTYPE, FIELD_TASK_ID, FIELD_TEXT, FIELD_THINKING, FIELD_TODOS, FIELD_TOOLS,
+    FIELD_TOOL_NAME, FIELD_TOOL_USE_ID, FIELD_TOTAL_COST_USD, FIELD_TYPE, FIELD_UNIFIED_WINDOWS,
+    FIELD_USAGE, FIELD_UTILIZATION, FIVE_HOUR_WINDOW, INIT_SUBTYPE, MAX_AGENT_TASKS,
+    SEVEN_DAY_WINDOW, STATUS_DELETED, SUBTYPE_COMPACT_BOUNDARY, TASK_ID_MARKER, TOOL_TASK_CREATE,
+    TOOL_TASK_UPDATE, TOOL_TODO_WRITE, UNKNOWN_RATE_LIMIT_STATUS, USAGE_CACHE_CREATION,
+    USAGE_CACHE_READ, USAGE_INPUT, USAGE_OUTPUT, WORKFLOW_TOOL,
 };
 use crate::models::enums::{ContentBlockType, ControlSubtype, StreamMessageType};
 use crate::models::ClaudeQuestionState;
@@ -151,12 +152,33 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
         .map(crate::claude_provider::neutral_mode_name);
     let tools = message.get(FIELD_TOOLS).cloned().unwrap_or(Value::Null);
     if subtype == Some(INIT_SUBTYPE) {
-        return vec![AgentEvent::SessionStarted {
+        let listed = |field: &str| message.get(field).cloned().unwrap_or_else(|| json!([]));
+        let offered = [
+            FIELD_SLASH_COMMANDS,
+            FIELD_SKILLS,
+            FIELD_MCP_SERVERS,
+            FIELD_AGENTS,
+        ]
+        .iter()
+        .any(|field| message.get(*field).is_some());
+        let started = AgentEvent::SessionStarted {
             provider_session_id,
             model,
             permission_mode,
             tools,
-        }];
+        };
+        if !offered {
+            return vec![started];
+        }
+        return vec![
+            AgentEvent::Capabilities {
+                slash_commands: listed(FIELD_SLASH_COMMANDS),
+                skills: listed(FIELD_SKILLS),
+                mcp_servers: listed(FIELD_MCP_SERVERS),
+                agents: listed(FIELD_AGENTS),
+            },
+            started,
+        ];
     }
     let mut events = vec![AgentEvent::Notice {
         subtype: subtype.unwrap_or(DEFAULT_NOTICE_SUBTYPE).to_string(),
@@ -169,6 +191,27 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
         events.push(AgentEvent::Compacted);
     }
     events
+}
+
+/// Wraps the conversation events of a sub-agent message (`parent_tool_use_id` set) under its parent tool use.
+fn nest_sub_agent(message: &Value, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    let Some(parent) = optional_text(message, FIELD_PARENT_TOOL_USE_ID) else {
+        return events;
+    };
+    events
+        .into_iter()
+        .map(|event| match event {
+            AgentEvent::Text { .. }
+            | AgentEvent::Thinking { .. }
+            | AgentEvent::ToolUse { .. }
+            | AgentEvent::ToolResult { .. }
+            | AgentEvent::Question { .. } => AgentEvent::Nested {
+                parent_tool_use_id: parent.clone(),
+                event: Box::new(event),
+            },
+            other => other,
+        })
+        .collect()
 }
 
 fn context_event(message: &Value) -> Option<AgentEvent> {
@@ -280,8 +323,14 @@ impl ClaudeStreamNormalizer {
         }
         match field_as(message, FIELD_TYPE) {
             Some(StreamMessageType::System) => system_events(message),
-            Some(StreamMessageType::Assistant) => self.assistant_events(message),
-            Some(StreamMessageType::User) => self.user_events(message),
+            Some(StreamMessageType::Assistant) => {
+                let events = self.assistant_events(message);
+                nest_sub_agent(message, events)
+            }
+            Some(StreamMessageType::User) => {
+                let events = self.user_events(message);
+                nest_sub_agent(message, events)
+            }
             Some(StreamMessageType::Result) => {
                 lock(&self.questions).clear();
                 vec![result_event(message)]

@@ -114,6 +114,9 @@ pub(crate) fn redact_event(
             redact_value(configuration, questions)
         }
         AgentEvent::Raw(value) => redact_protocol_value(configuration, value),
+        AgentEvent::Nested { event: inner, .. } => {
+            **inner = redact_event(configuration, std::mem::replace(&mut **inner, AgentEvent::Compacted));
+        }
         _ => {}
     }
     event

@@ -6,6 +6,8 @@ use super::constants::provider_config::MISSING_ENV_SOURCE;
 use super::enums::agent_error::AgentError;
 use super::enums::provider_runner::ProviderRunner;
 use super::enums::unenforced_rules::UnenforcedRules;
+use super::model_choice::ModelChoice;
+use super::model_price::ModelPrice;
 
 /// Per-provider settings: executable, fixed args, tier-to-model mapping and, for an alias of a
 /// built-in runner, the runner and the environment its sessions get.
@@ -28,6 +30,12 @@ pub struct ProviderEntry {
     /// What a launch carrying restrictions the runner cannot enforce does: refuse (default) or run with a warning.
     #[serde(default, skip_serializing_if = "UnenforcedRules::is_refuse")]
     pub unenforced_rules: UnenforcedRules,
+    /// Model id to USD per million tokens; a model absent here is not priced by this entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, ModelPrice>,
+    /// The models a new session may pick, with their efforts; replaces the runner's built-in list when set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog: Vec<ModelChoice>,
 }
 
 impl ProviderEntry {

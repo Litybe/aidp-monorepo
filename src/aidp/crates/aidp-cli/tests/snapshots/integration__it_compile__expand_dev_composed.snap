@@ -1,5 +1,6 @@
 ---
 source: crates/aidp-cli/tests/it_compile.rs
+assertion_line: 742
 expression: redacted
 ---
 version: 5
@@ -48,7 +49,6 @@ inputs:
 settings:
   max_correction_iterations: 2
   max_stage_retries: 0
-  emit_effort: false
   verify_scope: true
   budget_floor_tokens: 50000
   on_item_failure: pause
@@ -233,7 +233,7 @@ stages:
   description: ''
   policy: []
   agent: reviewer
-  model: opus
+  model: high
   skills:
   - graphify-context
   - code-audit-rubric

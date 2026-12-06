@@ -10,6 +10,7 @@ import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { blockedReason, ticketNumber } from '../board/columns'
 import { QuestionForm } from '../issue/SessionPanel'
+import { PermissionPrompt, permissionOf } from '../sessions/SessionPage'
 
 export type GroupId = keyof InboxGroups
 
@@ -23,8 +24,18 @@ export interface GroupDef {
 /** The groups of the page, most urgent first; the Home page shows the first items in this order. */
 export const GROUPS: readonly GroupDef[] = [
   { id: 'merges', title: 'Merges à valider', icon: 'merge', tone: 'accent' },
-  { id: 'questions', title: 'Questions de session', icon: 'sparkles', tone: 'warn' },
-  { id: 'budget', title: 'Dépassements de budget', icon: 'budget', tone: 'danger' },
+  {
+    id: 'questions',
+    title: 'Questions de session',
+    icon: 'sparkles',
+    tone: 'warn',
+  },
+  {
+    id: 'budget',
+    title: 'Dépassements de budget',
+    icon: 'budget',
+    tone: 'danger',
+  },
   { id: 'decisions', title: 'Décisions de flow', icon: 'bolt', tone: 'violet' },
   { id: 'blocked', title: 'Issues bloquées', icon: 'alert', tone: 'warn' },
   { id: 'others', title: 'À consulter', icon: 'inbox', tone: 'muted' },
@@ -78,13 +89,18 @@ export function DecisionItem({ decision, approve, reject, tone }: { decision: Fl
 export function QuestionItem({ entry }: { entry: InboxEntry }) {
   const session = useSession(entry.sessionId ?? null).data
   const questions = session?.pendingQuestion?.questions
+  const permission = questions ? permissionOf(questions) : null
   return (
     <Item tone="warn">
       <p className="font-medium text-ink">{entry.title}</p>
       {entry.detail ? <p className="mt-0.5 text-xs text-ink-faint">{entry.detail}</p> : null}
       {entry.sessionId && questions ? (
         <div className="mt-2">
-          <QuestionForm sessionId={entry.sessionId} questions={questions} />
+          {permission ? (
+            <PermissionPrompt sessionId={entry.sessionId} question={permission.question} detail={permission.detail} />
+          ) : (
+            <QuestionForm sessionId={entry.sessionId} questions={questions} />
+          )}
         </div>
       ) : null}
     </Item>
@@ -92,7 +108,12 @@ export function QuestionItem({ entry }: { entry: InboxEntry }) {
 }
 
 export function BlockedItem({ ticket }: { ticket: Ticket }) {
-  const post = useApiAction(() => apiPost(routes.ticketStatus(ticket.key), { status: 'todo', reason: 'débloquée depuis l’Inbox' }))
+  const post = useApiAction(() =>
+    apiPost(routes.ticketStatus(ticket.key), {
+      status: 'todo',
+      reason: 'débloquée depuis l’Inbox',
+    }),
+  )
   const reason = blockedReason(ticket)
   return (
     <Item tone="warn">

@@ -127,7 +127,7 @@ Providers are configured under the `providers` key of `~/.aidp/config.json`:
 
 - `default` names the provider used when nothing else selects one.
 - `program` and `args` give the executable and the arguments placed before the provider's own flags; they are used to launch. `AIDP_CLAUDE_BIN`, `AIDP_GEMINI_BIN` and `AIDP_ANTIGRAVITY_BIN` replace the default program of the built-in `claude` provider and of an entry that names none; an alias or Gemini entry that sets its own `program` (a wrapper) keeps it, for launches and the doctor probe. The login probe, remote control and the memory one-shot of such a Claude alias still honour `AIDP_CLAUDE_BIN`. Remote control, the one-shot completion of the memory hook and the login probe run the same `program`: an absolute path is kept, one with a separator is taken from the daemon's working directory, a bare name is looked up on `PATH`.
-- `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged.
+- `models` maps a tier (`fable`, `opus`, `sonnet`, `haiku`) to a model id. A tier with no mapping is passed unchanged. Behind a free router, map every tier to the chain ranked by intelligence (`auto:smart`): it costs nothing, and a speed-ranked chain (`auto:fast`) hands stages to models too weak to follow the reply and scope rules.
 - `runner` (`claude`, `gemini` or `antigravity`) makes the entry an alias of the Claude runner (see below), a [Gemini entry](#gemini-runner) or an [Antigravity entry](#antigravity-runner). An entry with no `runner` is refused at launch.
 - `env` adds literal variables to every session of the id. `env_from` maps a child variable to the name
   of a variable of the daemon's environment, read at each launch; use it for tokens. The same variable
@@ -237,6 +237,30 @@ aidp agents run --provider free --agent executor --prompt-file task.md
 - Stdout is the reply alone. A failed turn, an early exit or a timeout exits non-zero with the tail of the output.
 - The task does not go through the daemon: no session record, no queue, no cost line. The `env_from`
   variables are read from the environment of the `aidp` process.
+
+## Model catalog
+
+`AgentProvider::models` lists the models a new session may pick, each with the efforts it takes; Desk
+(« Nouvelle session ») and Studio (« Nouvelle conversation ») show it through
+`GET /api/providers/:id/models` and send the pair back as `model` and `effort`. Every entry builds it
+the same way: its `catalog` when set, else the runner's built-in list, then the models its tiers map.
+
+```json
+{ "providers": { "hermes": { "runner": "hermes", "catalog": [
+  { "id": "auto", "efforts": ["low", "high"], "defaultEffort": "low" } ] } } }
+```
+
+| Runner | Built-in list | Efforts and how they reach the CLI |
+|---|---|---|
+| claude | `sonnet`, `opus`, `fable` (and `haiku`, no effort); none on an alias with its own endpoint | `low medium high xhigh max`, `--effort` |
+| gemini | the models of `gemini --list-models` (built-in copy, refreshed by one background run of the command per daemon) | none |
+| antigravity | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`; a mapped slug is split (`claude-sonnet-5-5-medium` gives `claude-sonnet-5-5` with `medium`) | `low medium high`, joined back into the slug (`gemini-4-neon-low`) |
+| hermes | none: its endpoint is in its own `config.yaml`, so only the entry's models | `none minimal low medium high xhigh max ultra`, `--reasoning` |
+
+An effort the launched model does not list is dropped, never refused, so a pipeline stage that asks for
+`xhigh` still runs on a provider without it. On antigravity a slug that already carries an effort (a tier
+mapping such as `gemini-4-hydrogen-high`) is launched as it is. `agy models` is not run: it does not
+answer without a terminal.
 
 ## Resolution
 
@@ -630,6 +654,106 @@ under its own id. Declare the entry, then select it like any provider:
   (an aidp bug: the message carries the stderr tail). A clean exit with no `result` is a failure.
   A leading byte order mark and non-JSON lines are tolerated (the latter become log lines).
 - Timeouts as Gemini: 180 s of silence at startup, 30 minutes without output during a turn.
+
+## Working method
+
+`AgentSpec.agentic_method` asks a provider to apply its working-method instructions (cheap skills,
+light sub-agents for reading and simple work, the session orchestrates). The gateway sets it on
+every session it starts and holds no text; each provider owns its text and how it injects it.
+
+- Claude: the text goes into `--append-system-prompt`, after the persona and before the headless
+  denial guidance (blank-line separated), on every start and on resume.
+- Gemini: the text is prepended to the persona in the first message of a process, and omitted when
+  the process resumes a provider session (`resume_session_id` set), as the conversation already
+  holds it. The CLI has no flag for one-run system instructions; a rules file is never written.
+- Antigravity: through the agy-fast plugin. When `<GEMINI_HOME or ~/.gemini>/config/plugins/agy-fast`
+  exists, the method is written (atomically, only on change) between `<!-- aidp:agentic-method:start -->`
+  and `<!-- aidp:agentic-method:end -->` in its `rules/AGENTS.local.md`, which holds the
+  `trigger: always_on` frontmatter when aidp creates it; user content outside the markers is kept.
+  The file is global: every Antigravity session on the machine gets the method while the plugin is
+  enabled, not only aidp's. Without the plugin, or when the write fails, the text is prepended to the
+  first message as for Gemini (not on resume). aidp never installs the plugin. Loading of plugin
+  rules by headless `agy -p` runs has not been verified. An existing `AGENTS.local.md` that is not
+  `trigger: always_on` is left untouched and the first-message fallback is used.
+- Hermes: as Gemini, prepended to the persona in the first message of a process, omitted on resume.
+- `aidp agents` delegated tasks do not get it: they are sub-agents, not orchestrating sessions.
+
+## Hermes runner
+
+An entry with `runner: "hermes"` launches sessions on Nous Research's Hermes Agent CLI (`hermes`),
+headless, under its own id.
+
+```json
+{
+  "providers": {
+    "hermes": {
+      "runner": "hermes",
+      "models": { "low": "auto", "medium": "auto", "high": "auto", "fabulous": "auto" }
+    }
+  }
+}
+```
+
+- The program is `hermes` (found on `PATH`, `AIDP_HERMES_BIN` overrides it) unless the entry names
+  one. Hermes keeps its config, keys and sessions in `HERMES_HOME`, by default
+  `%LOCALAPPDATA%\hermes` on Windows; an entry may set another one in `env`. The entry's `args` go
+  after the provider's own flags (`chat` must come first).
+- `models` uses the tier keys `low`, `medium`, `high` and `fabulous`. Every tier is `auto` here: the
+  endpoint (the FreeLLMAPI router at `http://127.0.0.1:31415/v1`, key read from `FREE_LLM_KEY` by
+  `key_env`) is configured in Hermes's own `config.yaml`, not in aidp. A tier with no mapping is
+  passed unchanged.
+- A launch with no model uses the first `catalog` model, else the `medium` tier model, so a
+  vendor-pinned entry never falls to Hermes's own default; with neither, no `-m` is passed.
+- argv: `hermes chat --oneshot --query-file - --format stream-json --yolo --source tool [-m model]
+  [--resume id]`, the prompt on stdin. Each message runs the CLI once.
+- Stream: the `init` event carries an empty `session_id`; the session id (`local-` and 64 hex
+  digits) arrives with the terminal `result` event, which aidp reports as a second session start.
+  `tool_use` and `tool_result` carry a `tool_call_id` that pairs them. `result.exit_code` equals the
+  process exit code: 0 done, 1 failed, 130 interrupted, 3 resume refused after a crashed turn (the
+  message names `hermes sessions discard <id> --yes`).
+- Always autonomous: `--yolo` means no approval prompt, whatever the permission mode (same disclosure
+  as `--dangerously-skip-permissions` on Antigravity). The autonomous deny list and the other
+  restrictions are not enforced and are refused or recorded as a session warning like on Gemini
+  (see [Launches the CLI cannot honour](#what-it-cannot-enforce)).
+- Resume: yes, with `--resume <session id>`. Cost: none reported, tokens only; priced from the
+  entry's `prices` when set. Session listing: not read.
+- Quota: `hermes usage [--provider <the entry's --provider>] --json` (20 s timeout, same program and
+  `HERMES_HOME`/env as sessions), one group of windows per entry in `/api/usage/provider-quotas`.
+  A non-zero exit or empty output (e.g. `freellm`) means no quota for that entry. For the `anthropic`
+  provider, `Current session` and `Current week` also become the 5 h and 7 d windows of the
+  subscription snapshot (`subscription` in the report); the gateway refreshes that snapshot every
+  minute from it, and the Budget gauges and routing read it like a Claude-runner `rate_limit_event`.
+- Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
+  with a tool call, then a resumed turn.
+
+### One Hermes entry per vendor
+
+Hermes can hold several inference providers at once (FreeLLMAPI, Anthropic through the Claude
+subscription, Antigravity through the `antigravity-subscription-directsdk` plugin). Declare one aidp
+entry per vendor and pin the vendor with `args`, so each entry keeps its own tier map and the routing
+rules keep choosing a vendor per stage:
+
+```json
+{
+  "providers": {
+    "default": "hermes-claude",
+    "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"],
+      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
+    "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
+      "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-high", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
+    "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],
+      "models": { "low": "auto:fast", "medium": "auto:smart", "high": "auto:smart", "fabulous": "auto:smart" } }
+  },
+  "routing": { "default": ["hermes-agy", "hermes-free", "hermes-claude", "gemini", "free", "claude"] }
+}
+```
+
+- The `--provider` value is a Hermes provider name or alias (`hermes status` lists them); model ids
+  are the ones that provider accepts. `-m provider:model` does not select a provider.
+- A direct entry left after the Hermes ones in a chain is a fallback: it is used only while the
+  Hermes entries before it are unavailable (cooldown or utilization at the maximum).
+- Skills and MCP servers come from Hermes's own `config.yaml` (`skills.external_dirs`,
+  `mcp_servers`), not from aidp.
 
 ## Shared skills and MCP: ~/.agents
 

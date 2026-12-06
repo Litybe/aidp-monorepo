@@ -1,5 +1,6 @@
 ---
 source: crates/aidp-cli/tests/it_compile.rs
+assertion_line: 690
 expression: "prompt_examples::externalize_prompts(&redacted, \"knowledge-init\")"
 ---
 export const meta = {
@@ -292,7 +293,7 @@ function pool(n, floor) {
 
   phase("knowledge__knowledge_read");
   const __b_knowledge__knowledge_read = spent();
-  results["knowledge__knowledge_read"] = await safeAgent("{{example:knowledge-init/knowledge__knowledge_read.txt}}" + up([]), { label: "knowledge__knowledge_read", phase: "knowledge__knowledge_read", schema: REPLY, agentType: "analyzer", model: "haiku" });
+  results["knowledge__knowledge_read"] = await safeAgent("{{example:knowledge-init/knowledge__knowledge_read.txt}}" + up([]), { label: "knowledge__knowledge_read", phase: "knowledge__knowledge_read", schema: REPLY, agentType: "analyzer", model: "haiku", effort: "low" });
   withTokens(results["knowledge__knowledge_read"], spent() - __b_knowledge__knowledge_read);
   if (isPause(results["knowledge__knowledge_read"], false)) return pauseInfo("knowledge__knowledge_read", results["knowledge__knowledge_read"]);
   log("parallel: scan_structure, scan_events, scan_data, scan_domain, scan_ops, scan_features");
@@ -300,12 +301,12 @@ function pool(n, floor) {
     const __pb = spent();
     const __pl = pool(6, 50000);
     const __pg = await parallel([
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_structure.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_structure", phase: "scan_structure", schema: REPLY, agentType: "analyzer", model: "sonnet" })),
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_events.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_events", phase: "scan_events", schema: REPLY_SKILLS, agentType: "analyzer", model: "sonnet", skills: ["event-architecture"] })),
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_data.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_data", phase: "scan_data", schema: REPLY, agentType: "analyzer", model: "sonnet" })),
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_domain.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_domain", phase: "scan_domain", schema: REPLY, agentType: "analyzer", model: "sonnet" })),
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_ops.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_ops", phase: "scan_ops", schema: REPLY_SKILLS, agentType: "analyzer", model: "sonnet", skills: ["enforcing-decision-records"] })),
-      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_features.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_features", phase: "scan_features", schema: REPLY, agentType: "analyzer", model: "opus" })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_structure.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_structure", phase: "scan_structure", schema: REPLY, agentType: "analyzer", model: "haiku", effort: "low" })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_events.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_events", phase: "scan_events", schema: REPLY_SKILLS, agentType: "analyzer", model: "haiku", effort: "low", skills: ["event-architecture"] })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_data.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_data", phase: "scan_data", schema: REPLY, agentType: "analyzer", model: "haiku", effort: "low" })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_domain.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_domain", phase: "scan_domain", schema: REPLY, agentType: "analyzer", model: "haiku", effort: "low" })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_ops.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_ops", phase: "scan_ops", schema: REPLY_SKILLS, agentType: "analyzer", model: "haiku", effort: "low", skills: ["enforcing-decision-records"] })),
+      () => __pl.run(() => safeAgent("{{example:knowledge-init/scan_features.txt}}" + up(["knowledge__knowledge_read"]), { label: "scan_features", phase: "scan_features", schema: REPLY, agentType: "analyzer", model: "opus", effort: "low" })),
     ]);
     const __pt = Math.max(0, spent() - __pb);
     const __pn = 6 || 1;
@@ -331,7 +332,7 @@ function pool(n, floor) {
   if (!__approved.includes("write_knowledge")) return { status: "awaiting_gate", gate: "write_knowledge", completed: Object.keys(results), results: results, guard_findings: __guardFindings };
   phase("write_knowledge");
   const __b_write_knowledge = spent();
-  results["write_knowledge"] = await safeAgent("{{example:knowledge-init/write_knowledge.txt}}" + up(["scan_structure", "scan_events", "scan_data", "scan_domain", "scan_ops"]), { label: "write_knowledge", phase: "write_knowledge", schema: REPLY_SKILLS, agentType: "executor", model: "opus", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
+  results["write_knowledge"] = await safeAgent("{{example:knowledge-init/write_knowledge.txt}}" + up(["scan_structure", "scan_events", "scan_data", "scan_domain", "scan_ops"]), { label: "write_knowledge", phase: "write_knowledge", schema: REPLY_SKILLS, agentType: "executor", model: "opus", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
   withTokens(results["write_knowledge"], spent() - __b_write_knowledge);
   if (isPause(results["write_knowledge"], false)) return pauseInfo("write_knowledge", results["write_knowledge"]);
   phase("write_features");
@@ -340,22 +341,22 @@ function pool(n, floor) {
   log("fan-out `write_features`: " + __sh_write_features.length + " shard(s): " + __sh_write_features.join(" | "));
   const __pl_write_features = pool(6, 50000);
   if (__sh_write_features.length === 1) {
-    results["write_features"] = await safeAgent("{{example:knowledge-init/write_features.txt}}" + up(["write_knowledge", "scan_features"]), { label: "write_features", phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
+    results["write_features"] = await safeAgent("{{example:knowledge-init/write_features.txt}}" + up(["write_knowledge", "scan_features"]), { label: "write_features", phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
   } else {
-    const __fo_write_features = await parallel(__sh_write_features.map((__s, __i) => () => __pl_write_features.run(() => safeAgent("{{example:knowledge-init/write_features-2.txt}}" + up(["write_knowledge", "scan_features"]) + shardNote(__s, __i, __sh_write_features.length), { label: "write_features" + " [" + (__i + 1) + "/" + __sh_write_features.length + "] " + __s, phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", skills: ["writing-clearly-and-concisely"], skillsRetry: false }))));
+    const __fo_write_features = await parallel(__sh_write_features.map((__s, __i) => () => __pl_write_features.run(() => safeAgent("{{example:knowledge-init/write_features-2.txt}}" + up(["write_knowledge", "scan_features"]) + shardNote(__s, __i, __sh_write_features.length), { label: "write_features" + " [" + (__i + 1) + "/" + __sh_write_features.length + "] " + __s, phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false }))));
     for (const __r of __fo_write_features) { if (isPause(__r, false)) return pauseInfo("write_features", __r); }
-    results["write_features"] = await safeAgent("{{example:knowledge-init/write_features-3.txt}}" + up(["write_knowledge", "scan_features"]) + mergeNote("Do not rewrite the notes the shards produced. Check the layer as a whole: no two notes describe the same capability (if they do, merge them into the one with the better slug and delete the other), every note has the required frontmatter with a `slug` matching its filename, and `aliases` are filled in — that field is what stops a future run creating a duplicate. Report the final list of notes in your summary.\n") + fanin(__fo_write_features, __sh_write_features), { label: "write_features", phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
+    results["write_features"] = await safeAgent("{{example:knowledge-init/write_features-3.txt}}" + up(["write_knowledge", "scan_features"]) + mergeNote("Do not rewrite the notes the shards produced. Check the layer as a whole: no two notes describe the same capability (if they do, merge them into the one with the better slug and delete the other), every note has the required frontmatter with a `slug` matching its filename, and `aliases` are filled in — that field is what stops a future run creating a duplicate. Report the final list of notes in your summary.\n") + fanin(__fo_write_features, __sh_write_features), { label: "write_features", phase: "write_features", schema: REPLY_SKILLS, agentType: "executor", model: "opus", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
   }
   withTokens(results["write_features"], spent() - __b_write_features);
   if (isPause(results["write_features"], false)) return pauseInfo("write_features", results["write_features"]);
   phase("verify");
   const __b_verify = spent();
-  results["verify"] = await safeAgent("{{example:knowledge-init/verify.txt}}" + up(["write_knowledge", "write_features"]), { label: "verify", phase: "verify", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "opus", skills: ["code-review-aidp"] });
+  results["verify"] = await safeAgent("{{example:knowledge-init/verify.txt}}" + up(["write_knowledge", "write_features"]), { label: "verify", phase: "verify", schema: REPLY_REVIEWER_SKILLS, agentType: "reviewer", model: "opus", effort: "low", skills: ["code-review-aidp"] });
   withTokens(results["verify"], spent() - __b_verify);
   if (isPause(results["verify"], true)) return pauseInfo("verify", results["verify"]);
   phase("correct");
   const __b_correct = spent();
-  results["correct"] = await safeAgent("{{example:knowledge-init/correct.txt}}" + up(["verify"]), { label: "correct", phase: "correct", schema: REPLY_SKILLS, agentType: "executor", model: "sonnet", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
+  results["correct"] = await safeAgent("{{example:knowledge-init/correct.txt}}" + up(["verify"]), { label: "correct", phase: "correct", schema: REPLY_SKILLS, agentType: "executor", model: "haiku", effort: "low", skills: ["writing-clearly-and-concisely"], skillsRetry: false });
   withTokens(results["correct"], spent() - __b_correct);
   if (isPause(results["correct"], false)) return pauseInfo("correct", results["correct"]);
 

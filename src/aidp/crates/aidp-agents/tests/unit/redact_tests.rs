@@ -49,3 +49,24 @@ fn events_lose_their_secrets() {
         }
     );
 }
+
+/// New: a sub-agent's nested event is masked like a top-level one.
+#[test]
+fn nested_events_lose_their_secrets() {
+    let secrets = secret_values(&env());
+    let event = AgentEvent::Nested {
+        parent_tool_use_id: "p".to_string(),
+        event: Box::new(AgentEvent::Text {
+            text: format!("k {SECRET}"),
+        }),
+    };
+    let AgentEvent::Nested { event, .. } = redact_event(&secrets, event) else {
+        panic!("a nested event stays nested");
+    };
+    assert_eq!(
+        *event,
+        AgentEvent::Text {
+            text: "k <redacted>".to_string()
+        }
+    );
+}

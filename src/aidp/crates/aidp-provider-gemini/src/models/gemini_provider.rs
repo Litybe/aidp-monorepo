@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aidp_agents::ProviderEntry;
@@ -12,4 +13,8 @@ pub struct GeminiProvider {
     pub(crate) entry: ProviderEntry,
     pub(crate) startup_timeout: Duration,
     pub(crate) inactivity_timeout: Duration,
+    /// The models gemini --list-models printed, once its single background run is done.
+    pub(crate) listed_models: Arc<Mutex<Vec<String>>>,
+    /// True once that run was started.
+    pub(crate) listing_started: Arc<AtomicBool>,
 }

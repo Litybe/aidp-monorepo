@@ -80,6 +80,7 @@ stages:
   # Bug track only: the failing test comes before any plan or fix. A skipped
   # stage leaves `repro` empty for the plan and the implementer.
   - name: repro
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [prepare]
@@ -131,6 +132,7 @@ stages:
   # the implementation plan the implementer follows, plus the scenario table unity-test turns into
   # PlaytestDriver scenarios later.
   - name: plan
+    effort: high
     agent: planner
     model: high
     skills: [unity-csharp-dev]
@@ -209,6 +211,7 @@ stages:
     outputs: [plan.md]
 
   - name: implement
+    effort: medium
     agent: unity-issue-implementer
     model: medium
     needs: [plan]
@@ -287,7 +290,7 @@ stages:
     needs: [implement]
     scope: { mode: stage_dir_only }
     policy:
-      - "Knowledge proposals (gated): write knowledge-proposals.json only if this run established something new and durable (a rule, pattern, decision or gotcha); otherwise write `{\"proposals\": []}`. Exact fields and what deserves a note: templates/recipes/knowledge.md."
+      - "Knowledge proposals (gated): write knowledge-proposals.json in your stage directory (absolute path in your prompt, never the run root) only if this run established something new and durable (rule, pattern, decision, gotcha); else `{\"proposals\": []}`. Fields: templates/recipes/knowledge.md."
       - "No GitHub write, no commit, no push. Never merge, never mark the PR ready."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"

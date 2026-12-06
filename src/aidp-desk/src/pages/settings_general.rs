@@ -240,6 +240,7 @@ impl GeneralUi {
     pub fn ui(&mut self, ui: &mut Ui, cx: &mut Cx) {
         section(ui, "Connexion au daemon", |ui| self.connection(ui, cx));
         section(ui, "Notifications Windows", |ui| notifications(ui, cx));
+        section(ui, "Affichage des sessions", |ui| session_display(ui, cx));
         let Some(data) = self.load(ui, cx) else {
             return;
         };
@@ -438,6 +439,45 @@ fn notifications(ui: &mut Ui, cx: &mut Cx) {
             cx.prefs().set(key, &on.to_string());
         }
     }
+}
+
+/// Default view of session tabs and readability of the graphic view (prefs `session_view`, `graphic_*`).
+fn session_display(ui: &mut Ui, cx: &mut Cx) {
+    use crate::pages::terminal::{
+        readability, View, PREF_FONT, PREF_SOFT, PREF_SPACING, PREF_VIEW,
+    };
+    let mut view = View::from_pref(cx.prefs().get(PREF_VIEW));
+    let before = view;
+    ui.horizontal(|ui| {
+        ui.label("Vue par défaut");
+        egui::ComboBox::from_id_salt("general-session-view")
+            .selected_text(if view == View::Graphic {
+                "Graphique"
+            } else {
+                "Terminal"
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut view, View::Terminal, "Terminal");
+                ui.selectable_value(&mut view, View::Graphic, "Graphique");
+            });
+    });
+    if view != before {
+        cx.prefs().set(PREF_VIEW, view.pref());
+    }
+    let mut r = readability(cx.prefs());
+    let (mut font, mut spacing) = (r.font_size, r.line_spacing);
+    ui.horizontal(|ui| {
+        ui.label("Taille de police");
+        ui.add(egui::Slider::new(&mut font, 12.0..=28.0).step_by(1.0));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Interligne");
+        ui.add(egui::Slider::new(&mut spacing, 1.0..=2.2).step_by(0.1));
+    });
+    ui.checkbox(&mut r.soft_theme, "Thème doux (contraste adouci)");
+    cx.prefs().set(PREF_FONT, &font.to_string());
+    cx.prefs().set(PREF_SPACING, &format!("{spacing:.1}"));
+    cx.prefs().set(PREF_SOFT, &r.soft_theme.to_string());
 }
 
 /// The three « dossiers » fields of « Projets », drawn from the shared draft.

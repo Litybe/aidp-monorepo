@@ -35,6 +35,16 @@ export function summariseTool(name: string, input: unknown): string {
   return `${name} · ${value.length > TOOL_SUMMARY_CHARS ? `${value.slice(0, TOOL_SUMMARY_CHARS)}…` : value}`
 }
 
+/** The checklist of a `TodoWrite` input; undefined for any other tool. */
+export function todosOf(name: string, input: unknown): StreamLine['todos'] {
+  const list = name === 'TodoWrite' && typeof input === 'object' && input !== null ? (input as Record<string, unknown>)['todos'] : undefined
+  if (!Array.isArray(list)) return undefined
+  return list.map((item) => {
+    const todo = asRecord(item)
+    return { content: stringOf(todo?.['content']), status: stringOf(todo?.['status']) }
+  })
+}
+
 /** Epoch ms of a session event: the daemon stamps `ts` on every event it records. */
 export function eventTime(data: unknown, fallback: number): number {
   const ts = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['ts'] : undefined
@@ -55,7 +65,7 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
     case 'user_message':
       return text ? [{ kind: 'user', text: clip(text, MESSAGE_MAX_CHARS) }] : []
     case 'tool_use':
-      return [{ kind: 'tool', text: summariseTool(stringOf(event['name']) || 'outil', event['input']) }]
+      return [{ kind: 'tool', text: summariseTool(stringOf(event['name']) || 'outil', event['input']), todos: todosOf(stringOf(event['name']), event['input']) }]
     case 'question': {
       const questions = event['questions']
       const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
@@ -92,7 +102,7 @@ export function linesOfEvent(data: unknown): Omit<StreamLine, 'id'>[] {
       if (raw.type === 'text' && raw.text) out.push({ kind: 'text', text: clip(raw.text) })
       else if (raw.type === 'tool_use') {
         const kind: StreamLineKind = raw.name === 'AskUserQuestion' ? 'question' : 'tool'
-        out.push({ kind, text: kind === 'tool' ? summariseTool(raw.name ?? 'outil', raw.input) : (raw.name ?? 'outil') })
+        out.push({ kind, text: kind === 'tool' ? summariseTool(raw.name ?? 'outil', raw.input) : (raw.name ?? 'outil'), todos: todosOf(raw.name ?? '', raw.input) })
       }
     }
     return out

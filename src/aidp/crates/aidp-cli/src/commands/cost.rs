@@ -30,12 +30,68 @@ pub fn run(ctx: &Ctx, op: CostOp) -> anyhow::Result<CommandOutput> {
         CostOp::Ticket { key, url } => ticket(ctx, &key, &url),
         CostOp::Ledger { run, out } => ledger(ctx, &run, out),
         CostOp::Counterfactual { run, baseline } => counterfactual(ctx, &run, &baseline),
+        CostOp::RecostSessions {
+            apply,
+            state_dir,
+            force,
+        } => recost_sessions(apply, state_dir, force),
         CostOp::Anomaly {
             repo,
             template,
             last,
         } => anomaly(ctx, &repo, template, last),
     }
+}
+
+/// `aidp cost recost-sessions`: old -> new stored cost per provider, written only with `--apply`.
+fn recost_sessions(
+    apply: bool,
+    state_dir: Option<PathBuf>,
+    force: bool,
+) -> anyhow::Result<CommandOutput> {
+    let state_dir = match state_dir {
+        Some(dir) => dir,
+        None => aidp_state::state_dir()?,
+    };
+    let file = aidp_state::db_path(&state_dir);
+    anyhow::ensure!(
+        file.is_file(),
+        "no state database in {}: pass --state-dir (or set AIDP_GATEWAY_DIR)",
+        state_dir.display()
+    );
+    let _daemon_free = aidp_gateway::daemon_lock::DaemonLock::exclusive_with(&state_dir, force)?;
+    let database = aidp_state::StateDb::shared(&file)?;
+    let config = aidp_core::vault::home_dir()
+        .map(|home| aidp_agents::ProvidersConfig::load(&home))
+        .transpose()?
+        .unwrap_or_default();
+    let providers = aidp_gateway::builtin_providers::builtin_providers(
+        aidp_gateway::builtin_providers::production_runner(),
+        &config,
+    );
+    let changes = aidp_gateway::session_recost::recost_sessions(&database, &providers, apply)?;
+    let mut per_provider: std::collections::BTreeMap<&str, (usize, f64, f64)> = Default::default();
+    for change in &changes {
+        let row = per_provider.entry(&change.provider).or_default();
+        row.0 += 1;
+        row.1 += change.old_usd.unwrap_or(0.0);
+        row.2 += change.new_usd;
+    }
+    let mut lines: Vec<String> = per_provider
+        .iter()
+        .map(|(provider, (count, old, new))| {
+            format!("{provider}: {count} sessions, {old:.4} -> {new:.4} USD")
+        })
+        .collect();
+    lines.push(if apply {
+        format!("applied: {} sessions rewritten", changes.len())
+    } else {
+        format!(
+            "dry run: {} sessions would change (pass --apply)",
+            changes.len()
+        )
+    });
+    Ok(CommandOutput::text(lines.join("\n")))
 }
 
 /// Locate the provider's transcripts directory, honouring its environment override.

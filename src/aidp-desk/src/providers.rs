@@ -52,6 +52,16 @@ pub struct ProviderInfo {
     /// RFC 3339.
     pub cooldown_until: Option<String>,
     pub unavailable_reason: Option<String>,
+    /// Native voice dictation of the provider's CLI; `None` when it has none.
+    pub voice: Option<VoiceInfo>,
+}
+
+/// A provider's voice dictation: the key to send the CLI, and whether a one-time setup is still needed.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VoiceInfo {
+    pub key: String,
+    pub setup_needed: bool,
 }
 
 /// A rule condition set; keys are snake_case on the wire and absent when unset.
