@@ -94,3 +94,32 @@ describe('InboxBadge', () => {
   })
 })
 
+
+describe('InboxPage session questions', () => {
+  const answerCalls = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.method === 'POST' && c.path === '/sessions/s1/reply')
+  const withQuestion = (q: object) =>
+    mockApi({
+      'GET /inbox': { body: [question] },
+      'GET /tickets': { body: [] },
+      'GET /sessions/s1': { body: { id: 's1', status: 'running', pendingQuestion: { toolUseId: 't', questions: [q] } } },
+      'POST /sessions/s1/reply': { body: { ok: true } },
+    })
+
+  it('answers a multi-select question with the picked options', async () => {
+    const calls = withQuestion({ question: 'Quels ?', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] })
+    renderPage(InboxPage)
+    fireEvent.click(await screen.findByRole('button', { name: 'A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'C' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Répondre' }))
+    await waitFor(() => expect(answerCalls(calls)).toHaveLength(1))
+    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Quels ?': { answer: 'A, C' } } })
+  })
+
+  it('allows a tool permission in one tap', async () => {
+    const calls = withQuestion({ question: 'Allow this Claude action?', options: [{ label: 'Allow', description: 'Bash ls' }, { label: 'Deny' }] })
+    renderPage(InboxPage)
+    fireEvent.click(await screen.findByRole('button', { name: 'Autoriser' }))
+    await waitFor(() => expect(answerCalls(calls)).toHaveLength(1))
+    expect(answerCalls(calls)[0]?.body).toEqual({ answers: { 'Allow this Claude action?': { answer: 'Allow' } } })
+  })
+})

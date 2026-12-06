@@ -1,11 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { prefetchProps } from '../pages/prefetchProps'
 import { InboxBadge } from './InboxBadge'
 import { MemoryBadge } from './MemoryBadge'
 import { MORE_ITEMS, TAB_ITEMS, type NavItem } from './nav'
 import { Icon } from './ui/Icon'
+
+const NewSessionSheet = lazy(() => import('../pages/sessions/NewConversationDialog'))
 
 const TAB = 'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 px-1 text-[0.6875rem] text-ink-faint'
 const ACTIVE = { className: 'text-accent [&_svg]:text-accent' }
@@ -20,6 +22,7 @@ function Badge({ kind }: { kind: NavItem['badge'] }) {
 export function TabBar() {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [launching, setLaunching] = useState(false)
   return (
     <nav className="relative shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Navigation">
       {open ? (
@@ -49,11 +52,20 @@ export function TabBar() {
             {item.label}
           </Link>
         ))}
+        <button type="button" className={TAB} aria-label="Nouvelle session" onClick={() => setLaunching(true)}>
+          <Icon name="plus" size={20} />
+          Lancer
+        </button>
         <button type="button" className={`${TAB} ${open ? 'text-ink' : ''}`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           <Icon name="dots" size={20} />
           Plus…
         </button>
       </div>
+      {launching ? (
+        <Suspense fallback={null}>
+          <NewSessionSheet onClose={() => setLaunching(false)} />
+        </Suspense>
+      ) : null}
     </nav>
   )
 }

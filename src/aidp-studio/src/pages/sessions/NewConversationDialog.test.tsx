@@ -13,13 +13,44 @@ const fill = async () => {
   const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
   await screen.findByRole('option', { name: 'Pixelhood' })
   fireEvent.change(select, { target: { value: 'p1' } })
-  fireEvent.change(screen.getByLabelText('Premier message'), { target: { value: 'Salut' } })
-  fireEvent.click(screen.getByLabelText('Nouveau worktree'))
+  fireEvent.change(document.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Salut' } })
   fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
   fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
 }
 
+beforeEach(() => window.localStorage.clear())
+
 describe('NewConversationDialog worktree', () => {
+  it('launches on hermes with the chosen tier, auto mode and a worktree, and remembers the choice', async () => {
+    const calls = mockApi({
+      ...base,
+      'GET /settings/providers': {
+        body: {
+          default: 'claude',
+          tiers: ['low', 'medium', 'high', 'fabulous'],
+          providers: [
+            { id: 'claude', runner: 'claude', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+            { id: 'hermes', runner: 'hermes', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+          ],
+        },
+      },
+      'GET /providers/hermes/models': { body: { models: [] } },
+      'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
+      'POST /sessions': { body: { id: 's9', status: 'running' } },
+    })
+    renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
+    await screen.findByRole('option', { name: 'Pixelhood' })
+    fireEvent.change(select, { target: { value: 'p1' } })
+    fireEvent.change(await screen.findByLabelText('Niveau'), { target: { value: 'high' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review PR' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
+    const body = calls.find((call) => call.path === '/sessions')?.body
+    expect(body).toMatchObject({ projectId: 'p1', provider: 'hermes', model: 'high', permissionMode: 'bypass', prompt: 'Fais la review de la PR #', workspace: { kind: 'path', path: 'C:/p/wt' } })
+    expect(JSON.parse(window.localStorage.getItem('aidp.quickLaunch') ?? '{}')).toMatchObject({ projectId: 'p1', providerId: 'hermes', tier: 'high', worktree: true })
+  })
+
   it('creates the worktree, then starts the session in its path', async () => {
     const calls = mockApi({
       ...base,
@@ -52,9 +83,8 @@ describe('NewConversationDialog worktree', () => {
     const select = (await screen.findByText('Projet')).parentElement?.querySelector('select') as HTMLSelectElement
     await screen.findByRole('option', { name: 'acme/web' })
     fireEvent.change(select, { target: { value: 'g:acme/web' } })
-    fireEvent.change(screen.getByLabelText('Premier message'), { target: { value: 'Salut' } })
-    fireEvent.click(screen.getByLabelText('Nouveau worktree'))
-    fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
+    fireEvent.change(document.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Salut' } })
+      fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
     fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
     await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
     const posts = calls.filter((call) => call.method === 'POST')
@@ -62,5 +92,52 @@ describe('NewConversationDialog worktree', () => {
     expect(posts[0]?.body).toEqual({ repo: 'acme/web' })
     expect(posts[1]?.body).toEqual({ path: 'C:/clones/web', branch: 'session/x' })
     expect(posts[2]?.body).toMatchObject({ projectId: 'p2' })
+  })
+
+  const twoProviders = {
+    default: 'claude',
+    tiers: ['low', 'medium', 'high'],
+    providers: [
+      { id: 'claude', runner: 'claude', models: { low: 'a', high: 'b' }, found: true, cooldownUntil: null, unavailableReason: null },
+      { id: 'hermes', runner: 'hermes', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+    ],
+  }
+
+  it('drops a remembered project that no longer exists', async () => {
+    window.localStorage.setItem('aidp.quickLaunch', JSON.stringify({ projectId: 'gone' }))
+    mockApi({ ...base })
+    renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    await screen.findByRole('option', { name: 'Pixelhood' })
+    const select = screen.getByText('Projet').parentElement?.querySelector('select') as HTMLSelectElement
+    expect(select.value).toBe('')
+    fireEvent.change(document.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Salut' } })
+    expect(screen.getByRole('button', { name: 'Démarrer' })).toBeDisabled()
+  })
+
+  it('sends no provider when "Par défaut" is chosen, and only the tiers of the chosen provider', async () => {
+    const calls = mockApi({
+      ...base,
+      'GET /settings/providers': { body: twoProviders },
+      'GET /providers/claude/models': { body: { models: [] } },
+      'GET /providers/hermes/models': { body: { models: [] } },
+      'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
+      'POST /sessions': { body: { id: 's9', status: 'running' } },
+    })
+    renderPage(() => <NewConversationDialog onClose={() => {}} />, { pattern: '/sessions', url: '/sessions' })
+    const provider = (await screen.findByText('Fournisseur')).parentElement?.querySelector('select') as HTMLSelectElement
+    await waitFor(() => expect(provider.value).toBe('hermes'))
+    expect(screen.getAllByRole('option', { name: 'medium' })).toHaveLength(1)
+    fireEvent.change(provider, { target: { value: 'claude' } })
+    expect(screen.queryByRole('option', { name: 'medium' })).toBeNull()
+    expect(screen.getByRole('option', { name: 'high' })).toBeInTheDocument()
+    fireEvent.change(provider, { target: { value: '' } })
+    const select = screen.getByText('Projet').parentElement?.querySelector('select') as HTMLSelectElement
+    await screen.findByRole('option', { name: 'Pixelhood' })
+    fireEvent.change(select, { target: { value: 'p1' } })
+    fireEvent.change(document.querySelector('textarea') as HTMLTextAreaElement, { target: { value: 'Salut' } })
+    fireEvent.change(screen.getByLabelText('Branche du worktree'), { target: { value: 'session/x' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Démarrer' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/sessions')).toBe(true))
+    expect(calls.find((call) => call.path === '/sessions')?.body).not.toHaveProperty('provider')
   })
 })

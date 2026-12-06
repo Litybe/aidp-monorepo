@@ -160,7 +160,6 @@ pub struct TabInfo {
     pub provider: String,
     pub alive: bool,
     pub waiting: bool,
-    pub exit: Option<i32>,
     pub active: bool,
 }
 
@@ -469,7 +468,6 @@ impl TerminalPage {
                 provider: t.saved.provider.clone(),
                 alive: t.alive(),
                 waiting: t.wait.is_some(),
-                exit: t.exit(),
                 active: t.id == self.active,
             })
             .collect()
@@ -1126,6 +1124,11 @@ impl TerminalPage {
                 }
             }
             SessionRequest::ClaudePending { action, title } => self.open_pending(action, &title),
+            SessionRequest::Tab(id) => {
+                self.activate_tab(cx.ctx, id);
+            }
+            // Handled by the Sessions page, which owns the dialog.
+            SessionRequest::New => {}
         }
     }
 
@@ -1671,7 +1674,11 @@ impl TerminalPage {
     fn persist(&mut self, cx: &mut Cx) {
         // `claude --resume` can fork a new id: keep the latest one of each graphic session.
         for t in &mut self.tabs {
-            if let Some(id) = t.graphic.as_ref().and_then(GraphicSession::provider_session_id) {
+            if let Some(id) = t
+                .graphic
+                .as_ref()
+                .and_then(GraphicSession::provider_session_id)
+            {
                 t.saved.claude_session_id = Some(id);
             }
         }

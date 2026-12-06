@@ -291,7 +291,7 @@ export interface ProviderOption {
 export function useProviders() {
   return useQuery({
     queryKey: ['settings', 'providers'] as const,
-    queryFn: ({ signal }) => apiGet<{ default?: string; providers: ProviderOption[] }>('/settings/providers', signal),
+    queryFn: ({ signal }) => apiGet<{ default?: string; tiers?: string[]; providers: ProviderOption[] }>('/settings/providers', signal),
     ...NO_RETRY,
   })
 }
