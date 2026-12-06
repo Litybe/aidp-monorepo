@@ -8,4 +8,5 @@ pub mod hermes_launch;
 pub mod hermes_program;
 pub mod hermes_provider;
 mod hermes_turns;
+pub mod hermes_usage;
 pub mod models;

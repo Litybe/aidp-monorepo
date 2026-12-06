@@ -58,6 +58,7 @@ use crate::models::constants::ticket_text::EVENT_DISPATCHER_TICK;
 
 const LAUNCH_DIR: &str = "launch";
 const INPUTS_FILE_SUFFIX: &str = ".inputs.json";
+const SUBSCRIPTION_QUOTA_SECS: u64 = 60;
 const DEFAULT_TICK_SECONDS: u64 = 60;
 const DISPATCHER_ORIGIN_KIND: &str = "dispatcher";
 const RATE_LIMIT_REJECTED: &str = "rejected";
@@ -1079,6 +1080,24 @@ impl Dispatcher {
         }
         {
             let me = self.clone();
+            let shutdown_quota = shutdown.clone();
+            thread::spawn(move || {
+                let _loop_guard = crate::threads::enter_loop(crate::threads::DISPATCHER_QUOTA);
+                loop {
+                    crate::threads::guarded(crate::threads::DISPATCHER_QUOTA, || {
+                        me.feed_subscription_quota()
+                    });
+                    if !sleep_unless_stopped(
+                        &shutdown_quota,
+                        StdDuration::from_secs(SUBSCRIPTION_QUOTA_SECS),
+                    ) {
+                        break;
+                    }
+                }
+            });
+        }
+        {
+            let me = self.clone();
             let shutdown_bus = shutdown;
             let rx = self.bus.subscribe();
             thread::spawn(move || {
@@ -1092,6 +1111,20 @@ impl Dispatcher {
                     });
                 }
             });
+        }
+    }
+
+    /// Reads the provider quotas (cached 60 s) and feeds the rate-limit snapshot from a subscription report.
+    fn feed_subscription_quota(&self) {
+        let Some(home) = aidp_core::vault::home_dir() else {
+            return;
+        };
+        let Ok(config) = aidp_agents::ProvidersConfig::load(&home) else {
+            return;
+        };
+        let quotas = crate::provider_quotas::provider_quotas(&config);
+        if let Some(info) = crate::provider_quotas::subscription_snapshot(&quotas, now_ms()) {
+            self.sessions.on_rate_limit(info);
         }
     }
 
