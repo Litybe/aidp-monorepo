@@ -25,6 +25,7 @@ pub mod provider_layout;
 pub mod provider_quota;
 pub mod provider_signals;
 pub mod providers_config;
+pub mod quota_subscription;
 pub mod rate_limit_window;
 pub mod rate_window_signal;
 pub mod resolve_request;

@@ -286,6 +286,7 @@ impl BudgetPage {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.gauges(ui, cx);
+                crate::pages::home::quotas_card(ui, cx);
                 ui.add_space(theme::GAP);
                 self.chart(ui, cx, "Tokens par jour", "day", Kind::Days);
                 ui.add_space(theme::GAP);

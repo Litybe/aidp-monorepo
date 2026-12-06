@@ -716,7 +716,13 @@ headless, under its own id.
   restrictions are not enforced and are refused or recorded as a session warning like on Gemini
   (see [Launches the CLI cannot honour](#what-it-cannot-enforce)).
 - Resume: yes, with `--resume <session id>`. Cost: none reported, tokens only; priced from the
-  entry's `prices` when set. Session listing and quota: not read.
+  entry's `prices` when set. Session listing: not read.
+- Quota: `hermes usage [--provider <the entry's --provider>] --json` (20 s timeout, same program and
+  `HERMES_HOME`/env as sessions), one group of windows per entry in `/api/usage/provider-quotas`.
+  A non-zero exit or empty output (e.g. `freellm`) means no quota for that entry. For the `anthropic`
+  provider, `Current session` and `Current week` also become the 5 h and 7 d windows of the
+  subscription snapshot (`subscription` in the report); the gateway refreshes that snapshot every
+  minute from it, and the Budget gauges and routing read it like a Claude-runner `rate_limit_event`.
 - Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
   with a tool call, then a resumed turn.
 

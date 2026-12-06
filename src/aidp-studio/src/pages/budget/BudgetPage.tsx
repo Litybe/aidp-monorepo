@@ -8,6 +8,7 @@ import type { UsageBucket, UsageGroupBy } from '../../api/types/budget'
 import { Async } from '../../components/Async'
 import { BarChart, formatTokens } from '../../components/BarChart'
 import { Gauge } from '../../components/Gauge'
+import { QuotasCard } from '../../components/QuotasCard'
 import { gaugeInputs } from '../../lib/gauge'
 import { ticketLabel } from '../unity/queries'
 import { BudgetSettingsForm } from './BudgetSettingsForm'
@@ -198,6 +199,7 @@ export default function BudgetPage() {
     <section className="flex max-w-4xl flex-col gap-4">
       <PageHeader title="Budget" />
       <GaugesCard />
+      <QuotasCard />
       <ChartCard title="Tokens par jour" groupBy="day" from={from} bars={dayItems} />
       <div className="grid gap-4 md:grid-cols-3">
         <ChartCard title="Par route" groupBy="route" from={from} bars={defaultItems} />
