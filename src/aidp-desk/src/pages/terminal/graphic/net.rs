@@ -117,6 +117,12 @@ impl Net {
         });
     }
 
+    /// Replays then follows daemon session `id` that this view did not start: closing the view never cancels it.
+    pub fn watch(&self, id: &str) {
+        let id = id.to_string();
+        self.spawn(move |n| n.follow(&id));
+    }
+
     /// Starts a daemon session with `text` as prompt (resuming the provider session when known), then follows it.
     pub fn start(
         &self,
