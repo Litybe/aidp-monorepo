@@ -3,7 +3,7 @@ import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession } from '../../api/f1queries'
 import type { AskQuestion } from '../../api/types'
 import { FeedbackLine } from '../../components/ActionControls'
-import { BUTTON_SOFT } from '../../components/ui/classes'
+import { BUTTON, BUTTON_PRIMARY, BUTTON_SOFT } from '../../components/ui/classes'
 import { useSessionStream } from './stream'
 
 const KIND_STYLE = {
@@ -14,6 +14,9 @@ const KIND_STYLE = {
   result: 'text-emerald-300',
   done: 'text-ink-faint',
 } as const
+
+/** Multi-select answers are the picked labels joined with this. */
+const MULTI_SEP = ', '
 
 export function QuestionForm({
   sessionId,
@@ -26,6 +29,11 @@ export function QuestionForm({
   const reply = useApiAction((body: unknown) => apiPost(routes.sessionReply(sessionId), body))
   const ready = questions.every((question) => (answers[question.question] ?? '').trim() !== '')
   const set = (question: string, value: string) => setAnswers((current) => ({ ...current, [question]: value }))
+  const toggle = (question: AskQuestion, label: string) => {
+    const now = (answers[question.question] ?? '').split(MULTI_SEP).filter(Boolean)
+    if (!question.multiSelect) return set(question.question, label)
+    set(question.question, (now.includes(label) ? now.filter((x) => x !== label) : [...now, label]).join(MULTI_SEP))
+  }
   return (
     <form
       className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3"
@@ -41,17 +49,20 @@ export function QuestionForm({
       {questions.map((question) => (
         <fieldset key={question.question} className="space-y-1">
           <legend className="text-sm text-amber-200">{question.question}</legend>
-          {question.options?.map((option) => (
-            <label key={option.label} className="mr-3 inline-flex items-center gap-1 text-xs text-ink-soft">
-              <input
-                type="radio"
-                name={question.question}
-                checked={answers[question.question] === option.label}
-                onChange={() => set(question.question, option.label)}
-              />
-              {option.label}
-            </label>
-          ))}
+          {question.options?.map((option) => {
+            const picked = (answers[question.question] ?? '').split(MULTI_SEP).includes(option.label)
+            return (
+              <button
+                key={option.label}
+                type="button"
+                aria-pressed={picked}
+                className={`${picked ? BUTTON_PRIMARY : BUTTON} mr-2 mb-1 min-h-11`}
+                onClick={() => toggle(question, option.label)}
+              >
+                {option.label}
+              </button>
+            )
+          })}
           <input
             aria-label={`Réponse : ${question.question}`}
             className="block w-full rounded border border-line-strong bg-card px-2 py-1 text-sm text-ink"
@@ -63,7 +74,7 @@ export function QuestionForm({
       <button
         type="submit"
         disabled={!ready || reply.feedback.pending}
-        className={BUTTON_SOFT}
+        className={`${BUTTON_SOFT} min-h-11`}
       >
         Répondre
       </button>

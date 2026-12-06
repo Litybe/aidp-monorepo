@@ -91,4 +91,6 @@ export interface StreamLine {
   text: string
   /** Epoch ms of the event (daemon `ts`, else the time the browser received it). */
   at?: number
+  /** The checklist of a `TodoWrite` call. */
+  todos?: { content: string; status: string }[] | undefined
 }

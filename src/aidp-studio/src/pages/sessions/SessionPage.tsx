@@ -35,7 +35,7 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
   return { question: only.question, detail: detail.length > PERMISSION_DETAIL_CHARS ? `${detail.slice(0, PERMISSION_DETAIL_CHARS)}…` : detail }
 }
 
-function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
+export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
     <section className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3" aria-label="Demande d'autorisation">
@@ -161,6 +161,7 @@ export function SessionConversation({
   if (session === undefined) return <p className="text-ink-faint">Chargement…</p>
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
+  const plan = stream.lines.findLast((line) => line.todos)?.todos
   const lastKind = stream.lines.at(-1)?.kind
   const agent = session.provider || 'Claude'
   const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
@@ -185,6 +186,20 @@ export function SessionConversation({
         <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
           Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}
         </p>
+      ) : null}
+      {plan ? (
+        <details open className="shrink-0 rounded-card border border-line bg-card px-3 py-2" aria-label="Plan">
+          <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
+            Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
+          </summary>
+          <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">
+            {plan.map((todo, index) => (
+              <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
+                {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       <div
         ref={list}
