@@ -13,7 +13,7 @@ confidence: 0.95
 evidence: 2
 supersedes: M-157
 created: 2026-11-19T12:52:48Z
-updated: 2026-11-19T18:21:58Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Pixellab : recette personnage validée (Pro depuis la ref, animation v3 standard, prompt cinématique)

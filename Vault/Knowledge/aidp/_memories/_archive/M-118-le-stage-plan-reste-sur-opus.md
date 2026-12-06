@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 3
 created: 2026-11-16T16:45:03Z
-updated: 2026-11-19T17:21:47Z
+updated: 2026-12-06T18:10:46Z
 ---
 
 # Le stage plan reste sur Opus

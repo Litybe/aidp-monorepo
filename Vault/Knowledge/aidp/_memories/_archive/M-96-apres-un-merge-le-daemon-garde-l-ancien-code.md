@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-15T19:03:00Z
-updated: 2026-11-19T17:21:47Z
+updated: 2026-12-06T18:10:46Z
 ---
 
 # Après un merge, le daemon garde l'ancien code

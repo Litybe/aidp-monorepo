@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 2
 created: 2026-11-19T16:29:35Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Pipeline art : la review ne corrige plus automatiquement, elle demande l'approbation humaine

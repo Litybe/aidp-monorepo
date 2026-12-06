@@ -12,7 +12,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T11:41:58Z
-updated: 2026-11-25T16:13:20Z
+updated: 2026-12-05T22:16:34Z
 ---
 
 # Le dev doit atteindre la review avec les critères remplis
