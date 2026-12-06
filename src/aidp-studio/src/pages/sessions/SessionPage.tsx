@@ -14,6 +14,8 @@ import { Pill } from '../../components/ui/Pill'
 import { Markdown } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
+import { useDaemonTerminals } from '../../api/terminals'
+import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { SessionStatusPill } from './SessionStatus'
@@ -235,5 +237,28 @@ export function SessionConversation({
 /** A session as a conversation: its prompt, the replayed then live stream, the pending prompt and the reply box. */
 export default function SessionPage() {
   const { id = '' } = useParams({ strict: false })
+  if (id.startsWith(TERMINAL_PREFIX)) return <TerminalPage id={id.slice(TERMINAL_PREFIX.length)} />
   return <SessionConversation id={id} />
+}
+
+/** Workspace ids of daemon terminals (sessions started from the PC) carry this prefix. */
+const TERMINAL_PREFIX = 'term:'
+
+/** A daemon terminal on its own page: the phone opens a PC session full screen, like a conversation. */
+function TerminalPage({ id }: { id: string }) {
+  const navigate = useNavigate()
+  const terminals = useDaemonTerminals()
+  const terminal = terminals.data?.find((t) => t.id === id)
+  if (!terminal) {
+    if (terminals.isPending) return <p className="text-ink-faint">Chargement…</p>
+    return (
+      <div className="space-y-3">
+        <EmptyState icon="sparkles" title="Terminal introuvable ou arrêté." hint={terminals.isError ? terminals.error.message : id} />
+        <Link to="/sessions" className={`${BUTTON} min-h-11 w-full`}>
+          Retour aux sessions
+        </Link>
+      </div>
+    )
+  }
+  return <TerminalPane terminal={terminal} onClose={() => void navigate({ to: '/sessions' })} />
 }

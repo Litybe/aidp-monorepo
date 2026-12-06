@@ -2,6 +2,7 @@
 
 pub mod claude_cost;
 pub mod claude_credentials;
+pub mod claude_history;
 pub mod claude_login;
 pub mod claude_oneshot;
 pub mod claude_profile;

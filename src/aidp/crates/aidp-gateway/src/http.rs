@@ -764,6 +764,17 @@ fn pr_action<R: serde::de::DeserializeOwned>(
     pr_reply(handler(&ctx, request))
 }
 
+/// True when `cwd` is a registered project path or a folder under one (worktrees); never with `..`.
+fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool {
+    let cwd = cwd.replace('\\', "/").to_lowercase();
+    !cwd.split('/').any(|part| part == "..")
+        && projects.iter().any(|project| {
+            let root = project.path.replace('\\', "/").to_lowercase();
+            let root = root.trim_end_matches('/');
+            cwd == root || cwd.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+        })
+}
+
 /// Every interactive session the registered providers stored on this machine, per provider newest first.
 fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: &Path) -> Reply {
     if aidp_core::vault::home_dir().is_none() {
@@ -3815,6 +3826,27 @@ fn route(
             Method::Get,
             [crate::routes::EXTERNAL_SESSIONS_SEGMENT] | [crate::routes::CLAUDE_SESSIONS_SEGMENT],
         ) => list_all_claude_sessions(&app.sessions, &app.vault_root, &app.state_dir),
+        (Method::Get, ["provider-sessions", provider, id, "history"]) => {
+            let Some(cwd) = qs("cwd").filter(|cwd| Path::new(cwd).is_absolute()) else {
+                return Ok(err(HTTP_BAD_REQUEST, "cwd must be an absolute path"));
+            };
+            if !cwd_in_registered_project(&app.projects.list(), &cwd) {
+                return Ok(err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND));
+            }
+            let found = app
+                .sessions
+                .providers()
+                .into_iter()
+                .find(|candidate| candidate.id() == *provider);
+            match found.map(|found| found.session_history(&cwd, id)) {
+                None => err(HTTP_NOT_FOUND, "provider not found"),
+                Some(Ok(events)) => Reply::Json(HTTP_OK, json!({ "events": events })),
+                Some(Err(aidp_agents::AgentError::NotFound(message))) => {
+                    err(HTTP_NOT_FOUND, message)
+                }
+                Some(Err(e)) => api_err(anyhow::Error::from(e)),
+            }
+        }
         (Method::Get, ["projects", id]) => match app.projects.get(id) {
             Some(p) => Reply::Json(HTTP_OK, json!(p)),
             None => err(HTTP_NOT_FOUND, PROJECT_NOT_FOUND),

@@ -49,13 +49,13 @@ pub fn slug_for(project_path: &str) -> String {
         .collect()
 }
 
-fn slug_dir(home: &Path, project_path: &str) -> PathBuf {
+pub(crate) fn slug_dir(home: &Path, project_path: &str) -> PathBuf {
     home.join(CLAUDE_DIR)
         .join(PROJECTS_DIR)
         .join(slug_for(project_path))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
         && id

@@ -125,8 +125,8 @@ export default function SessionsPage() {
   }
 
   const openChat = (id: string) => {
-    // On a phone a conversation takes the whole screen: its own page, without the top and tab bars.
-    if (mobile && !id.startsWith('term:')) {
+    // On a phone a conversation or a terminal takes the whole screen: its own page, without the top and tab bars.
+    if (mobile) {
       void navigate({ to: '/sessions/$id', params: { id } })
       return
     }
