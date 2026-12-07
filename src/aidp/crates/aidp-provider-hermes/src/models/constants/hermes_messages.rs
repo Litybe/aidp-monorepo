@@ -49,3 +49,12 @@ pub const DENIED_MCP_NOTE_PREFIX: &str = "
 Do not use these MCP tools: ";
 pub const ALL_TOOLS: &str = "*";
 pub const ALL_TOOLS_LABEL: &str = "(all tools)";
+pub const ACP_REQUEST_FAILED_PREFIX: &str = "Hermes refused ";
+pub const ACP_EXITED_MESSAGE: &str = "Hermes ACP process ended before answering";
+pub const ACP_MODEL_MISMATCH_HEAD: &str = "Hermes runs the model `";
+pub const ACP_MODEL_MISMATCH_MIDDLE: &str = "` instead of the requested `";
+pub const ACP_MODEL_MISMATCH_TAIL: &str = "`: the provider or model is unknown to it";
+pub const ACP_NO_SESSION_MESSAGE: &str = "Hermes ACP opened no session";
+pub const ACP_UNKNOWN_QUESTION_MESSAGE: &str = "no pending question with this id";
+pub const ACP_MODEL_REPLACED_HEAD: &str = "Hermes replaced model ";
+pub const ACP_MODEL_REPLACED_MIDDLE: &str = " with ";

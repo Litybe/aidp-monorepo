@@ -1,0 +1,288 @@
+use aidp_agents::{AgentEvent, TokenUsage};
+use serde_json::{json, Value};
+
+use super::{resolve_model, strip_provider};
+use crate::models::enums::AcpAgentRequest;
+use crate::models::HermesAcpTranslator;
+
+const TOOL_CALL: &str = include_str!("../fixtures/hermes_acp/tool_call.jsonl");
+const INTERRUPT: &str = include_str!("../fixtures/hermes_acp/interrupt.jsonl");
+const RESUME: &str = include_str!("../fixtures/hermes_acp/resume.jsonl");
+const RESUME_ONESHOT: &str = include_str!("../fixtures/hermes_acp/resume_oneshot.jsonl");
+const PERMISSION: &str = include_str!("../fixtures/hermes_acp/permission.jsonl");
+const BACKGROUND: &str = include_str!("../fixtures/hermes_acp/background_delegation.jsonl");
+const ERROR: &str = include_str!("../fixtures/hermes_acp/error.jsonl");
+
+const DIRECTION_KEY: &str = "dir";
+const OUTGOING: &str = "out";
+const FRAME_KEY: &str = "frame";
+const MODEL: &str = "claude-haiku-5-5";
+const FALLBACK_MODEL: &str = "claude-sonnet-5-5";
+const SESSION_ID: &str = "local-fde9e1eb1bd6ffacc2dd068f001e40a0456182cabc8ffe39ad9cb42dea075a13";
+const TOOL_NAME: &str = "read_file";
+const TOOL_OUTPUT_PART: &str = "zebre";
+const CONTEXT_TOKENS: u64 = 23_695;
+const CONTEXT_WINDOW: u64 = 1_000_000;
+const ALLOW_ONCE: &str = "allow_once";
+const EDIT_APPROVAL_ID: &str = "edit-approval-1";
+const FAILED_TOOL_ID: &str = "toolu_01TU27swMniyL8TXuKhCrFWC";
+const NOT_FOUND: &str = "not_found";
+const SUCCESS: &str = "success";
+const INTERRUPTED: &str = "interrupted";
+const PROMPT_COUNT: usize = 2;
+
+fn replay(source: &str) -> (HermesAcpTranslator, Vec<AgentEvent>) {
+    let mut translator = HermesAcpTranslator::default();
+    let mut events = Vec::new();
+    for line in source.lines() {
+        let entry: Value = serde_json::from_str(line).expect("fixture line");
+        if entry[DIRECTION_KEY] == OUTGOING {
+            translator.observe_outgoing(&entry[FRAME_KEY]);
+        } else {
+            events.extend(translator.translate_incoming(&entry[FRAME_KEY]));
+        }
+    }
+    (translator, events)
+}
+
+fn turn_ends(events: &[AgentEvent]) -> Vec<&AgentEvent> {
+    events
+        .iter()
+        .filter(|event| matches!(event, AgentEvent::TurnEnded { .. }))
+        .collect()
+}
+
+fn position_of(events: &[AgentEvent], wanted: fn(&AgentEvent) -> bool) -> usize {
+    events.iter().position(wanted).expect("event present")
+}
+
+#[test]
+fn tool_call_maps_tool_use_result_context_and_turn_end() {
+    let (translator, events) = replay(TOOL_CALL);
+    assert!(events.iter().any(|event| matches!(event,
+        AgentEvent::ToolUse { name, .. } if name == TOOL_NAME)));
+    assert!(events.iter().any(|event| matches!(event,
+        AgentEvent::ToolResult { output, is_error: false, .. }
+            if output.as_str().is_some_and(|text| text.contains(TOOL_OUTPUT_PART)))));
+    assert!(events.iter().any(|event| *event
+        == AgentEvent::ContextUsage {
+            tokens: CONTEXT_TOKENS,
+            model: Some(MODEL.to_string()),
+            window: Some(CONTEXT_WINDOW),
+        }));
+    assert!(events.iter().any(|event| *event
+        == AgentEvent::TurnEnded {
+            is_error: false,
+            subtype: Some(SUCCESS.to_string()),
+            result: "secret".to_string(),
+            cost_usd: None,
+            usage: Some(TokenUsage {
+                input: 6,
+                output: 127,
+                cache_creation: 23_684,
+                cache_read: 23_491
+            }),
+            duration_ms: None,
+        }));
+    assert!(!translator.prompt_in_flight());
+    assert_eq!(translator.session_id(), Some(SESSION_ID));
+}
+
+#[test]
+fn cancelled_prompt_ends_as_interrupted_not_error() {
+    let (_, events) = replay(INTERRUPT);
+    let ends = turn_ends(&events);
+    assert_eq!(ends.len(), 1);
+    assert!(matches!(ends[0], AgentEvent::TurnEnded {
+        is_error: false, subtype: Some(subtype), ..
+    } if subtype == INTERRUPTED));
+}
+
+#[test]
+fn load_replay_is_dropped_and_context_follows() {
+    for source in [RESUME, RESUME_ONESHOT] {
+        let (_, events) = replay(source);
+        let started = position_of(&events, |event| {
+            matches!(event, AgentEvent::SessionStarted { .. })
+        });
+        assert!(!events[..started].iter().any(|event| matches!(
+            event,
+            AgentEvent::Text { .. } | AgentEvent::Thinking { .. } | AgentEvent::ToolUse { .. }
+        )));
+        assert!(events[started..]
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ContextUsage { .. })));
+        assert_eq!(turn_ends(&events).len(), 1);
+    }
+}
+
+#[test]
+fn permission_is_accepted_and_failed_tool_is_an_error() {
+    let (mut translator, events) = replay(PERMISSION);
+    let requests = translator.take_agent_requests();
+    assert_eq!(requests.len(), 1);
+    let AcpAgentRequest::AutoAccept { reply } = &requests[0] else {
+        panic!("auto accept expected");
+    };
+    assert_eq!(reply["result"]["outcome"]["optionId"], ALLOW_ONCE);
+    assert_eq!(reply["id"], 0);
+    assert!(!events.iter().any(|event| matches!(event,
+        AgentEvent::ToolResult { id, .. } if id == EDIT_APPROVAL_ID)));
+    assert!(events.iter().any(|event| matches!(event,
+        AgentEvent::ToolResult { id, is_error: true, .. } if id == FAILED_TOOL_ID)));
+}
+
+#[test]
+fn background_turn_is_forwarded_without_synthetic_end() {
+    let (_, events) = replay(BACKGROUND);
+    let ends = turn_ends(&events);
+    assert_eq!(ends.len(), PROMPT_COUNT);
+    let first = position_of(&events, |event| {
+        matches!(event, AgentEvent::TurnEnded { .. })
+    });
+    assert!(events[first + 1..]
+        .iter()
+        .any(|event| matches!(event, AgentEvent::ToolUse { .. })));
+    assert!(events[first + 1..]
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Text { .. })));
+}
+
+#[test]
+fn failed_load_is_surfaced_and_model_follows_fallback() {
+    let (translator, events) = replay(ERROR);
+    assert_eq!(translator.start_error(), Some(NOT_FOUND));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Log { line } if line.contains(NOT_FOUND))));
+    assert_eq!(translator.model(), Some(FALLBACK_MODEL));
+}
+
+#[test]
+fn clarify_card_asks_a_question_and_replies_with_the_choice_or_skip() {
+    let permission = |id: u64| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Which one?"},
+            "options": [{"optionId": "choice-0", "name": "Red", "kind": "allow_once"},
+                        {"optionId": "skip", "name": "Skip", "kind": "reject_once"}]}})
+    };
+    let mut translator = HermesAcpTranslator::default();
+    let events = translator.translate_incoming(&permission(0));
+    assert!(matches!(&events[0], AgentEvent::Question { id, .. } if id == "0"));
+    let chosen = translator.clarify_reply("0", Some("Red")).expect("pending");
+    assert_eq!(chosen["result"]["outcome"]["optionId"], "choice-0");
+    translator.translate_incoming(&permission(1));
+    let skipped = translator.clarify_reply("1", None).expect("pending");
+    assert_eq!(skipped["result"]["outcome"]["optionId"], "skip");
+    assert!(translator.clarify_reply("1", None).is_none());
+}
+
+#[test]
+fn provider_prefix_is_stripped() {
+    assert_eq!(
+        strip_provider("anthropic:claude-haiku-5-5"),
+        "claude-haiku-5-5"
+    );
+    assert_eq!(strip_provider("custom:freellm:auto:smart"), "auto:smart");
+    assert_eq!(strip_provider("plain"), "plain");
+}
+
+#[test]
+fn a_late_reply_of_an_abandoned_prompt_ends_no_turn() {
+    let mut translator = HermesAcpTranslator::default();
+    translator.observe_outgoing(
+        &json!({"jsonrpc": "2.0", "id": 6, "method": "session/prompt",
+        "params": {"sessionId": SESSION_ID, "prompt": []}}),
+    );
+    translator.abandon_prompt();
+    let late = json!({"jsonrpc": "2.0", "id": 6, "result": {"stopReason": "end_turn"}});
+    assert!(translator.translate_incoming(&late).is_empty());
+    assert!(!translator.prompt_in_flight());
+}
+
+#[test]
+fn a_clarify_reply_keeps_the_type_of_the_request_id() {
+    let mut translator = HermesAcpTranslator::default();
+    let request = json!({"jsonrpc": "2.0", "id": "abc", "method": "session/request_permission",
+        "params": {"toolCall": {"toolCallId": "clarify-1", "title": "Which one?"},
+            "options": [{"optionId": "choice-0", "name": "Red", "kind": "allow_once"}]}});
+    translator.translate_incoming(&request);
+    let reply = translator.clarify_reply("abc", Some("choice-0")).unwrap();
+    assert_eq!(reply["id"], "abc");
+}
+
+fn picker() -> Vec<String> {
+    [
+        "antigravity-subscription-directsdk:gemini-4-hydrogen",
+        "antigravity-subscription-directsdk:claude-sonnet-5-5",
+        "anthropic:claude-sonnet-5-5",
+        "anthropic:claude-haiku-5-5",
+        "custom:freellm:auto:smart",
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+#[test]
+fn a_model_resolves_to_the_picker_value_of_its_provider() {
+    let choices = picker();
+    let agy = resolve_model(&choices, Some("antigravity"), "gemini-4-hydrogen", &EFFORTS);
+    assert_eq!(
+        agy.value,
+        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+    );
+    assert_eq!(agy.bare, "gemini-4-hydrogen");
+    assert_eq!(agy.effort, None);
+    let free = resolve_model(&choices, Some("freellm"), "auto:smart", &EFFORTS);
+    assert_eq!(free.value, "custom:freellm:auto:smart");
+    assert_eq!(free.bare, "auto:smart");
+    let exact = resolve_model(&choices, Some("anthropic"), "claude-haiku-5-5", &EFFORTS);
+    assert_eq!(exact.value, "anthropic:claude-haiku-5-5");
+    let same_model_other_provider =
+        resolve_model(&choices, Some("antigravity"), "claude-sonnet-5-5", &EFFORTS);
+    assert_eq!(
+        same_model_other_provider.value,
+        "antigravity-subscription-directsdk:claude-sonnet-5-5"
+    );
+}
+
+#[test]
+fn an_effort_suffix_is_split_from_the_model() {
+    let choices = picker();
+    let split = resolve_model(
+        &choices,
+        Some("antigravity"),
+        "gemini-4-hydrogen-high",
+        &EFFORTS,
+    );
+    assert_eq!(
+        split.value,
+        "antigravity-subscription-directsdk:gemini-4-hydrogen"
+    );
+    assert_eq!(split.bare, "gemini-4-hydrogen");
+    assert_eq!(split.effort.as_deref(), Some("high"));
+    let medium = resolve_model(
+        &choices,
+        Some("antigravity"),
+        "claude-sonnet-5-5-medium",
+        &EFFORTS,
+    );
+    assert_eq!(
+        medium.value,
+        "antigravity-subscription-directsdk:claude-sonnet-5-5"
+    );
+    assert_eq!(medium.effort.as_deref(), Some("medium"));
+}
+
+#[test]
+fn an_unknown_model_falls_back_to_the_provider_prefixed_name() {
+    let choices = picker();
+    let unknown = resolve_model(&choices, Some("antigravity"), "mystery-model", &EFFORTS);
+    assert_eq!(unknown.value, "antigravity:mystery-model");
+    assert_eq!(unknown.bare, "mystery-model");
+    assert_eq!(unknown.effort, None);
+    let bare = resolve_model(&choices, None, "mystery-model", &EFFORTS);
+    assert_eq!(bare.value, "mystery-model");
+}

@@ -147,12 +147,17 @@ impl SessionManager {
                 self.update(id, |r| record_compaction(&mut r.context, now_ms()));
                 self.emit_updated(id);
             }
-            AgentEvent::ContextUsage { tokens, model } => {
+            AgentEvent::ContextUsage {
+                tokens,
+                model,
+                window,
+            } => {
                 let changed = self
                     .update(id, |r| {
                         let next = context_usage(
                             tokens,
                             model.as_deref().or(r.model.as_deref()),
+                            window,
                             r.context.as_ref(),
                         );
                         let changed = r.context.as_ref() != Some(&next);
