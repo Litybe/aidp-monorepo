@@ -792,6 +792,18 @@ folders, newest `modified` first, as
 record are left out. Only the head and the last line of each file are read, and results are cached by path,
 mtime and size. Read-only.
 
+### `GET /api/sessions/unified`
+
+One merged, newest-`modified`-first list for the fronts: the provider transcripts of `GET /api/external-sessions`
+plus the daemon sessions, as
+`[{"id", "provider", "origin", "cwd", "gitBranch", "firstPrompt", "started", "modified", "entrypoint", "costUsd", "model", "daemonId?", "session?"}]`.
+`origin` is `external` for a transcript, else the daemon origin kind; `daemonId` and `session` (the full `SessionRecord`)
+are set on daemon rows only; their `id` is the provider session id when known, else the daemon id. Paths are plain
+(no verbatim prefix). Query: `limit` (default 30) bounds the daemon rows: the newest `limit` plus every `running` and
+`waiting_user` one. `origin=`: absent keeps the transcripts and the `studio-chat` sessions that have a provider id and a
+folder and are not already a transcript (the Desk list); `origin=external` the transcripts only; any other kind
+(e.g. `studio-chat`) the daemon sessions of that kind, unfiltered.
+
 ### `GET /api/sessions/:id`
 
 The current `SessionRecord`. `404` on an unknown id.

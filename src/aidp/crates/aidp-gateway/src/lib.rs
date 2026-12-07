@@ -113,6 +113,7 @@ pub mod ticket_force;
 pub mod ticket_sync;
 pub mod ticket_text_feed;
 pub mod time;
+pub mod unified_sessions;
 pub mod unity_lock;
 pub mod unity_routes;
 pub mod unity_status;

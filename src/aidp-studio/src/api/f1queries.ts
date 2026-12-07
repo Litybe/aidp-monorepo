@@ -322,15 +322,13 @@ export function useProviderModels(providerId: string | undefined) {
   })
 }
 
-/** The 30 newest daemon sessions plus every running or waiting one (all origins); the page keeps the `studio-chat` ones. */
+/** The `studio-chat` daemon sessions: the 30 newest plus every running or waiting one (`GET /sessions/unified?origin=studio-chat`). */
 export function useChatSessions() {
   return useQuery({
     queryKey: [...queryKeys.sessions, 'list'] as const,
     queryFn: async ({ signal }) => {
-      const lists = await Promise.all(
-        ['/sessions?limit=30', '/sessions?status=running', '/sessions?status=waiting_user'].map((path) => apiGet<SessionInfo[]>(path, signal)),
-      )
-      return [...new Map(lists.flat().map((session) => [session.id, session])).values()]
+      const rows = await apiGet<{ session?: SessionInfo }[]>('/sessions/unified?origin=studio-chat', signal)
+      return rows.flatMap((row) => (row.session ? [row.session] : []))
     },
     ...NO_RETRY,
   })

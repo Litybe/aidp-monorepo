@@ -1,5 +1,5 @@
 //! « Sessions »: the terminal / graphical workspace of the open sessions. The list of every session (past interactive
-//! sessions of every provider from `GET /api/external-sessions`, open tabs) lives in the global sidebar, fed by
+//! sessions of every provider from `GET /api/sessions/unified`, open tabs) lives in the global sidebar, fed by
 //! `side_rows`; local metadata (status, pin, custom title) is kept in `aidp-desk-sessions.json` next to the desk config.
 use super::issue::util::enc;
 use super::terminal::{
@@ -8,7 +8,7 @@ use super::terminal::{
 };
 use crate::actions::ActionState;
 use crate::api::keys;
-use crate::api::types::{List, Project, SessionRow};
+use crate::api::types::{List, Project};
 use crate::cx::Cx;
 use crate::format::now_ms;
 use crate::nav::SessionRequest;
@@ -18,10 +18,8 @@ use egui_phosphor::regular::PLUS;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 
 const KEY: &str = "claude-sessions";
-const STUDIO_CHAT: &str = "studio-chat";
 const CLAUDE_PROVIDER: &str = "claude";
 const FILE: &str = "aidp-desk-sessions.json";
 
@@ -39,7 +37,6 @@ pub struct ProviderSession {
     pub cost_usd: Option<f64>,
     pub model: Option<String>,
     /// Daemon session of a Studio/phone chat (headless: no interactive transcript to resume).
-    #[serde(skip)]
     pub daemon_id: Option<String>,
 }
 
@@ -466,7 +463,6 @@ pub struct SessionsPage {
     dlg: Option<Dlg>,
     wt_seq: u32,
     metas: Option<Metas>,
-    merged: Option<Merged>,
     /// Rows of the global sidebar, rebuilt by `side_rows`.
     side: Vec<SideRow>,
 }
@@ -483,84 +479,12 @@ impl Default for SessionsPage {
             dlg: None,
             wt_seq: 0,
             metas: None,
-            merged: None,
             side: Vec::new(),
         }
     }
 }
 
-/// Transcripts on disk plus the chats started from Studio or the phone, rebuilt only when one input changes.
-struct Merged {
-    key: (usize, usize),
-    list: Arc<List<ProviderSession>>,
-}
-
-/// Studio and phone conversations run headless, so their transcripts are not on the interactive list: they join it here.
-fn with_studio_chats(files: &[ProviderSession], rows: &[SessionRow]) -> Vec<ProviderSession> {
-    let known: HashSet<&str> = files.iter().map(|s| s.id.as_str()).collect();
-    let chats = rows.iter().filter_map(|row| {
-        let id = row.resume_id()?;
-        let cwd = row.cwd.as_deref().filter(|c| !c.is_empty())?;
-        let from_chat = row.origin.as_ref().is_some_and(|o| o.kind == STUDIO_CHAT);
-        if !from_chat || known.contains(id) {
-            return None;
-        }
-        let first_prompt = row
-            .title
-            .clone()
-            .or_else(|| row.last_text.clone())
-            .unwrap_or_default();
-        Some(ProviderSession {
-            id: id.to_string(),
-            provider: row
-                .provider
-                .clone()
-                .unwrap_or_else(|| CLAUDE_PROVIDER.to_string()),
-            cwd: cwd.strip_prefix("\\\\?\\").unwrap_or(cwd).to_string(),
-            first_prompt,
-            modified: row
-                .ended_at
-                .clone()
-                .or_else(|| row.started_at.clone())
-                .unwrap_or_default(),
-            entrypoint: STUDIO_CHAT.to_string(),
-            model: row.model.clone(),
-            daemon_id: Some(row.id.clone()),
-            ..ProviderSession::default()
-        })
-    });
-    let mut all: Vec<ProviderSession> = files.iter().cloned().chain(chats).collect();
-    all.sort_by(|a, b| b.modified.cmp(&a.modified));
-    all
-}
-
 impl SessionsPage {
-    fn with_chats(
-        &mut self,
-        files: crate::store::Query<List<ProviderSession>>,
-        chats: &crate::store::Query<List<SessionRow>>,
-    ) -> crate::store::Query<List<ProviderSession>> {
-        let Some(file_list) = files.data.clone() else {
-            return files;
-        };
-        let rows = chats.data.clone();
-        let key = (
-            Arc::as_ptr(&file_list) as usize,
-            rows.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize),
-        );
-        if self.merged.as_ref().is_none_or(|m| m.key != key) {
-            let rows = rows.as_deref().map_or(&[][..], |l| &l.0[..]);
-            self.merged = Some(Merged {
-                key,
-                list: Arc::new(List(with_studio_chats(&file_list.0, rows))),
-            });
-        }
-        crate::store::Query {
-            data: self.merged.as_ref().map(|m| m.list.clone()),
-            ..files
-        }
-    }
-
     fn ensure_metas(&mut self) {
         if self.metas.is_none() {
             self.metas = Some(Metas::load(&crate::config::sibling(FILE)));
@@ -665,9 +589,7 @@ impl SessionsPage {
             self.running = now_running.clone();
             self.prev_running = now_running;
         }
-        let files = cx.get::<List<ProviderSession>>(KEY, "/external-sessions");
-        let chats = cx.get::<List<SessionRow>>(keys::SESSIONS_LIST, "/sessions?limit=200");
-        self.with_chats(files, &chats)
+        cx.get::<List<ProviderSession>>(KEY, "/sessions/unified?limit=200")
     }
 
     /// Rows of the global sidebar: open tabs and known sessions, by status.
@@ -1112,45 +1034,16 @@ impl SessionsPage {
 mod tests {
     use super::*;
 
-    fn chat(id: &str, kind: &str, provider: Option<&str>) -> SessionRow {
-        SessionRow {
-            provider_session_id: Some(id.into()),
-            cwd: Some("D:/game".into()),
-            title: Some("hello".into()),
-            ended_at: Some("2026-12-06T10:00:00Z".into()),
-            provider: provider.map(Into::into),
-            origin: Some(crate::api::types::SessionOrigin {
-                kind: kind.into(),
-                label: None,
-            }),
-            ..SessionRow::default()
-        }
-    }
-
-    #[test]
-    fn studio_chats_join_the_transcripts_without_duplicates() {
-        let files = vec![s("on-disk", "D:/game", "a", "2026-12-01T00:00:00Z")];
-        let rows = vec![
-            chat("phone", STUDIO_CHAT, None),
-            chat("on-disk", STUDIO_CHAT, None),
-            chat("pipeline", "stage", None),
-            chat("gemini", STUDIO_CHAT, Some("gemini")),
-        ];
-        let merged = with_studio_chats(&files, &rows);
-        let ids: Vec<&str> = merged.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["phone", "gemini", "on-disk"]);
-        assert_eq!(merged[0].first_prompt, "hello");
-        assert_eq!(merged[0].entrypoint, STUDIO_CHAT);
-        assert_eq!(merged[0].provider, CLAUDE_PROVIDER);
-        assert_eq!(merged[1].provider, "gemini");
-    }
-
     #[test]
     fn a_studio_chat_opens_as_a_daemon_replay_not_a_pty_resume() {
-        let mut row = chat("phone", STUDIO_CHAT, Some("hermes-claude"));
-        row.id = "daemon-1".into();
-        let merged = with_studio_chats(&[], &[row]);
-        let chat_req = resume_request(&merged[0], "t".into());
+        let chat = ProviderSession {
+            id: "phone".into(),
+            provider: "hermes-claude".into(),
+            cwd: "D:/game".into(),
+            daemon_id: Some("daemon-1".into()),
+            ..Default::default()
+        };
+        let chat_req = resume_request(&chat, "t".into());
         assert_eq!(
             chat_req,
             SessionRequest::Follow {
