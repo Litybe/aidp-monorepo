@@ -19,3 +19,5 @@ updated: 2026-11-30T18:06:04Z
 # PixelHood : une branche et une PR draft par sujet, pas d'issues GitHub
 
 Pour PixelHood, chaque sujet de correctif playtest a sa propre branche et sa propre PR draft. Ne pas créer d'issues GitHub.
+
+Portée : correctifs de playtest uniquement. Les issues de roadmap par phase restent régies par M-198.
