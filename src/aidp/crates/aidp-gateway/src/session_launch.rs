@@ -1,6 +1,7 @@
 //! The launch side of the session manager: `start`, provider resolution, admission and spawn.
 
 use super::*;
+use crate::models::constants::session_project as project_const;
 
 impl SessionManager {
     /// Starts `req`, or queues it as a `queued` session; with a claimed `existing` entry it launches
@@ -61,9 +62,7 @@ impl SessionManager {
         let mcp_configuration = self
             .mcp_configurations
             .resolve(req.mcp_config_id.as_deref())?;
-        let project = self.projects.get(&req.project_id).ok_or_else(|| {
-            crate::session_error::SessionError::NotFound("project not found".to_string())
-        })?;
+        let project = launch_project(&self.projects, &req)?;
         let engine = req
             .engine
             .clone()
@@ -676,4 +675,64 @@ impl SessionManager {
             decision,
         })
     }
+}
+
+fn comparable_path(path: &str) -> String {
+    let slashed = path.replace(project_const::BACKSLASH, &project_const::SLASH.to_string());
+    let trimmed = slashed.trim_end_matches(project_const::SLASH);
+    trimmed
+        .strip_prefix(project_const::VERBATIM_PREFIX)
+        .unwrap_or(trimmed)
+        .to_lowercase()
+}
+
+fn is_inside(path: &str, root: &str) -> bool {
+    path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with(project_const::SLASH))
+}
+
+/// The project of a launch: the registered `projectId`, else the project holding the workspace
+/// path (or its main git root), else an ad-hoc project for that folder.
+pub(super) fn launch_project(
+    projects: &crate::projects::Projects,
+    req: &StartRequest,
+) -> anyhow::Result<crate::projects::Project> {
+    if !req.project_id.trim().is_empty() {
+        return projects.get(&req.project_id).ok_or_else(|| {
+            crate::session_error::SessionError::NotFound(
+                project_const::PROJECT_NOT_FOUND.to_string(),
+            )
+            .into()
+        });
+    }
+    let path = match &req.workspace {
+        Some(WorkspaceRequest {
+            kind: WorkspaceKind::Path,
+            path: Some(path),
+            ..
+        }) if !path.trim().is_empty() => path.trim(),
+        _ => bail!(project_const::PROJECT_OR_WORKSPACE_REQUIRED),
+    };
+    let list = projects.list();
+    let holding = |wanted: &str| {
+        list.iter()
+            .filter(|project| is_inside(wanted, &comparable_path(&project.path)))
+            .max_by_key(|project| project.path.len())
+            .cloned()
+    };
+    let root = aidp_core::vault::main_worktree_root(Path::new(path));
+    Ok(holding(&comparable_path(path))
+        .or_else(|| holding(&comparable_path(&root.to_string_lossy())))
+        .unwrap_or_else(|| crate::projects::Project {
+            id: String::new(),
+            name: Path::new(path).file_name().map_or_else(
+                || path.to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            path: path.to_string(),
+            runs_count: 0,
+            test_checkout: None,
+        }))
 }

@@ -54,7 +54,7 @@ describe('timeline', () => {
 describe('session stream buffer', () => {
   it('keeps only the last lines, whatever the volume', () => {
     const buffer = new StreamBuffer()
-    for (let index = 0; index < STREAM_CAPACITY * 3; index += 1) buffer.push([{ kind: 'text', text: `l${index}` }])
+    for (let index = 0; index < STREAM_CAPACITY * 3; index += 1) buffer.push([{ kind: index % 2 ? 'text' : 'done', text: `l${index}` }])
     const lines = buffer.snapshot()
     expect(lines).toHaveLength(STREAM_CAPACITY)
     expect(lines[0]?.text).toBe(`l${STREAM_CAPACITY * 2}`)
