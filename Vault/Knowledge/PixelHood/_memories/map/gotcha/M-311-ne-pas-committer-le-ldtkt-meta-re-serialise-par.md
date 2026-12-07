@@ -16,7 +16,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T00:57:57Z
-updated: 2026-12-02T00:57:57Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Ne pas committer le .ldtkt.meta re-sérialisé par l'import Unity

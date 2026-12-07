@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T19:16:21Z
-updated: 2026-11-30T19:16:21Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Map1 : garder les tailles de tuiles existantes, enrichir avec de nouvelles tiles

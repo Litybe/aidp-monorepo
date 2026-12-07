@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T14:48:51Z
-updated: 2026-12-02T14:48:51Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Lumière : globale B1 à 0,65 après test (D25 révisée)

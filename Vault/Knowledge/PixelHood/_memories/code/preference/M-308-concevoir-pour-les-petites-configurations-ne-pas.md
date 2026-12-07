@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T00:57:57Z
-updated: 2026-12-02T00:57:57Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Concevoir pour les petites configurations : ne pas tout charger d'un coup

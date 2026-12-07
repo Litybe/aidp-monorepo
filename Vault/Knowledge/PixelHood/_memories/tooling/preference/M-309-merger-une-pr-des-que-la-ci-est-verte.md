@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T00:57:57Z
-updated: 2026-12-02T00:57:57Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Merger une PR dès que la CI est verte

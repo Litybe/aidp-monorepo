@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T10:11:50Z
-updated: 2026-11-30T10:11:50Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Prefabs ennemis et items : reprendre ceux de la map LDtk

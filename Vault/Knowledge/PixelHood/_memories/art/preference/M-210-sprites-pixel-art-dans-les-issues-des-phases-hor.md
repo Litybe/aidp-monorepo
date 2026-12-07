@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-26T17:59:20Z
-updated: 2026-11-26T17:59:20Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Sprites pixel art dans les issues des phases hors phase 1

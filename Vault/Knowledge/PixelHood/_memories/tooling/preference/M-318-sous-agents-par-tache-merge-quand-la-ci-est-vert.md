@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T10:42:32Z
-updated: 2026-12-02T10:42:32Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Sous-agents par tâche, merge quand la CI est verte

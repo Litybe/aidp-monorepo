@@ -15,7 +15,7 @@ refs:
 confidence: 0.8
 evidence: 1
 created: 2026-11-29T18:01:08Z
-updated: 2026-11-29T18:01:08Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Un singleton DontDestroyOnLoad garde son état entre deux scénarios playtest joués en lot

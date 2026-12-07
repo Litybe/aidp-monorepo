@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-03T10:56:16Z
-updated: 2026-12-03T10:56:16Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # 4 erreurs Unity préexistantes sur les scripts AI

@@ -15,7 +15,7 @@ refs:
 confidence: 0.75
 evidence: 1
 created: 2026-11-30T15:10:42Z
-updated: 2026-11-30T15:10:42Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Prouver par mutation un test de couverture via unity_lane.py sans toucher la branche

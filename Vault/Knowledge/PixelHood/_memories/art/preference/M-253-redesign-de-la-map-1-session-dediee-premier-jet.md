@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T17:09:52Z
-updated: 2026-11-30T17:09:52Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Redesign de la map 1 : session dédiée, premier jet sur une partie du level 1

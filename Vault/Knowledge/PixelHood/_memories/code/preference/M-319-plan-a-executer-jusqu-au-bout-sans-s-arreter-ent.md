@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T11:32:12Z
-updated: 2026-12-02T11:32:12Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Plan à exécuter jusqu'au bout, sans s'arrêter entre les phases

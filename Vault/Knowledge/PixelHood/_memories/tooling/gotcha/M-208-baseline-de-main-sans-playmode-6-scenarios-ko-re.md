@@ -15,7 +15,7 @@ refs:
 confidence: 0.8
 evidence: 1
 created: 2026-11-25T20:33:10Z
-updated: 2026-11-25T20:33:10Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Baseline de main sans PlayMode : 6 scénarios KO récurrents retriés à chaque unity-test

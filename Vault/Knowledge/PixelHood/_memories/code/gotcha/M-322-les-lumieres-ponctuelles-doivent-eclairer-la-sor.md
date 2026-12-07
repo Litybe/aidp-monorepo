@@ -12,7 +12,7 @@ refs:
 confidence: 0.6
 evidence: 1
 created: 2026-12-02T11:32:13Z
-updated: 2026-12-02T11:32:13Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Les lumières ponctuelles doivent éclairer la sorting layer Player

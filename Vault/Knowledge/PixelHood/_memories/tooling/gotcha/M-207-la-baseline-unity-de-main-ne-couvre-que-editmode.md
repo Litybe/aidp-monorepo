@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-25T18:42:26Z
-updated: 2026-11-25T18:42:26Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # La baseline Unity de main ne couvre que EditMode

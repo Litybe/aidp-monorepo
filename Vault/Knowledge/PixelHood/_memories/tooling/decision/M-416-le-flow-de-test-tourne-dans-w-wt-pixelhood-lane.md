@@ -11,7 +11,7 @@ refs: []
 confidence: 0.7
 evidence: 1
 created: 2026-12-04T17:33:09Z
-updated: 2026-12-04T17:33:09Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Le flow de test tourne dans W:/wt/PixelHood/lane-test, jamais dans W:/PixelHood

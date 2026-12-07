@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T14:48:51Z
-updated: 2026-12-02T14:48:51Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Lumière : réglages d'intensité accessibles sans toucher au code

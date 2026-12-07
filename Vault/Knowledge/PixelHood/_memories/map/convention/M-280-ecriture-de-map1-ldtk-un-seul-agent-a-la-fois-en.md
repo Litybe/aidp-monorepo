@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T14:04:40Z
-updated: 2026-12-01T14:04:40Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Écriture de Map1.ldtk : un seul agent à la fois, en worktree

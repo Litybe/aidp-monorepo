@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T15:25:59Z
-updated: 2026-12-01T15:25:59Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Unity : rects des .meta à recalculer après changement de canevas

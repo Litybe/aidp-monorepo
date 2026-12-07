@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T19:16:21Z
-updated: 2026-11-30T19:16:21Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Map1.ldtk : une sauvegarde LDtk a cassé des effets et des conditions de biome
