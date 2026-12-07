@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-WORKER_PROFILES = {"aidp-ro", "aidp-worktree", "aidp-editor", "aidp-art"}
+WORKER_PROFILES = {"aidp-ro", "aidp-advanced", "aidp-simple", "aidp-art"}
 # Machine paths, overridable per install. Defaults match the gamedev profile (D: for AIDP, W: for Unity).
 VAULT_ROOT = os.environ.get("AIDP_GUARD_VAULT", "D:/AIDP/Vault")
 WORKTREE_ROOT = os.environ.get("AIDP_GUARD_WORKTREE_ROOT", "W:/wt")

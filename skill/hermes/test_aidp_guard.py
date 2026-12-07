@@ -53,25 +53,25 @@ class GuardTests(unittest.TestCase):
         self.assertBlocked("aidp-ro", "execute_code", {"code": "Path('a').write_text('x')"})
 
     def test_worktree_normal_push_allowed(self):
-        self.assertAllowed("aidp-worktree", "terminal", {"command": "git push origin feat/GH-1"})
+        self.assertAllowed("aidp-advanced", "terminal", {"command": "git push origin feat/GH-1"})
 
     def test_force_push_blocked(self):
-        self.assertBlocked("aidp-worktree", "terminal", {"command": "git push --force origin feat/GH-1"})
-        self.assertBlocked("aidp-worktree", "terminal", {"command": "git push origin +feat/GH-1"})
+        self.assertBlocked("aidp-advanced", "terminal", {"command": "git push --force origin feat/GH-1"})
+        self.assertBlocked("aidp-advanced", "terminal", {"command": "git push origin +feat/GH-1"})
 
     def test_push_main_blocked(self):
-        self.assertBlocked("aidp-worktree", "terminal", {"command": "git push origin HEAD:main"})
+        self.assertBlocked("aidp-advanced", "terminal", {"command": "git push origin HEAD:main"})
 
     def test_pr_merge_blocked(self):
-        self.assertBlocked("aidp-worktree", "terminal", {"command": "gh pr merge 12 --squash"})
+        self.assertBlocked("aidp-advanced", "terminal", {"command": "gh pr merge 12 --squash"})
 
     def test_worktree_cannot_write_editor_checkout(self):
-        self.assertBlocked("aidp-worktree", "write_file", {"path": "W:/PixelHood/Assets/Foo.cs"}, cwd="W:/wt/GH-1")
-        self.assertAllowed("aidp-worktree", "write_file", {"path": "W:/wt/GH-1/Assets/Foo.cs"}, cwd="W:/wt/GH-1")
+        self.assertBlocked("aidp-advanced", "write_file", {"path": "W:/PixelHood/Assets/Foo.cs"}, cwd="W:/wt/GH-1")
+        self.assertAllowed("aidp-advanced", "write_file", {"path": "W:/wt/GH-1/Assets/Foo.cs"}, cwd="W:/wt/GH-1")
 
     def test_credentials_and_aidp_config_blocked(self):
-        self.assertBlocked("aidp-worktree", "write_file", {"path": "W:/wt/GH-1/.env"})
-        self.assertBlocked("aidp-worktree", "write_file", {"path": "~/.aidp/config.json"})
+        self.assertBlocked("aidp-advanced", "write_file", {"path": "W:/wt/GH-1/.env"})
+        self.assertBlocked("aidp-advanced", "write_file", {"path": "~/.aidp/config.json"})
 
     def test_art_review_stage_mcp(self):
         self.assertAllowed("aidp-art", "mcp__aseprite__lint", {}, AIDP_STAGE="review")
@@ -86,10 +86,10 @@ class GuardTests(unittest.TestCase):
         self.assertBlocked("aidp-art", "tool_call", {"calls": [{"name": "mcp__aseprite__draw"}]}, AIDP_STAGE="brief")
 
     def test_read_only_env_forces_ro(self):
-        self.assertBlocked("aidp-worktree", "write_file", {"path": "W:/wt/GH-1/a.cs"}, AIDP_READ_ONLY="1")
+        self.assertBlocked("aidp-advanced", "write_file", {"path": "W:/wt/GH-1/a.cs"}, AIDP_READ_ONLY="1")
 
     def test_custom_roots(self):
-        self.assertBlocked("aidp-worktree", "write_file", {"path": "E:/Game/a.cs"}, cwd="E:/trees/GH-1",
+        self.assertBlocked("aidp-advanced", "write_file", {"path": "E:/Game/a.cs"}, cwd="E:/trees/GH-1",
                            AIDP_GUARD_WORKTREE_ROOT="E:/trees", AIDP_GUARD_EDITOR_ROOT="E:/Game")
 
 

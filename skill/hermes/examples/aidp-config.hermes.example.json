@@ -1,5 +1,5 @@
 {
-  "_comment": "Extrait de ~/.aidp/config.json : une entrée provider Hermes par profil worker, puis les règles de routage. Dupliquer le bloc pour -agy / -free (antigravity, freellm) et pour aidp-editor / aidp-art. `unenforced_rules: allow` est obligatoire : aidp-provider-hermes refuse sinon de lancer un AgentSpec avec allowed_tools/denied_* que la CLI Hermes n'applique pas elle-même ; ces règles sont tenues par aidp_guard.py et le filtrage MCP par profil.",
+  "_comment": "Extrait de ~/.aidp/config.json : une entrée provider Hermes par profil worker, puis les règles de routage. Dupliquer le bloc pour -agy / -free (antigravity, freellm) et pour aidp-simple / aidp-advanced / aidp-art (hermes-free -> aidp-simple ; hermes-claude, hermes-agy, hermes-ed-* -> aidp-advanced). `unenforced_rules: allow` est obligatoire : aidp-provider-hermes refuse sinon de lancer un AgentSpec avec allowed_tools/denied_* que la CLI Hermes n'applique pas elle-même ; ces règles sont tenues par aidp_guard.py et le filtrage MCP par profil.",
   "providers": {
     "hermes-ro-claude": {
       "runner": "hermes",
@@ -9,7 +9,7 @@
     },
     "hermes-claude": {
       "runner": "hermes",
-      "args": ["--profile=aidp-worktree", "--provider", "anthropic"],
+      "args": ["--profile=aidp-advanced", "--provider", "anthropic"],
       "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5" },
       "unenforced_rules": "allow"
     }

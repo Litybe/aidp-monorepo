@@ -13,17 +13,21 @@ Faire tourner les stages AIDP sur Hermes Agent (`runner: hermes`) avec un profil
 
 ## Profils
 
-| Profil | Stages | MCP | Écriture |
-|---|---|---|---|
-| `aidp-ro` | prepare, plan, review, verdict, diagnose, knowledge, scan_* | `aidp-rag` | Vault seulement |
-| `aidp-worktree` | implement, fix, write, map/doc/audio en `W:/wt/<ticket>` | `aidp-rag` | worktree, jamais `W:/PixelHood` |
-| `aidp-editor` | test, import, playtest sur l'Éditeur ouvert | `aidp-rag`, `unity-mcp` | checkout principal |
-| `aidp-art` | brief, generate, animate, verify (pixel art) | `aidp-rag`, `aseprite`, `pixellab` | lecture seule en brief/verify/review |
+`default` (session utilisateur) orchestre et délègue par `profile_routes` vers 4 profils workers :
+
+| Profil | Tâches | Modèle → fallbacks | MCP | Écriture |
+|---|---|---|---|---|
+| `aidp-ro` | exploration, plan, review, verdict, diagnose, knowledge | freellm auto:smart → nous free → Haiku → agy hydrogen-low | `aidp-rag` | Vault seulement |
+| `aidp-simple` | git, doc, petites écritures, audio simple ; stages mécaniques (prepare, report, pr) | Haiku low → agy hydrogen-low → freellm → nous | `aidp-rag` | worktree, jamais `W:/PixelHood` |
+| `aidp-advanced` | code Unity, refactoring, tests, maps, audio complexe ; test/import/playtest sur l'Éditeur ouvert | Sonnet low → agy Sonnet → agy hydrogen-medium → freellm → nous | `aidp-rag`, `unity-mcp` | worktree ; checkout principal via l'Éditeur |
+| `aidp-art` | brief, generate, animate, verify (pixel art) | agy hydrogen-medium → Sonnet → agy Sonnet → freellm → nous | `aidp-rag`, `aseprite`, `pixellab` | lecture seule en brief/verify/review |
+
+Règles de fallback : Anthropic retombe d'abord sur Antigravity et inversement ; toute chaîne finit par freellm `auto:smart` puis nous free tier, pour toujours avoir une réponse. Effort par modèle via `agent.reasoning_overrides` (les Claude d'Antigravity n'exposent pas d'effort). En run AIDP, provider et modèle viennent du routage AIDP : seuls les fallbacks du profil s'appliquent.
 
 Création (logins partagés avec `default`, pas d'alias PATH) :
 
 ```sh
-for p in aidp-ro aidp-worktree aidp-editor aidp-art; do
+for p in aidp-ro aidp-simple aidp-advanced aidp-art; do
   hermes profile create $p --clone --sync-imports --no-alias --description "..."
 done
 ```
@@ -48,7 +52,7 @@ Chaque profil Hermes a son propre `skills/`. Pour qu'un apprentissage serve à t
 
 ```powershell
 $h = "$env:LOCALAPPDATA\hermes"
-foreach ($p in "aidp-ro","aidp-worktree","aidp-editor","aidp-art") {
+foreach ($p in "aidp-ro","aidp-simple","aidp-advanced","aidp-art") {
   Rename-Item "$h\profiles\$p\skills" "skills.bak-pre-junction"
   New-Item -ItemType Junction -Path "$h\profiles\$p\skills" -Target "$h\skills"
   hermes -p $p config set curator.enabled false
