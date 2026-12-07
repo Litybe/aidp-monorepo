@@ -9,7 +9,7 @@ import type { Project } from '../../api/types'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
-import { minRemaining, percentLabel } from '../../lib/quotas'
+import { minRemaining, percentLabel, SESSION_PROVIDERS } from '../../lib/quotas'
 import { useGeneral } from '../settings/queries'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
@@ -81,12 +81,13 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   // A repo already cloned by a failed launch is not cloned again on retry.
   const clonedRepo = useRef<{ repo: string; project: Project } | null>(null)
 
-  const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
+  const found = (providers.data?.providers ?? []).filter((provider) => provider.found)
+  const usable = found.filter((candidate) => SESSION_PROVIDERS.has(candidate.id))
   const hermes = usable.find((candidate) => candidate.id === 'hermes')
   const wantedProvider = providerId ?? hermes?.id ?? ''
   // Only an explicit, usable choice pins the launch; "Par défaut" leaves the routing to the daemon.
   const pickedProvider = usable.some((candidate) => candidate.id === wantedProvider) ? wantedProvider : ''
-  const provider = usable.find((candidate) => candidate.id === (pickedProvider || providers.data?.default))
+  const provider = found.find((candidate) => candidate.id === (pickedProvider || providers.data?.default))
   // A remembered project that no longer exists is dropped.
   const knownProjects = [...(projects.data ?? []).map((project) => project.id), ...(repos.data ?? []).filter((repo) => !repo.projectId).map((repo) => `g:${repo.nameWithOwner}`)]
   const projectValue = knownProjects.includes(projectId) ? projectId : ''
