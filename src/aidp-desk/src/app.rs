@@ -237,6 +237,7 @@ impl eframe::App for App {
                 self.login(token, remember);
             }
             self.toasts.show(ctx);
+            open_links(ctx);
             return;
         }
 
@@ -252,6 +253,7 @@ impl eframe::App for App {
                 self.rt.retry_now();
             }
             self.toasts.show(ctx);
+            open_links(ctx);
             return;
         }
 
@@ -311,6 +313,20 @@ impl eframe::App for App {
         if self.project != self.cfg.project {
             self.cfg.project = self.project.clone();
             self.cfg.save();
+        }
+        open_links(ctx);
+    }
+}
+
+/// Opens links emitted by egui (`ctx.open_url`); eframe has no `webbrowser` here.
+fn open_links(ctx: &egui::Context) {
+    let cmds = ctx.output_mut(|o| std::mem::take(&mut o.commands));
+    for c in cmds {
+        match c {
+            egui::OutputCommand::OpenUrl(open) => {
+                crate::pages::issue::util::open_in_browser(&open.url)
+            }
+            other => ctx.output_mut(|o| o.commands.push(other)),
         }
     }
 }
