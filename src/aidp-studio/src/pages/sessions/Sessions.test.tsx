@@ -62,6 +62,14 @@ describe('tool calls, skills, sub-agents, model and context', () => {
     expect(resultOfEvent(recorded({ kind: 'text', text: 'x' }))).toBeNull()
   })
 
+  it('glues consecutive text chunks into one line, a tool splits bubbles', () => {
+    const buffer = new StreamBuffer()
+    const text = (t: string) => linesOfEvent(recorded({ kind: 'text', text: t }))
+    const tool = linesOfEvent(recorded({ kind: 'tool_use', toolUseId: 't', name: 'Read', input: {} }))
+    buffer.push([...text('Agent, C'), ...text('LI de N'), ...text('ous'), ...tool, ...text('a'), ...text('b')])
+    expect(buffer.snapshot().map((l) => [l.kind, l.text])).toEqual([['text', 'Agent, CLI de Nous'], ['tool', 'Read'], ['text', 'ab']])
+  })
+
   it('reads the model from the init event only', () => {
     expect(modelOfEvent(recorded({ kind: 'system', subtype: 'init', model: 'claude-sonnet-5-5' }))).toBe('claude-sonnet-5-5')
     expect(modelOfEvent(recorded({ kind: 'system', subtype: 'init', model: null }))).toBeNull()

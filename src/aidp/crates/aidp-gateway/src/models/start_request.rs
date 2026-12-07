@@ -7,6 +7,7 @@ use std::path::PathBuf;
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
+    #[serde(default)]
     pub project_id: String,
     /// v7 | v4 | prompt (default: v7 when a template is given, else prompt)
     pub engine: Option<String>,

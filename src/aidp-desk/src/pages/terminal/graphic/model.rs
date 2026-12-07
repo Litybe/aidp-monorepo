@@ -179,10 +179,14 @@ fn parse_asks(v: Option<&Value>) -> Vec<Ask> {
 
 impl Feed {
     fn push(&mut self, parent: Option<&str>, node: Node) {
-        if let Some(t) = parent.and_then(|p| find_tool(&mut self.nodes, p)) {
-            t.children.push(node);
-        } else {
-            self.nodes.push(node);
+        let target = match parent.and_then(|p| find_tool(&mut self.nodes, p)) {
+            Some(t) => &mut t.children,
+            None => &mut self.nodes,
+        };
+        match (target.last_mut(), node) {
+            (Some(Node::Text(prev)), Node::Text(next))
+            | (Some(Node::Thinking(prev)), Node::Thinking(next)) => prev.push_str(&next),
+            (_, node) => target.push(node),
         }
     }
 
@@ -419,6 +423,9 @@ pub fn start_body(a: &StartArgs) -> Value {
     if !a.provider.is_empty() {
         o.insert("provider".into(), json!(a.provider));
     }
+    if a.project_id.is_empty() {
+        o.remove("projectId");
+    }
     if let Some(m) = a.model.filter(|m| !m.is_empty()) {
         o.insert("model".into(), json!(m));
     }
@@ -437,7 +444,13 @@ pub fn start_body(a: &StartArgs) -> Value {
 
 /// Longest registered project path that contains `cwd` (case and separator insensitive).
 pub fn project_for<'a>(projects: &'a [(String, String)], cwd: &str) -> Option<&'a str> {
-    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let norm = |p: &str| {
+        let p = p.replace('\\', "/");
+        p.strip_prefix("//?/")
+            .unwrap_or(&p)
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
     let c = norm(cwd);
     projects
         .iter()
@@ -463,6 +476,13 @@ pub fn url_encode(v: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_for_handles_verbatim_prefix_and_missing_project() {
+        let ps = vec![("p1".to_string(), r"C:\Work\Proj".to_string())];
+        assert_eq!(project_for(&ps, r"\\?\c:\work\proj\sub"), Some("p1"));
+        assert_eq!(project_for(&ps, r"D:\other"), None);
+    }
 
     fn ev(v: Value) -> Value {
         v
@@ -580,5 +600,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(permission_of(&q).as_deref(), Some("rm -rf"));
+    }
+
+    #[test]
+    fn merges_consecutive_text_and_thinking_chunks() {
+        let mut f = Feed::default();
+        f.apply(&ev(json!({"kind":"thinking","text":"Let " })));
+        f.apply(&ev(json!({"kind":"thinking","text":"me see" })));
+        f.apply(&ev(json!({"kind":"text","text":"Agent, C"})));
+        f.apply(&ev(json!({"kind":"text","text":"LI de N"})));
+        f.apply(&ev(
+            json!({"kind":"tool_use","toolUseId":"t1","name":"Read","input":{}}),
+        ));
+        f.apply(&ev(json!({"kind":"text","text":"Done."})));
+        assert_eq!(f.nodes.len(), 4);
+        assert!(matches!(&f.nodes[0], Node::Thinking(t) if t == "Let me see"));
+        assert!(matches!(&f.nodes[1], Node::Text(t) if t == "Agent, CLI de N"));
+        assert!(matches!(&f.nodes[2], Node::Tool(_)));
+        assert!(matches!(&f.nodes[3], Node::Text(t) if t == "Done."));
     }
 }
