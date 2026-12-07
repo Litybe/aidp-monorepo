@@ -1,13 +1,13 @@
 ---
 aidp: knowledge
-repo: aidp
+repo: AIDP
 features: 0
 topics: 2
 updated: "2026-11-18T18:42:40"
-tags: [aidp/knowledge, aidp/repo/aidp]
+tags: [aidp/knowledge, aidp/repo/AIDP]
 ---
 
-# aidp — connaissance projet
+# AIDP — connaissance projet
 
 Documentation durable du service : ce qui reste vrai d'un ticket à l'autre. Les pipelines écrivent ici depuis leurs stages `knowledge:`, et **relisent** ce dossier avant toute recherche ou planification.
 
@@ -22,11 +22,11 @@ _Aucune feature documentée — le prochain run de dev en créera une._
 
 ## Autres sujets
 
-### [[Knowledge/aidp/_journal/__journal|_journal]]
+### [[Knowledge/AIDP/_journal/__journal|_journal]]
 
 _(vide)_
 
-### [[Knowledge/aidp/_memories/__memories|_memories]]
+### [[Knowledge/AIDP/_memories/__memories|_memories]]
 
 _(vide)_
 
