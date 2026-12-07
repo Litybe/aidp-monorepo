@@ -4013,9 +4013,11 @@ fn route(
                 },
                 None => Default::default(),
             };
+            let providers = crate::provider_quotas::provider_quotas(&config);
+            let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
             Reply::Json(
                 HTTP_OK,
-                json!({ "providers": crate::provider_quotas::provider_quotas(&config) }),
+                json!({ "providers": providers, "subscriptions": subscriptions }),
             )
         }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(

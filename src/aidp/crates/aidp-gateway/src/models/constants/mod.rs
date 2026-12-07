@@ -67,6 +67,7 @@ pub mod mcp_configuration;
 pub mod model_service;
 pub mod provider_models;
 pub mod provider_settings;
+pub mod subscription_quotas;
 
 pub mod flow_manual;
 pub mod run_event;

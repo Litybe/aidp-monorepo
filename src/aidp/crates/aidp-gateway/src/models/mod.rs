@@ -355,6 +355,8 @@ pub mod settings_changed_event;
 pub mod start_request;
 pub mod started_session;
 pub mod state_rebind_report;
+pub mod subscription_quota;
+pub mod subscription_window;
 pub mod ticket_cost_brief;
 pub mod token_usage;
 pub mod viewed_file_state;
