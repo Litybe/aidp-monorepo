@@ -132,3 +132,10 @@ export * from './types/inbox'
 export * from './types/runs'
 export * from './types/merge'
 export * from './types/doctor'
+
+/** An entry of `GET /sessions/:id/commands`, offered by the composer's `/` autocomplete. */
+export interface SlashCommandItem {
+  name: string
+  kind: 'skill' | 'command' | 'mcp'
+  description?: string
+}

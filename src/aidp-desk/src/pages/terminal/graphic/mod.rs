@@ -122,7 +122,9 @@ impl GraphicSession {
                     self.banner = None;
                 }
                 Msg::Event(e) => self.on_event(&e),
+                Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
+                    self.net.fetch_commands(&id);
                     self.daemon_id = Some(id);
                     self.banner = None;
                 }

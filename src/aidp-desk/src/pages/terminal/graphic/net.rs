@@ -1,5 +1,5 @@
 //! Daemon I/O of a graphical session: every call runs on its own thread and answers through the inbox.
-use super::model::{self, StartArgs};
+use super::model::{self, SlashItem, StartArgs};
 use super::GraphicStart;
 use crate::api::client::{Client, Method};
 use crate::api::types::{List, Project};
@@ -22,6 +22,7 @@ pub enum Msg {
     History(Vec<Value>),
     Event(Value),
     Started(String),
+    Commands(Vec<SlashItem>),
     Done(String),
     Failed(String, Retry),
 }
@@ -120,7 +121,29 @@ impl Net {
     /// Replays then follows daemon session `id` that this view did not start: closing the view never cancels it.
     pub fn watch(&self, id: &str) {
         let id = id.to_string();
-        self.spawn(move |n| n.follow(&id));
+        self.spawn(move |n| {
+            n.commands(&id);
+            n.follow(&id)
+        });
+    }
+
+    /// `GET /sessions/{id}/commands` on its own thread; errors (404 included) are ignored.
+    pub fn fetch_commands(&self, id: &str) {
+        let id = id.to_string();
+        self.spawn(move |n| n.commands(&id));
+    }
+
+    fn commands(&self, id: &str) {
+        #[derive(serde::Deserialize)]
+        struct Items {
+            items: Vec<SlashItem>,
+        }
+        if let Ok(r) = self
+            .client
+            .get::<Items>(&format!("/sessions/{id}/commands"))
+        {
+            self.post(Msg::Commands(r.items));
+        }
     }
 
     /// Starts a daemon session with `text` as prompt (resuming the provider session when known), then follows it.

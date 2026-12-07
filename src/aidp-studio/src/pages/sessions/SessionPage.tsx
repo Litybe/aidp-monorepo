@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession } from '../../api/f1queries'
+import { useSession, useSessionCommands } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -19,6 +19,7 @@ import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentInfo, ToolLine } from './SessionDetails'
 import { SessionStatusPill } from './SessionStatus'
+import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
 const PERMISSION_QUESTION = /^Allow this .+ action\?$/
@@ -85,6 +86,20 @@ function Composer({ sessionId, status, agent }: { sessionId: string; status: str
   const replyable = canReply(status)
   const [text, setText] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
+  const [cursor, setCursor] = useState(0)
+  const [active, setActive] = useState(0)
+  const [closedAt, setClosedAt] = useState<number | null>(null)
+  const commands = useSessionCommands(sessionId).data
+  const token = replyable ? slashTokenAt(text, cursor) : null
+  const matches = token && token.start !== closedAt && commands ? filterSlashCommands(commands, token.filter) : []
+  const choice = matches[Math.min(active, matches.length - 1)]
+  const pick = (name: string) => {
+    if (!token) return
+    const next = insertSlashCommand(text, token.start, cursor, name)
+    setText(next.text)
+    setCursor(next.cursor)
+    requestAnimationFrame(() => box.current?.setSelectionRange(next.cursor, next.cursor))
+  }
   const reply = useApiAction((body: { text: string }) => apiPost(routes.sessionReply(sessionId), body))
   useLayoutEffect(() => {
     const element = box.current
@@ -103,7 +118,28 @@ function Composer({ sessionId, status, agent }: { sessionId: string; status: str
         }
       }}
     >
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="relative flex flex-wrap items-end gap-2">
+        {choice ? (
+          <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1 max-h-60 w-full overflow-auto rounded-card border border-line bg-card py-1 shadow-lg">
+            {matches.map((m, i) => (
+              <li
+                key={`${m.kind}:${m.name}`}
+                role="option"
+                aria-selected={m === choice}
+                className={`flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm ${m === choice ? 'bg-accent-soft' : ''}`}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  setActive(i)
+                  pick(m.name)
+                }}
+              >
+                <span className="shrink-0 font-mono text-ink">{`/${m.name}`}</span>
+                <span className="shrink-0 rounded bg-line px-1 text-xs text-ink-soft">{m.kind === 'command' ? 'cmd' : m.kind}</span>
+                {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <textarea
           ref={box}
           aria-label={`Message à ${agent}`}
@@ -112,7 +148,26 @@ function Composer({ sessionId, status, agent }: { sessionId: string; status: str
           disabled={!replyable}
           placeholder={replyable ? 'Votre message…' : placeholderOf(status)}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value)
+            setCursor(event.target.selectionStart)
+            setActive(0)
+            setClosedAt(null)
+          }}
+          onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+          onKeyDown={(event) => {
+            if (!choice) return
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setActive((Math.min(active, matches.length - 1) + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+            } else if (event.key === 'Enter' || event.key === 'Tab') {
+              event.preventDefault()
+              pick(choice.name)
+            } else if (event.key === 'Escape' && token) {
+              event.preventDefault()
+              setClosedAt(token.start)
+            }
+          }}
         />
         {replyable ? <DictationButton onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
         <button

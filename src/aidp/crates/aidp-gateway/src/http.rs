@@ -3496,6 +3496,34 @@ fn route(
                 Reply::Json(HTTP_OK, json!(app.sessions.events(id)))
             }
         }
+        (Method::Get, ["sessions", id, "commands"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let registered_servers = app
+                    .sessions
+                    .mcp_configurations()
+                    .resolve(rec.mcp_config_id.as_deref())
+                    .ok()
+                    .flatten()
+                    .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
+                    .unwrap_or_default();
+                let home = aidp_core::vault::home_dir();
+                let local = crate::slash_commands::local_app_data();
+                let sources = crate::slash_commands::SlashCommandSources {
+                    cwd: std::path::Path::new(&rec.cwd),
+                    home: home.as_deref(),
+                    local_app_data: local.as_deref(),
+                    registered_servers,
+                };
+                let items = crate::slash_commands::collect(&app.sessions.events(id), &sources);
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
+                        items,
+                    })?,
+                )
+            }
+        },
         (Method::Get, ["sessions", id, "stream"]) => {
             if app.sessions.get(id).is_none() {
                 err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)

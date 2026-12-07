@@ -63,6 +63,7 @@ pub mod session_reject;
 pub mod session_start;
 pub mod session_state;
 pub mod session_status;
+pub mod slash_command_kind;
 pub mod stage_machine_effect;
 pub mod stage_machine_event;
 pub mod stage_machine_reject;
