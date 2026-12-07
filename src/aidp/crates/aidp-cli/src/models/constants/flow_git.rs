@@ -15,6 +15,7 @@ pub const GIT_LS_REMOTE: &str = "ls-remote";
 pub const GIT_HEADS_FLAG: &str = "--heads";
 pub const GIT_SWITCH: &str = "switch";
 pub const GIT_CREATE_FLAG: &str = "-c";
+pub const GIT_DETACH_FLAG: &str = "--detach";
 pub const GIT_FETCH: &str = "fetch";
 pub const GIT_LOG: &str = "log";
 pub const GIT_AUTHOR_EMAIL_FORMAT: &str = "--format=%ae%x09%cn%x09%ce";
