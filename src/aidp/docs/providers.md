@@ -726,6 +726,24 @@ headless, under its own id.
 - Verified against Hermes Agent 0.23.5 (Microsoft Store build) through FreeLLMAPI: a one-shot turn
   with a tool call, then a resumed turn.
 
+### Hermes ACP transport
+
+A Hermes session talks to the CLI in one of two ways, picked when the session starts by the
+environment variable `AIDP_HERMES_TRANSPORT` (`acp` or `stream-json`, case-insensitive; anything else
+gives the default, `acp`). To revert to the one-prompt `hermes chat --oneshot` processes, set
+`AIDP_HERMES_TRANSPORT=stream-json` in the daemon's environment and restart it.
+
+- `acp` (default): one `hermes acp` process per session (JSON-RPC on stdio, `HERMES_YOLO_MODE=1`).
+  The session is opened with `session/new`, or `session/load` of the stored session id, then the
+  model (`<--provider>:<model>`), the effort and the `session` edit policy are set. The start fails
+  when Hermes reports another model than the requested one, or answers a request with an error.
+  Interrupt sends `session/cancel` and keeps the process.
+- Permissions are accepted automatically (`allow_once`); a `clarify-` card becomes a question,
+  answered by its option label, else `skip`.
+- Limits: a session born in ACP cannot be resumed by the stream-json transport (Hermes refuses it);
+  the context size is Hermes's own estimate, capped by its window; compactions are not reported;
+  the result of a background `delegate_task` arrives as events between two turns, with no turn end.
+
 ### One Hermes entry per vendor
 
 Hermes can hold several inference providers at once (FreeLLMAPI, Anthropic through the Claude

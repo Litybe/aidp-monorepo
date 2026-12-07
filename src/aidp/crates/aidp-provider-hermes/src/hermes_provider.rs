@@ -19,6 +19,7 @@ use crate::models::constants::hermes_launch::{
 };
 use crate::models::constants::hermes_messages::{INVALID_SESSION_ID, UNENFORCED_LOG_MESSAGE};
 use crate::models::constants::hermes_quota::QUOTA_MARKERS;
+use crate::models::enums::HermesTransport;
 use crate::models::exit_signal::ExitSignal;
 pub use crate::models::HermesProvider;
 use crate::models::{HermesControl, HermesSession};
@@ -211,6 +212,9 @@ impl AgentProvider for HermesProvider {
         let unenforced = unenforced_restrictions(&spec);
         if !unenforced.is_empty() {
             tracing::warn!(rules = ?unenforced, "{UNENFORCED_LOG_MESSAGE}");
+        }
+        if HermesTransport::from_env() == HermesTransport::Acp {
+            return self.start_acp(spec, program, env, secrets);
         }
         let (events, receiver) = mpsc::channel();
         let session = Arc::new(HermesSession {

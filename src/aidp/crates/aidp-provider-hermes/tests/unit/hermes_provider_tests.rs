@@ -8,6 +8,7 @@ use aidp_core::process_runner::ScriptedProcessRunner;
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use super::HermesProvider;
+use crate::models::constants::hermes_acp::{TRANSPORT_ENV, TRANSPORT_STREAM_JSON};
 use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 
 const PROVIDER_ID: &str = "hermes";
@@ -31,7 +32,10 @@ fn with_binary(tag: &str) -> (TempWorkspace, EnvGuard) {
     let workspace = TempWorkspace::new(tag);
     let binary = workspace.child("hermes-stub");
     std::fs::write(&binary, "").unwrap();
-    let guard = EnvGuard::set(HERMES_BIN_ENV, binary.to_str().unwrap());
+    let guard = EnvGuard::with(&[
+        (HERMES_BIN_ENV, Some(binary.to_str().unwrap())),
+        (TRANSPORT_ENV, Some(TRANSPORT_STREAM_JSON)),
+    ]);
     (workspace, guard)
 }
 
