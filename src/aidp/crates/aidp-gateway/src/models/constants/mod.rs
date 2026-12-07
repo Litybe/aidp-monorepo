@@ -70,6 +70,7 @@ pub mod provider_settings;
 pub mod subscription_quotas;
 
 pub mod flow_manual;
+pub mod launch_defaults;
 pub mod run_event;
 pub mod settings;
 pub mod swr_cache;

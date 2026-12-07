@@ -2,7 +2,13 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { mockApi, renderPage } from '../../test/harness'
 import NewConversationDialog from './NewConversationDialog'
 
+const MANUAL = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']
+const defaultsOf = (provider: string, tiers: string[], modes = MANUAL) => ({
+  body: { provider, models: [], permissionModes: modes, permissionMode: modes[0], tiers },
+})
+
 const base = {
+  'GET /sessions/launch-defaults': defaultsOf('claude', []),
   'GET /projects': { body: [{ id: 'p1', name: 'Pixelhood', path: 'C:/p', runsCount: 0 }] },
   'GET /github/repos': { body: [{ nameWithOwner: 'acme/web', name: 'web', isPrivate: false, updatedAt: '' }] },
   'GET /settings/providers': { body: { default: 'claude', providers: [] } },
@@ -34,7 +40,7 @@ describe('NewConversationDialog worktree', () => {
           ],
         },
       },
-      'GET /providers/hermes/models': { body: { models: [] } },
+      'GET /sessions/launch-defaults?provider=hermes': defaultsOf('hermes', ['low', 'medium', 'high', 'fabulous'], ['bypass']),
       'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
       'POST /sessions': { body: { id: 's9', status: 'running' } },
     })
@@ -118,8 +124,8 @@ describe('NewConversationDialog worktree', () => {
     const calls = mockApi({
       ...base,
       'GET /settings/providers': { body: twoProviders },
-      'GET /providers/claude/models': { body: { models: [] } },
-      'GET /providers/hermes/models': { body: { models: [] } },
+      'GET /sessions/launch-defaults?provider=claude': defaultsOf('claude', ['low', 'high']),
+      'GET /sessions/launch-defaults?provider=hermes': defaultsOf('hermes', ['low', 'medium', 'high'], ['bypass']),
       'POST /worktrees/create': { body: { path: 'C:/p/wt', branch: 'session/x' } },
       'POST /sessions': { body: { id: 's9', status: 'running' } },
     })
@@ -128,8 +134,8 @@ describe('NewConversationDialog worktree', () => {
     await waitFor(() => expect(provider.value).toBe('hermes'))
     expect(screen.getAllByRole('option', { name: 'medium' })).toHaveLength(1)
     fireEvent.change(provider, { target: { value: 'claude' } })
-    expect(screen.queryByRole('option', { name: 'medium' })).toBeNull()
-    expect(screen.getByRole('option', { name: 'high' })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'high' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'medium' })).toBeNull())
     fireEvent.change(provider, { target: { value: '' } })
     const select = screen.getByText('Projet').parentElement?.querySelector('select') as HTMLSelectElement
     await screen.findByRole('option', { name: 'Pixelhood' })
