@@ -771,7 +771,10 @@ fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool {
         && projects.iter().any(|project| {
             let root = project.path.replace('\\', "/").to_lowercase();
             let root = root.trim_end_matches('/');
-            cwd == root || cwd.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+            cwd == root
+                || cwd
+                    .strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
 }
 

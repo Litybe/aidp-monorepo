@@ -64,3 +64,22 @@ fn a_report_with_a_subscription_becomes_a_rate_limit_snapshot() {
     assert_eq!(info.observed_at, 7);
     assert!(super::subscription_snapshot(&quotas[..1], 7).is_none());
 }
+
+#[test]
+fn hermes_profiles_on_one_account_are_queried_once() {
+    let config: aidp_agents::ProvidersConfig = serde_json::from_value(json!({
+            "agy": {"runner": "antigravity"},
+            "hermes": {"runner": "hermes"},
+            "hermes-agy": {"runner": "hermes", "args": ["--profile=a", "--provider", "antigravity"]},
+            "hermes-art-agy": {"runner": "hermes", "args": ["--profile=b", "--provider=antigravity"]},
+            "hermes-art-claude": {"runner": "hermes", "args": ["--provider", "anthropic"]},
+            "hermes-claude": {"runner": "hermes", "args": ["--provider", "anthropic"]}
+    }))
+    .expect("config");
+    let ids: Vec<String> = config.entries.keys().cloned().collect();
+    let kept: Vec<&str> = super::distinct_sources(&config, ids.iter())
+        .into_iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(kept, ["agy", "hermes", "hermes-agy", "hermes-art-claude"]);
+}

@@ -21,6 +21,8 @@ const USAGE_PATH: &str = "/v1/usage";
 const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
 const SUBSCRIPTION_STATUS: &str = "allowed";
+const PROVIDER_FLAG: &str = "--provider";
+const PROVIDER_FLAG_PREFIX: &str = "--provider=";
 const ERROR_NO_KEY: &str = "no API key resolved for the gateway";
 const ERROR_PANICKED: &str = "quota read panicked";
 const ERROR_REFUSED: &str = "usage refused: the gateway needs its unified API key";
@@ -44,9 +46,44 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The `--provider` value of an entry's fixed arguments.
+fn provider_flag(args: &[String]) -> Option<&str> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == PROVIDER_FLAG {
+            return iter.next().map(String::as_str);
+        }
+        if let Some(value) = arg.strip_prefix(PROVIDER_FLAG_PREFIX) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Per account, the first id (in order) that reads it: Hermes profiles on one `--provider` share a
+/// subscription, so only one is queried. Other ids each have their own source.
+fn distinct_sources<'a>(
+    config: &ProvidersConfig,
+    ids: impl Iterator<Item = &'a String>,
+) -> Vec<&'a String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.filter(|id| {
+        let entry = config.entries.get(id.as_str());
+        let shared = (config.runner_of(id) == Some(ProviderRunner::Hermes))
+            .then(|| entry.and_then(|entry| provider_flag(&entry.args)))
+            .flatten();
+        shared.is_none_or(|flag| seen.insert(flag))
+    })
+    .collect()
+}
+
 /// The quota entries of every configured provider that has a source, queried concurrently.
 pub fn provider_quotas(config: &ProvidersConfig) -> Vec<ProviderQuota> {
-    let providers = builtin_providers(production_runner(), config);
+    let all = builtin_providers(production_runner(), config);
+    let providers: Vec<_> = distinct_sources(config, all.keys())
+        .into_iter()
+        .filter_map(|id| all.get_key_value(id))
+        .collect();
     std::thread::scope(|scope| {
         let handles: Vec<_> = providers
             .iter()
