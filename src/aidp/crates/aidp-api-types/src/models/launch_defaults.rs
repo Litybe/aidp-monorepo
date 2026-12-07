@@ -1,8 +1,9 @@
-use aidp_agents::ModelChoice;
+use super::model_choice::ModelChoice;
 use serde::Serialize;
 
 /// Body of `GET /api/sessions/launch-defaults`: what a new session of `provider` starts with.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchDefaults {
     pub provider: String,

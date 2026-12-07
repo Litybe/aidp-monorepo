@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use super::subscription_window::SubscriptionWindow;
 
 /// The quota of one subscription (`claude`, `antigravity`) aggregated over every source that reads it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionQuota {
     pub subscription: String,

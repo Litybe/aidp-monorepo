@@ -1,5 +1,5 @@
 // Types of the aidp gateway API, written by hand from docs/gateway-api.md (aidp repository).
-// Only the routes F0 reads. Later generated from the Rust structs (schemars → JSON Schema → TS).
+// Only the routes F0 reads. The types shared with the daemon live in `./generated` (ts-rs, crate aidp-api-types).
 
 /** `{"error": "...", "code": "..."}`, the body of every daemon error. */
 export interface ApiErrorBody {

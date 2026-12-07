@@ -2,13 +2,10 @@
 //! sessions of every provider from `GET /api/sessions/unified`, open tabs) lives in the global sidebar, fed by
 //! `side_rows`; local metadata (status, pin, custom title) is kept in `aidp-desk-sessions.json` next to the desk config.
 use super::issue::util::enc;
-use super::terminal::{
-    sessions::{DSession, Worktree},
-    Layout as TermLayout, TerminalPage,
-};
+use super::terminal::{sessions::Worktree, Layout as TermLayout, TerminalPage};
 use crate::actions::ActionState;
 use crate::api::keys;
-use crate::api::types::{List, Project};
+use crate::api::types::{List, Project, SessionRow};
 use crate::cx::Cx;
 use crate::format::now_ms;
 use crate::nav::SessionRequest;
@@ -531,7 +528,7 @@ impl SessionsPage {
     }
 
     fn sync_daemon_statuses(&mut self, cx: &mut Cx) {
-        let ds = cx.get::<List<DSession>>("sessions/list/all", "/sessions?limit=100");
+        let ds = cx.get::<List<SessionRow>>("sessions/list/all", "/sessions?limit=100");
         let Some(list) = ds.data.as_deref() else {
             return;
         };

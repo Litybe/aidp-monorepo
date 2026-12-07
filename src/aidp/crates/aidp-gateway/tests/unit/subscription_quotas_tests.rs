@@ -2,8 +2,8 @@ use aidp_agents::{
     ProviderQuota, QuotaGroup, QuotaReport, QuotaSubscription, QuotaWindow, RateLimitWindow,
 };
 
-use super::subscription_quotas;
-use crate::models::enums::usage_level::UsageLevel;
+use super::{subscription_quotas, usage_level};
+use aidp_api_types::UsageLevel;
 
 fn window(name: &str, remaining_fraction: f64) -> QuotaWindow {
     QuotaWindow {
@@ -65,9 +65,9 @@ fn antigravity_merges_sources_on_the_tightest_window() {
 
 #[test]
 fn levels_follow_the_thresholds() {
-    assert_eq!(UsageLevel::from_used_fraction(0.64), UsageLevel::Ok);
-    assert_eq!(UsageLevel::from_used_fraction(0.65), UsageLevel::Warn);
-    assert_eq!(UsageLevel::from_used_fraction(0.85), UsageLevel::Critical);
+    assert_eq!(usage_level(0.64), UsageLevel::Ok);
+    assert_eq!(usage_level(0.65), UsageLevel::Warn);
+    assert_eq!(usage_level(0.85), UsageLevel::Critical);
 }
 
 #[test]

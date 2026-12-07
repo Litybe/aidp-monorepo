@@ -184,25 +184,6 @@ pub struct IssueCost {
     pub pixellab: Option<PixellabTotal>,
 }
 
-/// The session record fields the activity cards read (`GET /api/sessions/:id`).
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SessionRec {
-    pub id: String,
-    pub status: String,
-    pub model: Option<String>,
-    pub template_id: Option<String>,
-    pub cwd: Option<String>,
-    pub provider: Option<String>,
-    pub provider_session_id: Option<String>,
-    pub claude_session_id: Option<String>,
-    pub started_at: Option<String>,
-    pub ended_at: Option<String>,
-    pub pending_question: Option<super::PendingQuestion>,
-    pub context: Option<super::ContextUsage>,
-    pub tasks: Vec<super::AgentTask>,
-}
-
 /// A run as the issue page reads it: `stages` is `None` for a plain session id.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -282,13 +263,4 @@ pub struct DoctorIncident {
 #[serde(default)]
 pub struct FlowDoctor {
     pub incidents: Vec<DoctorIncident>,
-}
-
-impl SessionRec {
-    /// The provider session id: the neutral key, else an older daemon's `claudeSessionId`.
-    pub fn resume_id(&self) -> Option<&str> {
-        self.provider_session_id
-            .as_deref()
-            .or(self.claude_session_id.as_deref())
-    }
 }

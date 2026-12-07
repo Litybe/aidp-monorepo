@@ -1,3 +1,4 @@
+import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import { formatCountdown, toResetMs } from './gauge'
 
 export interface QuotaWindow {
@@ -20,26 +21,6 @@ export interface ProviderQuota {
 export interface ProviderQuotas {
   providers: ProviderQuota[]
   subscriptions: SubscriptionQuota[]
-}
-
-/** Level of a subscription window, as the daemon computes it. */
-export type UsageLevel = 'ok' | 'warn' | 'critical'
-
-export interface SubscriptionWindow {
-  label: string
-  window: string
-  usedPercent: number
-  remainingFraction: number
-  resetsAt: string | null
-  level: UsageLevel
-}
-
-/** One plan aggregated by the daemon (`claude`, `antigravity`). */
-export interface SubscriptionQuota {
-  subscription: string
-  fiveHour: SubscriptionWindow | null
-  weekly: SubscriptionWindow | null
-  error: string | null
 }
 
 /** Lowest remaining fraction over every window of a provider; null when none is known. */

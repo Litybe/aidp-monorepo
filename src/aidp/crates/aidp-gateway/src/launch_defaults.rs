@@ -4,9 +4,9 @@
 use crate::models::constants::launch_defaults::*;
 use crate::models::provider_settings_view::ProviderSettingsView;
 use crate::models::provider_view::ProviderView;
-use crate::models::LaunchDefaults;
 use aidp_agents::config::CLAUDE_PROVIDER;
-use aidp_agents::{ModelChoice, ProviderRunner};
+use aidp_agents::ProviderRunner;
+use aidp_api_types::{LaunchDefaults, ModelChoice};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()

@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+aidp-api-types = { path = "../aidp/crates/aidp-api-types" }
 # egui 0.31 line: the latest egui_term (0.1.0) needs egui ^0.31; egui_commonmark 0.20 needs egui(+_extras) ^0.31.
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 raw-window-handle = "0.6"
