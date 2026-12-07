@@ -122,6 +122,38 @@ fn the_probe_and_the_cooldown_reach_the_row_with_the_routing_reason() {
 }
 
 #[test]
+fn only_found_providers_of_the_closed_set_are_session_pickable() {
+    let mut config = config();
+    config
+        .entries
+        .insert("hermes-ro-x".to_string(), ProviderEntry::default());
+    let health = [
+        probe("claude", true),
+        probe("free", true),
+        probe("hermes-ro-x", true),
+    ];
+    let view = build_view(&config, &status(&[]), &health, true, &nothing_defined);
+    let pickable = |id: &str| {
+        view.providers
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .session_pickable
+    };
+    assert!(pickable("claude"));
+    assert!(pickable("free"));
+    assert!(!pickable("hermes-ro-x"));
+    let missing = build_view(
+        &config,
+        &status(&[]),
+        &[probe("free", false)],
+        true,
+        &nothing_defined,
+    );
+    assert!(!missing.providers.iter().any(|p| p.session_pickable));
+}
+
+#[test]
 fn an_ended_cooldown_is_not_reported() {
     let view = build_view(
         &config(),

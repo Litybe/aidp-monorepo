@@ -21,9 +21,6 @@ export interface ProviderQuotas {
   providers: ProviderQuota[]
 }
 
-/** Providers a new session may use; other `hermes-*` profiles (ro/ed/art) are flow-only. */
-export const SESSION_PROVIDERS = new Set(['auto', 'claude', 'agy', 'free', 'gemini', 'hermes', 'hermes-agy', 'hermes-claude', 'hermes-free'])
-
 const isAntigravity = (quota: ProviderQuota) => quota.runner === 'antigravity' || quota.groups.some((group) => /antigravity/i.test(group.name))
 const isFree = (quota: ProviderQuota) => quota.provider.toLowerCase().includes('free')
 
