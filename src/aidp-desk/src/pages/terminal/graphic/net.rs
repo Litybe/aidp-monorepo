@@ -204,6 +204,15 @@ impl Net {
         let Some(pid) = model::project_for(&projects, cwd) else {
             return fail(format!("Aucun projet AIDP ne contient {cwd}"));
         };
+        let permission_mode = self
+            .client
+            .get::<Value>(&format!(
+                "/sessions/launch-defaults?provider={}",
+                model::url_encode(provider)
+            ))
+            .ok()
+            .and_then(|defaults| defaults["permissionMode"].as_str().map(str::to_string))
+            .unwrap_or_else(|| "default".to_string());
         let body = model::start_body(&StartArgs {
             project_id: pid,
             prompt: text,
@@ -211,6 +220,7 @@ impl Net {
             provider,
             model: model.as_deref(),
             effort: effort.as_deref(),
+            permission_mode: &permission_mode,
             resume: resume.as_deref(),
             title,
         });

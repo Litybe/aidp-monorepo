@@ -108,7 +108,7 @@ function SessionsWorkspace() {
   const navigate = useNavigate()
   const sessions = useRemoteSessions()
   const daemonTerminals = useDaemonTerminals().data ?? []
-  const allChats = (useChatSessions().data ?? []).filter((session) => session.origin?.kind === 'studio-chat')
+  const allChats = useChatSessions().data ?? []
   const providerSessions = useProviderSessions()
   const [creating, setCreating] = useState(false)
   const [chatting, setChatting] = useState(false)

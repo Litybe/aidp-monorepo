@@ -1,6 +1,8 @@
 //! `GET /api/usage/provider-quotas`: per-provider quota windows and monthly usage.
 use serde::Deserialize;
 
+pub use aidp_api_types::{SubscriptionQuota, UsageLevel};
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QuotaWindow {
@@ -46,6 +48,7 @@ pub struct ProviderQuota {
 #[serde(default)]
 pub struct ProviderQuotas {
     pub providers: Vec<ProviderQuota>,
+    pub subscriptions: Vec<SubscriptionQuota>,
 }
 
 #[cfg(test)]
@@ -60,9 +63,15 @@ mod tests {
             "remainingFraction":0.25,"resetAt":"2026-12-02T10:00:00Z"},
             {"id":"b","label":"Flash","window":"7d","remainingFraction":1.0,"resetAt":null}]}],
             "usage":{"period":"month","requests":12,"tokens":3400,"resetAt":null,
-            "requestCap":null,"tokenCap":null},"error":null,"fetchedAt":"2026-12-02T09:00:00Z"}]}"#,
+            "requestCap":null,"tokenCap":null},"error":null,"fetchedAt":"2026-12-02T09:00:00Z"}],
+            "subscriptions":[{"subscription":"antigravity","fiveHour":{"label":"Pro","window":"5h",
+            "usedPercent":75,"remainingFraction":0.25,"resetsAt":null,"level":"warn"},
+            "weekly":null,"error":null}]}"#,
         )
         .unwrap();
+        let s = &q.subscriptions[0];
+        assert_eq!(s.five_hour.as_ref().unwrap().level, UsageLevel::Warn);
+        assert!(s.weekly.is_none());
         let p = &q.providers[0];
         assert_eq!(p.groups[0].windows[0].remaining_fraction, 0.25);
         assert!(p.groups[0].windows[1].reset_at.is_none());

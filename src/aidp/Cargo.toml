@@ -9,6 +9,7 @@ members = [
   "crates/aidp-tickets",
   "crates/aidp-testkit",
   "crates/aidp-agents",
+  "crates/aidp-api-types",
   "crates/aidp-provider-claude",
   "crates/aidp-provider-antigravity",
   "crates/aidp-provider-hermes",

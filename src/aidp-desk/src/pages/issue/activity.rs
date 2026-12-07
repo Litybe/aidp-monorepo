@@ -4,8 +4,8 @@ use super::flow::{run_session, session_refs, SessionRef};
 use super::liveness::{ago_label, liveness_of, next_flip_ms, Liveness, LivenessInput};
 use super::util::enc;
 use crate::api::client::ApiError;
-use crate::api::types::issue::{IssueRun, SessionRec};
-use crate::api::types::AskQuestion;
+use crate::api::types::issue::IssueRun;
+use crate::api::types::{AskQuestion, SessionRow};
 use crate::cx::Cx;
 use crate::format::{datetime_iso, elapsed, now_ms};
 use crate::realtime::{LineKind, StreamLine, StreamStatus};
@@ -35,7 +35,7 @@ pub struct ActivityState {
 /// Session record + what the SSE stream said (the stream opens only while the session runs, or when forced).
 pub struct Activity {
     pub id: String,
-    pub rec: Option<Arc<SessionRec>>,
+    pub rec: Option<Arc<SessionRow>>,
     pub unavailable: bool,
     /// `None` while no stream is open.
     pub stream: Option<StreamStatus>,
@@ -61,7 +61,7 @@ impl Activity {
 
 /// Loads the session record and, when the session runs (or `force`), reads its stream.
 pub fn load(cx: &mut Cx, id: &str, force: bool, want_lines: bool) -> Activity {
-    let q = cx.get::<SessionRec>(
+    let q = cx.get::<SessionRow>(
         &format!("sessions/one/{id}/i"),
         &format!("/sessions/{}", enc(id)),
     );

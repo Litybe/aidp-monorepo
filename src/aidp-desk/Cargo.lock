@@ -46,9 +46,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aidp-api-types"
+version = "8.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "aidp-desk"
 version = "0.1.0"
 dependencies = [
+ "aidp-api-types",
  "alacritty_terminal",
  "base64",
  "eframe",

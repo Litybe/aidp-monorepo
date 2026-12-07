@@ -58,3 +58,17 @@ impl SessionRow {
             .or(self.claude_session_id.as_deref())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_id_prefers_the_neutral_key_then_the_legacy_one() {
+        let both: SessionRow =
+            serde_json::from_str(r#"{"providerSessionId":"p","claudeSessionId":"c"}"#).unwrap();
+        let old: SessionRow = serde_json::from_str(r#"{"claudeSessionId":"c"}"#).unwrap();
+        assert_eq!(both.resume_id(), Some("p"));
+        assert_eq!(old.resume_id(), Some("c"));
+    }
+}

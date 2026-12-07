@@ -48,6 +48,8 @@ pub struct ProviderInfo {
     pub unenforced_rules: String,
     pub on_subscription: bool,
     pub found: bool,
+    /// The daemon offers it in the new-session picker.
+    pub session_pickable: bool,
     pub version: Option<String>,
     /// RFC 3339.
     pub cooldown_until: Option<String>,

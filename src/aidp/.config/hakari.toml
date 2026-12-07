@@ -22,5 +22,5 @@ third-party = [
     { name = "clap_derive" },
     { name = "clap_lex" },
 ]
-# aidp-flows and aidp-agents stay dependency-light leaf crates.
-workspace-members = ["aidp-flows", "aidp-agents"]
+# aidp-flows, aidp-agents and aidp-api-types (also built by Desk) stay dependency-light leaf crates.
+workspace-members = ["aidp-flows", "aidp-agents", "aidp-api-types"]
