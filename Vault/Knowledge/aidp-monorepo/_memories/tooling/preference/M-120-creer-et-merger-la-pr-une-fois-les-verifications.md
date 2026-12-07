@@ -22,3 +22,5 @@ updated: 2026-12-05T22:16:34Z
 Règle permanente sur aidp : vérifier, corriger si besoin, puis créer la PR et la merger sur main quand tout est vert, sans redemander ni étape de validation supplémentaire.
 
 Pourquoi : l'utilisateur l'a demandé explicitement et en a fait une règle valable pour toutes les modifications (elle remplace l'ancienne règle « demander avant de créer la PR et de merger »).
+
+Limite : ne jamais merger si la CI est rouge ou absente (même règle que PixelHood M-300).

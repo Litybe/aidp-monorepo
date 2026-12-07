@@ -19,8 +19,8 @@ updated: 2026-12-05T22:16:34Z
 
 # Un projet Unity par lane (test, dev, bug)
 
-Chaque lane a son propre projet Unity : la lane test garde le dépôt durable C:\UNITY_PROJECT\PixelHood, la lane dev utilise C:\UNITY_PROJECT\PixelHood_lane_dev et la lane bug utilise C:\UNITY_PROJECT\PixelHood_lane_bug.
+Chaque lane a son propre projet Unity : les projets des lanes test, dev et bug (PixelHood, PixelHood_lane_dev, PixelHood_lane_bug) sont sur le Dev Drive W: (M-407).
 
 Pourquoi : un dépôt partagé crée des blocages entre lanes parallèles. Ne pas copier le projet à la volée pour créer une lane : ~4 Go, trop lent sur HDD (et la copie recrée des .meta avec de nouveaux GUID). Éviter toute copie complète.
 
-Les projets Unity sur C: sont l'exception assumée à « rien sur C: » (voir _global M-36).
+Plus aucune exception sur C: ou D: (M-407).
