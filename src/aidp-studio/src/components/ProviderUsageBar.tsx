@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { useDispatcherBudget, useLastRateLimit, useProviderQuotas } from '../api/queries'
 import type { DispatcherBudget } from '../api/types'
 import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../lib/gauge'
-import { minRemaining, percentLabel, resetIn, usageLabel, type ProviderQuota } from '../lib/quotas'
+import { minRemaining, percentLabel, resetIn, subscriptionQuotas, usageLabel, type ProviderQuota } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
 
 const selectBudget = (budget: DispatcherBudget) => budget
@@ -22,12 +22,8 @@ const TEXT_COLOR: Record<GaugeLevel, string> = {
 }
 
 function providerLabel(q: ProviderQuota): string {
-  const low = q.provider.toLowerCase()
-  if (low.includes('free')) return 'Free LLM'
-  if (q.runner === 'gemini' || q.runner === 'antigravity' || low.includes('gemini')) {
-    return low === 'gemini' || low === 'antigravity' ? 'Gemini' : q.provider
-  }
-  return q.provider
+  if (q.provider.toLowerCase().includes('free')) return 'Free LLM'
+  return q.runner === 'antigravity' ? 'Antigravity' : q.provider
 }
 
 function levelFromRemaining(remaining: number): GaugeLevel {
@@ -111,7 +107,7 @@ function ProviderItem({ quota, nowMs }: { quota: ProviderQuota; nowMs: number })
   return null
 }
 
-/** Persistent bottom usage bar showing Claude, Gemini and Free LLM quotas on every page. */
+/** Persistent bottom usage bar showing the Claude, Antigravity and Free LLM subscriptions on every page. */
 export const ProviderUsageBar = memo(function ProviderUsageBar() {
   const budget = useDispatcherBudget(selectBudget)
   const needsHistory = budget.isSuccess && budget.data.live === null
@@ -119,7 +115,7 @@ export const ProviderUsageBar = memo(function ProviderUsageBar() {
   const inputs = gaugeInputs(budget.data, needsHistory ? history.data : null)
   const quotas = useProviderQuotas()
   const nowMs = useTicker((now) => now)
-  const providers = (quotas.data ?? []).filter((p) => minRemaining(p) !== null || Boolean(p.usage) || Boolean(p.error))
+  const providers = subscriptionQuotas(quotas.data ?? []).filter((p) => minRemaining(p) !== null || Boolean(p.usage) || Boolean(p.error))
 
   return (
     <aside
