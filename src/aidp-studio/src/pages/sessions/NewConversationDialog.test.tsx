@@ -29,8 +29,8 @@ describe('NewConversationDialog worktree', () => {
           default: 'claude',
           tiers: ['low', 'medium', 'high', 'fabulous'],
           providers: [
-            { id: 'claude', runner: 'claude', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
-            { id: 'hermes', runner: 'hermes', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+            { id: 'claude', runner: 'claude', models: {}, found: true, sessionPickable: true, cooldownUntil: null, unavailableReason: null },
+            { id: 'hermes', runner: 'hermes', models: {}, found: true, sessionPickable: true, cooldownUntil: null, unavailableReason: null },
           ],
         },
       },
@@ -98,8 +98,8 @@ describe('NewConversationDialog worktree', () => {
     default: 'claude',
     tiers: ['low', 'medium', 'high'],
     providers: [
-      { id: 'claude', runner: 'claude', models: { low: 'a', high: 'b' }, found: true, cooldownUntil: null, unavailableReason: null },
-      { id: 'hermes', runner: 'hermes', models: {}, found: true, cooldownUntil: null, unavailableReason: null },
+      { id: 'claude', runner: 'claude', models: { low: 'a', high: 'b' }, found: true, sessionPickable: true, cooldownUntil: null, unavailableReason: null },
+      { id: 'hermes', runner: 'hermes', models: {}, found: true, sessionPickable: true, cooldownUntil: null, unavailableReason: null },
     ],
   }
 

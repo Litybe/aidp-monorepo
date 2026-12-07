@@ -3167,14 +3167,14 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
   "providers": [
     { "id": "claude", "builtin": true, "runner": "claude", "program": null, "args": [],
       "models": {}, "env": [], "envFrom": [], "unenforcedRules": "refuse",
-      "onSubscription": true, "found": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
+      "onSubscription": true, "found": true, "sessionPickable": true, "version": "2.1.0", "cooldownUntil": null, "unavailableReason": null },
     { "id": "free", "builtin": false, "runner": "claude", "program": null, "args": [],
       "models": { "sonnet": "auto:coding" },
       "env": [ { "name": "ANTHROPIC_BASE_URL", "secret": false, "set": true, "value": "http://127.0.0.1:4000" },
                { "name": "LEGACY_TOKEN", "secret": true, "set": true, "value": null } ],
       "envFrom": [ { "name": "ANTHROPIC_AUTH_TOKEN", "source": "FREE_LLM_KEY", "defined": true } ],
       "unenforcedRules": "refuse",
-      "onSubscription": false, "found": true, "version": "2.1.0",
+      "onSubscription": false, "found": true, "sessionPickable": true, "version": "2.1.0",
       "cooldownUntil": "2026-11-27T10:30:00.000Z", "unavailableReason": "cooldown until 1795775400000" }
   ],
   "routing": {
@@ -3187,11 +3187,11 @@ These routes read and write the `providers` and `routing` keys of `~/.aidp/confi
 }
 ```
 
-`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `runner` is `null` for a hand-written entry that declares none. `unenforcedRules` is `refuse` or `allow`, the value of the `unenforced_rules` key of the entry (see [Gemini runner](providers.md#gemini-runner)). `maxUtilization` and `cooldownMinutes` always carry the effective value. The view is read from the file; `onSubscription`, the cooldown and the reason come from the running daemon.
+`default` is the stored `providers.default` (`null` when unset, `"auto"` allowed). `program` is the configured program (`null` when the entry names none); `found` and `version` come from the provider probe of `GET /api/diagnostics`, cached 30 seconds. `cooldownUntil` and `unavailableReason` come from the routing state: the reason is the one the matrix gives (`cooldown until <unix ms>`, `subscription window five_hour at 97%`). `sessionPickable` is true when the provider can start a session: its id is one of `auto`, `claude`, `agy`, `free`, `gemini`, `hermes`, `hermes-agy`, `hermes-claude`, `hermes-free` (closed set) and `found` is true; the fronts build their session picker from it. `runner` is `null` for a hand-written entry that declares none. `unenforcedRules` is `refuse` or `allow`, the value of the `unenforced_rules` key of the entry (see [Gemini runner](providers.md#gemini-runner)). `maxUtilization` and `cooldownMinutes` always carry the effective value. The view is read from the file; `onSubscription`, the cooldown and the reason come from the running daemon.
 
 ### `PUT /api/settings/providers`
 
-Replaces the `providers` and `routing` keys as a whole; every other key of `config.json` is kept. `builtin`, `found`, `version`, `onSubscription`, `cooldownUntil` and `unavailableReason` are ignored on input.
+Replaces the `providers` and `routing` keys as a whole; every other key of `config.json` is kept. `builtin`, `found`, `sessionPickable`, `version`, `onSubscription`, `cooldownUntil` and `unavailableReason` are ignored on input.
 
 ```json
 {

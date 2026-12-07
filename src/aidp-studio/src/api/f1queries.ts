@@ -283,6 +283,7 @@ export interface ProviderOption {
   runner: string | null
   models: Record<string, string>
   found: boolean
+  sessionPickable: boolean
   cooldownUntil: string | null
   unavailableReason: string | null
 }
