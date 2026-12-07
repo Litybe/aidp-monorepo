@@ -23,6 +23,8 @@ pub enum Msg {
     Event(Value),
     Started(String),
     Commands(Vec<SlashItem>),
+    /// Models (id, label) the provider offers.
+    Models(Vec<(String, String)>),
     Done(String),
     Failed(String, Retry),
 }
@@ -133,15 +135,47 @@ impl Net {
         self.spawn(move |n| n.commands(&id));
     }
 
+    /// `GET /sessions/launch-defaults?provider=` on its own thread; errors are ignored.
+    pub fn fetch_models(&self, provider: &str) {
+        let path = format!(
+            "/sessions/launch-defaults?provider={}",
+            model::url_encode(provider)
+        );
+        self.spawn(move |n| {
+            let Ok(v) = n.client.get::<Value>(&path) else {
+                return;
+            };
+            let models = v["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let id = m["id"].as_str()?;
+                    Some((
+                        id.to_string(),
+                        m["label"].as_str().unwrap_or(id).to_string(),
+                    ))
+                });
+            n.post(Msg::Models(models.collect()));
+        });
+    }
+
+    /// `GET /sessions/commands?cwd=` on its own thread: skills/commands before any session exists.
+    pub fn fetch_commands_for_cwd(&self, cwd: &str) {
+        let path = format!("/sessions/commands?cwd={}", model::url_encode(cwd));
+        self.spawn(move |n| n.commands_at(&path));
+    }
+
     fn commands(&self, id: &str) {
+        self.commands_at(&format!("/sessions/{id}/commands"));
+    }
+
+    fn commands_at(&self, path: &str) {
         #[derive(serde::Deserialize)]
         struct Items {
             items: Vec<SlashItem>,
         }
-        if let Ok(r) = self
-            .client
-            .get::<Items>(&format!("/sessions/{id}/commands"))
-        {
+        if let Ok(r) = self.client.get::<Items>(path) {
             self.post(Msg::Commands(r.items));
         }
     }
@@ -199,11 +233,9 @@ impl Net {
         }
         let projects = match self.client.get::<List<Project>>("/projects") {
             Ok(p) => p.0.into_iter().map(|p| (p.id, p.path)).collect::<Vec<_>>(),
-            Err(e) => return fail(format!("Démarrage impossible : {e}")),
+            Err(_) => Vec::new(),
         };
-        let Some(pid) = model::project_for(&projects, cwd) else {
-            return fail(format!("Aucun projet AIDP ne contient {cwd}"));
-        };
+        let pid = model::project_for(&projects, cwd).unwrap_or("");
         let permission_mode = self
             .client
             .get::<Value>(&format!(

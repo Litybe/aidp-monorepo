@@ -27,3 +27,4 @@ pub const KEY_DESCRIPTION: &str = "description";
 pub const KEY_STATUS: &str = "status";
 pub const KEY_KIND: &str = "kind";
 pub const KIND_SYSTEM: &str = "system";
+pub const CWD_REQUIRED: &str = "cwd query parameter is required";

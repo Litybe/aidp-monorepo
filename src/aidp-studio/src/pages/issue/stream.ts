@@ -171,6 +171,12 @@ export class StreamBuffer {
   private nextId = 0
   push(lines: readonly Omit<StreamLine, 'id'>[]): void {
     for (const line of lines) {
+      // Hermes streams text in chunks cut mid-word: glue consecutive `text` lines into one bubble (new object, memoised rows redraw).
+      const prev = this.ring.last()
+      if (line.kind === 'text' && prev?.kind === 'text') {
+        this.ring.replaceLast(() => true, (p) => ({ ...p, text: p.text + line.text }))
+        continue
+      }
       this.ring.push({ ...line, id: this.nextId })
       this.nextId += 1
     }

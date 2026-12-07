@@ -49,6 +49,7 @@ pub mod session_context;
 pub mod session_events;
 pub mod session_log;
 pub mod session_profile;
+pub mod session_project;
 pub mod session_reject;
 pub mod session_resume;
 pub mod session_sql;

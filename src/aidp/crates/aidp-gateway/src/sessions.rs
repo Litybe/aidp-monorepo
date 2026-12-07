@@ -469,3 +469,7 @@ mod session_resume_tests;
 #[cfg(test)]
 #[path = "../tests/unit/session_agent_contract_tests.rs"]
 mod session_agent_contract_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_project_tests.rs"]
+mod session_project_tests;

@@ -52,6 +52,8 @@ pub struct GraphicSession {
     uid: u64,
     start: GraphicStart,
     net: Net,
+    /// Models the provider offers (id, label).
+    models: Vec<(String, String)>,
     feed: Feed,
     /// Live daemon session (`None` before the first send and after it ended).
     daemon_id: Option<String>,
@@ -74,6 +76,14 @@ impl GraphicSession {
             (None, Some(id)) => net.load_history(&start.provider, id, &start.cwd),
             _ => {}
         }
+        net.fetch_models(if start.provider.is_empty() {
+            "claude"
+        } else {
+            &start.provider
+        });
+        if start.follow.is_none() {
+            net.fetch_commands_for_cwd(&start.cwd);
+        }
         let feed = Feed {
             provider_session_id: start.provider_session_id.clone(),
             ..Feed::default()
@@ -82,6 +92,7 @@ impl GraphicSession {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             start,
             net,
+            models: Vec::new(),
             feed,
             daemon_id: None,
             turn_running: false,
@@ -122,6 +133,7 @@ impl GraphicSession {
                     self.banner = None;
                 }
                 Msg::Event(e) => self.on_event(&e),
+                Msg::Models(m) => self.models = m,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
                     self.net.fetch_commands(&id);
@@ -297,14 +309,43 @@ impl GraphicSession {
             } else {
                 &self.start.provider
             };
-            let model = self
+            let current = self
                 .feed
                 .caps
                 .model
-                .as_deref()
-                .or(self.start.model.as_deref())
-                .unwrap_or("modèle par défaut");
-            ui.label(v.dim(format!("{provider} · {model}")));
+                .clone()
+                .or_else(|| self.start.model.clone());
+            if self.models.is_empty() {
+                let model = current.as_deref().unwrap_or("modèle par défaut");
+                ui.label(v.dim(format!("{provider} · {model}")));
+            } else {
+                ui.label(v.dim(format!("{provider} ·")));
+                let mut chosen = current.clone();
+                let text = self
+                    .models
+                    .iter()
+                    .find(|(id, _)| Some(id) == current.as_ref())
+                    .map_or_else(
+                        || current.clone().unwrap_or_else(|| "Par défaut".into()),
+                        |(_, l)| l.clone(),
+                    );
+                ui.add_enabled_ui(!busy, |ui| {
+                    egui::ComboBox::from_id_salt(self.uid)
+                        .height(260.0)
+                        .selected_text(text)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, None, "Par défaut");
+                            for (id, label) in &self.models {
+                                ui.selectable_value(&mut chosen, Some(id.clone()), label);
+                            }
+                        });
+                });
+                if chosen != current {
+                    self.start.model = chosen.clone();
+                    self.feed.caps.model = chosen;
+                    self.daemon_id = None;
+                }
+            }
             if busy {
                 ui.add(egui::Spinner::new().size(v.size));
                 let what = if self.feed.pending_question().is_some() {
