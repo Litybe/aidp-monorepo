@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use super::enums::usage_level::UsageLevel;
 
 /// One normalized window (five-hour or weekly) of a subscription, the tightest of its sources.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionWindow {
     pub label: String,

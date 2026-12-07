@@ -61,7 +61,10 @@ pub fn redact_event(secrets: &[String], mut event: AgentEvent) -> AgentEvent {
         }
         AgentEvent::Raw(value) => redact_json(secrets, value),
         AgentEvent::Nested { event: inner, .. } => {
-            **inner = redact_event(secrets, std::mem::replace(&mut **inner, AgentEvent::Compacted));
+            **inner = redact_event(
+                secrets,
+                std::mem::replace(&mut **inner, AgentEvent::Compacted),
+            );
         }
         _ => {}
     }

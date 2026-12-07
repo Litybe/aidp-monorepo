@@ -50,15 +50,3 @@ pub struct PendingQuestion {
     pub tool_use_id: String,
     pub questions: Vec<AskQuestion>,
 }
-
-/// The part of a `SessionRecord` the UI reads.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SessionInfo {
-    pub id: String,
-    pub status: String,
-    pub title: Option<String>,
-    pub target: Option<String>,
-    pub last_text: Option<String>,
-    pub pending_question: Option<PendingQuestion>,
-}

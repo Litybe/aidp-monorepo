@@ -1,13 +1,12 @@
 //! Per-subscription aggregate of the provider quota reports: Claude and Antigravity, five-hour and weekly windows.
 
 use aidp_agents::{ProviderQuota, QuotaWindow, RateLimitWindow};
+use aidp_api_types::{SubscriptionQuota, SubscriptionWindow, UsageLevel};
 
 use crate::models::constants::subscription_quotas::{
-    FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, SUBSCRIPTION_CLAUDE, WEEKLY_NEEDLES,
+    CRITICAL_USED_FRACTION, FIVE_HOUR_NEEDLES, SUBSCRIPTION_ANTIGRAVITY, SUBSCRIPTION_CLAUDE,
+    WARN_USED_FRACTION, WEEKLY_NEEDLES,
 };
-use crate::models::enums::usage_level::UsageLevel;
-use crate::models::subscription_quota::SubscriptionQuota;
-use crate::models::subscription_window::SubscriptionWindow;
 
 const FIVE_HOUR_LABEL: &str = "5h";
 const WEEKLY_LABEL: &str = "weekly";
@@ -27,6 +26,16 @@ fn matches_any(window: &QuotaWindow, needles: &[&str]) -> bool {
     needles.iter().any(|needle| name.contains(needle))
 }
 
+pub fn usage_level(used: f64) -> UsageLevel {
+    if used >= CRITICAL_USED_FRACTION {
+        UsageLevel::Critical
+    } else if used >= WARN_USED_FRACTION {
+        UsageLevel::Warn
+    } else {
+        UsageLevel::Ok
+    }
+}
+
 fn window_from_fraction(
     label: &str,
     window: &str,
@@ -40,7 +49,7 @@ fn window_from_fraction(
         used_percent: (used * PERCENT).round() as u32,
         remaining_fraction,
         resets_at,
-        level: UsageLevel::from_used_fraction(used),
+        level: usage_level(used),
     }
 }
 

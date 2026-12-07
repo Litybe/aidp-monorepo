@@ -528,7 +528,8 @@ mod tests {
 
     #[test]
     fn provider_quotas_summary() {
-        use crate::api::types::{SubscriptionQuota, SubscriptionWindow};
+        use crate::api::types::SubscriptionQuota;
+        use aidp_api_types::SubscriptionWindow;
         let window = |label: &str, used_percent: u32, level: UsageLevel| SubscriptionWindow {
             label: label.into(),
             window: "5h".into(),

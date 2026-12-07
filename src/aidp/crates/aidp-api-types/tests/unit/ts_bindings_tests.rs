@@ -1,0 +1,42 @@
+use std::fs;
+use std::path::PathBuf;
+
+use aidp_api_types::{
+    LaunchDefaults, ModelChoice, SubscriptionQuota, SubscriptionWindow, UsageLevel,
+};
+use ts_rs::{Config, TS};
+
+const UPDATE_ENV: &str = "AIDP_UPDATE_TS";
+
+fn generated_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../aidp-studio/src/api/generated")
+}
+
+fn check<T: TS + 'static>() {
+    let path = generated_dir().join(format!("{}.ts", T::name(&Config::default())));
+    let expected = T::export_to_string(&Config::default())
+        .unwrap()
+        .replace("\r\n", "\n");
+    if std::env::var_os(UPDATE_ENV).is_some() {
+        fs::create_dir_all(generated_dir()).unwrap();
+        fs::write(&path, &expected).unwrap();
+    }
+    let committed = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert_eq!(
+        committed,
+        expected,
+        "{} is stale: run `{UPDATE_ENV}=1 cargo test -p aidp-api-types --features ts` and commit src/aidp-studio/src/api/generated",
+        path.display()
+    );
+}
+
+#[test]
+fn generated_studio_types_are_up_to_date() {
+    check::<UsageLevel>();
+    check::<SubscriptionWindow>();
+    check::<SubscriptionQuota>();
+    check::<ModelChoice>();
+    check::<LaunchDefaults>();
+}

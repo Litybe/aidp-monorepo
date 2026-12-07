@@ -2,7 +2,7 @@
 use super::groups::{GroupId, InboxGroups, GROUPS};
 use crate::api::keys;
 use crate::api::types::issue::IssueFlow;
-use crate::api::types::{InboxEntry, SessionInfo, Ticket};
+use crate::api::types::{InboxEntry, SessionRow, Ticket};
 use crate::cx::Cx;
 use crate::pages::home::columns::{blocked_reason, ticket_number};
 use crate::pages::issue::unblock::context_lines;
@@ -217,7 +217,7 @@ fn question(ui: &mut Ui, cx: &mut Cx, drafts: &mut Drafts, e: &InboxEntry) {
         let Some(sid) = e.session_id.as_deref() else {
             return;
         };
-        let q = cx.get::<SessionInfo>(&keys::session(sid), &format!("/sessions/{}", seg(sid)));
+        let q = cx.get::<SessionRow>(&keys::session(sid), &format!("/sessions/{}", seg(sid)));
         let questions = q
             .data
             .as_deref()

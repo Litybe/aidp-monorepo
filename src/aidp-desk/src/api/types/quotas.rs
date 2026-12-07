@@ -1,6 +1,8 @@
 //! `GET /api/usage/provider-quotas`: per-provider quota windows and monthly usage.
 use serde::Deserialize;
 
+pub use aidp_api_types::{SubscriptionQuota, UsageLevel};
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QuotaWindow {
@@ -40,37 +42,6 @@ pub struct ProviderQuota {
     pub usage: Option<QuotaUsage>,
     pub error: Option<String>,
     pub fetched_at: String,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum UsageLevel {
-    #[default]
-    Ok,
-    Warn,
-    Critical,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SubscriptionWindow {
-    pub label: String,
-    pub window: String,
-    pub used_percent: u32,
-    pub remaining_fraction: f64,
-    /// RFC 3339.
-    pub resets_at: Option<String>,
-    pub level: UsageLevel,
-}
-
-/// One plan aggregated by the daemon (`claude`, `antigravity`).
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SubscriptionQuota {
-    pub subscription: String,
-    pub five_hour: Option<SubscriptionWindow>,
-    pub weekly: Option<SubscriptionWindow>,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

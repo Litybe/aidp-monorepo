@@ -1,6 +1,7 @@
 import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { isNotFound } from './actions'
+import type { LaunchDefaults } from './generated/LaunchDefaults'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
 import type {
@@ -295,24 +296,6 @@ export function useProviders() {
     queryFn: ({ signal }) => apiGet<{ default?: string; tiers?: string[]; providers: ProviderOption[] }>('/settings/providers', signal),
     ...NO_RETRY,
   })
-}
-
-/** A model a provider offers for a new session, with the efforts it takes (empty: none). */
-export interface ModelChoice {
-  id: string
-  label: string
-  efforts: string[]
-  defaultEffort?: string
-}
-
-/** What a new session of a provider starts with (`GET /sessions/launch-defaults`); `defaultEffort` is the effort picked first. */
-export interface LaunchDefaults {
-  provider: string
-  models: ModelChoice[]
-  permissionModes: string[]
-  permissionMode: string
-  permissionNote?: string | null
-  tiers: string[]
 }
 
 /** The daemon-resolved defaults of a new session; no `provider` asks for the configured default. */

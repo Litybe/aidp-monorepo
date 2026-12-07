@@ -2,7 +2,10 @@ import { memo } from 'react'
 import { useDispatcherBudget, useLastRateLimit, useSubscriptionQuotas } from '../api/queries'
 import type { DispatcherBudget } from '../api/types'
 import { computeGauge, gaugeInputs, resetLabel, RESET_PASSED, type GaugeLevel } from '../lib/gauge'
-import { resetIn, type SubscriptionQuota, type SubscriptionWindow, type UsageLevel } from '../lib/quotas'
+import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
+import type { SubscriptionWindow } from '../api/generated/SubscriptionWindow'
+import type { UsageLevel } from '../api/generated/UsageLevel'
+import { resetIn } from '../lib/quotas'
 import { useTicker } from '../realtime/context'
 
 const selectBudget = (budget: DispatcherBudget) => budget
