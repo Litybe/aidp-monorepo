@@ -70,6 +70,9 @@ impl Provider {
     }
 }
 
+/// Hermes entries the picker offers; the other Hermes profiles (`hermes-ro-*`, `hermes-art-*`…) serve the flows only.
+const PICKER_HERMES: [&str; 4] = ["hermes", "hermes-agy", "hermes-claude", "hermes-free"];
+
 /// Picker list: built-in Claude, then the config entries with a known runner (all four runners when no config).
 pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
     let Some(map) = cfg
@@ -106,6 +109,7 @@ pub fn from_config(cfg: Option<&Value>) -> Vec<Provider> {
             None => out.push(p),
         }
     }
+    out.retain(|p| p.runner != Runner::Hermes || PICKER_HERMES.contains(&p.id.as_str()));
     out
 }
 
@@ -127,10 +131,11 @@ mod tests {
         let c = serde_json::json!({"providers": {"default": "claude",
             "free": {"runner": "claude"}, "g": {"runner": "gemini"},
             "bad": {"runner": "x"}, "fake": {},
-            "q": {"runner": "antigravity", "program": "C:/nope/agy.exe"}}});
+            "q": {"runner": "antigravity", "program": "C:/nope/agy.exe"},
+            "hermes-agy": {"runner": "hermes"}, "hermes-art-agy": {"runner": "hermes"}}});
         let l = from_config(Some(&c));
         let ids: Vec<_> = l.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "free", "g", "q"]);
-        assert!(l[0].found() && !l[3].found());
+        assert_eq!(ids, ["claude", "free", "g", "hermes-agy", "q"]);
+        assert!(l[0].found() && !l[4].found());
     }
 }
