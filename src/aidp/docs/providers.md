@@ -758,7 +758,7 @@ rules keep choosing a vendor per stage:
     "hermes-claude": { "runner": "hermes", "args": ["--provider", "anthropic"],
       "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5", "fabulous": "claude-fable-5-2" } },
     "hermes-agy": { "runner": "hermes", "args": ["--provider", "antigravity"],
-      "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-high", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
+      "models": { "low": "claude-sonnet-5-5-medium", "medium": "gemini-4-hydrogen-medium", "high": "gemini-4-neon-high", "fabulous": "gemini-4-carbon-high" } },
     "hermes-free": { "runner": "hermes", "args": ["--provider", "freellm"],
       "models": { "low": "auto:fast", "medium": "auto:smart", "high": "auto:smart", "fabulous": "auto:smart" } }
   },
