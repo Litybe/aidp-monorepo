@@ -18,13 +18,16 @@ pub fn context_window(model: &str) -> u64 {
     }
 }
 
-/// Context usage of `tokens` held in the context of `model`, keeping the compactions seen so far.
+/// Context usage of `tokens`; the announced `window` wins over the one derived from `model`.
 pub fn context_usage(
     tokens: u64,
     model: Option<&str>,
+    window: Option<u64>,
     previous: Option<&ContextUsage>,
 ) -> ContextUsage {
-    let window = context_window(model.unwrap_or_default());
+    let window = window
+        .filter(|announced| *announced > 0)
+        .unwrap_or_else(|| context_window(model.unwrap_or_default()));
     let percent = ((tokens as f64 / window as f64) * 1000.0).round() / 10.0;
     ContextUsage {
         tokens,

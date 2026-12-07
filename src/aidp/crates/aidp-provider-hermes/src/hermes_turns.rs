@@ -58,7 +58,10 @@ fn wait_for_child(session: &HermesSession) -> Option<i32> {
 }
 
 /// Keeps the end of the child's stderr, draining it so the child never blocks on it.
-fn collect_stderr(mut stderr: Box<dyn Read + Send>, secrets: Vec<String>) -> JoinHandle<String> {
+pub(crate) fn collect_stderr(
+    mut stderr: Box<dyn Read + Send>,
+    secrets: Vec<String>,
+) -> JoinHandle<String> {
     thread::spawn(move || {
         let mut tail = String::new();
         let mut chunk = vec![0u8; STDERR_READ_BYTES];
@@ -226,7 +229,7 @@ impl HermesSession {
 }
 
 /// Sends each stdout line, as bytes, until the stream ends; the pump decodes them.
-fn read_lines(stdout: Box<dyn Read + Send>, lines: mpsc::Sender<Vec<u8>>) {
+pub(crate) fn read_lines(stdout: Box<dyn Read + Send>, lines: mpsc::Sender<Vec<u8>>) {
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         loop {

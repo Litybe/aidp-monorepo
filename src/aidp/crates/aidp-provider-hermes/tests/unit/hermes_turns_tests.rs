@@ -14,6 +14,7 @@ use aidp_core::process_runner::{ProcessRunner, ProcessSpec, SpawnedChild};
 use aidp_testkit::{EnvGuard, TempWorkspace};
 
 use crate::hermes_provider::HermesProvider;
+use crate::models::constants::hermes_acp::{TRANSPORT_ENV, TRANSPORT_STREAM_JSON};
 use crate::models::constants::hermes_launch::HERMES_BIN_ENV;
 
 const SUCCESS: &str = include_str!("../fixtures/hermes/success.jsonl");
@@ -197,7 +198,10 @@ fn session_timed(
     let workspace = TempWorkspace::new(tag);
     let binary = workspace.child("hermes-stub");
     std::fs::write(&binary, "").unwrap();
-    let guard = EnvGuard::set(HERMES_BIN_ENV, binary.to_str().unwrap());
+    let guard = EnvGuard::with(&[
+        (HERMES_BIN_ENV, Some(binary.to_str().unwrap())),
+        (TRANSPORT_ENV, Some(TRANSPORT_STREAM_JSON)),
+    ]);
     let runner = Arc::new(runner);
     let mut provider = HermesProvider::new(runner.clone(), "hermes", "hermes", entry);
     if let Some((startup, inactivity)) = timeouts {

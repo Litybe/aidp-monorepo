@@ -65,10 +65,11 @@ pub enum AgentEvent {
     TasksChanged {
         tasks: Vec<AgentTask>,
     },
-    /// Tokens held by the context of the main conversation; `model` sizes its window.
+    /// Tokens held by the context of the main conversation; `window` is the size the provider announces, else `model` sizes it.
     ContextUsage {
         tokens: u64,
         model: Option<String>,
+        window: Option<u64>,
     },
     /// The agent compacted its context.
     Compacted,
