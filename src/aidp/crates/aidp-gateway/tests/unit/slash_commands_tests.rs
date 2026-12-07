@@ -1,0 +1,107 @@
+use super::*;
+use serde_json::json;
+
+fn write(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+fn find<'a>(
+    items: &'a [SlashCommandItem],
+    kind: SlashCommandKind,
+    name: &str,
+) -> &'a SlashCommandItem {
+    items
+        .iter()
+        .find(|i| i.kind == kind && i.name == name)
+        .unwrap()
+}
+
+#[test]
+fn merges_events_and_disk_deduplicated_and_sorted() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    write(
+        cwd.path(),
+        ".claude/skills/alpha/SKILL.md",
+        "---\nname: Alpha\ndescription: from disk\n---\nbody",
+    );
+    write(cwd.path(), ".claude/skills/beta/SKILL.md", "no frontmatter");
+    write(cwd.path(), ".claude/skills/a/b/c/SKILL.md", "too deep");
+    write(home.path(), ".claude/commands/deploy.md", "x");
+    write(home.path(), ".claude/commands/team/review.md", "x");
+    write(cwd.path(), ".mcp.json", r#"{"mcpServers":{"proj":{}}}"#);
+    let project_key = cwd.path().to_string_lossy().replace('\\', "\\\\");
+    let user_json = format!(
+        r#"{{"mcpServers":{{"user":{{}}}},"projects":{{"{project_key}":{{"mcpServers":{{"scoped":{{}}}}}}}}}}"#
+    );
+    write(home.path(), ".claude.json", &user_json);
+    write(
+        home.path(),
+        ".hermes/config.yaml",
+        "mcp_servers:\n  hermes_one:\n    command: x\n",
+    );
+    write(
+        local.path(),
+        "hermes/config.yaml",
+        "mcp_servers:\n  local_one: {}\n",
+    );
+    let events = vec![json!({
+        "kind": "system",
+        "slashCommands": ["compact", {"name": "deploy", "description": "ship it"}],
+        "skills": ["Alpha"],
+        "mcpServers": [{"name": "proj", "status": "connected"}, "plain"]
+    })];
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: Some(home.path()),
+        local_app_data: Some(local.path()),
+        registered_servers: vec!["registered".to_string()],
+    };
+    let items = collect(&events, &sources);
+    let alpha = find(&items, SlashCommandKind::Skill, "Alpha");
+    assert_eq!(alpha.description.as_deref(), Some("from disk"));
+    find(&items, SlashCommandKind::Skill, "beta");
+    assert!(!items.iter().any(|i| i.name == "c"));
+    let deploy = find(&items, SlashCommandKind::Command, "deploy");
+    assert_eq!(deploy.description.as_deref(), Some("ship it"));
+    find(&items, SlashCommandKind::Command, "team:review");
+    let proj = find(&items, SlashCommandKind::Mcp, "proj");
+    assert_eq!(proj.description.as_deref(), Some("connected"));
+    for name in [
+        "plain",
+        "registered",
+        "user",
+        "scoped",
+        "hermes_one",
+        "local_one",
+    ] {
+        find(&items, SlashCommandKind::Mcp, name);
+    }
+    let keys: Vec<_> = items
+        .iter()
+        .map(|i| (i.name.to_lowercase(), i.kind))
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted);
+    let unique: std::collections::BTreeSet<_> = items.iter().map(|i| (i.kind, &i.name)).collect();
+    assert_eq!(unique.len(), items.len());
+}
+
+#[test]
+fn missing_directories_yield_only_events() {
+    let cwd = tempfile::tempdir().unwrap();
+    let sources = SlashCommandSources {
+        cwd: cwd.path(),
+        home: None,
+        local_app_data: None,
+        registered_servers: Vec::new(),
+    };
+    let events = vec![json!({"kind": "system", "skills": ["only"]})];
+    let items = collect(&events, &sources);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].kind, SlashCommandKind::Skill);
+}

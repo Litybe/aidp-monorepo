@@ -96,6 +96,7 @@ pub mod sessions;
 pub mod settings_routes;
 pub mod settings_yaml;
 pub mod shutdown;
+pub mod slash_commands;
 pub mod squad_prs;
 pub mod state_rebind;
 pub mod static_ui;
