@@ -63,6 +63,7 @@ Each file is under `docs/driver/` (relative to this skill's directory). Read it 
 | `aidp doctor` fails (`aidp_on_path`, `skill_compat`, `providers`), a provider is refused, or you run a `rtk aidp gh` PR verb, or a `verify` stage runs `cargo nextest` on Windows | `docs/driver/environment.md` |
 | The user launches a native run (`aidp run exec`, `POST /api/runs`, viewer, dispatcher), asks which mode applies, or you inspect the execution plan (`aidp run plan-exec`) | `docs/driver/native-and-plan-exec.md` |
 | You need the file map, the gateway, ticket or flow docs, or the v6/v4 comparison | `docs/driver/reference.md` |
+| The user asks to view, change or find an `aidp memory` (global `M-N` not found in the project, title/text length limits, vault note out of sync) | `references/memory-cli.md` |
 
 ## When to invoke
 
