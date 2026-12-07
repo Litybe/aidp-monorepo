@@ -792,6 +792,19 @@ folders, newest `modified` first, as
 record are left out. Only the head and the last line of each file are read, and results are cached by path,
 mtime and size. Read-only.
 
+### `GET /api/sessions/launch-defaults?provider=<id>`
+
+What a front offers for a new session, resolved once by the daemon. `provider` is used when it is installed and
+session-pickable, else the configured default provider. Reply:
+`{"provider", "model", "models", "permissionModes", "permissionMode", "permissionNote", "tiers"}`.
+`model` is always `null` (the CLI's own default). `models` is the catalog of `GET /api/providers/:id/models`, each
+entry with `defaultEffort` set to the effort picked first (`null`: none). `permissionModes` are the modes the runner
+accepts, without `bypass` unless it has nothing else; `permissionMode` is the preselected one (the
+`sessions.default_permission_mode` setting, `bypassPermissions` read as `bypass`, when offered). `permissionNote`
+explains a runner that cannot ask for a manual validation. `tiers` are the global tiers, narrowed to the ones the
+provider maps. Read-only. A new session is then `POST /api/sessions` with `projectId`, `prompt`, `origin`,
+`autoClose`, `permissionMode`, and `provider`, `model` / `effort` when chosen; no front sends a Hermes profile.
+
 ### `GET /api/sessions/unified`
 
 One merged, newest-`modified`-first list for the fronts: the provider transcripts of `GET /api/external-sessions`

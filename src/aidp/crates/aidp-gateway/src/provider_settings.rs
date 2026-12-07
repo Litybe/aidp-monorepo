@@ -104,6 +104,17 @@ fn read(app: &App, secrets_writable: bool) -> Result<Value, Failure> {
     render(app, &stored_config()?, secrets_writable)
 }
 
+/// The settings view of the stored config, as served to this machine; `None` when the config is invalid.
+pub fn current_view(app: &App) -> Option<ProviderSettingsView> {
+    Some(build_view(
+        &stored_config().ok()?,
+        &app.sessions.routing_status(),
+        &cached_provider_health(&app.sessions),
+        true,
+        &|_| false,
+    ))
+}
+
 fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result<Value, Failure> {
     to_value(&build_view(
         config,

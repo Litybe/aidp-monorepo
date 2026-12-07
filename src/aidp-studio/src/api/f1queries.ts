@@ -305,19 +305,21 @@ export interface ModelChoice {
   defaultEffort?: string
 }
 
-/** The effort picked first for `choice`: its default when it takes it, else its first, else none. */
-export function firstEffort(choice: ModelChoice | undefined): string {
-  if (!choice) return ''
-  if (choice.defaultEffort && choice.efforts.includes(choice.defaultEffort)) return choice.defaultEffort
-  return choice.efforts[0] ?? ''
+/** What a new session of a provider starts with (`GET /sessions/launch-defaults`); `defaultEffort` is the effort picked first. */
+export interface LaunchDefaults {
+  provider: string
+  models: ModelChoice[]
+  permissionModes: string[]
+  permissionMode: string
+  permissionNote?: string | null
+  tiers: string[]
 }
 
-/** The catalog of one provider (`GET /providers/:id/models`); off until a provider is named. */
-export function useProviderModels(providerId: string | undefined) {
+/** The daemon-resolved defaults of a new session; no `provider` asks for the configured default. */
+export function useLaunchDefaults(provider: string | undefined) {
   return useQuery({
-    queryKey: ['providers', providerId ?? '', 'models'] as const,
-    queryFn: ({ signal }) => apiGet<{ models: ModelChoice[] }>(`/providers/${encodeURIComponent(providerId ?? '')}/models`, signal),
-    enabled: Boolean(providerId),
+    queryKey: ['sessions', 'launch-defaults', provider ?? ''] as const,
+    queryFn: ({ signal }) => apiGet<LaunchDefaults>(`/sessions/launch-defaults${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, signal),
     ...NO_RETRY,
   })
 }

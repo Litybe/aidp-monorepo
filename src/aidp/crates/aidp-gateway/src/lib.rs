@@ -36,6 +36,7 @@ pub mod http;
 pub mod ids;
 pub mod inbox;
 pub mod issue_cost;
+pub mod launch_defaults;
 pub mod launch_gates;
 pub mod launcher;
 pub mod legacy_archive;

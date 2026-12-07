@@ -147,6 +147,10 @@ const QUERY_PROJECT_ID: &str = "projectId";
 const QUERY_PROJECT: &str = "project";
 const QUERY_PATH: &str = "path";
 const QUERY_TEXT: &str = "q";
+use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
+use crate::models::constants::launch_defaults::{
+    PROVIDERS_CONFIG_INVALID, QUERY_PROVIDER, SEGMENT_LAUNCH_DEFAULTS,
+};
 use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, QUERY_ORIGIN};
 const QUERY_FILE: &str = "file";
 const QUERY_PR: &str = "pr";
@@ -3477,6 +3481,31 @@ fn route(
             Reply::Json(HTTP_OK, json!(entries))
         }
 
+        (Method::Get, ["sessions", SEGMENT_LAUNCH_DEFAULTS]) => {
+            let Some(view) = crate::provider_settings::current_view(app) else {
+                return Ok(api_err(anyhow!(PROVIDERS_CONFIG_INVALID)));
+            };
+            let provider = crate::launch_defaults::pick(&view, qs(QUERY_PROVIDER).as_deref());
+            let models = provider
+                .and_then(|picked| {
+                    app.sessions
+                        .providers()
+                        .into_iter()
+                        .find(|p| p.id() == picked.id)
+                })
+                .map(|p| p.models())
+                .unwrap_or_default();
+            let mode = crate::general_settings::stored()["sessions"]["default_permission_mode"]
+                .as_str()
+                .unwrap_or(DEFAULT_PERMISSION_MODE)
+                .to_string();
+            Reply::Json(
+                HTTP_OK,
+                json!(crate::launch_defaults::resolve(
+                    &view, provider, models, &mode
+                )),
+            )
+        }
         (Method::Get, ["sessions", "unified"]) => {
             let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
                 .filter(|n| *n > 0)

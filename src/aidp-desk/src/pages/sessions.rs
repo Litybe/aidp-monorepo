@@ -360,7 +360,7 @@ struct Dlg {
     pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
 }
 
-/// One model of `GET /api/providers/:id/models`: the efforts it takes, the one picked first.
+/// One model of `GET /api/sessions/launch-defaults`: the efforts it takes, the one picked first.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct ModelChoice {
@@ -372,15 +372,11 @@ struct ModelChoice {
 
 impl ModelChoice {
     fn first_effort(&self) -> String {
-        self.default_effort
-            .clone()
-            .filter(|effort| self.efforts.contains(effort))
-            .or_else(|| self.efforts.first().cloned())
-            .unwrap_or_default()
+        self.default_effort.clone().unwrap_or_default()
     }
 }
 
-/// `GET /api/providers/:id/models`: what a new session of that provider may run on.
+/// `GET /api/sessions/launch-defaults?provider=`: what a new session of that provider may run on.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
 struct ModelList {
@@ -766,8 +762,8 @@ impl SessionsPage {
             Vec::new()
         } else {
             cx.get::<ModelList>(
-                &format!("providers/{}/models", d.provider),
-                &format!("/providers/{}/models", enc(&d.provider)),
+                &format!("sessions/launch-defaults/{}", d.provider),
+                &format!("/sessions/launch-defaults?provider={}", enc(&d.provider)),
             )
             .data
             .map(|list| list.models.clone())
