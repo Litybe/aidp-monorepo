@@ -10,7 +10,7 @@ import { appendText } from '../../components/useDictation'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
-import { Markdown } from '../issue/markdown'
+import { Markdown, renderInline } from '../issue/markdown'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
 import { useDaemonTerminals } from '../../api/terminals'
@@ -57,7 +57,7 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
 const Message = memo(function Message({ line }: { line: StreamLine }) {
   switch (line.kind) {
     case 'user':
-      return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{line.text}</li>
+      return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{renderInline(line.text)}</li>
     case 'text':
       return (
         <li className="max-w-[95%] rounded-card border border-line bg-card px-3 py-2">

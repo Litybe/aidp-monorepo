@@ -1,8 +1,6 @@
 //! Readability: sizes, line height and the calm palette of the graphical view.
 use super::Readability;
-use egui::{
-    pos2, Color32, CornerRadius, FontFamily, FontId, Margin, Rect, RichText, TextStyle, Ui,
-};
+use egui::{Color32, FontFamily, FontId, Margin, RichText, TextStyle, Ui};
 
 pub struct View {
     pub size: f32,
@@ -11,6 +9,7 @@ pub struct View {
     pub text: Color32,
     pub dim: Color32,
     pub card: Color32,
+    pub line: Color32,
     pub user: Color32,
     pub field: Color32,
     pub green: Color32,
@@ -49,6 +48,7 @@ impl View {
             } else {
                 c(0x24, 0x24, 0x28)
             },
+            line: c(0x40, 0x3F, 0x46),
             user: if soft {
                 c(0x36, 0x3A, 0x42)
             } else {
@@ -110,31 +110,44 @@ impl View {
             .line_height(Some(self.size * self.lh))
     }
 
-    /// A padded card with a colored left border.
+    /// A padded card with a thin border tinted by `bar`.
     pub fn card(&self, ui: &mut Ui, bar: Color32, fill: Color32, add: impl FnOnce(&mut Ui)) {
-        let out = egui::Frame::new()
+        egui::Frame::new()
             .fill(fill)
-            .corner_radius(8)
-            .inner_margin(Margin {
-                left: 16,
-                right: 14,
-                top: 10,
-                bottom: 10,
-            })
+            .stroke(egui::Stroke::new(1.0, bar.linear_multiply(0.6)))
+            .corner_radius(10)
+            .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 add(ui);
             });
-        let r = out.response.rect;
-        ui.painter().rect_filled(
-            Rect::from_min_max(r.min, pos2(r.min.x + 4.0, r.max.y)),
-            CornerRadius {
-                nw: 8,
-                sw: 8,
-                ne: 0,
-                se: 0,
-            },
-            bar,
-        );
+    }
+
+    /// A chat bubble capped at `frac` of the width, right-aligned when `right`.
+    pub fn bubble(
+        &self,
+        ui: &mut Ui,
+        right: bool,
+        frac: f32,
+        fill: Color32,
+        add: impl FnOnce(&mut Ui),
+    ) {
+        let w = ui.available_width() * frac;
+        let layout = if right {
+            egui::Layout::right_to_left(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Min)
+        };
+        ui.with_layout(layout, |ui| {
+            ui.set_max_width(w);
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, self.line))
+                .corner_radius(12)
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), add)
+                });
+        });
     }
 }
