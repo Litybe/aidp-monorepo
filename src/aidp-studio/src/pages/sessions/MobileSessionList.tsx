@@ -69,8 +69,7 @@ export function MobileSessionList() {
   const [project, setProject] = useState('')
   const items = useMemo(() => {
     const names = new Map((projects ?? []).map((p) => [p.id, p.name]))
-    const chats = (chatList ?? []).filter((session) => session.origin?.kind === 'studio-chat')
-    return buildSessionList(chats, sessions.data ?? [], names)
+    return buildSessionList(chatList ?? [], sessions.data ?? [], names)
   }, [chatList, sessions.data, projects])
   const projectOptions = useMemo(() => [...new Map(items.filter((item) => item.projectId).map((item) => [item.projectId, item.projectName])).entries()], [items])
   const inProject = items.filter((item) => !project || item.projectId === project)

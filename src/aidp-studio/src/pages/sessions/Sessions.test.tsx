@@ -125,14 +125,18 @@ describe('SessionsPage on a phone', () => {
     expect(screen.getByText('Aucune session terminée.')).toBeInTheDocument()
   })
 
-  it('shows studio conversations by status (30 newest plus running and waiting ones, deduplicated), project named from the projects list', async () => {
+  it('shows studio conversations by status (one unified list), project named from the projects list', async () => {
     const question = session({ id: 'c2', title: 'Question', status: 'running', projectId: 'p1', origin: { kind: 'studio-chat' }, pendingQuestion: { toolUseId: 't', questions: [] } })
     mockApi({
       'GET /remote-sessions': { body: [] },
       'GET /projects': { body: [project] },
-      'GET /sessions?limit=30': { body: [session({ id: 'c1', title: 'Finie', status: 'done', projectId: 'p1', origin: { kind: 'studio-chat' } }), question] },
-      'GET /sessions?status=running': { body: [question] },
-      'GET /sessions?status=waiting_user': { body: [session({ id: 'c3', title: 'Ancienne', status: 'waiting_user', projectId: 'p1', origin: { kind: 'studio-chat' } })] },
+      'GET /sessions/unified?origin=studio-chat': {
+        body: [
+          session({ id: 'c1', title: 'Finie', status: 'done', projectId: 'p1', origin: { kind: 'studio-chat' } }),
+          question,
+          session({ id: 'c3', title: 'Ancienne', status: 'waiting_user', projectId: 'p1', origin: { kind: 'studio-chat' } }),
+        ].map((chat) => ({ id: chat.id, origin: 'studio-chat', session: chat })),
+      },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
     expect(await screen.findByRole('link', { name: /Question/ })).toHaveTextContent('Pixelhood')
@@ -155,7 +159,7 @@ describe('SessionsPage on a phone', () => {
   it('keeps the desktop workspace, the 100-list and the terminals out of the phone list', async () => {
     mockApi({
       'GET /remote-sessions': { body: [] },
-      'GET /external-sessions': { body: [{ id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' }] },
+      'GET /sessions/unified?origin=external': { body: [{ id: 'c1', provider: 'claude', cwd: 'C:/p/Pixelhood', firstPrompt: 'Corriger le saut', modified: '2026-11-06T10:00:00Z' }] },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
     expect(await screen.findByText('Aucune session en cours.')).toBeInTheDocument()
@@ -238,7 +242,7 @@ describe('past provider sessions', () => {
   it('lists them by folder with a provider pill and resumes one through POST /terminals', async () => {
     const calls = mockApi({
       'GET /remote-sessions': { body: [] },
-      'GET /external-sessions': { body: past },
+      'GET /sessions/unified?origin=external': { body: past },
       'GET /terminals': { body: { items: [] } },
       'POST /terminals': { body: { ...term, id: 't2', providerSessionId: 'g1' } },
     })
@@ -262,7 +266,7 @@ describe('past provider sessions', () => {
   it('reuses a live terminal of that session instead of starting another', async () => {
     const calls = mockApi({
       'GET /remote-sessions': { body: [] },
-      'GET /external-sessions': { body: past },
+      'GET /sessions/unified?origin=external': { body: past },
       'GET /terminals': { body: { items: [term] } },
     })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
@@ -280,7 +284,7 @@ describe('past provider sessions', () => {
       firstPrompt: `Tâche ${i}`,
       modified: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
     }))
-    mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /external-sessions': { body: many }, 'GET /terminals': { body: { items: [] } } })
+    mockApi({ 'GET /remote-sessions': { body: [] }, 'GET /sessions/unified?origin=external': { body: many }, 'GET /terminals': { body: { items: [] } } })
     renderPage(SessionsPage, { pattern: '/sessions', url: '/sessions' })
     expect(await screen.findByText('100 sessions les plus récentes affichées')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Reprendre' })).toHaveLength(100)
@@ -293,7 +297,7 @@ describe('past provider sessions', () => {
   it('shows the error when the resume fails', async () => {
     mockApi({
       'GET /remote-sessions': { body: [] },
-      'GET /external-sessions': { body: past },
+      'GET /sessions/unified?origin=external': { body: past },
       'GET /terminals': { body: { items: [] } },
       'POST /terminals': { status: 500, body: { error: 'no provider' } },
     })
