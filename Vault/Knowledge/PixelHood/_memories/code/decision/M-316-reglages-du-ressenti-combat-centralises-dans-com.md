@@ -17,7 +17,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T10:42:32Z
-updated: 2026-12-02T10:42:32Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Réglages du ressenti combat centralisés dans CombatFeelSettings

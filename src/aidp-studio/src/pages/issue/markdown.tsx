@@ -3,9 +3,9 @@ import { Fragment, type ReactNode, useMemo } from 'react'
 /** Artefacts above this size are shown as plain text: a light renderer is for notes, not megabytes. */
 export const MARKDOWN_MAX_CHARS = 200_000
 
-const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g
+const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>`]+)/g
 
-/** Inline code, bold, italic and http(s) links. Nothing is injected as HTML. */
+/** Inline code, bold, italic and http(s) links (markdown or bare). Nothing is injected as HTML. */
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
@@ -23,6 +23,19 @@ export function renderInline(text: string): ReactNode[] {
         <a key={index} href={link[2]} target="_blank" rel="noreferrer noopener" className="text-accent underline">
           {link[1]}
         </a>
+      )
+    }
+    if (/^https?:\/\//.test(part)) {
+      let url = part
+      const unmatched = (close: string, open: string) => url.endsWith(close) && url.split(close).length > url.split(open).length
+      while (/[.,;:!?]$/.test(url) || unmatched(')', '(') || unmatched(']', '[')) url = url.slice(0, -1)
+      return (
+        <Fragment key={index}>
+          <a href={url} target="_blank" rel="noreferrer noopener" className="text-accent underline">
+            {url}
+          </a>
+          {part.slice(url.length)}
+        </Fragment>
       )
     }
     return <Fragment key={index}>{part}</Fragment>

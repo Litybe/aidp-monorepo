@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T14:17:08Z
-updated: 2026-12-01T14:17:08Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Sprite regenere : recalculer les rects et reimporter le .meta dans Unity

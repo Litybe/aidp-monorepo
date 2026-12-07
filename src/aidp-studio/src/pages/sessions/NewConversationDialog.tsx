@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { routes } from '../../api/actions'
-import { f1Keys, firstEffort, useGithubRepos, useProviderModels, useProviders } from '../../api/f1queries'
+import { f1Keys, useGithubRepos, useLaunchDefaults, useProviders } from '../../api/f1queries'
 import { queryKeys, useProjects, useProviderQuotas } from '../../api/queries'
 import { apiSend } from '../../api/send'
 import type { Project } from '../../api/types'
@@ -10,10 +10,9 @@ import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
 import { Pill } from '../../components/ui/Pill'
 import { minRemaining, percentLabel } from '../../lib/quotas'
-import { useGeneral } from '../settings/queries'
 import { Modal } from '../../components/run/Modal'
 import { BUTTON, BUTTON_PRIMARY, INPUT, SELECT } from '../../components/ui/classes'
-import { capabilitiesOf, MODE_LABELS, type PermissionMode } from './chatCapabilities'
+import { MODE_LABELS, type PermissionMode } from './chatCapabilities'
 import { openSessionInWorkspace } from './sessionMeta'
 
 /** A started session, or a queue entry (`status: "queued"`) when the project is busy. */
@@ -63,7 +62,6 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   const projects = useProjects()
   const providers = useProviders()
   const repos = useGithubRepos()
-  const general = useGeneral()
   const [projectId, setProjectId] = useState(last.projectId ?? '')
   // undefined until the user (or a remembered launch) picks: then hermes, when configured, is the start.
   const [providerId, setProviderId] = useState<string | undefined>(last.providerId)
@@ -81,30 +79,26 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
   // A repo already cloned by a failed launch is not cloned again on retry.
   const clonedRepo = useRef<{ repo: string; project: Project } | null>(null)
 
-  const usable = (providers.data?.providers ?? []).filter((provider) => provider.found)
+  const found = (providers.data?.providers ?? []).filter((provider) => provider.found)
+  const usable = found.filter((candidate) => candidate.sessionPickable)
   const hermes = usable.find((candidate) => candidate.id === 'hermes')
   const wantedProvider = providerId ?? hermes?.id ?? ''
   // Only an explicit, usable choice pins the launch; "Par défaut" leaves the routing to the daemon.
   const pickedProvider = usable.some((candidate) => candidate.id === wantedProvider) ? wantedProvider : ''
-  const provider = usable.find((candidate) => candidate.id === (pickedProvider || providers.data?.default))
+  const defaults = useLaunchDefaults(pickedProvider || undefined).data
+  const provider = found.find((candidate) => candidate.id === (defaults?.provider ?? pickedProvider))
   // A remembered project that no longer exists is dropped.
   const knownProjects = [...(projects.data ?? []).map((project) => project.id), ...(repos.data ?? []).filter((repo) => !repo.projectId).map((repo) => `g:${repo.nameWithOwner}`)]
   const projectValue = knownProjects.includes(projectId) ? projectId : ''
-  const caps = capabilitiesOf(provider?.runner)
-  // Bypass is never offered unless the runner has nothing else (hermes is always autonomous).
-  const modes = caps.modes.filter((value) => value !== 'bypass')
-  const offered = modes.length > 0 ? modes : caps.modes
-  const configuredMode = general.data?.effective.sessions?.default_permission_mode
-  const wantedMode = mode ?? (configuredMode === 'bypassPermissions' ? 'bypass' : (configuredMode as PermissionMode | undefined)) ?? 'auto'
-  const effectiveMode = offered.includes(wantedMode) ? wantedMode : (offered[0] ?? 'default')
-  const modelTiers = Object.keys(provider?.models ?? {})
-  const globalTiers = providers.data?.tiers ?? modelTiers
-  const tiers = modelTiers.length > 0 ? globalTiers.filter((value) => modelTiers.includes(value)) : globalTiers
+  const offered = (defaults?.permissionModes ?? []) as PermissionMode[]
+  const wantedMode = mode ?? defaults?.permissionMode
+  const effectiveMode = (wantedMode && offered.includes(wantedMode as PermissionMode) ? wantedMode : (defaults?.permissionMode ?? 'default')) as PermissionMode
+  const tiers = defaults?.tiers ?? []
   const quota = useProviderQuotas().data?.find((candidate) => candidate.provider === provider?.id)
   const lowest = minRemaining(quota)
-  const catalog = useProviderModels(provider?.id).data?.models ?? []
+  const catalog = defaults?.models ?? []
   const chosen = catalog.find((choice) => choice.id === model)
-  const chosenEffort = chosen?.efforts.includes(effort) ? effort : firstEffort(chosen)
+  const chosenEffort = chosen?.efforts.includes(effort) ? effort : (chosen?.defaultEffort ?? '')
 
   const start = useMutation({
     retry: false,
@@ -251,7 +245,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               value={chosen?.id ?? ''}
               onChange={(event) => {
                 setModel(event.target.value)
-                setEffort(firstEffort(catalog.find((choice) => choice.id === event.target.value)))
+                setEffort(catalog.find((choice) => choice.id === event.target.value)?.defaultEffort ?? '')
               }}
             >
               <option value="">Par défaut</option>
@@ -284,7 +278,7 @@ export default function NewConversationDialog({ onClose }: { onClose: () => void
               </option>
             ))}
           </select>
-          {caps.note ? <span className="text-amber-300">Note : {caps.note}.</span> : null}
+          {defaults?.permissionNote ? <span className="text-amber-300">Note : {defaults.permissionNote}.</span> : null}
         </label>
         <label className="block space-y-1 text-xs text-ink-muted">
           <span>Tâche</span>

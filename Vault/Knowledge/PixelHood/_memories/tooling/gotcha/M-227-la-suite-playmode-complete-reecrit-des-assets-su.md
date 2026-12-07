@@ -16,7 +16,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-28T12:57:16Z
-updated: 2026-11-28T12:57:16Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # La suite PlayMode complète réécrit des assets suivis

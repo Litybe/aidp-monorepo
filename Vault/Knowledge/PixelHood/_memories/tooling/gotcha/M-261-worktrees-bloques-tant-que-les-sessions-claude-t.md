@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T19:53:28Z
-updated: 2026-11-30T19:53:28Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Worktrees bloqués tant que les sessions Claude tournent

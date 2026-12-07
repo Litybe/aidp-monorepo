@@ -14,7 +14,7 @@ use crate::health::{cached_provider_health, invalidate_provider_probe};
 use crate::http::{shutdown_peer_allowed, App};
 use crate::models::constants::provider_settings::{
     DEFAULT_PREVIEW_ROLE, MASK, MESSAGE_BAD_SHAPE, SECTION_PROVIDERS, SEGMENT_COOLDOWN,
-    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, TIERS,
+    SEGMENT_PROVIDERS, SEGMENT_ROUTE_PREVIEW, SEGMENT_VOICE_SETUP, SESSION_PICKABLE, TIERS,
 };
 use crate::models::constants::settings::{EVENT_SETTINGS_CHANGED, SETTINGS_SEGMENT};
 use crate::models::enums::{ApiStatus, ProviderSettingsFailure};
@@ -104,6 +104,17 @@ fn read(app: &App, secrets_writable: bool) -> Result<Value, Failure> {
     render(app, &stored_config()?, secrets_writable)
 }
 
+/// The settings view of the stored config, as served to this machine; `None` when the config is invalid.
+pub fn current_view(app: &App) -> Option<ProviderSettingsView> {
+    Some(build_view(
+        &stored_config().ok()?,
+        &app.sessions.routing_status(),
+        &cached_provider_health(&app.sessions),
+        true,
+        &|_| false,
+    ))
+}
+
 fn render(app: &App, config: &ProvidersConfig, secrets_writable: bool) -> Result<Value, Failure> {
     to_value(&build_view(
         config,
@@ -172,6 +183,7 @@ fn provider_view(
     } = entry;
     let probe = health.iter().find(|row| row.id == id);
     let routing = status.iter().find(|row| row.provider == id);
+    let found = probe.is_some_and(|row| row.found);
     let cooldown_until = routing
         .and_then(|row| row.cooldown_until_ms)
         .and_then(chrono::DateTime::from_timestamp_millis)
@@ -201,7 +213,8 @@ fn provider_view(
             .collect(),
         unenforced_rules,
         on_subscription: routing.is_some_and(|row| row.on_subscription),
-        found: probe.is_some_and(|row| row.found),
+        found,
+        session_pickable: found && SESSION_PICKABLE.contains(&id),
         version: probe.filter(|_| local).and_then(|row| row.version.clone()),
         cooldown_until,
         unavailable_reason: routing.and_then(|row| row.unavailable.clone()),

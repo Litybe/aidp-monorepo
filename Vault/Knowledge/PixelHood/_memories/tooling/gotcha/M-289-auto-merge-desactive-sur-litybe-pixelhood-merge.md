@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T16:35:52Z
-updated: 2026-12-01T16:35:52Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Auto-merge désactivé sur Litybe/PixelHood : merge manuel après CI verte

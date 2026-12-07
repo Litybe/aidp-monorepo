@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-03T14:44:24Z
-updated: 2026-12-03T14:44:24Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Tiles forêt : majorité grass, stone en accent

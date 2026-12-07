@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-25T17:13:40Z
-updated: 2026-11-25T17:13:40Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Comparer les pixels d'une texture importée non lisible dans un test EditMode

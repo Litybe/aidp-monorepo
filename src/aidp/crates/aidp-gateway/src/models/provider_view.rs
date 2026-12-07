@@ -21,6 +21,8 @@ pub struct ProviderView {
     pub unenforced_rules: UnenforcedRules,
     pub on_subscription: bool,
     pub found: bool,
+    /// A session can be started on it: its id is in `SESSION_PICKABLE` and the CLI is found.
+    pub session_pickable: bool,
     pub version: Option<String>,
     pub cooldown_until: Option<String>,
     pub unavailable_reason: Option<String>,

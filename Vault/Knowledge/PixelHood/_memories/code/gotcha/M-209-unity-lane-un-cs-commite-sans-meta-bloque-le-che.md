@@ -15,7 +15,7 @@ refs:
 confidence: 0.85
 evidence: 1
 created: 2026-11-25T22:40:21Z
-updated: 2026-11-25T22:40:21Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # unity_lane : un .cs commité sans .meta bloque le checkout quand on ajoute ensuite ce .meta

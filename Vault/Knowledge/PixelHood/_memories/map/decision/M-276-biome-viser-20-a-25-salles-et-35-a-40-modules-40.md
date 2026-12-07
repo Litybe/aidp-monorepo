@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T14:04:39Z
-updated: 2026-12-01T14:04:39Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Biome : viser 20 à 25 salles et 35 à 40 modules (~40 min de jeu)

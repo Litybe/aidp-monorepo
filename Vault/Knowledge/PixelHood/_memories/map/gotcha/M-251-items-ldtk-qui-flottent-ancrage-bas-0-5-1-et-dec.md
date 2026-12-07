@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T16:43:33Z
-updated: 2026-11-30T16:43:33Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Items LDtk qui flottent : ancrage bas (0.5, 1) et décalage de 8 px

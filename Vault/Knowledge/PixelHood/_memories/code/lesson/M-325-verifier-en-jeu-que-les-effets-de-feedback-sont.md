@@ -16,7 +16,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T11:45:47Z
-updated: 2026-12-02T11:45:47Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Vérifier en jeu que les effets de feedback sont visibles

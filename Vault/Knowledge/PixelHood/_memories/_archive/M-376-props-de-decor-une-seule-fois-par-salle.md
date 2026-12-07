@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 2
 created: 2026-12-03T16:01:26Z
-updated: 2026-12-03T17:54:56Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Props de décor : une seule fois par salle

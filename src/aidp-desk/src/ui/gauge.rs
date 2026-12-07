@@ -2,7 +2,7 @@
 //! colour by threshold, reset countdown. Repaints once per countdown minute, never continuously.
 use super::Tone;
 use crate::api::types::{
-    DispatcherBudget, LiveWindow, ProviderQuota, ProviderQuotas, RateLimitSnapshot, RateLimitWindow,
+    DispatcherBudget, LiveWindow, ProviderQuotas, RateLimitSnapshot, RateLimitWindow, UsageLevel,
 };
 use crate::{format, theme};
 use egui::{pos2, vec2, Rect, RichText, Sense, Ui};
@@ -332,122 +332,40 @@ pub struct ProviderMini {
     pub tooltip: String,
 }
 
-fn provider_display_label(p: &ProviderQuota) -> String {
-    let low = p.provider.to_lowercase();
-    if low.contains("free") {
-        "Free LLM".into()
-    } else if p.runner == "gemini" || p.runner == "antigravity" || low.contains("gemini") {
-        if low == "gemini" || low == "antigravity" {
-            "Gemini".into()
-        } else {
-            p.provider.clone()
-        }
-    } else {
-        p.provider.clone()
+const ANTIGRAVITY: &str = "antigravity";
+
+fn mini_level(level: UsageLevel) -> Level {
+    match level {
+        UsageLevel::Ok => Level::Ok,
+        UsageLevel::Warn => Level::Warn,
+        UsageLevel::Critical => Level::Danger,
     }
 }
 
-/// Summarizes each configured provider quota for the compact status bar.
+/// One mini gauge per Antigravity window (5 h, 7 j), read from the daemon's aggregated subscription.
 pub fn summarize_provider_quotas(quotas: &ProviderQuotas, now_ms: f64) -> Vec<ProviderMini> {
-    let mut out = Vec::with_capacity(quotas.providers.len());
-    for p in &quotas.providers {
-        let label = provider_display_label(p);
-        let windows: Vec<_> = p.groups.iter().flat_map(|g| &g.windows).collect();
-        if !windows.is_empty() {
-            let min_rem = windows
-                .iter()
-                .map(|w| w.remaining_fraction)
-                .filter(|v| v.is_finite())
-                .fold(f64::INFINITY, f64::min);
-            let used = if min_rem.is_finite() {
-                (1.0 - min_rem).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let pct = (used * 100.0).round() as u32;
-            let level = if used >= 0.85 {
-                Level::Danger
-            } else if used >= 0.65 {
-                Level::Warn
-            } else {
-                Level::Ok
-            };
-            let mut tip_lines = Vec::with_capacity(windows.len() + 1);
-            tip_lines.push(format!("{} : {pct}% utilisé", p.provider));
-            for w in windows {
-                let w_used = ((1.0 - w.remaining_fraction).clamp(0.0, 1.0) * 100.0).round() as u32;
-                let reset = reset_label(w.reset_at.as_deref().and_then(reset_from_str), now_ms);
-                tip_lines.push(format!("{} ({}) : {w_used}% · {reset}", w.label, w.window));
-            }
-            out.push(ProviderMini {
-                label,
+    let Some(plan) = quotas
+        .subscriptions
+        .iter()
+        .find(|s| s.subscription == ANTIGRAVITY)
+    else {
+        return Vec::new();
+    };
+    [("5 h", &plan.five_hour), ("7 j", &plan.weekly)]
+        .into_iter()
+        .filter_map(|(suffix, window)| Some((suffix, window.as_ref()?)))
+        .map(|(suffix, window)| {
+            let pct = window.used_percent;
+            let reset = reset_label(window.resets_at.as_deref().and_then(reset_from_str), now_ms);
+            ProviderMini {
+                label: format!("Antigravity {suffix}"),
                 percent: Some(pct),
-                level,
+                level: mini_level(window.level),
                 text: format!("{pct}%"),
-                tooltip: tip_lines.join("\n"),
-            });
-            continue;
-        }
-        if let Some(u) = &p.usage {
-            let req_ratio = u
-                .request_cap
-                .filter(|c| *c > 0)
-                .map(|c| u.requests as f64 / c as f64);
-            let tok_ratio = u
-                .token_cap
-                .filter(|c| *c > 0)
-                .map(|c| u.tokens as f64 / c as f64);
-            let max_ratio = match (req_ratio, tok_ratio) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            };
-            let (percent, level) = match max_ratio {
-                Some(r) => {
-                    let c = r.clamp(0.0, 1.0);
-                    let lvl = if c >= 0.85 {
-                        Level::Danger
-                    } else if c >= 0.65 {
-                        Level::Warn
-                    } else {
-                        Level::Ok
-                    };
-                    (Some((c * 100.0).round() as u32), lvl)
-                }
-                None => (None, Level::Ok),
-            };
-            let req_s = format::int(u.requests as i64);
-            let tok_s = format::tokens(u.tokens as f64);
-            let text = match percent {
-                Some(pct) => format!("{pct}% · {tok_s}"),
-                None => format!("{req_s} req · {tok_s}"),
-            };
-            let mut tip = format!("{} ({}) : {req_s} req · {tok_s}", p.provider, u.period);
-            if let Some(rc) = u.request_cap {
-                tip.push_str(&format!("\nPlafond req : {}", format::int(rc as i64)));
+                tooltip: format!("{} ({}) : {pct}% · {reset}", window.label, window.window),
             }
-            if let Some(tc) = u.token_cap {
-                tip.push_str(&format!("\nPlafond tokens : {}", format::tokens(tc as f64)));
-            }
-            out.push(ProviderMini {
-                label,
-                percent,
-                level,
-                text,
-                tooltip: tip,
-            });
-            continue;
-        }
-        if let Some(e) = &p.error {
-            out.push(ProviderMini {
-                label,
-                percent: None,
-                level: Level::Unknown,
-                text: "\u{2014}".into(),
-                tooltip: format!("{} : {e}", p.provider),
-            });
-        }
-    }
-    out
+        })
+        .collect()
 }
 
 pub fn provider_mini(ui: &mut Ui, item: &ProviderMini) {
@@ -610,58 +528,36 @@ mod tests {
 
     #[test]
     fn provider_quotas_summary() {
-        use crate::api::types::{QuotaGroup, QuotaUsage, QuotaWindow};
+        use crate::api::types::SubscriptionQuota;
+        use aidp_api_types::SubscriptionWindow;
+        let window = |label: &str, used_percent: u32, level: UsageLevel| SubscriptionWindow {
+            label: label.into(),
+            window: "5h".into(),
+            used_percent,
+            level,
+            ..Default::default()
+        };
+        let plan = |subscription: &str| SubscriptionQuota {
+            subscription: subscription.into(),
+            five_hour: Some(window("Pro", 75, UsageLevel::Warn)),
+            weekly: Some(window("Flash", 90, UsageLevel::Critical)),
+            ..Default::default()
+        };
         let q = ProviderQuotas {
-            providers: vec![
-                ProviderQuota {
-                    provider: "antigravity".into(),
-                    runner: "antigravity".into(),
-                    groups: vec![QuotaGroup {
-                        name: "Gemini".into(),
-                        windows: vec![QuotaWindow {
-                            id: "g".into(),
-                            label: "Pro".into(),
-                            window: "5h".into(),
-                            remaining_fraction: 0.25,
-                            reset_at: None,
-                        }],
-                    }],
-                    ..Default::default()
-                },
-                ProviderQuota {
-                    provider: "free".into(),
-                    runner: "claude".into(),
-                    usage: Some(QuotaUsage {
-                        period: "month".into(),
-                        requests: 42,
-                        tokens: 1500,
-                        reset_at: None,
-                        request_cap: None,
-                        token_cap: None,
-                    }),
-                    ..Default::default()
-                },
-                ProviderQuota {
-                    provider: "broken".into(),
-                    runner: "gemini".into(),
-                    error: Some("no key".into()),
-                    ..Default::default()
-                },
-            ],
+            subscriptions: vec![plan("claude"), plan("antigravity")],
+            ..Default::default()
         };
         let s = summarize_provider_quotas(&q, NOW);
-        assert_eq!(s.len(), 3);
+        assert_eq!(s.len(), 2);
         assert_eq!(
             (s[0].label.as_str(), s[0].percent, s[0].level),
-            ("Gemini", Some(75), Level::Warn)
+            ("Antigravity 5 h", Some(75), Level::Warn)
         );
         assert_eq!(
-            (s[1].label.as_str(), s[1].percent, s[1].text.as_str()),
-            ("Free LLM", None, "42 req · 1,5 k tok")
+            (s[1].label.as_str(), s[1].percent, s[1].level),
+            ("Antigravity 7 j", Some(90), Level::Danger)
         );
-        assert_eq!(
-            (s[2].label.as_str(), s[2].percent, s[2].level),
-            ("broken", None, Level::Unknown)
-        );
+        assert!(s[0].tooltip.starts_with("Pro (5h) : 75% · "));
+        assert!(summarize_provider_quotas(&ProviderQuotas::default(), NOW).is_empty());
     }
 }

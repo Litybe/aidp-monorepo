@@ -75,19 +75,25 @@ export function useLastRateLimit(enabled: boolean) {
   })
 }
 
+const providerQuotasQuery = {
+  queryKey: ['usage', 'provider-quotas'] as const,
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    apiGet<ProviderQuotas>('/usage/provider-quotas', signal).catch((error: unknown): ProviderQuotas => {
+      if (error instanceof ApiError && error.status === 404) return { providers: [], subscriptions: [] }
+      throw error
+    }),
+  // eslint-disable-next-line no-restricted-syntax -- the daemon has no quota SSE event
+  refetchInterval: 60_000,
+}
+
 /** Provider quotas; an older daemon answers 404: no data. */
 export function useProviderQuotas() {
-  return useQuery({
-    queryKey: ['usage', 'provider-quotas'] as const,
-    queryFn: ({ signal }) =>
-      apiGet<ProviderQuotas>('/usage/provider-quotas', signal).catch((error: unknown): ProviderQuotas => {
-        if (error instanceof ApiError && error.status === 404) return { providers: [] }
-        throw error
-      }),
-    select: (data: ProviderQuotas) => data.providers,
-    // eslint-disable-next-line no-restricted-syntax -- the daemon has no quota SSE event
-    refetchInterval: 60_000,
-  })
+  return useQuery({ ...providerQuotasQuery, select: (data: ProviderQuotas) => data.providers })
+}
+
+/** Per-subscription quotas aggregated by the daemon; same request as `useProviderQuotas`. */
+export function useSubscriptionQuotas() {
+  return useQuery({ ...providerQuotasQuery, select: (data: ProviderQuotas) => data.subscriptions ?? [] })
 }
 
 /** Kinds that wait for a decision; a plain running session does not. */

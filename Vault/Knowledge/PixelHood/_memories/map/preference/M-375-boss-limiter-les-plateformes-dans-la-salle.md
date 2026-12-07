@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-03T16:01:25Z
-updated: 2026-12-03T16:01:25Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Boss : limiter les plateformes dans la salle

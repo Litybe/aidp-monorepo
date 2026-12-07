@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// A model a provider offers for a new session, with the efforts it accepts (empty: none).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelChoice {
     pub id: String,

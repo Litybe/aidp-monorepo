@@ -41,7 +41,7 @@ export function useDaemonTerminals() {
   })
 }
 
-/** A past CLI session of any provider (`GET /external-sessions`). */
+/** A past CLI session of any provider (`GET /sessions/unified?origin=external`). */
 export interface ProviderSession {
   id: string
   provider: string
@@ -54,7 +54,7 @@ export interface ProviderSession {
 export function useProviderSessions() {
   return useQuery({
     queryKey: ['external-sessions'] as const,
-    queryFn: ({ signal }) => apiGet<ProviderSession[]>('/external-sessions', signal),
+    queryFn: ({ signal }) => apiGet<ProviderSession[]>('/sessions/unified?origin=external', signal),
     retry: false,
   })
 }

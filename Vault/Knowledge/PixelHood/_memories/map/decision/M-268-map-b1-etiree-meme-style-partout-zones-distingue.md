@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T23:28:13Z
-updated: 2026-11-30T23:28:13Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Map B1 étirée : même style partout, zones distinguées par props

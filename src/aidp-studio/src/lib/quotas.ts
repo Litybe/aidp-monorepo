@@ -1,3 +1,4 @@
+import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import { formatCountdown, toResetMs } from './gauge'
 
 export interface QuotaWindow {
@@ -19,6 +20,7 @@ export interface ProviderQuota {
 
 export interface ProviderQuotas {
   providers: ProviderQuota[]
+  subscriptions: SubscriptionQuota[]
 }
 
 /** Lowest remaining fraction over every window of a provider; null when none is known. */

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-12T17:27:01Z
-updated: 2026-12-04T17:33:01Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Outils sur D:, travail Unity et vault sur le Dev Drive W:, rien sur C:

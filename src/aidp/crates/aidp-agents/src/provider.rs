@@ -11,7 +11,6 @@ use crate::models::external_session::ExternalSession;
 use crate::models::external_session_summary::ExternalSessionSummary;
 use crate::models::interactive_command::InteractiveCommand;
 use crate::models::interactive_request::InteractiveRequest;
-use crate::models::model_choice::ModelChoice;
 use crate::models::owned_session::OwnedSession;
 use crate::models::probe_command::ProbeCommand;
 use crate::models::provider_layout::ProviderLayout;
@@ -19,6 +18,7 @@ use crate::models::provider_quota::QuotaReport;
 use crate::models::token_usage::TokenUsage;
 use crate::models::voice_support::{VoiceSetupReport, VoiceSupport};
 use crate::routing::has_quota_marker;
+use aidp_api_types::ModelChoice;
 
 /// A backend able to run one agent and stream its events.
 pub trait AgentProvider: Send + Sync {

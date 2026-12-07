@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T15:12:47Z
-updated: 2026-11-30T15:12:47Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Débloquer Unity à la souris, sans attendre l'utilisateur

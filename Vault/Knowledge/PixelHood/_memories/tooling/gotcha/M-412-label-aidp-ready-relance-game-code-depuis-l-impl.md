@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-04T15:03:43Z
-updated: 2026-12-04T15:03:43Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Label aidp:ready relance game-code depuis l'implementation

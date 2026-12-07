@@ -1,7 +1,7 @@
 //! The models a provider offers: its entry's own catalog, else its built-in list and the models its entry maps.
 
-use crate::models::model_choice::ModelChoice;
 use crate::models::provider_entry::ProviderEntry;
+use aidp_api_types::ModelChoice;
 
 /// `base` followed by each choice of `extra` whose id is not already listed; a repeated id adds its efforts.
 pub fn merge_choices(base: Vec<ModelChoice>, extra: Vec<ModelChoice>) -> Vec<ModelChoice> {

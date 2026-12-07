@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 4
 created: 2026-11-30T10:11:50Z
-updated: 2026-11-30T17:09:51Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # La Veillée remplace le Campfire ; dossiers d'art v2 à v6 à ignorer

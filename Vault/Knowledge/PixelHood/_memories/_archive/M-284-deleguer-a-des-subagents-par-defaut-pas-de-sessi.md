@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T15:00:40Z
-updated: 2026-12-01T15:00:40Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Déléguer à des subagents par défaut, pas de session normale

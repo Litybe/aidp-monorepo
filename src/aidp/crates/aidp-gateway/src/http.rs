@@ -29,7 +29,7 @@ use crate::pr_detail_routes as prd;
 use crate::presets::Presets;
 use crate::projects::{Project, Projects};
 use crate::session_error::SessionError;
-use crate::sessions::{Origin, SessionManager, StartRequest};
+use crate::sessions::{Origin, SessionManager, SessionRecord, StartRequest};
 use crate::time::{now_iso, now_ms};
 use aidp_core::clock::{Clock, SystemClock};
 use aidp_core::process_runner::OsProcessRunner;
@@ -147,6 +147,11 @@ const QUERY_PROJECT_ID: &str = "projectId";
 const QUERY_PROJECT: &str = "project";
 const QUERY_PATH: &str = "path";
 const QUERY_TEXT: &str = "q";
+use crate::models::constants::general_settings::DEFAULT_PERMISSION_MODE;
+use crate::models::constants::launch_defaults::{
+    PROVIDERS_CONFIG_INVALID, QUERY_PROVIDER, SEGMENT_LAUNCH_DEFAULTS,
+};
+use crate::models::constants::unified_sessions::{DEFAULT_LIMIT, QUERY_ORIGIN};
 const QUERY_FILE: &str = "file";
 const QUERY_PR: &str = "pr";
 const QUERY_FROM: &str = "from";
@@ -771,14 +776,45 @@ fn cwd_in_registered_project(projects: &[Project], cwd: &str) -> bool {
         && projects.iter().any(|project| {
             let root = project.path.replace('\\', "/").to_lowercase();
             let root = root.trim_end_matches('/');
-            cwd == root || cwd.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+            cwd == root
+                || cwd
+                    .strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
 }
 
+/// The sessions the lists show: hidden ones are dropped before truncating to `want`.
+fn visible_sessions(
+    app: &App,
+    status: Option<SessionStatus>,
+    project_id: Option<&str>,
+    text: Option<&str>,
+    want: usize,
+) -> Vec<SessionRecord> {
+    let mut fetch = want;
+    loop {
+        let mut found = app.sessions.search(status, project_id, text, fetch);
+        let fetched = found.len();
+        found.retain(|record| {
+            record.cwd.is_empty()
+                || !crate::session_visibility::hidden_session_cwd(&record.cwd, &app.vault_root)
+        });
+        if found.len() >= want || fetched < fetch {
+            found.truncate(want);
+            return found;
+        }
+        fetch = fetch.saturating_mul(2);
+    }
+}
+
 /// Every interactive session the registered providers stored on this machine, per provider newest first.
-fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: &Path) -> Reply {
+fn listed_external_sessions(
+    sessions: &SessionManager,
+    vault: &Path,
+    state_dir: &Path,
+) -> Result<Vec<(String, aidp_agents::ExternalSessionSummary)>, ApiError> {
     if aidp_core::vault::home_dir().is_none() {
-        return api_err(ApiError {
+        return Err(ApiError {
             status: ApiStatus::Config,
             message: HOME_NOT_FOUND.to_string(),
         });
@@ -804,7 +840,14 @@ fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: 
         session.cwd.is_empty()
             || !crate::session_visibility::hidden_session_cwd(&session.cwd, vault)
     });
-    Reply::Json(HTTP_OK, tag_provider(listed))
+    Ok(listed)
+}
+
+fn list_all_claude_sessions(sessions: &SessionManager, vault: &Path, state_dir: &Path) -> Reply {
+    match listed_external_sessions(sessions, vault, state_dir) {
+        Ok(listed) => Reply::Json(HTTP_OK, tag_provider(listed)),
+        Err(error) => api_err(error),
+    }
 }
 
 /// The transcripts the registered providers recorded for a project path, per provider newest first.
@@ -3438,36 +3481,79 @@ fn route(
             Reply::Json(HTTP_OK, json!(entries))
         }
 
+        (Method::Get, ["sessions", SEGMENT_LAUNCH_DEFAULTS]) => {
+            let Some(view) = crate::provider_settings::current_view(app) else {
+                return Ok(api_err(anyhow!(PROVIDERS_CONFIG_INVALID)));
+            };
+            let provider = crate::launch_defaults::pick(&view, qs(QUERY_PROVIDER).as_deref());
+            let models = provider
+                .and_then(|picked| {
+                    app.sessions
+                        .providers()
+                        .into_iter()
+                        .find(|p| p.id() == picked.id)
+                })
+                .map(|p| p.models())
+                .unwrap_or_default();
+            let mode = crate::general_settings::stored()["sessions"]["default_permission_mode"]
+                .as_str()
+                .unwrap_or(DEFAULT_PERMISSION_MODE)
+                .to_string();
+            Reply::Json(
+                HTTP_OK,
+                json!(crate::launch_defaults::resolve(
+                    &view, provider, models, &mode
+                )),
+            )
+        }
+        (Method::Get, ["sessions", "unified"]) => {
+            let want = Some(qn(QUERY_LIMIT, DEFAULT_LIMIT))
+                .filter(|n| *n > 0)
+                .unwrap_or(DEFAULT_LIMIT);
+            let mut records = Vec::new();
+            for status in [
+                None,
+                Some(SessionStatus::Running),
+                Some(SessionStatus::WaitingUser),
+            ] {
+                for record in visible_sessions(app, status, None, None, want) {
+                    if !records
+                        .iter()
+                        .any(|known: &SessionRecord| known.id == record.id)
+                    {
+                        records.push(record);
+                    }
+                }
+            }
+            let files =
+                match listed_external_sessions(&app.sessions, &app.vault_root, &app.state_dir) {
+                    Ok(files) => files,
+                    Err(error) => return Ok(api_err(error)),
+                };
+            Reply::Json(
+                HTTP_OK,
+                json!(crate::unified_sessions::merge(
+                    files,
+                    records,
+                    qs(QUERY_ORIGIN).as_deref()
+                )),
+            )
+        }
         (Method::Get, ["sessions"]) => {
             let want = Some(qn(QUERY_LIMIT, 200)).filter(|n| *n > 0).unwrap_or(200);
-            let mut fetch = want;
-            // Hide before truncating: widen the fetch until `want` visible rows or the end.
-            let found = loop {
-                let mut found = app.sessions.search(
-                    qs(QUERY_STATUS)
-                        .map(|text| {
-                            SessionStatus::parse(&text)
-                                .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
-                        })
-                        .transpose()?,
-                    qs(QUERY_PROJECT_ID).as_deref(),
-                    qs(QUERY_TEXT).as_deref(),
-                    fetch,
-                );
-                let fetched = found.len();
-                found.retain(|record| {
-                    record.cwd.is_empty()
-                        || !crate::session_visibility::hidden_session_cwd(
-                            &record.cwd,
-                            &app.vault_root,
-                        )
-                });
-                if found.len() >= want || fetched < fetch {
-                    found.truncate(want);
-                    break found;
-                }
-                fetch = fetch.saturating_mul(2);
-            };
+            let status = qs(QUERY_STATUS)
+                .map(|text| {
+                    SessionStatus::parse(&text)
+                        .ok_or_else(|| anyhow!("{UNKNOWN_SESSION_STATUS}: {text}"))
+                })
+                .transpose()?;
+            let found = visible_sessions(
+                app,
+                status,
+                qs(QUERY_PROJECT_ID).as_deref(),
+                qs(QUERY_TEXT).as_deref(),
+                want,
+            );
             Reply::Json(HTTP_OK, json!(found))
         }
         (Method::Post, ["sessions"]) => {
@@ -3493,6 +3579,34 @@ fn route(
                 Reply::Json(HTTP_OK, json!(app.sessions.events(id)))
             }
         }
+        (Method::Get, ["sessions", id, "commands"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let registered_servers = app
+                    .sessions
+                    .mcp_configurations()
+                    .resolve(rec.mcp_config_id.as_deref())
+                    .ok()
+                    .flatten()
+                    .map(|c| c.servers.iter().map(|s| s.name.clone()).collect())
+                    .unwrap_or_default();
+                let home = aidp_core::vault::home_dir();
+                let local = crate::slash_commands::local_app_data();
+                let sources = crate::slash_commands::SlashCommandSources {
+                    cwd: std::path::Path::new(&rec.cwd),
+                    home: home.as_deref(),
+                    local_app_data: local.as_deref(),
+                    registered_servers,
+                };
+                let items = crate::slash_commands::collect(&app.sessions.events(id), &sources);
+                Reply::Json(
+                    HTTP_OK,
+                    serde_json::to_value(crate::models::slash_command_list::SlashCommandList {
+                        items,
+                    })?,
+                )
+            }
+        },
         (Method::Get, ["sessions", id, "stream"]) => {
             if app.sessions.get(id).is_none() {
                 err(HTTP_NOT_FOUND, SESSION_NOT_FOUND)
@@ -4010,9 +4124,11 @@ fn route(
                 },
                 None => Default::default(),
             };
+            let providers = crate::provider_quotas::provider_quotas(&config);
+            let subscriptions = crate::subscription_quotas::subscription_quotas(&providers);
             Reply::Json(
                 HTTP_OK,
-                json!({ "providers": crate::provider_quotas::provider_quotas(&config) }),
+                json!({ "providers": providers, "subscriptions": subscriptions }),
             )
         }
         (Method::Get, ["usage", "rate-limit"]) => Reply::Json(
