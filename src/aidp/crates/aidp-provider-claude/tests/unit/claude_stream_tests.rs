@@ -21,7 +21,8 @@ fn context_sums_input_and_cache_tokens_and_skips_sub_agents() {
         events(&[main, sub, json!({"type": "assistant", "message": {}})]),
         vec![AgentEvent::ContextUsage {
             tokens: 107,
-            model: Some("m".to_string())
+            model: Some("m".to_string()),
+            window: None
         }]
     );
 }

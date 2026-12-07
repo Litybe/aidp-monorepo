@@ -3,6 +3,8 @@
 //! The CLI contract (`hermes chat --oneshot --format stream-json`) comes from the official docs and
 //! is NOT yet verified against a real install; the fixtures are doc-derived.
 
+pub mod hermes_acp;
+pub mod hermes_acp_events;
 pub mod hermes_events;
 pub mod hermes_launch;
 pub mod hermes_program;

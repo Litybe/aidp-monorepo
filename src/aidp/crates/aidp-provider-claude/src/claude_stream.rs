@@ -228,6 +228,7 @@ fn context_event(message: &Value) -> Option<AgentEvent> {
             + token_count(usage, USAGE_CACHE_READ)
             + token_count(usage, USAGE_CACHE_CREATION),
         model: optional_text(inner, FIELD_MODEL),
+        window: None,
     })
 }
 
