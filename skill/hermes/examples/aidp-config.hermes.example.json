@@ -1,0 +1,28 @@
+{
+  "_comment": "Extrait de ~/.aidp/config.json : une entrée provider Hermes par profil worker, puis les règles de routage. Dupliquer le bloc pour -agy / -free (antigravity, freellm) et pour aidp-editor / aidp-art. `unenforced_rules: allow` est obligatoire : aidp-provider-hermes refuse sinon de lancer un AgentSpec avec allowed_tools/denied_* que la CLI Hermes n'applique pas elle-même ; ces règles sont tenues par aidp_guard.py et le filtrage MCP par profil.",
+  "providers": {
+    "hermes-ro-claude": {
+      "runner": "hermes",
+      "args": ["--profile=aidp-ro", "--provider", "anthropic"],
+      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5" },
+      "unenforced_rules": "allow"
+    },
+    "hermes-claude": {
+      "runner": "hermes",
+      "args": ["--profile=aidp-worktree", "--provider", "anthropic"],
+      "models": { "low": "claude-haiku-5-5", "medium": "claude-sonnet-5-5", "high": "claude-opus-5-5" },
+      "unenforced_rules": "allow"
+    }
+  },
+  "routing": {
+    "rules": [
+      { "name": "art-agy", "when": { "templates": ["art-produce", "art-fix", "art-review", "pixelart"], "stages": ["brief", "generate", "generate_pixellab", "animate", "fix", "review", "verify"] }, "use": ["hermes-art-agy", "hermes-art-claude", "agy", "claude"] },
+      { "name": "editor-unity", "when": { "templates": ["unity-test", "art-import", "map-test", "dev-unity", "fix-review-unity"], "stages": ["test", "import", "playtest"] }, "use": ["hermes-ed-claude", "hermes-ed-agy", "claude", "agy"] },
+      { "name": "mechanical-free", "when": { "stages": ["prepare", "verdict", "report"] }, "use": ["hermes-ro-free", "hermes-ro-claude", "free", "claude"] },
+      { "name": "agy-review-diagnose", "when": { "stages": ["review", "diagnose"] }, "use": ["hermes-ro-agy", "hermes-ro-claude", "agy", "claude"] },
+      { "name": "decisions", "when": { "roles": ["planner", "reviewer", "analyzer", "merge-reviewer"] }, "use": ["hermes-ro-claude", "hermes-ro-agy", "hermes-ro-free", "claude", "gemini", "free"] },
+      { "name": "heavy", "when": { "tiers": ["high", "fabulous"] }, "use": ["hermes-claude", "hermes-agy", "hermes-free", "claude", "gemini", "free"] },
+      { "name": "mechanical", "when": { "tiers": ["low"] }, "use": ["hermes-free", "hermes-agy", "hermes-claude", "free", "gemini", "claude"] }
+    ]
+  }
+}

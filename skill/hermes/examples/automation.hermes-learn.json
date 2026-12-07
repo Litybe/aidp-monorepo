@@ -1,0 +1,14 @@
+{
+  "id": "hermes-learn-on-flow-end",
+  "name": "Hermes self-improvement en fin de flow",
+  "description": "À chaque flow.ended (sauf aborted / flow-doctor) : rétrospective Hermes (profil aidp-ro) sur les artefacts Vault du ticket, patchs des skills partagées via skill_manage. Rapport : <vault>/Reports/hermes-learn/.",
+  "enabled": true,
+  "trigger": { "kind": "event", "on": ["flow.ended"] },
+  "action": {
+    "kind": "command",
+    "program": "python",
+    "args": ["D:\\AIDP\\skill\\hermes\\aidp_flow_learn.py"],
+    "cwd": "D:\\AIDP\\Vault",
+    "timeoutSeconds": 2700
+  }
+}
