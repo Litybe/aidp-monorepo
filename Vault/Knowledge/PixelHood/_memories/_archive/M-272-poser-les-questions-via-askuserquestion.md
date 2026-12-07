@@ -1,7 +1,7 @@
 ---
 id: M-272
 kind: preference
-status: active
+status: superseded
 route: tooling
 paths: []
 tags:

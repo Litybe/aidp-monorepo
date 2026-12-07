@@ -1,7 +1,7 @@
 ---
 id: M-64
 kind: preference
-status: active
+status: superseded
 route: code
 paths: []
 tags:
