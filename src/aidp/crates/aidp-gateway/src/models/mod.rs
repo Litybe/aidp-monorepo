@@ -352,6 +352,8 @@ pub mod session_record;
 pub mod setting_field;
 pub mod setting_issue;
 pub mod settings_changed_event;
+pub mod slash_command_item;
+pub mod slash_command_list;
 pub mod start_request;
 pub mod started_session;
 pub mod state_rebind_report;

@@ -6,8 +6,19 @@ use serde_json::{json, Value};
 pub struct Caps {
     pub commands: Vec<String>,
     pub mcp: Vec<(String, String)>,
+    /// Skills/commands/MCP from `GET /sessions/:id/commands`.
+    pub slash_items: Vec<SlashItem>,
     pub agents: Vec<String>,
     pub model: Option<String>,
+}
+
+/// One `/` completion entry; `kind` is `skill`, `command` or `mcp`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+pub struct SlashItem {
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -318,6 +329,7 @@ impl ToolCard {
     pub fn is_subagent(&self) -> bool {
         matches!(self.name.as_str(), "Agent" | "Task")
     }
+    #[cfg(test)]
     pub fn count_children(&self) -> usize {
         self.children
             .iter()

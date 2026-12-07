@@ -53,6 +53,7 @@ pub mod session_reject;
 pub mod session_resume;
 pub mod session_sql;
 pub mod skill_paths;
+pub mod slash_commands;
 pub mod slow_request;
 pub mod static_ui;
 pub mod task_isolation;
