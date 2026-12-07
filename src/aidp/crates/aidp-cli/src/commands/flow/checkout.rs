@@ -397,6 +397,9 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
     let workspace = ctx.workspace();
     let base = base_branch(ctx, &workspace)?;
     let current = current_branch(ctx, &workspace)?;
+    if force {
+        return detach_on_base(ctx, &workspace, &base, &current);
+    }
     if current.is_empty() || current == base {
         let pulled = pull_base(ctx, &workspace);
         return output(
@@ -421,6 +424,30 @@ fn restore_in(ctx: &Ctx, key: &str, force: bool) -> anyhow::Result<CommandOutput
     }
     switch_with(ctx, &workspace, &[GIT_SWITCH, &base], force)?;
     let pulled = pull_base(ctx, &workspace);
+    output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
+}
+
+/// A test checkout detaches on the fetched `origin/<base>`: another worktree (the interactive
+/// checkout) usually holds `<base>`, which `git switch <base>` refuses.
+fn detach_on_base(
+    ctx: &Ctx,
+    workspace: &Path,
+    base: &str,
+    current: &str,
+) -> anyhow::Result<CommandOutput> {
+    let pulled = git_succeeds(ctx, workspace, &[GIT_FETCH, ORIGIN_REMOTE, base]).unwrap_or(false);
+    let remote_base = format!("{ORIGIN_REMOTE}/{base}");
+    let target = if git_succeeds(ctx, workspace, &verify_args(&remote_base))? {
+        remote_base
+    } else {
+        base.to_string()
+    };
+    switch_with(
+        ctx,
+        workspace,
+        &[GIT_SWITCH, GIT_DETACH_FLAG, &target],
+        true,
+    )?;
     output(json!({ "restored": true, "from": current, "base": base, "pulled": pulled }))
 }
 

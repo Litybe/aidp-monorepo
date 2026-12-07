@@ -340,11 +340,49 @@ fn forced_checkout_discards_local_changes_but_keeps_the_editor_version() {
     assert!(
         matches!(restored.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
     );
-    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "");
     assert_eq!(
         std::fs::read_to_string(clone.dir.join("ProjectSettings/ProjectVersion.txt")).unwrap(),
         "m_EditorVersion: 6000.6.8f1"
     );
+}
+
+const BASE_BRANCH: &str = "main";
+const REMOTE_BASE: &str = "origin/main";
+const TEST_BRANCH: &str = "feat/GH-13";
+const TEST_KEY: &str = "GH-13";
+const INTERACTIVE_DIR: &str = "interactive";
+const MERGED_FILE: &str = "Assets/merged.txt";
+
+#[test]
+fn forced_restore_detaches_on_origin_base_held_by_another_worktree() {
+    let origin = repo(true);
+    let clone = clone_of(&origin);
+    git(&clone.dir, &["switch", "-c", TEST_BRANCH]);
+    let interactive = clone._root.path().join(INTERACTIVE_DIR);
+    git(
+        &clone.dir,
+        &[
+            "worktree",
+            "add",
+            &interactive.to_string_lossy(),
+            BASE_BRANCH,
+        ],
+    );
+    write(&origin.dir, MERGED_FILE, "merged on main");
+    git(&origin.dir, &["add", "."]);
+    git(&origin.dir, &["commit", "-m", "merged"]);
+
+    let restored = restore_in(&clone.ctx, TEST_KEY, true).unwrap();
+    assert!(
+        matches!(restored.payload, Payload::Text(ref text) if text.contains("\"restored\":true"))
+    );
+    assert_eq!(git(&clone.dir, &["branch", "--show-current"]), "");
+    assert_eq!(
+        git(&clone.dir, &["rev-parse", "HEAD"]),
+        git(&clone.dir, &["rev-parse", REMOTE_BASE])
+    );
+    assert!(clone.dir.join(MERGED_FILE).is_file());
 }
 
 const BUG_KEY: &str = "GH-7";
