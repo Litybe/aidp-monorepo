@@ -1189,6 +1189,18 @@ over median and MAD, the same threshold as `aidp cost anomaly`). Takes `from` an
 `status` is `insufficient_data` (with an empty `points`) below three tickets. A zero spread flags
 nothing.
 
+### `GET /api/usage/provider-quotas`
+
+Cached 60 s. Returns `{ providers, subscriptions }`. `providers` is one entry per quota source (a
+provider's `groups` of windows, `usage`, `error`, `fetchedAt`), one per account (Hermes profiles on the
+same `--provider` count once). `subscriptions` is the aggregate per plan, already computed: `claude` (from
+the subscription snapshot a report carries) and `antigravity` (every source whose runner or group name
+is `antigravity`, merged on the tightest window); a plan with no source is omitted. Each item is
+`{ subscription, fiveHour, weekly, error }`; `fiveHour` and `weekly` are `null` or
+`{ label, window, usedPercent, remainingFraction, resetsAt, level }` with `resetsAt` RFC 3339 or `null` and
+`level` one of `ok`, `warn` (used >= 0.65), `critical` (used >= 0.85). Window names are matched by
+substring (`5h`, `Gemini (5h)`; `weekly`, `7d`). `error` is set only when no window was read.
+
 ### `GET /api/usage/rate-limit`
 
 `?limit=` (default 200). Returns a **bare array** of rate-limit snapshots, newest first, each the

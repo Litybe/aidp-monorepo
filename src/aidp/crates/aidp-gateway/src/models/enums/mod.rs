@@ -138,6 +138,7 @@ pub use field_kind::FieldKind;
 pub mod provider_settings_failure;
 pub mod settings_failure;
 pub mod settings_section;
+pub mod usage_level;
 pub use force_target::ForceTarget;
 pub use provider_settings_failure::ProviderSettingsFailure;
 pub use settings_failure::SettingsFailure;

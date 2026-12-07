@@ -100,6 +100,7 @@ pub mod squad_prs;
 pub mod state_rebind;
 pub mod static_ui;
 pub mod store;
+pub mod subscription_quotas;
 pub mod swr_cache;
 pub mod sync;
 pub mod template;

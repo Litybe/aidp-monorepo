@@ -19,33 +19,27 @@ export interface ProviderQuota {
 
 export interface ProviderQuotas {
   providers: ProviderQuota[]
+  subscriptions: SubscriptionQuota[]
 }
 
-const isAntigravity = (quota: ProviderQuota) => quota.runner === 'antigravity' || quota.groups.some((group) => /antigravity/i.test(group.name))
-const isFree = (quota: ProviderQuota) => quota.provider.toLowerCase().includes('free')
+/** Level of a subscription window, as the daemon computes it. */
+export type UsageLevel = 'ok' | 'warn' | 'critical'
 
-/**
- * Quotas of the subscriptions only (Claude has its own gauges): every Antigravity entry merged into one with the
- * tightest window per kind (`5h`, `weekly`), then Free LLM. Window names differ per provider (`5h`, `Gemini (5h)`): match by substring.
- */
-export function subscriptionQuotas(quotas: ProviderQuota[]): ProviderQuota[] {
-  const agy = quotas.filter(isAntigravity)
-  const tightest = new Map<string, QuotaWindow>()
-  for (const window of agy.flatMap((quota) => quota.groups.flatMap((group) => group.windows))) {
-    const kind = /5\s?h/i.test(window.window) ? '5h' : 'weekly'
-    const best = tightest.get(kind)
-    if (!best || (window.remainingFraction ?? Infinity) < (best.remainingFraction ?? Infinity)) tightest.set(kind, window)
-  }
-  const out: ProviderQuota[] = []
-  const [first] = agy
-  if (first) {
-    const windows = [...tightest.entries()].map(([kind, window]) => ({ ...window, window: kind }))
-    out.push({ ...first, provider: 'antigravity', groups: windows.length > 0 ? [{ name: 'Antigravity', windows }] : [], usage: null, error: windows.length > 0 ? null : (agy.find((quota) => quota.error)?.error ?? null) })
-  }
-  const free = quotas.filter((quota) => isFree(quota) && !isAntigravity(quota))
-  const freeQuota = free.find((quota) => minRemaining(quota) !== null || quota.usage) ?? free[0]
-  if (freeQuota) out.push(freeQuota)
-  return out
+export interface SubscriptionWindow {
+  label: string
+  window: string
+  usedPercent: number
+  remainingFraction: number
+  resetsAt: string | null
+  level: UsageLevel
+}
+
+/** One plan aggregated by the daemon (`claude`, `antigravity`). */
+export interface SubscriptionQuota {
+  subscription: string
+  fiveHour: SubscriptionWindow | null
+  weekly: SubscriptionWindow | null
+  error: string | null
 }
 
 /** Lowest remaining fraction over every window of a provider; null when none is known. */
