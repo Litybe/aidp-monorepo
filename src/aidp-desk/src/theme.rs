@@ -230,6 +230,7 @@ pub fn apply(ctx: &Context) {
     ctx.set_visuals_of(egui::Theme::Light, v);
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(GAP, 6.0);
+        s.spacing.combo_height = 260.0;
         s.spacing.button_padding = egui::vec2(12.0, 5.0);
         s.spacing.interact_size = egui::vec2(36.0, BTN_H);
         s.spacing.menu_margin = egui::Margin::same(6);

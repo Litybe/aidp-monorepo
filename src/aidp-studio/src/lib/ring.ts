@@ -29,6 +29,10 @@ export class Ring<T> {
     return out
   }
 
+  last(): T | undefined {
+    return this.count > 0 ? this.items[(this.start + this.count - 1) % this.capacity] : undefined
+  }
+
   /** Replaces the newest item `match` accepts; false when none does. */
   replaceLast(match: (item: T) => boolean, next: (item: T) => T): boolean {
     for (let index = this.count - 1; index >= 0; index -= 1) {

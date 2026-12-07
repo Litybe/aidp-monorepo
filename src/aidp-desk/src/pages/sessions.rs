@@ -425,20 +425,40 @@ fn branch_ok(b: &str) -> bool {
     !b.is_empty() && !b.starts_with('-') && !b.contains("..") && !b.contains(char::is_whitespace)
 }
 
-/// Distinct known working folders: projects, worktrees, folders of listed sessions.
+fn norm_path(p: &str) -> String {
+    p.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// True for a daemon worktree (listed, or under a worktree folder) or a linked git worktree (`.git` is a file).
+fn is_worktree(p: &str, wts: &[String]) -> bool {
+    let n = norm_path(p);
+    wts.iter().any(|w| norm_path(w) == n)
+        || [
+            "/.aidp/worktrees/",
+            "/.aidp/branch-worktrees/",
+            "/.worktrees/",
+        ]
+        .iter()
+        .any(|m| format!("{n}/").contains(m))
+        || std::path::Path::new(p).join(".git").is_file()
+}
+
+/// Distinct known working folders: projects and folders of listed sessions, worktrees excluded.
 fn folders(cx: &mut Cx, sessions: &[ProviderSession]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     if let Some(p) = cx.get::<List<Project>>(keys::PROJECTS, "/projects").data {
         v.extend(p.0.iter().map(|p| p.path.clone()));
     }
-    if let Some(w) = cx.get::<List<Worktree>>(keys::WORKTREES, "/worktrees").data {
-        v.extend(w.0.iter().map(|w| w.path.clone()));
-    }
+    let wts: Vec<String> = cx
+        .get::<List<Worktree>>(keys::WORKTREES, "/worktrees")
+        .data
+        .map(|w| w.0.iter().map(|w| w.path.clone()).collect())
+        .unwrap_or_default();
     v.extend(sessions.iter().map(|s| s.cwd.clone()));
     let mut v: Vec<String> = v
         .iter()
         .map(|p| clean_cwd(p).to_string())
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && !is_worktree(p, &wts))
         .collect();
     v.sort();
     v.dedup();
@@ -780,6 +800,7 @@ impl SessionsPage {
         let esc = ui::modal(cx.ctx, "sessions_new", "Nouvelle session", |ui| {
             ui.label("Dossier de travail");
             egui::ComboBox::from_id_salt("sess_folder")
+                .height(260.0)
                 .selected_text("Dossiers connus…")
                 .width(380.0_f32.min(ui.available_width()))
                 .show_ui(ui, |ui| {
@@ -810,6 +831,7 @@ impl SessionsPage {
             ui.add_space(4.0);
             ui.label("Fournisseur");
             egui::ComboBox::from_id_salt("sess_provider")
+                .height(260.0)
                 .selected_text(if d.provider == AUTO {
                     "Auto"
                 } else {
@@ -832,6 +854,7 @@ impl SessionsPage {
                 ui.add_space(4.0);
                 ui.label("Modèle");
                 egui::ComboBox::from_id_salt("sess_model")
+                    .height(260.0)
                     .selected_text(if d.model.is_empty() {
                         "Par défaut"
                     } else {
@@ -860,6 +883,7 @@ impl SessionsPage {
                 if let Some(choice) = picked.as_ref().filter(|choice| !choice.efforts.is_empty()) {
                     ui.label("Effort");
                     egui::ComboBox::from_id_salt("sess_effort")
+                        .height(260.0)
                         .selected_text(&d.effort)
                         .show_ui(ui, |ui| {
                             for effort in &choice.efforts {
@@ -887,6 +911,7 @@ impl SessionsPage {
                     .unwrap_or_default();
                 ui.label("Branche de base");
                 egui::ComboBox::from_id_salt("sess_base")
+                    .height(260.0)
                     .selected_text(&d.base)
                     .width(380.0_f32.min(ui.available_width()))
                     .show_ui(ui, |ui| {
@@ -1026,6 +1051,15 @@ impl SessionsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktrees_are_filtered_from_known_folders() {
+        let wts = vec!["D:\\Game\\wt-a\\".to_string()];
+        assert!(is_worktree("d:/game/WT-A", &wts));
+        assert!(is_worktree("D:/game/.worktrees/x", &[]));
+        assert!(is_worktree("D:/game/.aidp/branch-worktrees/b", &[]));
+        assert!(!is_worktree("D:/nonexistent-aidp-test/game", &wts));
+    }
 
     #[test]
     fn a_studio_chat_opens_as_a_daemon_replay_not_a_pty_resume() {
