@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T19:00:36Z
-updated: 2026-12-01T19:00:36Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # FauxMur posé dans la Coupe : il masquait toute la zone, seule la salle secrète doit être couverte

@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-30T16:43:33Z
-updated: 2026-11-30T16:43:33Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # La Veillée remplace le campfire : ne pas utiliser les dossiers v2 à v6

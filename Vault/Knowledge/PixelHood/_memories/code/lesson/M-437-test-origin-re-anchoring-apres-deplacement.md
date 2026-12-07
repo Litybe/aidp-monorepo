@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-05T18:50:14Z
-updated: 2026-12-05T18:50:14Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Test _origin re-anchoring après déplacement

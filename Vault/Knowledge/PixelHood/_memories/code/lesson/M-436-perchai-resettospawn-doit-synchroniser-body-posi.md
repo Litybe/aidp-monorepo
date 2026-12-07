@@ -12,7 +12,7 @@ refs:
 confidence: 0.95
 evidence: 1
 created: 2026-12-05T18:50:13Z
-updated: 2026-12-05T18:50:13Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # PerchAi.ResetToSpawn doit synchroniser Body.position

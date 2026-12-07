@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-27T09:14:23Z
-updated: 2026-11-27T09:14:23Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # unity_lane.py verify ne teste que des commits : preuve de mutation via ref temporaire

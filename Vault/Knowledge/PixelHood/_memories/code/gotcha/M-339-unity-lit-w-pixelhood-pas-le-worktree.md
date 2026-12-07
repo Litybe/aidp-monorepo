@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T19:27:43Z
-updated: 2026-12-04T17:32:43Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Unity lit W:/PixelHood, pas le worktree

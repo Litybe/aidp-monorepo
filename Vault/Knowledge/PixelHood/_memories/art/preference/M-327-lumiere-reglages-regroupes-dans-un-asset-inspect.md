@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-02T13:22:54Z
-updated: 2026-12-02T13:22:54Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Lumière : réglages regroupés dans un asset Inspector

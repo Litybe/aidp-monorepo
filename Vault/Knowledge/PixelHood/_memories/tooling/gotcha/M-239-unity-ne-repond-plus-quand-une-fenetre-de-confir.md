@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-30T11:24:57Z
-updated: 2026-11-30T11:24:57Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Unity ne répond plus quand une fenêtre de confirmation bloque l'éditeur

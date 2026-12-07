@@ -15,7 +15,7 @@ refs:
 confidence: 0.6
 evidence: 1
 created: 2026-11-27T21:11:50Z
-updated: 2026-11-27T21:11:50Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Une suite de tests dans l'éditeur ouvert peut salir des assets suivis

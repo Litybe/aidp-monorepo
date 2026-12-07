@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T11:32:13Z
-updated: 2026-12-02T11:32:13Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Bloom : les matériaux émissifs des dégâts et projectiles bavent

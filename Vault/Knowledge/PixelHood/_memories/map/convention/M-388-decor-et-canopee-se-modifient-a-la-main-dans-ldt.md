@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-03T17:54:57Z
-updated: 2026-12-03T17:54:57Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Décor et canopée : se modifient à la main dans LDtk

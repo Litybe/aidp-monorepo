@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-03T19:37:20Z
-updated: 2026-12-03T19:37:20Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Cime d'arbre : tiles plus grandes et plusieurs variantes

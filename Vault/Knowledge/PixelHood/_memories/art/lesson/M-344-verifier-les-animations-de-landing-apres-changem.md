@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T23:29:36Z
-updated: 2026-12-02T23:29:36Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Vérifier les animations de landing après changement de couleurs du player

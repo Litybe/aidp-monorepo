@@ -12,7 +12,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T18:35:15Z
-updated: 2026-12-01T18:35:15Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Une branche déjà prise par un worktree ne peut pas être checkout dans le dépôt principal

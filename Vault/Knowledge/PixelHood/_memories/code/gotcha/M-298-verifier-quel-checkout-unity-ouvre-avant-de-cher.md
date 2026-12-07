@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T19:32:18Z
-updated: 2026-12-01T19:32:18Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Vérifier quel checkout Unity ouvre avant de chercher un diff

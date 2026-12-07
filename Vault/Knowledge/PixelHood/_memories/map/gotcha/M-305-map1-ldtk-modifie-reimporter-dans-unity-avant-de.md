@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T22:07:55Z
-updated: 2026-12-01T22:07:55Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Map1.ldtk modifié : réimporter dans Unity avant de jouer

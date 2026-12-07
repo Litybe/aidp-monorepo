@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 2
 created: 2026-11-30T23:28:12Z
-updated: 2026-12-01T09:30:33Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Déléguer avec des sous-agents, pas des sessions

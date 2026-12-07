@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T18:35:15Z
-updated: 2026-12-01T18:35:15Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Avant de demander un test Unity, vérifier que le dépôt ouvert est sur le commit testé

@@ -12,7 +12,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-01T19:32:17Z
-updated: 2026-12-01T19:32:17Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Lancer des sub-agents, pas des sessions

@@ -11,7 +11,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-09T20:05:04Z
-updated: 2026-12-04T17:32:36Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Unity MCP peut cibler le checkout principal W:/PixelHood, pas le worktree

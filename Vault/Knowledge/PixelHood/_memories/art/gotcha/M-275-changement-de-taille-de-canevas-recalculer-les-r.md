@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-01T13:09:23Z
-updated: 2026-12-01T13:09:23Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Changement de taille de canevas : recalculer les rects du .meta Unity

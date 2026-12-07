@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T11:45:46Z
-updated: 2026-12-02T11:45:46Z
+updated: 2026-12-06T20:41:34Z
 ---
 
 # Les tests en Play peuvent laisser timeScale à 0
