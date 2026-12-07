@@ -12,6 +12,7 @@ import type {
   RunDetail,
   RunFile,
   SessionInfo,
+  SlashCommandItem,
   Ticket,
   TicketCost,
   TicketDetail,
@@ -111,6 +112,20 @@ export function useSession(id: string | null) {
     queryKey: f1Keys.session(id ?? ''),
     queryFn: ({ signal }) => apiGet<SessionInfo>(`/sessions/${encodeURIComponent(id ?? '')}`, signal),
     enabled: id !== null,
+    ...NO_RETRY,
+  })
+}
+
+/** The `/` commands of a session; an error or a 404 settles on an empty list. */
+export function useSessionCommands(id: string) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'commands'] as const,
+    queryFn: ({ signal }) =>
+      apiGet<{ items: SlashCommandItem[] }>(`/sessions/${encodeURIComponent(id)}/commands`, signal).then(
+        (r) => r.items,
+        (): SlashCommandItem[] => [],
+      ),
+    staleTime: 60_000,
     ...NO_RETRY,
   })
 }
