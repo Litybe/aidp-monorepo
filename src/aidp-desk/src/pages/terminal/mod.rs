@@ -413,7 +413,7 @@ impl TerminalPage {
             rename: None,
             confirm_close: None,
             embedded: false,
-            providers: provider::list(),
+            providers: provider::fallback(),
             provider: "claude".into(),
             model: None,
             effort: None,
@@ -496,6 +496,12 @@ impl TerminalPage {
     /// Background tick: polls pending worktrees and PTY state even when the tab is hidden.
     pub fn tick(&mut self, cx: &mut Cx) {
         self.last_client = Some(cx.client.clone());
+        if let Some(v) = cx
+            .get::<ProvidersView>(&keys::settings("providers"), "/settings/providers")
+            .data
+        {
+            self.providers = provider::from_view(&v);
+        }
         self.refresh_prefs(cx);
         if self.inited || !self.tabs.is_empty() {
             self.poll(cx);
@@ -816,7 +822,7 @@ impl TerminalPage {
     pub fn provider_choices(&self) -> Vec<(String, bool)> {
         self.providers
             .iter()
-            .map(|p| (p.id.clone(), p.found()))
+            .map(|p| (p.id.clone(), p.found))
             .collect()
     }
 
@@ -990,10 +996,7 @@ impl TerminalPage {
                 } else {
                     &t.saved.provider
                 };
-                let claude = self
-                    .providers
-                    .iter()
-                    .any(|p| p.id == id && p.runner == provider::Runner::Claude);
+                let claude = self.providers.iter().any(|p| p.id == id && p.claude);
                 session_body(&t.saved, if claude { &self.cfg.claude_args } else { "" })
             } else {
                 serde_json::json!({

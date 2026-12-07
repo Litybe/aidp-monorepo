@@ -6,8 +6,8 @@ use super::constants::provider_config::MISSING_ENV_SOURCE;
 use super::enums::agent_error::AgentError;
 use super::enums::provider_runner::ProviderRunner;
 use super::enums::unenforced_rules::UnenforcedRules;
-use super::model_choice::ModelChoice;
 use super::model_price::ModelPrice;
+use aidp_api_types::ModelChoice;
 
 /// Per-provider settings: executable, fixed args, tier-to-model mapping and, for an alias of a
 /// built-in runner, the runner and the environment its sessions get.

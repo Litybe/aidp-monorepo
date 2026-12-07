@@ -1,6 +1,7 @@
 import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { isNotFound } from './actions'
+import type { LaunchDefaults } from './generated/LaunchDefaults'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
 import type {
@@ -298,6 +299,7 @@ export interface ProviderOption {
   runner: string | null
   models: Record<string, string>
   found: boolean
+  sessionPickable: boolean
   cooldownUntil: string | null
   unavailableReason: string | null
 }
@@ -311,40 +313,22 @@ export function useProviders() {
   })
 }
 
-/** A model a provider offers for a new session, with the efforts it takes (empty: none). */
-export interface ModelChoice {
-  id: string
-  label: string
-  efforts: string[]
-  defaultEffort?: string
-}
-
-/** The effort picked first for `choice`: its default when it takes it, else its first, else none. */
-export function firstEffort(choice: ModelChoice | undefined): string {
-  if (!choice) return ''
-  if (choice.defaultEffort && choice.efforts.includes(choice.defaultEffort)) return choice.defaultEffort
-  return choice.efforts[0] ?? ''
-}
-
-/** The catalog of one provider (`GET /providers/:id/models`); off until a provider is named. */
-export function useProviderModels(providerId: string | undefined) {
+/** The daemon-resolved defaults of a new session; no `provider` asks for the configured default. */
+export function useLaunchDefaults(provider: string | undefined) {
   return useQuery({
-    queryKey: ['providers', providerId ?? '', 'models'] as const,
-    queryFn: ({ signal }) => apiGet<{ models: ModelChoice[] }>(`/providers/${encodeURIComponent(providerId ?? '')}/models`, signal),
-    enabled: Boolean(providerId),
+    queryKey: ['sessions', 'launch-defaults', provider ?? ''] as const,
+    queryFn: ({ signal }) => apiGet<LaunchDefaults>(`/sessions/launch-defaults${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`, signal),
     ...NO_RETRY,
   })
 }
 
-/** The 30 newest daemon sessions plus every running or waiting one (all origins); the page keeps the `studio-chat` ones. */
+/** The `studio-chat` daemon sessions: the 30 newest plus every running or waiting one (`GET /sessions/unified?origin=studio-chat`). */
 export function useChatSessions() {
   return useQuery({
     queryKey: [...queryKeys.sessions, 'list'] as const,
     queryFn: async ({ signal }) => {
-      const lists = await Promise.all(
-        ['/sessions?limit=30', '/sessions?status=running', '/sessions?status=waiting_user'].map((path) => apiGet<SessionInfo[]>(path, signal)),
-      )
-      return [...new Map(lists.flat().map((session) => [session.id, session])).values()]
+      const rows = await apiGet<{ session?: SessionInfo }[]>('/sessions/unified?origin=studio-chat', signal)
+      return rows.flatMap((row) => (row.session ? [row.session] : []))
     },
     ...NO_RETRY,
   })

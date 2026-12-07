@@ -68,9 +68,12 @@ pub mod mcp_configuration;
 pub mod model_service;
 pub mod provider_models;
 pub mod provider_settings;
+pub mod subscription_quotas;
 
 pub mod flow_manual;
+pub mod launch_defaults;
 pub mod run_event;
 pub mod settings;
 pub mod swr_cache;
 pub mod ticket_force;
+pub mod unified_sessions;

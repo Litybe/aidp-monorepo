@@ -49,3 +49,15 @@ pub const MESSAGE_DUPLICATE_ENV: &str = "duplicate variable";
 pub const MESSAGE_UNENFORCED_RULES: &str = "must be refuse or allow";
 pub const MESSAGE_COOLDOWN: &str = "must be 0 or more";
 pub const MESSAGE_BAD_CONDITION: &str = "unknown or malformed condition";
+/// Provider ids a session can be started on; any other entry serves the flows only.
+pub const SESSION_PICKABLE: [&str; 9] = [
+    "auto",
+    "claude",
+    "agy",
+    "free",
+    "gemini",
+    "hermes",
+    "hermes-agy",
+    "hermes-claude",
+    "hermes-free",
+];

@@ -15,7 +15,6 @@ pub mod interactive_command;
 pub mod interactive_request;
 pub mod mcp_configuration;
 pub mod mcp_server_config;
-pub mod model_choice;
 pub mod model_price;
 pub mod owned_session;
 pub mod probe_command;

@@ -400,6 +400,7 @@ pub struct StartArgs<'a> {
     pub provider: &'a str,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    pub permission_mode: &'a str,
     pub resume: Option<&'a str>,
     pub title: &'a str,
 }
@@ -411,7 +412,7 @@ pub fn start_body(a: &StartArgs) -> Value {
         "prompt": a.prompt,
         "origin": { "kind": "studio-chat" },
         "autoClose": false,
-        "permissionMode": "default",
+        "permissionMode": a.permission_mode,
         "workspace": { "kind": "path", "path": a.cwd },
     });
     let o = b.as_object_mut().expect("object");
@@ -544,9 +545,11 @@ mod tests {
             provider: "",
             model: Some("m"),
             effort: None,
+            permission_mode: "plan",
             resume: Some("abc"),
             title: "",
         });
+        assert_eq!(b["permissionMode"], json!("plan"));
         assert_eq!(b["external"], json!(true));
         assert_eq!(b["resumeFrom"], json!("abc"));
         assert!(b.get("provider").is_none() && b.get("effort").is_none());

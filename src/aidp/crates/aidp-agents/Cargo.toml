@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+aidp-api-types = { path = "../aidp-api-types" }
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -7,7 +7,7 @@
 //! - port traits: each port trait is declared once and implemented at least twice
 //! - ureq: outbound HTTP never goes through a ureq free function
 //! - provider isolation: the gateway reaches the Claude provider crate only from an allowlist
-//! - agents leaf: `aidp-agents` depends on no other workspace crate
+//! - agents leaf: `aidp-agents` depends on no other workspace crate but the serde-only `aidp-api-types`
 
 use regex::Regex;
 use std::fs;
@@ -38,6 +38,9 @@ const RULE_AGENTS_LEAF: &str = "agents-leaf";
 
 const AGENTS_MANIFEST: &str = "crates/aidp-agents/Cargo.toml";
 const WORKSPACE_CRATE_PREFIX: &str = "aidp-";
+const AGENTS_LEAF_ALLOWED: &[&str] = &["aidp-api-types"];
+/// Sources that read the Studio checkout on purpose: the generated TypeScript bindings test.
+const BOUNDARY_ALLOWLIST: &[&str] = &["crates/aidp-api-types/tests/unit/ts_bindings_tests.rs"];
 
 const PROVIDER_FENCED_DIRS: &[&str] = &["crates/aidp-gateway/src", "crates/aidp-cli/src"];
 const PROVIDER_CRATES: &[&str] = &[
@@ -248,7 +251,12 @@ fn boundary_rule(root: &Path, sources: &[SourceFile]) -> Vec<String> {
     let file_relative = Regex::new(FILE_RELATIVE_PATTERN).unwrap();
     let crate_relative = Regex::new(CRATE_RELATIVE_PATTERN).unwrap();
     let mut violations = Vec::new();
-    for source in sources.iter().filter(|source| under(source, CRATES_DIR)) {
+    for source in sources.iter().filter(|source| {
+        under(source, CRATES_DIR)
+            && !BOUNDARY_ALLOWLIST
+                .iter()
+                .any(|allowed| source.relative == Path::new(allowed))
+    }) {
         let file = root.join(&source.relative);
         let file_dir = file.parent().expect("file directory").to_path_buf();
         let crate_name = source
@@ -484,6 +492,11 @@ fn agents_leaf_rule(manifest: &str) -> Vec<String> {
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with(WORKSPACE_CRATE_PREFIX) && line.contains('='))
+        .filter(|line| {
+            !AGENTS_LEAF_ALLOWED
+                .iter()
+                .any(|allowed| line.starts_with(allowed))
+        })
         .map(|line| violation_line(RULE_AGENTS_LEAF, line.to_string()))
         .collect()
 }
@@ -673,4 +686,5 @@ fn agents_leaf_rule_reports_a_workspace_dependency() {
         vec!["[agents-leaf] aidp-core = { path = \"../aidp-core\" }".to_string()]
     );
     assert!(agents_leaf_rule("[dependencies]\nserde.workspace = true\n").is_empty());
+    assert!(agents_leaf_rule("aidp-api-types = { path = \"../aidp-api-types\" }\n").is_empty());
 }

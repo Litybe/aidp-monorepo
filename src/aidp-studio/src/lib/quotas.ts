@@ -1,3 +1,4 @@
+import type { SubscriptionQuota } from '../api/generated/SubscriptionQuota'
 import { formatCountdown, toResetMs } from './gauge'
 
 export interface QuotaWindow {
@@ -19,36 +20,7 @@ export interface ProviderQuota {
 
 export interface ProviderQuotas {
   providers: ProviderQuota[]
-}
-
-/** Providers a new session may use; other `hermes-*` profiles (ro/ed/art) are flow-only. */
-export const SESSION_PROVIDERS = new Set(['auto', 'claude', 'agy', 'free', 'gemini', 'hermes', 'hermes-agy', 'hermes-claude', 'hermes-free'])
-
-const isAntigravity = (quota: ProviderQuota) => quota.runner === 'antigravity' || quota.groups.some((group) => /antigravity/i.test(group.name))
-const isFree = (quota: ProviderQuota) => quota.provider.toLowerCase().includes('free')
-
-/**
- * Quotas of the subscriptions only (Claude has its own gauges): every Antigravity entry merged into one with the
- * tightest window per kind (`5h`, `weekly`), then Free LLM. Window names differ per provider (`5h`, `Gemini (5h)`): match by substring.
- */
-export function subscriptionQuotas(quotas: ProviderQuota[]): ProviderQuota[] {
-  const agy = quotas.filter(isAntigravity)
-  const tightest = new Map<string, QuotaWindow>()
-  for (const window of agy.flatMap((quota) => quota.groups.flatMap((group) => group.windows))) {
-    const kind = /5\s?h/i.test(window.window) ? '5h' : 'weekly'
-    const best = tightest.get(kind)
-    if (!best || (window.remainingFraction ?? Infinity) < (best.remainingFraction ?? Infinity)) tightest.set(kind, window)
-  }
-  const out: ProviderQuota[] = []
-  const [first] = agy
-  if (first) {
-    const windows = [...tightest.entries()].map(([kind, window]) => ({ ...window, window: kind }))
-    out.push({ ...first, provider: 'antigravity', groups: windows.length > 0 ? [{ name: 'Antigravity', windows }] : [], usage: null, error: windows.length > 0 ? null : (agy.find((quota) => quota.error)?.error ?? null) })
-  }
-  const free = quotas.filter((quota) => isFree(quota) && !isAntigravity(quota))
-  const freeQuota = free.find((quota) => minRemaining(quota) !== null || quota.usage) ?? free[0]
-  if (freeQuota) out.push(freeQuota)
-  return out
+  subscriptions: SubscriptionQuota[]
 }
 
 /** Lowest remaining fraction over every window of a provider; null when none is known. */
