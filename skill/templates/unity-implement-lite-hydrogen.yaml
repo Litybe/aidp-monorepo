@@ -1,7 +1,7 @@
 version: 5
 id: unity-implement-lite-hydrogen
 description: >
-  Benchmark variant (orchestrator Gemini 4 hydrogen): provider `hermes-agy`, tier `low`.
+  Benchmark variant (orchestrator Gemini 4 hydrogen): provider `hermes-agy`, tier `medium`.
   Experimental single-stage variant of `unity-implement`, run by a Hermes provider: one `executor` stage
   orchestrates everything (Hermes routes its sub-agents) (read the demand, check the environment, plan in its head,
   repro test on the bug track, code, EditMode tests, unity_lane verify, draft
@@ -25,7 +25,7 @@ settings:
 stages:
   - name: executor
     agent: unity-issue-implementer
-    model: low
+    model: medium
     provider: hermes-agy
     effort: medium
     scope: { mode: repo_wide }
