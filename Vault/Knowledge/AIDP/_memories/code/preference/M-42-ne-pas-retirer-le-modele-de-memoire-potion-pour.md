@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-11T21:15:25Z
-updated: 2026-11-11T21:15:25Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Ne pas retirer le modèle de mémoire « potion » pour réduire la RAM

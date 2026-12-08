@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-12-03T16:06:26Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Canevas : constat de taille seulement au-delà de +30 % (largeur ou hauteur)

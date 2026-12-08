@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-02T16:41:18Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Claude Code via FreeLLMAPI : ANTHROPIC_AUTH_TOKEN, pas ANTHROPIC_API_KEY

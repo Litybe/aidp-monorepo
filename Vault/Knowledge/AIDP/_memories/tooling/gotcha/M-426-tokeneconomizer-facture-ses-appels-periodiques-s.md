@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 2
 created: 2026-12-05T10:55:04Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # TokenEconomizer facture ses appels périodiques sur le modèle Hermes par défaut

@@ -16,7 +16,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T14:37:25Z
-updated: 2026-11-12T14:37:25Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # dispatcher.bug_slots : voie bug séparée des slots dev

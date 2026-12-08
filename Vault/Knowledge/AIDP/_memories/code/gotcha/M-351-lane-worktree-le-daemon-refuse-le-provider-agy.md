@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 2
 created: 2026-12-03T10:01:44Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Lane worktree : le daemon refuse le provider agy

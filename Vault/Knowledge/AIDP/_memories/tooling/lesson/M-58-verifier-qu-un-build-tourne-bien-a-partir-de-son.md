@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T17:24:59Z
-updated: 2026-11-12T17:24:59Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Vérifier qu'un build tourne bien à partir de son commit, pas seulement par l'heure

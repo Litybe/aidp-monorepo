@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T15:27:25Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Après merge du skill, relancer bootstrap.ps1 pour que unity-focus existe

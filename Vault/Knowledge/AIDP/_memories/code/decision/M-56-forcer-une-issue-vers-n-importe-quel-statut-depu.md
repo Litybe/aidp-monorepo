@@ -11,9 +11,9 @@ tags:
 refs:
 - session:8a002c55-a78f-4d7d-9097-370a88b53cda
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-12T17:24:53Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Forcer une issue vers n'importe quel statut depuis le board

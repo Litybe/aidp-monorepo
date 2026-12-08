@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T21:01:24Z
-updated: 2026-11-12T21:01:24Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Target dir Rust partagé : rebuilds fréquents et builds à froid très longs

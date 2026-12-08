@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T14:53:45Z
-updated: 2026-11-12T14:53:45Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Binaire aidp et skill à installer ensemble (skill_compat)

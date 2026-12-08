@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-11T21:15:27Z
-updated: 2026-11-11T21:15:27Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Charger les données à la demande et les requêter depuis SQLite
