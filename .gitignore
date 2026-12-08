@@ -28,3 +28,7 @@ Vault/Pipelines/
 !src/aidp/crates/*/src/bin/
 skill/art/pixellab-aidp/scripts/exhausted.json
 __pycache__/
+
+.claude\worktrees\*
+.aidp
+.worktrees
