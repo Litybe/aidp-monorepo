@@ -7,7 +7,7 @@ the original working agent, pinned to a (provider, model tier) pair. Run from an
 
     python3 skill/scripts/gen_lite_pipelines.py [--check]
 
-`unity-implement-lite*` is hand-written (templates/unity-implement-lite.yaml) and not generated.
+`unity-implement-lite` is hand-written (templates/unity-implement-lite.yaml); its variants are derived from it here.
 """
 import re, sys
 from pathlib import Path
@@ -16,12 +16,17 @@ import yaml
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 # variant -> (provider, model tier, label)
+# The main agent runs on Hermes, which routes the sub-agents it spawns. One tier per variant:
+# map them in ~/.aidp/config.json providers.hermes.models (low -> hydrogen, medium -> sonnet,
+# high -> opus, fabulous -> FreeLLMAPI auto).
+PROVIDER = "hermes"
 VARIANTS = {
-    "opus": ("claude", "high", "Claude Opus"),
-    "sonnet": ("claude", "medium", "Claude Sonnet"),
-    "hydrogen": ("antigravity", "low", "Gemini 4 hydrogen via agy"),
-    "free": ("free", "high", "FreeLLMAPI, chain auto:smart"),
+    "opus": (PROVIDER, "high", "orchestrator Opus"),
+    "sonnet": (PROVIDER, "medium", "orchestrator Sonnet"),
+    "hydrogen": (PROVIDER, "low", "orchestrator Gemini 4 hydrogen"),
+    "free": (PROVIDER, "fabulous", "orchestrator FreeLLMAPI"),
 }
+PREAMBLE = 'You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. '
 EFFORT = "medium"
 
 # source pipeline -> (stages run before the working stage, working stage, stages run after)
@@ -48,13 +53,7 @@ def build(src_id, variant):
     main = by_name[main_name]
     post = [by_name[n] for n in post_names]
 
-    phases = [
-        "You run ALONE: this pipeline has no separate prepare, plan or report stage. Do every phase below "
-        "yourself, in order, without asking anything. What a phase calls `context`, `plan`, `review` or "
-        "`findings` is your own working notes from an earlier phase (write them in your stage directory "
-        "when a phase says to write a file), not an input you were given. You may spawn sub-agents for "
-        "reading, searching or independent checks; the verdict and every write stay yours."
-    ]
+    phases = [PREAMBLE + "What a phase calls `context`, `plan`, `review` or `findings` is your own working notes from an earlier phase (write them in your stage directory when a phase says to write a file), not an input you were given."]
     n = 1
     for s in pre:
         phases.append(f"PHASE {n} ({s['name']}): {text_of(s)}")
@@ -117,6 +116,15 @@ def build(src_id, variant):
     }
 
 
+def build_implement(variant):
+    provider, tier, label = VARIANTS[variant]
+    t = (TEMPLATES / "unity-implement-lite.yaml").read_text(encoding="utf-8")
+    t = t.replace("id: unity-implement-lite\n", f"id: unity-implement-lite-{variant}\n", 1)
+    t = t.replace("    model: medium\n    provider: hermes\n", f"    model: {tier}\n    provider: {provider}\n", 1)
+    t = t.replace("description: >\n", f"description: >\n  Benchmark variant ({label}): provider `{provider}`, tier `{tier}`.\n", 1)
+    return t
+
+
 def _str(dumper, data):
     return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|" if "\n" in data else None)
 
@@ -142,6 +150,16 @@ def build_flow(flow_id, variant):
 def main():
     check = "--check" in sys.argv
     bad = 0
+    for v in VARIANTS:
+        out = build_implement(v)
+        path = TEMPLATES / f"unity-implement-lite-{v}.yaml"
+        if check:
+            if not path.exists() or path.read_text(encoding="utf-8") != out:
+                print("stale:", path.name)
+                bad += 1
+        else:
+            path.write_text(out, encoding="utf-8")
+            print("wrote", path.name)
     for flow_id in FLOWS:
         for v in VARIANTS:
             out = build_flow(flow_id, v)
