@@ -1,7 +1,7 @@
 version: 5
 id: unity-implement-lite
 description: >
-  Experimental single-stage variant of `unity-implement`, run by the Hermes provider: one `executor` stage
+  Experimental single-stage variant of `unity-implement`, run by a Hermes provider: one `executor` stage
   orchestrates everything (Hermes routes its sub-agents) (read the demand, check the environment, plan in its head,
   repro test on the bug track, code, EditMode tests, unity_lane verify, draft
   PR `Closes #n`, result.json). No prepare, plan or report stage: fewer
@@ -25,7 +25,7 @@ stages:
   - name: executor
     agent: unity-issue-implementer
     model: medium
-    provider: hermes
+    provider: hermes-claude
     effort: medium
     scope: { mode: repo_wide }
     policy:

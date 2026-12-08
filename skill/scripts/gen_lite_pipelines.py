@@ -16,15 +16,13 @@ import yaml
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 # variant -> (provider, model tier, label)
-# The main agent runs on Hermes, which routes the sub-agents it spawns. One tier per variant:
-# map them in ~/.aidp/config.json providers.hermes.models (low -> hydrogen, medium -> sonnet,
-# high -> opus, fabulous -> FreeLLMAPI auto).
-PROVIDER = "hermes"
+# The main agent runs on a Hermes provider entry (hermes-claude, hermes-agy, hermes-free of
+# ~/.aidp/config.json); Hermes routes the sub-agents it spawns. Tier maps through that entry's `models`.
 VARIANTS = {
-    "opus": (PROVIDER, "high", "orchestrator Opus"),
-    "sonnet": (PROVIDER, "medium", "orchestrator Sonnet"),
-    "hydrogen": (PROVIDER, "low", "orchestrator Gemini 4 hydrogen"),
-    "free": (PROVIDER, "fabulous", "orchestrator FreeLLMAPI"),
+    "opus": ("hermes-claude", "high", "orchestrator Opus"),
+    "sonnet": ("hermes-claude", "medium", "orchestrator Sonnet"),
+    "hydrogen": ("hermes-agy", "low", "orchestrator Gemini 4 hydrogen"),
+    "free": ("hermes-free", "high", "orchestrator FreeLLMAPI"),
 }
 PREAMBLE = 'You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. '
 EFFORT = "medium"
@@ -120,7 +118,7 @@ def build_implement(variant):
     provider, tier, label = VARIANTS[variant]
     t = (TEMPLATES / "unity-implement-lite.yaml").read_text(encoding="utf-8")
     t = t.replace("id: unity-implement-lite\n", f"id: unity-implement-lite-{variant}\n", 1)
-    t = t.replace("    model: medium\n    provider: hermes\n", f"    model: {tier}\n    provider: {provider}\n", 1)
+    t = t.replace("    model: medium\n    provider: hermes-claude\n", f"    model: {tier}\n    provider: {provider}\n", 1)
     t = t.replace("description: >\n", f"description: >\n  Benchmark variant ({label}): provider `{provider}`, tier `{tier}`.\n", 1)
     return t
 
