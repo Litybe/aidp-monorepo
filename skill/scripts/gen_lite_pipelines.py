@@ -21,7 +21,7 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 VARIANTS = {
     "opus": ("hermes-claude", "high", "orchestrator Opus"),
     "sonnet": ("hermes-claude", "medium", "orchestrator Sonnet"),
-    "hydrogen": ("hermes-agy", "low", "orchestrator Gemini 4 hydrogen"),
+    "hydrogen": ("hermes-agy", "medium", "orchestrator Gemini 4 hydrogen"),
     "free": ("hermes-free", "high", "orchestrator FreeLLMAPI"),
 }
 PREAMBLE = 'You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. '
