@@ -80,3 +80,12 @@ The step id stays `merge`, so the ticket goes `done` only on a real merge (`done
 - `routing.yaml` (Vault, patch by hand): rules at the top `labels: [bug:code] -> pixelhood-bug-code`, `bug:art -> pixelhood-bug-art`, `bug:map -> pixelhood-bug-map`; repos `pixelhood-bug-code: { route: code, flow: game-bug-code, track: bug }`, `pixelhood-bug-art: { route: art, flow: game-bug-art }`, `pixelhood-bug-map: { route: map, flow: game-bug-map }`, without `test_flow`. An existing `pixelhood-bug` entry stays for bugs filed by hand.
 - `game-audio.yaml`: claim, worktree, branch, `audio-produce` (music, loop, sfx composed by code with `audio/aidp_audio.py`), no review (agents cannot listen), then `ready`, `awaiting-merge`, `policy`, human `merge_approval` (the human listens to the audio first), `merge_loop`, `done`, `clean`. Routing: `pixelhood-audio: { route: audio, flow: game-audio }`. The agents `audio-director` and `audio-producer` (`skill/agents/`) must be copied to `~/.claude/agents` like the `pixel-*` agents. Needs the Rust `audio` route.
 - Needs the daemon actions `bug.create` and `gh.issue_close`, and GitHub sub-issues enabled on the repo.
+
+## Benchmark copies (`*-lite-<variant>`)
+
+`game-code-lite-<variant>` and `game-test-code-lite-<variant>` (variants `opus`, `sonnet`, `hydrogen`, `free`)
+are copies of `game-code` / `game-test-code` whose pipelines are the single-stage `unity-*-lite-<variant>`
+versions: one `executor` stage per pipeline, pinned to a provider and a model tier, to compare which main
+agent runs the lane best. Start one with `POST /api/tickets/:key/flow {"flow": "game-code-lite-opus"}`; `routing.yaml`
+is untouched. `unity-implement-lite*` is hand-written; the review, fix and test ones and the flows are generated
+by `scripts/gen_lite_pipelines.py` (`--check` tells when they are stale): edit the original, then regenerate.
