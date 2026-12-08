@@ -1,8 +1,8 @@
 version: 5
 id: unity-implement-lite-free
 description: >
-  Benchmark variant (orchestrator FreeLLMAPI): provider `hermes`, tier `fabulous`.
-  Experimental single-stage variant of `unity-implement`, run by the Hermes provider: one `executor` stage
+  Benchmark variant (orchestrator FreeLLMAPI): provider `hermes-free`, tier `high`.
+  Experimental single-stage variant of `unity-implement`, run by a Hermes provider: one `executor` stage
   orchestrates everything (Hermes routes its sub-agents) (read the demand, check the environment, plan in its head,
   repro test on the bug track, code, EditMode tests, unity_lane verify, draft
   PR `Closes #n`, result.json). No prepare, plan or report stage: fewer
@@ -25,8 +25,8 @@ settings:
 stages:
   - name: executor
     agent: unity-issue-implementer
-    model: fabulous
-    provider: hermes
+    model: high
+    provider: hermes-free
     effort: medium
     scope: { mode: repo_wide }
     policy:
