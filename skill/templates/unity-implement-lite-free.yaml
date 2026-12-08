@@ -1,8 +1,9 @@
 version: 5
 id: unity-implement-lite-free
 description: >
-  Benchmark variant (FreeLLMAPI, chain auto:smart): main agent = provider `free`, tier `high`. Single-stage variant of `unity-implement`: one `executor` stage
-  does everything (read the demand, check the environment, plan in its head,
+  Benchmark variant (orchestrator FreeLLMAPI): provider `hermes-free`, tier `high`.
+  Experimental single-stage variant of `unity-implement`, run by a Hermes provider: one `executor` stage
+  orchestrates everything (Hermes routes its sub-agents) (read the demand, check the environment, plan in its head,
   repro test on the bug track, code, EditMode tests, unity_lane verify, draft
   PR `Closes #n`, result.json). No prepare, plan or report stage: fewer
   tokens, fewer hand-offs. Same inputs and same outputs read by the flows
@@ -25,7 +26,7 @@ stages:
   - name: executor
     agent: unity-issue-implementer
     model: high
-    provider: free
+    provider: hermes-free
     effort: medium
     scope: { mode: repo_wide }
     policy:
@@ -40,8 +41,7 @@ stages:
       track: "{{ inputs.track }}"
       base_branch: "{{ inputs.base_branch }}"
       task: >
-        Do the whole job alone, as your section « Lancé par aidp » says, with
-        no question asked.
+        You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. The job, as your section « Lancé par aidp » says:
         (1) Prepare: the working directory holds Assets/ and ProjectSettings/
         (else blocked). Read the demand: `rtk gh issue view <issue> --comments`
         when `issue` is set, else `prompt`; neither, or a closed issue: blocked.
