@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-04T11:29:46Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Library/BurstCache garde des fichiers d'un ancien chemin de projet Unity

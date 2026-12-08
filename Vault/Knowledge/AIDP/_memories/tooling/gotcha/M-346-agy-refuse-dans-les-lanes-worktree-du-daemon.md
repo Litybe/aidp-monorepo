@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-12-03T10:00:55Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # agy refusé dans les lanes worktree du daemon

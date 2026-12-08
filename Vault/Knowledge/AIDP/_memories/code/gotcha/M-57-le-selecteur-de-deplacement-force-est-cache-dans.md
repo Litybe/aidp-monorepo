@@ -13,7 +13,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T17:24:57Z
-updated: 2026-11-12T17:24:57Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Le sélecteur de déplacement forcé est caché dans le menu « ⋯ » de la carte

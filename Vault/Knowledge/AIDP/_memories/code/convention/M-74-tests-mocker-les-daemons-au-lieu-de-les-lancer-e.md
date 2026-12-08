@@ -14,7 +14,7 @@ refs:
 confidence: 0.8
 evidence: 1
 created: 2026-11-12T22:16:30Z
-updated: 2026-11-12T22:16:30Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Tests : mocker les daemons au lieu de les lancer et d'attendre de vrais délais

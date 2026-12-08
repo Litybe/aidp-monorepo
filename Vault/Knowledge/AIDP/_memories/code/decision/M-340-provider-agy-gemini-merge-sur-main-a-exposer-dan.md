@@ -14,7 +14,7 @@ refs:
 confidence: 0.5
 evidence: 1
 created: 2026-12-02T19:33:46Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Provider agy (Gemini) mergé sur main, à exposer dans Desk et Studio

@@ -14,7 +14,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-19T19:52:55Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Run GH-528 bloquee sur prepare : memory.db trop grosse, hooks et daemon ralentis

@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-16T16:42:10Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Deux tests flows:: d'intégration échouent en suite complète mais passent seuls

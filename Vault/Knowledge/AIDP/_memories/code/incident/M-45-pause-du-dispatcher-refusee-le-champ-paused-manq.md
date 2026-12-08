@@ -13,7 +13,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-11T21:15:28Z
-updated: 2026-11-11T21:15:28Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Pause du dispatcher refusée : le champ `paused` manquait dans le corps

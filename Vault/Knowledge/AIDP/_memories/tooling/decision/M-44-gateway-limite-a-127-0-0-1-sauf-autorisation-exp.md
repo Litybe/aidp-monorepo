@@ -15,7 +15,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-11T21:15:28Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Gateway limité à 127.0.0.1 sauf autorisation explicite pour le LAN

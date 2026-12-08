@@ -16,7 +16,7 @@ refs:
 confidence: 0.6
 evidence: 1
 created: 2026-12-03T18:41:55Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Runner self-hosted pc-unity : tourne en interactif (session 1), dossiers hors du projet

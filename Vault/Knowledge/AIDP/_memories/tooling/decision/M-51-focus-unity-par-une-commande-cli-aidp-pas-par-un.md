@@ -14,9 +14,9 @@ tags:
 refs:
 - session:0b41a6f5-23e7-4484-bf5f-b593b540dc2d
 confidence: 0.9
-evidence: 2
+evidence: 1
 created: 2026-11-12T15:27:25Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Focus Unity par une commande CLI aidp, pas par un script PowerShell lancé par l'agent

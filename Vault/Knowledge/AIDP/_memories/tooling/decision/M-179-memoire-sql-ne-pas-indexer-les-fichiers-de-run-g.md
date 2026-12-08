@@ -15,7 +15,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-19T19:52:54Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Memoire SQL : ne pas indexer les fichiers de run, garder seulement l'essentiel et des liens vers le disque

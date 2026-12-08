@@ -17,7 +17,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-20T00:22:19Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Memoire AIDP : ne plus indexer les runs ni les journaux _journal

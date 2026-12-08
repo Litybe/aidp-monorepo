@@ -13,7 +13,7 @@ refs:
 confidence: 0.5
 evidence: 1
 created: 2026-11-19T15:46:11Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Filtre sdk-cli : vérifier que les sessions aidp sortent bien en sdk-cli

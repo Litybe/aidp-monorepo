@@ -10,10 +10,11 @@ tags:
 - haiku
 refs:
 - session:054ead7a-484d-4c09-9d17-277a5b4a222b
+- session:6e724820-d69b-46e4-930a-9dae4dd8ec82
 confidence: 0.9
-evidence: 1
+evidence: 3
 created: 2026-11-13T22:14:16Z
-updated: 2026-12-05T22:16:34Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Subagents Haiku low pour la lecture et la recherche

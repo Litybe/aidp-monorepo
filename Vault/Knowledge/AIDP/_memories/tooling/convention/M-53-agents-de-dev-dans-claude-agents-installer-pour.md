@@ -16,7 +16,7 @@ refs:
 confidence: 0.7
 evidence: 1
 created: 2026-11-12T15:34:16Z
-updated: 2026-11-24T12:00:00Z
+updated: 2026-12-07T21:46:12Z
 ---
 
 # Agents de dev dans ~/.claude/agents : installer pour aidp et les sessions Claude normales
