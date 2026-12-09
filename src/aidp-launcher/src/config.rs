@@ -58,7 +58,7 @@ impl Default for Config {
             skill_root: "D:\\AIDP\\skill".into(),
             vault: "D:\\AIDP\\Vault".into(),
             source_root: "D:\\AIDP\\src\\aidp".into(),
-            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP\\Vault;W:\\PixelHood;W:\\wt".into(),
+            allowed_roots: "D:\\CLAUDE_UNITY\\mixandjam-celestemovement;D:\\AIDP;W:\\PixelHood;W:\\wt".into(),
             ui_dir: "D:\\AIDP\\src\\aidp-studio\\dist".into(),
             lan_access: true,
             ui_token_file: "D:\\AIDP\\gateway\\ui-token.txt".into(),
