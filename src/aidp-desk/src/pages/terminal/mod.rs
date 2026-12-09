@@ -1332,13 +1332,12 @@ impl TerminalPage {
                         if let Some((id, buf)) = self.rename.as_mut().filter(|(id, _)| *id == t.id)
                         {
                             let r = ui.add(egui::TextEdit::singleline(buf).desired_width(120.0));
-                            r.request_focus();
-                            if r.lost_focus() {
-                                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    rename_done = Some((*id, buf.clone()));
-                                } else {
-                                    rename_done = Some((*id, String::new()));
-                                }
+                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                rename_done = Some((*id, String::new()));
+                            } else if r.lost_focus() {
+                                rename_done = Some((*id, buf.clone()));
+                            } else if !r.has_focus() {
+                                r.request_focus();
                             }
                             continue;
                         }
