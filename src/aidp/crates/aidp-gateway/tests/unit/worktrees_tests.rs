@@ -297,16 +297,22 @@ fn ensure_rejects_an_unsafe_key() {
 }
 
 #[test]
-fn remove_retries_five_times_then_reports_locked() {
+fn remove_retries_every_attempt_then_reports_locked() {
     let runner = FakeRunner::default()
         .rule("status --porcelain", 0, "")
         .rule("worktree remove", 1, "");
     let sleeps = Mutex::new(0);
     let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
     let error = remove(&runner, &sleeper, &nowhere(), Path::new("/wt"), "K-1", &[]).unwrap_err();
-    assert!(matches!(error, RemoveError::Locked { attempts: 5, .. }));
-    assert_eq!(runner.count("worktree remove"), 5);
-    assert_eq!(*sleeps.lock().unwrap(), 4);
+    assert!(matches!(
+        error,
+        RemoveError::Locked {
+            attempts: REMOVE_ATTEMPTS,
+            ..
+        }
+    ));
+    assert_eq!(runner.count("worktree remove"), REMOVE_ATTEMPTS as usize);
+    assert_eq!(*sleeps.lock().unwrap(), REMOVE_ATTEMPTS - 1);
     assert_eq!(runner.count("branch -D"), 0);
 }
 
@@ -469,8 +475,8 @@ fn worktrees_live_under_the_configured_root() {
 #[test]
 fn a_locked_directory_is_deleted_once_the_handle_is_released() {
     let calls = Mutex::new(0);
-    let sleeps = Mutex::new(0);
-    let sleeper = |_: Duration| *sleeps.lock().unwrap() += 1;
+    let sleeps = Mutex::new(Vec::new());
+    let sleeper = |delay: Duration| sleeps.lock().unwrap().push(delay);
     let delete = |_: &Path| {
         let mut n = calls.lock().unwrap();
         *n += 1;
@@ -482,7 +488,10 @@ fn a_locked_directory_is_deleted_once_the_handle_is_released() {
     };
     remove_dir_with_retries(Path::new("/wt"), &sleeper, &delete).unwrap();
     assert_eq!(*calls.lock().unwrap(), 3);
-    assert_eq!(*sleeps.lock().unwrap(), 2);
+    assert_eq!(
+        *sleeps.lock().unwrap(),
+        vec![REMOVE_RETRY_DELAY, REMOVE_RETRY_DELAY * 2]
+    );
 }
 
 #[test]
@@ -490,5 +499,11 @@ fn a_directory_locked_for_good_reports_every_attempt() {
     let sleeper = |_: Duration| {};
     let delete = |_: &Path| Err(std::io::Error::from_raw_os_error(32));
     let error = remove_dir_with_retries(Path::new("/wt"), &sleeper, &delete).unwrap_err();
-    assert!(matches!(error, RemoveError::Locked { attempts: 5, .. }));
+    assert!(matches!(
+        error,
+        RemoveError::Locked {
+            attempts: REMOVE_ATTEMPTS,
+            ..
+        }
+    ));
 }

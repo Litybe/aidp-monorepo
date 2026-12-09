@@ -6,7 +6,6 @@ use std::path::Path;
 use aidp_agents::{AgentError, AgentSpec, UnenforcedRules};
 use aidp_core::process_runner::ProcessSpec;
 
-use crate::models::constants::agentic_method::AGENTIC_METHOD;
 use crate::models::constants::hermes_launch::{
     CHAT_COMMAND, FORMAT_FLAG, MODEL_FLAG, ONESHOT_FLAG, PERSONA_SEPARATOR, QUERY_FILE_FLAG,
     REASONING_FLAG, RESUME_FLAG, SESSION_ID_MAX_LENGTH, SOURCE_FLAG, SOURCE_TOOL, STDIN_FILE,
@@ -19,16 +18,12 @@ use crate::models::constants::hermes_messages::{
     UNSUPPORTED_MCP_MESSAGE,
 };
 
-/// The persona of a first turn: the working method unless the process resumes a session, then the persona.
+/// The persona of a first turn; the working method comes from Hermes itself, never from aidp.
 pub fn hermes_first_persona(spec: &AgentSpec) -> Option<String> {
-    let method =
-        (spec.agentic_method && spec.resume_session_id.is_none()).then_some(AGENTIC_METHOD);
-    let persona = spec
-        .persona
+    spec.persona
         .as_deref()
-        .filter(|persona| !persona.trim().is_empty());
-    let parts: Vec<&str> = [method, persona].into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join(PERSONA_SEPARATOR))
+        .filter(|persona| !persona.trim().is_empty())
+        .map(str::to_string)
 }
 
 /// True for a Hermes session id safe on argv: `local-` and 64 hex digits is longer than the shared

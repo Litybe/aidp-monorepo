@@ -32,6 +32,8 @@ pub struct HermesAcpState {
     pub last_frame: Instant,
     /// Once stdin is closed, when a process still alive is killed.
     pub close_deadline: Option<Instant>,
+    /// The grace ran out and the process was killed.
+    pub grace_killed: bool,
 }
 
 impl HermesAcpState {
@@ -53,6 +55,7 @@ impl HermesAcpState {
             accepted_models: Vec::new(),
             last_frame: Instant::now(),
             close_deadline: None,
+            grace_killed: false,
         }
     }
 }

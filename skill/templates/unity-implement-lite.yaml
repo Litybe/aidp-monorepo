@@ -33,14 +33,14 @@ stages:
       - "Never close the open Unity Editor, never run Unity on projectRoot. Verify only with `python D:/AIDP/skill/scripts/unity_lane.py verify`. Exit 2 twice: reply blocked `blocked: unity-lane`; `deferred` is forbidden."
       - "Prefab, scene or .meta to create or change: never write its YAML. Run `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport> --arg ...` on the worktree, never on the open Editor project."
       - "Bug issue (body starts with `<!-- aidp:bug`): its « Description du bug », « Plan à adopter » and « Critères d'acceptation » are the demand. Fix that defect, never rewrite the parent's feature."
-      - "No playtest, no computer use: the Unity test is the `unity-test` pipeline. Never mark the PR ready, never merge."
+      - "Never run a playtest and never use computer use. Still write every Playtest-type T-n of the issue as its scenario file (`issue-<n>-*.json`); running it is the job of the `unity-test` pipeline. Never mark the PR ready, never merge."
     inputs:
       issue: "{{ inputs.issue }}"
       prompt: "{{ inputs.prompt }}"
       track: "{{ inputs.track }}"
       base_branch: "{{ inputs.base_branch }}"
       task: >
-        You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. The job, as your section « Lancé par aidp » says:
+        You are the ORCHESTRATOR of this stage, and the only stage of the pipeline: there is no separate prepare, plan or report stage. Hermes routes the sub-agents you spawn to its own models, you do not pick them. Delegate bounded work to sub-agents with a self-contained brief (goal, files, constraints, expected result): code reading and search, boilerplate, writing tests, mechanical edits, running one check. Keep for yourself: the decisions, the criteria checklist, the verification of what a sub-agent reports (re-read the diff, rerun the check, never trust a report), the verdict and every GitHub write. Sub-agents never write the same files at once, and Unity runs (`unity_lane`, `unity_batch`) go one at a time. Do every phase below in order, without asking anything. The job, as your section « Lancé par aidp » says:
         (1) Prepare: the working directory holds Assets/ and ProjectSettings/
         (else blocked). Read the demand: `rtk gh issue view <issue> --comments`
         when `issue` is set, else `prompt`; neither, or a closed issue: blocked.
@@ -55,10 +55,10 @@ stages:
         is already linked to the issue, commit and push on it and update its
         body instead of opening a new one.
         (2) Think before coding, in your head, no plan file: list every CA-n
-        and T-n of the issue (copy none out), the files to touch, the tier of
+        and T-n of the issue, the files to touch, the tier of
         each proof (L: EditMode on a pure class, time injected; A: EditMode on
         prefab or scene; P: PlayMode or scenario, only when L and A cannot
-        prove it). Follow the unity-csharp-dev skill (layers, VContainer, no
+        prove it; a Playtest-type T-n of the issue always gets its scenario file). Follow the unity-csharp-dev skill (layers, VContainer, no
         magic values, ScriptableObjects) and unity-shader-hlsl for shaders. A
         gameplay rule never reads UnityEngine.Time nor uses WaitForSeconds /
         Invoke for a timer: the MonoBehaviour is a thin shell. Check the
@@ -71,10 +71,11 @@ stages:
         blocked `blocked: no-repro`. The fix must turn it green, never edit
         or delete it.
         (4) Implement the demand, with the EditMode tests of the tiers above.
-        (5) MANDATORY self-review before opening the PR: re-read the full diff
-        against each CA-n and T-n and the unity-csharp-dev rules, fix what is
-        missing, re-verify. A CA-n or T-n not tagged `editor` without proof
-        (test or file:line) means NOT finished: keep working.
+        (5) MANDATORY written checklist before opening the PR: re-read the full
+        diff and the unity-csharp-dev rules, then write one line per row of the
+        issue's Files table, per CA-n, per T-n and per Definition of Done box,
+        each ticked with a `file:line` of the diff. A line not delivered forbids
+        the push: keep working, unless the verdict is `blocked` with a reason.
         (6) Verify before any push: commit, then `python
         D:/AIDP/skill/scripts/unity_lane.py verify --lane <dev|bug> --source
         <checkout> --tests EditMode` (lane bug when track is bug, else dev;
@@ -85,8 +86,11 @@ stages:
         `flaky`) pre-exists on main: report, do not fix.
         (7) Open the DRAFT PR, body ending with `Closes #<issue>` when there
         is one, with the sections « Description », « Critères d'acceptation »
-        (CA-n and where met), « Vérification » (real unity_lane result),
-        « Actions manuelles dans l'éditeur ». Do not write a playtest section.
+        (the step 5 checklist, plus every file changed outside the Files table
+        with its reason), « Vérification » (real unity_lane result; each test
+        failure compared to the baseline line by line),
+        « Actions manuelles dans l'éditeur ». No playtest results section: list
+        the playtest scenarios as delivered, not played.
         (8) Write pr.json {number, url, branch, summary}, implementation.json
         {status, branch, prNumber, prUrl, summary, filesChanged,
         verification, assumptions, manualActions, blockedReason, criteria:
