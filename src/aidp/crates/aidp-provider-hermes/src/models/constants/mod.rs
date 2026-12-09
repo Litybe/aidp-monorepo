@@ -1,4 +1,3 @@
-pub mod agentic_method;
 pub mod hermes_acp;
 pub mod hermes_launch;
 pub mod hermes_messages;

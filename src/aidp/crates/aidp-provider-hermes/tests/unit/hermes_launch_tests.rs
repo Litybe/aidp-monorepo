@@ -275,21 +275,22 @@ fn hermes_session_ids_accept_real_ids_and_refuse_unsafe_ones() {
     }
 }
 
-/// The working method leads the first message of a new session, before the persona, and is
-/// left out when the process resumes a session that already holds it.
+/// Hermes owns its working method: `agentic_method` adds nothing to the persona, resumed or not.
 #[test]
-fn the_working_method_leads_a_new_session_only() {
+fn the_working_method_is_never_injected() {
+    const PERSONA: &str = "persona";
+    const METHOD_TITLE: &str = "Méthode de travail agentic";
     let mut spec = AgentSpec {
         agentic_method: true,
-        persona: Some("persona".to_string()),
+        persona: Some(PERSONA.to_string()),
         ..AgentSpec::default()
     };
     let first = crate::hermes_launch::hermes_first_persona(&spec).unwrap_or_default();
-    assert!(first.starts_with(crate::models::constants::agentic_method::AGENTIC_METHOD));
-    assert!(first.ends_with("persona"));
+    assert!(!first.contains(METHOD_TITLE));
+    assert_eq!(first, PERSONA);
     spec.resume_session_id = Some("local-abc".to_string());
     assert_eq!(
         crate::hermes_launch::hermes_first_persona(&spec).as_deref(),
-        Some("persona")
+        Some(PERSONA)
     );
 }

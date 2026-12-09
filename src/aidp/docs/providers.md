@@ -675,7 +675,7 @@ every session it starts and holds no text; each provider owns its text and how i
   first message as for Gemini (not on resume). aidp never installs the plugin. Loading of plugin
   rules by headless `agy -p` runs has not been verified. An existing `AGENTS.local.md` that is not
   `trigger: always_on` is left untouched and the first-message fallback is used.
-- Hermes: as Gemini, prepended to the persona in the first message of a process, omitted on resume.
+- Hermes: ignores it; the method comes from Hermes itself (SOUL.md), aidp injects nothing.
 - `aidp agents` delegated tasks do not get it: they are sub-agents, not orchestrating sessions.
 
 ## Hermes runner
