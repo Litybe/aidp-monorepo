@@ -1,4 +1,5 @@
 pub mod hermes_acp;
+pub mod hermes_cost;
 pub mod hermes_launch;
 pub mod hermes_messages;
 pub mod hermes_quota;

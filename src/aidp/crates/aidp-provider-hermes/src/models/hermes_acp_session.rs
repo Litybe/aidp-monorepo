@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use aidp_agents::AgentEvent;
+use aidp_agents::{AgentEvent, ModelPrice, TokenUsage};
 use aidp_core::process_runner::SpawnedChild;
 
 use super::exit_signal::ExitSignal;
@@ -20,6 +22,10 @@ pub struct HermesAcpSession {
     pub(crate) exit: ExitSignal,
     /// Values of the provider environment, masked in everything the session reports.
     pub(crate) secrets: Vec<String>,
+    /// The Hermes state database, the prices of the provider entry and what earlier turns already reported.
+    pub(crate) state_db: Option<PathBuf>,
+    pub(crate) prices: BTreeMap<String, ModelPrice>,
+    pub(crate) billed: Mutex<(TokenUsage, f64)>,
     pub(crate) startup_timeout: Duration,
     pub(crate) inactivity_timeout: Duration,
 }
