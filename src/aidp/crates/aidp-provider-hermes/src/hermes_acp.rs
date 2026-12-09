@@ -12,7 +12,7 @@ use std::time::Instant;
 use aidp_agents::redact::{redact_event, redact_text};
 use aidp_agents::{
     AgentAnswer, AgentControl, AgentError, AgentEvent, AgentHandle, AgentImage, AgentSpec,
-    ExitReason,
+    ExitReason, TokenUsage,
 };
 use aidp_core::sync::lock;
 use serde::Serialize;
@@ -30,6 +30,7 @@ use crate::models::constants::hermes_acp::{
     METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
     MODEL_OPTION_ID, PROTOCOL_VERSION, TEXT_BLOCK_TYPE, YOLO_ENV, YOLO_ENV_VALUE,
 };
+use crate::models::constants::hermes_cost::COST_READ_FAILED_MESSAGE;
 use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
 use crate::models::constants::hermes_messages::{
     ACP_EXITED_MESSAGE, ACP_MODEL_MISMATCH_HEAD, ACP_MODEL_MISMATCH_MIDDLE,
@@ -108,6 +109,11 @@ impl HermesProvider {
             changed: Condvar::new(),
             exit: ExitSignal::default(),
             secrets,
+            state_db: crate::hermes_cost::state_db_path(|name| {
+                env.get(name).cloned().or_else(|| std::env::var(name).ok())
+            }),
+            prices: self.entry.prices.clone(),
+            billed: Mutex::default(),
             startup_timeout: self.startup_timeout,
             inactivity_timeout: self.inactivity_timeout,
         });
@@ -126,6 +132,36 @@ impl HermesProvider {
 }
 
 impl HermesAcpSession {
+    /// Gives a turn the usage and cost this turn added to the session tree in the Hermes state database.
+    fn price_turn(&self, event: &mut AgentEvent, session_id: Option<&str>) {
+        let (
+            AgentEvent::TurnEnded {
+                cost_usd, usage, ..
+            },
+            Some(session_id),
+            Some(database),
+        ) = (event, session_id, self.state_db.as_deref())
+        else {
+            return;
+        };
+        match crate::hermes_cost::session_tree_cost(database, session_id, &self.prices) {
+            Ok(Some((total, total_cost))) => {
+                let mut billed = lock(&self.billed);
+                let (before, before_cost) = *billed;
+                *billed = (total, total_cost);
+                *usage = Some(TokenUsage {
+                    input: total.input.saturating_sub(before.input),
+                    output: total.output.saturating_sub(before.output),
+                    cache_creation: total.cache_creation.saturating_sub(before.cache_creation),
+                    cache_read: total.cache_read.saturating_sub(before.cache_read),
+                });
+                *cost_usd = Some((total_cost - before_cost).max(0.0));
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "{COST_READ_FAILED_MESSAGE}"),
+        }
+    }
+
     fn forward(&self, event: AgentEvent) {
         let _ = self.events.send(redact_event(&self.secrets, event));
     }
@@ -524,6 +560,10 @@ impl HermesAcpSession {
                 }
             }
             let mut events = state.translator.translate_incoming(frame);
+            let session_id = state.translator.session_id().map(str::to_string);
+            for event in &mut events {
+                self.price_turn(event, session_id.as_deref());
+            }
             if state.handshaking {
                 if let Some(rank) = events
                     .iter()
