@@ -1,0 +1,76 @@
+version: 5
+id: unity-test-batch-lite-sonnet
+description: |
+  Benchmark variant (orchestrator Sonnet): main agent = provider `hermes-claude`, tier `medium`. Single `executor` stage. Tests the PR of a Unity issue in Unity BATCH mode inside the flow's own worktree (no open Editor, no computer use, no checkout of the main repository): compile gate, EditMode, PlayMode, then checks that the playtest scenarios required by the issue (`issue-<n>-*.json`) exist and are valid JSON, without playing them. Same inputs and same outputs as `unity-test-lite-sonnet` (`passed`, `fixable`, `report` via result.json), so the flows and `unity-review-fix` (fix_from: test) read it unchanged. Failures already present on main (baseline, `known_on_base`) are only listed in the report. Posts one PR comment marked `<!-- unity-test round=n -->`. Never edits or pushes anything.
+inputs:
+  issue:
+    required: false
+    kind: string
+    default: ''
+    description: GitHub issue number; its linked PR is tested.
+  pr:
+    required: false
+    kind: string
+    default: ''
+    description: 'PR number. Empty: the PR linked to `issue`, else the open PR of the current branch.'
+  feature:
+    required: false
+    kind: string
+    description: Feature or ticket label; names the vault run folder.
+settings:
+  knowledge:
+    enabled: true
+    route: code
+  knowledge_graph:
+    enabled: false
+stages:
+- name: executor
+  agent: unity-playtester
+  model: medium
+  provider: hermes-claude
+  effort: medium
+  scope:
+    mode: repo_wide
+  policy:
+  - 'known_on_base true = never a failure of the ticket: not in failed, never passed false nor fixable true; listed once under "échecs déjà présents sur main". Compare every failing test name to the baseline line by line. `baseline` empty: say so in one line, verdict unchanged.'
+  - 'Memory proposals: write memory-proposals.json (`{"proposals": []}` if none), 5 max, fields and rules in templates/recipes/memory.md §3.'
+  - 'Knowledge proposals: write knowledge-proposals.json (`{"proposals": []}` if none), 5 max, fields in templates/recipes/knowledge.md.'
+  - 'Run Unity only in batch, only on the worktree (the working directory), one run at a time under the unity_batch lock. Never open or close an Editor, never change branch, never touch the main repository checkout.'
+  - 'Never play a playtest scenario, never use computer use or screenshots, never edit or add a file in the repository, never commit or push. The only GitHub write is ONE `rtk gh pr comment`.'
+  inputs:
+    issue: '{{ inputs.issue }}'
+    pr: '{{ inputs.pr }}'
+    task: |
+      You are the ORCHESTRATOR and the only stage. Do every step in order, without asking anything. Delegate only bounded reading to sub-agents; you decide the verdict and write to GitHub.
+
+      1. Context. The working directory must hold Assets/ and ProjectSettings/, else blocked. `rtk gh repo view --json nameWithOwner`. PR = `pr` input, else the PR linked to `issue`, else the open PR of the current branch; none or closed: blocked. Issue = `issue`, else the `Closes #<n>` of the PR body; none: blocked. The checked-out branch must be the PR head, else blocked. Test round = 1 + number of PR comments containing `<!-- unity-test`. List every CA-n and T-n of the issue; note the T-n of type Playtest.
+
+      2. Batch suites in the worktree. Save this script as batch_verify.py in your stage directory, then run `python batch_verify.py <worktree absolute path> <stage dir> <mode: compile|EditMode|PlayMode> [filter]` once per mode, in that order, stopping after a compile failure:
+      import sys, json, os, time
+      sys.path.insert(0, "D:/AIDP/skill/scripts")
+      import unity_batch as ub, unity_lane as ul
+      project, out, mode, filt = sys.argv[1], sys.argv[2], sys.argv[3], (sys.argv[4] if len(sys.argv) > 4 else None)
+      editor = os.environ.get("AIDP_UNITY_EDITOR", ub.DEFAULT_EDITOR)
+      if not ub.acquire_lock(ul.LOCK_WAIT): print(json.dumps({"infra": "lock busy"})); sys.exit(2)
+      try:
+          ub.prepare_packages(project); ub.uwt_hydrate(project); ub.seed_library(project)
+          errors, res = ul.unity_pass(editor, project, out, None if mode == "compile" else mode, filt, time.time() + 2400)
+      finally:
+          ub.release_lock()
+      if res: res = ul.apply_baseline({"tests": {mode: res}, "compile": {"ok": not errors}}, ul.load_known())["tests"][mode]
+      print(json.dumps({"mode": mode, "compile_errors": errors, "result": res}))
+      Exit 2 or a Unity/lock error twice: reply blocked `blocked: unity-batch`. A failing test with known_on_base false is rerun alone once (`filter` = its full name; several names joined by `;`): it passes on rerun = flaky (warning), fails again = failed. Failures with known_on_base true are never rerun. `W:/aidp-cache/unity-baseline/PixelHood/latest.json` is the baseline (`failing` + `flaky` names).
+
+      3. Scenarios, not played. For each Playtest T-n and each CA-n that the issue says a scenario covers, check `Assets/Tests/Playtest/Scenarios/issue-<n>-*.json` exists and parses as JSON (`python -c "import json,sys; json.load(open(sys.argv[1]))"`). Missing or invalid file = major failure, cause_kind fixture, suggested_fix « write the scenario ». Never run it; say in the report « scénarios non joués ». A criterion tagged needs-feel-check is listed under feel_check.
+
+      4. Triage. Every remaining failure gets a cause_kind: product (game code), asset (prefab, scene wiring, serialized field), fixture (test or scenario), env (Unity/infra, failure identical on the base), spec (criterion contradictory). Grade `major` (compile error, failing test of a CA-n, missing scenario, exception, regression) or `minor` (anything else; when in doubt minor). Passed is false only with at least one major failure. Read the console log of each failure (batch log paths are in the stage directory) and keep the stack trace verbatim.
+
+      5. Comment. Post ONE PR comment starting with `<!-- unity-test round=<round> -->` then « ## Test Unity (batch) — tour <n> : passed | failed », compile result, EditMode and PlayMode counts, the failures table (id, criterion, severity, cause_kind, expected, actual), the scenarios checked (present and valid, not played), « Instables », « Mineurs », « échecs déjà présents sur main », and feel-check criteria.
+
+      6. Files. Write test-report.md (same content as the comment, plus for each failure: id, criterion, cause_kind, expected, actual, evidence, cause, suggested_fix, files, full stack trace), playtest.json {"round", "passed", "compile": {ok, errors}, "editmode": {total, failed}, "playmode": {total, failed}, "scenarios": [{id, criterion, result present|missing|invalid}], "failures": [{id, criterion, cause_kind, expected, actual, evidence, cause, suggested_fix, files}], "feel_check": [ids], "comment_url"}, and result.json: {"passed": <bool>, "report": "test-report.md", "round": <n>, "failed": [ids of major failures], "minor": [ids], "flaky": [ids], "order_dependent": [], "fixable": <bool, true when a major failure has cause_kind product, asset or fixture>, "feel_check": [ids], "comment_url": "<url>"}. Feel-check criteria left: reply blocked `blocked: feel-check` with result.json passed false and everything written and posted. Otherwise reply completed; mirror passed, round and failed (a count) as signals.
+  outputs:
+  - playtest.json
+  - test-report.md
+  - result.json
+  - memory-proposals.json
+  - knowledge-proposals.json

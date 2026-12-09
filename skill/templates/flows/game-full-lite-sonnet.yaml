@@ -1,5 +1,5 @@
 # BENCHMARK flow (orchestrator Sonnet), every pipeline a single-stage `-lite-sonnet` version: implement, one review-fix stage, test.
-# Game code full lite lane: claim, worktree, branch, unity-implement, unity-review-fix (fix_from review), unity-test. A failed
+# Game code full lite lane: claim, worktree, branch, unity-implement, unity-review-fix (fix_from review), unity-test-batch (Unity batch in the worktree, playtest scenarios not played). A failed
 # test (`fixable`) runs ONE more unity-review-fix with fix_from test, then tests again. Test still failing, no verdict, or a
 # review-fix `blocked`: label `blocked` and the run ends `escalated` (`fail` with kind business), a human decides.
 # Test passed: the PR is marked ready, the issue gets `awaiting-merge`. No merge-review, no merge: the human merges.
@@ -25,7 +25,7 @@ steps:
   - { id: review_fix_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Revue, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
   - { id: review_fix_escalate, kind: action, use: fail, phase: Revue, with: { kind: business, message: "Revue-correction bloquée : issue bloquée" }, when: "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'" }
   - { id: test_label, kind: action, use: gh.issue_label, with: { state: testing }, phase: Test Unity }
-  - { id: test, kind: pipeline, use: unity-test-lite-sonnet, phase: Test Unity, pushes: true }
+  - { id: test, kind: pipeline, use: unity-test-batch-lite-sonnet, phase: Test Unity, pushes: true }
   - id: test_comment
     kind: action
     use: gh.issue_comment
@@ -42,7 +42,7 @@ steps:
     on_error: warn
   - { id: test_fix_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Test Unity, when: "steps.test.outputs.passed == false && (steps.test.outputs.fixable != true || steps.test_fix.outputs.verdict == 'blocked')" }
   - { id: test_fix_escalate, kind: action, use: fail, phase: Test Unity, with: { kind: business, message: "Test en échec non corrigeable : issue bloquée" }, when: "steps.test.outputs.passed == false && (steps.test.outputs.fixable != true || steps.test_fix.outputs.verdict == 'blocked')" }
-  - { id: retest, kind: pipeline, use: unity-test-lite-sonnet, phase: Test Unity, pushes: true, when: "steps.test.outputs.passed == false" }
+  - { id: retest, kind: pipeline, use: unity-test-batch-lite-sonnet, phase: Test Unity, pushes: true, when: "steps.test.outputs.passed == false" }
   - id: retest_comment
     kind: action
     use: gh.issue_comment
