@@ -41,6 +41,8 @@ pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 pub const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// How long the pump keeps reading after the CLI itself exited, for a grandchild holding stdout.
 pub const EXIT_GRACE: Duration = Duration::from_secs(2);
+/// How long a process may take to exit after its input was closed, before it is killed.
+pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// How often the pump looks at the clock and at the child while stdout is quiet.
 pub const PUMP_POLL: Duration = Duration::from_millis(100);
 /// Longest Hermes session id accepted: `local-` and 64 hex digits fit, with room.

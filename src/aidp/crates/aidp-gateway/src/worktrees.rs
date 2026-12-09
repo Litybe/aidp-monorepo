@@ -29,8 +29,8 @@ pub const SCRATCH_BRANCH_PREFIX: &str = "scratch/";
 /// Prefix of a scratch worktree's folder and of its WIP ref key.
 pub const SCRATCH_DIR_PREFIX: &str = "scratch-";
 /// Attempts made to delete a worktree before giving up.
-pub const REMOVE_ATTEMPTS: u32 = 5;
-/// Pause between two failed delete attempts.
+pub const REMOVE_ATTEMPTS: u32 = 6;
+/// Pause after the first failed delete attempt; the pause after attempt `n` is `n` times this.
 pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(3);
 
 const AIDP_JSON_FILES: &str = ".aidp/*.json";
@@ -1051,7 +1051,7 @@ fn delete_worktree(
             Err(detail) => last_detail = detail,
         }
         if attempt < REMOVE_ATTEMPTS {
-            sleeper(REMOVE_RETRY_DELAY);
+            sleeper(REMOVE_RETRY_DELAY * attempt);
         }
     }
     if !deleted {
@@ -1104,7 +1104,7 @@ fn remove_dir_with_retries(
             Err(error) => detail = error.to_string(),
         }
         if attempt < REMOVE_ATTEMPTS {
-            sleeper(REMOVE_RETRY_DELAY);
+            sleeper(REMOVE_RETRY_DELAY * attempt);
         }
     }
     Err(RemoveError::Locked {

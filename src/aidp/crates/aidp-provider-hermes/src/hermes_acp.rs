@@ -30,7 +30,7 @@ use crate::models::constants::hermes_acp::{
     METHOD_SESSION_LOAD, METHOD_SESSION_NEW, METHOD_SESSION_PROMPT, METHOD_SET_CONFIG,
     MODEL_OPTION_ID, PROTOCOL_VERSION, TEXT_BLOCK_TYPE, YOLO_ENV, YOLO_ENV_VALUE,
 };
-use crate::models::constants::hermes_launch::{EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
+use crate::models::constants::hermes_launch::{CLOSE_GRACE, EXIT_GRACE, HERMES_EFFORTS, PUMP_POLL};
 use crate::models::constants::hermes_messages::{
     ACP_EXITED_MESSAGE, ACP_MODEL_MISMATCH_HEAD, ACP_MODEL_MISMATCH_MIDDLE,
     ACP_MODEL_MISMATCH_TAIL, ACP_MODEL_REPLACED_HEAD, ACP_MODEL_REPLACED_MIDDLE,
@@ -174,7 +174,7 @@ impl HermesAcpSession {
     /// Closes stdin and arms the exit deadline; a writer that stays busy gets the process killed.
     fn close_and_arm(&self) {
         if self.try_close_writer() {
-            lock(&self.state).close_deadline = Some(Instant::now() + EXIT_GRACE);
+            lock(&self.state).close_deadline = Some(Instant::now() + CLOSE_GRACE);
         } else {
             self.kill_child();
         }
@@ -186,6 +186,7 @@ impl HermesAcpSession {
             match state.close_deadline {
                 Some(deadline) if Instant::now() >= deadline => {
                     state.close_deadline = None;
+                    state.grace_killed = true;
                     true
                 }
                 _ => false,
@@ -588,13 +589,16 @@ impl HermesAcpSession {
 
     /// The exit code of the process: waited for a short grace, then the tree is killed.
     fn reap(&self) -> Option<i32> {
-        let deadline = Instant::now() + EXIT_GRACE;
+        let deadline = Instant::now() + CLOSE_GRACE;
         loop {
             let polled = lock(&self.child).as_mut().map(|child| child.try_wait());
             match polled {
                 Some(Ok(Some(code))) => return Some(code),
                 Some(Ok(None)) if Instant::now() < deadline => thread::sleep(CHILD_POLL),
-                Some(Ok(None)) => self.kill_child(),
+                Some(Ok(None)) => {
+                    lock(&self.state).grace_killed = true;
+                    self.kill_child();
+                }
                 Some(Err(_)) | None => return None,
             }
         }
@@ -605,7 +609,7 @@ impl HermesAcpSession {
             self.kill_child();
             lock(&self.state).failed = true;
         }
-        let code = self.reap();
+        let mut code = self.reap();
         let tail = stderr
             .and_then(|collector| collector.join().ok())
             .unwrap_or_default();
@@ -634,6 +638,10 @@ impl HermesAcpSession {
                 ExitReason::Failed
             }
         };
+        let grace_killed = lock(&self.state).grace_killed;
+        if reason == ExitReason::Completed && grace_killed {
+            code = Some(0);
+        }
         for event in events {
             self.forward(event);
         }
