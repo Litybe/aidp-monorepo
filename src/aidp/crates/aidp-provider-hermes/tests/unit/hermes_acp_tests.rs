@@ -806,9 +806,18 @@ fn a_process_that_survives_its_closed_input_is_killed_and_the_wait_returns() {
     );
     let pipes = acp.runner.pipes.lock().unwrap().clone().unwrap();
     pipes.stubborn.store(true, Ordering::SeqCst);
+    let events = acp.handle().take_events();
     acp.handle().close_input().unwrap();
     acp.handle().wait().unwrap();
     assert_eq!(acp.runner.kills.load(Ordering::SeqCst), 1);
+    let exited = until(&events, |event| matches!(event, AgentEvent::Exited { .. }));
+    assert!(matches!(
+        exited.last(),
+        Some(AgentEvent::Exited {
+            code: Some(0),
+            reason: ExitReason::Completed
+        })
+    ));
 }
 
 const KEY_VALUE: &str = "sk-hermes-0123456789";
