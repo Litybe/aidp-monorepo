@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { SessionInfo, StreamLine, ToolCall } from '../../api/types'
-import { Icon } from '../../components/ui/Icon'
+import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
+import { SBTN_ICON } from '../../components/ui/classes'
 import type { StreamState } from '../issue/stream'
 
 const ROLE_BADGE = { skill: { label: 'Skill', tone: 'violet' }, agent: { label: 'Sous-agent', tone: 'accent' } } as const
@@ -23,12 +24,17 @@ export function contextLabel(context: NonNullable<SessionInfo['context']>): { te
 }
 
 function ContextBar({ percent }: { percent: number }) {
-  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-red-500' : percent >= CONTEXT_WARN_PERCENT ? 'bg-amber-400' : 'bg-accent'
+  const tone = percent >= CONTEXT_DANGER_PERCENT ? 'bg-s-err' : percent >= CONTEXT_WARN_PERCENT ? 'bg-accent' : 'bg-ink-faint'
   return (
-    <span role="progressbar" aria-label="Contexte utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-line">
+    <span role="progressbar" aria-label="Contexte utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1.5 w-12 shrink-0 overflow-hidden rounded-xs bg-line">
       <span className={`block h-full ${tone}`} style={{ width: `${percent}%` }} />
     </span>
   )
+}
+
+/** An agent id (the provider) in the pixel font, 12 px at least: the one place the page uses it. */
+export function AgentId({ id }: { id: string }) {
+  return <span className="font-pixel text-xs leading-4 text-accent uppercase">{id}</span>
 }
 
 /**
@@ -47,17 +53,17 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
   ]
   return (
     <details className="shrink-0 text-xs text-ink-muted" aria-label="Agent principal">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 font-mono [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 truncate">{[session.provider || 'claude', model, effort].filter(Boolean).join(' · ')}</span>
         {context?.percent != null ? (
           <>
             <ContextBar percent={context.percent} />
-            <span className="shrink-0">{context.percent} %</span>
+            <span className="shrink-0 tabular-nums">{context.percent} %</span>
           </>
         ) : null}
         <Icon name="chevronDown" size={12} className="ml-auto text-ink-faint" />
       </summary>
-      <dl className="mb-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-card border border-line bg-card px-3 py-2">
+      <dl className="mb-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-sm border border-line bg-card px-3 py-2">
         {rows.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-ink-faint">{name}</dt>
@@ -75,31 +81,121 @@ export function AgentInfo({ session, stream }: { session: SessionInfo; stream: P
   )
 }
 
-/** A tool call: one compact line (icon, name, short summary); a tap shows the input and the result. Skills and sub-agents carry a badge. */
-export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
-  const [open, setOpen] = useState(false)
-  const badge = tool.role === 'tool' ? null : ROLE_BADGE[tool.role]
+const TOOL_ICONS: [RegExp, IconName][] = [
+  [/bash|shell|exec|terminal|command|run/i, 'terminal'],
+  [/grep|glob|search|find|list/i, 'search'],
+  [/edit|write|patch|replace/i, 'edit'],
+  [/read|view|file/i, 'file'],
+]
+
+function toolIcon(name: string): IconName {
+  return TOOL_ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? 'code'
+}
+
+/** What a tool call did: still running, done, or failed. */
+type ToolState = 'running' | 'ok' | 'failed'
+
+const stateOf = (tool: ToolCall): ToolState => (tool.result ? (tool.result.isError ? 'failed' : 'ok') : 'running')
+
+const STATE_DOT: Record<ToolState, { cls: string; label: string }> = {
+  running: { cls: 'bg-accent animate-pulse', label: 'en cours' },
+  ok: { cls: 'bg-s-ok', label: 'réussi' },
+  failed: { cls: 'bg-s-err', label: 'échec' },
+}
+
+function StateDot({ state }: { state: ToolState }) {
+  return <span role="img" aria-label={STATE_DOT[state].label} className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[state].cls}`} />
+}
+
+/** The target of a tool line: what follows `Name · ` in its summary. */
+function targetOf(line: StreamLine, tool: ToolCall): string {
+  if (tool.role !== 'tool') return tool.label || tool.name
+  const prefix = `${tool.name} · `
+  return line.text.startsWith(prefix) ? line.text.slice(prefix.length) : ''
+}
+
+/** The input then the result of a call, in a scrolling mono block. */
+function ToolPanel({ id, tool }: { id: string; tool: ToolCall }) {
   return (
-    <li className={line.parent ? 'ml-4 border-l border-line pl-2' : undefined}>
-      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 font-mono text-xs text-accent [&::-webkit-details-marker]:hidden">
-          <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} className="text-ink-faint" />
-          {badge ? <Pill tone={badge.tone}>{badge.label}</Pill> : null}
-          <span className="min-w-0 flex-1 truncate">{badge ? tool.label || tool.name : line.text}</span>
-          {tool.result?.isError ? <Pill tone="danger">erreur</Pill> : null}
-        </summary>
-        {open ? (
-          <div className="mb-1 space-y-1 text-xs">
-            <p className="font-mono text-ink-faint">{tool.name}</p>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-card border border-line bg-card px-2 py-1 font-mono text-ink-soft">{tool.inputText}</pre>
-            {tool.result ? (
-              <pre className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-card border px-2 py-1 font-mono ${tool.result.isError ? 'border-red-900/60 text-red-300' : 'border-line text-ink-soft'}`}>{tool.result.text || '(vide)'}</pre>
-            ) : (
-              <p className="text-ink-faint">Pas de résultat pour l'instant.</p>
-            )}
-          </div>
-        ) : null}
-      </details>
+    <div id={id} className="my-0.5 ml-5 max-h-60 overflow-auto rounded-sm border border-line bg-card font-mono text-xs leading-[18px]">
+      <pre className="px-3 py-1.5 break-words whitespace-pre-wrap text-ink-muted">{tool.inputText}</pre>
+      {tool.result ? (
+        <pre className={`border-t border-line px-3 py-1.5 break-words whitespace-pre-wrap ${tool.result.isError ? 'text-s-err' : 'text-ink'}`}>{tool.result.text || '(vide)'}</pre>
+      ) : (
+        <p className="border-t border-line px-3 py-1.5 text-ink-faint">Pas de résultat pour l'instant.</p>
+      )}
+    </div>
+  )
+}
+
+const ROW = 'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left font-mono text-xs leading-4 hover:bg-raised pointer-coarse:h-11'
+
+/** A tool call: one 28 px line (verb, target, state); Enter or a click shows the input and the result, a failure opens by itself. */
+export function ToolLine({ line, tool }: { line: StreamLine; tool: ToolCall }) {
+  const [asked, setAsked] = useState<boolean | null>(null)
+  const panel = useId()
+  const state = stateOf(tool)
+  const open = asked ?? state === 'failed'
+  return (
+    <li data-tool className={line.parent ? 'ml-3.5 border-l border-line pl-4' : undefined}>
+      <button type="button" className={`${ROW} ${state === 'failed' ? 'text-s-err' : 'text-ink'}`} aria-expanded={open} aria-controls={panel} onClick={() => setAsked(!open)}>
+        <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
+        <Icon name={toolIcon(tool.name)} size={14} />
+        <span className={`shrink-0 ${state === 'failed' ? '' : 'text-ink-muted'}`}>{tool.name}</span>
+        <span className="min-w-0 flex-1 truncate">{targetOf(line, tool)}</span>
+        <StateDot state={state} />
+      </button>
+      {open ? <ToolPanel id={panel} tool={tool} /> : null}
+    </li>
+  )
+}
+
+/** Consecutive plain tool calls: one folded line (`4 appels outils`) that opens on the calls; open by itself when one failed. */
+export function ToolGroup({ lines }: { lines: { line: StreamLine; tool: ToolCall }[] }) {
+  const [asked, setAsked] = useState<boolean | null>(null)
+  const body = useId()
+  const failed = lines.filter(({ tool }) => stateOf(tool) === 'failed').length
+  const running = lines.filter(({ tool }) => stateOf(tool) === 'running').length
+  const open = asked ?? failed > 0
+  return (
+    <li data-tool>
+      <button type="button" className={`${ROW} text-ink-muted`} aria-expanded={open} aria-controls={body} onClick={() => setAsked(!open)}>
+        <Icon name="chevronRight" size={12} className={`text-ink-faint transition-transform duration-120 ${open ? 'rotate-90' : ''}`} />
+        <span>{lines.length} appels outils</span>
+        <span className={`ml-auto shrink-0 tabular-nums ${failed > 0 ? 'text-s-err' : 'text-ink-faint'}`}>
+          {failed > 0 ? `${failed} ${failed > 1 ? 'échecs' : 'échec'}` : running > 0 ? `${running} en cours` : ''}
+        </span>
+      </button>
+      {open ? (
+        <ul id={body} className="ml-2 flex flex-col gap-0.5 border-l border-line pl-2">
+          {lines.map(({ line, tool }) => (
+            <ToolLine key={line.id} line={line} tool={tool} />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  )
+}
+
+/** A sub-agent the main agent started: one 36 px line (state, id, task); its own calls follow, nested under a thin rule. */
+export function SubAgentLine({ line, tool, agent }: { line: StreamLine; tool: ToolCall; agent: string }) {
+  const [open, setOpen] = useState(false)
+  const panel = useId()
+  const state = stateOf(tool)
+  return (
+    <li data-tool>
+      <div className="flex min-h-9 items-center gap-2 rounded-sm border border-line bg-card px-2">
+        {state === 'running' ? <span role="img" aria-label="en cours" className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" /> : <StateDot state={state} />}
+        <AgentId id={agent} />
+        <span className="min-w-0 flex-1 truncate text-[13px] leading-5">
+          <span className="mr-1.5 font-mono text-[11px] text-ink-faint">{tool.name}</span>
+          {targetOf(line, tool)}
+        </span>
+        <button type="button" className={`${SBTN_ICON} h-7 w-7 pointer-coarse:h-11`} aria-expanded={open} aria-controls={panel} aria-label={open ? 'Replier le détail du sous-agent' : 'Déplier le détail du sous-agent'} onClick={() => setOpen(!open)}>
+          <Icon name="chevronDown" size={16} className={`transition-transform duration-120 ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+      {open ? <ToolPanel id={panel} tool={tool} /> : null}
     </li>
   )
 }

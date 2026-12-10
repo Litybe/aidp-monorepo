@@ -3,7 +3,7 @@ import { useCallback } from 'react'
 import { isNotFound } from './actions'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
 import type { SessionActivity } from './generated/SessionActivity'
-import type { SessionPr } from './generated/SessionPr'
+import type { SessionGit } from './generated/SessionGit'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
 import type {
@@ -119,12 +119,12 @@ export function useSession(id: string | null) {
   })
 }
 
-/** PR of the session's branch (`null` without PR), refreshed every minute. */
-export function useSessionPr(id: string) {
+/** Branch, worktree, CI and PR of the session's `cwd`, refreshed every minute. */
+export function useSessionGit(id: string) {
   return useQuery({
-    queryKey: [...f1Keys.session(id), 'pr'] as const,
-    queryFn: ({ signal }) => apiGet<SessionPr | null>(`/sessions/${encodeURIComponent(id)}/pr`, signal),
-    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no PR event for a session branch
+    queryKey: [...f1Keys.session(id), 'git'] as const,
+    queryFn: ({ signal }) => apiGet<SessionGit>(`/sessions/${encodeURIComponent(id)}/git`, signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no git event for a session branch
     refetchInterval: 60_000,
     ...NO_RETRY,
   })

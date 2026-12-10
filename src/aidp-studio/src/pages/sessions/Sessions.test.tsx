@@ -22,7 +22,7 @@ describe('daemon session events', () => {
     expect(kinds({ kind: 'tool_use', toolUseId: 't', name: 'Read', input: { file_path: 'a.ts' } })).toEqual(['tool'])
     expect(linesOfEvent(recorded({ kind: 'tool_use', name: 'Read', input: { file_path: 'a.ts' } }))[0]?.text).toBe('Read · a.ts')
     expect(linesOfEvent(recorded({ kind: 'question', questions: [{ question: 'Quel style ?' }] }))[0]?.text).toBe('Quel style ?')
-    expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual(['result'])
+    expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual([])
     expect(linesOfEvent(recorded({ kind: 'turn_end', result: 'boom', isError: true }))[0]?.text).toBe('Erreur : boom')
     for (const kind of ['thinking', 'system', 'tool_result', 'raw', 'log', 'user_reply']) expect(kinds({ kind, text: 'x' })).toEqual([])
     expect(linesOfEvent({ type: 'done', status: 'done', exitCode: 0 })[0]?.kind).toBe('done')
@@ -359,9 +359,10 @@ describe('SessionPage', () => {
     await waitFor(() => expect(streamHeaders).not.toBeNull())
     emit(recorded({ kind: 'text', text: 'Bonjour !' }))
     expect(await screen.findByText('Bonjour !')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveAttribute('title', 'Envoyer')
+    expect(screen.getByRole('button', { name: 'Arrêter' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Interrompre' }))
     fireEvent.change(screen.getByLabelText('Message à Claude'), { target: { value: ' Et ensuite ? ' } })
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveAttribute('title', 'Envoyer')
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
     await waitFor(() => expect(calls.filter((call) => call.method === 'POST')).toHaveLength(2))
     expect(calls.find((call) => call.path === '/sessions/s1/reply')?.body).toEqual({ text: 'Et ensuite ?' })
@@ -379,10 +380,10 @@ describe('SessionPage', () => {
     emit(recorded({ kind: 'tool_result', toolUseId: 't1', content: 'total 0', isError: false }))
     expect(await screen.findByText('claude · claude-sonnet-5-5 · high')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Contexte utilisé' })).toHaveAttribute('aria-valuenow', '31')
+    fireEvent.click(await screen.findByRole('button', { name: /2 appels outils/ }))
     expect(screen.getByText('Skill')).toBeInTheDocument()
     expect(screen.queryByText('total 0')).toBeNull()
-    const summary = (await screen.findByText('Bash · ls -la')).closest('summary') as HTMLElement
-    fireEvent.click(summary)
+    fireEvent.click(await screen.findByRole('button', { name: /Bash.*ls -la/ }))
     expect(await screen.findByText('total 0')).toBeInTheDocument()
   })
 
@@ -418,7 +419,7 @@ describe('SessionPage', () => {
   })
 
   it.each([
-    ['waiting_user', false, 'Votre message…'],
+    ['waiting_user', false, 'Ajouter une consigne : elle sera mise en file d’attente'],
     ['starting', true, 'Session en démarrage…'],
     ['cancelling', true, 'Annulation en cours…'],
     ['orphaned', true, 'Session terminée'],

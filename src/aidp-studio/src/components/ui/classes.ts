@@ -45,3 +45,12 @@ export const DOT_TONE: Record<Tone, string> = {
   accent: 'bg-sky-400',
   violet: 'bg-violet-400',
 }
+
+const SBTN_BASE =
+  'inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-transparent px-3 text-[13px] font-medium whitespace-nowrap transition-colors duration-120 ease-out disabled:pointer-events-none disabled:opacity-40'
+/** Conversation page buttons (inside `.s-scope`): 32 px, 44 px on touch screens. */
+export const SBTN_PRIMARY = `${SBTN_BASE} bg-accent text-s-on-accent hover:brightness-105 active:brightness-95`
+export const SBTN_SECONDARY = `${SBTN_BASE} border-line bg-raised text-ink hover:border-line-strong`
+export const SBTN_GHOST = `${SBTN_BASE} text-ink-muted hover:bg-raised hover:text-ink`
+export const SBTN_DANGER = `${SBTN_BASE} text-s-err hover:bg-raised`
+export const SBTN_ICON = `${SBTN_BASE} w-8 px-0 text-ink-muted hover:bg-raised hover:text-ink aria-pressed:bg-line aria-pressed:text-ink aria-expanded:bg-line pointer-coarse:w-11`
