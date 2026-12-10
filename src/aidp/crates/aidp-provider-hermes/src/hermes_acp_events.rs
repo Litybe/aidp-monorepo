@@ -138,6 +138,32 @@ fn content_text(content: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// A tool result output: the text, or content blocks (text and Claude-shaped base64 images) when
+/// the result carries images, so the host can show them.
+fn tool_output(content: &Value) -> Value {
+    let images: Vec<Value> = content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["content"]["type"] == "image")
+        .filter_map(|item| {
+            let data = item["content"]["data"].as_str()?;
+            let media = item["content"]["mimeType"].as_str()?;
+            Some(serde_json::json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": media, "data": data},
+            }))
+        })
+        .collect();
+    let text = content_text(content);
+    if images.is_empty() {
+        return Value::String(text);
+    }
+    let mut blocks = vec![serde_json::json!({"type": "text", "text": text})];
+    blocks.extend(images);
+    Value::Array(blocks)
+}
+
 /// The text of the error of a JSON-RPC reply, when it is one: `data.details`, else `message`.
 pub(crate) fn error_text(frame: &Value) -> Option<String> {
     let error = frame.get("error").filter(|error| !error.is_null())?;
@@ -333,7 +359,7 @@ impl HermesAcpTranslator {
         }
         Some(AgentEvent::ToolResult {
             id: id.to_string(),
-            output: Value::String(content_text(&update["content"])),
+            output: tool_output(&update["content"]),
             is_error: status == STATUS_FAILED,
         })
     }

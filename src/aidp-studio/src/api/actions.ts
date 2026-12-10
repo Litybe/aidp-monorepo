@@ -70,6 +70,11 @@ export function runFileUrl(runId: string, path: string): string {
   return `${apiBase()}/runs/${encodeURIComponent(runId)}/files/${encoded}`
 }
 
+/** URL of a local image a session cites (`GET /api/sessions/:id/files?path=`), for `<img src>`. */
+export function sessionFileUrl(sessionId: string, path: string): string {
+  return `${apiBase()}/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`
+}
+
 export interface ActionFeedback {
   pending: boolean
   /** Message of a failed action. */

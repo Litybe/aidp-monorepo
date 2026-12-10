@@ -70,6 +70,8 @@ pub struct ActivityBackground {
 }
 
 pub enum Msg {
+    /// A decoded chat image (`None`: unreadable).
+    Image(String, Option<egui::ColorImage>),
     Activity(SessionActivity),
     Pr(Option<SessionPr>),
     History(Vec<Value>),
@@ -179,6 +181,22 @@ impl Net {
         self.spawn(move |n| {
             n.commands(&id);
             n.follow(&id)
+        });
+    }
+
+    /// `GET /sessions/{id}/files?path=` on its own thread, decoded there.
+    pub fn fetch_image(&self, session: &str, path: &str) {
+        let (url, path) = (
+            format!("/sessions/{session}/files?path={}", model::url_encode(path)),
+            path.to_string(),
+        );
+        self.spawn(move |n| {
+            let image = n
+                .client
+                .get_bytes(&url)
+                .ok()
+                .and_then(|bytes| crate::ui::images::decode(&bytes).ok());
+            n.post(Msg::Image(path, image));
         });
     }
 

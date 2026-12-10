@@ -11,6 +11,7 @@ import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/u
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
+import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
 import { useDaemonTerminals } from '../../api/terminals'
@@ -55,8 +56,14 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
   )
 }
 
-const Message = memo(function Message({ line }: { line: StreamLine }) {
+const Message = memo(function Message({ line, sessionId }: { line: StreamLine; sessionId: string }) {
   switch (line.kind) {
+    case 'image':
+      return (
+        <li>
+          <ChatImage sessionId={sessionId} path={line.text} />
+        </li>
+      )
     case 'user':
       return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{renderInline(line.text)}</li>
     case 'text':
@@ -302,9 +309,9 @@ export function SessionConversation({
         }}
       >
         <ol className="flex flex-col gap-2">
-          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} /> : null}
+          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} sessionId={id} /> : null}
           {stream.lines.map((line) => (
-            <Message key={line.id} line={line} />
+            <Message key={line.id} line={line} sessionId={id} />
           ))}
         </ol>
         {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}

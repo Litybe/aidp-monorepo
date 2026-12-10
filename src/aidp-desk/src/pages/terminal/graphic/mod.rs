@@ -4,6 +4,7 @@ mod cards;
 mod input;
 mod model;
 mod net;
+mod pics;
 mod style;
 
 use crate::api::client::Client;
@@ -73,6 +74,7 @@ pub struct GraphicSession {
     activity: SessionActivity,
     activity_asked: Option<std::time::Instant>,
     activity_open: bool,
+    pics: pics::Pics,
 }
 
 const PR_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
@@ -80,7 +82,7 @@ const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GraphicSession {
     pub fn new(client: Client, ctx: egui::Context, start: GraphicStart) -> Self {
-        let net = Net::new(client, ctx, start.gate.clone());
+        let net = Net::new(client, ctx.clone(), start.gate.clone());
         match (&start.follow, &start.provider_session_id) {
             (Some(daemon), _) => net.watch(daemon),
             (None, Some(id)) => net.load_history(&start.provider, id, &start.cwd),
@@ -98,6 +100,7 @@ impl GraphicSession {
             provider_session_id: start.provider_session_id.clone(),
             ..Feed::default()
         };
+        let pics = pics::Pics::new(ctx, net.clone());
         Self {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             start,
@@ -117,6 +120,7 @@ impl GraphicSession {
             activity: SessionActivity::default(),
             activity_asked: None,
             activity_open: false,
+            pics,
         }
     }
 
@@ -142,6 +146,7 @@ impl GraphicSession {
     fn drain(&mut self) {
         for m in self.net.drain() {
             match m {
+                Msg::Image(path, image) => self.pics.finish(path, image),
                 Msg::History(evs) => {
                     self.feed.apply_history(&evs);
                     self.heights.clear();
@@ -262,10 +267,12 @@ impl GraphicSession {
             ui.ctx().request_repaint_after(ACTIVITY_REFRESH);
         }
         let v = View::new(read);
+        self.pics.session = self.daemon_id.clone().or_else(|| self.start.follow.clone());
         ui.scope(|ui| {
             v.apply(ui);
             self.body(ui, &v);
         });
+        self.pics.lightbox(ui.ctx());
         if self.turn_running || self.feed.has_running_tool() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
@@ -292,6 +299,7 @@ impl GraphicSession {
                 }
                 let mut cx = Cx {
                     v,
+                    pics: &mut self.pics,
                     md: &mut self.md,
                     replies: Vec::new(),
                 };
@@ -432,10 +440,12 @@ impl GraphicSession {
             md,
             heights,
             uid,
+            pics,
             ..
         } = self;
         let mut cx = Cx {
             v,
+            pics,
             md,
             replies: Vec::new(),
         };

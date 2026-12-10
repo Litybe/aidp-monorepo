@@ -3696,6 +3696,35 @@ fn route(
                 ))?,
             ),
         },
+        (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let project_paths: Vec<PathBuf> = app
+                    .projects
+                    .list()
+                    .iter()
+                    .map(|project| PathBuf::from(&project.path))
+                    .collect();
+                let mut roots = crate::workspace_resolver::current_allowed_roots(
+                    &project_paths,
+                    Some(&app.vault_root),
+                );
+                roots.push(app.sessions.images_dir(id));
+                roots.push(PathBuf::from(&rec.cwd));
+                match crate::session_images::read_image(&qs("path").unwrap_or_default(), &roots) {
+                    Ok(file) => Reply::Static(file),
+                    Err(refusal) => {
+                        use crate::session_images::Refusal;
+                        match refusal {
+                            Refusal::BadRequest(message) => err(HTTP_BAD_REQUEST, message),
+                            Refusal::Forbidden(message) => err(HTTP_FORBIDDEN, message),
+                            Refusal::NotFound => err(HTTP_NOT_FOUND, "file not found"),
+                            Refusal::TooLarge => err(413, "file too large"),
+                        }
+                    }
+                }
+            }
+        },
         (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {
