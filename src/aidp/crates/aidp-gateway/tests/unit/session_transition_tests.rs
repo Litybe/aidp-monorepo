@@ -83,6 +83,8 @@ fn cancel_without_live_agent_ends_cancelled() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live);
@@ -105,6 +107,8 @@ fn cancel_after_finish_keeps_done_without_new_journal_row() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
@@ -135,6 +139,8 @@ fn an_exit_during_shutdown_orphans_the_session() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
@@ -158,6 +164,8 @@ fn a_successful_exit_during_shutdown_stays_done() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
@@ -183,6 +191,8 @@ fn a_cancelled_exit_during_shutdown_orphans_even_with_code_zero() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id.clone(), live.clone());
@@ -255,6 +265,8 @@ fn idle_live() -> Arc<Live> {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     })
 }

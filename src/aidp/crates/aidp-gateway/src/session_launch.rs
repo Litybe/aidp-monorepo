@@ -530,6 +530,8 @@ impl SessionManager {
             provider_error: Mutex::new(None),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),
+            image_paths: Mutex::new(HashSet::new()),
+            message_text: Mutex::new((None, String::new())),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),
         });
         if let Some(group) = req

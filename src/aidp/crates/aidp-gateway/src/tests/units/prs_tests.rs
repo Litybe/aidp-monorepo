@@ -276,3 +276,23 @@ fn session_pr_of_a_merged_pr_is_not_blocked() {
     assert_eq!(pr.blocked_reason, None);
     assert_eq!(pr.checks.verdict, "passed");
 }
+
+#[test]
+fn a_failed_branch_lookup_is_remembered_for_a_short_time() {
+    let (cache, time) = cache_with_time();
+    let key = (PathBuf::from("/repo"), "feat/x".to_string());
+    assert!(!cache.branch_failed_recently(&key));
+    cache.note_branch_failure(key.clone());
+    assert!(cache.branch_failed_recently(&key));
+    time.fetch_add(BRANCH_FAILURE_TTL_MS + 1, Ordering::SeqCst);
+    assert!(!cache.branch_failed_recently(&key));
+    cache.note_branch_failure(key.clone());
+    cache.clear_branch_failure(&key);
+    assert!(!cache.branch_failed_recently(&key));
+}
+
+#[test]
+fn only_head_is_a_detached_head() {
+    assert!(is_detached_head("HEAD"));
+    assert!(!is_detached_head("feat/head"));
+}

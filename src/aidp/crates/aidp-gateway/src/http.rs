@@ -3705,12 +3705,15 @@ fn route(
                     .iter()
                     .map(|project| PathBuf::from(&project.path))
                     .collect();
-                let mut roots = crate::workspace_resolver::current_allowed_roots(
+                let roots = crate::workspace_resolver::current_allowed_roots(
                     &project_paths,
                     Some(&app.vault_root),
                 );
-                roots.push(app.sessions.images_dir(id));
-                roots.push(PathBuf::from(&rec.cwd));
+                let roots = crate::session_images::image_roots(
+                    &roots,
+                    app.sessions.images_dir(id),
+                    &rec.cwd,
+                );
                 match crate::session_images::read_image(&qs("path").unwrap_or_default(), &roots) {
                     Ok(file) => Reply::Static(file),
                     Err(refusal) => {
@@ -3730,7 +3733,9 @@ fn route(
             Some(rec) => {
                 let cwd = std::path::Path::new(&rec.cwd);
                 let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
-                let Some(branch) = crate::changes::current_branch(cwd) else {
+                let Some(branch) = crate::changes::current_branch(cwd)
+                    .filter(|branch| !crate::prs::is_detached_head(branch))
+                else {
                     return Ok(Reply::Json(HTTP_OK, Value::Null));
                 };
                 match crate::prs::handle_branch_pr_cached(&app.pr_status, cwd, &branch, refresh) {
