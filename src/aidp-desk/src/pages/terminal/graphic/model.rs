@@ -53,6 +53,8 @@ pub struct ToolCard {
     pub result: Option<(String, bool)>,
     /// Loaded from history without a result: shown as finished, not running.
     pub stale: bool,
+    /// Local image files the tool produced (daemon `image` events).
+    pub images: Vec<String>,
     pub children: Vec<Node>,
 }
 
@@ -63,8 +65,13 @@ pub enum Node {
     Thinking(String),
     Tool(ToolCard),
     Question(QuestionCard),
-    TurnEnd { error: bool, text: String },
+    TurnEnd {
+        error: bool,
+        text: String,
+    },
     Notice(String),
+    /// A local image file cited outside any tool card.
+    Image(String),
 }
 
 #[derive(Default)]
@@ -220,6 +227,20 @@ impl Feed {
                 let err = ev.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 if let Some(t) = find_tool(&mut self.nodes, &s(ev, "toolUseId")) {
                     t.result = Some((content, err));
+                }
+            }
+            "image" => {
+                let path = s(ev, "path");
+                if path.is_empty() {
+                    return;
+                }
+                match find_tool(&mut self.nodes, &s(ev, "toolUseId")) {
+                    Some(t) if !t.id.is_empty() => {
+                        if !t.images.contains(&path) {
+                            t.images.push(path);
+                        }
+                    }
+                    _ => self.push(parent, Node::Image(path)),
                 }
             }
             "question" => {

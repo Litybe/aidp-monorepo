@@ -182,6 +182,7 @@ impl SessionManager {
                     }
                 }
                 self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
+                self.push_images(id, live, parent, None, &[], &text);
             }
             AgentEvent::Thinking { text } => {
                 self.push_event(
@@ -235,6 +236,7 @@ impl SessionManager {
                 output,
                 is_error,
             } => {
+                let (output, inline) = crate::session_images::split_images(&output);
                 let content = aidp_agents::output_text(&output);
                 self.push_event(
                     id,
@@ -246,6 +248,7 @@ impl SessionManager {
                         "isError": is_error,
                     })),
                 );
+                self.push_images(id, live, parent, Some(&tool_use_id), &inline, &content);
                 if let Some(run_id) = crate::workflow_progress::parse_run_start_run_id(&content) {
                     self.capture_run_id(id, run_id);
                 }
@@ -376,6 +379,31 @@ impl SessionManager {
             | AgentEvent::Exited { .. } => {}
         }
         false
+    }
+
+    /// The folder holding the images session `id` received inline.
+    pub fn images_dir(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.images"))
+    }
+
+    /// Emits one `image` event per inline image and per existing image file `text` cites.
+    fn push_images(
+        &self,
+        id: &str,
+        live: &Live,
+        parent: Option<&str>,
+        tool_use_id: Option<&str>,
+        inline: &[crate::session_images::InlineImage],
+        text: &str,
+    ) {
+        for mut event in
+            crate::session_images::image_events(&self.images_dir(id), tool_use_id, inline, text)
+        {
+            if let Some(parent) = parent {
+                event["parentToolUseId"] = json!(parent);
+            }
+            self.push_event(id, live, event);
+        }
     }
 
     /// Attaches a question raised as a request to the one already pending, else asks it.

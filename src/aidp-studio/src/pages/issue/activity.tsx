@@ -88,6 +88,7 @@ const LINE_STYLE = {
   question: 'text-amber-300',
   result: 'text-emerald-300',
   done: 'text-ink-faint',
+  image: 'text-ink-faint',
 } as const
 
 function Feed({ lines }: { lines: StreamState['lines'] }) {

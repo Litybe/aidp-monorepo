@@ -90,6 +90,7 @@ pub mod session_activity;
 pub mod session_context;
 pub mod session_db;
 pub mod session_error;
+pub mod session_images;
 pub mod session_machine;
 pub mod session_recost;
 pub mod session_resume;
