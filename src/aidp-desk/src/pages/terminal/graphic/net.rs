@@ -18,7 +18,31 @@ pub enum Retry {
     Body(Value),
 }
 
+/// The PR of the session branch (`GET /sessions/{id}/pr`), as the header shows it.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionPr {
+    pub number: u64,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub state: String,
+    pub is_draft: bool,
+    pub checks: SessionPrChecks,
+    pub blocked: bool,
+    pub blocked_reason: Option<String>,
+    pub mergeable: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct SessionPrChecks {
+    pub verdict: String,
+    pub failed: Vec<String>,
+    pub pending: u32,
+}
+
 pub enum Msg {
+    Pr(Option<SessionPr>),
     History(Vec<Value>),
     Event(Value),
     Started(String),
@@ -126,6 +150,16 @@ impl Net {
         self.spawn(move |n| {
             n.commands(&id);
             n.follow(&id)
+        });
+    }
+
+    /// `GET /sessions/{id}/pr` on its own thread; errors are ignored (the last badge stays).
+    pub fn fetch_pr(&self, id: &str) {
+        let path = format!("/sessions/{id}/pr");
+        self.spawn(move |n| {
+            if let Ok(pr) = n.client.get::<Option<SessionPr>>(&path) {
+                n.post(Msg::Pr(pr));
+            }
         });
     }
 

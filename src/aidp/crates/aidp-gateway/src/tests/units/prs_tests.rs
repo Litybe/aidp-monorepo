@@ -241,3 +241,38 @@ fn the_status_ttl_comes_from_the_settings() {
     cache.get(REPO, NUMBER, false, fetch).unwrap();
     assert_eq!(calls.get(), 1);
 }
+
+#[test]
+fn session_pr_lists_failed_checks_and_the_blocking_reason() {
+    let status = json!({
+        "number": 7, "url": "https://github.com/a/b/pull/7", "title": "T",
+        "state": "open", "isDraft": false, "mergeable": "mergeable",
+        "mergeStateStatus": "blocked",
+        "checks": {"verdict": "failed", "runs": [
+            {"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
+            {"name": "test", "status": "IN_PROGRESS", "conclusion": null},
+            {"name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"name": "ci/legacy", "status": "ERROR", "conclusion": null}
+        ]},
+        "gate": {"ok": false, "reason": "checks are failing", "items": []}
+    });
+    let pr = session_pr_from_status("feat/x", &status);
+    assert_eq!(pr.number, 7);
+    assert_eq!(pr.checks.failed, ["lint", "ci/legacy"]);
+    assert_eq!(pr.checks.pending, 1);
+    assert!(pr.blocked);
+    assert_eq!(pr.blocked_reason.as_deref(), Some("checks are failing"));
+}
+
+#[test]
+fn session_pr_of_a_merged_pr_is_not_blocked() {
+    let status = json!({
+        "number": 8, "state": "merged", "isDraft": false,
+        "checks": {"verdict": "passed", "runs": []},
+        "gate": {"ok": false, "reason": "this PR is already merged", "items": []}
+    });
+    let pr = session_pr_from_status("b", &status);
+    assert!(!pr.blocked);
+    assert_eq!(pr.blocked_reason, None);
+    assert_eq!(pr.checks.verdict, "passed");
+}
