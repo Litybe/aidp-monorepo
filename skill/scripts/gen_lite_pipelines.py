@@ -131,6 +131,7 @@ yaml.add_representer(str, _str)
 
 
 FLOWS = ["game-code", "game-test-code"]
+HAND_EDITED = {("game-test-code", "sonnet")}
 PIPELINES = {"unity-implement": "unity-implement", "unity-review": "unity-review",
              "unity-fix": "unity-fix", "unity-test": "unity-test"}
 
@@ -165,6 +166,8 @@ def main():
             print("wrote", path.name)
     for flow_id in FLOWS:
         for v in VARIANTS:
+            if (flow_id, v) in HAND_EDITED:
+                continue
             out = build_flow(flow_id, v)
             path = TEMPLATES / "flows" / f"{flow_id}-lite-{v}.yaml"
             if check:
