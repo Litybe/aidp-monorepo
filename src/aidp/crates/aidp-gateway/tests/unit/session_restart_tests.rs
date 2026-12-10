@@ -167,6 +167,8 @@ fn live_session_exiting(
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(id, live);

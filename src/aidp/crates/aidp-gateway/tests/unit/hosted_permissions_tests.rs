@@ -85,6 +85,8 @@ fn hosted_approvals_are_serialized_and_invalid_answers_leave_session_usable() {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
@@ -244,6 +246,8 @@ fn ask_and_reply(stream: &str, reply: Value) -> (PendingQuestion, Value) {
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     lock(&manager.live).insert(session_id.clone(), live.clone());
@@ -369,6 +373,8 @@ fn cancellation_and_shutdown_publish_terminal_status_only_after_agent_exit() {
             provider_error: Mutex::new(None),
             workflow_runs: Mutex::new(HashSet::new()),
             workflow_stop: Arc::new(AtomicBool::new(false)),
+            image_paths: Default::default(),
+            message_text: Default::default(),
             permission_requests: Mutex::new(std::collections::VecDeque::new()),
         });
         let cancelled = control_cancelled;

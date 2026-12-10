@@ -4,6 +4,7 @@ mod cards;
 mod input;
 mod model;
 mod net;
+mod pics;
 mod style;
 
 use crate::api::client::Client;
@@ -12,7 +13,7 @@ use egui::{Id, RichText, Ui};
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as ph;
 use model::{Feed, Node};
-use net::{Msg, Net, Retry};
+use net::{Msg, Net, Retry, SessionActivity, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
 
@@ -66,11 +67,22 @@ pub struct GraphicSession {
     /// Measured height of each top-level node (0 = unknown) and the layout it was measured for.
     heights: Vec<f32>,
     layout_key: (u32, u32, u32),
+    /// PR of the session branch and when it was last asked for.
+    pr: Option<SessionPr>,
+    pr_asked: Option<std::time::Instant>,
+    /// Sub-agents and background runs, polled while the session works, and whether the list is open.
+    activity: SessionActivity,
+    activity_asked: Option<std::time::Instant>,
+    activity_open: bool,
+    pics: pics::Pics,
 }
+
+const PR_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GraphicSession {
     pub fn new(client: Client, ctx: egui::Context, start: GraphicStart) -> Self {
-        let net = Net::new(client, ctx, start.gate.clone());
+        let net = Net::new(client, ctx.clone(), start.gate.clone());
         match (&start.follow, &start.provider_session_id) {
             (Some(daemon), _) => net.watch(daemon),
             (None, Some(id)) => net.load_history(&start.provider, id, &start.cwd),
@@ -88,6 +100,7 @@ impl GraphicSession {
             provider_session_id: start.provider_session_id.clone(),
             ..Feed::default()
         };
+        let pics = pics::Pics::new(ctx, net.clone());
         Self {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             start,
@@ -102,6 +115,12 @@ impl GraphicSession {
             md: CommonMarkCache::default(),
             heights: Vec::new(),
             layout_key: (0, 0, 0),
+            pr: None,
+            pr_asked: None,
+            activity: SessionActivity::default(),
+            activity_asked: None,
+            activity_open: false,
+            pics,
         }
     }
 
@@ -127,6 +146,7 @@ impl GraphicSession {
     fn drain(&mut self) {
         for m in self.net.drain() {
             match m {
+                Msg::Image(path, image) => self.pics.finish(path, image),
                 Msg::History(evs) => {
                     self.feed.apply_history(&evs);
                     self.heights.clear();
@@ -134,6 +154,8 @@ impl GraphicSession {
                 }
                 Msg::Event(e) => self.on_event(&e),
                 Msg::Models(m) => self.models = m,
+                Msg::Pr(pr) => self.pr = pr,
+                Msg::Activity(a) => self.activity = a,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
                     self.net.fetch_commands(&id);
@@ -227,11 +249,30 @@ impl GraphicSession {
 
     pub fn ui(&mut self, ui: &mut Ui, read: &Readability) {
         self.drain();
+        if let Some(id) = &self.daemon_id {
+            if self.pr_asked.is_none_or(|t| t.elapsed() >= PR_REFRESH) {
+                self.pr_asked = Some(std::time::Instant::now());
+                self.net.fetch_pr(id);
+            }
+        }
+        let working = self.is_busy() || self.feed.has_running_tool() || self.activity.total > 0;
+        if let (Some(id), true) = (&self.daemon_id, working) {
+            if self
+                .activity_asked
+                .is_none_or(|t| t.elapsed() >= ACTIVITY_REFRESH)
+            {
+                self.activity_asked = Some(std::time::Instant::now());
+                self.net.fetch_activity(id);
+            }
+            ui.ctx().request_repaint_after(ACTIVITY_REFRESH);
+        }
         let v = View::new(read);
+        self.pics.session = self.daemon_id.clone().or_else(|| self.start.follow.clone());
         ui.scope(|ui| {
             v.apply(ui);
             self.body(ui, &v);
         });
+        self.pics.lightbox(ui.ctx());
         if self.turn_running || self.feed.has_running_tool() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
@@ -258,6 +299,7 @@ impl GraphicSession {
                 }
                 let mut cx = Cx {
                     v,
+                    pics: &mut self.pics,
                     md: &mut self.md,
                     replies: Vec::new(),
                 };
@@ -355,7 +397,31 @@ impl GraphicSession {
                 };
                 ui.label(RichText::new(what).size(v.size * 0.9).color(v.amber));
             }
+            if let Some(pr) = &self.pr {
+                pr_badge(ui, v, pr);
+            }
+            if self.activity.total > 0 {
+                let r = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(format!("{} {}", ph::GEAR, self.activity.total))
+                                .size(v.size * 0.9)
+                                .color(v.amber),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text("Sous-agents et tâches de fond actifs")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.clicked() {
+                    self.activity_open = !self.activity_open;
+                }
+            }
         });
+        if self.activity_open {
+            for line in activity_lines(&self.activity, now_ms()) {
+                ui.label(v.dim(line));
+            }
+        }
     }
 
     fn feed_ui(&mut self, ui: &mut Ui, v: &View, replies: &mut Vec<serde_json::Value>) {
@@ -374,10 +440,12 @@ impl GraphicSession {
             md,
             heights,
             uid,
+            pics,
             ..
         } = self;
         let mut cx = Cx {
             v,
+            pics,
             md,
             replies: Vec::new(),
         };
@@ -406,5 +474,128 @@ impl GraphicSession {
                 }
             });
         replies.append(&mut cx.replies);
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// `12 s` / `3 min 05 s` since `started_at` (epoch ms).
+fn elapsed_text(started_at: u64, now: u64) -> String {
+    let secs = now.saturating_sub(started_at) / 1000;
+    if secs < 60 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {:02} s", secs / 60, secs % 60)
+    }
+}
+
+/// One line per running sub-agent and background run, for the expandable list.
+fn activity_lines(activity: &SessionActivity, now: u64) -> Vec<String> {
+    let agents = activity.subagents.iter().map(|s| {
+        let age = s
+            .started_at
+            .map_or(String::new(), |t| format!(" · {}", elapsed_text(t, now)));
+        let indent = if s.parent_id.is_some() { "  " } else { "" };
+        format!("{indent}{} {}{age}", ph::ROBOT, s.label)
+    });
+    let runs = activity.background.iter().map(|b| {
+        let progress = b
+            .progress
+            .as_deref()
+            .map_or(String::new(), |p| format!(" · {p}"));
+        format!("{} {} ({}){progress}", ph::TIMER, b.label, b.status)
+    });
+    agents.chain(runs).collect()
+}
+
+/// Colour of the PR badge: grey draft/closed, red failed or blocked, yellow pending, green otherwise.
+fn pr_tone(pr: &SessionPr, v: &View) -> egui::Color32 {
+    if pr.is_draft || pr.state == "closed" {
+        v.dim
+    } else if pr.state == "merged" {
+        v.green
+    } else if pr.checks.verdict == "failed" || pr.blocked || pr.mergeable == "conflicting" {
+        v.red
+    } else if pr.checks.verdict == "pending" {
+        v.amber
+    } else {
+        v.green
+    }
+}
+
+fn pr_tooltip(pr: &SessionPr) -> String {
+    let mut lines = vec![pr.title.clone().unwrap_or_default()];
+    if !pr.checks.failed.is_empty() {
+        lines.push(format!("Checks en échec : {}", pr.checks.failed.join(", ")));
+    }
+    if pr.checks.pending > 0 {
+        lines.push(format!("{} check(s) en cours", pr.checks.pending));
+    }
+    if let Some(reason) = &pr.blocked_reason {
+        lines.push(format!("Bloquée : {reason}"));
+    }
+    lines.push("Clic : ouvrir la PR".into());
+    lines.join(
+        "
+",
+    )
+}
+
+fn pr_badge(ui: &mut Ui, v: &View, pr: &SessionPr) {
+    let label = if pr.is_draft {
+        format!("PR #{} (brouillon)", pr.number)
+    } else {
+        format!("PR #{}", pr.number)
+    };
+    let r = ui
+        .add(
+            egui::Label::new(
+                RichText::new(label)
+                    .size(v.size * 0.9)
+                    .color(pr_tone(pr, v)),
+            )
+            .sense(egui::Sense::click()),
+        )
+        .on_hover_text(pr_tooltip(pr))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let (true, Some(url)) = (r.clicked(), &pr.url) {
+        crate::pages::issue::util::open_in_browser(url);
+    }
+}
+
+#[cfg(test)]
+mod pr_tests {
+    use super::*;
+
+    #[test]
+    fn activity_lines_show_agents_with_age_and_runs() {
+        let mut a = SessionActivity::default();
+        a.subagents.push(net::ActivitySubagent {
+            label: "Explorer".into(),
+            started_at: Some(1_000),
+            ..Default::default()
+        });
+        a.background.push(net::ActivityBackground {
+            label: "Lot A".into(),
+            status: "running".into(),
+            progress: Some("dev [build] started".into()),
+            ..Default::default()
+        });
+        let lines = activity_lines(&a, 66_000);
+        assert!(lines[0].contains("Explorer") && lines[0].contains("1 min 05 s"));
+        assert!(lines[1].contains("Lot A") && lines[1].contains("dev [build]"));
+    }
+
+    #[test]
+    fn tooltip_lists_failed_checks_and_reason() {
+        let mut pr = SessionPr::default();
+        pr.checks.failed = vec!["lint".into()];
+        pr.blocked_reason = Some("checks are failing".into());
+        let t = pr_tooltip(&pr);
+        assert!(t.contains("lint") && t.contains("checks are failing"));
     }
 }

@@ -7,6 +7,7 @@ use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
 use crate::swr_cache::SwrCache;
 use crate::sync::lock;
+use aidp_api_types::{SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
 use aidp_core::settings::current;
@@ -43,6 +44,16 @@ const KEY_ERROR: &str = "error";
 const KEY_CODE: &str = "code";
 const KEY_REASON: &str = "reason";
 const URL_SEPARATOR: char = '/';
+/// How long a failed branch lookup (`gh` absent, unauthenticated, offline) answers `None` without rerunning `gh`.
+const BRANCH_FAILURE_TTL_MS: i64 = 60_000;
+const MAX_BRANCH_FAILURES: usize = 256;
+/// What `git rev-parse --abbrev-ref HEAD` prints on a detached head.
+const DETACHED_HEAD: &str = "HEAD";
+
+/// True when `branch` names no branch (detached head), so no pull request can be asked.
+pub fn is_detached_head(branch: &str) -> bool {
+    branch == DETACHED_HEAD
+}
 
 /// A failed route: the status/message pair plus an optional machine-read reason.
 #[derive(Debug)]
@@ -89,6 +100,8 @@ pub struct PrStatusCache {
     statuses: Mutex<HashMap<StatusKey, (Value, i64)>>,
     rules: Mutex<HashMap<String, (BranchRules, i64)>>,
     ticket_prs: SwrCache<TicketPrKey, Option<Value>>,
+    branch_prs: SwrCache<TicketPrKey, Option<Value>>,
+    branch_failures: Mutex<HashMap<TicketPrKey, i64>>,
 }
 
 impl PrStatusCache {
@@ -98,7 +111,30 @@ impl PrStatusCache {
             statuses: Mutex::new(HashMap::new()),
             rules: Mutex::new(HashMap::new()),
             ticket_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
+            branch_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
+            branch_failures: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Remembers that the lookup of `key` failed now.
+    pub fn note_branch_failure(&self, key: TicketPrKey) {
+        let mut failures = lock(&self.branch_failures);
+        if failures.len() >= MAX_BRANCH_FAILURES {
+            failures.clear();
+        }
+        failures.insert(key, self.clock.now_ms());
+    }
+
+    /// Forgets the failure of `key`.
+    pub fn clear_branch_failure(&self, key: &TicketPrKey) {
+        lock(&self.branch_failures).remove(key);
+    }
+
+    /// True when the lookup of `key` failed less than the failure TTL ago.
+    pub fn branch_failed_recently(&self, key: &TicketPrKey) -> bool {
+        lock(&self.branch_failures)
+            .get(key)
+            .is_some_and(|failed_at| self.clock.now_ms() - failed_at < BRANCH_FAILURE_TTL_MS)
     }
 
     /// A fresh cached status, else `fetch`'s result, stored. No lock is held during `fetch`.
@@ -150,6 +186,7 @@ impl PrStatusCache {
     pub fn invalidate(&self, bus: &Bus, repo: &str, number: u64) {
         lock(&self.statuses).remove(&(repo.to_string(), number));
         self.ticket_prs.clear();
+        self.branch_prs.clear();
         bus.emit(
             PR_STATUS_EVENT,
             json!({ KEY_REPO: repo, KEY_NUMBER: number }),
@@ -343,6 +380,119 @@ pub fn handle_ticket_pr_cached(
         cache.ticket_prs.get(slot, compute)
     }?;
     found.ok_or_else(|| no_pr_error(&format!("{TICKET_BRANCH_PREFIX}{key}")))
+}
+
+/// Status of the PR of `branch` in `project_dir`, from a stale-while-revalidate cache (a read
+/// never waits on `gh` once the branch is known); `None` when the branch has no PR.
+pub fn handle_branch_pr_cached(
+    cache: &Arc<PrStatusCache>,
+    project_dir: &Path,
+    branch: &str,
+    refresh: bool,
+) -> Result<Option<Value>, PrRouteError> {
+    let slot = (project_dir.to_path_buf(), branch.to_string());
+    let (shared, dir, name) = (
+        Arc::clone(cache),
+        project_dir.to_path_buf(),
+        branch.to_string(),
+    );
+    let compute = move || {
+        let Some(number) = resolve_branch_pr(&dir, &name)? else {
+            return Ok(None);
+        };
+        let Some(repo) = in_dir(&dir, || repo_slug(None)) else {
+            return Ok(None);
+        };
+        handle_status(&shared, &repo, number, refresh).map(Some)
+    };
+    if refresh {
+        cache.clear_branch_failure(&slot);
+    } else if cache.branch_failed_recently(&slot) {
+        return Ok(None);
+    }
+    let result = if refresh {
+        cache.branch_prs.refresh(slot.clone(), compute)
+    } else {
+        cache.branch_prs.get(slot.clone(), compute)
+    };
+    match &result {
+        Ok(_) => cache.clear_branch_failure(&slot),
+        Err(_) => cache.note_branch_failure(slot),
+    }
+    result
+}
+
+fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
+    path.iter()
+        .try_fold(value, |node, key| node.get(key))?
+        .as_str()
+}
+
+fn run_failed(run: &Value) -> bool {
+    let conclusion = str_at(run, &["conclusion"]).unwrap_or_default();
+    let status = str_at(run, &["status"]).unwrap_or_default();
+    matches!(
+        conclusion,
+        "FAILURE" | "TIMED_OUT" | "CANCELLED" | "STARTUP_FAILURE" | "ACTION_REQUIRED"
+    ) || matches!(status, "FAILURE" | "ERROR")
+}
+
+fn run_pending(run: &Value) -> bool {
+    matches!(
+        str_at(run, &["status"]).unwrap_or_default(),
+        "QUEUED" | "IN_PROGRESS" | "WAITING" | "PENDING" | "REQUESTED" | "EXPECTED"
+    )
+}
+
+/// The light session-header view of a serialized `PrStatus`. A PR that is open and whose merge
+/// gate fails is `blocked`, with the gate's reason.
+pub fn session_pr_from_status(branch: &str, status: &Value) -> SessionPr {
+    let text = |path: &[&str]| str_at(status, path).map(str::to_string);
+    let runs: Vec<&Value> = status
+        .get("checks")
+        .and_then(|checks| checks.get("runs"))
+        .and_then(Value::as_array)
+        .map(|runs| runs.iter().collect())
+        .unwrap_or_default();
+    let state = text(&["state"]).unwrap_or_default();
+    let gate_ok = status
+        .get("gate")
+        .and_then(|gate| gate.get("ok"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let blocked = state == "open" && !gate_ok;
+    SessionPr {
+        branch: branch.to_string(),
+        number: status
+            .get(KEY_NUMBER)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        url: text(&["url"]),
+        title: text(&["title"]),
+        state,
+        is_draft: status
+            .get("isDraft")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        checks: SessionPrChecks {
+            verdict: text(&["checks", "verdict"]).unwrap_or_else(|| "none".to_string()),
+            failed: runs
+                .iter()
+                .filter(|run| run_failed(run))
+                .filter_map(|run| str_at(run, &["name"]).map(str::to_string))
+                .collect(),
+            pending: runs.iter().filter(|run| run_pending(run)).count() as u32,
+        },
+        mergeable: text(&["mergeable"]).unwrap_or_default(),
+        merge_state_status: text(&["mergeStateStatus"]).unwrap_or_default(),
+        blocked,
+        blocked_reason: if blocked {
+            text(&["gate", "reason"])
+        } else {
+            None
+        },
+    }
 }
 
 #[cfg(test)]

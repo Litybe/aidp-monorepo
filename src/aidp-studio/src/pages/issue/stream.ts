@@ -120,6 +120,10 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       return text ? [{ kind: 'user', text: clip(text, MESSAGE_MAX_CHARS) }] : []
     case 'tool_use':
       return [toolLine(stringOf(event['name']) || 'outil', event['input'], stringOf(event['toolUseId']) || undefined, parent)]
+    case 'image': {
+      const path = stringOf(event['path'])
+      return path ? [{ kind: 'image', text: path }] : []
+    }
     case 'question': {
       const questions = event['questions']
       const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''

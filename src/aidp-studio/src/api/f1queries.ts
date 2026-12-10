@@ -2,6 +2,8 @@ import { keepPreviousData, type QueryClient, useQuery, useQueryClient } from '@t
 import { useCallback } from 'react'
 import { isNotFound } from './actions'
 import type { LaunchDefaults } from './generated/LaunchDefaults'
+import type { SessionActivity } from './generated/SessionActivity'
+import type { SessionPr } from './generated/SessionPr'
 import { apiGet } from './client'
 import { countInbox, queryKeys } from './queries'
 import type {
@@ -113,6 +115,28 @@ export function useSession(id: string | null) {
     queryKey: f1Keys.session(id ?? ''),
     queryFn: ({ signal }) => apiGet<SessionInfo>(`/sessions/${encodeURIComponent(id ?? '')}`, signal),
     enabled: id !== null,
+    ...NO_RETRY,
+  })
+}
+
+/** PR of the session's branch (`null` without PR), refreshed every minute. */
+export function useSessionPr(id: string) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'pr'] as const,
+    queryFn: ({ signal }) => apiGet<SessionPr | null>(`/sessions/${encodeURIComponent(id)}/pr`, signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no PR event for a session branch
+    refetchInterval: 60_000,
+    ...NO_RETRY,
+  })
+}
+
+/** Sub-agents and background runs of a session, refreshed every 3 s while it works and off otherwise. */
+export function useSessionActivity(id: string, working: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'activity'] as const,
+    queryFn: ({ signal }) => apiGet<SessionActivity>(`/sessions/${encodeURIComponent(id)}/activity`, signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no activity event
+    refetchInterval: working ? 3_000 : false,
     ...NO_RETRY,
   })
 }
