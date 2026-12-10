@@ -41,7 +41,36 @@ pub struct SessionPrChecks {
     pub pending: u32,
 }
 
+/// What runs inside the session (`GET /sessions/{id}/activity`).
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionActivity {
+    pub subagents: Vec<ActivitySubagent>,
+    pub background: Vec<ActivityBackground>,
+    pub total: u32,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActivitySubagent {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub started_at: Option<u64>,
+    pub parent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActivityBackground {
+    pub run_id: String,
+    pub label: String,
+    pub status: String,
+    pub progress: Option<String>,
+}
+
 pub enum Msg {
+    Activity(SessionActivity),
     Pr(Option<SessionPr>),
     History(Vec<Value>),
     Event(Value),
@@ -159,6 +188,16 @@ impl Net {
         self.spawn(move |n| {
             if let Ok(pr) = n.client.get::<Option<SessionPr>>(&path) {
                 n.post(Msg::Pr(pr));
+            }
+        });
+    }
+
+    /// `GET /sessions/{id}/activity` on its own thread; errors are ignored (the last list stays).
+    pub fn fetch_activity(&self, id: &str) {
+        let path = format!("/sessions/{id}/activity");
+        self.spawn(move |n| {
+            if let Ok(activity) = n.client.get::<SessionActivity>(&path) {
+                n.post(Msg::Activity(activity));
             }
         });
     }

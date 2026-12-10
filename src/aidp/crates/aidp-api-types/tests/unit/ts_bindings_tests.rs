@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use aidp_api_types::{
-    LaunchDefaults, ModelChoice, SessionPr, SessionPrChecks, SubscriptionQuota, SubscriptionWindow,
-    UsageLevel,
+    LaunchDefaults, ModelChoice, SessionActivity, SessionBackground, SessionPr, SessionPrChecks,
+    SessionSubagent, SubscriptionQuota, SubscriptionWindow, UsageLevel,
 };
 use ts_rs::{Config, TS};
 
@@ -38,6 +38,9 @@ fn generated_studio_types_are_up_to_date() {
     check::<UsageLevel>();
     check::<SubscriptionWindow>();
     check::<SubscriptionQuota>();
+    check::<SessionSubagent>();
+    check::<SessionBackground>();
+    check::<SessionActivity>();
     check::<SessionPrChecks>();
     check::<SessionPr>();
     check::<ModelChoice>();

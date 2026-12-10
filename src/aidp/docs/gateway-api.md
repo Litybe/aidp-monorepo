@@ -918,6 +918,10 @@ PR of the branch checked out in the session's `cwd`, for the session header (`pr
 
 Response `SessionPr` (`aidp-api-types`): `{branch, number, url?, title?, state (open|merged|closed|unknown), isDraft, checks: {verdict (none|pending|passed|failed), failed: [name], pending: n}, mergeable, mergeStateStatus, blocked, blockedReason?}`. `blocked` is true for an open PR whose merge gate fails; `blockedReason` is the gate's first failing sentence.
 
+### `GET /api/sessions/:id/activity`
+
+What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
+
 ### `GET /api/sessions/:id/changes — Lot 2a`
 
 Git/GitHub state for the session's `cwd` (`changes.rs`). `404` on an unknown id.

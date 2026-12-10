@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionCommands, useSessionPr } from '../../api/f1queries'
+import { useSession, useSessionActivity, useSessionCommands, useSessionPr } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -18,7 +18,7 @@ import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentInfo, ToolLine } from './SessionDetails'
-import { SessionPrBadge, SessionStatusPill } from './SessionStatus'
+import { SessionActivityBadge, SessionPrBadge, SessionStatusPill } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -215,6 +215,7 @@ export function SessionConversation({
   const info = useSession(id)
   const pr = useSessionPr(id).data
   const session = info.data
+  const activity = useSessionActivity(id, isLive(session?.status))
   const stream = useSessionStream(id, session !== undefined)
   const list = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -240,6 +241,7 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
+        <SessionActivityBadge activity={activity.data} now={activity.dataUpdatedAt} />
         {pr ? <SessionPrBadge pr={pr} /> : null}
         <SessionStatusPill status={session.status} />
         {busy ? (
