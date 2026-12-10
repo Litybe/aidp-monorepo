@@ -78,6 +78,7 @@ A deny rule wins over an allow rule, so the host can grant `Bash(aidp:*)` and an
 | `aidp flow` | Flow actions such as `git-push` and `pr-create`, and the human steps `approve` and `verdict` |
 | `aidp gateway` | A session it starts carries none of these rules |
 | `aidp gh pr-create`, `aidp gh pr-ready`, `aidp gh pr-merge` | The flow opens, readies and merges the PR |
+| `aidp gh workflow-run` | The `gh.workflow_run` action dispatches a GitHub Actions workflow and waits for its run |
 | `aidp gh pr-update-branch` | It writes to the PR branch |
 | `aidp gh pr-fix` | It starts a fix session that commits |
 

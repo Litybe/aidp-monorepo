@@ -9,6 +9,7 @@ Usage: <BIN> gh [OPTIONS] <COMMAND>
 Commands:
   pr-create              gh pr create
   pr-ready               Mark a PR ready for review, or back to draft with --undo. Emits {changed, draft}
+  workflow-run           Dispatch a GitHub Actions workflow, wait for its run, optionally download an artifact. Emits {run_id, url, conclusion, head_sha, passed, artifact_dir, artifact}
   pr-update-branch       Rebase a PR branch onto its base through GitHub. Emits {head_sha}
   pr-merge               Squash-merge a PR whose merge gate is open, pinned to a head sha
   labels-migrate         Migrate a repository's labels to the aidp vocabulary: create the missing labels, `aidp:need-fix` to `aidp:fixing`, `aidp:done` with an open PR to `aidp:awaiting-merge`. Dry run unless `--apply`. Emits the plan

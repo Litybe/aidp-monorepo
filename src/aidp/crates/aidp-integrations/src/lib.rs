@@ -28,6 +28,7 @@ pub mod pr_policy;
 pub mod pr_writes;
 pub mod review_post;
 pub mod squad;
+pub mod workflow_run;
 
 pub use aidp_core::models::enums::{ErrorKind, HasErrorKind};
 pub use integration_error::IntegrationError;

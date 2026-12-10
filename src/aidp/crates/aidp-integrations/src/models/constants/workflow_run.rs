@@ -1,0 +1,33 @@
+//! `gh` arguments, JSON keys and messages of the workflow run action.
+
+pub const COMMAND_WORKFLOW: &str = "workflow";
+pub const COMMAND_RUN: &str = "run";
+pub const COMMAND_LIST: &str = "list";
+pub const COMMAND_VIEW: &str = "view";
+pub const COMMAND_DOWNLOAD: &str = "download";
+pub const FLAG_REF: &str = "--ref";
+pub const FLAG_FIELD: &str = "-f";
+pub const FLAG_WORKFLOW: &str = "--workflow";
+pub const FLAG_BRANCH: &str = "--branch";
+pub const FLAG_EVENT: &str = "--event";
+pub const FLAG_LIMIT: &str = "--limit";
+pub const FLAG_JSON: &str = "--json";
+pub const FLAG_NAME: &str = "-n";
+pub const FLAG_DIR: &str = "-D";
+pub const EVENT_DISPATCH: &str = "workflow_dispatch";
+pub const LIST_LIMIT: &str = "20";
+pub const LIST_FIELDS: &str = "databaseId,createdAt";
+pub const VIEW_FIELDS: &str = "status,conclusion,headSha,url";
+pub const STATUS_COMPLETED: &str = "completed";
+pub const CONCLUSION_SUCCESS: &str = "success";
+pub const DEFAULT_REF: &str = "main";
+pub const INPUT_SEPARATOR: char = '=';
+pub const JSON_EXTENSION: &str = "json";
+pub const ARTIFACT_DIR_PREFIX: &str = "workflow-run-";
+pub const FALLBACK_DIR: &str = "aidp-workflow-run";
+pub const FIND_TIMEOUT_SECONDS: u64 = 90;
+pub const CLOCK_SKEW_SECONDS: i64 = 15;
+pub const RUN_NOT_FOUND: &str = "workflow run not found after dispatch";
+pub const RUN_TIMEOUT: &str = "workflow run did not finish within the allowed time";
+pub const BAD_INPUT: &str = "workflow input must be KEY=VALUE, got";
+pub const BAD_ARTIFACT_JSON: &str = "artifact file is not valid JSON";

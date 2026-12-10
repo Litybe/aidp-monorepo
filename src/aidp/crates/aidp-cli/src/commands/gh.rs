@@ -14,6 +14,7 @@ use aidp_gateway::models::enums::api_status::ApiStatus;
 use aidp_gateway::models::gateway_http_error::GatewayHttpError;
 use aidp_gateway::models::gateway_unreachable::GatewayUnreachable;
 use aidp_gateway::models::pr_fix_request::PrFixRequest;
+use aidp_integrations::models::constants::workflow_run::FALLBACK_DIR;
 use aidp_integrations::models::enums::bots_filter::BotsFilter;
 use aidp_integrations::models::enums::comment_kind::CommentKind;
 use aidp_integrations::models::enums::review_event::ReviewEvent;
@@ -22,15 +23,18 @@ use aidp_integrations::models::review_draft::ReviewDraft;
 use aidp_integrations::models::squad_config::SquadConfig;
 use aidp_integrations::models::squad_degraded::SquadDegraded;
 use aidp_integrations::models::thread_result::ThreadResult;
+use aidp_integrations::models::workflow_run_request::WorkflowRunRequest;
 use aidp_integrations::{
     gh, github_labels, pr, pr_actions, pr_comments, pr_detail, pr_policy, pr_writes, review_post,
-    squad, IntegrationError,
+    squad, workflow_run, IntegrationError,
 };
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
+const SECONDS_PER_MINUTE: u64 = 60;
 const STDIN_MARKER: &str = "-";
 const NUMBER_KEY: &str = "number";
 const REPO_KEY: &str = "repo";
@@ -331,6 +335,27 @@ pub fn run(ctx: &Ctx, op: Op) -> anyhow::Result<CommandOutput> {
             pr,
             repo.as_deref(),
             undo,
+        )?)?),
+        Op::WorkflowRun {
+            workflow,
+            repo,
+            git_ref,
+            inputs,
+            artifact,
+            run_dir,
+            timeout_minutes,
+            poll_seconds,
+        } => compact(serde_json::to_value(workflow_run::workflow_run(
+            &WorkflowRunRequest {
+                workflow,
+                repo,
+                git_ref,
+                inputs,
+                artifact,
+                download_root: run_dir.unwrap_or_else(|| std::env::temp_dir().join(FALLBACK_DIR)),
+                timeout: Duration::from_secs(timeout_minutes.saturating_mul(SECONDS_PER_MINUTE)),
+                poll_interval: Duration::from_secs(poll_seconds),
+            },
         )?)?),
         Op::PrUpdateBranch { pr, repo } => compact(serde_json::to_value(
             pr_actions::pr_update_branch(pr, repo.as_deref())?,
