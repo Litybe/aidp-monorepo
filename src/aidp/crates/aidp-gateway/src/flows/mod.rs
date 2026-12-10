@@ -22,6 +22,7 @@ pub mod step_outputs;
 pub mod store;
 pub mod ticket_snapshot;
 pub mod unity_wait;
+pub mod workflow_run_action;
 
 #[cfg(test)]
 #[path = "../../tests/unit/agent_sessions_fake.rs"]

@@ -10,6 +10,8 @@ pub const ACTION_GIT_PUSH: &str = "git.push";
 pub const ACTION_GH_PR_CREATE: &str = "gh.pr_create";
 pub const ACTION_GH_PR_READY: &str = "gh.pr_ready";
 pub const ACTION_GH_MERGE: &str = "gh.merge";
+/// Dispatches a GitHub Actions workflow, waits for its run and fetches its artifact.
+pub const ACTION_GH_WORKFLOW_RUN: &str = "gh.workflow_run";
 pub const ACTION_GH_ISSUE_LABEL: &str = "gh.issue_label";
 pub const ACTION_GH_ISSUE_COMMENT: &str = "gh.issue_comment";
 /// Posts a report as a conversation comment on the ticket's pull request.
@@ -50,6 +52,7 @@ pub const VERB_GH_PR_READY: &str = "pr-ready";
 pub const VERB_GH_PR_COMMENT: &str = "pr-comment";
 pub const VERB_GH_PR_MERGE: &str = "pr-merge";
 pub const VERB_GH_PR_POLICY: &str = "pr-policy";
+pub const VERB_GH_WORKFLOW_RUN: &str = "workflow-run";
 
 pub const FLAG_BODY_FILE: &str = "--body-file";
 pub const FLAG_EXPECTED_HEAD_SHA: &str = "--expected-head-sha";
@@ -58,6 +61,13 @@ pub const FLAG_REPORT_CONFLICT: &str = "--report-conflict";
 /// `aidp gh pr-merge` merges although the checks fail or still run.
 pub const FLAG_IGNORE_CHECKS: &str = "--ignore-checks";
 pub const FLAG_BRANCH: &str = "--branch";
+pub const FLAG_WORKFLOW: &str = "--workflow";
+pub const FLAG_REPO: &str = "--repo";
+pub const FLAG_REF: &str = "--ref";
+pub const FLAG_INPUT: &str = "--input";
+pub const FLAG_ARTIFACT: &str = "--artifact";
+pub const FLAG_RUN_DIR: &str = "--run-dir";
+pub const FLAG_TIMEOUT_MINUTES: &str = "--timeout-minutes";
 /// `aidp gh pr-policy` flag carrying the answer of the review, read by `claude/code_review`.
 pub const FLAG_CODE_REVIEW: &str = "--code-review";
 /// `aidp gh pr-policy` flag naming the commit the review read.
@@ -96,6 +106,20 @@ pub const WITH_REVIEW: &str = "review";
 pub const WITH_REVIEWED_SHA: &str = "reviewed_sha";
 pub const WITH_REPORT: &str = "report";
 pub const WITH_SUMMARY: &str = "summary";
+/// `gh.workflow_run` keys: workflow file, ref, inputs map, artifact name and wait in minutes.
+pub const WITH_WORKFLOW: &str = "workflow";
+pub const WITH_REF: &str = "ref";
+pub const WITH_INPUTS: &str = "inputs";
+pub const WITH_ARTIFACT: &str = "artifact";
+pub const WITH_TIMEOUT_MINUTES: &str = "timeout_minutes";
+pub const WITH_REPO: &str = "repo";
+pub const WITH_BRANCH: &str = "branch";
+/// Prefix of the synthetic `with` keys carrying one `KEY=VALUE` workflow input each.
+pub const WITH_INPUT_PREFIX: &str = "input_";
+/// Minutes `gh.workflow_run` waits when the step names no timeout.
+pub const WORKFLOW_RUN_DEFAULT_MINUTES: u64 = 90;
+/// Seconds the action outlives the wait of its `aidp gh workflow-run` child.
+pub const WORKFLOW_RUN_MARGIN_SECONDS: u64 = 300;
 pub const WITH_RUN_DIR: &str = "run_dir";
 /// `bug.create` key: one bug past the cap.
 pub const WITH_ALLOW_EXTRA: &str = "allow_extra";

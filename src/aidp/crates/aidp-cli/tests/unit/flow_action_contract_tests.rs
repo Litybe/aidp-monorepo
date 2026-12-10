@@ -83,6 +83,7 @@ fn with_values() -> BTreeMap<String, Value> {
         ("body".to_string(), json!("report.md")),
         ("pr_body".to_string(), json!("pr-body.md")),
         ("state".to_string(), json!("review")),
+        ("workflow".to_string(), json!("unity-tests.yml")),
     ])
 }
 

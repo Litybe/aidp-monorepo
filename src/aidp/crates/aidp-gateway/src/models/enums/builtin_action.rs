@@ -1,9 +1,9 @@
 use crate::models::constants::flow_actions::{
     ACTION_APPROVALS_CHECK, ACTION_BUG_CREATE, ACTION_FAIL, ACTION_GH_ISSUE_CLOSE,
     ACTION_GH_ISSUE_COMMENT, ACTION_GH_ISSUE_LABEL, ACTION_GH_MERGE, ACTION_GH_PR_COMMENT,
-    ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GIT_BRANCH, ACTION_GIT_CHECKOUT,
-    ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP, ACTION_TICKET_TO_TEST,
-    ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
+    ACTION_GH_PR_CREATE, ACTION_GH_PR_READY, ACTION_GH_WORKFLOW_RUN, ACTION_GIT_BRANCH,
+    ACTION_GIT_CHECKOUT, ACTION_GIT_PUSH, ACTION_GIT_RESTORE, ACTION_GIT_WORKTREE, ACTION_NOOP,
+    ACTION_TICKET_TO_TEST, ACTION_UNITY_REFRESH, ACTION_WORKTREE_REMOVE,
 };
 
 /// Actions every registry holds.
@@ -19,6 +19,8 @@ pub enum BuiltinAction {
     GhPrCreate,
     GhPrReady,
     GhMerge,
+    /// Dispatches a workflow, waits for its run and fetches its artifact.
+    GhWorkflowRun,
     GhIssueLabel,
     GhIssueComment,
     /// Posts a report on the pull request, where the fix stage reads the review.
@@ -38,7 +40,7 @@ pub enum BuiltinAction {
 
 impl BuiltinAction {
     /// Every action the registry registers by name.
-    pub const ALL: [BuiltinAction; 19] = [
+    pub const ALL: [BuiltinAction; 20] = [
         BuiltinAction::Noop,
         BuiltinAction::Fail,
         BuiltinAction::GitWorktree,
@@ -49,6 +51,7 @@ impl BuiltinAction {
         BuiltinAction::GhPrCreate,
         BuiltinAction::GhPrReady,
         BuiltinAction::GhMerge,
+        BuiltinAction::GhWorkflowRun,
         BuiltinAction::GhIssueLabel,
         BuiltinAction::GhIssueComment,
         BuiltinAction::GhPrComment,
@@ -73,6 +76,7 @@ impl BuiltinAction {
             BuiltinAction::GhPrCreate => ACTION_GH_PR_CREATE,
             BuiltinAction::GhPrReady => ACTION_GH_PR_READY,
             BuiltinAction::GhMerge => ACTION_GH_MERGE,
+            BuiltinAction::GhWorkflowRun => ACTION_GH_WORKFLOW_RUN,
             BuiltinAction::GhIssueLabel => ACTION_GH_ISSUE_LABEL,
             BuiltinAction::GhIssueComment => ACTION_GH_ISSUE_COMMENT,
             BuiltinAction::GhPrComment => ACTION_GH_PR_COMMENT,

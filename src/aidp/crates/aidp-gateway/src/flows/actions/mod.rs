@@ -2,6 +2,7 @@
 
 use super::registry::{ActionContext, FlowAction, Registry, SubprocessAction};
 use super::unity_wait::UnityRefreshAction;
+use super::workflow_run_action::WorkflowRunAction;
 use crate::models::constants::flow_actions::*;
 use crate::models::enums::BuiltinAction;
 use aidp_flows::ActionOutcome;
@@ -474,6 +475,10 @@ pub fn register(registry: &mut Registry) {
         SubprocessAction::new([VERB_GH, VERB_GH_PR_READY, PLACEHOLDER_PR_ARG]),
     );
     registry.register_action(BuiltinAction::GhMerge.as_str(), Arc::new(MergeAction));
+    registry.register_action(
+        BuiltinAction::GhWorkflowRun.as_str(),
+        Arc::new(WorkflowRunAction),
+    );
     register_action(
         registry,
         BuiltinAction::GhIssueLabel,
