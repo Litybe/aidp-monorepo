@@ -13,6 +13,7 @@ const KIND_STYLE = {
   question: 'text-amber-300',
   result: 'text-emerald-300',
   done: 'text-ink-faint',
+  image: 'text-ink-faint',
 } as const
 
 /** Multi-select answers are the picked labels joined with this. */

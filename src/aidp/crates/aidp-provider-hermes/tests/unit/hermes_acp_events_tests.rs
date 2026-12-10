@@ -286,3 +286,17 @@ fn an_unknown_model_falls_back_to_the_provider_prefixed_name() {
     let bare = resolve_model(&choices, None, "mystery-model", &EFFORTS);
     assert_eq!(bare.value, "mystery-model");
 }
+
+#[test]
+fn tool_output_keeps_image_blocks_next_to_the_text() {
+    let content = json!([
+        {"type": "content", "content": {"type": "text", "text": "done"}},
+        {"type": "content", "content": {"type": "image", "data": "AAAA", "mimeType": "image/png"}}
+    ]);
+    let output = super::tool_output(&content);
+    assert_eq!(output[0]["text"], "done");
+    assert_eq!(output[1]["source"]["media_type"], "image/png");
+    assert_eq!(output[1]["source"]["data"], "AAAA");
+    let text_only = json!([{"type": "content", "content": {"type": "text", "text": "x"}}]);
+    assert_eq!(super::tool_output(&text_only), json!("x"));
+}

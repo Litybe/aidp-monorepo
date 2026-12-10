@@ -602,11 +602,12 @@ impl Shell {
                                             rect.shrink2(egui::vec2(4.0, 2.0)),
                                             egui::TextEdit::singleline(buf),
                                         );
-                                        te.request_focus();
                                         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                             done = Some(None);
                                         } else if te.lost_focus() {
                                             done = Some(Some((rid.clone(), buf.clone())));
+                                        } else if !te.has_focus() {
+                                            te.request_focus();
                                         }
                                     }
                                     if let Some(d) = done {

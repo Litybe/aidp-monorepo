@@ -219,6 +219,7 @@ impl SessionManager {
         }
         self.close_events(id);
         let _ = std::fs::remove_file(self.events_file(id));
+        let _ = std::fs::remove_dir_all(self.images_dir(id));
         true
     }
 
@@ -239,6 +240,7 @@ impl SessionManager {
         }
         for id in &ids {
             let _ = std::fs::remove_file(self.events_file(id));
+            let _ = std::fs::remove_dir_all(self.images_dir(id));
         }
         self.bus.emit(
             EVENT_PURGED,

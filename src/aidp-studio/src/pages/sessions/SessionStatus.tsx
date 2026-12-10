@@ -1,5 +1,67 @@
 import { Pill } from '../../components/ui/Pill'
+import type { SessionActivity } from '../../api/generated/SessionActivity'
+import type { SessionPr } from '../../api/generated/SessionPr'
 import type { Tone } from '../../components/ui/classes'
+
+/** Tone of the PR badge: muted draft/closed, danger failed/blocked, warn pending, ok otherwise. */
+export function prTone(pr: SessionPr): Tone {
+  if (pr.isDraft || pr.state === 'closed') return 'muted'
+  if (pr.state === 'merged') return 'ok'
+  if (pr.checks.verdict === 'failed' || pr.blocked || pr.mergeable === 'conflicting') return 'danger'
+  return pr.checks.verdict === 'pending' ? 'warn' : 'ok'
+}
+
+export function prTitle(pr: SessionPr): string {
+  const lines = [pr.title ?? '']
+  if (pr.checks.failed.length > 0) lines.push(`Checks en échec : ${pr.checks.failed.join(', ')}`)
+  if (pr.checks.pending > 0) lines.push(`${pr.checks.pending} check(s) en cours`)
+  if (pr.blockedReason) lines.push(`Bloquée : ${pr.blockedReason}`)
+  return lines.join('\n')
+}
+
+/** `PR #N` badge of the session branch, linking to GitHub. */
+export function SessionPrBadge({ pr }: { pr: SessionPr }) {
+  const badge = <Pill tone={prTone(pr)}>{`PR #${pr.number}${pr.isDraft ? ' (brouillon)' : ''}`}</Pill>
+  return pr.url ? (
+    <a href={pr.url} target="_blank" rel="noreferrer" title={prTitle(pr)} className="shrink-0">
+      {badge}
+    </a>
+  ) : (
+    <span title={prTitle(pr)} className="shrink-0">{badge}</span>
+  )
+}
+
+/** `12 s` / `3 min 05 s` since `startedAt` (epoch ms). */
+export function elapsedText(startedAt: number, now: number): string {
+  const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
+  return secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`
+}
+
+/** One line per running sub-agent and background run. */
+export function activityLines(activity: SessionActivity, now: number): string[] {
+  const agents = activity.subagents.map(
+    (s) => `${s.parentId ? '  ' : ''}${s.label}${s.startedAt === null ? '' : ` · ${elapsedText(s.startedAt, now)}`}`,
+  )
+  const runs = activity.background.map((b) => `${b.label} (${b.status})${b.progress ? ` · ${b.progress}` : ''}`)
+  return [...agents, ...runs]
+}
+
+/** `⚙ N` badge listing the running sub-agents and background runs; hidden when none. */
+export function SessionActivityBadge({ activity, now }: { activity: SessionActivity | undefined; now: number }) {
+  if (!activity || activity.total === 0) return null
+  return (
+    <details className="relative shrink-0">
+      <summary className="cursor-pointer list-none" title="Sous-agents et tâches de fond actifs">
+        <Pill tone="warn">{`⚙ ${activity.total}`}</Pill>
+      </summary>
+      <ul className="absolute right-0 z-20 mt-1 w-72 max-w-[80vw] space-y-1 rounded border border-line bg-surface p-2 text-xs text-ink shadow">
+        {activityLines(activity, now).map((line, i) => (
+          <li key={i} className="whitespace-pre-wrap break-words">{line}</li>
+        ))}
+      </ul>
+    </details>
+  )
+}
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'en attente', tone: 'muted' },

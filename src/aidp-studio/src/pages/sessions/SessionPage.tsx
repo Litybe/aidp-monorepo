@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionCommands } from '../../api/f1queries'
+import { useSession, useSessionActivity, useSessionCommands, useSessionPr } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -11,6 +11,7 @@ import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/u
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
+import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
 import { useDaemonTerminals } from '../../api/terminals'
@@ -18,7 +19,7 @@ import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentInfo, ToolLine } from './SessionDetails'
-import { SessionStatusPill } from './SessionStatus'
+import { SessionActivityBadge, SessionPrBadge, SessionStatusPill } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -55,8 +56,14 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
   )
 }
 
-const Message = memo(function Message({ line }: { line: StreamLine }) {
+const Message = memo(function Message({ line, sessionId }: { line: StreamLine; sessionId: string }) {
   switch (line.kind) {
+    case 'image':
+      return (
+        <li>
+          <ChatImage sessionId={sessionId} path={line.text} />
+        </li>
+      )
     case 'user':
       return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{renderInline(line.text)}</li>
     case 'text':
@@ -213,7 +220,18 @@ export function SessionConversation({
   const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const info = useSession(id)
+  const pr = useSessionPr(id).data
   const session = info.data
+  const activity = useSessionActivity(id, isLive(session?.status))
+  const [now, setNow] = useState(0)
+  const hasActivity = (activity.data?.total ?? 0) > 0
+  useEffect(() => {
+    if (!hasActivity) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
   const list = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -239,6 +257,8 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
+        <SessionActivityBadge activity={activity.data} now={now} />
+        {pr ? <SessionPrBadge pr={pr} /> : null}
         <SessionStatusPill status={session.status} />
         {busy ? (
           <button type="button" className={iconButton} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
@@ -298,9 +318,9 @@ export function SessionConversation({
         }}
       >
         <ol className="flex flex-col gap-2">
-          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} /> : null}
+          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} sessionId={id} /> : null}
           {stream.lines.map((line) => (
-            <Message key={line.id} line={line} />
+            <Message key={line.id} line={line} sessionId={id} />
           ))}
         </ol>
         {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}

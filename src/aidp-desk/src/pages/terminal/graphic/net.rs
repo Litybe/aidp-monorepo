@@ -18,7 +18,62 @@ pub enum Retry {
     Body(Value),
 }
 
+/// The PR of the session branch (`GET /sessions/{id}/pr`), as the header shows it.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionPr {
+    pub number: u64,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub state: String,
+    pub is_draft: bool,
+    pub checks: SessionPrChecks,
+    pub blocked: bool,
+    pub blocked_reason: Option<String>,
+    pub mergeable: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct SessionPrChecks {
+    pub verdict: String,
+    pub failed: Vec<String>,
+    pub pending: u32,
+}
+
+/// What runs inside the session (`GET /sessions/{id}/activity`).
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionActivity {
+    pub subagents: Vec<ActivitySubagent>,
+    pub background: Vec<ActivityBackground>,
+    pub total: u32,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActivitySubagent {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub started_at: Option<u64>,
+    pub parent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActivityBackground {
+    pub run_id: String,
+    pub label: String,
+    pub status: String,
+    pub progress: Option<String>,
+}
+
 pub enum Msg {
+    /// A decoded chat image (`None`: unreadable).
+    Image(String, Option<egui::ColorImage>),
+    Activity(SessionActivity),
+    Pr(Option<SessionPr>),
     History(Vec<Value>),
     Event(Value),
     Started(String),
@@ -43,6 +98,10 @@ pub struct Net {
     starting: Arc<AtomicUsize>,
     /// Teardown of another process of the same provider session: nothing starts or ends before it is done.
     gate: Option<Arc<AtomicBool>>,
+    /// A `/pr` fetch is running.
+    pr_in_flight: Arc<AtomicBool>,
+    /// An `/activity` fetch is running.
+    activity_in_flight: Arc<AtomicBool>,
 }
 
 /// Waits (bounded) for a flag another thread raises.
@@ -74,6 +133,8 @@ impl Net {
             closed: Arc::default(),
             live: Arc::default(),
             starting: Arc::default(),
+            pr_in_flight: Arc::default(),
+            activity_in_flight: Arc::default(),
             gate,
         }
     }
@@ -126,6 +187,49 @@ impl Net {
         self.spawn(move |n| {
             n.commands(&id);
             n.follow(&id)
+        });
+    }
+
+    /// `GET /sessions/{id}/files?path=` on its own thread, decoded there.
+    pub fn fetch_image(&self, session: &str, path: &str) {
+        let (url, path) = (
+            format!("/sessions/{session}/files?path={}", model::url_encode(path)),
+            path.to_string(),
+        );
+        self.spawn(move |n| {
+            let image = n
+                .client
+                .get_bytes(&url)
+                .ok()
+                .and_then(|bytes| crate::ui::images::decode(&bytes).ok());
+            n.post(Msg::Image(path, image));
+        });
+    }
+
+    /// `GET /sessions/{id}/pr` on its own thread; errors are ignored (the last badge stays).
+    pub fn fetch_pr(&self, id: &str) {
+        let path = format!("/sessions/{id}/pr");
+        if self.pr_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.spawn(move |n| {
+            if let Ok(pr) = n.client.get::<Option<SessionPr>>(&path) {
+                n.post(Msg::Pr(pr));
+            }
+            n.pr_in_flight.store(false, Ordering::Release);
+        });
+    }
+
+    /// `GET /sessions/{id}/activity` on its own thread; an error posts an empty activity.
+    pub fn fetch_activity(&self, id: &str) {
+        let path = format!("/sessions/{id}/activity");
+        if self.activity_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.spawn(move |n| {
+            let activity = n.client.get::<SessionActivity>(&path).unwrap_or_default();
+            n.post(Msg::Activity(activity));
+            n.activity_in_flight.store(false, Ordering::Release);
         });
     }
 
