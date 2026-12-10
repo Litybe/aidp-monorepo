@@ -1,5 +1,54 @@
 @import 'tailwindcss';
 
+/* Embedded fonts (latin subset, SIL OFL: see assets/fonts/*-OFL.txt), so the offline APK has them. Used by the conversation page. */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-500.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-600.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-mono-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-mono-500.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Silkscreen';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/silkscreen-400.woff2') format('woff2');
+}
+
 /*
  * Design tokens. System font only (no webfont, no layout shift). The palette is a cool slate with a
  * sky accent; the four tones (ok, warn, danger, muted) are the only semantic colours of the app.
@@ -28,7 +77,14 @@
 
   --radius-card: 0.625rem;
 
+  /* Conversation page only (see `.s-scope`): text on the amber accent, and the three states of a tool, a CI run or a PR. */
+  --color-s-on-accent: #17130a;
+  --color-s-ok: #5fbf84;
+  --color-s-err: #f0706a;
+  --color-s-merged: #9c8cd8;
+
   --font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, Menlo, monospace;
+  --font-pixel: 'Silkscreen', 'IBM Plex Mono', ui-monospace, monospace;
 
   /* Aliases used by the flow and merge views, mapped onto the cloud surfaces and text. */
   --color-bg: var(--color-canvas);
@@ -133,5 +189,48 @@ body {
   input:not([type='checkbox']):not([type='radio']),
   [role='tab'] {
     min-height: 44px;
+  }
+}
+
+/*
+ * The conversation page: a sober amber-on-graphite palette scoped to `.s-scope`, so the rest of the
+ * app keeps its slate/sky look. The scope remaps the shared tokens, so every component inside
+ * (pills, forms, markdown) follows. Contrast AA was computed for the main text/background pairs.
+ */
+@layer components {
+  .s-scope {
+    --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    --color-canvas: #111214;
+    --color-panel: #17181b;
+    --color-card: #17181b;
+    --color-raised: #1e2024;
+    --color-line: #2a2c31;
+    --color-line-strong: #3a3d43;
+    --color-ink: #e6e4df;
+    --color-ink-soft: #c9c7c1;
+    --color-ink-muted: #a3a19b;
+    --color-ink-faint: #96948e;
+    --color-accent: #e8a33d;
+    --color-accent-strong: #e8a33d;
+    --color-accent-soft: rgb(232 163 61 / 14%);
+    --radius-card: 0.375rem;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  .s-scope kbd {
+    font-family: var(--font-mono);
+    line-height: 1rem;
+    padding: 0 0.25rem;
+    border-bottom-width: 1px;
+    border-radius: 2px;
+  }
+}
+
+@keyframes s-blink {
+  50% {
+    opacity: 0;
   }
 }

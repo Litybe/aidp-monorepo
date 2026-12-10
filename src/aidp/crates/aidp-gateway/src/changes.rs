@@ -172,6 +172,36 @@ pub fn current_branch(cwd: &Path) -> Option<String> {
     run_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
 }
 
+/// PURE: whether `git_dir` is a linked worktree's git dir, i.e. differs from the shared `common_dir`.
+pub fn is_linked_worktree(git_dir: &str, common_dir: &str) -> bool {
+    let normal = |path: &str| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    normal(git_dir) != normal(common_dir)
+}
+
+/// `(is_worktree, worktree_root)` of `cwd` from one `git rev-parse`; `(false, None)` outside a repository.
+pub fn worktree_info(cwd: &Path) -> (bool, Option<String>) {
+    let Some(raw) = run_git(
+        cwd,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ],
+    ) else {
+        return (false, None);
+    };
+    let mut lines = raw.lines();
+    match (lines.next(), lines.next(), lines.next()) {
+        (Some(git_dir), Some(common_dir), root) => (
+            is_linked_worktree(git_dir, common_dir),
+            root.map(str::to_string),
+        ),
+        _ => (false, None),
+    }
+}
+
 /// `parse_status(git status --porcelain)`. Empty (never an error) when the
 /// command fails, e.g. `cwd` is not a git repository.
 pub fn status(cwd: &Path) -> Vec<ChangedFile> {
@@ -336,6 +366,13 @@ pub fn build_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_worktree_is_a_git_dir_apart_from_the_common_one() {
+        assert!(!is_linked_worktree("C:/r/.git", "C:\\r\\.git"));
+        assert!(is_linked_worktree("C:/r/.git/worktrees/w", "C:/r/.git"));
+    }
+
     use aidp_testkit::TempWorkspace;
     use std::process::Command as StdCommand;
 
