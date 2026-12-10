@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
 import { useSession, useSessionActivity, useSessionCommands, useSessionGit } from '../../api/f1queries'
-import type { AskQuestion, StreamLine } from '../../api/types'
+import type { AskQuestion, StreamLine, ToolCall } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
 import { appendText } from '../../components/useDictation'
-import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, INPUT } from '../../components/ui/classes'
+import { BUTTON, SBTN_ICON, SBTN_PRIMARY, SBTN_SECONDARY } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { Markdown, renderInline } from '../issue/markdown'
@@ -18,8 +18,8 @@ import { useDaemonTerminals } from '../../api/terminals'
 import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
-import { AgentInfo, ToolLine } from './SessionDetails'
-import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStatusPill } from './SessionStatus'
+import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
+import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStateLabel } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -40,14 +40,17 @@ export function permissionOf(questions: readonly AskQuestion[]): { question: str
 export function PermissionPrompt({ sessionId, question, detail }: { sessionId: string; question: string; detail: string }) {
   const reply = useApiAction((answer: string) => apiPost(routes.sessionReply(sessionId), { answers: { [question]: { answer } } }))
   return (
-    <section className="space-y-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3" aria-label="Demande d'autorisation">
-      <p className="text-sm text-amber-200">L'agent demande l'autorisation d'utiliser un outil.</p>
-      <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-xs text-ink-soft">{detail}</pre>
+    <section className="s-scope space-y-2 rounded-md border border-accent bg-card p-3" aria-label="Demande d'autorisation">
+      <p className="flex items-center gap-2 text-sm font-medium text-ink">
+        <Icon name="shield" size={16} className="text-accent" />
+        L'agent demande l'autorisation d'utiliser un outil.
+      </p>
+      <pre className="max-h-32 overflow-auto rounded-sm border border-line bg-canvas px-2 py-1.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-ink">{detail}</pre>
       <div className="flex gap-2">
-        <button type="button" className={`${BUTTON_PRIMARY} min-h-11 flex-1`} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
+        <button type="button" className={SBTN_PRIMARY} disabled={reply.feedback.pending} onClick={() => reply.run(ALLOW)}>
           Autoriser
         </button>
-        <button type="button" className={`${BUTTON_DANGER} min-h-11 flex-1`} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
+        <button type="button" className={SBTN_SECONDARY} disabled={reply.feedback.pending} onClick={() => reply.run(DENY)}>
           Refuser
         </button>
       </div>
@@ -56,7 +59,39 @@ export function PermissionPrompt({ sessionId, question, detail }: { sessionId: s
   )
 }
 
-const Message = memo(function Message({ line, sessionId }: { line: StreamLine; sessionId: string }) {
+/** The conversation column: 760 px at most, centred. */
+const COLUMN = 'mx-auto w-full max-w-[760px] px-4 min-[900px]:px-5'
+
+/** What the feed shows: one line, or a run of two or more plain tool calls folded together. */
+type Block = { type: 'line'; line: StreamLine } | { type: 'tools'; items: { line: StreamLine; tool: ToolCall }[] }
+
+/** Plain tool calls of the main agent (no sub-agent, no call made by a sub-agent) that follow each other are folded. */
+function groupable(line: StreamLine): line is StreamLine & { tool: ToolCall } {
+  return line.kind === 'tool' && line.tool !== undefined && line.tool.role !== 'agent' && !line.parent
+}
+
+export function blocksOf(lines: readonly StreamLine[]): Block[] {
+  const blocks: Block[] = []
+  let run: { line: StreamLine; tool: ToolCall }[] = []
+  const flush = () => {
+    if (run.length === 1 && run[0]) blocks.push({ type: 'line', line: run[0].line })
+    else if (run.length > 1) blocks.push({ type: 'tools', items: run })
+    run = []
+  }
+  for (const line of lines) {
+    if (groupable(line)) run.push({ line, tool: line.tool })
+    else {
+      flush()
+      blocks.push({ type: 'line', line })
+    }
+  }
+  flush()
+  return blocks
+}
+
+const firstLine = (block: Block): StreamLine | undefined => (block.type === 'line' ? block.line : block.items[0]?.line)
+
+const Message = memo(function Message({ line, sessionId, agent }: { line: StreamLine; sessionId: string; agent: string }) {
   switch (line.kind) {
     case 'image':
       return (
@@ -65,21 +100,32 @@ const Message = memo(function Message({ line, sessionId }: { line: StreamLine; s
         </li>
       )
     case 'user':
-      return <li className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-card bg-accent-soft px-3 py-2 text-ink">{renderInline(line.text)}</li>
+      return <li className="ml-auto max-w-[80%] max-h-96 overflow-auto rounded-md border border-line bg-raised px-3 py-2 leading-[22px] break-words whitespace-pre-wrap text-ink">{renderInline(line.text)}</li>
     case 'text':
       return (
-        <li className="max-w-[95%] rounded-card border border-line bg-card px-3 py-2">
-          <Markdown source={line.text} />
+        <li className="max-w-[76ch]">
+          <Markdown source={line.text} chat />
         </li>
       )
     case 'tool':
-      return line.tool ? <ToolLine line={line} tool={line.tool} /> : <li className="truncate font-mono text-xs text-accent">{`› ${line.text}`}</li>
+      if (line.tool?.role === 'agent') return <SubAgentLine line={line} tool={line.tool} agent={agent} />
+      return line.tool ? <ToolLine line={line} tool={line.tool} /> : <li className="truncate font-mono text-xs text-ink-muted">{`› ${line.text}`}</li>
     case 'question':
-      return <li className="text-xs text-amber-300">{`? ${line.text}`}</li>
+      return <li className="text-xs text-accent">{`? ${line.text}`}</li>
     default:
       return <li className="text-center text-xs text-ink-faint">{line.text}</li>
   }
 })
+
+/** Who speaks, at the first line after the user: the agent id in the pixel font, and its model. */
+function Speaker({ agent, model }: { agent: string; model: string | null }) {
+  return (
+    <li className="flex items-baseline gap-2 leading-4">
+      <AgentId id={agent} />
+      {model ? <span className="text-[11px] text-ink-faint">{model}</span> : null}
+    </li>
+  )
+}
 
 /** Why the reply box is locked. */
 function placeholderOf(status: string): string {
@@ -88,8 +134,14 @@ function placeholderOf(status: string): string {
   return isFinal(status) ? 'Session terminée' : 'Session en attente'
 }
 
-/** The message bar: one row, a textarea growing up to about five lines, dictation and send as icons beside it. Enter adds a line, the button sends. */
-function Composer({ sessionId, status, agent }: { sessionId: string; status: string; agent: string }) {
+/** A mouse and keyboard: Enter sends. On a touch screen it adds a line and the button sends. */
+const sendsOnEnter = (): boolean => window.matchMedia?.('(pointer: fine)')?.matches === true
+
+/**
+ * The message bar: a textarea growing up to about eight lines, the agent, dictation and send under it. Enter sends and Shift+Enter
+ * adds a line with a mouse; on a touch screen only the button sends. While the agent works and the field is empty, the send button is Stop.
+ */
+function Composer({ sessionId, status, agent, model, busy, onStop }: { sessionId: string; status: string; agent: string; model: string | null; busy: boolean; onStop: () => void }) {
   const replyable = canReply(status)
   const [text, setText] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
@@ -114,9 +166,10 @@ function Composer({ sessionId, status, agent }: { sessionId: string; status: str
     element.style.height = 'auto'
     if (element.scrollHeight > 0) element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
   }, [text])
+  const stopping = replyable && busy && text.trim() === ''
   return (
     <form
-      className="shrink-0 space-y-1 pb-[env(safe-area-inset-bottom)]"
+      className="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] min-[900px]:px-5"
       onSubmit={(event) => {
         event.preventDefault()
         if (replyable && text.trim() !== '') {
@@ -125,69 +178,100 @@ function Composer({ sessionId, status, agent }: { sessionId: string; status: str
         }
       }}
     >
-      <div className="relative flex flex-wrap items-end gap-2">
+      <div className="relative mx-auto max-w-[760px] space-y-1">
         {choice ? (
-          <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1 max-h-60 w-full overflow-auto rounded-card border border-line bg-card py-1 shadow-lg">
+          <ul role="listbox" aria-label="Commandes" className="absolute bottom-full left-0 z-10 mb-1.5 max-h-72 w-[min(100%,26rem)] overflow-auto rounded-md border border-line-strong bg-raised p-1 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
             {matches.map((m, i) => (
               <li
                 key={`${m.kind}:${m.name}`}
                 role="option"
                 aria-selected={m === choice}
-                className={`flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm ${m === choice ? 'bg-accent-soft' : ''}`}
+                className={`flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-[13px] pointer-coarse:min-h-11 ${m === choice ? 'bg-line text-ink' : 'text-ink-muted'}`}
                 onMouseDown={(event) => {
                   event.preventDefault()
                   setActive(i)
                   pick(m.name)
                 }}
               >
-                <span className="shrink-0 font-mono text-ink">{`/${m.name}`}</span>
-                <span className="shrink-0 rounded bg-line px-1 text-xs text-ink-soft">{m.kind === 'command' ? 'cmd' : m.kind}</span>
+                <code className={`shrink-0 font-mono font-medium ${m === choice ? 'text-accent' : 'text-ink'}`}>{`/${m.name}`}</code>
+                <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[11px] text-ink-faint">{m.kind === 'command' ? 'cmd' : m.kind}</span>
                 {m.description ? <span className="min-w-0 truncate text-xs text-ink-faint">{m.description}</span> : null}
               </li>
             ))}
+            <li aria-hidden="true" className="mt-1 flex gap-3 border-t border-line px-2 pt-1.5 pb-0.5 text-[11px] text-ink-faint max-sm:hidden">
+              <span><kbd>↑</kbd> <kbd>↓</kbd> choisir</span>
+              <span><kbd>Tab</kbd> compléter</span>
+              <span><kbd>Échap</kbd> fermer</span>
+            </li>
           </ul>
         ) : null}
-        <textarea
-          ref={box}
-          aria-label={`Message à ${agent}`}
-          className={`${INPUT} max-h-[8.5rem] min-h-11 min-w-0 flex-1 basis-0 resize-none text-base!`}
-          rows={1}
-          disabled={!replyable}
-          placeholder={replyable ? 'Votre message…' : placeholderOf(status)}
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value)
-            setCursor(event.target.selectionStart)
-            setActive(0)
-            setClosedAt(null)
-          }}
-          onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
-          onKeyDown={(event) => {
-            if (!choice) return
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault()
-              setActive((Math.min(active, matches.length - 1) + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
-            } else if (event.key === 'Enter' || event.key === 'Tab') {
-              event.preventDefault()
-              pick(choice.name)
-            } else if (event.key === 'Escape' && token) {
-              event.preventDefault()
-              setClosedAt(token.start)
-            }
-          }}
-        />
-        {replyable ? <DictationButton onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
-        <button
-          type="submit"
-          aria-label="Envoyer"
-          title="Envoyer"
-          className={`${BUTTON_PRIMARY} size-11 shrink-0 px-0`}
-          disabled={!replyable || text.trim() === '' || reply.feedback.pending}
-        >
-          <Icon name="arrowUp" size={20} />
-        </button>
+        <div className="rounded-md border border-line bg-card transition-colors duration-120 focus-within:border-accent">
+          <textarea
+            ref={box}
+            aria-label={`Message à ${agent}`}
+            className="block max-h-[11.5rem] min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base leading-[22px] text-ink outline-none placeholder:text-ink-faint disabled:opacity-60 md:text-sm"
+            rows={1}
+            disabled={!replyable}
+            placeholder={replyable ? (busy ? 'Ajouter une consigne : elle sera mise en file d’attente' : 'Écrire un message, / pour les commandes') : placeholderOf(status)}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value)
+              setCursor(event.target.selectionStart)
+              setActive(0)
+              setClosedAt(null)
+            }}
+            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onKeyDown={(event) => {
+              if (choice) {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setActive((Math.min(active, matches.length - 1) + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                } else if (event.key === 'Enter' || event.key === 'Tab') {
+                  event.preventDefault()
+                  pick(choice.name)
+                } else if (event.key === 'Escape' && token) {
+                  event.preventDefault()
+                  setClosedAt(token.start)
+                }
+              } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && sendsOnEnter()) {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              } else if (event.key === 'Escape' && busy) {
+                event.preventDefault()
+                onStop()
+              }
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5">
+            <span className="flex min-w-0 items-center gap-2 px-2 text-xs text-ink-muted">
+              <AgentId id={agent} />
+              {model ? <span className="truncate">{model}</span> : null}
+            </span>
+            {replyable ? <DictationButton compact onAppend={(t) => setText((v) => appendText(v, t))} /> : null}
+            <span className="ml-auto flex items-center gap-3 pr-2 text-[11px] text-ink-faint max-[900px]:hidden pointer-coarse:hidden">
+              <span><kbd>⏎</kbd> envoyer</span>
+              <span><kbd>⇧⏎</kbd> ligne</span>
+              <span><kbd>/</kbd> commandes</span>
+            </span>
+            {stopping ? (
+              <button type="button" aria-label="Arrêter" title="Arrêter (Échap)" className={`${SBTN_SECONDARY} size-8 border-line-strong px-0 pointer-coarse:size-11 max-[900px]:ml-auto`} onClick={onStop}>
+                <Icon name="stop" size={16} className="fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                aria-label="Envoyer"
+                title="Envoyer"
+                className={`${SBTN_PRIMARY} size-8 px-0 pointer-coarse:size-11 max-[900px]:ml-auto`}
+                disabled={!replyable || text.trim() === '' || reply.feedback.pending}
+              >
+                <Icon name="arrowUp" size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+        <FeedbackLine feedback={reply.feedback} />
       </div>
-      <FeedbackLine feedback={reply.feedback} />
     </form>
   )
 }
@@ -245,64 +329,77 @@ export function SessionConversation({
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos
   const agent = session.provider || 'Claude'
+  const model = stream.model ?? session.model ?? null
   const busy = canReply(session.status) && !questions && !stream.turnEnded
-  const iconButton = `${BUTTON} shrink-0 px-0 ${compact ? 'size-9' : 'size-11'}`
+  const hasMeta = Boolean(git?.branch || git?.ci || git?.pr) || hasActivity
+  const blocks = blocksOf(session.prompt ? [{ id: -1, kind: 'user', text: session.prompt }, ...stream.lines] : stream.lines)
   return (
-    <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2'}>
-      <header className="flex shrink-0 flex-wrap items-center gap-2">
+    <div className={`s-scope flex h-full min-h-0 flex-col ${compact ? 'rounded-card border border-line' : 'w-full flex-1'}`}>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-3 py-1 min-[900px]:px-4 min-[900px]:py-1">
         {compact ? null : (
-          <Link to="/sessions" className={`${BUTTON} size-11 shrink-0 px-0`} aria-label="Retour aux sessions">
+          <Link to="/sessions" className={`${SBTN_ICON} -ml-1`} aria-label="Retour aux sessions" title="Retour aux sessions">
             <Icon name="chevronLeft" size={16} />
           </Link>
         )}
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
-        <SessionActivityBadge activity={activity.data} now={now} />
-        {git?.ci ? <SessionCiBadge ci={git.ci} /> : null}
-        {git?.pr ? <SessionPrBadge pr={git.pr} /> : null}
-        <SessionStatusPill status={session.status} />
+        <h1 className="max-w-full min-w-0 flex-1 truncate text-base leading-6 font-semibold text-ink min-[900px]:max-w-[34ch] min-[900px]:flex-none min-[900px]:text-sm min-[900px]:leading-[22px]">{session.title || session.id}</h1>
+        {hasMeta ? (
+          <div className="order-last flex min-h-7 min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-3 pb-1 min-[900px]:order-none min-[900px]:flex-1 min-[900px]:basis-auto min-[900px]:pb-0">
+            {git?.branch ? <SessionGitChips git={git} /> : null}
+            <div className="flex flex-wrap items-center gap-2 min-[900px]:ml-auto">
+              {git?.ci ? <SessionCiBadge ci={git.ci} /> : null}
+              {git?.pr ? <SessionPrBadge pr={git.pr} /> : null}
+              <SessionActivityBadge activity={activity.data} now={now} />
+            </div>
+          </div>
+        ) : (
+          <div className="min-[900px]:flex-1" />
+        )}
+        <SessionStateLabel status={session.status} />
         {busy ? (
-          <button type="button" className={iconButton} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
-            <Icon name="pause" size={compact ? 16 : 20} />
+          <button type="button" className={SBTN_SECONDARY} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
+            <Icon name="pause" size={16} />
+            <span className="max-sm:sr-only">Interrompre</span>
           </button>
         ) : null}
         {!isLive(session.status) && session.origin?.kind === 'studio-chat' ? (
-          <button type="button" className={iconButton} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
-            <Icon name="play" size={compact ? 16 : 20} />
+          <button type="button" className={SBTN_SECONDARY} aria-label="Reprendre" title="Reprendre" disabled={resume.feedback.pending} onClick={() => resume.run()}>
+            <Icon name="play" size={16} />
+            <span className="max-sm:sr-only">Reprendre</span>
           </button>
         ) : null}
         {isCancellable(session.status) ? (
           <ActionButton
-            iconOnly
             icon="power"
             label="Terminer"
-            tone="danger"
+            tone="quiet"
             confirm="Terminer cette session ?"
             disabled={cancel.feedback.pending || session.status === 'cancelling'}
             onRun={() => cancel.run()}
           />
         ) : null}
         {onClose ? (
-          <button type="button" className={`${BUTTON} size-8 shrink-0 px-0`} aria-label="Fermer le panneau de session" onClick={onClose}>
-            <Icon name="x" size={14} />
+          <button type="button" className={SBTN_ICON} aria-label="Fermer le panneau de session" title="Fermer" onClick={onClose}>
+            <Icon name="x" size={16} />
           </button>
         ) : null}
       </header>
-      <AgentInfo session={session} stream={stream} />
-      {git?.branch ? <SessionGitChips git={git} /> : null}
-      {plan ? (
-        <details open className="shrink-0 rounded-card border border-line bg-card px-3 py-2" aria-label="Plan">
-          <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
-            Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
-          </summary>
-          <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">
-            {plan.map((todo, index) => (
-              <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
-                {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      <div className={`${COLUMN} shrink-0`}>
+        <AgentInfo session={session} stream={stream} />
+        {plan ? (
+          <details open className="mb-2 rounded-sm border border-line bg-card px-3 py-2" aria-label="Plan">
+            <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">
+              Plan ({plan.filter((todo) => todo.status === 'completed').length}/{plan.length})
+            </summary>
+            <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-xs text-ink-soft">
+              {plan.map((todo, index) => (
+                <li key={index} className={todo.status === 'completed' ? 'text-ink-faint line-through' : ''}>
+                  {todo.status === 'completed' ? '☑' : todo.status === 'in_progress' ? '▶' : '☐'} {todo.content}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </div>
       <div
         ref={list}
         role="log"
@@ -313,29 +410,42 @@ export function SessionConversation({
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX
         }}
       >
-        <ol className="flex flex-col gap-2">
-          {session.prompt ? <Message line={{ id: -1, kind: 'user', text: session.prompt }} sessionId={id} /> : null}
-          {stream.lines.map((line) => (
-            <Message key={line.id} line={line} sessionId={id} />
-          ))}
-        </ol>
-        {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
-        {busy ? (
-          <p className="mt-2 text-xs text-ink-faint" role="status">
-            {agent} travaille…
-          </p>
-        ) : null}
+        <div className={`${COLUMN} pt-4 pb-8`}>
+          <ol className="flex flex-col [&>li]:mt-4 [&>li:first-child]:mt-0 [&>li[data-tool]+li[data-tool]]:mt-0.5">
+            {blocks.map((block, index) => {
+              const first = firstLine(block)
+              const previous = blocks[index - 1]
+              const speaks = (first?.kind === 'text' || first?.kind === 'tool' || first?.kind === 'image') && (previous === undefined || (previous.type === 'line' && previous.line.kind === 'user'))
+              return (
+                <Fragment key={first?.id ?? index}>
+                  {speaks ? <Speaker agent={agent} model={model} /> : null}
+                  {block.type === 'tools' ? <ToolGroup lines={block.items} /> : <Message line={block.line} sessionId={id} agent={agent} />}
+                </Fragment>
+              )
+            })}
+          </ol>
+          {stream.status === 'unavailable' ? <p className="mt-2 text-xs text-ink-faint">Flux indisponible.</p> : null}
+          {busy ? (
+            <p className="mt-4 flex items-center gap-2 text-[13px] leading-5 text-ink-faint" role="status">
+              <span aria-hidden="true" className="size-3 animate-spin rounded-full border-[1.5px] border-line-strong border-t-accent" />
+              {agent} travaille…
+              <span aria-hidden="true" className="inline-block h-3.5 w-[7px] animate-[s-blink_1.1s_steps(1)_infinite] bg-accent" />
+            </p>
+          ) : null}
+        </div>
       </div>
-      {permission ? (
-        <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
-      ) : questions ? (
-        <QuestionForm sessionId={id} questions={questions} />
-      ) : null}
-      {queued ? <p className="shrink-0 text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
-      <FeedbackLine feedback={resume.feedback} />
-      <FeedbackLine feedback={cancel.feedback} />
-      <FeedbackLine feedback={interrupt.feedback} />
-      <Composer sessionId={id} status={session.status} agent={agent} />
+      <div className={`${COLUMN} shrink-0 space-y-2 empty:hidden`}>
+        {permission ? (
+          <PermissionPrompt sessionId={id} question={permission.question} detail={permission.detail} />
+        ) : questions ? (
+          <QuestionForm sessionId={id} questions={questions} />
+        ) : null}
+        {queued ? <p className="text-xs text-ink-faint" role="status">Projet occupé : reprise mise en file d'attente.</p> : null}
+        <FeedbackLine feedback={resume.feedback} />
+        <FeedbackLine feedback={cancel.feedback} />
+        <FeedbackLine feedback={interrupt.feedback} />
+      </div>
+      <Composer sessionId={id} status={session.status} agent={agent} model={model} busy={busy} onStop={() => interrupt.run()} />
     </div>
   )
 }
