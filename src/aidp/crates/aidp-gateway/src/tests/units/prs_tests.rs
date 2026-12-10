@@ -296,3 +296,34 @@ fn only_head_is_a_detached_head() {
     assert!(is_detached_head("HEAD"));
     assert!(!is_detached_head("feat/head"));
 }
+
+#[test]
+fn ci_of_the_head_sha_takes_the_latest_run_of_each_workflow() {
+    let runs = json!([
+        {"name": "build", "status": "completed", "conclusion": "success", "url": "u1", "headSha": "a"},
+        {"name": "test", "status": "completed", "conclusion": "success", "url": "u3", "headSha": "a"},
+        {"name": "test", "status": "completed", "conclusion": "failure", "url": "u2", "headSha": "a"},
+        {"name": "old", "status": "completed", "conclusion": "failure", "url": "u4", "headSha": "b"}
+    ]);
+    let ci = ci_from_runs(&runs, "a");
+    assert_eq!(
+        (ci.verdict.as_str(), ci.failed.len(), ci.pending),
+        ("passed", 0, 0)
+    );
+    let failing = ci_from_runs(
+        &json!([{"name": "t", "status": "completed", "conclusion": "failure", "url": "u", "headSha": "a"}]),
+        "a",
+    );
+    assert_eq!(
+        (failing.verdict.as_str(), failing.failed),
+        ("failed", vec!["t".to_string()])
+    );
+    assert_eq!(failing.url.as_deref(), Some("u"));
+    let running = ci_from_runs(
+        &json!([{"name": "t", "status": "in_progress", "conclusion": "", "url": "u", "headSha": "a"}]),
+        "a",
+    );
+    assert_eq!((running.verdict.as_str(), running.pending), ("pending", 1));
+    assert_eq!(ci_from_runs(&runs, "zzz").verdict, "none");
+    assert_eq!(ci_from_runs(&Value::Null, "a").verdict, "none");
+}
