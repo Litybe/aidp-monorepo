@@ -28,6 +28,7 @@ mod it_gh_pr_fix;
 mod it_gh_pr_policy;
 mod it_gh_review_post;
 mod it_gh_squad;
+mod it_gh_workflow_run;
 mod it_harness_gap_loop;
 mod it_loc27_containment;
 mod it_log_format;

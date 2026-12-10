@@ -284,6 +284,7 @@ An action's placeholders the step's `with` leaves out are filled from the run it
 | `gh.pr_ready` | `gh pr-ready N` | `changed` | |
 | `gh.merge` | `gh pr-merge N --sha SHA --report-conflict` | `merged`, `conflict` | behind the human gate or the approvals policy; red gate or moved head is escalated. A PR whose gate is closed by a conflict with its base alone (or whose update onto the base conflicts) ends the step `done` with `merged: false`, `conflict: true`: the flow resolves the conflict and merges again, see [Merge conflict fallback](#merge-conflict-fallback). The ticket moves to `done` only when `merged` is true. A merge a human approved (or asked by hand) ignores failing or running checks (`--ignore-checks`); a merge the policy alone authorizes still needs green checks |
 | `approvals.check` | `gh pr-policy N [--code-review pass\|fail] [--reviewed-sha SHA]` | `auto_merge`, `ai_reviewer_approves` (and `claude_approves`, same value), `check`, `mode`, `title`, `head_sha`, `found`, `error`, `rules`, `seats`, `uncovered`, `protected` | `with: { review, reviewed_sha }`: the verdict of the run's review step (`done` is `pass`, `need-fix` is `fail`, anything else gives no answer) and, when the review reports it, the commit it read (the verdict is ignored when the head is another commit). A read: it never fails on a decision. See [Approvals policy](#approvals-policy) |
+| `gh.workflow_run` | `gh workflow-run --workflow W [--ref R] [--input K=V]... [--artifact N] [--run-dir D] [--timeout-minutes M]` | `run_id`, `url`, `conclusion`, `head_sha`, `passed`, `artifact_dir`, `artifact` | `with: { workflow, ref, inputs, artifact, run_dir, timeout_minutes }`: dispatches the workflow file `workflow` (`gh workflow run W --ref R -f K=V`) on the ticket's repository, finds the run created after the dispatch (`gh run list --workflow --branch --event workflow_dispatch`), polls `gh run view` every 20 s up to `timeout_minutes` (default 90), then, with `artifact`, runs `gh run download ID -n NAME -D <run_dir>/workflow-run-<run_id>` (`run_dir` defaults to the temporary folder). `ref` defaults to the ticket's branch, else `main`; `inputs` is a map whose values are sent as text; every `with` value takes `{{ ... }}` templates. The `.json` files of the artifact are merged (objects key by key, any other value under its file name) into `outputs.artifact`. A run that ends in `failure` is an ordinary output with `passed: false`, the flow decides with `when: steps.<id>.outputs.passed == false`; a run never found, never finished within the timeout, a failing `gh` or an unreadable artifact fails the step (technical error). Example below |
 | `gh.issue_label` | `ticket label KEY STATE` | `key`, `label`, `changed`, `removed` | `with: { state }` (`in-progress`, `review`, `fixing`, `testing`, `awaiting-merge`, `done`...): replaces the single `aidp:*` state label of the ticket's issue; a no-op when it already shows it |
 | `gh.issue_comment` | `ticket comment KEY --body-file PATH [--cost-footer]` | `key`, `url`, `costFooter` | `with: { body }` (the report file of a step); `with: { cost_footer: true }` appends the ticket's cost line (contract C7) when the usage source is wired, see below |
 | `gh.pr_comment` | `gh pr-comment REPO N --body-file PATH` | `id`, `url` | `with: { body, body_dir }`: `body` is a report path, a file name looked up under `body_dir` (a stage run folder, e.g. `review.md` under `{{ steps.review.outputs.runDir }}`), or the text. `repo` and `pr` come from the run's pull request. A review posted this way is what the fix stage reads: the art, map and doc review flows post their `review.md` on the PR before the fix. |
@@ -295,6 +296,29 @@ An action's placeholders the step's `with` leaves out are filled from the run it
 The pull request of a game flow closes its issue by itself: `gh.pr_create` writes `Closes #<n>` in the PR body, so the merge closes the issue and the next sync marks the ticket `done`. The flow definition of a ticket comes from its route: the dispatcher starts the `flow:` of the winning `repos:` entry of `routing.yaml` (see [tickets.md](tickets.md#routingyaml)); a ticket with no routed flow keeps `dispatcher.launch`.
 
 The cost footer is produced by one isolated call point, `cost_footer_for_ticket(key)` in `crates/aidp-cli/src/cost_footer.rs`. It answers nothing until the per-ticket usage source (key `GH-<n>`) is wired, in which case the comment is posted as is.
+
+### Running a GitHub Actions workflow
+
+```yaml
+- id: unity_tests
+  kind: action
+  use: gh.workflow_run
+  with:
+    workflow: unity-tests.yml
+    ref: release/1.2
+    inputs: { suite: smoke, retries: "2" }
+    artifact: test-report
+    run_dir: "{{ steps.test.outputs.runDir }}"
+    timeout_minutes: 60
+- id: report_red
+  kind: action
+  use: gh.issue_comment
+  when: steps.unity_tests.outputs.passed == false
+  with: { body: "{{ steps.unity_tests.outputs.url }}" }
+```
+
+`aidp gh workflow-run` is the verb behind it (`--poll-seconds`, default 20, sets the polling interval).
+The action requires `min_aidp_version` of the skill to be at least the version that introduced it.
 
 ## Built-in probes
 

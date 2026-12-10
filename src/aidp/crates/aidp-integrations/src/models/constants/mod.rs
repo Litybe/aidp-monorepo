@@ -13,3 +13,4 @@ pub mod pr_policy;
 pub mod process;
 pub mod review_post;
 pub mod squad;
+pub mod workflow_run;

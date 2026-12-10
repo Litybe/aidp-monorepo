@@ -36,6 +36,34 @@ pub enum Op {
         #[arg(long)]
         undo: bool,
     },
+    /// Dispatch a GitHub Actions workflow, wait for its run, optionally download an artifact.
+    /// Emits {run_id, url, conclusion, head_sha, passed, artifact_dir, artifact}.
+    WorkflowRun {
+        /// Workflow file name, e.g. `unity-tests.yml`.
+        #[arg(long)]
+        workflow: String,
+        /// Repository as `owner/name`; defaults to the current repository.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Branch, tag or ref to run on; `main` when omitted.
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+        /// Workflow input as `KEY=VALUE`; repeatable.
+        #[arg(long = "input")]
+        inputs: Vec<String>,
+        /// Name of the artifact to download once the run is over.
+        #[arg(long)]
+        artifact: Option<String>,
+        /// Folder the artifact is downloaded under; the temporary folder when omitted.
+        #[arg(long)]
+        run_dir: Option<PathBuf>,
+        /// Minutes to wait for the run to end.
+        #[arg(long, default_value_t = 90)]
+        timeout_minutes: u64,
+        /// Seconds between two polls of the run.
+        #[arg(long, default_value_t = 20)]
+        poll_seconds: u64,
+    },
     /// Rebase a PR branch onto its base through GitHub. Emits {head_sha}.
     PrUpdateBranch {
         /// Pull request number.
