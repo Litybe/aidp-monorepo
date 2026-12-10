@@ -919,6 +919,12 @@ PR of the branch checked out in the session's `cwd`, for the session header (`pr
 
 Response `SessionPr` (`aidp-api-types`): `{branch, number, url?, title?, state (open|merged|closed|unknown), isDraft, checks: {verdict (none|pending|passed|failed), failed: [name], pending: n}, mergeable, mergeStateStatus, blocked, blockedReason?}`. `blocked` is true for an open PR whose merge gate fails; `blockedReason` is the gate's first failing sentence.
 
+### `GET /api/sessions/:id/git`
+
+Git context of the session's `cwd` for the header (`prs.rs`): branch, worktree and CI even without a PR. `404` on an unknown id. Query `refresh=1` bypasses the caches. Never waits on `gh` once the branch is known: the PR comes from the `/pr` cache, the CI of a PR-less branch from a stale-while-revalidate cache keyed by `(cwd, HEAD sha)` (`gh run list --branch <b>`, runs of the HEAD sha only, latest run per workflow).
+
+Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, ci?: {verdict (none|pending|passed|failed), failed: [name], pending: n, url?}, pr?: SessionPr}`. `branch` is absent outside a repository or on a detached head (then no `gh` call and no `ci`/`pr`). `isWorktree` is true when `git rev-parse --git-dir` differs from `--git-common-dir`. With a PR, `ci` repeats its checks and `url` is the PR's.
+
 ### `GET /api/sessions/:id/activity`
 
 What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.

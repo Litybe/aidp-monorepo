@@ -2,14 +2,16 @@
 //! `aidp_integrations::pr`, invalidated by webhooks, plus the two route handlers.
 
 use crate::bus::Bus;
+use crate::models::constants::process::GH_PROGRAM;
 use crate::models::enums::pr_refusal_reason::PrRefusalReason;
 use crate::models::enums::ApiStatus;
 use crate::models::ApiError;
 use crate::swr_cache::SwrCache;
 use crate::sync::lock;
-use aidp_api_types::{SessionPr, SessionPrChecks};
+use aidp_api_types::{SessionCi, SessionGit, SessionPr, SessionPrChecks};
 use aidp_core::clock::Clock;
 use aidp_core::models::enums::HasErrorKind;
+use aidp_core::process_runner::{OsProcessRunner, ProcessRunner, ProcessSpec};
 use aidp_core::settings::current;
 use aidp_integrations::gh::{in_dir, pr_resolve_checked, repo_slug};
 use aidp_integrations::models::constants::branch::{FEATURE_BRANCH_PREFIX, FIX_BRANCH_PREFIX};
@@ -48,6 +50,8 @@ const URL_SEPARATOR: char = '/';
 const BRANCH_FAILURE_TTL_MS: i64 = 60_000;
 const MAX_BRANCH_FAILURES: usize = 256;
 /// What `git rev-parse --abbrev-ref HEAD` prints on a detached head.
+const GH_RUN_FIELDS: &str = "name,status,conclusion,url,headSha";
+const GH_RUN_LIMIT: &str = "30";
 const DETACHED_HEAD: &str = "HEAD";
 
 /// True when `branch` names no branch (detached head), so no pull request can be asked.
@@ -101,6 +105,7 @@ pub struct PrStatusCache {
     rules: Mutex<HashMap<String, (BranchRules, i64)>>,
     ticket_prs: SwrCache<TicketPrKey, Option<Value>>,
     branch_prs: SwrCache<TicketPrKey, Option<Value>>,
+    branch_ci: SwrCache<TicketPrKey, SessionCi>,
     branch_failures: Mutex<HashMap<TicketPrKey, i64>>,
 }
 
@@ -112,6 +117,7 @@ impl PrStatusCache {
             rules: Mutex::new(HashMap::new()),
             ticket_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
             branch_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
+            branch_ci: SwrCache::live(|| current().caches.ticket_pr_ttl()),
             branch_failures: Mutex::new(HashMap::new()),
         }
     }
@@ -493,6 +499,113 @@ pub fn session_pr_from_status(branch: &str, status: &Value) -> SessionPr {
             None
         },
     }
+}
+
+/// PURE: CI of commit `sha` from `gh run list --json` output, newest run first. A re-run of the
+/// same workflow replaces the older one; pending wins over failed, as for PR checks.
+pub fn ci_from_runs(runs: &Value, sha: &str) -> SessionCi {
+    let mut seen = std::collections::HashSet::new();
+    let all: &[Value] = runs.as_array().map_or(&[], Vec::as_slice);
+    let latest: Vec<&Value> = all
+        .iter()
+        .filter(|run| str_at(run, &["headSha"]) == Some(sha))
+        .filter(|run| seen.insert(str_at(run, &["name"]).unwrap_or_default().to_string()))
+        .collect();
+    let upper = |run: &Value, key: &str| str_at(run, &[key]).unwrap_or_default().to_uppercase();
+    let finished = |run: &Value| upper(run, "status") == "COMPLETED";
+    let failed: Vec<String> = latest
+        .iter()
+        .filter(|run| {
+            finished(run)
+                && run_failed(&serde_json::json!({"conclusion": upper(run, "conclusion")}))
+        })
+        .filter_map(|run| str_at(run, &["name"]).map(str::to_string))
+        .collect();
+    let pending = latest.iter().filter(|run| !finished(run)).count() as u32;
+    let verdict = if latest.is_empty() {
+        "none"
+    } else if pending > 0 {
+        "pending"
+    } else if !failed.is_empty() {
+        "failed"
+    } else {
+        "passed"
+    };
+    let url = latest
+        .iter()
+        .find(|run| !finished(run) || failed.iter().any(|n| str_at(run, &["name"]) == Some(n)))
+        .or(latest.first())
+        .and_then(|run| str_at(run, &["url"]).map(str::to_string));
+    SessionCi {
+        verdict: verdict.to_string(),
+        failed,
+        pending,
+        url,
+    }
+}
+
+fn gh_runs(dir: &Path, branch: &str) -> Value {
+    let spec = ProcessSpec::new(GH_PROGRAM)
+        .args(
+            [
+                "run",
+                "list",
+                "--branch",
+                branch,
+                "--limit",
+                GH_RUN_LIMIT,
+                "--json",
+                GH_RUN_FIELDS,
+            ]
+            .map(str::to_string),
+        )
+        .cwd(dir.to_path_buf());
+    OsProcessRunner
+        .output(&spec)
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice(&output.stdout).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Branch, worktree, PR and CI of `cwd` for the session header. CI comes from the PR when there
+/// is one, else from the runs of the branch head; both sit behind the stale-while-revalidate caches.
+pub fn session_git(cache: &Arc<PrStatusCache>, cwd: &Path, refresh: bool) -> SessionGit {
+    let (is_worktree, worktree_root) = crate::changes::worktree_info(cwd);
+    let branch = crate::changes::current_branch(cwd).filter(|name| !is_detached_head(name));
+    let mut git = SessionGit {
+        branch: branch.clone(),
+        is_worktree,
+        worktree_root,
+        ..SessionGit::default()
+    };
+    let Some(branch) = branch else {
+        return git;
+    };
+    git.pr = handle_branch_pr_cached(cache, cwd, &branch, refresh)
+        .ok()
+        .flatten()
+        .map(|status| session_pr_from_status(&branch, &status));
+    git.ci = match (&git.pr, crate::changes::head(cwd)) {
+        (Some(pr), _) => Some(SessionCi {
+            verdict: pr.checks.verdict.clone(),
+            failed: pr.checks.failed.clone(),
+            pending: pr.checks.pending,
+            url: pr.url.clone(),
+        }),
+        (None, Some(sha)) => {
+            let (dir, name, head) = (cwd.to_path_buf(), branch, sha.clone());
+            let compute = move || Ok::<_, ()>(ci_from_runs(&gh_runs(&dir, &name), &head));
+            let slot = (cwd.to_path_buf(), sha);
+            if refresh {
+                cache.branch_ci.refresh(slot, compute).ok()
+            } else {
+                cache.branch_ci.get(slot, compute).ok()
+            }
+        }
+        (None, None) => None,
+    };
+    git
 }
 
 #[cfg(test)]

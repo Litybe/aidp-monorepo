@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
-import { useSession, useSessionActivity, useSessionCommands, useSessionPr } from '../../api/f1queries'
+import { useSession, useSessionActivity, useSessionCommands, useSessionGit } from '../../api/f1queries'
 import type { AskQuestion, StreamLine } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
 import { DictationButton } from '../../components/DictationButton'
@@ -19,7 +19,7 @@ import { TerminalPane } from './TerminalPane'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentInfo, ToolLine } from './SessionDetails'
-import { SessionActivityBadge, SessionPrBadge, SessionStatusPill } from './SessionStatus'
+import { SessionActivityBadge, SessionCiBadge, SessionGitChips, SessionPrBadge, SessionStatusPill } from './SessionStatus'
 import { filterSlashCommands, insertSlashCommand, slashTokenAt } from './slashCommands'
 
 /** The daemon relays a tool permission prompt as a one-question `pendingQuestion` (`HostedPermissionWording`), worded `Allow this <provider> action?`. */
@@ -220,7 +220,7 @@ export function SessionConversation({
   const cancel = useApiAction(() => apiPost(routes.sessionCancel(id)).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.sessions })))
   const interrupt = useApiAction(() => apiPost(routes.sessionInterrupt(id)))
   const info = useSession(id)
-  const pr = useSessionPr(id).data
+  const git = useSessionGit(id).data
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
   const [now, setNow] = useState(0)
@@ -244,9 +244,8 @@ export function SessionConversation({
   const questions = session.pendingQuestion?.questions
   const permission = questions ? permissionOf(questions) : null
   const plan = stream.lines.findLast((line) => line.todos)?.todos
-  const lastKind = stream.lines.at(-1)?.kind
   const agent = session.provider || 'Claude'
-  const busy = canReply(session.status) && !questions && lastKind !== 'result' && lastKind !== 'done'
+  const busy = canReply(session.status) && !questions && !stream.turnEnded
   const iconButton = `${BUTTON} shrink-0 px-0 ${compact ? 'size-9' : 'size-11'}`
   return (
     <div className={compact ? 'flex h-full min-h-0 flex-col gap-2 rounded-card border border-line bg-card p-3' : 'mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col gap-2'}>
@@ -258,7 +257,8 @@ export function SessionConversation({
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
         <SessionActivityBadge activity={activity.data} now={now} />
-        {pr ? <SessionPrBadge pr={pr} /> : null}
+        {git?.ci ? <SessionCiBadge ci={git.ci} /> : null}
+        {git?.pr ? <SessionPrBadge pr={git.pr} /> : null}
         <SessionStatusPill status={session.status} />
         {busy ? (
           <button type="button" className={iconButton} aria-label="Interrompre" title="Interrompre" disabled={interrupt.feedback.pending} onClick={() => interrupt.run()}>
@@ -288,11 +288,7 @@ export function SessionConversation({
         ) : null}
       </header>
       <AgentInfo session={session} stream={stream} />
-      {session.workspace?.kind === 'path' ? (
-        <p className="shrink-0 truncate text-xs text-ink-faint" title={session.workspace.path}>
-          Worktree{session.workspace.branch ? ` ${session.workspace.branch}` : ''} : {session.workspace.path}
-        </p>
-      ) : null}
+      {git?.branch ? <SessionGitChips git={git} /> : null}
       {plan ? (
         <details open className="shrink-0 rounded-card border border-line bg-card px-3 py-2" aria-label="Plan">
           <summary className="min-h-6 cursor-pointer text-xs font-medium text-ink-muted">

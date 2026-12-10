@@ -1,5 +1,7 @@
 import { Pill } from '../../components/ui/Pill'
 import type { SessionActivity } from '../../api/generated/SessionActivity'
+import type { SessionCi } from '../../api/generated/SessionCi'
+import type { SessionGit } from '../../api/generated/SessionGit'
 import type { SessionPr } from '../../api/generated/SessionPr'
 import type { Tone } from '../../components/ui/classes'
 
@@ -28,6 +30,33 @@ export function SessionPrBadge({ pr }: { pr: SessionPr }) {
     </a>
   ) : (
     <span title={prTitle(pr)} className="shrink-0">{badge}</span>
+  )
+}
+
+const CI_TONE: Record<string, Tone> = { passed: 'ok', pending: 'warn', failed: 'danger' }
+const CI_LABEL: Record<string, string> = { passed: 'CI ok', pending: 'CI en cours', failed: 'CI en échec' }
+
+/** CI badge of the branch head (hidden without any run), linking to the run when GitHub gave one. */
+export function SessionCiBadge({ ci }: { ci: SessionCi }) {
+  if (!CI_LABEL[ci.verdict]) return null
+  const title = ci.failed.length > 0 ? `Checks en échec : ${ci.failed.join(', ')}` : undefined
+  const badge = <Pill tone={CI_TONE[ci.verdict] ?? 'muted'}>{CI_LABEL[ci.verdict]}</Pill>
+  return ci.url ? (
+    <a href={ci.url} target="_blank" rel="noreferrer" title={title} className="shrink-0">
+      {badge}
+    </a>
+  ) : (
+    <span title={title} className="shrink-0">{badge}</span>
+  )
+}
+
+/** Branch (mono) and worktree marker of the session's `cwd`. */
+export function SessionGitChips({ git }: { git: SessionGit }) {
+  return (
+    <p className="flex shrink-0 items-center gap-2 text-xs text-ink-faint">
+      <span className="truncate font-mono" title={git.worktreeRoot ?? undefined}>{git.branch}</span>
+      {git.isWorktree ? <span title={git.worktreeRoot ?? undefined}>worktree</span> : null}
+    </p>
   )
 }
 

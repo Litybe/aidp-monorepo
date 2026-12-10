@@ -58,8 +58,6 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
                             .color(v.red),
                     );
                 });
-            } else {
-                ui.vertical_centered(|ui| ui.label(v.dim("— tour terminé —")));
             }
         }
         Node::Image(path) => cx.pics.thumb(ui, path),

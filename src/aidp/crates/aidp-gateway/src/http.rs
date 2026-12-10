@@ -3748,6 +3748,18 @@ fn route(
                 }
             }
         },
+        (Method::Get, ["sessions", id, "git"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let git = crate::prs::session_git(
+                    &app.pr_status,
+                    std::path::Path::new(&rec.cwd),
+                    refresh,
+                );
+                Reply::Json(HTTP_OK, serde_json::to_value(git)?)
+            }
+        },
         (Method::Delete, ["sessions", id]) => {
             if app.sessions.delete(id) {
                 ok()

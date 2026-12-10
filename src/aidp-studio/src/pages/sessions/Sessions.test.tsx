@@ -22,7 +22,7 @@ describe('daemon session events', () => {
     expect(kinds({ kind: 'tool_use', toolUseId: 't', name: 'Read', input: { file_path: 'a.ts' } })).toEqual(['tool'])
     expect(linesOfEvent(recorded({ kind: 'tool_use', name: 'Read', input: { file_path: 'a.ts' } }))[0]?.text).toBe('Read · a.ts')
     expect(linesOfEvent(recorded({ kind: 'question', questions: [{ question: 'Quel style ?' }] }))[0]?.text).toBe('Quel style ?')
-    expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual(['result'])
+    expect(kinds({ kind: 'turn_end', result: 'ok', isError: false })).toEqual([])
     expect(linesOfEvent(recorded({ kind: 'turn_end', result: 'boom', isError: true }))[0]?.text).toBe('Erreur : boom')
     for (const kind of ['thinking', 'system', 'tool_result', 'raw', 'log', 'user_reply']) expect(kinds({ kind, text: 'x' })).toEqual([])
     expect(linesOfEvent({ type: 'done', status: 'done', exitCode: 0 })[0]?.kind).toBe('done')
