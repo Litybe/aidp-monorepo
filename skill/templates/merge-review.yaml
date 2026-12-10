@@ -41,7 +41,7 @@ stages:
   - name: prepare
     agent: executor
     model: low
-    provider: auto
+    provider: hermes-nous
     effort: low
     scope: { mode: stage_dir_only }
     policy:
@@ -129,7 +129,7 @@ stages:
   - name: verdict
     agent: executor
     model: low
-    provider: auto
+    provider: hermes-nous
     effort: low
     needs: [review]
     scope: { mode: stage_dir_only }
