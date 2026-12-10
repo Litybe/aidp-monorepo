@@ -3,11 +3,18 @@ import { Fragment, type ReactNode, useMemo } from 'react'
 /** Artefacts above this size are shown as plain text: a light renderer is for notes, not megabytes. */
 export const MARKDOWN_MAX_CHARS = 200_000
 
-const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+const INLINE = /(!\[[^\]]*\]\([^\s)]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+
+/** A local file path (drive letter `X:/` `X:\`, or absolute `/…`): chat images from the daemon already show a thumbnail. */
+export function isLocalPath(source: string): boolean {
+  return /^([a-zA-Z]:[/\\]|\/(?!\/)|\\)/.test(source.trim())
+}
 
 /** Inline code, bold, italic and http(s) links (markdown or bare). Nothing is injected as HTML. */
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
+    const image = /^!\[([^\]]*)\]\(([^\s)]+)\)$/.exec(part)
+    if (image && isLocalPath(image[2] ?? '')) return <Fragment key={index} />
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
       return (
         <code key={index} className="rounded bg-raised px-1 font-mono text-xs">
