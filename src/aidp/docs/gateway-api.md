@@ -912,6 +912,12 @@ the Lot 1a review, major and non-blocking, tracked as its own remediation task),
 a file download only; a client that must render it should treat the entire document as hostile
 input, not merely escape HTML characters and call it done.
 
+### `GET /api/sessions/:id/pr`
+
+PR of the branch checked out in the session's `cwd`, for the session header (`prs.rs`). `404` on an unknown id; `200 null` when `cwd` is not a git repository or the branch has no PR. Query `refresh=1` bypasses the cache; otherwise the answer comes from a stale-while-revalidate cache (TTL `ticket_pr_ttl`) over the shared `PrStatusCache`, so the route never waits on `gh` once the branch is known. Other errors follow the `/api/prs/status` shape.
+
+Response `SessionPr` (`aidp-api-types`): `{branch, number, url?, title?, state (open|merged|closed|unknown), isDraft, checks: {verdict (none|pending|passed|failed), failed: [name], pending: n}, mergeable, mergeStateStatus, blocked, blockedReason?}`. `blocked` is true for an open PR whose merge gate fails; `blockedReason` is the gate's first failing sentence.
+
 ### `GET /api/sessions/:id/changes — Lot 2a`
 
 Git/GitHub state for the session's `cwd` (`changes.rs`). `404` on an unknown id.

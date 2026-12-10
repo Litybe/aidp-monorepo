@@ -12,7 +12,7 @@ use egui::{Id, RichText, Ui};
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as ph;
 use model::{Feed, Node};
-use net::{Msg, Net, Retry};
+use net::{Msg, Net, Retry, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
 
@@ -66,7 +66,12 @@ pub struct GraphicSession {
     /// Measured height of each top-level node (0 = unknown) and the layout it was measured for.
     heights: Vec<f32>,
     layout_key: (u32, u32, u32),
+    /// PR of the session branch and when it was last asked for.
+    pr: Option<SessionPr>,
+    pr_asked: Option<std::time::Instant>,
 }
+
+const PR_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl GraphicSession {
     pub fn new(client: Client, ctx: egui::Context, start: GraphicStart) -> Self {
@@ -102,6 +107,8 @@ impl GraphicSession {
             md: CommonMarkCache::default(),
             heights: Vec::new(),
             layout_key: (0, 0, 0),
+            pr: None,
+            pr_asked: None,
         }
     }
 
@@ -134,6 +141,7 @@ impl GraphicSession {
                 }
                 Msg::Event(e) => self.on_event(&e),
                 Msg::Models(m) => self.models = m,
+                Msg::Pr(pr) => self.pr = pr,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
                     self.net.fetch_commands(&id);
@@ -227,6 +235,12 @@ impl GraphicSession {
 
     pub fn ui(&mut self, ui: &mut Ui, read: &Readability) {
         self.drain();
+        if let Some(id) = &self.daemon_id {
+            if self.pr_asked.is_none_or(|t| t.elapsed() >= PR_REFRESH) {
+                self.pr_asked = Some(std::time::Instant::now());
+                self.net.fetch_pr(id);
+            }
+        }
         let v = View::new(read);
         ui.scope(|ui| {
             v.apply(ui);
@@ -355,6 +369,9 @@ impl GraphicSession {
                 };
                 ui.label(RichText::new(what).size(v.size * 0.9).color(v.amber));
             }
+            if let Some(pr) = &self.pr {
+                pr_badge(ui, v, pr);
+            }
         });
     }
 
@@ -406,5 +423,74 @@ impl GraphicSession {
                 }
             });
         replies.append(&mut cx.replies);
+    }
+}
+
+/// Colour of the PR badge: grey draft/closed, red failed or blocked, yellow pending, green otherwise.
+fn pr_tone(pr: &SessionPr, v: &View) -> egui::Color32 {
+    if pr.is_draft || pr.state == "closed" {
+        v.dim
+    } else if pr.state == "merged" {
+        v.green
+    } else if pr.checks.verdict == "failed" || pr.blocked || pr.mergeable == "conflicting" {
+        v.red
+    } else if pr.checks.verdict == "pending" {
+        v.amber
+    } else {
+        v.green
+    }
+}
+
+fn pr_tooltip(pr: &SessionPr) -> String {
+    let mut lines = vec![pr.title.clone().unwrap_or_default()];
+    if !pr.checks.failed.is_empty() {
+        lines.push(format!("Checks en échec : {}", pr.checks.failed.join(", ")));
+    }
+    if pr.checks.pending > 0 {
+        lines.push(format!("{} check(s) en cours", pr.checks.pending));
+    }
+    if let Some(reason) = &pr.blocked_reason {
+        lines.push(format!("Bloquée : {reason}"));
+    }
+    lines.push("Clic : ouvrir la PR".into());
+    lines.join(
+        "
+",
+    )
+}
+
+fn pr_badge(ui: &mut Ui, v: &View, pr: &SessionPr) {
+    let label = if pr.is_draft {
+        format!("PR #{} (brouillon)", pr.number)
+    } else {
+        format!("PR #{}", pr.number)
+    };
+    let r = ui
+        .add(
+            egui::Label::new(
+                RichText::new(label)
+                    .size(v.size * 0.9)
+                    .color(pr_tone(pr, v)),
+            )
+            .sense(egui::Sense::click()),
+        )
+        .on_hover_text(pr_tooltip(pr))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let (true, Some(url)) = (r.clicked(), &pr.url) {
+        crate::pages::issue::util::open_in_browser(url);
+    }
+}
+
+#[cfg(test)]
+mod pr_tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_lists_failed_checks_and_reason() {
+        let mut pr = SessionPr::default();
+        pr.checks.failed = vec!["lint".into()];
+        pr.blocked_reason = Some("checks are failing".into());
+        let t = pr_tooltip(&pr);
+        assert!(t.contains("lint") && t.contains("checks are failing"));
     }
 }

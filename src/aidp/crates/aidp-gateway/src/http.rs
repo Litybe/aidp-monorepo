@@ -3683,6 +3683,24 @@ fn route(
                 }
             }
         },
+        (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let cwd = std::path::Path::new(&rec.cwd);
+                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let Some(branch) = crate::changes::current_branch(cwd) else {
+                    return Ok(Reply::Json(HTTP_OK, Value::Null));
+                };
+                match crate::prs::handle_branch_pr_cached(&app.pr_status, cwd, &branch, refresh) {
+                    Ok(Some(status)) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(crate::prs::session_pr_from_status(&branch, &status))?,
+                    ),
+                    Ok(None) => Reply::Json(HTTP_OK, Value::Null),
+                    Err(error) => Reply::Json(error.status(), error.body()),
+                }
+            }
+        },
         (Method::Delete, ["sessions", id]) => {
             if app.sessions.delete(id) {
                 ok()
