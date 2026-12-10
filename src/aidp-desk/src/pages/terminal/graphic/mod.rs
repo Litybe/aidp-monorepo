@@ -12,7 +12,7 @@ use egui::{Id, RichText, Ui};
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as ph;
 use model::{Feed, Node};
-use net::{Msg, Net, Retry, SessionPr};
+use net::{Msg, Net, Retry, SessionActivity, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
 
@@ -69,9 +69,14 @@ pub struct GraphicSession {
     /// PR of the session branch and when it was last asked for.
     pr: Option<SessionPr>,
     pr_asked: Option<std::time::Instant>,
+    /// Sub-agents and background runs, polled while the session works, and whether the list is open.
+    activity: SessionActivity,
+    activity_asked: Option<std::time::Instant>,
+    activity_open: bool,
 }
 
 const PR_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GraphicSession {
     pub fn new(client: Client, ctx: egui::Context, start: GraphicStart) -> Self {
@@ -109,6 +114,9 @@ impl GraphicSession {
             layout_key: (0, 0, 0),
             pr: None,
             pr_asked: None,
+            activity: SessionActivity::default(),
+            activity_asked: None,
+            activity_open: false,
         }
     }
 
@@ -142,6 +150,7 @@ impl GraphicSession {
                 Msg::Event(e) => self.on_event(&e),
                 Msg::Models(m) => self.models = m,
                 Msg::Pr(pr) => self.pr = pr,
+                Msg::Activity(a) => self.activity = a,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
                     self.net.fetch_commands(&id);
@@ -240,6 +249,17 @@ impl GraphicSession {
                 self.pr_asked = Some(std::time::Instant::now());
                 self.net.fetch_pr(id);
             }
+        }
+        let working = self.is_busy() || self.feed.has_running_tool() || self.activity.total > 0;
+        if let (Some(id), true) = (&self.daemon_id, working) {
+            if self
+                .activity_asked
+                .is_none_or(|t| t.elapsed() >= ACTIVITY_REFRESH)
+            {
+                self.activity_asked = Some(std::time::Instant::now());
+                self.net.fetch_activity(id);
+            }
+            ui.ctx().request_repaint_after(ACTIVITY_REFRESH);
         }
         let v = View::new(read);
         ui.scope(|ui| {
@@ -372,7 +392,28 @@ impl GraphicSession {
             if let Some(pr) = &self.pr {
                 pr_badge(ui, v, pr);
             }
+            if self.activity.total > 0 {
+                let r = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(format!("{} {}", ph::GEAR, self.activity.total))
+                                .size(v.size * 0.9)
+                                .color(v.amber),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text("Sous-agents et tâches de fond actifs")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.clicked() {
+                    self.activity_open = !self.activity_open;
+                }
+            }
         });
+        if self.activity_open {
+            for line in activity_lines(&self.activity, now_ms()) {
+                ui.label(v.dim(line));
+            }
+        }
     }
 
     fn feed_ui(&mut self, ui: &mut Ui, v: &View, replies: &mut Vec<serde_json::Value>) {
@@ -424,6 +465,41 @@ impl GraphicSession {
             });
         replies.append(&mut cx.replies);
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// `12 s` / `3 min 05 s` since `started_at` (epoch ms).
+fn elapsed_text(started_at: u64, now: u64) -> String {
+    let secs = now.saturating_sub(started_at) / 1000;
+    if secs < 60 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {:02} s", secs / 60, secs % 60)
+    }
+}
+
+/// One line per running sub-agent and background run, for the expandable list.
+fn activity_lines(activity: &SessionActivity, now: u64) -> Vec<String> {
+    let agents = activity.subagents.iter().map(|s| {
+        let age = s
+            .started_at
+            .map_or(String::new(), |t| format!(" · {}", elapsed_text(t, now)));
+        let indent = if s.parent_id.is_some() { "  " } else { "" };
+        format!("{indent}{} {}{age}", ph::ROBOT, s.label)
+    });
+    let runs = activity.background.iter().map(|b| {
+        let progress = b
+            .progress
+            .as_deref()
+            .map_or(String::new(), |p| format!(" · {p}"));
+        format!("{} {} ({}){progress}", ph::TIMER, b.label, b.status)
+    });
+    agents.chain(runs).collect()
 }
 
 /// Colour of the PR badge: grey draft/closed, red failed or blocked, yellow pending, green otherwise.
@@ -484,6 +560,25 @@ fn pr_badge(ui: &mut Ui, v: &View, pr: &SessionPr) {
 #[cfg(test)]
 mod pr_tests {
     use super::*;
+
+    #[test]
+    fn activity_lines_show_agents_with_age_and_runs() {
+        let mut a = SessionActivity::default();
+        a.subagents.push(net::ActivitySubagent {
+            label: "Explorer".into(),
+            started_at: Some(1_000),
+            ..Default::default()
+        });
+        a.background.push(net::ActivityBackground {
+            label: "Lot A".into(),
+            status: "running".into(),
+            progress: Some("dev [build] started".into()),
+            ..Default::default()
+        });
+        let lines = activity_lines(&a, 66_000);
+        assert!(lines[0].contains("Explorer") && lines[0].contains("1 min 05 s"));
+        assert!(lines[1].contains("Lot A") && lines[1].contains("dev [build]"));
+    }
 
     #[test]
     fn tooltip_lists_failed_checks_and_reason() {

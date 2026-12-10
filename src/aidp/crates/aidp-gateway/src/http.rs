@@ -3683,6 +3683,19 @@ fn route(
                 }
             }
         },
+        (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) if !rec.status.is_live() => Reply::Json(
+                HTTP_OK,
+                serde_json::to_value(aidp_api_types::SessionActivity::default())?,
+            ),
+            Some(_) => Reply::Json(
+                HTTP_OK,
+                serde_json::to_value(crate::session_activity::activity_from_events(
+                    &app.sessions.events(id),
+                ))?,
+            ),
+        },
         (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
             None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
             Some(rec) => {

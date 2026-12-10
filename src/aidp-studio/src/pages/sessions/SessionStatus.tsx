@@ -1,4 +1,5 @@
 import { Pill } from '../../components/ui/Pill'
+import type { SessionActivity } from '../../api/generated/SessionActivity'
 import type { SessionPr } from '../../api/generated/SessionPr'
 import type { Tone } from '../../components/ui/classes'
 
@@ -27,6 +28,38 @@ export function SessionPrBadge({ pr }: { pr: SessionPr }) {
     </a>
   ) : (
     <span title={prTitle(pr)} className="shrink-0">{badge}</span>
+  )
+}
+
+/** `12 s` / `3 min 05 s` since `startedAt` (epoch ms). */
+export function elapsedText(startedAt: number, now: number): string {
+  const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
+  return secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`
+}
+
+/** One line per running sub-agent and background run. */
+export function activityLines(activity: SessionActivity, now: number): string[] {
+  const agents = activity.subagents.map(
+    (s) => `${s.parentId ? '  ' : ''}${s.label}${s.startedAt === null ? '' : ` · ${elapsedText(s.startedAt, now)}`}`,
+  )
+  const runs = activity.background.map((b) => `${b.label} (${b.status})${b.progress ? ` · ${b.progress}` : ''}`)
+  return [...agents, ...runs]
+}
+
+/** `⚙ N` badge listing the running sub-agents and background runs; hidden when none. */
+export function SessionActivityBadge({ activity, now }: { activity: SessionActivity | undefined; now: number }) {
+  if (!activity || activity.total === 0) return null
+  return (
+    <details className="relative shrink-0">
+      <summary className="cursor-pointer list-none" title="Sous-agents et tâches de fond actifs">
+        <Pill tone="warn">{`⚙ ${activity.total}`}</Pill>
+      </summary>
+      <ul className="absolute right-0 z-20 mt-1 w-72 max-w-[80vw] space-y-1 rounded border border-line bg-surface p-2 text-xs text-ink shadow">
+        {activityLines(activity, now).map((line, i) => (
+          <li key={i} className="whitespace-pre-wrap break-words">{line}</li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
