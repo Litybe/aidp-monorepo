@@ -22,7 +22,10 @@ export function ChatImage({ sessionId, path }: { sessionId: string; path: string
         <AuthImage src={src} alt={path} style={PIXELATED} className="max-h-64 max-w-64 min-h-16 min-w-16 object-contain" />
       </button>
       {open ? (
-        <div role="dialog" aria-label="Image en plein écran" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6" onClick={() => setOpen(false)}>
+        <div role="dialog" aria-label="Image en plein écran" className="fixed inset-0 z-50 flex items-center justify-center bg-black p-6" onClick={() => setOpen(false)}>
+          <button type="button" aria-label="Fermer" className="absolute right-4 top-4 rounded-full bg-black/70 px-3 py-1 text-xl text-white" onClick={() => setOpen(false)}>
+            ×
+          </button>
           <AuthImage src={src} alt={path} style={PIXELATED} className="max-h-full max-w-full object-contain" />
         </div>
       ) : null}
