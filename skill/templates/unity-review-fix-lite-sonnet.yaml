@@ -33,6 +33,7 @@ stages:
       - "Never close the open Unity Editor, never change branch, never run Unity on projectRoot. fix_from review: verify only with `python D:/AIDP/skill/scripts/unity_lane.py verify`; fix_from test or merge-review: run no Unity at all. Lane exit 2 twice: reply `blocked: unity-lane`; `deferred` is forbidden."
       - "Prefab, scene or .meta to create or change: never write its YAML. Run `python D:/AIDP/skill/scripts/unity_batch.py --project <worktree> --method Game.Cli.Editor.CliCommands.<CreatePrefab|EditScene|BuildScene|Reimport> --arg ...` on the worktree."
       - "Never run a playtest and never use computer use. Playtest-type T-n of the issue: write or fix its scenario file (`issue-<n>-*.json`), never play it; running it is the job of `unity-test`. Scenarios use the PlaytestArena scene, never a Level_*."
+      - "Always end by publishing the lane review (`unity-review-summary`) on the final head; a missing lane review is fixed by publishing it, never blocked."
       - "Never weaken, skip or delete a test or a scenario, never change an expected value of a CA-n to make it pass. Never open a new PR, never merge, never mark the PR ready."
       - "Findings of kind editor or spec (spec only when `fix_spec` is not true) are listed in `open` with their reason, never coded around. Round after round: change the approach, never repeat a step that failed the same way."
     inputs:
@@ -95,7 +96,7 @@ stages:
         flow does. Commit, push on the same branch, never force. Post ONE PR comment starting with
         `<!-- unity-fix-summary -->` listing each failure -> correction (`file:line`) and the failures left open
         with their reason. Verdict: `fixed` when at least one correction is pushed, `blocked` with the reason when
-        nothing could be fixed or the setup is wrong (no push then). Never `clean`.
+        nothing could be fixed or the setup is wrong. Never `clean`.
 
         IF fix_from is merge-review (same rules as test: no Unity run of any kind, no review, no lane verify):
         The findings are ONLY the blocking findings of the last merge-review: read the newest `findings.json` of a
@@ -104,13 +105,20 @@ stages:
         blocking or major, kind code (and spec when `fix_spec` is true). Fix each with the smallest change that closes it,
         following unity-csharp-dev; do not verify (the flow reruns unity-tests, the test and the merge review). Commit,
         push on the same branch, never force. Post ONE PR comment starting with `<!-- unity-fix-summary -->` listing each
-        finding -> correction (`file:line`) and the findings left open with their reason. Do not publish a lane review
-        (`unity-review-summary`): the merge-review stays the only judge. Verdict: `fixed` when at least one correction is
-        pushed, `blocked` with the reason otherwise. Never `clean`.
+        finding -> correction (`file:line`) and the findings left open with their reason. Verdict: `fixed` when at least one correction is pushed
+        or the only finding is a missing or stale lane review that LANE REVIEW publishes, `blocked` with the reason otherwise
+        (never when the only finding is the missing lane review). Never `clean`.
+
+        LANE REVIEW (fix_from test and merge-review: unconditional, the LAST action before you reply, whether or not
+        you pushed). On the final PR head `<head_sha>` (`gh pr view <pr> --json headRefOid`), publish ONE review as in
+        PHASE 4 (marker `unity-review-summary`, event COMMENT, `commit_id` = head, round, verdict done|need-fix; body:
+        severity table, findings fixed or open, checks). A merge-review finding of kind `evidence` about a missing or
+        stale lane review (`unity-review done` absent on the PR or on the head) is FIXED by publishing it: it counts as
+        fixed, verdict `fixed` with pushed false, never `blocked`. `blocked` is forbidden when that is the only finding.
 
         OUTPUT. Write review-fix.json {verdict, findings: [{id, kind, criterion, location, status fixed|open,
         evidence}], verification, blockedReason} (verification: "next test round" for fix_from test or merge-review; `checks`: the `gh pr checks` summary and `review_url`: the published lane review, in review mode) and
         result.json {"verdict": "clean|fixed|blocked", "pr": <n>, "branch": "<head branch>", "pushed": <bool>,
-        "findings": <n>, "fixed": <n>, "open": <n>, "summary": "<two sentences>"}. Reply completed for clean and
+        "lane_review": {"url": "<review html_url>", "commit_id": "<head_sha>", "verdict": "done|need-fix"}, "findings": <n>, "fixed": <n>, "open": <n>, "summary": "<two sentences>"}. lane_review is mandatory (also in review mode). Reply completed for clean and
         fixed, blocked for blocked; mirror verdict, pushed and open as signals.
     outputs: [review-fix.json, result.json]
