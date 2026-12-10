@@ -223,6 +223,15 @@ export function SessionConversation({
   const pr = useSessionPr(id).data
   const session = info.data
   const activity = useSessionActivity(id, isLive(session?.status))
+  const [now, setNow] = useState(0)
+  const hasActivity = (activity.data?.total ?? 0) > 0
+  useEffect(() => {
+    if (!hasActivity) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [hasActivity])
   const stream = useSessionStream(id, session !== undefined)
   const list = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -248,7 +257,7 @@ export function SessionConversation({
           </Link>
         )}
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-ink">{session.title || session.id}</h1>
-        <SessionActivityBadge activity={activity.data} now={activity.dataUpdatedAt} />
+        <SessionActivityBadge activity={activity.data} now={now} />
         {pr ? <SessionPrBadge pr={pr} /> : null}
         <SessionStatusPill status={session.status} />
         {busy ? (

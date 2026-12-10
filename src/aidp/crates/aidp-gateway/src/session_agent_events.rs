@@ -103,6 +103,9 @@ impl SessionManager {
             }
             event
         };
+        if !matches!(event, AgentEvent::Text { .. }) {
+            lock(&live.message_text).1.clear();
+        }
         match event {
             AgentEvent::SessionStarted {
                 provider_session_id,
@@ -182,7 +185,22 @@ impl SessionManager {
                     }
                 }
                 self.push_event(id, live, nest(json!({ "kind": SessionEventKind::Text, "text": text })));
-                self.push_images(id, live, parent, None, &[], &text);
+                let message = {
+                    let mut acc = lock(&live.message_text);
+                    if acc.0.as_deref() != parent {
+                        *acc = (parent.map(str::to_string), String::new());
+                    }
+                    acc.1.push_str(&text);
+                    let excess = acc.1.len().saturating_sub(MAX_MESSAGE_TEXT_BYTES);
+                    if excess > 0 {
+                        let cut = (excess..=acc.1.len())
+                            .find(|at| acc.1.is_char_boundary(*at))
+                            .unwrap_or(acc.1.len());
+                        acc.1.drain(..cut);
+                    }
+                    acc.1.clone()
+                };
+                self.push_images(id, live, parent, None, &[], &message);
             }
             AgentEvent::Thinking { text } => {
                 self.push_event(
@@ -396,9 +414,27 @@ impl SessionManager {
         inline: &[crate::session_images::InlineImage],
         text: &str,
     ) {
-        for mut event in
-            crate::session_images::image_events(&self.images_dir(id), tool_use_id, inline, text)
-        {
+        let project_paths: Vec<PathBuf> = self
+            .projects
+            .list()
+            .iter()
+            .map(|project| PathBuf::from(&project.path))
+            .collect();
+        let allowed = crate::workspace_resolver::current_allowed_roots(&project_paths, None);
+        let cwd = self
+            .snapshot(id)
+            .map(|record| record.cwd)
+            .unwrap_or_default();
+        let roots = crate::session_images::image_roots(&allowed, self.images_dir(id), &cwd);
+        let events = crate::session_images::image_events(
+            &self.images_dir(id),
+            tool_use_id,
+            inline,
+            text,
+            &roots,
+            &mut lock(&live.image_paths),
+        );
+        for mut event in events {
             if let Some(parent) = parent {
                 event["parentToolUseId"] = json!(parent);
             }

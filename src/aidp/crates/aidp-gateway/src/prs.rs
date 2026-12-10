@@ -44,6 +44,16 @@ const KEY_ERROR: &str = "error";
 const KEY_CODE: &str = "code";
 const KEY_REASON: &str = "reason";
 const URL_SEPARATOR: char = '/';
+/// How long a failed branch lookup (`gh` absent, unauthenticated, offline) answers `None` without rerunning `gh`.
+const BRANCH_FAILURE_TTL_MS: i64 = 60_000;
+const MAX_BRANCH_FAILURES: usize = 256;
+/// What `git rev-parse --abbrev-ref HEAD` prints on a detached head.
+const DETACHED_HEAD: &str = "HEAD";
+
+/// True when `branch` names no branch (detached head), so no pull request can be asked.
+pub fn is_detached_head(branch: &str) -> bool {
+    branch == DETACHED_HEAD
+}
 
 /// A failed route: the status/message pair plus an optional machine-read reason.
 #[derive(Debug)]
@@ -91,6 +101,7 @@ pub struct PrStatusCache {
     rules: Mutex<HashMap<String, (BranchRules, i64)>>,
     ticket_prs: SwrCache<TicketPrKey, Option<Value>>,
     branch_prs: SwrCache<TicketPrKey, Option<Value>>,
+    branch_failures: Mutex<HashMap<TicketPrKey, i64>>,
 }
 
 impl PrStatusCache {
@@ -101,7 +112,29 @@ impl PrStatusCache {
             rules: Mutex::new(HashMap::new()),
             ticket_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
             branch_prs: SwrCache::live(|| current().caches.ticket_pr_ttl()),
+            branch_failures: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Remembers that the lookup of `key` failed now.
+    pub fn note_branch_failure(&self, key: TicketPrKey) {
+        let mut failures = lock(&self.branch_failures);
+        if failures.len() >= MAX_BRANCH_FAILURES {
+            failures.clear();
+        }
+        failures.insert(key, self.clock.now_ms());
+    }
+
+    /// Forgets the failure of `key`.
+    pub fn clear_branch_failure(&self, key: &TicketPrKey) {
+        lock(&self.branch_failures).remove(key);
+    }
+
+    /// True when the lookup of `key` failed less than the failure TTL ago.
+    pub fn branch_failed_recently(&self, key: &TicketPrKey) -> bool {
+        lock(&self.branch_failures)
+            .get(key)
+            .is_some_and(|failed_at| self.clock.now_ms() - failed_at < BRANCH_FAILURE_TTL_MS)
     }
 
     /// A fresh cached status, else `fetch`'s result, stored. No lock is held during `fetch`.
@@ -373,10 +406,20 @@ pub fn handle_branch_pr_cached(
         handle_status(&shared, &repo, number, refresh).map(Some)
     };
     if refresh {
-        cache.branch_prs.refresh(slot, compute)
-    } else {
-        cache.branch_prs.get(slot, compute)
+        cache.clear_branch_failure(&slot);
+    } else if cache.branch_failed_recently(&slot) {
+        return Ok(None);
     }
+    let result = if refresh {
+        cache.branch_prs.refresh(slot.clone(), compute)
+    } else {
+        cache.branch_prs.get(slot.clone(), compute)
+    };
+    match &result {
+        Ok(_) => cache.clear_branch_failure(&slot),
+        Err(_) => cache.note_branch_failure(slot),
+    }
+    result
 }
 
 fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {

@@ -98,6 +98,10 @@ pub struct Net {
     starting: Arc<AtomicUsize>,
     /// Teardown of another process of the same provider session: nothing starts or ends before it is done.
     gate: Option<Arc<AtomicBool>>,
+    /// A `/pr` fetch is running.
+    pr_in_flight: Arc<AtomicBool>,
+    /// An `/activity` fetch is running.
+    activity_in_flight: Arc<AtomicBool>,
 }
 
 /// Waits (bounded) for a flag another thread raises.
@@ -129,6 +133,8 @@ impl Net {
             closed: Arc::default(),
             live: Arc::default(),
             starting: Arc::default(),
+            pr_in_flight: Arc::default(),
+            activity_in_flight: Arc::default(),
             gate,
         }
     }
@@ -203,20 +209,27 @@ impl Net {
     /// `GET /sessions/{id}/pr` on its own thread; errors are ignored (the last badge stays).
     pub fn fetch_pr(&self, id: &str) {
         let path = format!("/sessions/{id}/pr");
+        if self.pr_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.spawn(move |n| {
             if let Ok(pr) = n.client.get::<Option<SessionPr>>(&path) {
                 n.post(Msg::Pr(pr));
             }
+            n.pr_in_flight.store(false, Ordering::Release);
         });
     }
 
-    /// `GET /sessions/{id}/activity` on its own thread; errors are ignored (the last list stays).
+    /// `GET /sessions/{id}/activity` on its own thread; an error posts an empty activity.
     pub fn fetch_activity(&self, id: &str) {
         let path = format!("/sessions/{id}/activity");
+        if self.activity_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.spawn(move |n| {
-            if let Ok(activity) = n.client.get::<SessionActivity>(&path) {
-                n.post(Msg::Activity(activity));
-            }
+            let activity = n.client.get::<SessionActivity>(&path).unwrap_or_default();
+            n.post(Msg::Activity(activity));
+            n.activity_in_flight.store(false, Ordering::Release);
         });
     }
 

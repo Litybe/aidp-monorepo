@@ -111,9 +111,84 @@ fn image_events_keep_only_existing_cited_files() {
         real.display(),
         dir.path().join("ghost.png").display()
     );
-    let events = image_events(&dir.path().join("img"), Some("t1"), &[], &text);
+    let roots = vec![dir.path().to_path_buf()];
+    let mut seen = HashSet::new();
+    let events = image_events(
+        &dir.path().join("img"),
+        Some("t1"),
+        &[],
+        &text,
+        &roots,
+        &mut seen,
+    );
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["kind"], "image");
     assert_eq!(events[0]["toolUseId"], "t1");
     assert_eq!(events[0]["mediaType"], "image/png");
+}
+
+#[test]
+fn a_path_split_across_chunks_shows_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("r.png");
+    std::fs::write(&real, b"x").unwrap();
+    let roots = vec![dir.path().to_path_buf()];
+    let mut seen = HashSet::new();
+    let full = format!("voir {} puis", real.display());
+    let (head, tail) = full.split_at(full.find(".png").unwrap() + 2);
+    let mut message = String::new();
+    let mut raised = 0;
+    for chunk in [head, tail, " encore ", &real.display().to_string()] {
+        message.push_str(chunk);
+        raised += image_events(dir.path(), None, &[], &message, &roots, &mut seen).len();
+    }
+    assert_eq!(raised, 1);
+}
+
+#[test]
+fn cited_paths_outside_the_roots_are_not_raised() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("s.png");
+    std::fs::write(&secret, b"x").unwrap();
+    let roots = vec![root.path().to_path_buf()];
+    let events = image_events(
+        root.path(),
+        None,
+        &[],
+        &secret.to_string_lossy(),
+        &roots,
+        &mut HashSet::new(),
+    );
+    assert!(events.is_empty());
+}
+
+#[test]
+fn cwd_is_a_root_only_under_an_allowed_root() {
+    let allowed = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let allowed_roots = vec![allowed.path().to_path_buf()];
+    let inside = allowed.path().join("work");
+    let kept = image_roots(
+        &allowed_roots,
+        PathBuf::from("img"),
+        &inside.to_string_lossy(),
+    );
+    assert!(kept.contains(&inside));
+    let dropped = image_roots(
+        &allowed_roots,
+        PathBuf::from("img"),
+        &elsewhere.path().to_string_lossy(),
+    );
+    assert!(!dropped.contains(&elsewhere.path().to_path_buf()));
+}
+
+#[test]
+fn an_oversized_base64_payload_is_refused_before_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let huge = InlineImage {
+        media_type: "image/png".into(),
+        data_base64: "A".repeat((MAX_IMAGE_BYTES / 3 * 4 + 8) as usize),
+    };
+    assert!(save_inline(dir.path(), &huge).is_none());
 }

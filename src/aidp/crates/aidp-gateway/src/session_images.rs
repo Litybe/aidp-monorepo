@@ -6,6 +6,7 @@ use crate::models::static_file::StaticFile;
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 /// Largest image the route serves, in bytes.
@@ -85,6 +86,9 @@ pub fn split_images(output: &Value) -> (Value, Vec<InlineImage>) {
 /// payload, an unknown type or an oversized image.
 pub fn save_inline(dir: &Path, image: &InlineImage) -> Option<PathBuf> {
     let ext = extension_of(&image.media_type)?;
+    if image.data_base64.len() as u64 > MAX_IMAGE_BYTES / 3 * 4 + 4 {
+        return None;
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(image.data_base64.trim())
         .ok()?;
@@ -213,25 +217,44 @@ pub fn read_image(raw: &str, roots: &[PathBuf]) -> Result<StaticFile, Refusal> {
     })
 }
 
+/// The roots a session may show images from: `allowed`, its images folder, and its `cwd` only
+/// when that lies under an allowed root.
+pub fn image_roots(allowed: &[PathBuf], images_dir: PathBuf, cwd: &str) -> Vec<PathBuf> {
+    let mut roots = allowed.to_vec();
+    roots.push(images_dir);
+    let under_allowed = allowed
+        .iter()
+        .any(|root| crate::workspace_resolver::is_inside_root(cwd, &root.to_string_lossy()));
+    if under_allowed {
+        roots.push(PathBuf::from(cwd));
+    }
+    roots
+}
+
 /// Session events (`kind: image`) for the images of one tool output or text: inline ones are
-/// saved under `images_dir`, cited paths kept when the file exists.
+/// saved under `images_dir`, cited paths kept when they pass the guard of `roots`. A path
+/// already in `seen` is skipped; the new ones are added to it.
 pub fn image_events(
     images_dir: &Path,
     tool_use_id: Option<&str>,
     inline: &[InlineImage],
     text: &str,
+    roots: &[PathBuf],
+    seen: &mut HashSet<String>,
 ) -> Vec<Value> {
     let saved = inline
         .iter()
         .filter_map(|image| save_inline(images_dir, image));
     let cited = extract_image_refs(text)
         .into_iter()
-        .map(PathBuf::from)
-        .filter(|path| path.is_file());
+        .filter_map(|raw| guard_image_path(&raw, roots).ok());
     saved
         .chain(cited)
         .filter_map(|path| {
             let name = path.to_string_lossy().into_owned();
+            if !seen.insert(name.clone()) {
+                return None;
+            }
             Some(json!({
                 "kind": "image",
                 "toolUseId": tool_use_id,
