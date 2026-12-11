@@ -131,7 +131,8 @@ yaml.add_representer(str, _str)
 
 
 FLOWS = ["game-code", "game-test-code"]
-HAND_EDITED = {("game-test-code", "sonnet")}
+HAND_EDITED = {("game-test-code", v) for v in VARIANTS if v != "free"}
+HAND_EDITED_PIPELINES = {"unity-test"}
 PIPELINES = {"unity-implement": "unity-implement", "unity-review": "unity-review",
              "unity-fix": "unity-fix", "unity-test": "unity-test"}
 
@@ -178,6 +179,8 @@ def main():
                 path.write_text(out, encoding="utf-8")
                 print("wrote", path.name)
     for src_id in SOURCES:
+        if src_id in HAND_EDITED_PIPELINES:
+            continue
         for v in VARIANTS:
             doc = build(src_id, v)
             out = yaml.dump(doc, sort_keys=False, allow_unicode=True, width=110)
