@@ -10,6 +10,7 @@ use crate::cx::Cx;
 use crate::format::now_ms;
 use crate::nav::SessionRequest;
 use crate::ui::{self, Tone};
+use crate::undo::Op;
 use egui::{Align, Layout, RichText, Ui};
 use egui_phosphor::regular::PLUS;
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,17 @@ pub enum MetaAct {
     Pin,
     /// Empty = back to the original title.
     Rename(String),
+}
+
+/// Undo-stack label of a metadata edit; `after` tells pin from unpin.
+fn act_label(act: &MetaAct, after: &Meta) -> &'static str {
+    match act {
+        MetaAct::Status(Some(Status::Archive)) => "Archivage",
+        MetaAct::Status(_) => "Changement de statut",
+        MetaAct::Pin if after.pinned => "Épinglage",
+        MetaAct::Pin => "Désépinglage",
+        MetaAct::Rename(_) => "Renommage",
+    }
 }
 
 /// An unknown `status` value (newer/older desk) reads as none instead of failing the whole file.
@@ -605,12 +617,54 @@ impl SessionsPage {
         cx.get::<List<ProviderSession>>(KEY, "/sessions/unified?limit=200")
     }
 
+    /// Ctrl+Z / Ctrl+Y: replays the inverse (or direct) operation of the last reversible action.
+    fn apply_hist(&mut self, cx: &mut Cx, redo: bool) {
+        let step = if redo {
+            cx.nav.hist.redo()
+        } else {
+            cx.nav.hist.undo()
+        };
+        let Some((label, op)) = step else {
+            cx.toast_ok(if redo {
+                "Rien à rétablir"
+            } else {
+                "Rien à annuler"
+            });
+            return;
+        };
+        match op {
+            Op::Meta(id, m) => {
+                self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, |x| {
+                    *x = m
+                }));
+            }
+            // Not `cx.post`: replaying must not record a new entry.
+            Op::Post(path) => cx.actions.send(
+                &format!("undo:{path}"),
+                crate::api::client::Method::Post,
+                &path,
+                None,
+                None,
+            ),
+        }
+        cx.toast_ok(&format!(
+            "{} : {label}",
+            if redo { "Rétabli" } else { "Annulé" }
+        ));
+    }
+
     /// Rows of the global sidebar: open tabs and known sessions, by status.
     pub fn side_rows(&mut self, cx: &mut Cx) -> &[SideRow] {
         self.term.init(cx);
         self.term.sync_remote_tabs(cx);
         let q = self.sync(cx);
+        if let Some(redo) = cx.nav.pending_hist.take() {
+            self.apply_hist(cx, redo);
+        }
         if let Some((id, act)) = cx.nav.pending_meta.take() {
+            let path = crate::config::sibling(FILE);
+            let before = Metas::load(&path).get(&id).cloned().unwrap_or_default();
+            let shown = act.clone();
             let f: MetaEdit = match act {
                 MetaAct::Status(st) => Box::new(move |m| m.status = st),
                 MetaAct::Pin => Box::new(|m| m.pinned = !m.pinned),
@@ -618,7 +672,16 @@ impl SessionsPage {
                     m.title = Some(t.trim().to_string()).filter(|t| !t.is_empty())
                 }),
             };
-            self.metas = Some(Metas::update(&crate::config::sibling(FILE), &id, f));
+            let metas = Metas::update(&path, &id, f);
+            let after = metas.get(&id).cloned().unwrap_or_default();
+            if before != after {
+                cx.nav.hist.push(
+                    act_label(&shown, &after),
+                    Op::Meta(id.clone(), before),
+                    Op::Meta(id, after),
+                );
+            }
+            self.metas = Some(metas);
         }
         let sessions = q.data.as_deref().map_or(&[][..], |l| &l.0[..]);
         let metas = self.metas.take().unwrap_or_default();

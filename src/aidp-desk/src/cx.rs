@@ -99,7 +99,19 @@ impl Cx<'_> {
         self.store.invalidate(prefix);
     }
 
+    /// Flow pause / resume are reversible: remembered for Ctrl+Z (other paths are ignored).
+    fn record(&mut self, path: &str) {
+        if let Some((label, inverse)) = crate::undo::flow_toggle(path) {
+            self.nav.hist.push(
+                label,
+                crate::undo::Op::Post(inverse),
+                crate::undo::Op::Post(path.into()),
+            );
+        }
+    }
+
     pub fn post(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
+        self.record(path);
         self.actions.send(id, Method::Post, path, body, ok_msg);
     }
     pub fn put(&mut self, id: &str, path: &str, body: Option<Value>, ok_msg: Option<&str>) {
@@ -124,7 +136,7 @@ impl Cx<'_> {
         body: Option<Value>,
         ok_msg: Option<&str>,
     ) -> bool {
-        ui::action_button(
+        let clicked = ui::action_button(
             ui,
             self.actions,
             id,
@@ -133,7 +145,11 @@ impl Cx<'_> {
             path,
             body,
             ok_msg,
-        )
+        );
+        if clicked {
+            self.record(path);
+        }
+        clicked
     }
 
     pub fn go(&mut self, route: Route) {

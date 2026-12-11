@@ -12,7 +12,7 @@ use crate::pages::sessions::{MetaAct, SideGroup, SideRow, STATUSES};
 use crate::palette::Palette;
 use crate::realtime::Phase;
 use crate::run_dialog::RunDialog;
-use crate::shortcuts::{Chord, Shortcut};
+use crate::shortcuts::{resolve_key, resolve_mouse, Chord, Hist, Shortcut};
 use crate::theme::{self, SIDEBAR_W};
 use crate::ui::{self, gauge, Tone};
 use egui::{Context, Response, RichText, Ui};
@@ -233,6 +233,7 @@ pub fn pane_shortcut(key: egui::Key, m: &egui::Modifiers) -> Option<crate::panes
 #[derive(Default)]
 pub struct Shell {
     chord: Chord,
+    pub text_menu: crate::text_menu::TextMenu,
     /// Ctrl+K, `/` or `?` pressed.
     pub palette_open: bool,
     palette: Palette,
@@ -281,7 +282,31 @@ impl Shell {
         let typing = ctx.wants_keyboard_input() || self.run.is_some() || self.palette_open;
         let events = ctx.input(|i| (i.time * 1000.0, i.events.clone()));
         let (now, events) = events;
+        self.text_menu.apply(ctx, nav);
         for e in events {
+            let hist = match &e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => resolve_key(*key, *modifiers, typing),
+                egui::Event::PointerButton {
+                    button,
+                    pressed: true,
+                    ..
+                } => resolve_mouse(*button),
+                _ => None,
+            };
+            if let Some(h) = hist {
+                match h {
+                    Hist::Back => nav.back(),
+                    Hist::Forward => nav.forward(),
+                    Hist::Undo => nav.pending_hist = Some(false),
+                    Hist::Redo => nav.pending_hist = Some(true),
+                }
+                continue;
+            }
             let (key, ctrl) = match &e {
                 egui::Event::Key {
                     key: egui::Key::K,
@@ -624,6 +649,15 @@ impl Shell {
                                 }
                                 let Some(id) = &row.id else { continue };
                                 r.context_menu(|ui| {
+                                    if ui.button("Copier le titre").clicked() {
+                                        ui.ctx().copy_text(row.title.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Copier l'ID").clicked() {
+                                        ui.ctx().copy_text(id.clone());
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
                                     for st in STATUSES {
                                         if ui
                                             .selectable_label(row.status == Some(st), st.label())
