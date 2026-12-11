@@ -1141,7 +1141,9 @@ impl TerminalPage {
     pub fn open_request(&mut self, cx: &mut Cx, r: SessionRequest) {
         match r {
             SessionRequest::Shell { input } => {
-                let cwd = self.default_cwd(cx);
+                let Some(cwd) = self.pick_cwd(cx) else {
+                    return;
+                };
                 self.open_shell(cx.ctx, &cwd);
                 if let (Some(i), Some(p)) = (input, self.tabs.last().and_then(|t| t.pty.as_ref())) {
                     p.write(i.into_bytes());
@@ -1303,7 +1305,16 @@ impl TerminalPage {
             .data
             .as_deref()
             .and_then(|l| l.0.iter().find(|p| Some(&p.id) == pid.as_ref()))
-            .map_or_else(|| ".".into(), |p| p.path.clone())
+            .or_else(|| projects.data.as_deref().and_then(|l| l.0.first()))
+            .map_or_else(String::new, |p| p.path.clone())
+    }
+
+    fn pick_cwd(&self, cx: &mut Cx) -> Option<String> {
+        let cwd = self.default_cwd(cx);
+        if !cwd.is_empty() {
+            return Some(cwd);
+        }
+        graphic::pick_folder("")
     }
 
     fn tab_strip(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -1431,7 +1442,12 @@ impl TerminalPage {
                 });
             });
         if open {
-            self.open_shell(cx.ctx, &cwd);
+            if let Some(cwd) = Some(cwd)
+                .filter(|c| !c.is_empty())
+                .or_else(|| graphic::pick_folder(""))
+            {
+                self.open_shell(cx.ctx, &cwd);
+            }
         }
         if let Some((id, name)) = rename_done {
             self.rename = None;
@@ -1883,7 +1899,16 @@ fn view_bar(ui: &mut egui::Ui, bar: Rect, t: &mut Tab) {
     // Not while the previous process is still being closed, nor with a terminal the daemon cannot delete.
     let idle = t.closing.is_none() && !(t.pty.is_some() && t.remote_id.is_none());
     let r = b
-        .add_enabled(!busy && idle, egui::Button::new(label))
+        .add_enabled(
+            !busy && idle,
+            egui::Button::new(theme::icon_job(
+                &label,
+                egui::TextFormat {
+                    color: egui::Color32::PLACEHOLDER,
+                    ..Default::default()
+                },
+            )),
+        )
         .on_disabled_hover_text("Attends la fin du tour de l'agent");
     if r.clicked() {
         if graphic {

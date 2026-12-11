@@ -280,7 +280,16 @@ pub fn action_button(
         ui.ctx().request_repaint_after(left); // one-shot: removes the mark
     }
     let clicked = ui
-        .add_enabled(!pending, egui::Button::new(format!("{label}{suffix}")))
+        .add_enabled(
+            !pending,
+            egui::Button::new(crate::theme::icon_job(
+                &format!("{label}{suffix}"),
+                egui::TextFormat {
+                    color: egui::Color32::PLACEHOLDER,
+                    ..Default::default()
+                },
+            )),
+        )
         .clicked();
     if clicked {
         actions.send(id, method, path, body, ok_msg);

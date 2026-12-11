@@ -173,6 +173,30 @@ fn install_fonts(ctx: &Context) {
 /// Font family holding only Phosphor.
 pub const ICONS: &str = "icons";
 
+/// `text` as a layout job where Phosphor codepoints use [`ICONS`] (Inter owns those private-use codepoints otherwise).
+pub fn icon_job(text: &str, base: egui::TextFormat) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let is_icon = is_icon_char(c);
+        let end = rest
+            .char_indices()
+            .find(|&(_, ch)| is_icon_char(ch) != is_icon)
+            .map_or(rest.len(), |(i, _)| i);
+        let mut fmt = base.clone();
+        if is_icon {
+            fmt.font_id = icon(fmt.font_id.size);
+        }
+        job.append(&rest[..end], 0.0, fmt);
+        rest = &rest[end..];
+    }
+    job
+}
+
+fn is_icon_char(c: char) -> bool {
+    ('\u{E000}'..='\u{F8FF}').contains(&c)
+}
+
 pub fn icon(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(ICONS.into()))
 }
@@ -265,6 +289,27 @@ pub fn apply(ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_job_puts_icons_in_the_icons_family() {
+        let job = icon_job(
+            &format!("{} Réessayer", egui_phosphor::regular::ARROW_CLOCKWISE),
+            egui::TextFormat::default(),
+        );
+        assert_eq!(job.sections.len(), 2);
+        assert_eq!(
+            job.sections[0].format.font_id.family,
+            FontFamily::Name(ICONS.into())
+        );
+        assert_eq!(
+            job.sections[1].format.font_id.family,
+            FontFamily::Proportional
+        );
+        assert_eq!(
+            job.text,
+            format!("{} Réessayer", egui_phosphor::regular::ARROW_CLOCKWISE)
+        );
+    }
 
     #[test]
     fn palette_sanity() {

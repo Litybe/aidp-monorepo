@@ -1,7 +1,7 @@
 //! Input bar: multiline box, send / stop, `/` picker (slash commands + skills) and MCP list.
 use super::model::{Caps, SlashItem};
 use super::style::View;
-use egui::{Id, Key, Modifiers, Ui};
+use egui::{Color32, Id, Key, Modifiers, Ui};
 use egui_phosphor::regular as ph;
 
 pub enum Act {
@@ -105,34 +105,44 @@ pub fn bar(
             if ui
                 .add_enabled(
                     can_send,
-                    egui::Button::new(v.txt(format!("{} Envoyer", ph::PAPER_PLANE_RIGHT))),
+                    egui::Button::new(v.ico(
+                        &format!("{} Envoyer", ph::PAPER_PLANE_RIGHT),
+                        Color32::PLACEHOLDER,
+                    )),
                 )
                 .clicked()
             {
                 act = Some(Act::Send(std::mem::take(text)));
             }
-            if busy && ui.button(v.txt(format!("{} Stop", ph::STOP))).clicked() {
+            if busy
+                && ui
+                    .button(v.ico(&format!("{} Stop", ph::STOP), Color32::PLACEHOLDER))
+                    .clicked()
+            {
                 act = Some(Act::Interrupt);
             }
             if !caps.mcp.is_empty() || !caps.agents.is_empty() {
-                ui.menu_button(v.txt(format!("{} MCP", ph::PLUG)), |ui| {
-                    for (name, st) in &caps.mcp {
-                        let col = if st.is_empty() || st == "connected" {
-                            v.green
-                        } else {
-                            v.warn
-                        };
-                        let label = if st.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{name} · {st}")
-                        };
-                        if ui.button(v.txt(label).color(col)).clicked() {
-                            insert = Some(format!("/{name} "));
-                            ui.close_menu();
+                ui.menu_button(
+                    v.ico(&format!("{} MCP", ph::PLUG), Color32::PLACEHOLDER),
+                    |ui| {
+                        for (name, st) in &caps.mcp {
+                            let col = if st.is_empty() || st == "connected" {
+                                v.green
+                            } else {
+                                v.warn
+                            };
+                            let label = if st.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{name} · {st}")
+                            };
+                            if ui.button(v.txt(label).color(col)).clicked() {
+                                insert = Some(format!("/{name} "));
+                                ui.close_menu();
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
         });
     });
