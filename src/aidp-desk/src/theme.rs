@@ -153,6 +153,14 @@ fn install_fonts(ctx: &Context) {
         chain.extend(rest.iter().skip(1).cloned());
         defs.families.insert(FontFamily::Name(name.into()), chain);
     }
+    for (name, file) in conv::FONTS {
+        defs.font_data
+            .insert((*name).to_string(), Arc::new(FontData::from_static(file)));
+        let mut chain = vec![(*name).to_string()];
+        chain.extend(symbols.iter().cloned());
+        defs.families
+            .insert(FontFamily::Name((*name).into()), chain);
+    }
     let m = defs.families.entry(FontFamily::Monospace).or_default();
     m.insert(0, mono);
     m.splice(1..1, symbols);
@@ -168,6 +176,86 @@ fn install_fonts(ctx: &Context) {
     defs.families
         .insert(FontFamily::Name(ICONS.into()), vec![icons]);
     ctx.set_fonts(defs);
+}
+
+/// Conversation page of the graphic terminal: the exact tokens of the Studio page (`src/aidp-studio/src/index.css`
+/// scope `.s-scope`, `SessionPage.tsx`, `SessionDetails.tsx`, `SessionStatus.tsx`); keep both in step.
+pub mod conv {
+    use egui::{Color32, FontFamily, FontId};
+
+    const fn hex(r: u8, g: u8, b: u8) -> Color32 {
+        Color32::from_rgb(r, g, b)
+    }
+
+    pub const CANVAS: Color32 = hex(0x11, 0x12, 0x14);
+    pub const PANEL: Color32 = hex(0x17, 0x18, 0x1b);
+    pub const RAISED: Color32 = hex(0x1e, 0x20, 0x24);
+    pub const LINE: Color32 = hex(0x2a, 0x2c, 0x31);
+    pub const LINE_STRONG: Color32 = hex(0x3a, 0x3d, 0x43);
+    pub const INK: Color32 = hex(0xe6, 0xe4, 0xdf);
+    pub const INK_MUTED: Color32 = hex(0xa3, 0xa1, 0x9b);
+    pub const INK_FAINT: Color32 = hex(0x96, 0x94, 0x8e);
+    pub const ACCENT: Color32 = hex(0xe8, 0xa3, 0x3d);
+    pub const ON_ACCENT: Color32 = hex(0x17, 0x13, 0x0a);
+    pub const OK: Color32 = hex(0x5f, 0xbf, 0x84);
+    pub const ERR: Color32 = hex(0xf0, 0x70, 0x6a);
+    pub const MERGED: Color32 = hex(0x9c, 0x8c, 0xd8);
+
+    /// Tailwind `rounded-md` / `rounded-sm` / `rounded-xs`.
+    pub const R_MD: u8 = 6;
+    pub const R_SM: u8 = 4;
+    pub const R_XS: u8 = 2;
+    /// Reading column (`max-w-[760px]`), tool row height (`h-7`), chip height (`h-5`).
+    pub const COLUMN_W: f32 = 760.0;
+    pub const ROW_H: f32 = 28.0;
+    pub const CHIP_H: f32 = 20.0;
+    /// Gap between two feed items (`mt-4`) and between two tool lines (`mt-0.5`).
+    pub const GAP_ITEM: f32 = 16.0;
+    pub const GAP_TOOL: f32 = 2.0;
+    /// Agent ids in the pixel font are never below 12 px.
+    pub const PIXEL_MIN: f32 = 12.0;
+
+    pub const SANS: &str = "plex-sans";
+    pub const SANS_MEDIUM: &str = "plex-sans-medium";
+    pub const SANS_SEMI: &str = "plex-sans-semibold";
+    pub const MONO: &str = "plex-mono";
+    pub const MONO_MEDIUM: &str = "plex-mono-medium";
+    pub const PIXEL: &str = "silkscreen";
+
+    pub(super) const FONTS: &[(&str, &[u8])] = &[
+        (
+            SANS,
+            include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
+        ),
+        (
+            SANS_MEDIUM,
+            include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
+        ),
+        (
+            SANS_SEMI,
+            include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
+        ),
+        (
+            MONO,
+            include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
+        ),
+        (
+            MONO_MEDIUM,
+            include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf"),
+        ),
+        (
+            PIXEL,
+            include_bytes!("../assets/fonts/Silkscreen-Regular.ttf"),
+        ),
+    ];
+
+    pub fn font(family: &str, size: f32) -> FontId {
+        FontId::new(size, FontFamily::Name(family.into()))
+    }
+
+    pub fn pixel(size: f32) -> FontId {
+        font(PIXEL, size.max(PIXEL_MIN))
+    }
 }
 
 /// Font family holding only Phosphor.
