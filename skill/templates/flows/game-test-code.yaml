@@ -112,7 +112,7 @@ steps:
   # Merge review (`merge-review`, its own pipeline, agent and skill): can the PR be merged as it is at its head commit, after the
   # test and its fixes? Its verdict is what the approvals policy reads as `claude/code_review`, for the commit it read
   # (`reviewed_sha`: a verdict on another commit than the head is ignored). Read only, one round, no fix loop, none of the markers
-  # of the lane reviews; the flow posts its report on the PR. On `need-fix`, or when the review itself fails (`on_error: warn`),
+  # of the lane reviews; the flow posts its report on the PR. On `not-ready`, or when the review itself fails (`on_error: warn`),
   # the policy does not approve and the human decides with the report on the PR.
   - { id: merge_review, kind: pipeline, use: merge-review, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
@@ -120,7 +120,7 @@ steps:
     use: gh.pr_comment
     phase: Merge
     with: { body: "merge-review.md", body_dir: "{{ steps.merge_review.outputs.runDir }}" }
-    when: "steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'need-fix'"
+    when: "steps.merge_review.outputs.verdict == 'done' || steps.merge_review.outputs.verdict == 'not-ready'"
     on_error: warn
   - { id: ready, kind: action, use: gh.pr_ready, phase: Merge, when: "steps.test.outputs.passed == true" }
   - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true" }
