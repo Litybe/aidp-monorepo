@@ -2,6 +2,7 @@
 //! One menu for the whole app: opened at the end of a frame when the pointer shows the text cursor and no other
 //! menu opened; the chosen action is replayed as egui input events at the start of the next frame.
 use crate::nav::Nav;
+use crate::ui::toasts::Toasts;
 use egui::{Context, Event, Key, Modifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,8 @@ struct Open {
 #[derive(Default)]
 pub struct TextMenu {
     open: Option<Open>,
+    /// Where the enabled « Copier » button was drawn last frame (see `apply`).
+    copy_rect: Option<egui::Rect>,
     pending: Vec<(TextAct, bool, Option<egui::Id>)>,
 }
 
@@ -80,18 +83,35 @@ fn key(k: Key) -> Event {
 
 impl TextMenu {
     /// Start of frame: replays the chosen actions, before any widget reads its input.
-    pub fn apply(&mut self, ctx: &Context, nav: &mut Nav) {
+    pub fn apply(&mut self, ctx: &Context, nav: &mut Nav, toasts: &mut Toasts) {
+        // A press outside any label drops the label selection at the end of this frame, before the click on
+        // « Copier » is released: copy on press instead.
+        let press = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if let (Some(p), Some(r), Some(o)) = (press, self.copy_rect, &self.open) {
+            if !o.editable && r.contains(p) {
+                ctx.input_mut(|i| i.events.push(Event::Copy));
+            }
+        }
         for (act, editable, focus) in std::mem::take(&mut self.pending) {
             if let Some(id) = focus.filter(|_| editable) {
                 ctx.memory_mut(|m| m.request_focus(id));
             }
             let ev = match act {
+                TextAct::Copy if !editable => None,
                 TextAct::Copy => Some(Event::Copy),
                 TextAct::Cut => Some(Event::Cut),
-                TextAct::Paste => arboard::Clipboard::new()
-                    .and_then(|mut c| c.get_text())
-                    .ok()
-                    .map(Event::Paste),
+                TextAct::Paste => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                    Ok(t) => Some(Event::Paste(t)),
+                    Err(_) => {
+                        toasts.err("Presse-papiers inaccessible");
+                        None
+                    }
+                },
                 TextAct::SelectAll => Some(key(Key::A)),
                 TextAct::Undo if editable => Some(key(Key::Z)),
                 TextAct::Redo if editable => Some(key(Key::Y)),
@@ -117,15 +137,23 @@ impl TextMenu {
             && over_text
             && !ctx.memory(|m| m.any_popup_open())
         {
+            // Editable only when the widget under the pointer is a text field (not merely a focused one elsewhere).
+            let field = ctx.interaction_snapshot(|s| {
+                s.hovered
+                    .iter()
+                    .copied()
+                    .find(|id| egui::text_edit::TextEditState::load(ctx, *id).is_some())
+            });
             self.open = ctx.input(|i| i.pointer.interact_pos()).map(|pos| Open {
                 pos,
-                editable: ctx.wants_keyboard_input(),
-                focus: ctx.memory(|m| m.focused()),
+                editable: field.is_some(),
+                focus: field,
             });
             return;
         }
         let Some(o) = &self.open else { return };
         let mut chosen = None;
+        let mut copied_at = None;
         let area = egui::Area::new(egui::Id::new("text-menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(o.pos)
@@ -138,12 +166,17 @@ impl TextMenu {
                         }
                         let on = enabled(a, o.editable, nav.hist.can_undo(), nav.hist.can_redo());
                         let b = egui::Button::new(a.label()).shortcut_text(a.hint());
-                        if ui.add_enabled(on, b).clicked() {
+                        let r = ui.add_enabled(on, b);
+                        if a == TextAct::Copy {
+                            copied_at = Some(r.rect);
+                        }
+                        if r.clicked() {
                             chosen = Some(a);
                         }
                     }
                 });
             });
+        self.copy_rect = copied_at;
         if let Some(a) = chosen {
             self.pending.push((a, o.editable, o.focus));
             self.open = None;

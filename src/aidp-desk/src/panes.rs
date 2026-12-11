@@ -581,6 +581,10 @@ impl Panes {
 
     /// Polls all slots' background tasks (running terminals, pending worktrees) even when hidden.
     pub fn tick(&mut self, cx: &mut Cx) {
+        let focused = self.panes.get(&self.focus).map(Pane::slot);
+        if let Some(sl) = focused.and_then(|s| self.slots.get_mut(&s)) {
+            sl.pages.apply_pending_hist(cx);
+        }
         for sl in self.slots.values_mut() {
             sl.pages.tick(cx);
         }

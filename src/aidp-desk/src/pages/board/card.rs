@@ -310,13 +310,10 @@ fn status_line(ui: &mut Ui, t: &Ticket, env: &Env) {
 
 /// Text entries merged ahead of the card actions.
 fn copy_entries(ui: &mut Ui, t: &Ticket) {
-    for (label, text) in [("Copier le titre", &t.summary), ("Copier l'ID", &t.key)] {
-        if ui.button(label).clicked() {
-            ui.ctx().copy_text(text.clone());
-            ui.close_menu();
-        }
-    }
-    ui.separator();
+    ui::copy_entries(
+        ui,
+        &[("Copier le titre", &t.summary), ("Copier l'ID", &t.key)],
+    );
 }
 
 fn menu(ui: &mut Ui, t: &Ticket, env: &Env, out: &mut Vec<Cmd>) {

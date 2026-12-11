@@ -1,5 +1,5 @@
 //! Undo / redo of reversible app actions (front only): a bounded pair of stacks.
-use crate::pages::sessions::Meta;
+use crate::pages::sessions::MetaPatch;
 
 const MAX: usize = 50;
 
@@ -60,8 +60,8 @@ impl<T: Clone> History<T> {
 /// What an entry replays.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
-    /// Whole local metadata of a session.
-    Meta(String, Meta),
+    /// One field of the local metadata of a session (the others stay as the user left them).
+    Meta(String, MetaPatch),
     /// A daemon POST (flow pause / resume).
     Post(String),
 }
