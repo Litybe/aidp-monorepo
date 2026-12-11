@@ -13,6 +13,45 @@ pub enum Shortcut {
     Chord,
 }
 
+/// Page history and action history keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hist {
+    Back,
+    Forward,
+    Undo,
+    Redo,
+}
+
+/// Alt+←/→ always; Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z only when no text field has focus (the field keeps its own undo).
+pub fn resolve_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Hist> {
+    use egui::Key::*;
+    if m.alt {
+        return match key {
+            ArrowLeft => Some(Hist::Back),
+            ArrowRight => Some(Hist::Forward),
+            _ => None,
+        };
+    }
+    if typing || !m.command {
+        return None;
+    }
+    match key {
+        Z if m.shift => Some(Hist::Redo),
+        Z => Some(Hist::Undo),
+        Y if !m.shift => Some(Hist::Redo),
+        _ => None,
+    }
+}
+
+/// Side mouse buttons.
+pub fn resolve_mouse(b: egui::PointerButton) -> Option<Hist> {
+    match b {
+        egui::PointerButton::Extra1 => Some(Hist::Back),
+        egui::PointerButton::Extra2 => Some(Hist::Forward),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Chord {
     pending_since: Option<f64>,
@@ -73,6 +112,27 @@ mod tests {
         );
         c.feed("g", false, 0.0);
         assert_eq!(c.feed("m", false, 20.0), Some(Shortcut::Go(Route::Memory)));
+    }
+
+    #[test]
+    fn history_keys() {
+        use egui::{Key, Modifiers as M};
+        let r = |k, m, t| resolve_key(k, m, t);
+        assert_eq!(r(Key::ArrowLeft, M::ALT, false), Some(Hist::Back));
+        assert_eq!(r(Key::ArrowRight, M::ALT, true), Some(Hist::Forward));
+        assert_eq!(r(Key::Z, M::COMMAND, false), Some(Hist::Undo));
+        assert_eq!(r(Key::Y, M::COMMAND, false), Some(Hist::Redo));
+        assert_eq!(r(Key::Z, M::COMMAND | M::SHIFT, false), Some(Hist::Redo));
+        assert_eq!(r(Key::Z, M::COMMAND, true), None, "field keeps its undo");
+        assert_eq!(r(Key::Y, M::COMMAND | M::SHIFT, false), None);
+        assert_eq!(r(Key::Z, M::NONE, false), None);
+        assert_eq!(r(Key::ArrowLeft, M::NONE, false), None);
+        assert_eq!(resolve_mouse(egui::PointerButton::Extra1), Some(Hist::Back));
+        assert_eq!(
+            resolve_mouse(egui::PointerButton::Extra2),
+            Some(Hist::Forward)
+        );
+        assert_eq!(resolve_mouse(egui::PointerButton::Primary), None);
     }
 
     #[test]

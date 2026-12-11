@@ -300,6 +300,7 @@ impl eframe::App for App {
             .show(ctx, |ui| panes.show(ui, &mut cx));
         panes.show_detached(&mut cx);
         shell.overlays(ctx, &mut cx);
+        shell.text_menu.show(ctx, cx.nav);
         if self.shots.is_none() {
             let layout = self.panes.snapshot(&self.nav);
             self.prefs.set(panes::PREF, &layout);

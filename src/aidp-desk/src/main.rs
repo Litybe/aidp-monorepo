@@ -21,9 +21,11 @@ mod shell;
 mod shortcuts;
 mod shots;
 mod store;
+mod text_menu;
 mod theme;
 mod tickets;
 mod ui;
+mod undo;
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
