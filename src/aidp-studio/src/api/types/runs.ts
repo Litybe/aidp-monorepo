@@ -102,6 +102,8 @@ export interface ToolCall {
   label: string
   /** The input as readable JSON, cut. */
   inputText: string
+  /** The raw input, for the readable view. */
+  input?: unknown
   result?: { text: string; isError: boolean } | undefined
 }
 

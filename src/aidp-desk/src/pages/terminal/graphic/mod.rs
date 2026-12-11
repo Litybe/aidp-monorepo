@@ -7,6 +7,7 @@ mod net;
 mod pics;
 mod side;
 mod style;
+mod toolview;
 
 use crate::api::client::Client;
 use crate::theme::conv;
