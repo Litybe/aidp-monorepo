@@ -1434,6 +1434,8 @@ fn running_session_with_events(
         provider_error: Mutex::new(None),
         workflow_runs: Mutex::new(HashSet::new()),
         workflow_stop: Arc::new(AtomicBool::new(false)),
+        image_paths: Default::default(),
+        message_text: Default::default(),
         permission_requests: Mutex::new(std::collections::VecDeque::new()),
     });
     let mut record = sample_record();

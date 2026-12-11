@@ -120,13 +120,17 @@ function linesOfRecorded(event: Record<string, unknown>): Omit<StreamLine, 'id'>
       return text ? [{ kind: 'user', text: clip(text, MESSAGE_MAX_CHARS) }] : []
     case 'tool_use':
       return [toolLine(stringOf(event['name']) || 'outil', event['input'], stringOf(event['toolUseId']) || undefined, parent)]
+    case 'image': {
+      const path = stringOf(event['path'])
+      return path ? [{ kind: 'image', text: path }] : []
+    }
     case 'question': {
       const questions = event['questions']
       const first = Array.isArray(questions) ? stringOf(asRecord(questions[0])?.['question']) : ''
       return [{ kind: 'question', text: clip(first || 'question') }]
     }
     case 'turn_end':
-      return [{ kind: 'result', text: event['isError'] === true ? `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` : 'tour terminé' }]
+      return event['isError'] === true ? [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['result']) || stringOf(event['subtype']) || 'tour échoué')}` }] : []
     case 'error':
       return [{ kind: 'result', text: `Erreur : ${clip(stringOf(event['message']))}` }]
     default:
@@ -225,6 +229,8 @@ export interface StreamState {
   lastEventAt: number | null
   /** Kind of the last event (null when it shows no line, e.g. a tool result): `question` means the agent waits for an answer. */
   lastKind: StreamLineKind | null
+  /** True once the last turn ended (success shows no line) and nothing new was said since. */
+  turnEnded: boolean
   /** Model the main agent runs, from the last `init` event (null before it, or when the provider sends none). */
   model: string | null
   /** Distinct skills loaded and sub-agents started since the stream opened (the line ring only keeps the last ones). */
@@ -241,7 +247,7 @@ const FLUSH_MS = 300
  * tab reopens it (the daemon replays what was recorded). No reconnect loop on error.
  */
 export function useSessionStream(sessionId: string | null, enabled: boolean): StreamState {
-  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, model: null, skills: [], agents: 0, status: 'idle' })
+  const [state, setState] = useState<StreamState>({ lines: [], lastEventAt: null, lastKind: null, turnEnded: false, model: null, skills: [], agents: 0, status: 'idle' })
 
   useEffect(() => {
     if (!enabled || sessionId === null) return undefined
@@ -251,13 +257,14 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
     let buffer = new StreamBuffer()
     let lastEventAt: number | null = null
     let lastKind: StreamLineKind | null = null
+    let turnEnded = false
     let model: string | null = null
     let skills = new Set<string>()
     let agents = 0
 
     const publish = () => {
       timer = null
-      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, model, skills: [...skills], agents, status })
+      setState({ lines: buffer.snapshot(), lastEventAt, lastKind, turnEnded, model, skills: [...skills], agents, status })
     }
     const schedule = () => {
       timer ??= setTimeout(publish, FLUSH_MS)
@@ -281,6 +288,8 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
           else if (line.tool?.role === 'agent') agents += 1
         }
         lastKind = lines.at(-1)?.kind ?? null
+        if (lines.length > 0) turnEnded = lastKind === 'result' || lastKind === 'done'
+        if (asRecord(asRecord(data)?.['event'])?.['kind'] === 'turn_end') turnEnded = true
         if (lines.some((line) => line.kind === 'done')) {
           status = 'ended'
           close()
@@ -321,6 +330,7 @@ export function useSessionStream(sessionId: string | null, enabled: boolean): St
       buffer = new StreamBuffer()
       lastEventAt = null
       lastKind = null
+      turnEnded = false
       model = null
       skills = new Set()
       agents = 0

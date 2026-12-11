@@ -64,7 +64,7 @@ steps:
     kind: loop
     phase: Test Unity
     max: 5
-    until: "(steps.test.outputs.passed == true && steps.merge_review.outputs.verdict == 'done') || (steps.test.outputs.passed != true && (steps.test.outputs.fixable != true || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.merge_review.outputs.verdict != 'done' && (steps.merge_review.outputs.verdict != 'need-fix' || steps.verify_loop.iteration > settings.max_fix_rounds || steps.review_fix.outputs.pushed != true))"
+    until: "(steps.test.outputs.passed == true && steps.merge_review.outputs.verdict == 'done') || (steps.test.outputs.passed != true && (steps.test.outputs.fixable != true || steps.verify_loop.iteration > settings.max_fix_rounds || steps.fix.outputs.pushed != true)) || (steps.test.outputs.passed == true && steps.merge_review.outputs.verdict != 'done' && (steps.merge_review.outputs.verdict != 'need-fix' || steps.verify_loop.iteration > settings.max_fix_rounds || (steps.review_fix.outputs.pushed != true && steps.review_fix.outputs.verdict != 'fixed')))"
     body:
       - id: ci
         kind: action

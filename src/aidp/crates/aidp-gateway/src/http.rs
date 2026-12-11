@@ -3683,6 +3683,83 @@ fn route(
                 }
             }
         },
+        (Method::Get, ["sessions", id, "activity"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) if !rec.status.is_live() => Reply::Json(
+                HTTP_OK,
+                serde_json::to_value(aidp_api_types::SessionActivity::default())?,
+            ),
+            Some(_) => Reply::Json(
+                HTTP_OK,
+                serde_json::to_value(crate::session_activity::activity_from_events(
+                    &app.sessions.events(id),
+                ))?,
+            ),
+        },
+        (Method::Get, ["sessions", id, "files"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let project_paths: Vec<PathBuf> = app
+                    .projects
+                    .list()
+                    .iter()
+                    .map(|project| PathBuf::from(&project.path))
+                    .collect();
+                let roots = crate::workspace_resolver::current_allowed_roots(
+                    &project_paths,
+                    Some(&app.vault_root),
+                );
+                let roots = crate::session_images::image_roots(
+                    &roots,
+                    app.sessions.images_dir(id),
+                    &rec.cwd,
+                );
+                match crate::session_images::read_image(&qs("path").unwrap_or_default(), &roots) {
+                    Ok(file) => Reply::Static(file),
+                    Err(refusal) => {
+                        use crate::session_images::Refusal;
+                        match refusal {
+                            Refusal::BadRequest(message) => err(HTTP_BAD_REQUEST, message),
+                            Refusal::Forbidden(message) => err(HTTP_FORBIDDEN, message),
+                            Refusal::NotFound => err(HTTP_NOT_FOUND, "file not found"),
+                            Refusal::TooLarge => err(413, "file too large"),
+                        }
+                    }
+                }
+            }
+        },
+        (Method::Get, ["sessions", id, "pr"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let cwd = std::path::Path::new(&rec.cwd);
+                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let Some(branch) = crate::changes::current_branch(cwd)
+                    .filter(|branch| !crate::prs::is_detached_head(branch))
+                else {
+                    return Ok(Reply::Json(HTTP_OK, Value::Null));
+                };
+                match crate::prs::handle_branch_pr_cached(&app.pr_status, cwd, &branch, refresh) {
+                    Ok(Some(status)) => Reply::Json(
+                        HTTP_OK,
+                        serde_json::to_value(crate::prs::session_pr_from_status(&branch, &status))?,
+                    ),
+                    Ok(None) => Reply::Json(HTTP_OK, Value::Null),
+                    Err(error) => Reply::Json(error.status(), error.body()),
+                }
+            }
+        },
+        (Method::Get, ["sessions", id, "git"]) => match app.sessions.get(id) {
+            None => err(HTTP_NOT_FOUND, SESSION_NOT_FOUND),
+            Some(rec) => {
+                let refresh = qs(QUERY_REFRESH).as_deref() == Some(QUERY_REFRESH_ON);
+                let git = crate::prs::session_git(
+                    &app.pr_status,
+                    std::path::Path::new(&rec.cwd),
+                    refresh,
+                );
+                Reply::Json(HTTP_OK, serde_json::to_value(git)?)
+            }
+        },
         (Method::Delete, ["sessions", id]) => {
             if app.sessions.delete(id) {
                 ok()

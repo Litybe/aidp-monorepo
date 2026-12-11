@@ -141,7 +141,7 @@ impl ImageCache {
     }
 }
 
-fn decode(raw: &[u8]) -> Result<ColorImage, ()> {
+pub fn decode(raw: &[u8]) -> Result<ColorImage, ()> {
     let mut img = image::load_from_memory(raw).map_err(|_| ())?;
     if img.width().max(img.height()) > MAX_SIDE {
         img = img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);

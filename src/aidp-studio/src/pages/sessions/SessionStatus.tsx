@@ -1,5 +1,169 @@
+import type { ReactNode } from 'react'
+import { Icon, type IconName } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
+import type { SessionActivity } from '../../api/generated/SessionActivity'
+import type { SessionCi } from '../../api/generated/SessionCi'
+import type { SessionGit } from '../../api/generated/SessionGit'
+import type { SessionPr } from '../../api/generated/SessionPr'
 import type { Tone } from '../../components/ui/classes'
+
+/** Tone of the PR badge: muted draft/closed, danger failed/blocked, warn pending, ok otherwise. */
+export function prTone(pr: SessionPr): Tone {
+  if (pr.isDraft || pr.state === 'closed') return 'muted'
+  if (pr.state === 'merged') return 'ok'
+  if (pr.checks.verdict === 'failed' || pr.blocked || pr.mergeable === 'conflicting') return 'danger'
+  return pr.checks.verdict === 'pending' ? 'warn' : 'ok'
+}
+
+export function prTitle(pr: SessionPr): string {
+  const lines = [pr.title ?? '']
+  if (pr.checks.failed.length > 0) lines.push(`Checks en échec : ${pr.checks.failed.join(', ')}`)
+  if (pr.checks.pending > 0) lines.push(`${pr.checks.pending} check(s) en cours`)
+  if (pr.blockedReason) lines.push(`Bloquée : ${pr.blockedReason}`)
+  return lines.join('\n')
+}
+
+type ChipTone = 'neutral' | 'ok' | 'err' | 'run' | 'merged'
+
+const CHIP =
+  "relative inline-flex h-5 shrink-0 items-center gap-1 rounded-xs border border-line px-1.5 font-mono text-[11px] leading-none font-medium whitespace-nowrap transition-colors duration-120 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:border-line-strong"
+const CHIP_TONE: Record<ChipTone, string> = {
+  neutral: 'text-ink-muted',
+  ok: 'text-s-ok',
+  err: 'text-s-err',
+  run: 'text-accent',
+  merged: 'text-s-merged',
+}
+
+/** A 20 px badge of the header (branch, CI, PR, sub-agents): outline, icon and text, a link when it has a url. */
+function Chip({ tone = 'neutral', icon, url, title, pulse = false, children }: { tone?: ChipTone; icon: IconName; url?: string | null | undefined; title?: string | undefined; pulse?: boolean; children: ReactNode }) {
+  const className = `${CHIP} ${CHIP_TONE[tone]}`
+  const body = (
+    <>
+      <Icon name={icon} size={12} className={pulse ? 'animate-pulse' : ''} />
+      {children}
+    </>
+  )
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer" title={title} className={className}>
+      {body}
+    </a>
+  ) : (
+    <span title={title} className={className}>
+      {body}
+    </span>
+  )
+}
+
+const PR_STATE: Record<string, string> = { open: 'ouverte', merged: 'fusionnée', closed: 'fermée' }
+
+/** `PR #N ouverte` badge of the session branch, linking to GitHub; merged is violet, closed red, the rest neutral. */
+export function SessionPrBadge({ pr }: { pr: SessionPr }) {
+  const state = pr.isDraft ? 'brouillon' : (PR_STATE[pr.state] ?? '')
+  const tone: ChipTone = pr.state === 'merged' ? 'merged' : pr.state === 'closed' ? 'err' : 'neutral'
+  return (
+    <Chip tone={tone} icon="pr" url={pr.url} title={prTitle(pr)}>
+      <span>
+        PR <span className="tabular-nums">#{pr.number}</span>
+      </span>
+      {state ? <span>{state}</span> : null}
+    </Chip>
+  )
+}
+
+const CI_VIEW: Record<string, { tone: ChipTone; icon: IconName; label: string }> = {
+  passed: { tone: 'ok', icon: 'check', label: 'CI ok' },
+  pending: { tone: 'run', icon: 'bolt', label: 'CI en cours' },
+  failed: { tone: 'err', icon: 'x', label: 'CI en échec' },
+}
+
+/** CI badge of the branch head (hidden without any run), linking to the run when GitHub gave one. */
+export function SessionCiBadge({ ci }: { ci: SessionCi }) {
+  const view = CI_VIEW[ci.verdict]
+  if (!view) return null
+  const title = ci.failed.length > 0 ? `Checks en échec : ${ci.failed.join(', ')}` : ci.pending > 0 ? `${ci.pending} check(s) en cours` : undefined
+  return (
+    <Chip tone={view.tone} icon={view.icon} url={ci.url} title={title} pulse={ci.verdict === 'pending'}>
+      {view.label}
+    </Chip>
+  )
+}
+
+/** Branch (mono) and worktree marker of the session's `cwd`. */
+export function SessionGitChips({ git }: { git: SessionGit }) {
+  return (
+    <>
+      <Chip icon="branch" title={git.worktreeRoot ?? undefined}>
+        {git.branch}
+      </Chip>
+      {git.isWorktree ? (
+        <span role="img" aria-label={`Worktree : ${git.worktreeRoot ?? ''}`} title={git.worktreeRoot ?? 'worktree'} className="inline-flex size-5 items-center justify-center text-ink-faint">
+          <Icon name="worktree" size={14} />
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+/** `12 s` / `3 min 05 s` since `startedAt` (epoch ms). */
+export function elapsedText(startedAt: number, now: number): string {
+  const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
+  return secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s`
+}
+
+/** One line per running sub-agent and background run. */
+export function activityLines(activity: SessionActivity, now: number): string[] {
+  const agents = activity.subagents.map(
+    (s) => `${s.parentId ? '  ' : ''}${s.label}${s.startedAt === null ? '' : ` · ${elapsedText(s.startedAt, now)}`}`,
+  )
+  const runs = activity.background.map((b) => `${b.label} (${b.status})${b.progress ? ` · ${b.progress}` : ''}`)
+  return [...agents, ...runs]
+}
+
+/** `N sous-agents` badge listing the running sub-agents and background runs; hidden when none. */
+export function SessionActivityBadge({ activity, now }: { activity: SessionActivity | undefined; now: number }) {
+  if (!activity || activity.total === 0) return null
+  return (
+    <details className="relative shrink-0">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden" title="Sous-agents et tâches de fond actifs">
+        <Chip tone="run" icon="bot">
+          <span className="tabular-nums">{activity.total}</span> en cours
+          <Icon name="chevronDown" size={12} />
+        </Chip>
+      </summary>
+      <ul className="absolute left-0 z-20 mt-1.5 w-80 max-w-[80vw] space-y-1 rounded-md border border-line-strong bg-raised p-2 text-xs text-ink shadow-[0_8px_24px_rgb(0_0_0/.45)]">
+        {activityLines(activity, now).map((line, i) => (
+          <li key={i} className="break-words whitespace-pre-wrap">
+            {line}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+const STATE_VIEW: Record<string, { label: string; cls: string; live: boolean }> = {
+  queued: { label: 'En attente', cls: 'text-ink-muted', live: false },
+  starting: { label: 'Démarrage', cls: 'text-accent', live: true },
+  running: { label: 'En cours', cls: 'text-accent', live: true },
+  waiting_user: { label: 'En attente de réponse', cls: 'text-accent', live: true },
+  cancelling: { label: 'Annulation…', cls: 'text-ink-muted', live: true },
+  done: { label: 'Terminée', cls: 'text-ink-muted', live: false },
+  failed: { label: 'Échec', cls: 'text-s-err', live: false },
+  cancelled: { label: 'Annulée', cls: 'text-ink-muted', live: false },
+  orphaned: { label: 'Interrompue', cls: 'text-ink-muted', live: false },
+}
+
+/** The session state in the conversation header: a dot (pulsing while live) and the word, never the colour alone. */
+export function SessionStateLabel({ status }: { status: string }) {
+  const view = STATE_VIEW[status] ?? { label: status, cls: 'text-ink-muted', live: false }
+  return (
+    <span role="status" className={`inline-flex items-center gap-1.5 px-1 text-xs leading-4 font-medium whitespace-nowrap ${view.cls}`}>
+      <span aria-hidden="true" className={`size-1.5 rounded-full bg-current ${view.live ? 'animate-pulse' : ''}`} />
+      {view.label}
+    </span>
+  )
+}
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: 'en attente', tone: 'muted' },

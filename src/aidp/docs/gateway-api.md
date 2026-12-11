@@ -913,6 +913,28 @@ the Lot 1a review, major and non-blocking, tracked as its own remediation task),
 a file download only; a client that must render it should treat the entire document as hostile
 input, not merely escape HTML characters and call it done.
 
+### `GET /api/sessions/:id/pr`
+
+PR of the branch checked out in the session's `cwd`, for the session header (`prs.rs`). `404` on an unknown id; `200 null` when `cwd` is not a git repository or the branch has no PR. Query `refresh=1` bypasses the cache; otherwise the answer comes from a stale-while-revalidate cache (TTL `ticket_pr_ttl`) over the shared `PrStatusCache`, so the route never waits on `gh` once the branch is known. Other errors follow the `/api/prs/status` shape.
+
+Response `SessionPr` (`aidp-api-types`): `{branch, number, url?, title?, state (open|merged|closed|unknown), isDraft, checks: {verdict (none|pending|passed|failed), failed: [name], pending: n}, mergeable, mergeStateStatus, blocked, blockedReason?}`. `blocked` is true for an open PR whose merge gate fails; `blockedReason` is the gate's first failing sentence.
+
+### `GET /api/sessions/:id/git`
+
+Git context of the session's `cwd` for the header (`prs.rs`): branch, worktree and CI even without a PR. `404` on an unknown id. Query `refresh=1` bypasses the caches. Never waits on `gh` once the branch is known: the PR comes from the `/pr` cache, the CI of a PR-less branch from a stale-while-revalidate cache keyed by `(cwd, HEAD sha)` (`gh run list --branch <b>`, runs of the HEAD sha only, latest run per workflow).
+
+Response `SessionGit` (`aidp-api-types`): `{branch?, isWorktree, worktreeRoot?, ci?: {verdict (none|pending|passed|failed), failed: [name], pending: n, url?}, pr?: SessionPr}`. `branch` is absent outside a repository or on a detached head (then no `gh` call and no `ci`/`pr`). `isWorktree` is true when `git rev-parse --git-dir` differs from `--git-common-dir`. With a PR, `ci` repeats its checks and `url` is the PR's.
+
+### `GET /api/sessions/:id/activity`
+
+What runs inside a live session (`session_activity.rs`), computed from its events. `404` on an unknown id; an empty activity when the session is not live. Response `SessionActivity` (`aidp-api-types`): `{subagents: [{id, kind (task|delegate), label, startedAt?, parentId?}], background: [{runId, label, status, progress?}], total}`. Sub-agents are Claude `Task`/`Agent` and Hermes `delegate_task` tool uses (one entry per `tasks[]` item) without a tool result yet; `background` lists workflow runs launched by the session with an agent still `started`. Background `Bash` (`run_in_background`) is not listed: its tool result returns at once and nothing marks its end.
+
+### `GET /api/sessions/:id/files?path=<abs>`
+
+Serves one local image of a session chat (`session_images.rs`), with its content type (`png jpg jpeg gif webp`). Confined: the path must be absolute, free of `..`, an image extension, an existing regular file (≤ 20 MB) under the session's images folder (`<sessions dir>/<id>.images/`), the session `cwd`, the allowed roots (`AIDP_ALLOWED_ROOTS` / stored setting) or a registered project. `400` relative path, `403` `..`, non-image or outside the roots, `404` unknown session or file, `413` too large.
+
+Session event `{kind: "image", toolUseId?, mediaType, path, parentToolUseId?}` (SSE stream and `.events.jsonl`; never base64). Raised after a `tool_result` or `text` event for: base64 image blocks of the tool output (Claude stream-json `{type:"image", source:{type:"base64"}}`, MCP `{type:"image", data, mimeType}`, Hermes ACP image content), written to the images folder as `<sha256>.<ext>` and replaced by `[image]` in the `tool_result` `content`; and existing local image files cited in the text (`D:.png`, `C:/x.webp`, `![alt](path)`, `MEDIA:path`). Antigravity/Gemini tool results are plain strings: only cited paths are detected. Images dropped from the events window on resume are not replayed from provider transcripts.
+
 ### `GET /api/sessions/:id/changes — Lot 2a`
 
 Git/GitHub state for the session's `cwd` (`changes.rs`). `404` on an unknown id.

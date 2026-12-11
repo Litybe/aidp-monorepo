@@ -89,6 +89,8 @@ const MAX_CHAIN_DEPTH_ENV: &str = "AIDP_MAX_CHAIN_DEPTH";
 const SKILL_ROOT_ENV: &str = "AIDP_SKILL_ROOT";
 const AUTO_APPROVE_GATES_ENV: &str = "AIDP_AUTO_APPROVE_GATES";
 const AGENT_EVENT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
+/// Most text kept of the streamed message when looking for cited image paths.
+const MAX_MESSAGE_TEXT_BYTES: usize = 64 * 1024;
 /// Days of sessions the share of a rate-limit window reads (the longest window is seven).
 const WINDOW_LOOKBACK_DAYS: i64 = 8;
 const INIT_SUBTYPE: &str = "init";
@@ -142,6 +144,10 @@ struct Live {
     workflow_runs: Mutex<HashSet<String>>,
     /// Set at session end to retire every watcher thread of this session.
     workflow_stop: Arc<AtomicBool>,
+    /// Image paths already raised as events, so a path cited twice shows once.
+    image_paths: Mutex<HashSet<String>>,
+    /// The text of the message being streamed (parent tool use, text), cleared by any other event.
+    message_text: Mutex<(Option<String>, String)>,
     permission_requests: Mutex<
         std::collections::VecDeque<
             crate::models::hosted_permission_request::HostedPermissionRequest,
@@ -413,6 +419,7 @@ impl SessionManager {
             Ok(ids) => {
                 for id in &ids {
                     crate::purge_paths::remove_file(&self.events_file(id), id, EVENTS_FILE_SUFFIX);
+                    let _ = std::fs::remove_dir_all(self.images_dir(id));
                 }
                 if !ids.is_empty() {
                     info!("purged the detail of {} old session(s)", ids.len());

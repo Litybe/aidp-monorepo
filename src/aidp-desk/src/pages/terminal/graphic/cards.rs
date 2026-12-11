@@ -1,5 +1,6 @@
 //! Feed rendering: messages, tool cards, sub-agents, todo checklists and question forms.
 use super::model::{self, Ask, Node, QuestionCard, ToolCard};
+use super::pics::Pics;
 use super::style::View;
 use crate::realtime::summarise_tool;
 use egui::{CollapsingHeader, RichText, Ui};
@@ -20,6 +21,7 @@ fn clip(s: &str, max: usize) -> String {
 
 pub struct Cx<'a> {
     pub v: &'a View,
+    pub pics: &'a mut Pics,
     pub md: &'a mut CommonMarkCache,
     /// Reply bodies produced by forms, sent by the caller.
     pub replies: Vec<Value>,
@@ -56,10 +58,9 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
                             .color(v.red),
                     );
                 });
-            } else {
-                ui.vertical_centered(|ui| ui.label(v.dim("— tour terminé —")));
             }
         }
+        Node::Image(path) => cx.pics.thumb(ui, path),
         Node::Notice(t) => {
             ui.label(v.dim(t.as_str()).color(v.amber));
         }
@@ -148,6 +149,13 @@ fn tool(ui: &mut Ui, cx: &mut Cx, t: &mut ToolCard, salt: &str) {
         }
         if todo {
             todos(ui, v, &t.input);
+        }
+        if !t.images.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for path in &t.images {
+                    cx.pics.thumb(ui, path);
+                }
+            });
         }
     };
     if sub {

@@ -1,16 +1,25 @@
-import { Fragment, type ReactNode, useMemo } from 'react'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
+import { Icon } from '../../components/ui/Icon'
+import { SBTN_ICON } from '../../components/ui/classes'
 
 /** Artefacts above this size are shown as plain text: a light renderer is for notes, not megabytes. */
 export const MARKDOWN_MAX_CHARS = 200_000
 
-const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+const INLINE = /(!\[[^\]]*\]\([^\s)]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>`]+)/g
+
+/** A local file path (drive letter `X:/` `X:\`, or absolute `/…`): chat images from the daemon already show a thumbnail. */
+export function isLocalPath(source: string): boolean {
+  return /^([a-zA-Z]:[/\\]|\/(?!\/)|\\)/.test(source.trim())
+}
 
 /** Inline code, bold, italic and http(s) links (markdown or bare). Nothing is injected as HTML. */
 export function renderInline(text: string): ReactNode[] {
   return text.split(INLINE).map((part, index) => {
+    const image = /^!\[([^\]]*)\]\(([^\s)]+)\)$/.exec(part)
+    if (image && isLocalPath(image[2] ?? '')) return <Fragment key={index} />
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
       return (
-        <code key={index} className="rounded bg-raised px-1 font-mono text-xs">
+        <code key={index} className="rounded-xs bg-raised px-1 font-mono text-[0.8125rem]">
           {part.slice(1, -1)}
         </code>
       )
@@ -113,24 +122,46 @@ export function parseMarkdown(source: string): Block[] {
 
 const HEADING = ['text-lg', 'text-base', 'text-sm', 'text-sm', 'text-xs', 'text-xs']
 
-export function Markdown({ source }: { source: string }) {
+/** A fenced block of a chat answer: the code on the surface tone, a copy button shown on hover or focus (always on touch screens). */
+function ChatCode({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="group relative rounded-sm border border-line bg-card">
+      <button
+        type="button"
+        aria-label={copied ? 'Code copié' : 'Copier le code'}
+        title="Copier le code"
+        className={`${SBTN_ICON} absolute top-1 right-1 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100`}
+        onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={14} />
+      </button>
+      <pre className="overflow-auto px-3 py-2 pr-9 font-mono text-[0.8125rem] leading-5 text-ink">{text}</pre>
+    </div>
+  )
+}
+
+/** Markdown blocks. `chat`: the denser look of a conversation answer (14/22 text, 14 px headings, tight lists, code with a copy button). */
+export function Markdown({ source, chat = false }: { source: string; chat?: boolean }) {
   const tooLarge = source.length > MARKDOWN_MAX_CHARS
   const blocks = useMemo(() => (tooLarge ? [] : parseMarkdown(source)), [source, tooLarge])
   if (source.length > MARKDOWN_MAX_CHARS) {
     return <pre className="overflow-auto whitespace-pre-wrap text-xs text-ink-soft">{source.slice(0, MARKDOWN_MAX_CHARS)}</pre>
   }
   return (
-    <div className="space-y-2 text-sm text-ink-soft">
+    <div className={chat ? 'flex flex-col gap-3 text-sm leading-[22px] text-ink' : 'space-y-2 text-sm text-ink-soft'}>
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading':
             return (
-              <p key={index} role="heading" aria-level={block.level} className={`${HEADING[block.level - 1]} mt-3 font-semibold text-ink`}>
+              <p key={index} role="heading" aria-level={block.level} className={`${chat ? 'text-sm' : HEADING[block.level - 1]} ${chat ? 'mt-1' : 'mt-3'} font-semibold text-ink`}>
                 {renderInline(block.text)}
               </p>
             )
           case 'code':
-            return (
+            return chat ? (
+              <ChatCode key={index} text={block.text} />
+            ) : (
               <pre key={index} className="overflow-auto rounded bg-card p-2 font-mono text-xs">
                 {block.text}
               </pre>
@@ -138,7 +169,7 @@ export function Markdown({ source }: { source: string }) {
           case 'list': {
             const Tag = block.ordered ? 'ol' : 'ul'
             return (
-              <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5`}>
+              <Tag key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} pl-5 ${chat ? 'flex flex-col gap-1 pl-[18px] marker:text-ink-faint' : ''}`}>
                 {block.items.map((item, itemIndex) => (
                   <li key={itemIndex}>{renderInline(item)}</li>
                 ))}

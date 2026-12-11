@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react'
 import type { ActionFeedback } from '../api/actions'
-import { BUTTON, BUTTON_DANGER, BUTTON_SOFT } from './ui/classes'
+import { BUTTON, BUTTON_DANGER, BUTTON_SOFT, SBTN_DANGER } from './ui/classes'
 import { Icon, type IconName } from './ui/Icon'
 
 /** Phone: at least 40 px tall, whatever the tone. */
@@ -10,6 +10,7 @@ const TONES = {
   neutral: `${BUTTON} ${TOUCH}`,
   primary: `${BUTTON_SOFT} ${TOUCH}`,
   danger: `${BUTTON_DANGER} ${TOUCH}`,
+  quiet: SBTN_DANGER,
 } as const
 
 export type Tone = keyof typeof TONES
