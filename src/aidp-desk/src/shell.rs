@@ -278,19 +278,25 @@ impl Shell {
 
     /// Reads this frame's key events. Chords are ignored while a text field has focus or a dialog is open
     /// (Ctrl+K still works).
-    pub fn handle_keys(&mut self, ctx: &Context, nav: &mut Nav) {
+    pub fn handle_keys(
+        &mut self,
+        ctx: &Context,
+        nav: &mut Nav,
+        toasts: &mut crate::ui::toasts::Toasts,
+    ) {
         let typing = ctx.wants_keyboard_input() || self.run.is_some() || self.palette_open;
         let events = ctx.input(|i| (i.time * 1000.0, i.events.clone()));
         let (now, events) = events;
-        self.text_menu.apply(ctx, nav);
+        self.text_menu.apply(ctx, nav, toasts);
         for e in events {
             let hist = match &e {
                 egui::Event::Key {
                     key,
                     pressed: true,
                     modifiers,
+                    repeat,
                     ..
-                } => resolve_key(*key, *modifiers, typing),
+                } => resolve_key(*key, *modifiers, typing, *repeat),
                 egui::Event::PointerButton {
                     button,
                     pressed: true,
@@ -649,15 +655,10 @@ impl Shell {
                                 }
                                 let Some(id) = &row.id else { continue };
                                 r.context_menu(|ui| {
-                                    if ui.button("Copier le titre").clicked() {
-                                        ui.ctx().copy_text(row.title.clone());
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("Copier l'ID").clicked() {
-                                        ui.ctx().copy_text(id.clone());
-                                        ui.close_menu();
-                                    }
-                                    ui.separator();
+                                    crate::ui::copy_entries(
+                                        ui,
+                                        &[("Copier le titre", &row.title), ("Copier l'ID", id)],
+                                    );
                                     for st in STATUSES {
                                         if ui
                                             .selectable_label(row.status == Some(st), st.label())

@@ -22,9 +22,13 @@ pub enum Hist {
     Redo,
 }
 
-/// Alt+←/→ always; Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z only when no text field has focus (the field keeps its own undo).
-pub fn resolve_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<Hist> {
+/// Alt+←/→ and Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z only when no text field / terminal has focus (a field keeps its own
+/// undo and cursor keys); auto-repeat is ignored.
+pub fn resolve_key(key: egui::Key, m: egui::Modifiers, typing: bool, repeat: bool) -> Option<Hist> {
     use egui::Key::*;
+    if typing || repeat {
+        return None;
+    }
     if m.alt {
         return match key {
             ArrowLeft => Some(Hist::Back),
@@ -32,7 +36,7 @@ pub fn resolve_key(key: egui::Key, m: egui::Modifiers, typing: bool) -> Option<H
             _ => None,
         };
     }
-    if typing || !m.command {
+    if !m.command {
         return None;
     }
     match key {
@@ -117,9 +121,16 @@ mod tests {
     #[test]
     fn history_keys() {
         use egui::{Key, Modifiers as M};
-        let r = |k, m, t| resolve_key(k, m, t);
+        let r = |k, m, t| resolve_key(k, m, t, false);
         assert_eq!(r(Key::ArrowLeft, M::ALT, false), Some(Hist::Back));
-        assert_eq!(r(Key::ArrowRight, M::ALT, true), Some(Hist::Forward));
+        assert_eq!(r(Key::ArrowRight, M::ALT, false), Some(Hist::Forward));
+        assert_eq!(r(Key::ArrowRight, M::ALT, true), None, "typing / terminal");
+        assert_eq!(
+            resolve_key(Key::ArrowLeft, M::ALT, false, true),
+            None,
+            "repeat"
+        );
+        assert_eq!(resolve_key(Key::Z, M::COMMAND, false, true), None, "repeat");
         assert_eq!(r(Key::Z, M::COMMAND, false), Some(Hist::Undo));
         assert_eq!(r(Key::Y, M::COMMAND, false), Some(Hist::Redo));
         assert_eq!(r(Key::Z, M::COMMAND | M::SHIFT, false), Some(Hist::Redo));

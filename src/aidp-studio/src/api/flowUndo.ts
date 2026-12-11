@@ -1,3 +1,4 @@
+import { showToast } from '../lib/toast'
 import { recordUndo } from '../lib/undo'
 import { apiPost, routes } from './actions'
 
@@ -14,6 +15,11 @@ export function recordFlowToggle(flowKey: string, paused: boolean): void {
 
 /** Pause or resume from outside a button (context menu), then record it. */
 export async function toggleFlow(flowKey: string, pause: boolean): Promise<void> {
-  await toggle(flowKey, pause)
+  try {
+    await toggle(flowKey, pause) // the cache refresh is done by `apiPost`'s action listener
+  } catch (error) {
+    showToast(`${pause ? 'Pause' : 'Reprise'} impossible : ${error instanceof Error ? error.message : String(error)}`)
+    return
+  }
   recordFlowToggle(flowKey, pause)
 }

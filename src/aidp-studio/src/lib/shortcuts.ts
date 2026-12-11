@@ -5,7 +5,7 @@ import { NAV_ITEMS, type NavItem } from '../components/nav'
 export function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
-  if (target.closest('[role="dialog"]')) return true
+  if (target.closest('[role="dialog"]') || target.closest('.xterm')) return true
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
 }
@@ -69,6 +69,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
       pendingSince = result?.kind === 'chord' ? Date.now() : null
       if (!result || result.kind === 'chord') return
       event.preventDefault()
+      if (event.repeat && ['undo', 'redo', 'back', 'forward'].includes(result.kind)) return
       if (result.kind === 'palette') ref.current.openPalette()
       else if (result.kind === 'go') ref.current.go(result.to)
       else ref.current[result.kind]()
@@ -80,10 +81,12 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
       if (event.type === 'mouseup') (event.button === 3 ? ref.current.back : ref.current.forward)()
     }
     window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onMouse)
     window.addEventListener('mouseup', onMouse)
     window.addEventListener('auxclick', onMouse)
     return () => {
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onMouse)
       window.removeEventListener('mouseup', onMouse)
       window.removeEventListener('auxclick', onMouse)
     }

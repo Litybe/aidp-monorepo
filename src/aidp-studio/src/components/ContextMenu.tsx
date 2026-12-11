@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { contextActionsFor, type ContextAction } from '../lib/contextActions'
+import { showToast } from '../lib/toast'
 import { canRedo, canUndo, redoLast, undoLast } from '../lib/undo'
 
 interface Item {
@@ -29,6 +30,22 @@ function fieldOf(target: Element): Field | null {
 const selectedText = (field: Field | null): string =>
   field ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) : (window.getSelection()?.toString() ?? '')
 
+/** Clipboard write; `navigator.clipboard` is missing outside a secure context (plain http), so fall back to a temporary textarea. */
+function copyText(text: string): void {
+  const fallback = () => {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    document.execCommand('copy')
+    area.remove()
+  }
+  if (!navigator.clipboard?.writeText) return fallback()
+  navigator.clipboard.writeText(text).catch(fallback)
+}
+
 function buildItems(target: Element): (Item | 'sep')[] {
   const field = fieldOf(target)
   const editable = target instanceof HTMLElement && target.isContentEditable
@@ -42,7 +59,7 @@ function buildItems(target: Element): (Item | 'sep')[] {
   const owner = target.closest('[data-ctx-id]')
   if (owner instanceof HTMLElement) {
     const { ctxId, ctxTitle } = owner.dataset
-    const copy = (text: string) => () => void navigator.clipboard.writeText(text)
+    const copy = (text: string) => () => copyText(text)
     if (ctxTitle) items.push({ label: 'Copier le titre', run: copy(ctxTitle) })
     if (ctxId) items.push({ label: "Copier l'ID", run: copy(ctxId) })
     const actions: ContextAction[] = ctxId ? contextActionsFor(ctxId) : []
@@ -55,7 +72,7 @@ function buildItems(target: Element): (Item | 'sep')[] {
       label: 'Copier',
       hint: 'Ctrl+C',
       disabled: !hasSelection,
-      run: () => (field ? exec('copy')() : void navigator.clipboard.writeText(selectedText(null))),
+      run: () => (field ? exec('copy')() : copyText(selectedText(null))),
     },
     {
       label: 'Coller',
@@ -63,13 +80,17 @@ function buildItems(target: Element): (Item | 'sep')[] {
       disabled: !writable,
       run: () => {
         field?.focus()
-        void navigator.clipboard.readText().then((text) => {
-          // insertText keeps the native undo history and fires the `input` event React listens to.
-          if (!document.execCommand('insertText', false, text) && field) {
-            field.setRangeText(text, field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end')
-            field.dispatchEvent(new Event('input', { bubbles: true }))
-          }
-        })
+        const read = navigator.clipboard?.readText?.()
+        if (!read) return showToast('Presse-papiers inaccessible')
+        void read
+          .then((text) => {
+            // insertText keeps the native undo history and fires the `input` event React listens to.
+            if (!document.execCommand('insertText', false, text) && field) {
+              field.setRangeText(text, field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end')
+              field.dispatchEvent(new Event('input', { bubbles: true }))
+            }
+          })
+          .catch(() => showToast('Presse-papiers inaccessible'))
       },
     },
     {
@@ -116,15 +137,21 @@ export function ContextMenu() {
       window.removeEventListener('keydown', onKey)
     }
   }, [])
+  // Measured after layout: keeps the real menu inside the window.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!menu || !el) return
+    const { width, height } = el.getBoundingClientRect()
+    el.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - width - 4))}px`
+    el.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - height - 4))}px`
+  }, [menu])
   if (!menu) return null
-  const left = Math.max(4, Math.min(menu.x, window.innerWidth - 220))
-  const top = Math.max(4, Math.min(menu.y, window.innerHeight - menu.items.length * 30 - 8))
   return (
     <div
       ref={ref}
       role="menu"
       className="fixed z-50 w-52 rounded-card border border-line-strong bg-raised py-1 text-xs text-ink shadow-lg"
-      style={{ left, top }}
+      style={{ left: menu.x, top: menu.y }}
       onMouseDown={(event) => event.preventDefault()}
     >
       {menu.items.map((item, index) =>

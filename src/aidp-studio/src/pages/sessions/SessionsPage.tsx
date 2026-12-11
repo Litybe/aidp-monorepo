@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { f1Keys, type RemoteSession, useChatSessions, useRemoteSessions } from '../../api/f1queries'
 import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSessions, type ProviderSession } from '../../api/terminals'
 import { apiSend } from '../../api/send'
@@ -173,9 +173,18 @@ function SessionsWorkspace() {
   const chatName = (chat: SessionInfo): string => metas[chat.id]?.title || chat.title || chat.prompt || chat.id
 
   // Right-click menu: the reversible actions of each conversation row (same code path as the row buttons).
+  // The actions are read at right-click time through a ref: the effect re-registers only when the list of ids changes.
+  const latest = useRef({ allChats, metas, chatStatus, chatName, changeMeta })
   useEffect(() => {
-    const offs = allChats.map((chat) =>
-      registerContextActions(chat.id, () => {
+    latest.current = { allChats, metas, chatStatus, chatName, changeMeta }
+  })
+  const chatIdsKey = allChats.map((chat) => chat.id).join('\n')
+  useEffect(() => {
+    const offs = (chatIdsKey ? chatIdsKey.split('\n') : []).map((id) =>
+      registerContextActions(id, () => {
+        const { allChats, metas, chatStatus, chatName, changeMeta } = latest.current
+        const chat = allChats.find((candidate) => candidate.id === id)
+        if (!chat) return []
         const pinned = Boolean(metas[chat.id]?.pinned)
         const archived = chatStatus(chat) === 'archive'
         return [
@@ -188,7 +197,7 @@ function SessionsWorkspace() {
       }),
     )
     return () => offs.forEach((off) => off())
-  })
+  }, [chatIdsKey])
 
   const filterCounts = useMemo(() => {
     const counts: Record<'all' | LocalStatus, number> = { all: 0, en_cours: 0, a_reprendre: 0, termine: 0, archive: 0 }
