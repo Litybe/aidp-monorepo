@@ -100,6 +100,24 @@ impl View {
             .line_height(Some(self.size * self.lh))
     }
 
+    fn fmt(&self, size: f32, color: Color32) -> egui::TextFormat {
+        egui::TextFormat {
+            font_id: FontId::proportional(size),
+            color,
+            line_height: Some(self.size * self.lh),
+            ..Default::default()
+        }
+    }
+
+    /// Like `txt`, for text holding Phosphor icons; `Color32::PLACEHOLDER` keeps the widget colour.
+    pub fn ico(&self, s: &str, color: Color32) -> egui::text::LayoutJob {
+        crate::theme::icon_job(s, self.fmt(self.size, color))
+    }
+
+    pub fn ico_dim(&self, s: &str) -> egui::text::LayoutJob {
+        crate::theme::icon_job(s, self.fmt(self.size * 0.9, self.dim))
+    }
+
     pub fn dim(&self, s: impl Into<String>) -> RichText {
         self.txt(s).color(self.dim).size(self.size * 0.9)
     }

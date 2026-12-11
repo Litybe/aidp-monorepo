@@ -38,7 +38,7 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
             })
         }
         Node::Thinking(t) => {
-            CollapsingHeader::new(v.dim(format!("{} Réflexion", ph::BRAIN)))
+            CollapsingHeader::new(v.ico_dim(&format!("{} Réflexion", ph::BRAIN)))
                 .id_salt((salt, "think"))
                 .default_open(false)
                 .show(ui, |ui| {
@@ -53,10 +53,7 @@ pub fn node(ui: &mut Ui, cx: &mut Cx, n: &mut Node, salt: &str) {
         Node::TurnEnd { error, text } => {
             if *error {
                 v.card(ui, v.red, v.card, |ui| {
-                    ui.label(
-                        v.txt(format!("{} Tour en erreur {}", ph::WARNING, text))
-                            .color(v.red),
-                    );
+                    ui.label(v.ico(&format!("{} Tour en erreur {}", ph::WARNING, text), v.red));
                 });
             }
         }
@@ -104,14 +101,10 @@ fn tool(ui: &mut Ui, cx: &mut Cx, t: &mut ToolCard, salt: &str) {
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                ui.label(
-                    v.txt(format!("{} Sous-agent {kind}", ph::ROBOT))
-                        .color(col)
-                        .strong(),
-                );
+                ui.label(v.ico(&format!("{} Sous-agent {kind}", ph::ROBOT), col));
                 ui.label(v.dim(clip(desc, 140)));
             } else {
-                ui.label(v.txt(format!("{} {}", ph::WRENCH, t.name)).color(col));
+                ui.label(v.ico(&format!("{} {}", ph::WRENCH, t.name), col));
                 let summary = summarise_tool(&t.name, Some(&t.input));
                 ui.label(
                     v.dim(

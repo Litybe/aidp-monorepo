@@ -9,13 +9,27 @@ mod style;
 
 use crate::api::client::Client;
 use cards::Cx;
-use egui::{Id, RichText, Ui};
+use egui::{Color32, Id, RichText, Ui};
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as ph;
 use model::{Feed, Node};
 use net::{Msg, Net, Retry, SessionActivity, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
+
+/// What the daemon says when a session workspace is not under an allowed root or registered project.
+const OUTSIDE_ROOTS: &str = "outside the allowed roots";
+const OUTSIDE_ROOTS_FR: &str =
+    "Ce dossier n'est pas autorisé par le daemon (racines autorisées / projets enregistrés).";
+
+/// Blocking native folder dialog, opened at `start` when it is a directory.
+pub fn pick_folder(start: &str) -> Option<String> {
+    let mut dlg = rfd::FileDialog::new();
+    if std::path::Path::new(start).is_dir() {
+        dlg = dlg.set_directory(start);
+    }
+    dlg.pick_folder().map(|p| p.to_string_lossy().into_owned())
+}
 
 pub struct Readability {
     pub font_size: f32,
@@ -288,11 +302,29 @@ impl GraphicSession {
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8)))
             .show_inside(ui, |ui| {
                 if let Some((msg, _)) = &self.banner {
+                    let outside = msg.contains(OUTSIDE_ROOTS);
+                    let shown = if outside { OUTSIDE_ROOTS_FR } else { msg };
                     v.card(ui, v.red, v.card, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(v.txt(format!("{} {msg}", ph::WARNING)).color(v.red));
-                            retry = ui
-                                .button(v.txt(format!("{} Réessayer", ph::ARROW_CLOCKWISE)))
+                            ui.label(v.ico(&format!("{} {shown}", ph::WARNING), v.red));
+                            if outside
+                                && ui
+                                    .button(v.ico(
+                                        &format!("{} Choisir un dossier", ph::FOLDER_OPEN),
+                                        Color32::PLACEHOLDER,
+                                    ))
+                                    .clicked()
+                            {
+                                if let Some(dir) = pick_folder(&self.start.cwd) {
+                                    self.start.cwd = dir;
+                                    retry = true;
+                                }
+                            }
+                            retry |= ui
+                                .button(v.ico(
+                                    &format!("{} Réessayer", ph::ARROW_CLOCKWISE),
+                                    Color32::PLACEHOLDER,
+                                ))
                                 .clicked();
                         });
                     });
@@ -404,9 +436,7 @@ impl GraphicSession {
                 let r = ui
                     .add(
                         egui::Label::new(
-                            RichText::new(format!("{} {}", ph::GEAR, self.activity.total))
-                                .size(v.size * 0.9)
-                                .color(v.amber),
+                            v.ico(&format!("{} {}", ph::GEAR, self.activity.total), v.amber),
                         )
                         .sense(egui::Sense::click()),
                     )
