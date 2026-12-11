@@ -8,12 +8,13 @@ mod pics;
 mod style;
 
 use crate::api::client::Client;
+use crate::theme::conv;
 use cards::Cx;
 use egui::{Color32, Id, RichText, Ui};
 use egui_commonmark::CommonMarkCache;
 use egui_phosphor::regular as ph;
 use model::{Feed, Node};
-use net::{Msg, Net, Retry, SessionActivity, SessionPr};
+use net::{Msg, Net, Retry, SessionActivity, SessionGit, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
 
@@ -81,9 +82,9 @@ pub struct GraphicSession {
     /// Measured height of each top-level node (0 = unknown) and the layout it was measured for.
     heights: Vec<f32>,
     layout_key: (u32, u32, u32),
-    /// PR of the session branch and when it was last asked for.
-    pr: Option<SessionPr>,
-    pr_asked: Option<std::time::Instant>,
+    /// Git context of the session (branch, CI, PR) and when it was last asked for.
+    git: Option<SessionGit>,
+    git_asked: Option<std::time::Instant>,
     /// Sub-agents and background runs, polled while the session works, and whether the list is open.
     activity: SessionActivity,
     activity_asked: Option<std::time::Instant>,
@@ -91,7 +92,7 @@ pub struct GraphicSession {
     pics: pics::Pics,
 }
 
-const PR_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+const GIT_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
 const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GraphicSession {
@@ -129,8 +130,8 @@ impl GraphicSession {
             md: CommonMarkCache::default(),
             heights: Vec::new(),
             layout_key: (0, 0, 0),
-            pr: None,
-            pr_asked: None,
+            git: None,
+            git_asked: None,
             activity: SessionActivity::default(),
             activity_asked: None,
             activity_open: false,
@@ -168,7 +169,7 @@ impl GraphicSession {
                 }
                 Msg::Event(e) => self.on_event(&e),
                 Msg::Models(m) => self.models = m,
-                Msg::Pr(pr) => self.pr = pr,
+                Msg::Git(git) => self.git = git.map(|g| *g),
                 Msg::Activity(a) => self.activity = a,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
@@ -263,10 +264,11 @@ impl GraphicSession {
 
     pub fn ui(&mut self, ui: &mut Ui, read: &Readability) {
         self.drain();
-        if let Some(id) = &self.daemon_id {
-            if self.pr_asked.is_none_or(|t| t.elapsed() >= PR_REFRESH) {
-                self.pr_asked = Some(std::time::Instant::now());
-                self.net.fetch_pr(id);
+        let sid = self.daemon_id.clone().or_else(|| self.start.follow.clone());
+        if let Some(id) = &sid {
+            if self.git_asked.is_none_or(|t| t.elapsed() >= GIT_REFRESH) {
+                self.git_asked = Some(std::time::Instant::now());
+                self.net.fetch_git(id);
             }
         }
         let working = self.is_busy() || self.feed.has_running_tool() || self.activity.total > 0;
@@ -298,63 +300,73 @@ impl GraphicSession {
         let mut replies = Vec::new();
         let mut act = None;
         let mut retry = false;
+        if self.git.as_ref().is_some_and(|g| g.branch.is_some()) || self.activity.total > 0 {
+            egui::TopBottomPanel::top(Id::new(("gfx_head", uid)))
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 6)))
+                .show_inside(ui, |ui| column(ui, |ui| self.header(ui, v)));
+        }
         egui::TopBottomPanel::bottom(Id::new(("gfx_in", uid)))
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8)))
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
             .show_inside(ui, |ui| {
-                if let Some((msg, _)) = &self.banner {
-                    let outside = msg.contains(OUTSIDE_ROOTS);
-                    let shown = if outside { OUTSIDE_ROOTS_FR } else { msg };
-                    v.card(ui, v.red, v.card, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(v.ico(&format!("{} {shown}", ph::WARNING), v.red));
-                            if outside
-                                && ui
+                column(ui, |ui| {
+                    if let Some((msg, _)) = &self.banner {
+                        let outside = msg.contains(OUTSIDE_ROOTS);
+                        let shown = if outside { OUTSIDE_ROOTS_FR } else { msg };
+                        v.card(ui, v.red, v.card, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(v.ico(&format!("{} {shown}", ph::WARNING), v.red));
+                                if outside
+                                    && ui
+                                        .button(v.ico(
+                                            &format!("{} Choisir un dossier", ph::FOLDER_OPEN),
+                                            Color32::PLACEHOLDER,
+                                        ))
+                                        .clicked()
+                                {
+                                    if let Some(dir) = pick_folder(&self.start.cwd) {
+                                        self.start.cwd = dir;
+                                        retry = true;
+                                    }
+                                }
+                                retry |= ui
                                     .button(v.ico(
-                                        &format!("{} Choisir un dossier", ph::FOLDER_OPEN),
+                                        &format!("{} Réessayer", ph::ARROW_CLOCKWISE),
                                         Color32::PLACEHOLDER,
                                     ))
-                                    .clicked()
-                            {
-                                if let Some(dir) = pick_folder(&self.start.cwd) {
-                                    self.start.cwd = dir;
-                                    retry = true;
-                                }
-                            }
-                            retry |= ui
-                                .button(v.ico(
-                                    &format!("{} Réessayer", ph::ARROW_CLOCKWISE),
-                                    Color32::PLACEHOLDER,
-                                ))
-                                .clicked();
+                                    .clicked();
+                            });
                         });
-                    });
-                }
-                let mut cx = Cx {
-                    v,
-                    pics: &mut self.pics,
-                    md: &mut self.md,
-                    replies: Vec::new(),
-                };
-                if let Some(q) = self.feed.pending_question() {
-                    v.card(ui, v.warn, v.card, |ui| {
-                        cards::question(ui, &mut cx, q, "pin")
-                    });
-                }
-                replies.append(&mut cx.replies);
-                let busy = self.turn_running || self.feed.pending_question().is_some();
-                act = input::bar(
-                    ui,
-                    v,
-                    Id::new(("gfx_text", uid)),
-                    &mut self.input,
-                    &self.feed.caps,
-                    busy,
-                );
-                self.status_line(ui, v);
+                    }
+                    let mut cx = Cx {
+                        v,
+                        pics: &mut self.pics,
+                        md: &mut self.md,
+                        replies: Vec::new(),
+                    };
+                    if let Some(q) = self.feed.pending_question() {
+                        v.card(ui, v.warn, v.card, |ui| {
+                            cards::question(ui, &mut cx, q, "pin")
+                        });
+                    }
+                    replies.append(&mut cx.replies);
+                    let busy = self.turn_running || self.feed.pending_question().is_some();
+                    act = input::bar(
+                        ui,
+                        v,
+                        Id::new(("gfx_text", uid)),
+                        &mut self.input,
+                        &self.feed.caps,
+                        busy,
+                    );
+                    self.status_line(ui, v);
+                });
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show_inside(ui, |ui| self.feed_ui(ui, v, &mut replies));
+            .show_inside(ui, |ui| {
+                let working = self.is_busy() || self.feed.has_running_tool();
+                self.feed_ui(ui, v, &mut replies, working)
+            });
         if retry {
             self.retry();
         }
@@ -375,6 +387,56 @@ impl GraphicSession {
         }
     }
 
+    /// Header chips: branch, worktree, CI, PR (from `/git`) and the running sub-agents.
+    fn header(&mut self, ui: &mut Ui, v: &View) {
+        let mut toggle = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(g) = &self.git {
+                if let Some(b) = &g.branch {
+                    let r = v.chip(ui, conv::INK_MUTED, &format!("{} {b}", ph::GIT_BRANCH));
+                    if let Some(root) = &g.worktree_root {
+                        r.on_hover_text(root);
+                    }
+                }
+                if g.is_worktree {
+                    ui.label(
+                        RichText::new(ph::TREE_STRUCTURE)
+                            .font(crate::theme::icon(14.0))
+                            .color(conv::INK_FAINT),
+                    )
+                    .on_hover_text(g.worktree_root.as_deref().unwrap_or("worktree"));
+                }
+                if let Some(ci) = &g.ci {
+                    ci_chip(ui, v, ci);
+                }
+                if let Some(pr) = &g.pr {
+                    pr_chip(ui, v, pr);
+                }
+            }
+            if self.activity.total > 0 {
+                let r = v
+                    .chip(
+                        ui,
+                        conv::ACCENT,
+                        &format!("{} {} en cours", ph::ROBOT, self.activity.total),
+                    )
+                    .on_hover_text("Sous-agents et tâches de fond actifs")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                toggle = r.clicked();
+            }
+        });
+        if toggle {
+            self.activity_open = !self.activity_open;
+        }
+        if self.activity_open {
+            for line in activity_lines(&self.activity, now_ms()) {
+                ui.label(v.dim(line));
+            }
+        }
+    }
+
+    /// Provider id (pixel font), model picker and key hints under the composer.
     fn status_line(&mut self, ui: &mut Ui, v: &View) {
         let busy = self.is_busy();
         ui.horizontal(|ui| {
@@ -383,6 +445,7 @@ impl GraphicSession {
             } else {
                 &self.start.provider
             };
+            ui.label(v.agent_id(provider));
             let current = self
                 .feed
                 .caps
@@ -391,9 +454,8 @@ impl GraphicSession {
                 .or_else(|| self.start.model.clone());
             if self.models.is_empty() {
                 let model = current.as_deref().unwrap_or("modèle par défaut");
-                ui.label(v.dim(format!("{provider} · {model}")));
+                ui.label(v.dim(model));
             } else {
-                ui.label(v.dim(format!("{provider} ·")));
                 let mut chosen = current.clone();
                 let text = self
                     .models
@@ -406,7 +468,7 @@ impl GraphicSession {
                 ui.add_enabled_ui(!busy, |ui| {
                     egui::ComboBox::from_id_salt(self.uid)
                         .height(260.0)
-                        .selected_text(text)
+                        .selected_text(RichText::new(text).font(conv::font(conv::SANS, 12.0)))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut chosen, None, "Par défaut");
                             for (id, label) in &self.models {
@@ -420,41 +482,23 @@ impl GraphicSession {
                     self.daemon_id = None;
                 }
             }
-            if busy {
-                ui.add(egui::Spinner::new().size(v.size));
-                let what = if self.feed.pending_question().is_some() {
-                    "en attente de votre réponse"
-                } else {
-                    "travaille…"
-                };
-                ui.label(RichText::new(what).size(v.size * 0.9).color(v.amber));
-            }
-            if let Some(pr) = &self.pr {
-                pr_badge(ui, v, pr);
-            }
-            if self.activity.total > 0 {
-                let r = ui
-                    .add(
-                        egui::Label::new(
-                            v.ico(&format!("{} {}", ph::GEAR, self.activity.total), v.amber),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text("Sous-agents et tâches de fond actifs")
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.clicked() {
-                    self.activity_open = !self.activity_open;
-                }
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new("⏎ envoyer  ⇧⏎ ligne  / commandes")
+                        .font(conv::font(conv::SANS, 11.0))
+                        .color(conv::INK_FAINT),
+                );
+            });
         });
-        if self.activity_open {
-            for line in activity_lines(&self.activity, now_ms()) {
-                ui.label(v.dim(line));
-            }
-        }
     }
 
-    fn feed_ui(&mut self, ui: &mut Ui, v: &View, replies: &mut Vec<serde_json::Value>) {
+    fn feed_ui(
+        &mut self,
+        ui: &mut Ui,
+        v: &View,
+        replies: &mut Vec<serde_json::Value>,
+        working: bool,
+    ) {
         let key = (
             ui.available_width() as u32,
             (v.size * 10.0) as u32,
@@ -465,6 +509,18 @@ impl GraphicSession {
             self.heights.clear();
         }
         self.heights.resize(self.feed.nodes.len(), 0.0);
+        let agent = if self.start.provider.is_empty() {
+            "claude".to_string()
+        } else {
+            self.start.provider.clone()
+        };
+        let model = self
+            .feed
+            .caps
+            .model
+            .clone()
+            .or_else(|| self.start.model.clone());
+        let waiting = self.feed.pending_question().is_some();
         let Self {
             feed,
             md,
@@ -479,31 +535,187 @@ impl GraphicSession {
             md,
             replies: Vec::new(),
         };
+        let layout = Layout::of(&feed.nodes);
         let last = feed.nodes.len().saturating_sub(12);
         egui::ScrollArea::vertical()
             .id_salt(("gfx_feed", *uid))
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                if feed.nodes.is_empty() {
-                    ui.label(v.dim("Écrivez un message pour démarrer la conversation."));
-                }
-                let (w, clip) = (ui.available_width(), ui.clip_rect());
-                for (i, n) in feed.nodes.iter_mut().enumerate() {
-                    let (top, h) = (ui.cursor().min.y, heights[i]);
-                    // Off-screen nodes with a known height are skipped (virtualised); the newest are always drawn.
-                    if h > 0.0
-                        && i < last
-                        && (top + h < clip.min.y - 300.0 || top > clip.max.y + 300.0)
-                    {
-                        ui.allocate_space(egui::vec2(w, h));
-                        continue;
+                column(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.visuals_mut().indent_has_left_vline = true;
+                    if feed.nodes.is_empty() {
+                        ui.label(v.dim("Écrivez un message pour démarrer la conversation."));
                     }
-                    let r = ui.scope(|ui| cards::node(ui, &mut cx, n, &format!("n{i}")));
-                    heights[i] = r.response.rect.height();
-                }
+                    let (w, clip) = (ui.available_width(), ui.clip_rect());
+                    let mut shown = false;
+                    for (i, n) in feed.nodes.iter_mut().enumerate() {
+                        let gid = layout.run[i].map(|r| ui.id().with(("grp", *uid, r.start)));
+                        let open = match (layout.run[i], gid) {
+                            (Some(r), Some(g)) => cards::group_open(ui, g, r.failed),
+                            _ => true,
+                        };
+                        let head = layout.run[i].is_some_and(|r| r.start == i);
+                        if !open && !head {
+                            continue;
+                        }
+                        if shown {
+                            let tight = layout.plain[i] && !head && layout.plain[i - 1];
+                            ui.add_space(if tight {
+                                conv::GAP_TOOL
+                            } else {
+                                conv::GAP_ITEM
+                            });
+                        }
+                        shown = true;
+                        let (top, h) = (ui.cursor().min.y, heights[i]);
+                        // Off-screen nodes with a known height are skipped (virtualised); the newest are always drawn.
+                        if h > 0.0
+                            && i < last
+                            && (top + h < clip.min.y - 300.0 || top > clip.max.y + 300.0)
+                        {
+                            ui.allocate_space(egui::vec2(w, h));
+                            continue;
+                        }
+                        let r = ui.scope(|ui| {
+                            if layout.speaks[i] {
+                                ui.horizontal(|ui| {
+                                    ui.label(v.agent_id(&agent));
+                                    if let Some(m) = &model {
+                                        ui.label(
+                                            RichText::new(m.as_str())
+                                                .font(conv::font(conv::SANS, 11.0))
+                                                .color(conv::INK_FAINT),
+                                        );
+                                    }
+                                });
+                                ui.add_space(6.0);
+                            }
+                            let salt = format!("n{i}");
+                            match (layout.run[i], gid) {
+                                (Some(r), Some(g)) => {
+                                    let open = if head {
+                                        cards::tool_group(ui, g, r.len, r.failed, r.running)
+                                    } else {
+                                        true
+                                    };
+                                    if open {
+                                        if head {
+                                            ui.add_space(conv::GAP_TOOL);
+                                        }
+                                        ui.indent(salt.as_str(), |ui| {
+                                            cards::node(ui, &mut cx, n, &salt)
+                                        });
+                                    }
+                                }
+                                _ => cards::node(ui, &mut cx, n, &salt),
+                            }
+                        });
+                        heights[i] = r.response.rect.height();
+                    }
+                    if working {
+                        ui.add_space(conv::GAP_ITEM);
+                        working_line(ui, waiting);
+                    }
+                    ui.add_space(32.0);
+                });
             });
         replies.append(&mut cx.replies);
+    }
+}
+
+/// Reading column: centered, at most `COLUMN_W` wide.
+fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let avail = ui.available_rect_before_wrap();
+    let w = avail.width().min(conv::COLUMN_W);
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(avail.center().x - w / 2.0, avail.min.y),
+        egui::vec2(w, avail.height()),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add)
+        .inner
+}
+
+/// `Travaille…` under the feed: amber spinner and a blinking block.
+fn working_line(ui: &mut Ui, waiting: bool) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(12.0).color(conv::ACCENT));
+        let text = if waiting {
+            "En attente de votre réponse"
+        } else {
+            "Travaille…"
+        };
+        ui.label(
+            RichText::new(text)
+                .font(conv::font(conv::SANS, 13.0))
+                .color(conv::INK_FAINT),
+        );
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 14.0), egui::Sense::hover());
+        if ((ui.input(|i| i.time) / 0.55) as u64).is_multiple_of(2) {
+            ui.painter().rect_filled(rect, 0.0, conv::ACCENT);
+        }
+    });
+}
+
+/// A run of consecutive plain tool calls, folded into one line.
+#[derive(Clone, Copy)]
+struct Run {
+    start: usize,
+    len: usize,
+    failed: usize,
+    running: usize,
+}
+
+/// Per-node layout facts: run membership, plain tool calls, and who speaks first after the user.
+struct Layout {
+    run: Vec<Option<Run>>,
+    plain: Vec<bool>,
+    speaks: Vec<bool>,
+}
+
+impl Layout {
+    fn of(nodes: &[Node]) -> Self {
+        let plain: Vec<bool> = nodes
+            .iter()
+            .map(|n| matches!(n, Node::Tool(t) if !t.is_subagent() && t.name != "TodoWrite"))
+            .collect();
+        let mut run = vec![None; nodes.len()];
+        let mut i = 0;
+        while i < nodes.len() {
+            if !plain[i] {
+                i += 1;
+                continue;
+            }
+            let end = (i..nodes.len()).find(|&j| !plain[j]).unwrap_or(nodes.len());
+            if end - i >= 2 {
+                let (mut failed, mut running) = (0, 0);
+                for n in &nodes[i..end] {
+                    if let Node::Tool(t) = n {
+                        match &t.result {
+                            Some((_, true)) => failed += 1,
+                            None if !t.stale => running += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                let r = Run {
+                    start: i,
+                    len: end - i,
+                    failed,
+                    running,
+                };
+                run[i..end].iter_mut().for_each(|x| *x = Some(r));
+            }
+            i = end;
+        }
+        let speaks = (0..nodes.len())
+            .map(|i| {
+                !matches!(nodes[i], Node::User(_))
+                    && (i == 0 || matches!(nodes[i - 1], Node::User(_)))
+            })
+            .collect();
+        Self { run, plain, speaks }
     }
 }
 
@@ -542,21 +754,6 @@ fn activity_lines(activity: &SessionActivity, now: u64) -> Vec<String> {
     agents.chain(runs).collect()
 }
 
-/// Colour of the PR badge: grey draft/closed, red failed or blocked, yellow pending, green otherwise.
-fn pr_tone(pr: &SessionPr, v: &View) -> egui::Color32 {
-    if pr.is_draft || pr.state == "closed" {
-        v.dim
-    } else if pr.state == "merged" {
-        v.green
-    } else if pr.checks.verdict == "failed" || pr.blocked || pr.mergeable == "conflicting" {
-        v.red
-    } else if pr.checks.verdict == "pending" {
-        v.amber
-    } else {
-        v.green
-    }
-}
-
 fn pr_tooltip(pr: &SessionPr) -> String {
     let mut lines = vec![pr.title.clone().unwrap_or_default()];
     if !pr.checks.failed.is_empty() {
@@ -575,26 +772,58 @@ fn pr_tooltip(pr: &SessionPr) -> String {
     )
 }
 
-fn pr_badge(ui: &mut Ui, v: &View, pr: &SessionPr) {
-    let label = if pr.is_draft {
-        format!("PR #{} (brouillon)", pr.number)
-    } else {
-        format!("PR #{}", pr.number)
+fn open_url(r: &egui::Response, url: &Option<String>) {
+    if let (true, Some(url)) = (r.clicked(), url) {
+        crate::pages::issue::util::open_in_browser(url);
+    }
+}
+
+/// `CI ok` / `CI en cours` / `CI en échec` of the branch head; hidden without any run.
+fn ci_chip(ui: &mut Ui, v: &View, ci: &net::SessionCi) {
+    let (tone, icon, label) = match ci.verdict.as_str() {
+        "passed" => (conv::OK, ph::CHECK, "CI ok"),
+        "pending" => (conv::ACCENT, ph::LIGHTNING, "CI en cours"),
+        "failed" => (conv::ERR, ph::X, "CI en échec"),
+        _ => return,
     };
-    let r = ui
-        .add(
-            egui::Label::new(
-                RichText::new(label)
-                    .size(v.size * 0.9)
-                    .color(pr_tone(pr, v)),
-            )
-            .sense(egui::Sense::click()),
+    let tip = if ci.failed.is_empty() {
+        String::new()
+    } else {
+        format!("Checks en échec : {}", ci.failed.join(", "))
+    };
+    let r = v
+        .chip(ui, tone, &format!("{icon} {label}"))
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    open_url(&r, &ci.url);
+}
+
+/// `PR #N ouverte`: merged violet, closed red, the rest neutral.
+fn pr_chip(ui: &mut Ui, v: &View, pr: &SessionPr) {
+    let state = if pr.is_draft {
+        "brouillon"
+    } else {
+        match pr.state.as_str() {
+            "open" => "ouverte",
+            "merged" => "fusionnée",
+            "closed" => "fermée",
+            _ => "",
+        }
+    };
+    let tone = match pr.state.as_str() {
+        "merged" => conv::MERGED,
+        "closed" => conv::ERR,
+        _ => conv::INK_MUTED,
+    };
+    let r = v
+        .chip(
+            ui,
+            tone,
+            &format!("{} PR #{} {state}", ph::GIT_PULL_REQUEST, pr.number),
         )
         .on_hover_text(pr_tooltip(pr))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if let (true, Some(url)) = (r.clicked(), &pr.url) {
-        crate::pages::issue::util::open_in_browser(url);
-    }
+    open_url(&r, &pr.url);
 }
 
 #[cfg(test)]
