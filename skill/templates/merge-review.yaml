@@ -18,7 +18,9 @@ description: >
   each criterion of the issue has a proof; the diff holds only what the issue
   asks; nothing fragile is touched by accident (.meta, scenes and prefabs,
   third-party and generated code, settings, CI, agent rules); GitHub agrees
-  (checks, threads, conflict). Any fail, unknown or doubt is need-fix.
+  (finished failing check, conflict, threads; never draft or pending checks:
+  the flow's ready/await steps own those). Any fail, unknown or doubt about
+  the code is need-fix; a blocker must be closable by a commit or a proof.
 
   Outputs read by the flows (C9), via result.json of the verdict stage:
   `verdict` ∈ done | need-fix, `head_sha` (the commit reviewed: the flow gives
@@ -105,7 +107,8 @@ stages:
       - "No GitHub write at all: no review, no comment, no label, no approval. The flow posts merge-review.md."
       - "Do not use Unity: no MCP Unity tool, no batchmode, no computer use, no build, no test run. Missing evidence is `unknown`, which is need-fix."
       - "Not a lane review: never write `unity-review-summary`, `<!-- unity-review`, `<!-- unity-test` or a « Revue avocat du diable » heading, and never hand work to a fix stage. Your marker is `<!-- aidp:merge-review head=<sha> -->`."
-      - "Doubt is need-fix: a `done` may merge the PR with nobody reading it after you."
+      - "Doubt about the code is need-fix: a `done` may merge the PR with nobody reading it after you."
+      - "Severity: a blocker must be closable by a code/asset commit or a published proof; else `info`. Ask which commit closes it. Draft, running/queued checks, behind, mergeable unknown, labels never block (the flow's ready/await steps own them); only a finished failing check, a conflict, a closed PR."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
       task: >
@@ -137,6 +140,7 @@ stages:
       - "Memory proposals: write memory-proposals.json (`{\"proposals\": []}` when nothing qualifies), 5 max, non-obvious reusable lessons only. Rules: templates/recipes/memory.md §3."
       - "Each proposal has only these fields: kind (decision|convention|lesson|gotcha|preference|fact), title (120 chars max), text (600 chars max), scope {route, paths, tags}, refs, confidence (0 to 1). Never type, name, description, body or lesson."
       - "Knowledge proposals: write knowledge-proposals.json in your stage directory (absolute path in your prompt, never the run root), next to memory-proposals.json (`{\"proposals\": []}` if nothing qualifies), 5 max, durable non-obvious notes only. Fields: templates/recipes/knowledge.md."
+      - "Severity: every finding you copy must name a commit or review-fix action that closes it (`closes_when`). A finding about PR process state (draft, pending checks, behind, mergeable unknown, labels) is dropped from `findings` and its check set to `pass`; it stays only as info in the report."
       - "No GitHub write, no commit, no push. Copy, never re-judge: the verdict is the one of findings.json, except where the rule below turns it into need-fix."
     inputs:
       context: "{{ stages.prepare.outputs.context }}"
@@ -149,7 +153,7 @@ stages:
         pass>, "findings": <the findings array of findings.json>, "pr":
         <n>}. The verdict is the one of findings.json, with one safety rule
         applied mechanically: it is "need-fix" whenever a check has a status
-        other than "pass", whenever the checks list does not hold the five
+        other than "pass" (a process-state finding is never a reason: drop it), whenever the checks list does not hold the five
         ids evidence, issue, scope, fragile and github, or whenever the
         head_sha of findings.json differs from context.head_sha. Copy the
         head_sha character for character. The merge-review.md of the review
