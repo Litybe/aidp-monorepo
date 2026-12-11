@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { apiPost, routes, useApiAction } from '../../api/actions'
+import { recordFlowToggle, toggleFlow } from '../../api/flowUndo'
 import { useTicketCosts } from '../../api/f1queries'
 import type { QueueEntry, Ticket, TicketCost } from '../../api/types'
 import { ActionButton, FeedbackLine } from '../../components/ActionControls'
@@ -10,6 +11,7 @@ import type { Tone } from '../../components/ui/classes'
 import { Icon } from '../../components/ui/Icon'
 import { Pill } from '../../components/ui/Pill'
 import { elapsedLabel, formatTokens, formatUsd } from '../../lib/format'
+import { registerContextActions } from '../../lib/contextActions'
 import { useTicker } from '../../realtime/context'
 import { blockedReason, canSendToTest, columnOf, displayTitle, isBug, routeOf, ticketNumber } from './columns'
 import { BugBadge } from './BugBadge'
@@ -92,7 +94,8 @@ export function CardActions({ ticket, queue }: CardProps) {
   const flowActive = flow !== null && ACTIVE_FLOW.has(flow.status)
   const queued = queue.find((entry) => entry.target === ticket.key)
   const post = useApiAction((request: { path: string; body?: unknown }) => apiPost(request.path, request.body))
-  const send = (path: string, body?: unknown) => () => post.run(body === undefined ? { path } : { path, body })
+  const send = (path: string, body?: unknown, onSuccess?: () => void) => () =>
+    post.run(body === undefined ? { path } : { path, body }, onSuccess ? { onSuccess } : undefined)
 
   const toTest = useApiAction(() =>
     apiPost(routes.ticketStatus(ticket.key), { status: ticket.status, phase: 'to-test', reason: 'envoyée en test depuis le front' }),
@@ -122,9 +125,9 @@ export function CardActions({ ticket, queue }: CardProps) {
           onRun={queued ? send(routes.queuePromote(queued.id)) : send(routes.ticketStart(ticket.key), {})}
         />
       ) : null}
-      {flowActive && flow ? <ActionButton label="Pause du flow" icon="pause" onRun={send(routes.flowPause(flow.flowKey))} /> : null}
+      {flowActive && flow ? <ActionButton label="Pause du flow" icon="pause" onRun={send(routes.flowPause(flow.flowKey), undefined, () => recordFlowToggle(flow.flowKey, true))} /> : null}
       {flow?.status === 'paused' || flow?.status === 'pausing' ? (
-        <ActionButton label="Reprendre le flow" tone="primary" icon="play" onRun={send(routes.flowResume(flow.flowKey))} />
+        <ActionButton label="Reprendre le flow" tone="primary" icon="play" onRun={send(routes.flowResume(flow.flowKey), undefined, () => recordFlowToggle(flow.flowKey, false))} />
       ) : null}
       {flowActive && flow?.stepId ? (
         <ActionButton
@@ -158,10 +161,24 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   const live = flow?.startedAt && ACTIVE_FLOW.has(flow.status)
   const bug = isBug(ticket)
   const edge = bug ? 'border-l-4 border-l-red-500' : ''
+  const flowKey = flow?.flowKey
+  const flowStatus = flow?.status
+  useEffect(() => {
+    if (!flowKey || !flowStatus) return
+    return registerContextActions(ticket.key, () =>
+      ACTIVE_FLOW.has(flowStatus)
+        ? [{ label: 'Pause du flow', run: () => void toggleFlow(flowKey, true) }]
+        : flowStatus === 'paused' || flowStatus === 'pausing'
+          ? [{ label: 'Reprendre le flow', run: () => void toggleFlow(flowKey, false) }]
+          : [],
+    )
+  }, [ticket.key, flowKey, flowStatus])
   return (
     <article
       className={`group rounded-card border bg-card p-2 transition-colors hover:border-line-strong ${edge} ${open ? 'border-line-strong' : 'border-line'}`}
       data-testid={`card-${ticket.key}`}
+      data-ctx-id={ticket.key}
+      data-ctx-title={displayTitle(ticket.summary)}
       data-bug={bug ? 'true' : undefined}
     >
       <header className="flex items-center gap-1.5">

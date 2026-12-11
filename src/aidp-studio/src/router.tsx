@@ -6,6 +6,7 @@ import {
   Link,
   Outlet,
   useNavigate,
+  useRouter,
   useRouterState,
 } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -21,7 +22,9 @@ import { BUTTON } from './components/ui/classes'
 import { EmptyState } from './components/ui/EmptyState'
 import { UnreachablePage } from './components/UnreachablePage'
 import { useIsMobile } from './lib/media'
+import { ContextMenu } from './components/ContextMenu'
 import { useGlobalShortcuts } from './lib/shortcuts'
+import { redoLast, undoLast } from './lib/undo'
 import { PAGE_LOADERS, prefetchMainPagesWhenIdle } from './pages/loaders'
 import { useConnection } from './realtime/context'
 import type { ConnectionState } from './realtime/events'
@@ -36,12 +39,20 @@ function Layout() {
   const loginRequired = useLoginRequired()
   const mobile = useIsMobile()
   const navigate = useNavigate()
+  const router = useRouter()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const [palette, setPalette] = useState(false)
   const [runDialog, setRunDialog] = useState(false)
   const fullScreen = mobile && /^\/sessions\/[^/]+/.test(pathname)
   useEffect(prefetchMainPagesWhenIdle, [])
-  useGlobalShortcuts({ openPalette: () => setPalette(true), go: (to) => void navigate({ to }) })
+  useGlobalShortcuts({
+    openPalette: () => setPalette(true),
+    go: (to) => void navigate({ to }),
+    back: () => router.history.back(),
+    forward: () => router.history.forward(),
+    undo: () => void undoLast(),
+    redo: () => void redoLast(),
+  })
   useEffect(() => {
     document.title = `${pageTitle(pathname)} · aidp-studio`
   }, [pathname])
@@ -57,6 +68,7 @@ function Layout() {
         <ProviderUsageBar />
       </div>
       <Toaster />
+      <ContextMenu />
       {mobile && !fullScreen ? <TabBar /> : null}
       {palette ? (
         <Suspense fallback={null}>
