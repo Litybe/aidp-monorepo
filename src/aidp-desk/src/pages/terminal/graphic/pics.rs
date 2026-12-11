@@ -104,10 +104,15 @@ impl Pics {
 
     /// Thumbnail of `path`; a click asks for the full screen view.
     pub fn thumb(&mut self, ui: &mut Ui, path: &str) {
+        self.thumb_sized(ui, path, THUMB);
+    }
+
+    /// Like `thumb`, in a `max` box.
+    pub fn thumb_sized(&mut self, ui: &mut Ui, path: &str, max: f32) {
         match self.texture(path) {
             Some(tex) => {
                 let [w, h] = tex.size();
-                let (w, h) = fit(w as f32, h as f32, THUMB);
+                let (w, h) = fit(w as f32, h as f32, max);
                 let r = ui
                     .add(egui::Image::new((tex.id(), egui::vec2(w, h))).sense(Sense::click()))
                     .on_hover_text(path);

@@ -5,6 +5,7 @@ mod input;
 mod model;
 mod net;
 mod pics;
+mod side;
 mod style;
 
 use crate::api::client::Client;
@@ -36,6 +37,10 @@ pub struct Readability {
     pub font_size: f32,
     pub line_spacing: f32,
     pub soft_theme: bool,
+    /// Side panel of the session open (when the window is wide enough).
+    pub side_panel: bool,
+    /// Set by the view when the user flips the panel; the owner of the prefs persists it.
+    pub side_toggled: std::cell::Cell<Option<bool>>,
 }
 
 impl Default for Readability {
@@ -44,6 +49,8 @@ impl Default for Readability {
             font_size: 16.0,
             line_spacing: 1.4,
             soft_theme: true,
+            side_panel: true,
+            side_toggled: std::cell::Cell::new(None),
         }
     }
 }
@@ -89,10 +96,14 @@ pub struct GraphicSession {
     activity: SessionActivity,
     activity_asked: Option<std::time::Instant>,
     activity_open: bool,
+    /// Files changed by the session (side panel) and when they were last asked for.
+    changes: net::SessionChanges,
+    changes_asked: Option<std::time::Instant>,
     pics: pics::Pics,
 }
 
 const GIT_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+const CHANGES_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
 const ACTIVITY_REFRESH: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GraphicSession {
@@ -135,6 +146,8 @@ impl GraphicSession {
             activity: SessionActivity::default(),
             activity_asked: None,
             activity_open: false,
+            changes: net::SessionChanges::default(),
+            changes_asked: None,
             pics,
         }
     }
@@ -171,6 +184,7 @@ impl GraphicSession {
                 Msg::Models(m) => self.models = m,
                 Msg::Git(git) => self.git = git.map(|g| *g),
                 Msg::Activity(a) => self.activity = a,
+                Msg::Changes(c) => self.changes = c,
                 Msg::Commands(items) => self.feed.caps.slash_items = items,
                 Msg::Started(id) => {
                     self.net.fetch_commands(&id);
@@ -282,11 +296,28 @@ impl GraphicSession {
             }
             ui.ctx().request_repaint_after(ACTIVITY_REFRESH);
         }
+        let wide = ui.available_width() >= side::MIN_AVAIL;
+        if let (Some(id), true) = (&sid, wide && read.side_panel) {
+            // Live session: every 10 s; otherwise once (the files no longer move).
+            let again = if working {
+                self.changes_asked
+                    .is_none_or(|t| t.elapsed() >= CHANGES_REFRESH)
+            } else {
+                self.changes_asked.is_none()
+            };
+            if again {
+                self.changes_asked = Some(std::time::Instant::now());
+                self.net.fetch_changes(id);
+            }
+            if working {
+                ui.ctx().request_repaint_after(CHANGES_REFRESH);
+            }
+        }
         let v = View::new(read);
         self.pics.session = self.daemon_id.clone().or_else(|| self.start.follow.clone());
         ui.scope(|ui| {
             v.apply(ui);
-            self.body(ui, &v);
+            self.body(ui, &v, read, wide);
         });
         self.pics.lightbox(ui.ctx());
         if self.turn_running || self.feed.has_running_tool() {
@@ -295,15 +326,33 @@ impl GraphicSession {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, v: &View) {
+    fn body(&mut self, ui: &mut Ui, v: &View, read: &Readability, wide: bool) {
         let uid = self.uid;
         let mut replies = Vec::new();
         let mut act = None;
         let mut retry = false;
-        if self.git.as_ref().is_some_and(|g| g.branch.is_some()) || self.activity.total > 0 {
+        if wide && read.side_panel {
+            let images = side::images(&self.feed.nodes);
+            egui::SidePanel::right(Id::new(("gfx_side", uid)))
+                .default_width(side::WIDTH)
+                .width_range(240.0..=520.0)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)))
+                .show_inside(ui, |ui| {
+                    let data = side::Data {
+                        git: self.git.as_ref(),
+                        activity: &self.activity,
+                        changes: &self.changes,
+                        images: &images,
+                        cwd: &self.start.cwd,
+                    };
+                    side::show(ui, v, &mut self.pics, &data);
+                });
+        }
+        if wide || self.git.as_ref().is_some_and(|g| g.branch.is_some()) || self.activity.total > 0
+        {
             egui::TopBottomPanel::top(Id::new(("gfx_head", uid)))
                 .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 6)))
-                .show_inside(ui, |ui| column(ui, |ui| self.header(ui, v)));
+                .show_inside(ui, |ui| column(ui, |ui| self.header(ui, v, read, wide)));
         }
         egui::TopBottomPanel::bottom(Id::new(("gfx_in", uid)))
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
@@ -388,9 +437,16 @@ impl GraphicSession {
     }
 
     /// Header chips: branch, worktree, CI, PR (from `/git`) and the running sub-agents.
-    fn header(&mut self, ui: &mut Ui, v: &View) {
+    fn header(&mut self, ui: &mut Ui, v: &View, read: &Readability, wide: bool) {
         let mut toggle = false;
         ui.horizontal_wrapped(|ui| {
+            if wide {
+                let b = egui::Button::new(v.ico(ph::SIDEBAR_SIMPLE, Color32::PLACEHOLDER))
+                    .selected(read.side_panel);
+                if ui.add(b).on_hover_text("Panneau de session").clicked() {
+                    read.side_toggled.set(Some(!read.side_panel));
+                }
+            }
             ui.spacing_mut().item_spacing.x = 8.0;
             if let Some(g) = &self.git {
                 if let Some(b) = &g.branch {

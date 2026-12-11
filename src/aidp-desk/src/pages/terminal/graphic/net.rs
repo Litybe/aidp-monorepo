@@ -89,9 +89,26 @@ pub struct ActivityBackground {
     pub progress: Option<String>,
 }
 
+/// Files the session changed (`GET /sessions/{id}/changes?pr=0`), for the side panel.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct SessionChanges {
+    pub files: Vec<ChangedFile>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: String,
+    pub insertions: Option<u32>,
+    pub deletions: Option<u32>,
+}
+
 pub enum Msg {
     /// A decoded chat image (`None`: unreadable).
     Image(String, Option<egui::ColorImage>),
+    Changes(SessionChanges),
     Activity(SessionActivity),
     Git(Option<Box<SessionGit>>),
     History(Vec<Value>),
@@ -122,6 +139,8 @@ pub struct Net {
     git_in_flight: Arc<AtomicBool>,
     /// An `/activity` fetch is running.
     activity_in_flight: Arc<AtomicBool>,
+    /// A `/changes` fetch is running.
+    changes_in_flight: Arc<AtomicBool>,
 }
 
 /// Waits (bounded) for a flag another thread raises.
@@ -155,6 +174,7 @@ impl Net {
             starting: Arc::default(),
             git_in_flight: Arc::default(),
             activity_in_flight: Arc::default(),
+            changes_in_flight: Arc::default(),
             gate,
         }
     }
@@ -250,6 +270,20 @@ impl Net {
             let activity = n.client.get::<SessionActivity>(&path).unwrap_or_default();
             n.post(Msg::Activity(activity));
             n.activity_in_flight.store(false, Ordering::Release);
+        });
+    }
+
+    /// `GET /sessions/{id}/changes?pr=0` on its own thread; errors are ignored (the last list stays).
+    pub fn fetch_changes(&self, id: &str) {
+        let path = format!("/sessions/{id}/changes?pr=0");
+        if self.changes_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.spawn(move |n| {
+            if let Ok(c) = n.client.get::<SessionChanges>(&path) {
+                n.post(Msg::Changes(c));
+            }
+            n.changes_in_flight.store(false, Ordering::Release);
         });
     }
 
