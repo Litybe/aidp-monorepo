@@ -82,7 +82,13 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 }
                 if let Some(url) = ticket.url.as_deref() {
                     if ui
-                        .button(format!("{} GitHub", egui_phosphor::regular::GITHUB_LOGO))
+                        .button(crate::theme::icon_job(
+                            &format!("{} GitHub", egui_phosphor::regular::GITHUB_LOGO),
+                            egui::TextFormat {
+                                color: egui::Color32::PLACEHOLDER,
+                                ..Default::default()
+                            },
+                        ))
                         .on_hover_text("Ouvrir sur GitHub")
                         .clicked()
                     {
@@ -91,9 +97,12 @@ pub fn header(ui: &mut Ui, cx: &mut Cx, st: &mut ActionsState, h: &HeaderIn) {
                 }
                 if let (Some(n), Some(url)) = (facts.number, &facts.url) {
                     if ui
-                        .button(format!(
-                            "{} PR #{n}",
-                            egui_phosphor::regular::GIT_PULL_REQUEST
+                        .button(crate::theme::icon_job(
+                            &format!("{} PR #{n}", egui_phosphor::regular::GIT_PULL_REQUEST),
+                            egui::TextFormat {
+                                color: egui::Color32::PLACEHOLDER,
+                                ..Default::default()
+                            },
                         ))
                         .clicked()
                     {
