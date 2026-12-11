@@ -17,7 +17,7 @@ pub fn forced_tab() -> Option<usize> {
 }
 
 const MIN_WAIT: Duration = Duration::from_millis(900);
-const MAX_WAIT: Duration = Duration::from_secs(5);
+const MAX_WAIT: Duration = Duration::from_secs(20);
 const TAB_NAMES: [&str; 9] = [
     "resume",
     "deroule",
@@ -39,6 +39,8 @@ enum Step {
     },
     /// 2 panes (board | issue) or 3 (issue | sessions over agents).
     Panes(usize),
+    /// `AIDP_DESK_SHOTS_FOLLOW=<daemon id>|<provider>|<cwd>`: the graphic view of a daemon session.
+    Follow(String),
 }
 
 enum Phase {
@@ -63,6 +65,17 @@ impl Shots {
         let dir = PathBuf::from(std::env::var_os("AIDP_DESK_SHOTS")?);
         std::fs::create_dir_all(&dir).ok()?;
         crate::api::client::set_read_only();
+        if let Ok(spec) = std::env::var("AIDP_DESK_SHOTS_FOLLOW") {
+            return Some(Shots {
+                dir,
+                steps: vec![Step::Follow(spec)],
+                i: 0,
+                phase: Phase::Start,
+                n: 0,
+                name: String::new(),
+                only: None,
+            });
+        }
         let mut steps = vec![
             Step::Route(Route::Home, "home"),
             Step::Route(Route::Board, "board"),
@@ -162,6 +175,7 @@ impl Shots {
                     Step::Route(_, n) => n,
                     Step::Issue { .. } => "issue",
                     Step::Panes(_) => "panes",
+                    Step::Follow(_) => "conversation",
                 };
                 if self
                     .only
@@ -194,6 +208,19 @@ impl Shots {
                             TAB_NAMES[*tab]
                         );
                     }
+                    Step::Follow(spec) => {
+                        let mut p = spec.splitn(3, '|');
+                        let (daemon, provider, cwd) = (p.next(), p.next(), p.next());
+                        nav.go(Route::Sessions);
+                        nav.pending_session = Some(SessionRequest::Follow {
+                            cwd: cwd.unwrap_or_default().into(),
+                            provider: provider.unwrap_or_default().into(),
+                            id: "shots".into(),
+                            daemon: daemon.unwrap_or_default().into(),
+                            title: "Conversation".into(),
+                        });
+                        self.name = "conversation".into();
+                    }
                     Step::Panes(n) => {
                         let Some(key) = Self::ticket(store, true) else {
                             return;
@@ -219,7 +246,9 @@ impl Shots {
                 self.phase = Phase::Wait(Instant::now());
             }
             Phase::Wait(t0) => {
-                let min = if matches!(step, Step::Panes(_)) {
+                let min = if matches!(step, Step::Follow(_)) {
+                    Duration::from_secs(15)
+                } else if matches!(step, Step::Panes(_)) {
                     Duration::from_millis(3000)
                 } else {
                     MIN_WAIT

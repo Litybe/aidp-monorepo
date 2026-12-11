@@ -1,7 +1,8 @@
 //! Input bar: multiline box, send / stop, `/` picker (slash commands + skills) and MCP list.
 use super::model::{Caps, SlashItem};
 use super::style::View;
-use egui::{Id, Key, Modifiers, Ui};
+use crate::theme::conv;
+use egui::{Color32, Id, Key, Modifiers, RichText, Ui};
 use egui_phosphor::regular as ph;
 
 pub enum Act {
@@ -63,9 +64,10 @@ pub fn bar(
     }
     if !hits.is_empty() {
         egui::Frame::new()
-            .fill(v.card)
-            .corner_radius(8)
-            .inner_margin(8)
+            .fill(conv::RAISED)
+            .stroke(egui::Stroke::new(1.0, conv::LINE_STRONG))
+            .corner_radius(conv::R_MD)
+            .inner_margin(4)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for (i, h) in hits.iter().enumerate() {
@@ -88,54 +90,74 @@ pub fn bar(
         insert = Some(apply_item(text, *start, &hits[i].name));
     }
     let enter = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-    ui.horizontal_top(|ui| {
-        let w = (ui.available_width() - 120.0).max(120.0);
-        ui.add(
-            egui::TextEdit::multiline(text)
-                .id(id)
-                .desired_rows(3)
-                .desired_width(w)
-                .font(egui::TextStyle::Body)
-                .hint_text(v.dim(
-                    "Votre message (Entrée envoie, Maj+Entrée : nouvelle ligne, / : commandes)",
-                )),
-        );
-        ui.vertical(|ui| {
-            let can_send = !text.trim().is_empty();
-            if ui
-                .add_enabled(
-                    can_send,
-                    egui::Button::new(v.txt(format!("{} Envoyer", ph::PAPER_PLANE_RIGHT))),
-                )
-                .clicked()
-            {
-                act = Some(Act::Send(std::mem::take(text)));
-            }
-            if busy && ui.button(v.txt(format!("{} Stop", ph::STOP))).clicked() {
-                act = Some(Act::Interrupt);
-            }
-            if !caps.mcp.is_empty() || !caps.agents.is_empty() {
-                ui.menu_button(v.txt(format!("{} MCP", ph::PLUG)), |ui| {
-                    for (name, st) in &caps.mcp {
-                        let col = if st.is_empty() || st == "connected" {
-                            v.green
-                        } else {
-                            v.warn
-                        };
-                        let label = if st.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{name} · {st}")
-                        };
-                        if ui.button(v.txt(label).color(col)).clicked() {
-                            insert = Some(format!("/{name} "));
-                            ui.close_menu();
-                        }
+    let border = if focused { conv::ACCENT } else { conv::LINE };
+    egui::Frame::new()
+        .fill(conv::PANEL)
+        .stroke(egui::Stroke::new(1.0, border))
+        .corner_radius(conv::R_MD)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .id(id)
+                    .frame(false)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Body)
+                    .hint_text(v.dim("Écrire un message, / pour les commandes")),
+            );
+            ui.horizontal(|ui| {
+                if !caps.mcp.is_empty() || !caps.agents.is_empty() {
+                    ui.menu_button(
+                        v.ico(&format!("{} MCP", ph::PLUG), Color32::PLACEHOLDER),
+                        |ui| {
+                            for (name, st) in &caps.mcp {
+                                let col = if st.is_empty() || st == "connected" {
+                                    v.green
+                                } else {
+                                    v.warn
+                                };
+                                let label = if st.is_empty() {
+                                    name.clone()
+                                } else {
+                                    format!("{name} · {st}")
+                                };
+                                if ui.button(v.txt(label).color(col)).clicked() {
+                                    insert = Some(format!("/{name} "));
+                                    ui.close_menu();
+                                }
+                            }
+                        },
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if busy
+                        && ui
+                            .add(egui::Button::new(
+                                v.ico(&format!("{} Stop", ph::STOP), Color32::PLACEHOLDER),
+                            ))
+                            .on_hover_text("Interrompre le travail en cours")
+                            .clicked()
+                    {
+                        act = Some(Act::Interrupt);
+                    }
+                    let send = egui::Button::new(
+                        RichText::new(ph::ARROW_UP)
+                            .font(crate::theme::icon(16.0))
+                            .color(conv::ON_ACCENT),
+                    )
+                    .fill(conv::ACCENT)
+                    .stroke(egui::Stroke::NONE);
+                    if ui
+                        .add_enabled(!text.trim().is_empty(), send)
+                        .on_hover_text("Envoyer")
+                        .clicked()
+                    {
+                        act = Some(Act::Send(std::mem::take(text)));
                     }
                 });
-            }
+            });
         });
-    });
     if enter && !text.trim().is_empty() {
         act = Some(Act::Send(std::mem::take(text)));
     }
