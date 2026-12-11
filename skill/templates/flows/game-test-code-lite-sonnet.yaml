@@ -100,6 +100,7 @@ steps:
   # Test passed but the checks are red or unknown after the loop: blocked, escalated.
   - { id: checks_failed_label, kind: action, use: gh.issue_label, with: { state: blocked }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
   - { id: checks_failed_escalate, kind: action, use: fail, phase: Merge, with: { kind: business, message: "PR checks still not green after the fix rounds: issue blocked" }, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed != true" }
+  - { id: await, kind: action, use: gh.issue_label, with: { state: awaiting-merge }, phase: Merge, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true" }
   # Merge review: ADVICE ONLY on a ready PR with finished CI. `done` (mergeable automatically) or `not-ready` (a person decides, no fix).
   - { id: merge_review, kind: pipeline, use: merge-review, phase: Merge, pushes: false, when: "steps.test.outputs.passed == true && steps.checks.outputs.passed == true", on_error: warn }
   - id: merge_review_comment
