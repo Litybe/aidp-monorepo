@@ -87,18 +87,29 @@ These changes break a project silently. Each one must be named and wanted by the
 
 ### 5. GitHub agrees
 
-From `context.status` (`aidp gh pr-status`):
+From `context.status` (`aidp gh pr-status`). The flow runs you BEFORE its `ready` (leaves draft)
+and `await` (waits for the checks) steps, so the PR is draft and its checks are pending by design.
+Those states are not yours to judge.
 
-- a failing or still running check: `fail`;
-- a review thread left unresolved with no answer from the author: `fail`;
-- a conflict with the base: `fail`;
-- `changes requested` by a person: `fail`, whatever you think of the request.
+- `fail` only on: a required check that FINISHED in failure, a merge conflict with the base, a
+  closed PR, a review thread left unresolved with no answer from the author, `changes requested`
+  by a person on the code.
+- Never `fail`, never `unknown`, never a finding: PR still draft, a check running or queued,
+  `gate.ok=false` caused only by draft or pending checks, `behindBy` / branch behind the base
+  (resolvable by the merge step), `mergeable` unknown or not yet computed, missing labels or
+  reviewers. Report them as `info` in the markdown (« Info »), and mark the check `pass`.
 
 ## The verdict
 
 - `done`: the five checks are `pass`, and you found nothing you would want a person to see first.
-- `need-fix`: any `fail`, any `unknown`, or any doubt you cannot settle by reading. **Doubt is
-  `need-fix`.** A wrong `need-fix` costs one human look; a wrong `done` merges a defect.
+- `need-fix`: any `fail`, any `unknown`, or any doubt about the CODE you cannot settle by reading.
+  A wrong `need-fix` costs a useless fix round; a wrong `done` merges a defect.
+
+**Severity rule.** A blocking finding must be actionable: a code or asset commit on the branch,
+or the publication of a proof (a lane review) closes it. For each blocker ask « which commit or
+which review-fix action closes it? ». No answer: it is `info`, never a finding, and it does not
+turn a check to `fail`. PR process state (draft, pending checks, behind, mergeable unknown,
+labels) never blocks.
 
 Do not weigh severities to find a way to `done`. Minor remarks (naming, style, a comment) are not
 findings here: the lane review had its say. Keep them out, or list them under « Remarques » in the
@@ -121,7 +132,7 @@ report without counting them.
   ],
   "findings": [
     { "id": "M-1", "check": "scope", "file": "<path>", "line": 12, "title": "<one line>",
-      "evidence": "<what shows it>", "closes_when": "<what would make it pass>" }
+      "evidence": "<what shows it>", "closes_when": "<the commit or action that closes it; required>" }
   ],
   "unreviewed_commits": ["<sha>"]
 }
@@ -134,6 +145,7 @@ report without counting them.
 - the table of the five checks with their status and one line of evidence;
 - the findings, each with its file, its evidence and what would close it;
 - the commits you reviewed alone because no lane review covered them;
+- an « Info » section with the process states you saw and did not count (draft, checks running, behind);
 - for `need-fix`: one sentence saying a person decides, and that nothing was changed.
 
 Keep it short. A person reads it to decide in a minute.
