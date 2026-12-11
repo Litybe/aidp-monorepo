@@ -19,3 +19,13 @@ pub const KEY_REVIEW: &str = "review";
 pub const KEY_ACTIONABLE: &str = "actionable";
 pub const KEY_ACTIONABLE_IDS: &str = "actionableIds";
 pub const OUTPUT_CLEAN: &str = "clean";
+
+pub const CHECKS_NONE_GRACE_MS: i64 = 2 * 60 * 1000;
+pub const WITH_HEAD_SHA: &str = "head_sha";
+pub const KEY_RUNS: &str = "runs";
+pub const KEY_STATUS: &str = "status";
+pub const KEY_CONCLUSION: &str = "conclusion";
+pub const OUTPUT_PASSED: &str = "passed";
+pub const OUTPUT_FAILING: &str = "failing";
+pub const OUTPUT_HEAD_SHA: &str = "head_sha";
+pub const OUTPUT_PENDING: &str = "pending";

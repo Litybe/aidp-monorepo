@@ -1,5 +1,6 @@
-//! Wait probes reading the PR status: review threads and review activity.
+//! Wait probes reading the PR status: review threads, review activity and checks.
 
+pub mod pr_checks;
 pub mod pr_reviews;
 pub mod pr_threads;
 
@@ -20,5 +21,9 @@ pub fn register(registry: &mut Registry) {
     registry.register_probe(
         BuiltinProbe::PrReviews.as_str(),
         Arc::new(pr_reviews::PrReviewsProbe),
+    );
+    registry.register_probe(
+        BuiltinProbe::PrChecks.as_str(),
+        Arc::new(pr_checks::PrChecksProbe),
     );
 }

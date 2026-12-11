@@ -28,3 +28,6 @@ steps:
   - id: wait-pr-reviews
     kind: wait
     use: pr.reviews
+  - id: wait-pr-checks
+    kind: wait
+    use: pr.checks
