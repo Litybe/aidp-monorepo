@@ -141,6 +141,24 @@ export function useSessionActivity(id: string, working: boolean) {
   })
 }
 
+export interface SessionChangedFile {
+  path: string
+  status: string
+  insertions?: number
+  deletions?: number
+}
+
+/** Files the session changed in its `cwd` (`?pr=0` skips the `gh` lookup), refreshed every 10 s while live, once otherwise. */
+export function useSessionChanges(id: string, live: boolean) {
+  return useQuery({
+    queryKey: [...f1Keys.session(id), 'changes'] as const,
+    queryFn: ({ signal }) => apiGet<{ files: SessionChangedFile[] }>(`/sessions/${encodeURIComponent(id)}/changes?pr=0`, signal),
+    // eslint-disable-next-line no-restricted-syntax -- the daemon pushes no git event for the worktree
+    refetchInterval: live ? 10_000 : false,
+    ...NO_RETRY,
+  })
+}
+
 /** The `/` commands of a session; an error or a 404 settles on an empty list. */
 export function useSessionCommands(id: string) {
   return useQuery({
