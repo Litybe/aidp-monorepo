@@ -6,7 +6,7 @@ description: >
   `fix_from: review` (default): review the branch diff against the checklist and the issue, fix the blocking findings, minor ones are
   listed and never fixed, no blocking finding is `clean` (no commit); verify with EditMode, push, comment the PR. `fix_from: test`: fix only
   the NEW failures of the last test report (not `known_on_main`) and the red CI checks of the PR; push, the flow reruns unity-tests and the
-  test. Publishes ONE GitHub review marked `unity-review-summary`. Verdict `clean`, `fixed` or `blocked`. Never merges, never marks the PR ready.
+  test. In every mode it ends by publishing ONE GitHub review marked `unity-review-summary` on the final head (re-published after any push of fix_from test, which makes the previous one stale). Verdict `clean`, `fixed` or `blocked`. Never merges, never marks the PR ready.
 inputs:
   issue: { required: false, kind: string, default: "", description: "GitHub issue number; the PR linked to it is reviewed and fixed." }
   pr: { required: false, kind: string, default: "", description: "PR number. Empty: the PR linked to `issue`, else the open PR of the current branch." }
@@ -95,12 +95,15 @@ stages:
         the findings left open with their reason. Verdict: `fixed` when at least one correction is pushed, `blocked` with the reason when
         nothing could be fixed or the setup is wrong. Never `clean`.
 
-        LANE REVIEW (fix_from test: unconditional, the LAST action before you reply, whether or not you pushed). On the final PR head
-        `<head_sha>` (`gh pr view <pr> --json headRefOid`), publish ONE review as in PHASE 4 (marker `unity-review-summary`, event
-        COMMENT, `commit_id` = head, round, verdict done|need-fix; body: severity table, findings fixed or open, checks).
+        LANE REVIEW (fix_from test: the LAST action before you reply, after the push, and also when nothing is pushed). Let
+        `<head_sha>` be the final PR head (`gh pr view <pr> --json headRefOid`). Find the last PR review whose body contains
+        `unity-review-summary`; re-read the diff of the commits that review does not cover (`git diff <its commit_id>..<head_sha>`,
+        else the diff against the base) following Docs/reference/review-checklist.md, no Unity run. Publish ONE review as in PHASE 4
+        (marker `unity-review-summary`, event COMMENT, `commit_id` = head, round, verdict done|need-fix; body: severity table, findings
+        fixed or open, checks).
 
         OUTPUT. Write review-fix.json {verdict, findings: [{id, kind, criterion, location, status fixed|open,
-        evidence}], verification, blockedReason} (verification: "next test round" for fix_from test; `checks`: the `gh pr checks` summary and `review_url`: the published lane review, in review mode) and
+        evidence}], verification, blockedReason} (verification: "next test round" for fix_from test; `checks`: the `gh pr checks` summary and `review_url`: the published lane review, every mode) and
         result.json {"verdict": "clean|fixed|blocked", "pr": <n>, "branch": "<head branch>", "pushed": <bool>,
         "lane_review": {"url": "<review html_url>", "commit_id": "<head_sha>", "verdict": "done|need-fix"}, "findings": <n>, "fixed": <n>, "open": <n>, "summary": "<two sentences>"}. lane_review is mandatory (also in review mode). Reply completed for clean and
         fixed, blocked for blocked; mirror verdict, pushed and open as signals.
