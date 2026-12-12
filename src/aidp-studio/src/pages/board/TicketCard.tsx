@@ -80,6 +80,8 @@ function turnsLabel(ticket: Ticket, cost: TicketCost | undefined): string {
 interface CardProps {
   ticket: Ticket
   queue: readonly QueueEntry[]
+  selected?: boolean | undefined
+  onSelect?: ((ticket: Ticket) => void) | undefined
 }
 
 function TurnsChip({ ticket }: { ticket: Ticket }) {
@@ -152,7 +154,7 @@ export function CardActions({ ticket, queue }: CardProps) {
   )
 }
 
-export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps) {
+export const TicketCard = memo(function TicketCard({ ticket, queue, selected = false, onSelect }: CardProps) {
   const [open, setOpen] = useState(false)
   const flow = ticket.flowSummary ?? null
   const reason = columnOf(ticket) === 'blocked' ? blockedReason(ticket) : null
@@ -174,36 +176,49 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
   }, [ticket.key, flowKey, flowStatus])
   return (
     <article
-      className={`group rounded-sm border bg-card p-2.5 transition-colors hover:border-line-strong ${open ? 'border-line-strong' : 'border-line'}`}
+      className={`group rounded-[3px] border bg-canvas px-2 py-1.5 transition-colors hover:border-line-strong hover:bg-card ${selected ? 'border-accent bg-card' : open ? 'border-line-strong' : 'border-line'}`}
       data-testid={`card-${ticket.key}`}
       data-ctx-id={ticket.key}
       data-ctx-title={displayTitle(ticket.summary)}
       data-bug={bug ? 'true' : undefined}
+      aria-selected={selected ? 'true' : undefined}
     >
-      <header className="flex items-center gap-1.5">
-        <StatusIcon status={ticketIconStatus(ticket)} />
-        <span className="font-mono text-xs text-ink-faint">{ticketNumber(ticket)}</span>
+      <header className="flex items-start gap-1.5">
+        <StatusIcon status={ticketIconStatus(ticket)} size={12} className="mt-[3px]" />
+        {onSelect ? (
+          <button
+            type="button"
+            onClick={() => onSelect(ticket)}
+            className="line-clamp-2 min-w-0 flex-1 text-left text-[13px] leading-[1.3] text-ink hover:text-accent"
+            title={ticket.summary}
+          >
+            <span className="mr-1.5 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
+            {displayTitle(ticket.summary)}
+          </button>
+        ) : (
+          <Link
+            to="/issue/$key"
+            params={{ key: ticket.key }}
+            className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[1.3] text-ink hover:text-accent"
+            title={ticket.summary}
+          >
+            <span className="mr-1.5 font-mono text-xs text-ink-muted">{ticketNumber(ticket)}</span>
+            {displayTitle(ticket.summary)}
+          </Link>
+        )}
         <RouteBadge route={routeOf(ticket)} />
         {bug ? <BugBadge /> : null}
         <button
           type="button"
-          className={`-mr-1 ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
+          className={`-mr-0.5 ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-raised hover:text-ink ${open ? 'bg-raised text-ink' : 'opacity-60 group-hover:opacity-100'}`}
           aria-expanded={open}
           aria-label={`Actions ${ticketNumber(ticket)}`}
           onClick={() => setOpen((value) => !value)}
         >
-          <Icon name="dots" size={15} />
+          <Icon name="dots" size={14} />
         </button>
       </header>
-      <Link
-        to="/issue/$key"
-        params={{ key: ticket.key }}
-        className="mt-1 line-clamp-2 block text-sm leading-snug text-ink hover:text-accent"
-        title={ticket.summary}
-      >
-        {displayTitle(ticket.summary)}
-      </Link>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[18px] font-mono text-[10.5px] text-ink-faint">
         {reason ? (
           <Pill tone="warn">{reason}</Pill>
         ) : pill ? (
@@ -211,13 +226,8 @@ export const TicketCard = memo(function TicketCard({ ticket, queue }: CardProps)
             {pill.label}
           </Pill>
         ) : null}
-        {step ? <span className="font-mono text-ink-soft">{step}</span> : null}
-        {live && flow.startedAt ? (
-          <span className="flex items-center gap-1">
-            <Icon name="clock" size={12} className="text-ink-faint" />
-            <ElapsedLabel startedAt={flow.startedAt} />
-          </span>
-        ) : null}
+        {step ? <span className="text-ink-muted">{step}</span> : ticket.priority ? <span>{ticket.priority}</span> : null}
+        {live && flow.startedAt ? <ElapsedLabel startedAt={flow.startedAt} /> : null}
         <CostChip ticketKey={ticket.key} />
         <TurnsChip ticket={ticket} />
       </div>
