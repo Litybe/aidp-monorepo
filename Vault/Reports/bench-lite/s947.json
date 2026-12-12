@@ -1,0 +1,642 @@
+{
+  "current": "review_fix",
+  "def": {
+    "blocks": {},
+    "id": "game-full-lite-hydrogen",
+    "inputs": {
+      "ticket": {
+        "required": true
+      }
+    },
+    "settings": {},
+    "steps": [
+      {
+        "body": [],
+        "choices": [],
+        "id": "claim",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Préparation",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "gh.issue_label",
+        "when": null,
+        "with": {
+          "state": "in-progress"
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "worktree",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Préparation",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "git.worktree",
+        "when": null,
+        "with": {}
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "branch",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Préparation",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "git.branch",
+        "when": null,
+        "with": {}
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "implement",
+        "kind": "pipeline",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Réalisation",
+        "prompt": null,
+        "pushes": true,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "unity-implement-lite-hydrogen",
+        "when": null,
+        "with": {}
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "review_label",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Revue",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "gh.issue_label",
+        "when": null,
+        "with": {
+          "state": "review"
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "review_fix",
+        "kind": "pipeline",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Revue",
+        "prompt": null,
+        "pushes": true,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "unity-review-fix-lite-hydrogen",
+        "when": null,
+        "with": {
+          "fix_from": "review"
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "review_fix_comment",
+        "kind": "action",
+        "max": null,
+        "on_error": "warn",
+        "phase": "Revue",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "gh.issue_comment",
+        "when": null,
+        "with": {
+          "body": "Revue-correction unity-review-fix : {{ steps.review_fix.outputs.verdict }}",
+          "cost_footer": true
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "review_fix_label",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Revue",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "gh.issue_label",
+        "when": "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'",
+        "with": {
+          "state": "blocked"
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "review_fix_escalate",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Revue",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "fail",
+        "when": "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'",
+        "with": {
+          "kind": "business",
+          "message": "Revue-correction bloquée : issue bloquée"
+        }
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "to_test",
+        "kind": "action",
+        "max": null,
+        "on_error": "fail",
+        "phase": "Passage en test",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "ticket.to_test",
+        "when": null,
+        "with": {}
+      },
+      {
+        "body": [],
+        "choices": [],
+        "id": "clean",
+        "kind": "action",
+        "max": null,
+        "on_error": "warn",
+        "phase": "Nettoyage",
+        "prompt": null,
+        "pushes": false,
+        "skip_on": [],
+        "then": null,
+        "until": null,
+        "use": "worktree.remove",
+        "when": null,
+        "with": {}
+      }
+    ],
+    "version": 1
+  },
+  "effects_applied": [
+    "branch:0:run_action",
+    "claim:0:run_action",
+    "flow:10:journal",
+    "flow:11:emit",
+    "flow:12:emit",
+    "flow:13:journal",
+    "flow:14:emit",
+    "flow:15:emit",
+    "flow:16:journal",
+    "flow:17:emit",
+    "flow:18:emit",
+    "flow:1:journal",
+    "flow:2:emit",
+    "flow:3:emit",
+    "flow:4:journal",
+    "flow:5:emit",
+    "flow:6:emit",
+    "flow:7:journal",
+    "flow:8:emit",
+    "flow:9:emit",
+    "implement:0:start_pipeline",
+    "review_fix:0:start_pipeline",
+    "review_label:0:run_action",
+    "worktree:0:run_action"
+  ],
+  "ended_at": null,
+  "inbox": [],
+  "inputs": {
+    "ticket": {
+      "required": true
+    }
+  },
+  "inserted_ci": [],
+  "key": "GH-947",
+  "manual_count": 0,
+  "manual_publish": [],
+  "pause_requested": false,
+  "pr": {
+    "number": 949,
+    "repository": "Litybe/PixelHood",
+    "url": "https://github.com/Litybe/PixelHood/pull/949"
+  },
+  "repo": "PixelHood",
+  "seq": 18,
+  "sessions": {
+    "implement:0:start_pipeline": "20261211-202431-dec8",
+    "review_fix:0:start_pipeline": "20261211-205720-0d3c"
+  },
+  "settings": {},
+  "stack": [
+    {
+      "index": 5,
+      "kind": "root",
+      "owner": null,
+      "prefix": "",
+      "steps": [
+        {
+          "body": [],
+          "choices": [],
+          "id": "claim",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Préparation",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "gh.issue_label",
+          "when": null,
+          "with": {
+            "state": "in-progress"
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "worktree",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Préparation",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "git.worktree",
+          "when": null,
+          "with": {}
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "branch",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Préparation",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "git.branch",
+          "when": null,
+          "with": {}
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "implement",
+          "kind": "pipeline",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Réalisation",
+          "prompt": null,
+          "pushes": true,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "unity-implement-lite-hydrogen",
+          "when": null,
+          "with": {}
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "review_label",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Revue",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "gh.issue_label",
+          "when": null,
+          "with": {
+            "state": "review"
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "review_fix",
+          "kind": "pipeline",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Revue",
+          "prompt": null,
+          "pushes": true,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "unity-review-fix-lite-hydrogen",
+          "when": null,
+          "with": {
+            "fix_from": "review"
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "review_fix_comment",
+          "kind": "action",
+          "max": null,
+          "on_error": "warn",
+          "phase": "Revue",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "gh.issue_comment",
+          "when": null,
+          "with": {
+            "body": "Revue-correction unity-review-fix : {{ steps.review_fix.outputs.verdict }}",
+            "cost_footer": true
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "review_fix_label",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Revue",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "gh.issue_label",
+          "when": "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'",
+          "with": {
+            "state": "blocked"
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "review_fix_escalate",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Revue",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "fail",
+          "when": "steps.review_fix.outputs.verdict != 'clean' && steps.review_fix.outputs.verdict != 'fixed'",
+          "with": {
+            "kind": "business",
+            "message": "Revue-correction bloquée : issue bloquée"
+          }
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "to_test",
+          "kind": "action",
+          "max": null,
+          "on_error": "fail",
+          "phase": "Passage en test",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "ticket.to_test",
+          "when": null,
+          "with": {}
+        },
+        {
+          "body": [],
+          "choices": [],
+          "id": "clean",
+          "kind": "action",
+          "max": null,
+          "on_error": "warn",
+          "phase": "Nettoyage",
+          "prompt": null,
+          "pushes": false,
+          "skip_on": [],
+          "then": null,
+          "until": null,
+          "use": "worktree.remove",
+          "when": null,
+          "with": {}
+        }
+      ]
+    }
+  ],
+  "started_at": "2026-12-11T20:24:22.262707+00:00",
+  "status": "running",
+  "steps": {
+    "branch": {
+      "detail": null,
+      "finished_at": "2026-12-11T20:24:29.383727700+00:00",
+      "iteration": 0,
+      "outputs": {
+        "branch": "feat/GH-947",
+        "created": false
+      },
+      "phase": "Préparation",
+      "reason": null,
+      "started_at": "2026-12-11T20:24:29.296570900+00:00",
+      "status": "done",
+      "warnings": []
+    },
+    "claim": {
+      "detail": null,
+      "finished_at": "2026-12-11T20:24:25.427944700+00:00",
+      "iteration": 0,
+      "outputs": {
+        "changed": true,
+        "key": "GH-947",
+        "label": "aidp:in-progress",
+        "removed": [
+          "aidp:ready"
+        ]
+      },
+      "phase": "Préparation",
+      "reason": null,
+      "started_at": "2026-12-11T20:24:22.262707+00:00",
+      "status": "done",
+      "warnings": []
+    },
+    "implement": {
+      "detail": null,
+      "finished_at": "2026-12-11T20:56:40.600399500+00:00",
+      "iteration": 0,
+      "outputs": {
+        "branch": "feat/GH-947",
+        "compile_ok": true,
+        "criteria_unmet": 0,
+        "editmode_failed": 6,
+        "pr": 949,
+        "pr_file": "D:\\AIDP\\Vault\\Pipelines\\PixelHood\\GH-947\\20261211-202431-dec8\\executor\\pr.json",
+        "repro_green": null,
+        "runDir": "D:\\AIDP\\Vault\\Pipelines\\PixelHood\\GH-947\\20261211-202431-dec8",
+        "runId": "20261211-202431-dec8",
+        "spec_issues": 0,
+        "summary": "Sons de télégraphe du Grand-duc (SFX-E-B3-01-pique-tell, SFX-E-B3-01-serres-tell) câblés dans SfxIds, SfxCatalog, TellSfxRules, PerchAi, tests EditMode et scénarios Playtest. Compilation Unity ok et 2502/2509 tests EditMode verts (6 échecs préexistants connus dans .github/unity-known-failures.txt) : 0 critères non remplis, 0 spec_issues.",
+        "track": "standard"
+      },
+      "phase": "Réalisation",
+      "reason": null,
+      "started_at": "2026-12-11T20:24:29.383727700+00:00",
+      "status": "done",
+      "warnings": []
+    },
+    "review_fix": {
+      "detail": null,
+      "finished_at": null,
+      "iteration": 0,
+      "outputs": {},
+      "phase": "Revue",
+      "reason": null,
+      "started_at": "2026-12-11T20:57:00.019862+00:00",
+      "status": "running",
+      "warnings": []
+    },
+    "review_label": {
+      "detail": null,
+      "finished_at": "2026-12-11T20:57:00.019862+00:00",
+      "iteration": 0,
+      "outputs": {
+        "changed": true,
+        "key": "GH-947",
+        "label": "aidp:review",
+        "removed": [
+          "aidp:in-progress"
+        ]
+      },
+      "phase": "Revue",
+      "reason": null,
+      "started_at": "2026-12-11T20:56:40.600399500+00:00",
+      "status": "done",
+      "warnings": []
+    },
+    "worktree": {
+      "detail": null,
+      "finished_at": "2026-12-11T20:24:29.296570900+00:00",
+      "iteration": 0,
+      "outputs": {
+        "base_sha": "1ab131e3d35fb0c1adb3be31fa1cf80864044bd2",
+        "path": "W:/wt\\PixelHood\\GH-947\\.worktree",
+        "reused": false
+      },
+      "phase": "Préparation",
+      "reason": null,
+      "started_at": "2026-12-11T20:24:25.427944700+00:00",
+      "status": "done",
+      "warnings": []
+    }
+  },
+  "ticket": {
+    "assignee": null,
+    "autopilot": {
+      "attempts": 0,
+      "blocked_reason": null,
+      "branch": null,
+      "manual_priority": null,
+      "pr": null,
+      "queued_at": null,
+      "run_id": null,
+      "session_id": null,
+      "started_at": null
+    },
+    "branch": null,
+    "components": [],
+    "created": "2026-12-11T17:13:54Z",
+    "epic": null,
+    "flow": "game-code",
+    "flowSummary": null,
+    "github": {
+      "blocked_by": [
+        {
+          "key": "GH-821",
+          "state": "closed"
+        }
+      ],
+      "number": 947,
+      "repo": "Litybe/PixelHood",
+      "state": "open",
+      "synced_at": "2026-12-11T17:23:08.251776600Z",
+      "url": "https://github.com/Litybe/PixelHood/issues/947"
+    },
+    "githubNumber": 947,
+    "key": "GH-947",
+    "labels": [
+      "enhancement",
+      "dev",
+      "aidp:ready"
+    ],
+    "milestone": null,
+    "phase": "dev",
+    "priority": "Medium",
+    "priority_rank": 3,
+    "route": "code",
+    "service": "PixelHood",
+    "source": "github",
+    "status": "todo",
+    "summary": "feat(audio): câbler les sons de télégraphe du Grand-duc [full-lite-hydrogen]",
+    "tags": [
+      "aidp/ticket",
+      "aidp/ticket/todo",
+      "service/PixelHood",
+      "source/github"
+    ],
+    "template": null,
+    "track": "standard",
+    "type": "Task",
+    "updated": "2026-12-11T17:23:13.601745900Z",
+    "url": "https://github.com/Litybe/PixelHood/issues/947"
+  }
+}

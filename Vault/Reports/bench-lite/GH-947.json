@@ -1,0 +1,52 @@
+{
+ "ticket": "GH-947",
+ "variante": "hydrogen",
+ "flow": "game-full-lite-hydrogen",
+ "pr": null,
+ "run_id_dev": "20261211-230502-8a3c",
+ "timeline_utc": [
+  {
+   "step": "worktree (reused)",
+   "start": "23:03:31",
+   "end": "23:04:49"
+  },
+  {
+   "step": "implement (executor) ",
+   "start": "23:04:52",
+   "end": "23:07:13",
+   "result": "failed reason=pipeline-failed 'pipeline run failed', outputs {}"
+  }
+ ],
+ "loop_turns": {
+  "ci": 0,
+  "test": 0,
+  "ready": 0,
+  "checks": 0,
+  "fix": 0,
+  "merge_review": 0,
+  "review_fix": 0
+ },
+ "verdicts": {
+  "dev": "failed at implement (no review_fix reached)"
+ },
+ "cost_runs": [
+  {
+   "runId": "20261211-230502-8a3c",
+   "costUsd": 0.0
+  },
+  {
+   "runId": "20261211-205720-0d3c",
+   "costUsd": 0.0
+  },
+  {
+   "runId": "20261211-202431-dec8",
+   "costUsd": 0.714
+  }
+ ],
+ "cost_usd_ticket_total": 0.714,
+ "final_status": "failed (implement), flow ended; ticket todo; W:/PixelHood clean main 1ab131e3",
+ "interruptions": [
+  "implement failed 2 min 20 s after start, cause not identified (no run log in Vault step dir; run summary CLI not used)"
+ ],
+ "note": "Run complet NON atteint: pas de test flow, pas de merge_review. Relance à décider par l'humain."
+}

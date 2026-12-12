@@ -14,7 +14,7 @@ refs:
 confidence: 0.9
 evidence: 1
 created: 2026-11-14T22:48:25Z
-updated: 2026-11-24T18:40:46Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Autorisation d'interaction Unity accordée en remote (GH-339 uniquement)

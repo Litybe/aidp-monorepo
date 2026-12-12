@@ -3,7 +3,7 @@ aidp: knowledge
 repo: PixelHood
 features: 0
 topics: 4
-updated: "2026-12-07T11:53:02"
+updated: "2026-12-11T23:07:12"
 tags: [aidp/knowledge, aidp/repo/PixelHood]
 ---
 

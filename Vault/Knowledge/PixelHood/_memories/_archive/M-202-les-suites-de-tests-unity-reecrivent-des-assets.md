@@ -17,7 +17,7 @@ refs:
 confidence: 0.75
 evidence: 1
 created: 2026-11-25T10:54:44Z
-updated: 2026-11-25T10:54:44Z
+updated: 2026-12-09T22:10:54Z
 ---
 
 # Les suites de tests Unity réécrivent des assets suivis par git
