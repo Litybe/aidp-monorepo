@@ -5,6 +5,7 @@ use crate::model::{
     StepStatus, CI_BLOCK, CI_STEP_PREFIX, PUBLISH_BLOCK, PUBLISH_STEP_PREFIX,
 };
 use crate::models::constants::entry::FORCED_DETAIL_PREFIX;
+use crate::models::constants::failure::FAILURE_REASON_OUTPUT;
 use crate::models::constants::human::{
     HUMAN_GATE_SKIP_REFUSAL, NOT_ACTIONABLE_DETAIL, NOT_CURRENT_DETAIL, REJECTED_DETAIL,
     REJECTED_SKIP_REFUSAL,
@@ -838,11 +839,13 @@ impl Run<'_> {
         )?;
         match run_status {
             PipelineRunStatus::Done => self.finish_ok(outputs),
-            PipelineRunStatus::Failed => self.fail_current(
-                StepStatus::Failed,
-                StepReason::PipelineFailed,
-                format!("pipeline run {}", run_status.as_str()),
-            ),
+            PipelineRunStatus::Failed => {
+                let detail = match outputs.get(FAILURE_REASON_OUTPUT).and_then(Value::as_str) {
+                    Some(reason) => format!("pipeline run failed: {reason}"),
+                    None => format!("pipeline run {}", run_status.as_str()),
+                };
+                self.fail_current(StepStatus::Failed, StepReason::PipelineFailed, detail)
+            }
             _ => self.fail_current(
                 StepStatus::Escalated,
                 StepReason::RunStatus,

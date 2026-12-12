@@ -294,3 +294,11 @@ fn the_working_method_is_never_injected() {
         Some(PERSONA)
     );
 }
+
+#[test]
+fn the_silence_threshold_is_two_hours() {
+    assert_eq!(
+        crate::models::constants::hermes_launch::INACTIVITY_TIMEOUT,
+        std::time::Duration::from_secs(7200)
+    );
+}
