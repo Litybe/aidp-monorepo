@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal: the shell displays Studio and exposes desk_info.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
