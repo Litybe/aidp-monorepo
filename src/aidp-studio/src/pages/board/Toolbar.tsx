@@ -7,7 +7,7 @@ import { NewRunButton } from '../../components/run/LaunchButtons'
 import { isKind, type Kind } from './columns'
 
 /** Global board actions: Sync GitHub, dispatcher pause/resume, and « Nouveau run » on request. */
-export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
+export function Toolbar({ withNewRun = false, showDispatcher = true }: { withNewRun?: boolean; showDispatcher?: boolean }) {
   const paused = useDispatcherPaused()
   const sync = useApiAction(() => apiPost(routes.ticketsSync))
   const dispatcher = useApiAction((verb: 'pause' | 'resume') => apiPost(routes.dispatcher(verb), verb === 'pause' ? { paused: true } : undefined))
@@ -21,7 +21,7 @@ export function Toolbar({ withNewRun = false }: { withNewRun?: boolean }) {
         tone={paused ? 'primary' : 'neutral'}
         onRun={() => dispatcher.run(paused ? 'resume' : 'pause')}
       />
-      <DispatcherIndicator onClick={() => dispatcher.run(paused ? 'resume' : 'pause')} />
+      {showDispatcher ? <DispatcherIndicator onClick={() => dispatcher.run(paused ? 'resume' : 'pause')} /> : null}
       <ActionButton label="Lancer un passage" icon="refresh" onRun={() => tick.run()} />
       {withNewRun ? <NewRunButton /> : null}
       <FeedbackLine feedback={sync.feedback} />
