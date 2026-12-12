@@ -37,7 +37,6 @@ fn project_kind_resolves_to_the_project_path() {
         &OsProcessRunner,
         &request(WorkspaceKind::Project),
         &project(dir.path()),
-        &[],
         None,
     )
     .unwrap();
@@ -46,22 +45,11 @@ fn project_kind_resolves_to_the_project_path() {
 }
 
 #[test]
-fn path_outside_roots_is_forbidden() {
-    let root = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let error = check_path_allowed(other.path().to_str().unwrap(), &[root.path().to_path_buf()])
-        .unwrap_err();
-    assert_eq!(error.status, ApiStatus::Forbidden);
-    assert_eq!(error.status.status(), 403);
-}
-
-#[test]
-fn path_inside_roots_is_canonicalized() {
+fn existing_path_is_canonicalized() {
     let root = tempfile::tempdir().unwrap();
     let inner = root.path().join("inner");
     std::fs::create_dir_all(&inner).unwrap();
-    let resolved =
-        check_path_allowed(inner.to_str().unwrap(), &[root.path().to_path_buf()]).unwrap();
+    let resolved = check_path(inner.to_str().unwrap()).unwrap();
     assert_eq!(
         resolved,
         aidp_state::plain_path(&std::fs::canonicalize(&inner).unwrap())
@@ -69,62 +57,37 @@ fn path_inside_roots_is_canonicalized() {
 }
 
 #[test]
-fn traversal_out_of_a_root_is_forbidden() {
+fn parent_traversal_is_forbidden() {
     let root = tempfile::tempdir().unwrap();
     let inner = root.path().join("inner");
     std::fs::create_dir_all(&inner).unwrap();
     let sneaky = format!("{}/../", inner.display());
-    let error = check_path_allowed(&sneaky, std::slice::from_ref(&inner)).unwrap_err();
-    assert_eq!(error.status, ApiStatus::Forbidden);
-}
-
-#[test]
-fn sibling_with_common_string_prefix_is_not_inside() {
-    let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("work");
-    let sibling = base.path().join("work-other");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::create_dir_all(&sibling).unwrap();
-    let error = check_path_allowed(sibling.to_str().unwrap(), &[root]).unwrap_err();
+    let error = check_path(&sneaky).unwrap_err();
     assert_eq!(error.status, ApiStatus::Forbidden);
 }
 
 #[test]
 fn relative_or_missing_path_is_a_bad_request() {
     let root = tempfile::tempdir().unwrap();
-    let roots = [root.path().to_path_buf()];
     assert_eq!(
-        check_path_allowed("relative/dir", &roots)
-            .unwrap_err()
-            .status,
+        check_path("relative/dir").unwrap_err().status,
         ApiStatus::BadRequest
     );
     let missing = root.path().join("missing");
     assert_eq!(
-        check_path_allowed(missing.to_str().unwrap(), &roots)
-            .unwrap_err()
-            .status,
+        check_path(missing.to_str().unwrap()).unwrap_err().status,
         ApiStatus::BadRequest
     );
 }
 
 #[test]
-fn env_roots_replace_the_vault_and_keep_the_projects() {
-    let first = PathBuf::from("a");
-    let second = PathBuf::from("b");
-    let joined = std::env::join_paths([&first, &second]).unwrap();
-    let from_env = allowed_roots(Some(joined), &[PathBuf::from("p")], Some(Path::new("v")));
-    assert_eq!(from_env, vec![first, second, PathBuf::from("p")]);
-}
-
-#[test]
-fn default_roots_are_projects_vault_and_worktrees_root() {
+fn image_base_roots_are_projects_vault_and_worktrees_root() {
     let worktrees = tempfile::tempdir().unwrap();
     let _env = aidp_testkit::EnvGuard::set(
         aidp_core::vault::WORKTREE_ROOT_ENV_VAR,
         &worktrees.path().to_string_lossy(),
     );
-    let defaults = allowed_roots(None, &[PathBuf::from("p")], Some(Path::new("v")));
+    let defaults = image_base_roots(&[PathBuf::from("p")], Some(Path::new("v")));
     assert_eq!(
         defaults,
         vec![
@@ -133,8 +96,6 @@ fn default_roots_are_projects_vault_and_worktrees_root() {
             worktrees.path().to_path_buf()
         ]
     );
-    let empty = allowed_roots(Some(OsString::new()), &[PathBuf::from("p")], None);
-    assert_eq!(empty, vec![PathBuf::from("p")]);
 }
 
 #[test]
@@ -147,7 +108,6 @@ fn missing_ticket_worktree_is_a_conflict() {
         &OsProcessRunner,
         &ticket,
         &project(dir.path()),
-        &[],
         Some(vault.path()),
     )
     .unwrap_err();
@@ -161,7 +121,7 @@ fn scratch_without_vault_is_a_config_error() {
     let mut scratch = request(WorkspaceKind::Scratch);
     scratch.name = Some("ok-name".to_string());
     let error =
-        resolve_workspace(&OsProcessRunner, &scratch, &project(dir.path()), &[], None).unwrap_err();
+        resolve_workspace(&OsProcessRunner, &scratch, &project(dir.path()), None).unwrap_err();
     assert_eq!(error.status, ApiStatus::Config);
 }
 
@@ -175,7 +135,6 @@ fn scratch_with_invalid_name_is_a_bad_request() {
         &OsProcessRunner,
         &scratch,
         &project(dir.path()),
-        &[],
         Some(vault.path()),
     )
     .unwrap_err();

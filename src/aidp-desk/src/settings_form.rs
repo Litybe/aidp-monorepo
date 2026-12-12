@@ -150,7 +150,6 @@ pub const PERMISSION_MODES: [(&str, &str); 4] = [
 /// Keys of `env` / `restart` / issues for each field.
 pub const K_VAULT: &str = "vault";
 pub const K_CLONE_ROOT: &str = "clone_root";
-pub const K_ROOTS: &str = "daemon.allowed_roots";
 pub const K_ORIGINS: &str = "daemon.allowed_origins";
 pub const K_CHAIN: &str = "daemon.max_chain_depth";
 pub const K_UTIL: &str = "daemon.automation_max_utilization";
@@ -163,7 +162,6 @@ pub const K_PERM: &str = "sessions.default_permission_mode";
 pub struct GeneralDraft {
     pub vault: String,
     pub clone_root: String,
-    pub allowed_roots: Vec<String>,
     pub allowed_origins: Vec<String>,
     pub max_chain_depth: Option<u32>,
     /// Percent (the daemon stores 0.1..=1.0).
@@ -205,7 +203,6 @@ impl GeneralDraft {
         GeneralDraft {
             vault: str_at(v, &["vault"]),
             clone_root: str_at(v, &["clone_root"]),
-            allowed_roots: strs_at(v, &["daemon", "allowed_roots"]),
             allowed_origins: strs_at(v, &["daemon", "allowed_origins"]),
             max_chain_depth: u32_at(v, &["daemon", "max_chain_depth"]),
             max_utilization_pct: at(v, &["daemon", "automation_max_utilization"])
@@ -255,9 +252,6 @@ pub fn general_put_body(base: &GeneralDraft, draft: &GeneralDraft) -> Option<Val
     }
     put!(root, "vault", vault, |s: &String| text(s));
     put!(root, "clone_root", clone_root, |s: &String| text(s));
-    put!(daemon, "allowed_roots", allowed_roots, |l: &Vec<String>| {
-        list(l)
-    });
     put!(daemon, "allowed_origins", allowed_origins, |l: &Vec<
         String,
     >| list(l));

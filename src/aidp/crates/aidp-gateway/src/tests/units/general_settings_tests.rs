@@ -1,5 +1,4 @@
 use super::*;
-use crate::workspace_resolver::allowed_roots;
 use aidp_testkit::TempWorkspace;
 
 fn no_env(_: &str) -> Option<String> {
@@ -15,11 +14,11 @@ fn abs(name: &str) -> String {
 
 #[test]
 fn get_reports_values_effective_env_defaults_and_restart() {
-    let doc = json!({ "vault": abs("v"), "daemon": { "max_chain_depth": 5 }, "other": 1 });
+    let doc = json!({ "vault": abs("v"), "daemon": { "max_chain_depth": 5, "allowed_roots": ["D:/legacy"] }, "other": 1 });
     let env = |name: &str| (name == ENV_MAX_CHAIN_DEPTH).then(|| "8".to_string());
     let reply = view(&doc, &env);
     assert_eq!(reply["values"]["daemon"]["max_chain_depth"], 5);
-    assert_eq!(reply["values"]["daemon"]["allowed_roots"], Value::Null);
+    assert!(reply["values"]["daemon"].get("allowed_roots").is_none());
     assert_eq!(reply["effective"]["daemon"]["max_chain_depth"], 8);
     assert_eq!(reply["effective"]["sessions"]["max_parallel"], 3);
     assert_eq!(reply["env"][KEY_MAX_CHAIN_DEPTH], ENV_MAX_CHAIN_DEPTH);
@@ -91,7 +90,7 @@ fn put_refuses_bad_values_with_issues_and_writes_nothing() {
 
 #[test]
 fn call_sites_read_the_config_and_the_env_wins() {
-    let doc = json!({ "daemon": { "allowed_roots": [abs("r1"), abs("r2")], "max_chain_depth": 6,
+    let doc = json!({ "daemon": { "max_chain_depth": 6,
         "automation_max_utilization": 0.4, "allowed_origins": ["http://o"] },
         "sessions": { "auto_close": true, "max_parallel": 5 } });
     assert_eq!(max_chain_depth(&doc), Some(6));
@@ -104,13 +103,4 @@ fn call_sites_read_the_config_and_the_env_wins() {
         max_chain_depth(&json!({ "daemon": { "max_chain_depth": 50 } })),
         None
     );
-    let roots = allowed_roots(allowed_roots_joined(&doc), &[], None);
-    assert_eq!(roots.len(), 2);
-    let env = std::ffi::OsString::from(abs("env"));
-    let roots = allowed_roots(Some(env.clone()), &[], None);
-    assert_eq!(roots.len(), 1);
-    let project = std::path::PathBuf::from(abs("project"));
-    let roots = allowed_roots(Some(env), std::slice::from_ref(&project), None);
-    assert_eq!(roots.len(), 2);
-    assert!(roots.contains(&project));
 }

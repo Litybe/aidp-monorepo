@@ -20,7 +20,6 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Clone, Copy)]
 enum Kind {
     Path,
-    PathList,
     OriginList,
     Int((u64, u64)),
     Float((f64, f64)),
@@ -29,10 +28,9 @@ enum Kind {
 }
 
 /// Every key: dotted name, the env variable that overrides it, its kind.
-const FIELDS: [(&str, Option<&str>, Kind); 9] = [
+const FIELDS: [(&str, Option<&str>, Kind); 8] = [
     (KEY_VAULT, Some(ENV_VAULT), Kind::Path),
     (KEY_CLONE_ROOT, None, Kind::Path),
-    (KEY_ALLOWED_ROOTS, Some(ENV_ALLOWED_ROOTS), Kind::PathList),
     (
         KEY_ALLOWED_ORIGINS,
         Some(ENV_ALLOWED_ORIGINS),
@@ -68,7 +66,7 @@ fn default_of(key: &str) -> Value {
         KEY_AUTOMATION_MAX_UTILIZATION => json!(DEFAULT_MAX_UTILIZATION),
         KEY_MAX_PARALLEL => json!(DEFAULT_MAX_PARALLEL),
         KEY_PERMISSION_MODE => json!(DEFAULT_PERMISSION_MODE),
-        KEY_ALLOWED_ROOTS | KEY_ALLOWED_ORIGINS => json!([]),
+        KEY_ALLOWED_ORIGINS => json!([]),
         _ => Value::Null,
     }
 }
@@ -128,8 +126,6 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
         _ if value.is_null() => Ok(()),
         Kind::Path if text_ok(value, true) => Ok(()),
         Kind::Path => Err(MESSAGE_ABSOLUTE_PATH.into()),
-        Kind::PathList if list_ok(true) => Ok(()),
-        Kind::PathList => Err(MESSAGE_PATH_LIST.into()),
         Kind::OriginList if list_ok(false) => Ok(()),
         Kind::OriginList => Err(MESSAGE_ORIGIN_LIST.into()),
         Kind::Int((low, high)) if value.as_u64().is_some_and(|n| (low..=high).contains(&n)) => {
@@ -156,9 +152,6 @@ fn valid(kind: Kind, value: &Value) -> Result<(), String> {
 fn from_env(kind: Kind, raw: &str) -> Option<Value> {
     match kind {
         Kind::Path | Kind::Mode => Some(json!(raw)),
-        Kind::PathList => Some(json!(std::env::split_paths(raw)
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect::<Vec<_>>())),
         Kind::OriginList => Some(json!(raw
             .split(',')
             .map(str::trim)
@@ -335,14 +328,6 @@ fn strings(document: &Value, key: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// `daemon.allowed_roots` as one `;`/`:`-joined value, shaped like `AIDP_ALLOWED_ROOTS`.
-pub fn allowed_roots_joined(document: &Value) -> Option<std::ffi::OsString> {
-    let roots = strings(document, KEY_ALLOWED_ROOTS);
-    (!roots.is_empty())
-        .then(|| std::env::join_paths(roots).ok())
-        .flatten()
 }
 
 pub fn allowed_origins(document: &Value) -> Vec<String> {

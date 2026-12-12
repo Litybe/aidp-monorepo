@@ -155,7 +155,7 @@ describe('Réglages: Projets', () => {
     expect(await screen.findByText('chemin introuvable')).toBeInTheDocument()
   })
 
-  it('saves vault and allowed roots through the general endpoint', async () => {
+  it('saves the vault through the general endpoint', async () => {
     const calls = mockApi({
       'GET /projects': { body: [] },
       'GET /settings/general': { body: { ...GENERAL, values: { vault: 'D:/V' }, effective: { vault: 'D:/V' }, env: {} } },
@@ -165,9 +165,8 @@ describe('Réglages: Projets', () => {
     const vault = await screen.findByLabelText(/Vault \(dossier/)
     expect(vault).toHaveValue('D:/V')
     fireEvent.change(vault, { target: { value: '' } })
-    await userEvent.type(screen.getByLabelText('Ajouter (Dossiers autorisés)'), 'D:/A{Enter}')
     await userEvent.click(save())
-    await waitFor(() => expect(puts(calls)).toEqual([{ vault: null, daemon: { allowed_roots: ['D:/A'] } }]))
+    await waitFor(() => expect(puts(calls)).toEqual([{ vault: null }]))
   })
 })
 

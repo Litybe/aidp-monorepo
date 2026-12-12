@@ -7,7 +7,6 @@ export interface GeneralValues {
   vault?: string | null
   clone_root?: string | null
   daemon?: {
-    allowed_roots?: string[] | null
     allowed_origins?: string[] | null
     max_chain_depth?: number | null
     automation_max_utilization?: number | null

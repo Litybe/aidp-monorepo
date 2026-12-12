@@ -12,7 +12,7 @@ import { BTN, ChipInput, Errors, FIELD } from './providersParts'
 import { useGeneral, useSaveGeneral } from './queries'
 import { Field, Group, ReadOnlyRow, SectionFooter, SectionShell, useReportDirty } from './settingsParts'
 
-const KEYS: readonly GeneralKey[] = ['vault', 'clone_root', 'daemon.allowed_roots']
+const KEYS: readonly GeneralKey[] = ['vault', 'clone_root']
 
 const selectDaemon = (status: GatewayStatus) => ({
   vault: status.vault,
@@ -40,7 +40,6 @@ function PathsForm({ settings }: { settings: GeneralSettings }) {
       onChange={(event) => form.set(key, event.target.value.trim() === '' ? null : event.target.value)}
     />
   )
-  const roots = (form.shown('daemon.allowed_roots') as string[] | null) ?? []
   function submit(event: FormEvent) {
     event.preventDefault()
     if (form.patch) save.mutate(form.patch)
@@ -53,9 +52,6 @@ function PathsForm({ settings }: { settings: GeneralSettings }) {
         </Field>
         <Field label="Dossier des clones" help="Où sont clonés les dépôts GitHub ajoutés depuis l’application." htmlFor="clone_root" {...field('clone_root')}>
           {text('clone_root')}
-        </Field>
-        <Field label="Dossiers autorisés" help="Racines que le daemon peut lire et modifier. Vide : les projets et le vault uniquement." {...field('daemon.allowed_roots')}>
-          <ChipInput label="Dossiers autorisés" value={roots} disabled={settings.env['daemon.allowed_roots'] !== undefined} placeholder="D:/projets" onChange={(list) => form.set('daemon.allowed_roots', list.length > 0 ? list : null)} />
         </Field>
       </Group>
       <SectionFooter dirty={form.dirty} pending={save.isPending} error={save.error} saved={save.data} reload={save.data?.reloadRequired === true} onCancel={form.cancel} />

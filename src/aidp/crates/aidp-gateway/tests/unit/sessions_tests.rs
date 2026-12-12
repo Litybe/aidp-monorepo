@@ -1243,7 +1243,7 @@ fn an_explicit_workspace_on_a_project_test_checkout_is_accepted() {
     let (_workspace, manager, project, checkout, _) = checkout_roots_fixture("gw-checkout-ok");
     let resolved = manager
         .resolve_requested_workspace(&path_workspace(&checkout), &project)
-        .expect("test checkout is an allowed root");
+        .expect("test checkout is accepted");
     assert_eq!(
         resolved.workspace.path,
         aidp_state::plain_path(&checkout.canonicalize().expect("canonical checkout"))
@@ -1251,14 +1251,15 @@ fn an_explicit_workspace_on_a_project_test_checkout_is_accepted() {
 }
 
 #[test]
-fn an_explicit_workspace_on_an_unrelated_path_is_still_refused() {
+fn an_explicit_workspace_on_an_unrelated_path_is_accepted() {
     let (_workspace, manager, project, _, unrelated) = checkout_roots_fixture("gw-checkout-no");
-    let error = manager
+    let resolved = manager
         .resolve_requested_workspace(&path_workspace(&unrelated), &project)
-        .err()
-        .expect("unrelated path must be refused");
-    let refusal = error.downcast_ref::<ApiRefusal>().expect("typed refusal");
-    assert_eq!(refusal.status, crate::models::enums::ApiStatus::Forbidden);
+        .expect("any existing directory is accepted");
+    assert_eq!(
+        resolved.workspace.path,
+        aidp_state::plain_path(&unrelated.canonicalize().expect("canonical dir"))
+    );
 }
 
 #[test]
