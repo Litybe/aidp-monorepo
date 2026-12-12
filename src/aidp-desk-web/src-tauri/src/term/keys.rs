@@ -13,8 +13,8 @@ pub struct KeyEv {
 }
 
 pub fn key_bytes(k: &KeyEv, app: bool) -> Option<Vec<u8>> {
+    let m = 1 + k.shift as u8 + 2 * k.alt as u8 + 4 * k.ctrl as u8;
     let csi = |c: char| -> Vec<u8> {
-        let m = 1 + k.shift as u8 + 2 * k.alt as u8 + 4 * k.ctrl as u8;
         if m > 1 {
             format!("\x1b[1;{m}{c}").into_bytes()
         } else if app {
@@ -23,9 +23,20 @@ pub fn key_bytes(k: &KeyEv, app: bool) -> Option<Vec<u8>> {
             format!("\x1b[{c}").into_bytes()
         }
     };
+    // F1-F4: SS3 alone, CSI 1;m with modifiers.
+    let ss3 = |c: char| -> Vec<u8> {
+        if m > 1 {
+            format!("\x1b[1;{m}{c}").into_bytes()
+        } else {
+            format!("\x1bO{c}").into_bytes()
+        }
+    };
     let tilde = |n: u8| format!("\x1b[{n}~").into_bytes();
     Some(match k.key.as_str() {
+        "Enter" if k.shift || k.alt => b"\x1b\r".to_vec(),
         "Enter" => b"\r".to_vec(),
+        "Backspace" if k.alt => b"\x1b\x7f".to_vec(),
+        "Backspace" if k.ctrl => vec![0x17],
         "Backspace" => vec![0x7f],
         "Tab" if k.shift => b"\x1b[Z".to_vec(),
         "Tab" => b"\t".to_vec(),
@@ -40,10 +51,10 @@ pub fn key_bytes(k: &KeyEv, app: bool) -> Option<Vec<u8>> {
         "PageDown" => tilde(6),
         "Insert" => tilde(2),
         "Delete" => tilde(3),
-        "F1" => b"\x1bOP".to_vec(),
-        "F2" => b"\x1bOQ".to_vec(),
-        "F3" => b"\x1bOR".to_vec(),
-        "F4" => b"\x1bOS".to_vec(),
+        "F1" => ss3('P'),
+        "F2" => ss3('Q'),
+        "F3" => ss3('R'),
+        "F4" => ss3('S'),
         "F5" => tilde(15),
         "F6" => tilde(17),
         "F7" => tilde(18),
@@ -64,6 +75,7 @@ pub fn key_bytes(k: &KeyEv, app: bool) -> Option<Vec<u8>> {
                     '\\' => vec![0x1c],
                     ']' => vec![0x1d],
                     ' ' | '@' => vec![0],
+                    '-' | '/' => vec![0x1f],
                     _ => return None,
                 }
             } else {
@@ -107,5 +119,14 @@ mod tests {
             Some(b"\x1b[Z".to_vec())
         );
         assert_eq!(key_bytes(&n("Shift"), false), None);
+        let enter = |c, a, s| key_bytes(&k("Enter", c, a, s), false);
+        assert_eq!(enter(false, false, true), Some(b"\x1b\r".to_vec()));
+        assert_eq!(enter(false, true, false), Some(b"\x1b\r".to_vec()));
+        assert_eq!(key_bytes(&k("Backspace", false, true, false), false), Some(b"\x1b\x7f".to_vec()));
+        assert_eq!(key_bytes(&k("Backspace", true, false, false), false), Some(vec![0x17]));
+        assert_eq!(key_bytes(&n("F1"), false), Some(b"\x1bOP".to_vec()));
+        assert_eq!(key_bytes(&k("F2", true, false, false), false), Some(b"\x1b[1;5Q".to_vec()));
+        assert_eq!(key_bytes(&k("-", true, false, false), false), Some(vec![0x1f]));
+        assert_eq!(key_bytes(&k("/", true, false, false), false), Some(vec![0x1f]));
     }
 }

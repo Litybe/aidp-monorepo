@@ -33,6 +33,10 @@ impl Api {
 
     /// JSON call; an empty answer is `Null`. Errors are readable strings.
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        // ureq is built without TLS: say so instead of a bare "daemon injoignable".
+        if self.base.starts_with("https://") {
+            return Err("https non pris en charge par le Desk : utiliser http:// dans aidp-desk.json".into());
+        }
         let r = self
             .req(&self.agent, method, path)
             .set("Accept", "application/json");
@@ -63,13 +67,26 @@ impl Api {
         }
     }
 
-    pub fn open_stream(&self, path: &str) -> Result<Box<dyn Read + Send>, String> {
+    pub fn open_stream(&self, path: &str) -> Result<Box<dyn Read + Send>, StreamErr> {
+        if self.base.starts_with("https://") {
+            return Err(StreamErr::Fatal);
+        }
         self.req(&self.stream_agent, "GET", path)
             .set("Accept", "text/event-stream")
             .call()
             .map(|r| Box::new(r.into_reader()) as Box<dyn Read + Send>)
-            .map_err(|e| e.to_string())
+            .map_err(|e| match e {
+                ureq::Error::Status(404 | 410, _) => StreamErr::Fatal,
+                _ => StreamErr::Retry,
+            })
     }
+}
+
+/// Why a stream did not open: `Fatal` (terminal gone, https unsupported) ends the reader, `Retry` reconnects.
+#[derive(Debug, PartialEq)]
+pub enum StreamErr {
+    Fatal,
+    Retry,
 }
 
 /// Line-by-line SSE parser (`data:` lines only; a blank line ends an event).
