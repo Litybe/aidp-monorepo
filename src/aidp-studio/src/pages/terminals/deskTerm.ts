@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { getToken } from '../../api/auth'
+import { tauri, type Channel } from '../../desk/native'
 
 /** Frames pushed by the Desk shell (`src-tauri/src/term`): visible lines as styled runs. */
 export interface Run {
@@ -18,6 +19,8 @@ export interface Frame {
   title: string | null
   exit: number | null
   dead: boolean
+  /** A selection exists (Ctrl+C copies it instead of sending ^C). */
+  selected: boolean
 }
 export interface KeyEv {
   key: string
@@ -64,12 +67,23 @@ export type KeyAction =
   | { kind: 'paste' }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'Dead', 'Process', 'Unidentified'])
+/** Named keys the shell turns into bytes (`term/keys.rs`); the others keep their browser behaviour. */
+const NAMED_KEYS = new Set(['Enter', 'Backspace', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete', ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`)])
+const CTRL_CHARS = /^[a-z[\\\] @\-/]$/i
+
+/** Mirror of the shell's key table: false when a key press maps to no bytes (so it is not swallowed). */
+function isMapped(e: { key: string; ctrlKey: boolean; altKey: boolean }): boolean {
+  if ([...e.key].length > 1) return NAMED_KEYS.has(e.key)
+  if (e.altKey) return !e.ctrlKey
+  return e.ctrlKey && CTRL_CHARS.test(e.key)
+}
 
 export function keyAction(e: { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean; altGraph?: boolean }): KeyAction | null {
   if (MODIFIER_KEYS.has(e.key) || e.metaKey) return null
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') return { kind: 'copy' }
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v') return { kind: 'paste' }
   if ([...e.key].length === 1 && ((!e.ctrlKey && !e.altKey) || e.altGraph)) return { kind: 'text', data: e.key }
+  if (!isMapped(e)) return null
   return { kind: 'key', key: { key: e.key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey } }
 }
 
@@ -88,14 +102,7 @@ export function runStyle(run: Run): CSSProperties {
 
 // ---------- Tauri bindings ----------
 
-interface Channel<T> {
-  onmessage: (message: T) => void
-}
-interface TauriCore {
-  invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
-  Channel: new <T>() => Channel<T>
-}
-const core = (): TauriCore | undefined => (window as unknown as { __TAURI__?: { core?: TauriCore } }).__TAURI__?.core
+const core = () => tauri()?.core
 
 export const termAvailable = () => core() !== undefined
 
@@ -120,6 +127,8 @@ let state: DeskState = { tabs: [], active: null, layout: readLayout() }
 const stateSubs = new Set<() => void>()
 const frames = new Map<number, Frame>()
 const frameSubs = new Map<number, Set<() => void>>()
+/** Ids of closed terminals: frames still in flight for them are dropped. */
+const closed = new Set<number>()
 /** Remote terminals attached once whoever asks: `refs` counts the components holding it. */
 const attached = new Map<string, { id: Promise<number>; refs: number; pinned: boolean }>()
 
@@ -160,6 +169,7 @@ function frameChannel(): { channel: Channel<Frame>; bind: (id: number) => void }
   let id = 0
   let early: Frame | null = null
   const push = (frame: Frame) => {
+    if (closed.has(id)) return
     frames.set(id, frame)
     for (const l of frameSubs.get(id) ?? []) l()
   }
@@ -244,7 +254,9 @@ export async function closeTab(id: number, kill = false): Promise<void> {
   if (tab?.remoteId) attached.delete(tab.remoteId)
   const tabs = state.tabs.filter((t) => t.id !== id)
   const active = state.active === id ? (tabs[Math.max(0, state.tabs.findIndex((t) => t.id === id) - 1)]?.id ?? null) : state.active
+  closed.add(id)
   frames.delete(id)
+  frameSubs.delete(id)
   setState({ tabs, active })
   await term('term_close', { id, kill })
 }

@@ -18,6 +18,15 @@ describe('keyAction', () => {
     expect(key('a', { metaKey: true })).toBeNull()
   })
 
+  it('leaves keys the shell cannot map to the browser', () => {
+    expect(key('F13')).toBeNull()
+    expect(key('9', { ctrlKey: true })).toBeNull()
+    expect(key('ContextMenu')).toBeNull()
+    expect(key('F2', { ctrlKey: true })).toEqual({ kind: 'key', key: { key: 'F2', ctrl: true, alt: false, shift: false } })
+    expect(key('-', { ctrlKey: true })).toEqual({ kind: 'key', key: { key: '-', ctrl: true, alt: false, shift: false } })
+    expect(key('Backspace', { altKey: true })).toEqual({ kind: 'key', key: { key: 'Backspace', ctrl: false, alt: true, shift: false } })
+  })
+
   it('maps Ctrl+Shift+C/V to copy and paste', () => {
     expect(key('C', { ctrlKey: true, shiftKey: true })).toEqual({ kind: 'copy' })
     expect(key('V', { ctrlKey: true, shiftKey: true })).toEqual({ kind: 'paste' })

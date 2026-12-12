@@ -1,23 +1,29 @@
-import { IS_DESK } from '../api/base'
-
 /** Desk native functions (Tauri shell, `window.__TAURI__`). Everything is a no-op outside the Desk build. */
-interface Tauri {
-  core?: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
+export interface Channel<T> {
+  onmessage: (message: T) => void
+}
+export interface Tauri {
+  core?: {
+    invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
+    Channel: new <T>() => Channel<T>
+  }
   event?: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }
   window?: { getCurrentWindow(): { setTitle(title: string): Promise<void> } }
 }
-const tauri = (): Tauri | undefined => (IS_DESK ? (window as unknown as { __TAURI__?: Tauri }).__TAURI__ : undefined)
+/** The one typed access to the shell's global API; undefined outside the Desk build. (No import of `api/base`: it uses this.) */
+export const tauri = (): Tauri | undefined => (import.meta.env.MODE === 'desk' ? (window as unknown as { __TAURI__?: Tauri }).__TAURI__ : undefined)
 
 export const nativeAvailable = (): boolean => tauri()?.core !== undefined
 
-/** `http(s)://` only: anything else (file:, javascript:) never reaches the system. */
-export const isExternalUrl = (href: string): boolean => /^https?:\/\//i.test(href)
+/** http(s) (also protocol-relative `//host`) and `mailto:` only: anything else (file:, javascript:) never reaches the system. */
+export const isExternalUrl = (href: string): boolean => /^((https?:)?\/\/|mailto:)/i.test(href.trim())
 
-/** Opens `url` in the system browser; false when it is not an http(s) URL or the shell is absent. */
+/** Opens `url` in the system browser; false when it is not an external URL or the shell is absent. */
 export async function openExternal(url: string): Promise<boolean> {
   const core = tauri()?.core
   if (!core || !isExternalUrl(url)) return false
-  await core.invoke('plugin:opener|open_url', { url })
+  const u = url.trim()
+  await core.invoke('plugin:opener|open_url', { url: u.startsWith('//') ? `https:${u}` : u })
   return true
 }
 
@@ -58,7 +64,7 @@ export function installDeskNative(): void {
     'click',
     (e) => {
       const link = e.target instanceof Element ? e.target.closest('a[href]') : null
-      const href = link?.getAttribute('href') ?? ''
+      const href = (link?.getAttribute('href') ?? '').trim()
       if (!link || !isExternalUrl(href)) return
       e.preventDefault()
       void openExternal(href)
