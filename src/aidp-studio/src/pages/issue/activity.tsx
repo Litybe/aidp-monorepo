@@ -82,11 +82,11 @@ export function HeaderLiveness({ activity }: { activity: Activity }) {
 const FOLLOW_SLACK_PX = 24
 
 const LINE_STYLE = {
-  user: 'text-sky-300',
+  user: 'text-ink-soft',
   text: 'text-ink',
   tool: 'text-accent',
-  question: 'text-amber-300',
-  result: 'text-emerald-300',
+  question: 'text-accent',
+  result: 'text-ok',
   done: 'text-ink-faint',
   image: 'text-ink-faint',
 } as const
@@ -142,7 +142,7 @@ function ReplyBox({ sessionId }: { sessionId: string }) {
   const reply = useApiAction((body: unknown) => apiPost(routes.sessionReply(sessionId), body))
   return (
     <form
-      className="flex flex-wrap items-center gap-2 rounded-card border border-amber-900/60 bg-amber-950/30 p-3"
+      className="flex flex-wrap items-center gap-2 rounded-card border border-accent/50 bg-accent-soft p-3"
       onSubmit={(event) => {
         event.preventDefault()
         if (text.trim() !== '') {

@@ -96,7 +96,7 @@ function Sidebar({ flow, jobs, selected, onSelect }: { flow: FlowRun; jobs: read
               type="button"
               aria-current={job.id === selected ? 'true' : undefined}
               onClick={() => onSelect(job.id)}
-              className={`flex min-h-9 w-full items-center gap-2 border-l-2 px-3 py-1 text-left ${job.id === selected ? 'border-accent bg-raised text-ink' : 'border-transparent text-ink-soft hover:bg-raised'}`}
+              className={`flex min-h-9 w-full items-center gap-2 px-3 py-1 text-left ${job.id === selected ? 'bg-raised font-semibold text-ink' : 'text-ink-soft hover:bg-raised'}`}
             >
               <StatusIcon status={job.status} />
               <span className="min-w-0 flex-1 truncate">{job.phase}</span>
