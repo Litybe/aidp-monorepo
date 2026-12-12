@@ -35,7 +35,10 @@ impl Api {
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         // ureq is built without TLS: say so instead of a bare "daemon injoignable".
         if self.base.starts_with("https://") {
-            return Err("https non pris en charge par le Desk : utiliser http:// dans aidp-desk.json".into());
+            return Err(
+                "https non pris en charge par le Desk : utiliser http:// dans aidp-desk.json"
+                    .into(),
+            );
         }
         let r = self
             .req(&self.agent, method, path)

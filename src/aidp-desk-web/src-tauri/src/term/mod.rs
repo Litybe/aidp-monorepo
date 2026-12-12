@@ -160,7 +160,9 @@ impl Dirty {
 
     /// True once flagged (flag cleared); false after `timeout` without a flag.
     fn wait(&self, timeout: Duration) -> bool {
-        let Ok(g) = self.lock.lock() else { return false };
+        let Ok(g) = self.lock.lock() else {
+            return false;
+        };
         if !self.flag.load(Ordering::Acquire) {
             let _ = self.wake.wait_timeout(g, timeout);
         }
@@ -244,7 +246,10 @@ fn new_term(proxy: Proxy) -> Arc<FairMutex<Term<Proxy>>> {
     };
     Arc::new(FairMutex::new(Term::new(
         config,
-        &Dim { cols: 100, rows: 30 },
+        &Dim {
+            cols: 100,
+            rows: 30,
+        },
         proxy,
     )))
 }
@@ -584,7 +589,11 @@ impl Terms {
     /// Removes every terminal opened by window `owner`.
     fn take_owned(&self, owner: &str) -> Vec<Arc<Inst>> {
         let mut owners = self.owners.lock().unwrap();
-        let ids: Vec<u32> = owners.iter().filter(|(_, o)| o.as_str() == owner).map(|(id, _)| *id).collect();
+        let ids: Vec<u32> = owners
+            .iter()
+            .filter(|(_, o)| o.as_str() == owner)
+            .map(|(id, _)| *id)
+            .collect();
         let mut map = self.map.lock().unwrap();
         ids.iter()
             .filter_map(|id| {
@@ -717,7 +726,12 @@ pub async fn term_paste(terms: State<'_, Terms>, id: u32, text: String) -> Resul
 }
 
 #[tauri::command]
-pub async fn term_resize(terms: State<'_, Terms>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+pub async fn term_resize(
+    terms: State<'_, Terms>,
+    id: u32,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
     terms.get(id)?.resize(cols, rows);
     Ok(())
 }
@@ -758,9 +772,11 @@ pub async fn term_close(terms: State<'_, Terms>, id: u32, kill: bool) -> Result<
     if let Some(inst) = terms.remove(id) {
         inst.shutdown();
         if let (true, Some((rid, api))) = (kill, inst.remote.clone()) {
-            tauri::async_runtime::spawn_blocking(move || api.call("DELETE", &format!("/terminals/{rid}"), None))
-                .await
-                .map_err(|e| e.to_string())??;
+            tauri::async_runtime::spawn_blocking(move || {
+                api.call("DELETE", &format!("/terminals/{rid}"), None)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
         }
     }
     Ok(())
