@@ -3,7 +3,7 @@ import { ticketNumber } from '../../pages/board/columns'
 import { NAV_ITEMS, type NavItem } from '../nav'
 import type { IconName } from '../ui/Icon'
 
-export type PaletteAction = 'sync' | 'dispatcher' | 'new-run'
+export type PaletteAction = 'sync' | 'dispatcher' | 'new-run' | 'toggle-theme'
 
 export type PaletteItem =
   | { kind: 'page'; id: string; label: string; icon: IconName; hint: string; to: NavItem['to'] }
@@ -39,7 +39,7 @@ export function pageItems(): PaletteItem[] {
   }))
 }
 
-export function actionItems(dispatcherPaused: boolean): PaletteItem[] {
+export function actionItems(dispatcherPaused: boolean, theme: 'dark' | 'light' = 'dark'): PaletteItem[] {
   return [
     { kind: 'action', id: 'action:new-run', label: 'Nouveau run…', icon: 'play', hint: 'action', action: 'new-run' },
     { kind: 'action', id: 'action:sync', label: 'Synchroniser GitHub', icon: 'github', hint: 'action', action: 'sync' },
@@ -50,6 +50,14 @@ export function actionItems(dispatcherPaused: boolean): PaletteItem[] {
       icon: dispatcherPaused ? 'play' : 'pause',
       hint: 'action',
       action: 'dispatcher',
+    },
+    {
+      kind: 'action',
+      id: 'action:theme',
+      label: theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre',
+      icon: 'sparkles',
+      hint: 'thème',
+      action: 'toggle-theme',
     },
   ]
 }
@@ -76,8 +84,8 @@ export function ticketItems(tickets: readonly Ticket[], query: string): PaletteI
 }
 
 /** The list the palette shows for `query`: pages and actions filtered, then matching tickets. */
-export function buildItems(query: string, tickets: readonly Ticket[], dispatcherPaused: boolean): PaletteItem[] {
-  const fixed = [...pageItems(), ...actionItems(dispatcherPaused)]
+export function buildItems(query: string, tickets: readonly Ticket[], dispatcherPaused: boolean, theme: 'dark' | 'light' = 'dark'): PaletteItem[] {
+  const fixed = [...pageItems(), ...actionItems(dispatcherPaused, theme)]
   const trimmed = query.trim()
   const filtered = trimmed === '' ? fixed : fixed.filter((item) => matches(trimmed, item.label))
   return [...filtered, ...ticketItems(tickets, query)]
