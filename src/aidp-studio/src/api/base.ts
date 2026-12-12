@@ -34,7 +34,24 @@ export function setServerUrl(url: string): void {
 
 /** Every route goes through the same origin (the daemon, or the Vite proxy in dev); in android mode, through the stored daemon address. */
 export function apiBase(): string {
+  if (IS_DESK) return `${deskDaemonUrl}/api`
   return IS_ANDROID ? `${memory ?? getServerUrl() ?? ''}/api` : '/api'
+}
+
+/** Build mode `desk` (Tauri shell): the daemon address comes from the shell's `desk_info` command. */
+export const IS_DESK = import.meta.env.MODE === 'desk'
+let deskDaemonUrl = 'http://127.0.0.1:3001'
+
+/** Call once before the first request; keeps the default address outside the Tauri shell. */
+export async function initDeskBase(): Promise<void> {
+  if (!IS_DESK) return
+  try {
+    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke: (cmd: string) => Promise<{ daemonUrl: string }> } } }).__TAURI__
+    const info = await tauri?.core?.invoke('desk_info')
+    if (info?.daemonUrl) deskDaemonUrl = info.daemonUrl
+  } catch {
+    // Keep the default address.
+  }
 }
 
 export function hasServerUrl(): boolean {
