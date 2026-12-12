@@ -3705,7 +3705,7 @@ fn route(
                     .iter()
                     .map(|project| PathBuf::from(&project.path))
                     .collect();
-                let roots = crate::workspace_resolver::current_allowed_roots(
+                let roots = crate::workspace_resolver::image_base_roots(
                     &project_paths,
                     Some(&app.vault_root),
                 );

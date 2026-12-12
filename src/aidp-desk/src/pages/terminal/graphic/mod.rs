@@ -20,11 +20,6 @@ use net::{Msg, Net, Retry, SessionActivity, SessionGit, SessionPr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style::View;
 
-/// What the daemon says when a session workspace is not under an allowed root or registered project.
-const OUTSIDE_ROOTS: &str = "outside the allowed roots";
-const OUTSIDE_ROOTS_FR: &str =
-    "Ce dossier n'est pas autorisé par le daemon (racines autorisées / projets enregistrés).";
-
 /// Blocking native folder dialog, opened at `start` when it is a directory.
 pub fn pick_folder(start: &str) -> Option<String> {
     let mut dlg = rfd::FileDialog::new();
@@ -360,24 +355,9 @@ impl GraphicSession {
             .show_inside(ui, |ui| {
                 column(ui, |ui| {
                     if let Some((msg, _)) = &self.banner {
-                        let outside = msg.contains(OUTSIDE_ROOTS);
-                        let shown = if outside { OUTSIDE_ROOTS_FR } else { msg };
                         v.card(ui, v.red, v.card, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(v.ico(&format!("{} {shown}", ph::WARNING), v.red));
-                                if outside
-                                    && ui
-                                        .button(v.ico(
-                                            &format!("{} Choisir un dossier", ph::FOLDER_OPEN),
-                                            Color32::PLACEHOLDER,
-                                        ))
-                                        .clicked()
-                                {
-                                    if let Some(dir) = pick_folder(&self.start.cwd) {
-                                        self.start.cwd = dir;
-                                        retry = true;
-                                    }
-                                }
+                                ui.label(v.ico(&format!("{} {msg}", ph::WARNING), v.red));
                                 retry |= ui
                                     .button(v.ico(
                                         &format!("{} Réessayer", ph::ARROW_CLOCKWISE),

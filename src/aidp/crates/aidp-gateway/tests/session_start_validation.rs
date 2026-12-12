@@ -206,31 +206,6 @@ fn start_status(port: u16, body: Value) -> (u16, String) {
 }
 
 #[test]
-fn post_sessions_refuses_a_path_workspace_outside_the_allowed_roots() {
-    let (state_dir, handle, port) = boot_server();
-    let (id, _) = register_project(&state_dir, port);
-    let outside = TempWorkspace::new("gw-outside-root");
-
-    let (status, error) = start_status(
-        port,
-        workspace_body(
-            &id,
-            WorkspaceRequest {
-                kind: WorkspaceKind::Path,
-                ticket: None,
-                name: None,
-                path: Some(outside.path().to_string_lossy().into_owned()),
-            },
-        ),
-    );
-
-    assert_eq!(status, 403, "{error}");
-    assert!(error.contains("allowed roots"), "{error}");
-    assert_no_sessions(port, &id);
-    handle.stop();
-}
-
-#[test]
 fn post_sessions_answers_conflict_when_the_ticket_has_no_worktree() {
     let vault = TempWorkspace::new("gw-ticket-vault");
     let _vault_env = aidp_testkit::EnvGuard::set("AIDP_VAULT", vault.path().to_str().unwrap());

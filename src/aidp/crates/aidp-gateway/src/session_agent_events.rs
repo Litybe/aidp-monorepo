@@ -420,7 +420,7 @@ impl SessionManager {
             .iter()
             .map(|project| PathBuf::from(&project.path))
             .collect();
-        let allowed = crate::workspace_resolver::current_allowed_roots(&project_paths, None);
+        let allowed = crate::workspace_resolver::image_base_roots(&project_paths, None);
         let cwd = self
             .snapshot(id)
             .map(|record| record.cwd)

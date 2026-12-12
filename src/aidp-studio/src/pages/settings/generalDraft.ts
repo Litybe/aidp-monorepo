@@ -4,7 +4,6 @@ import type { GeneralPatch, GeneralSettings, GeneralValues } from '../../api/typ
 export type GeneralKey =
   | 'vault'
   | 'clone_root'
-  | 'daemon.allowed_roots'
   | 'daemon.allowed_origins'
   | 'daemon.max_chain_depth'
   | 'daemon.automation_max_utilization'

@@ -709,12 +709,10 @@ for the tasks of a `plan_tasks` stage. Without it, writing sessions stay seriali
 A session started with the `prompt` engine from the UI has `kind: "free"` in the session summary.
 
 Errors: `400` for a missing ticket/name/path, an invalid scratch name, a relative or missing path;
-`403` for a path containing `..` or outside the allowed roots; `409` for a ticket with no worktree or a
+`403` for a path containing `..`; `409` for a ticket with no worktree or a
 branch checked out elsewhere; `503` when ticket or scratch is requested with no vault.
 
-**`AIDP_ALLOWED_ROOTS`.** Roots a `path` workspace may live under, separated like `PATH` (`;` on
-Windows, `:` elsewhere). When unset or empty, the roots are every registered project path plus the
-vault root and the worktrees root. It is read from the daemon's environment on each resolution.
+A `path` workspace is not confined to any root. The former `AIDP_ALLOWED_ROOTS` variable and `daemon.allowed_roots` key are removed; a leftover `daemon.allowed_roots` in `config.json` is ignored.
 
 **`AIDP_WORKTREE_ROOT`.** Folder of the ticket, PR and scratch worktrees (`<root>/<repo>/<KEY>/.worktree`), else the `worktree_root` key of `~/.aidp/config.json`, else `<vault>/Pipelines`; run artefacts stay in the vault.
 
@@ -758,7 +756,6 @@ The general keys of `~/.aidp/config.json`, written with the same whole-file writ
   "vault": "D:/AIDP/Vault",              // AIDP_VAULT overrides; restart
   "clone_root": "D:/CLAUDE_UNITY",       // no env; read per clone request
   "daemon": {
-    "allowed_roots": ["D:/CLAUDE_UNITY"],        // AIDP_ALLOWED_ROOTS (';' list); empty = project paths + vault + worktrees root
     "allowed_origins": ["http://tauri.localhost"], // AIDP_ALLOWED_ORIGINS (',' list); restart
     "max_chain_depth": 3,                        // AIDP_MAX_CHAIN_DEPTH, 1..=10
     "automation_max_utilization": 0.9            // AIDP_MAX_UTILIZATION, 0.1..=1.0
@@ -931,7 +928,7 @@ What runs inside a live session (`session_activity.rs`), computed from its event
 
 ### `GET /api/sessions/:id/files?path=<abs>`
 
-Serves one local image of a session chat (`session_images.rs`), with its content type (`png jpg jpeg gif webp`). Confined: the path must be absolute, free of `..`, an image extension, an existing regular file (≤ 20 MB) under the session's images folder (`<sessions dir>/<id>.images/`), the session `cwd`, the allowed roots (`AIDP_ALLOWED_ROOTS` / stored setting) or a registered project. `400` relative path, `403` `..`, non-image or outside the roots, `404` unknown session or file, `413` too large.
+Serves one local image of a session chat (`session_images.rs`), with its content type (`png jpg jpeg gif webp`). Confined: the path must be absolute, free of `..`, an image extension, an existing regular file (≤ 20 MB) under the session's images folder (`<sessions dir>/<id>.images/`), the session `cwd`, the vault, its worktrees root or a registered project. `400` relative path, `403` `..`, non-image or outside the roots, `404` unknown session or file, `413` too large.
 
 Session event `{kind: "image", toolUseId?, mediaType, path, parentToolUseId?}` (SSE stream and `.events.jsonl`; never base64). Raised after a `tool_result` or `text` event for: base64 image blocks of the tool output (Claude stream-json `{type:"image", source:{type:"base64"}}`, MCP `{type:"image", data, mimeType}`, Hermes ACP image content), written to the images folder as `<sha256>.<ext>` and replaced by `[image]` in the `tool_result` `content`; and existing local image files cited in the text (`D:.png`, `C:/x.webp`, `![alt](path)`, `MEDIA:path`). Antigravity/Gemini tool results are plain strings: only cited paths are detected. Images dropped from the events window on resume are not replayed from provider transcripts.
 
