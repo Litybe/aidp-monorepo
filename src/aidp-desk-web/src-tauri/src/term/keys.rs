@@ -122,11 +122,26 @@ mod tests {
         let enter = |c, a, s| key_bytes(&k("Enter", c, a, s), false);
         assert_eq!(enter(false, false, true), Some(b"\x1b\r".to_vec()));
         assert_eq!(enter(false, true, false), Some(b"\x1b\r".to_vec()));
-        assert_eq!(key_bytes(&k("Backspace", false, true, false), false), Some(b"\x1b\x7f".to_vec()));
-        assert_eq!(key_bytes(&k("Backspace", true, false, false), false), Some(vec![0x17]));
+        assert_eq!(
+            key_bytes(&k("Backspace", false, true, false), false),
+            Some(b"\x1b\x7f".to_vec())
+        );
+        assert_eq!(
+            key_bytes(&k("Backspace", true, false, false), false),
+            Some(vec![0x17])
+        );
         assert_eq!(key_bytes(&n("F1"), false), Some(b"\x1bOP".to_vec()));
-        assert_eq!(key_bytes(&k("F2", true, false, false), false), Some(b"\x1b[1;5Q".to_vec()));
-        assert_eq!(key_bytes(&k("-", true, false, false), false), Some(vec![0x1f]));
-        assert_eq!(key_bytes(&k("/", true, false, false), false), Some(vec![0x1f]));
+        assert_eq!(
+            key_bytes(&k("F2", true, false, false), false),
+            Some(b"\x1b[1;5Q".to_vec())
+        );
+        assert_eq!(
+            key_bytes(&k("-", true, false, false), false),
+            Some(vec![0x1f])
+        );
+        assert_eq!(
+            key_bytes(&k("/", true, false, false), false),
+            Some(vec![0x1f])
+        );
     }
 }

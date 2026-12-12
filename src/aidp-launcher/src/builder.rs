@@ -129,17 +129,31 @@ pub fn rebuild(t: Targets, cfg: &Config, svc: &Services, tx: &Tx) {
     }
     if t.desk && ok {
         if ok {
-            step(tx, "Building Studio (npm run build -- --mode desk --outDir dist-desk)");
+            step(
+                tx,
+                "Building Studio (npm run build -- --mode desk --outDir dist-desk)",
+            );
             ok = run_streamed(
                 proc_util::command(&proc_util::tool("npm"))
-                    .args(["run", "build", "--", "--mode", "desk", "--outDir", "dist-desk"])
+                    .args([
+                        "run",
+                        "build",
+                        "--",
+                        "--mode",
+                        "desk",
+                        "--outDir",
+                        "dist-desk",
+                    ])
                     .current_dir(&studio),
                 "build",
                 tx,
             );
         }
         if ok {
-            step(tx, "Building desk (cargo build --release --features custom-protocol)");
+            step(
+                tx,
+                "Building desk (cargo build --release --features custom-protocol)",
+            );
             let dir = root.join("src").join("aidp-desk-web").join("src-tauri");
             ok = cargo_build(
                 &dir,

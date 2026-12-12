@@ -22,15 +22,29 @@ struct DeskInfo {
 /// `url` (default `DEFAULT_URL`) and optional `token` from the text of `aidp-desk.json`.
 fn parse_config(text: &str) -> (String, Option<String>) {
     let v = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
-    let get = |k: &str| v.get(k).and_then(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    (get("url").map(|u| u.trim_end_matches('/').to_string()).unwrap_or_else(|| DEFAULT_URL.into()), get("token"))
+    let get = |k: &str| {
+        v.get(k)
+            .and_then(|s| s.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    (
+        get("url")
+            .map(|u| u.trim_end_matches('/').to_string())
+            .unwrap_or_else(|| DEFAULT_URL.into()),
+        get("token"),
+    )
 }
 
 /// `aidp-desk.json` in `$AIDP_DESK_DIR`, else next to the exe.
 fn read_config() -> (String, Option<String>) {
     let dir = std::env::var_os("AIDP_DESK_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(PathBuf::from))
+        })
         .unwrap_or_default();
     parse_config(&std::fs::read_to_string(dir.join("aidp-desk.json")).unwrap_or_default())
 }
@@ -42,7 +56,11 @@ fn daemon_url() -> String {
 #[tauri::command]
 fn desk_info() -> DeskInfo {
     let (daemon_url, token) = read_config();
-    DeskInfo { version: env!("CARGO_PKG_VERSION"), daemon_url, token }
+    DeskInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        daemon_url,
+        token,
+    }
 }
 
 /// In-app route only (`/path?query`): never a URL, so a webview cannot be pointed elsewhere.
@@ -83,7 +101,13 @@ fn nav_guard(app: tauri::AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
 async fn open_window(app: tauri::AppHandle, route: String) -> Result<(), String> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let route = safe_route(&route).ok_or("route invalide")?;
-    let url = app.get_webview_window("main").ok_or("fenêtre principale absente")?.url().map_err(|e| e.to_string())?.join(route).map_err(|e| e.to_string())?;
+    let url = app
+        .get_webview_window("main")
+        .ok_or("fenêtre principale absente")?
+        .url()
+        .map_err(|e| e.to_string())?
+        .join(route)
+        .map_err(|e| e.to_string())?;
     let label = format!("detached-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title("AIDP Desk")
@@ -156,15 +180,35 @@ mod tests {
 
     #[test]
     fn config_url_and_token() {
-        assert_eq!(parse_config(r#"{"url":"http://h:1/ ","token":" t "}"#), ("http://h:1".into(), Some("t".into())));
+        assert_eq!(
+            parse_config(r#"{"url":"http://h:1/ ","token":" t "}"#),
+            ("http://h:1".into(), Some("t".into()))
+        );
         assert_eq!(parse_config("nope"), ("http://127.0.0.1:3001".into(), None));
-        assert_eq!(parse_config(r#"{"url":"","token":""}"#), ("http://127.0.0.1:3001".into(), None));
+        assert_eq!(
+            parse_config(r#"{"url":"","token":""}"#),
+            ("http://127.0.0.1:3001".into(), None)
+        );
     }
 
     #[test]
     fn route_must_stay_in_app() {
-        assert_eq!(safe_route("/terminals?attach=a"), Some("/terminals?attach=a"));
-        for bad in ["terminals", "//evil.com", "/http://x", "/\\evil", "/\t/evil.com", "//x", "/a:b", "/a b", "/a\n", "/a//b"] {
+        assert_eq!(
+            safe_route("/terminals?attach=a"),
+            Some("/terminals?attach=a")
+        );
+        for bad in [
+            "terminals",
+            "//evil.com",
+            "/http://x",
+            "/\\evil",
+            "/\t/evil.com",
+            "//x",
+            "/a:b",
+            "/a b",
+            "/a\n",
+            "/a//b",
+        ] {
             assert_eq!(safe_route(bad), None, "{bad}");
         }
     }
