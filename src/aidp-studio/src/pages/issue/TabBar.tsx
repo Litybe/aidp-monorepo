@@ -62,7 +62,7 @@ export function TabBar<Id extends string>({ tabs, selected, onSelect, label, idP
             {tab.label}
             {tab.attention ? (
               <>
-                <span aria-hidden="true" title={tab.attention} className="size-2 rounded-full bg-amber-400" />
+                <span aria-hidden="true" title={tab.attention} className="size-2 rounded-full bg-accent" />
                 <span className="sr-only">{`(${tab.attention})`}</span>
               </>
             ) : null}

@@ -33,7 +33,7 @@ export function TopBar({ onSearch }: { onSearch: () => void }) {
   }
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
-      <h2 className="truncate text-sm font-semibold text-ink" aria-live="polite">
+      <h2 className="truncate font-serif text-[22px] leading-none font-medium tracking-[-0.005em] text-ink" aria-live="polite">
         {pageTitle(pathname)}
       </h2>
       <div className="ml-auto flex items-center gap-2">

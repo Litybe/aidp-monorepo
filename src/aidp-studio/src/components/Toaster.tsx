@@ -11,10 +11,10 @@ export function Toaster() {
         <button
           key={toast.id}
           type="button"
-          className="flex items-center gap-2 rounded-card border border-line-strong bg-raised px-3 py-2 text-left text-xs text-ink"
+          className="flex items-center gap-2 rounded-card border border-line-strong bg-card px-3 py-2 text-left text-xs text-ink shadow-[var(--shadow-popover)]"
           onClick={() => dismissToast(toast.id)}
         >
-          <Icon name="check" size={14} className="text-emerald-400" />
+          <Icon name="check" size={14} className="text-ok" />
           {toast.text}
         </button>
       ))}
