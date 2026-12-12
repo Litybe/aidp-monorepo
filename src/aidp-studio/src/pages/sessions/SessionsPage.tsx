@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { useChatSessions } from '../../api/f1queries'
 import { useDaemonTerminals } from '../../api/terminals'
-import { BUTTON, BUTTON_PRIMARY } from '../../components/ui/classes'
+import { BUTTON } from '../../components/ui/classes'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Icon } from '../../components/ui/Icon'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -12,7 +12,6 @@ import { SessionTerminal } from './SessionTerminal'
 import { loadMetas, saveWorkspace, useWorkspace, type SessionLayout } from './sessionMeta'
 
 const NewSessionDialog = lazy(() => import('./NewSessionDialog'))
-const NewConversationDialog = lazy(() => import('./NewConversationDialog'))
 
 function visibleSlice(openIds: string[], activeId: string | null, layout: SessionLayout, mobile: boolean): string[] {
   if (openIds.length === 0) return []
@@ -33,7 +32,6 @@ function SessionsWorkspace() {
   const daemonTerminals = useDaemonTerminals().data ?? []
   const allChats = useChatSessions().data ?? []
   const [creating, setCreating] = useState(false)
-  const [chatting, setChatting] = useState(false)
   const [metas] = useState(loadMetas)
   const ws = useWorkspace()
 
@@ -62,13 +60,9 @@ function SessionsWorkspace() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <PageHeader title="Sessions" subtitle="Conversations multi-agents et sessions Claude Code Remote Control.">
-        <button type="button" className={BUTTON} onClick={() => setChatting(true)}>
+        <button type="button" className={BUTTON} onClick={() => setCreating(true)}>
           <Icon name="plus" size={14} />
-          Nouvelle conversation
-        </button>
-        <button type="button" className={BUTTON_PRIMARY} onClick={() => setCreating(true)}>
-          <Icon name="plus" size={14} />
-          Nouvelle session
+          Session distante
         </button>
       </PageHeader>
 
@@ -153,11 +147,6 @@ function SessionsWorkspace() {
         </div>
       </section>
 
-      {chatting ? (
-        <Suspense fallback={null}>
-          <NewConversationDialog onClose={() => setChatting(false)} />
-        </Suspense>
-      ) : null}
       {creating ? (
         <Suspense fallback={null}>
           <NewSessionDialog onClose={() => setCreating(false)} />

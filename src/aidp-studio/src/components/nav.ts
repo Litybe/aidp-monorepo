@@ -47,8 +47,8 @@ const EXTRA_NAV_ITEMS: readonly NavItem[] = [
 
 export const NAV_ITEMS: readonly NavItem[] = [...NAV_GROUPS.flatMap((group) => group.items), ...EXTRA_NAV_ITEMS]
 
-/** The four pages of the phone tab bar; the rest sits behind « Plus… ». */
-export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/board', '/inbox', '/unity'].includes(item.to))
+/** The three routes + « Plus… » of the phone tab bar (4 entries); the rest sits behind « Plus… ». */
+export const TAB_ITEMS = NAV_ITEMS.filter((item) => ['/', '/sessions', '/inbox'].includes(item.to))
 export const MORE_ITEMS = NAV_ITEMS.filter((item) => !TAB_ITEMS.includes(item))
 
 /** Title of the page at `pathname`, for the top bar and the document title. */

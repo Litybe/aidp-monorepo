@@ -47,7 +47,7 @@ describe('navigation by width', () => {
     simulateWidth(true)
     await renderApp()
     const nav = screen.getByRole('navigation', { name: 'Navigation' })
-    for (const name of ['Accueil', 'Board', 'Inbox', 'Unity', 'Plus…']) {
+    for (const name of ['Accueil', 'Sessions', 'Inbox', 'Plus…']) {
       expect(nav).toHaveTextContent(name)
     }
     expect(nav).not.toHaveTextContent('Réglages')

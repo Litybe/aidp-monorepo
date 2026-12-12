@@ -8,6 +8,7 @@ import { resumeProviderSession, terminalKeys, useDaemonTerminals, useProviderSes
 import { prefetchProps } from '../pages/prefetchProps'
 import { buildSessionList, type SessionItem } from '../pages/sessions/sessionList'
 import { loadMetas, openSessionInWorkspace, useWorkspace } from '../pages/sessions/sessionMeta'
+import { useIsTablet } from '../lib/media'
 import { useTicker } from '../realtime/context'
 import { DaemonIndicator } from './DaemonIndicator'
 import { InboxBadge } from './InboxBadge'
@@ -101,7 +102,9 @@ function NavRow({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
 
 /** Unified desktop sidebar: logo, project, search, Pilotage & Projet nav, extensible Sessions list, Settings & daemon. */
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
-  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const [manualCollapsed, setManualCollapsed] = useState(readCollapsed)
+  const isTablet = useIsTablet()
+  const collapsed = manualCollapsed || isTablet
   const [filter, setFilter] = useState('')
   const [olderOpen, setOlderOpen] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -182,7 +185,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const showOlder = olderOpen || q.length > 0
 
   const toggle = () => {
-    setCollapsed((value) => {
+    setManualCollapsed((value) => {
       writeCollapsed(!value)
       return !value
     })
@@ -212,16 +215,21 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       <button
         key={item.id}
         type="button"
+        title={title}
         aria-current={isCurrent ? 'true' : undefined}
         onClick={() => openItem(item.id)}
-        className={`grid h-[30px] w-full grid-cols-[12px_minmax(0,1fr)_auto_38px] items-center gap-2 rounded-sm px-2 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
+        className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
       >
-        <span className="flex items-center justify-center">
+        <span className="mt-1 flex items-center justify-center">
           <SessionGlyph status={status} />
         </span>
-        <span className="truncate text-ink">{title}</span>
-        <span className="font-mono text-[10.5px] text-ink-faint">{provider}</span>
-        <span className="text-right font-mono text-[10.5px] text-ink-faint">{shortAge(item.at, nowMs)}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-[13.5px] leading-snug text-ink">{title}</span>
+          <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+            {provider ? <span className="truncate">{provider}</span> : null}
+            <span className="ml-auto shrink-0">{shortAge(item.at, nowMs)}</span>
+          </span>
+        </span>
       </button>
     )
   }
@@ -384,15 +392,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   <button
                     key={tabId}
                     type="button"
+                    title={term.title}
                     aria-current={isCurrent ? 'true' : undefined}
                     onClick={() => openItem(tabId)}
-                    className={`grid h-[30px] w-full grid-cols-[12px_minmax(0,1fr)_auto_38px] items-center gap-2 rounded-sm px-2 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
+                    className={`grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card ${isCurrent ? 'bg-raised font-semibold' : ''}`}
                   >
-                    <Icon name="terminal" size={12} className="text-ink-muted" />
-                    <span className="truncate font-mono text-xs text-ink">{term.title}</span>
-                    <span className="font-mono text-[10.5px] text-ink-faint">{term.provider || 'local'}</span>
-                    <span className="text-right font-mono text-[10.5px] text-ink-faint">
-                      {term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}
+                    <span className="mt-1 flex items-center justify-center">
+                      <Icon name="terminal" size={12} className="text-ink-muted" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate font-mono text-xs leading-snug text-ink">{term.title}</span>
+                      <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+                        <span className="truncate">{term.provider || 'local'}</span>
+                        <span className="ml-auto shrink-0">{term.startedAt ? shortAge(Date.parse(term.startedAt), nowMs) : ''}</span>
+                      </span>
                     </span>
                   </button>
                 )
@@ -444,22 +457,30 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                     </p>
                   ) : null}
                   {olderItems.map(renderSessionRow)}
-                  {pastExternal.map((p) => (
-                    <button
-                      key={`${p.provider}:${p.id}`}
-                      type="button"
-                      disabled={resume.isPending}
-                      onClick={() => resume.mutate(p)}
-                      className="grid h-[30px] w-full grid-cols-[12px_minmax(0,1fr)_auto_38px] items-center gap-2 rounded-sm px-2 text-left hover:bg-card"
-                    >
-                      <span className="flex items-center justify-center">
-                        <SessionGlyph status="done" />
-                      </span>
-                      <span className="truncate text-ink">{p.firstPrompt || p.id}</span>
-                      <span className="font-mono text-[10.5px] text-ink-faint">{p.provider}</span>
-                      <span className="text-right font-mono text-[10.5px] text-ink-faint">{shortAge(Date.parse(p.modified), nowMs)}</span>
-                    </button>
-                  ))}
+                  {pastExternal.map((p) => {
+                    const label = p.firstPrompt || p.id
+                    return (
+                      <button
+                        key={`${p.provider}:${p.id}`}
+                        type="button"
+                        title={label}
+                        disabled={resume.isPending}
+                        onClick={() => resume.mutate(p)}
+                        className="grid min-h-[42px] w-full grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2 rounded-sm px-2 py-1.5 text-left hover:bg-card"
+                      >
+                        <span className="mt-1 flex items-center justify-center">
+                          <SessionGlyph status="done" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-[13.5px] leading-snug text-ink">{label}</span>
+                          <span className="flex items-center gap-2 font-mono text-[10.5px] leading-tight text-ink-faint">
+                            <span className="truncate">{p.provider}</span>
+                            <span className="ml-auto shrink-0">{shortAge(Date.parse(p.modified), nowMs)}</span>
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
                 </>
               ) : null}
             </>
