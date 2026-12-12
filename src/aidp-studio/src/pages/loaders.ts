@@ -9,6 +9,7 @@ export const PAGE_LOADERS = {
   '/issue/$key': () => import('./issue/IssuePage'),
   '/inbox': () => import('./inbox/InboxPage'),
   '/agents': () => import('./agents/AgentsPage'),
+  '/terminals': () => import('./terminals/TerminalsPage'),
   '/sessions': () => import('./sessions/SessionsPage'),
   '/sessions/$id': () => import('./sessions/SessionPage'),
   '/unity': () => import('./unity/UnityPage'),

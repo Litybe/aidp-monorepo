@@ -15,7 +15,7 @@ import { ChatImage } from './ChatImage'
 import { QuestionForm } from '../issue/SessionPanel'
 import { useSessionStream } from '../issue/stream'
 import { useDaemonTerminals } from '../../api/terminals'
-import { TerminalPane } from './TerminalPane'
+import { SessionTerminal } from './SessionTerminal'
 import { queryKeys } from '../../api/queries'
 import { canReply, isCancellable, isFinal, isLive } from './sessionState'
 import { AgentId, AgentInfo, SubAgentLine, ToolGroup, ToolLine } from './SessionDetails'
@@ -485,5 +485,5 @@ function TerminalPage({ id }: { id: string }) {
       </div>
     )
   }
-  return <TerminalPane terminal={terminal} onClose={() => void navigate({ to: '/sessions' })} />
+  return <SessionTerminal terminal={terminal} onClose={() => void navigate({ to: '/sessions' })} />
 }
