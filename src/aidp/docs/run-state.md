@@ -14,6 +14,8 @@ stage, feature, repo or dashboard note is written any more.
 | `run_cold` | What never changes after the launch, one row per run keyed by `runs.num` (migration `0019_run_cold.sql`): the launch request of a daemon run (`request`, JSON, `null` for a run without a daemon view) and the launch-time parts of the state (`state`, JSON object: `inputs`, `plan`, `knowledge_graph`, `knowledge_snapshot`, `init_warnings`). Written when the run is created and again only when one of these values really changes (the knowledge snapshot is frozen at the first emit, `set_model` rewrites the request). A purged run has no row |
 | `run_stages` | One row per stage of a run (`run_id`, `stage`, `position`, status, times, tokens, `model`, `agent_type`, `bucket`, `source`, `input_tokens`, `output_tokens`, `cache_creation_tokens`, `cache_read_tokens`, `cost_usd`) |
 
+A stage whose session ran and then failed (or was cancelled) still adds its tokens and cost to the stage and to the run (`tokens_billable`, `cost_usd`); before, only an accepted reply recorded them, so a failed session showed 0 tokens.
+
 Indexes: by ticket (`feature`, newest first), by repo, by status for the non-final runs (partial index
 `is_final = 0`), recent first, by `workflow_run_id`, by `run_dir`, and a partial index for the daemon
 runs not yet settled. `status` is the daemon status of a native run (`pending`, `running`, `waiting_gate`,

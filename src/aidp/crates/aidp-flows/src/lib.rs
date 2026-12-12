@@ -22,4 +22,5 @@ pub use model::{
     FlowDef, FlowState, FlowStatus, Frame, FrameKind, OnError, Step, StepKind, StepState,
     StepStatus,
 };
+pub use models::constants::failure::FAILURE_REASON_OUTPUT;
 pub use validate::{validate, Catalog, Issue, IssueCode, Report};
